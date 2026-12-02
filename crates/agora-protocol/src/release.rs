@@ -11,6 +11,34 @@ pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 /// The largest program an update takes (`update.too_large`).
 pub const MAX_PROGRAM_BYTES: u64 = 200 * 1024 * 1024;
 
+/// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
+const FIRST_MANIFEST_RELEASE: &str = "0.3.50";
+
+/// Whether `version` (`X.Y.Z` or `X.Y.Z-preview.N`) is one published with a signed manifest.
+pub fn requires_manifest(version: &str) -> bool {
+    let core = version.split('-').next().unwrap_or(version);
+    core == FIRST_MANIFEST_RELEASE || newer_dotted(core, FIRST_MANIFEST_RELEASE)
+}
+
+/// Is `a` a newer dotted version than `b`? Anything that is not numbers counts as not newer (never update on a guess).
+pub fn newer_dotted(a: &str, b: &str) -> bool {
+    let n = |s: &str| -> Option<Vec<u64>> {
+        let mut parts: Vec<u64> = s
+            .split('.')
+            .map(|p| {
+                (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+                    .then(|| p.parse::<u64>().ok())
+                    .flatten()
+            })
+            .collect::<Option<Vec<_>>>()?;
+        while parts.last() == Some(&0) && parts.len() > 1 {
+            parts.pop();
+        }
+        Some(parts)
+    };
+    matches!((n(a), n(b)), (Some(a), Some(b)) if a > b)
+}
+
 /// A version as a release tag names it: `X.Y.Z` or `X.Y.Z-preview.N`, digits only (at most nine in each part), so it is safe as a
 /// folder name and in an address.
 pub fn version_shape(v: &str) -> bool {
@@ -65,6 +93,16 @@ pub fn order(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_requirement_starts_at_the_first_manifest_release() {
+        for version in ["0.3.49", "0.3.49-preview.1", "release"] {
+            assert!(!requires_manifest(version), "{version}");
+        }
+        for version in ["0.3.50", "0.3.50-preview.1", "0.3.51", "1.0.0"] {
+            assert!(requires_manifest(version), "{version}");
+        }
+    }
 
     #[test]
     fn a_version_is_a_release_tag_without_its_v() {

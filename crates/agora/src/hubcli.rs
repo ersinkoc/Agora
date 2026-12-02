@@ -2011,6 +2011,27 @@ pub fn hub_ssh(say: &Say, o: &Opts) -> ExitCode {
 /// Where release archives are published, unless `--release-url` or `<hub dir>/release-url` says otherwise.
 const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
 
+fn ssh_release_asset(
+    bytes: &[u8],
+    version: &str,
+    target: &str,
+) -> Result<agora_hub::ssh_install::ManifestAsset, agora_protocol::Error> {
+    use agora_node::release;
+
+    let manifest = release::read_manifest(bytes)?;
+    let entry = release::entry(&manifest, version, release::channel_of(version), target)?;
+    if entry.file != format!("agora-{target}") {
+        return Err(
+            agora_protocol::Error::new(agora_protocol::ErrorCode::UpdateManifest)
+                .with("field", "file"),
+        );
+    }
+    Ok(agora_hub::ssh_install::ManifestAsset {
+        size: entry.size,
+        sha256: entry.sha256.clone(),
+    })
+}
+
 /// `agora hub ssh install NAME` (ADR-0034): shows the plan, asks once, then runs check / binary / enroll / run on the machine.
 fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) -> ExitCode {
     use agora_hub::ssh::parse_machines;
@@ -2076,6 +2097,7 @@ fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) 
         code,
         port: machine.port,
         release_key: read("release-key"),
+        asset_from_manifest: ssh_release_asset,
         unsigned: o.unsigned,
     };
     let mut step = |s: &'static str| match s {

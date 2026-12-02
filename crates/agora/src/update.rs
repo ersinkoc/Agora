@@ -1,5 +1,5 @@
 //! `agora update`: replaces this program with the newest release (ADR-0019). The release is checked before anything changes. From
-//! [`FIRST_MANIFEST_RELEASE`] on (ADR-0019 Amendment A), against the release's signed manifest (`agora_node::release`: its signature
+//! 0.3.50 on (ADR-0019 Amendment A), against the release's signed manifest (`agora_node::release`: its signature
 //! under the release key this program carries, or the one the owner pinned in `<AGORA_HOME>/release-key` or `--release-key`; the
 //! version, channel and target it names; the program's size and SHA-256), with no program run to check it. An older release: its
 //! SHA-256 against the published `.sha256` and its signature (`ssh-keygen -Y verify`, as `agora hub ssh install` checks on the other
@@ -10,20 +10,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
 use agora_i18n::key;
+use agora_protocol::release::newer_dotted as newer;
 
 use crate::{home, Opts, Say};
 
 /// Where release files are published, unless `--release-url` says otherwise (the same default `hub ssh install` uses).
 pub(crate) const RELEASE_BASE: &str = "https://github.com/ersinkoc/Agora/releases/download";
-
-/// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
-const FIRST_MANIFEST_RELEASE: &str = "0.3.50";
-
-/// Whether `version` (`X.Y.Z` or `X.Y.Z-preview.N`) is one published with a signed manifest.
-fn has_manifest(version: &str) -> bool {
-    let core = version.split('-').next().unwrap_or(version);
-    core == FIRST_MANIFEST_RELEASE || newer(core, FIRST_MANIFEST_RELEASE)
-}
 
 /// The release target of this program, `None` for a platform that ships no binary (one definition, shared with the node).
 pub fn target() -> Option<(&'static str, &'static str)> {
@@ -35,25 +27,6 @@ pub fn version_from_redirect(url: &str) -> Option<String> {
     let tag = url.trim().trim_end_matches('/').rsplit('/').next()?;
     let v = tag.strip_prefix('v')?;
     (!v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.')).then(|| v.to_string())
-}
-
-/// Is `a` a newer dotted version than `b`? Anything that is not numbers counts as not newer (never update on a guess).
-pub fn newer(a: &str, b: &str) -> bool {
-    let n = |s: &str| -> Option<Vec<u64>> {
-        let mut parts: Vec<u64> = s
-            .split('.')
-            .map(|p| {
-                (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-                    .then(|| p.parse::<u64>().ok())
-                    .flatten()
-            })
-            .collect::<Option<Vec<_>>>()?;
-        while parts.last() == Some(&0) && parts.len() > 1 {
-            parts.pop();
-        }
-        Some(parts)
-    };
-    matches!((n(a), n(b)), (Some(a), Some(b)) if a > b)
 }
 
 pub(crate) fn curl(args: &[&str]) -> Result<String, String> {
@@ -164,7 +137,7 @@ fn fetch(
     let fail = |e: String| (key!("cli-update-failed"), e);
     let file = dir.join(&name);
     let file_s = file.to_string_lossy().into_owned();
-    if has_manifest(version) {
+    if agora_protocol::release::requires_manifest(version) {
         return fetch_with_manifest(base, version, triple, o, &url, &file);
     }
     curl(&["-o", &file_s, &url]).map_err(fail)?;

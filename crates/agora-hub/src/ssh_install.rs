@@ -6,6 +6,12 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
+use agora_protocol::release::{
+    requires_manifest, MANIFEST_FILE, MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES,
+};
+use agora_protocol::sshsig::MAX_SIGNATURE_TEXT;
+use agora_protocol::Error;
+
 use crate::ssh::Machine;
 
 /// What one remote command printed and whether it succeeded.
@@ -74,6 +80,12 @@ fn safe(s: &str, extra: &[char]) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
 }
 
+/// The size and digest selected by the CLI's strict release manifest reader.
+pub struct ManifestAsset {
+    pub size: u64,
+    pub sha256: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Options {
     /// The version the hub runs; a node of exactly this version is left alone.
@@ -88,6 +100,8 @@ pub struct Options {
     pub port: u16,
     /// An `allowed_signers` file for `ssh-keygen -Y verify`: the release key the owner pinned.
     pub release_key: Option<String>,
+    /// Selects the requested version and target in the downloaded manifest.
+    pub asset_from_manifest: fn(&[u8], &str, &str) -> Result<ManifestAsset, Error>,
     /// Install a binary that only has a checksum, no signature. The owner has to ask for this by name.
     pub unsigned: bool,
 }
@@ -162,9 +176,8 @@ pub fn install(
     )?;
     let current = have.ok && have.stdout.split_whitespace().any(|w| w == o.version);
 
-    // 2. Binary: only a release asset, checked before it is put in place: its checksum, its signature, and that it says it is the
-    // version the hub runs (t-581 F2: a signature binds the bytes, not the version, so an older signed program under a newer tag
-    // is refused).
+    // 2. Binary. Modern releases must match a manifest entry for this exact version and target.
+    // Older releases retain the companion checksum, signature and executable version checks.
     if !current {
         say("binary");
         if o.release_base.is_empty()
@@ -183,23 +196,73 @@ pub fn install(
                 &done,
             ));
         }
-        let url = format!(
-            "{}/v{}/agora-{target}",
-            o.release_base.trim_end_matches('/'),
-            o.version
-        );
-        let verify_sig = if o.release_key.is_some() {
-            "curl -fsSL -o agora.sig \"$U.sig\" && ssh-keygen -Y verify -f allowed -I agora-release -n file -s agora.sig < agora >/dev/null || { echo signature invalid >&2; exit 4; }; "
+        let release = format!("{}/v{}", o.release_base.trim_end_matches('/'), o.version);
+        let url = format!("{release}/agora-{target}");
+        let verify = if requires_manifest(&o.version) {
+            let manifest_url = format!("{release}/{MANIFEST_FILE}");
+            let verify_manifest = if o.release_key.is_some() {
+                format!(
+                    "curl -fsSL --max-filesize {MAX_SIGNATURE_TEXT} -o manifest.sig \"$U.sig\" && \
+                     ssh-keygen -Y verify -f allowed -I agora-release -n agora-release-manifest -s manifest.sig < manifest >/dev/null \
+                     || {{ echo update.signature >&2; exit 4; }}; "
+                )
+            } else {
+                String::new()
+            };
+            let cmd = format!(
+                "set -e; U='{manifest_url}'; d=$(mktemp -d); trap 'cd /; rm -rf \"$d\"' EXIT; cd \"$d\"; cat > allowed; \
+                 curl -fsSL --max-filesize {MAX_MANIFEST_BYTES} -o manifest \"$U\"; \
+                 size=$(wc -c < manifest | tr -d '[:space:]'); \
+                 [ \"$size\" -le {MAX_MANIFEST_BYTES} ] || {{ echo update.manifest >&2; exit 3; }}; \
+                 {verify_manifest}cat manifest"
+            );
+            let out = run(
+                &cmd,
+                o.release_key.as_deref().unwrap_or("").as_bytes(),
+                "binary",
+                &done,
+            )?;
+            if !out.ok {
+                return Err(fail("binary", out.stderr.trim(), &done));
+            }
+            let asset = (o.asset_from_manifest)(out.stdout.as_bytes(), &o.version, target)
+                .map_err(|e| fail("binary", e.to_string(), &done))?;
+            // Only a size and hex digest derived from the verified manifest go into this shell command.
+            if asset.size == 0
+                || asset.size > MAX_PROGRAM_BYTES
+                || asset.sha256.len() != 64
+                || !asset
+                    .sha256
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                return Err(fail("binary", "update.manifest", &done));
+            }
+            format!(
+                "curl -fsSL --max-filesize {size} -o agora \"$U\"; \
+                 actual_size=$(wc -c < agora | tr -d '[:space:]'); \
+                 [ \"$actual_size\" = '{size}' ] || {{ echo update.manifest >&2; exit 3; }}; \
+                 got=$( (sha256sum agora 2>/dev/null || shasum -a 256 agora) | cut -d' ' -f1); \
+                 [ \"$got\" = '{sha256}' ] || {{ echo update.signature >&2; exit 4; }}; ",
+                size = asset.size,
+                sha256 = asset.sha256,
+            )
         } else {
-            ""
+            let verify_sig = if o.release_key.is_some() {
+                "curl -fsSL -o agora.sig \"$U.sig\" && ssh-keygen -Y verify -f allowed -I agora-release -n file -s agora.sig < agora >/dev/null || { echo signature invalid >&2; exit 4; }; "
+            } else {
+                ""
+            };
+            format!(
+                "curl -fsSL -o agora \"$U\"; curl -fsSL -o agora.sha256 \"$U.sha256\"; \
+                 want=$(cut -d' ' -f1 agora.sha256); \
+                 got=$( (sha256sum agora 2>/dev/null || shasum -a 256 agora) | cut -d' ' -f1); \
+                 [ \"$want\" = \"$got\" ] || {{ echo checksum mismatch >&2; exit 3; }}; {verify_sig}"
+            )
         };
         let cmd = format!(
             "set -e; U='{url}'; d=$(mktemp -d); trap 'cd /; rm -rf \"$d\"' EXIT; cd \"$d\"; cat > allowed; \
-             curl -fsSL -o agora \"$U\"; curl -fsSL -o agora.sha256 \"$U.sha256\"; \
-             want=$(cut -d' ' -f1 agora.sha256); \
-             got=$( (sha256sum agora 2>/dev/null || shasum -a 256 agora) | cut -d' ' -f1); \
-             [ \"$want\" = \"$got\" ] || {{ echo checksum mismatch >&2; exit 3; }}; \
-             {verify_sig}\
+             {verify}\
              chmod 755 agora; v=$(AGORA_LANG=en ./agora --version 2>/dev/null | head -n 1) || true; \
              [ \"$v\" = \"Agora {version}\" ] || {{ echo \"version mismatch: $v\" >&2; exit 5; }}; \
              mkdir -p \"$HOME/.local/bin\"; install -m 755 agora \"$HOME/.local/bin/agora\"; cd /; rm -rf \"$d\"",
@@ -346,6 +409,9 @@ mod tests {
             code: "ABCD-2345".into(),
             port: 17443,
             release_key: Some("allowed-signers".into()),
+            asset_from_manifest: |_, _, _| {
+                Err(Error::new(agora_protocol::ErrorCode::UpdateManifest))
+            },
             unsigned: false,
         }
     }
@@ -410,6 +476,26 @@ mod tests {
         assert_eq!(f, Finish::Service("launchd"));
         assert_eq!(said, ["check", "enroll", "run"]);
         assert!(r.log.borrow().iter().all(|(c, _)| !c.contains("curl")));
+    }
+
+    #[test]
+    fn a_modern_release_without_a_manifest_stops_before_enrollment() {
+        let mut r = Fake::new("Linux x86_64");
+        r.fail_on = Some("agora-manifest.json");
+        let o = Options {
+            version: "0.3.50".into(),
+            ..opts()
+        };
+        let result = install(&r, &machine(), &o, &mut |_| {});
+        assert!(
+            matches!(&result, Err(e) if e.step == "binary" && e.done == ["check"]),
+            "a failed manifest fetch must stop the binary step: {result:?}"
+        );
+        assert!(r
+            .log
+            .borrow()
+            .iter()
+            .all(|(c, _)| !c.contains("node enroll")));
     }
 
     #[test]

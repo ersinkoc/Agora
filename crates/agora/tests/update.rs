@@ -569,3 +569,192 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
     assert!(out.status.success() && !kept("9.9.9"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ssh_install_checks_the_release_manifest_before_running_the_download() {
+    if !matches!(std::env::consts::OS, "linux" | "macos")
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-ssh-manifest-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let bin = dir.join("bin");
+    let ssh = bin.join("ssh");
+    let curl = bin.join("curl");
+    std::fs::write(
+        &ssh,
+        br#"#!/bin/sh
+for command do :; done
+case "$command" in
+  'uname -sm') printf '%s\n' 'Linux x86_64';;
+  'uname -s') printf '%s\n' Linux;;
+  *' node enroll '*) printf '%s\n' enroll >> "$SSH_INSTALL_LOG";;
+  'command -v systemctl'*) exit 1;;
+  *) export HOME="$SSH_INSTALL_HOME"; exec sh -c "$command";;
+esac
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        &curl,
+        br#"#!/bin/sh
+set -eu
+out=
+max=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) out=$2; shift;;
+    --max-filesize) max=$2; shift;;
+    -*) ;;
+    *) asset="$SSH_INSTALL_ASSETS/${1##*/}";;
+  esac
+  shift
+done
+[ -f "$asset" ] || exit 22
+if [ -n "$max" ]; then
+  [ "$(wc -c < "$asset")" -le "$max" ] || exit 63
+fi
+if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
+"#,
+    )
+    .unwrap();
+    for executable in [&ssh, &curl] {
+        agora_platform::set_executable(executable, true).unwrap();
+    }
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let key = keygen(&dir, "release");
+    let other = keygen(&dir, "other");
+    let allowed_key = allowed(&dir, &key, "allowed-signers");
+    let version = env!("CARGO_PKG_VERSION");
+    let triple = "x86_64-unknown-linux-gnu";
+    let name = format!("agora-{triple}");
+    let program = format!(
+        "#!/bin/sh\nprintf '%s\\n' executed >> \"$SSH_INSTALL_LOG\"\nprintf '%s\\n' 'Agora {version}'\n"
+    );
+    let program = program.as_bytes();
+    let cases = [
+        ("valid", true),
+        ("manifest-only", true),
+        ("missing-manifest", false),
+        ("missing-signature", false),
+        ("wrong-key", false),
+        ("wrong-namespace", false),
+        ("noncanonical", false),
+        ("wrong-version", false),
+        ("wrong-target", false),
+        ("wrong-name", false),
+        ("wrong-size", false),
+        ("wrong-digest", false),
+        ("oversized", false),
+        ("unsigned", true),
+        ("unsigned-missing", false),
+        ("pinned-unsigned-invalid", false),
+    ];
+    let mut failures = Vec::new();
+    for (case, succeeds) in cases {
+        let home = dir.join(case);
+        let assets = home.join("assets");
+        let remote = home.join("remote");
+        let hub = home.join("hub");
+        for folder in [&assets, &remote, &hub] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        let log = home.join("commands");
+        std::fs::write(hub.join("ssh-machines"), "fixture local-fixture 17443\n").unwrap();
+        let no_pin = matches!(case, "unsigned" | "unsigned-missing");
+        if !no_pin {
+            std::fs::copy(&allowed_key, hub.join("release-key")).unwrap();
+        }
+
+        let asset = assets.join(&name);
+        std::fs::write(&asset, program).unwrap();
+        if case != "manifest-only" {
+            std::fs::write(
+                assets.join(format!("{name}.sha256")),
+                format!("{}  {name}\n", sha256_hex(program)),
+            )
+            .unwrap();
+            std::fs::write(assets.join(format!("{name}.sig")), sign(&asset, &key)).unwrap();
+        }
+
+        let mut bytes = manifest(version, triple, &name, program);
+        match case {
+            "missing-manifest" | "unsigned-missing" => {}
+            _ => {
+                match case {
+                    "noncanonical" => bytes.push(b' '),
+                    "wrong-version" => bytes = manifest("1.2.3", triple, &name, program),
+                    "wrong-target" => {
+                        let another = "aarch64-unknown-linux-gnu";
+                        bytes = manifest(version, another, &format!("agora-{another}"), program);
+                    }
+                    "wrong-name" => {
+                        bytes = manifest(version, triple, &format!("{name}.exe"), program);
+                    }
+                    "wrong-size" => {
+                        let different = format!("{}\n", String::from_utf8_lossy(program));
+                        bytes = manifest(version, triple, &name, different.as_bytes());
+                    }
+                    "wrong-digest" => {
+                        let mut different = program.to_vec();
+                        different[0] = b' ';
+                        bytes = manifest(version, triple, &name, &different);
+                    }
+                    "oversized" => bytes.resize(65_537, b' '),
+                    _ => {}
+                }
+                std::fs::write(assets.join("agora-manifest.json"), &bytes).unwrap();
+                if !matches!(case, "missing-signature" | "unsigned") {
+                    let signer = if matches!(case, "wrong-key" | "pinned-unsigned-invalid") {
+                        &other
+                    } else {
+                        &key
+                    };
+                    let sig = if case == "wrong-namespace" {
+                        let file = home.join("manifest-wrong-namespace");
+                        std::fs::write(&file, &bytes).unwrap();
+                        sign(&file, signer)
+                    } else {
+                        sign_manifest(&home, &bytes, signer)
+                    };
+                    std::fs::write(assets.join("agora-manifest.json.sig"), sig).unwrap();
+                }
+            }
+        }
+
+        let mut command = Command::new(AGORA);
+        command
+            .args(["hub", "ssh", "install", "fixture", "--yes", "--hub-dir"])
+            .arg(&hub)
+            .args(["--release-url", "https://fixture.test/releases/download"])
+            .env("AGORA_SSH", &ssh)
+            .env("PATH", &path)
+            .env("HOME", &home)
+            .env("AGORA_HOME", &home)
+            .env("AGORA_LANG", "en")
+            .env("SSH_INSTALL_HOME", &remote)
+            .env("SSH_INSTALL_ASSETS", &assets)
+            .env("SSH_INSTALL_LOG", &log);
+        if no_pin || case == "pinned-unsigned-invalid" {
+            command.arg("--unsigned");
+        }
+        let output = command.output().unwrap();
+        let installed = remote.join(".local/bin/agora").is_file();
+        let stages = std::fs::read_to_string(&log).unwrap_or_default();
+        let expected = if succeeds { "executed\nenroll\n" } else { "" };
+        if output.status.success() != succeeds || installed != succeeds || stages != expected {
+            failures.push(format!(
+                "{case}: status {:?}, installed={installed}, stages={stages:?}\n{}{}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ));
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

@@ -51,3 +51,11 @@ name and the remote error; nothing is rolled back silently, and the output says 
   with `ssh-keygen -Y verify`) or the owner's explicit `--unsigned`, which accepts the SHA-256 published with the release and nothing more.
   The release workflow publishes `agora-<target>`, `.sha256` and, when the `RELEASE_SIGNING_KEY` secret exists, `.sig`.
 - Release URL: `--release-url`, or `<hub dir>/release-url`, or the project's GitHub releases. A source build has no release; point it at your own.
+
+## Signed manifest (ADR-0019 Amendment A, t-746)
+
+From 0.3.50 the remote machine fetches the manifest and verifies its signature with the pinned release key in the
+`agora-release-manifest` namespace. The CLI reads that manifest with the same strict reader as `agora update` and selects the
+requested version, channel and OS/architecture entry. The remote binary must match the selected size and digest before it can run
+its version check. A missing manifest stops the install. With no pin, explicit `--unsigned` accepts the manifest without requiring a
+signature and still checks its metadata and the binary. Earlier releases keep the companion checksum and signature checks.

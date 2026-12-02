@@ -34,10 +34,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The visual regression only reports in the by-hand CI** (2026-12-01): ubuntu-latest's fonts differ from the baseline machine's, so
   every screen differs there; the CI step is `continue-on-error` and keeps `apps/web/visual/diff`, and `scripts/local-ci.sh` on the
   baseline machine is the gate. To make CI a gate again, give the runner the same font set and Chromium flags and prove it green once.
-- **Release metadata is not signed** (t-581 F2, 2026-12-01): a release signature binds the bytes only. The version check `agora update` and
-  `hub ssh install` now make (T93) stops a rollback under a newer tag; a signed manifest naming version, target and SHA-256 would also
-  bind the version and the target. ADR-0019 Amendment A is accepted (2026-12-01) and being built (t-601): `agora update` checks the
-signed manifest from 0.3.50 on; `agora hub ssh install`'s remote step does not yet. This goes once it does.
 - **File lease path aliases beyond case folding** (t-581, t-702). Unicode normalization (NFC/NFD on macOS) and Windows aliases
   such as trailing dots and 8.3 names can still name the same file. On upgrade, the projection can also briefly show no holder
   when one agent held both spellings and an old event releases one. A new grant restores the projected holder.
