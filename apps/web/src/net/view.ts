@@ -29,7 +29,15 @@ export function num(x: Num): number {
 // `forgotten`: the owner had the hub forget it (ADR-0073); it and what it runs are not shown until it connects again.
 export interface NodeV { hostname: string; os: string; online: boolean; lastEventMs: number; agentsRunning: number; memoryBytes?: number; build?: string; terminalsOpen?: number; linkGen?: number; forgotten?: boolean; binary?: string; machine?: MachineFigures;
   // ADR-0132: the published capabilities of the node's current link (`task.dispatch`, ...); undefined: not known.
-  capabilities?: string[] }
+  capabilities?: string[];
+  // ADR-0019 Amendment A (t-645): what an update is signed for (the release target it runs, the channel it follows), whether its link
+  // offers `node.update.v1` (read from the whole list, never the cut one above), and how its latest update goes.
+  releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState }
+/** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
+ *  refusal code, when. */
+export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number }
+const UPDATE_STAGES = new Set(['downloading', 'verifying', 'restarting', 'done', 'refused', 'put_back']);
+const NODE_UPDATE_CAPABILITY = 'node.update.v1';
 // ADR-0136: a machine's CPU, memory and disks as its node last reported them, and when. `cpuBusy` is 0..1000 of all CPUs.
 export interface DiskFigures { mount: string; total: number; free: number; data: boolean; workspaces: boolean }
 export interface MachineFigures { cpuCount: number; cpuBusy: number; memTotal: number; memAvailable: number; disks: DiskFigures[]; workspaces: number; atMs: number }
@@ -295,6 +303,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       binary: n.binary ?? '',
       machine: machineFiguresOf(n, num(n.resourcesAtMs)),
       ...(n.capabilities ? { capabilities: [...(n.capabilities.names ?? [])].slice(0, 16) } : {}),
+      releaseTarget: n.releaseTarget ?? '', updateChannel: n.updateChannel ?? '',
+      takesUpdates: !!n.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -465,7 +475,10 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const was = v.nodes.get(b.nodeId);
       // The start says which program it is (`build`) and, ADR-0069, where it runs from when that folder is not on the PATH. The last
       // resources it reported stay until it reports new ones, as on the hub.
-      v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}) });
+      v.nodes.set(b.nodeId, { hostname: b.hostname ?? '', os: b.os ?? '', online: true, lastEventMs: Math.max(at, was?.lastEventMs ?? 0), agentsRunning: was?.agentsRunning ?? 0, memoryBytes: was?.memoryBytes ?? 0, terminalsOpen: was?.terminalsOpen ?? 0, linkGen: was?.linkGen, build: b.build ?? '', binary: b.binary ?? '', machine: was?.machine, ...(was?.forgotten ? { forgotten: true } : {}),
+        releaseTarget: b.releaseTarget ?? '', updateChannel: b.updateChannel ?? '', ...(was?.update ? { update: was.update } : {}),
+        // ADR-0132: the hub's word on the current link stays: after a restart the node's buffered start arrives after that word.
+        ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -489,6 +502,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         if (b.up) n.linkGen = gen;
         // ADR-0132: a new link knows nothing yet, and the current link's end leaves nothing known.
         n.capabilities = undefined;
+        n.takesUpdates = undefined;
         // ADR-0073: a forgotten machine that connects again is shown again, with what it still runs; one that stopped while it was
         // hidden stays forgotten, as the hub's `remember_node` keeps it.
         if (b.up && n.forgotten) {
@@ -544,7 +558,20 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       if (producer !== 'hub') break;
       const b = e.nodeCapabilitiesChanged;
       const n = v.nodes.get(b.nodeId ?? '');
-      if (n && n.online && num(b.generation) === (n.linkGen ?? 0)) n.capabilities = b.capabilities ? [...(b.capabilities.names ?? [])].slice(0, 16) : undefined;
+      if (n && n.online && num(b.generation) === (n.linkGen ?? 0)) {
+        n.capabilities = b.capabilities ? [...(b.capabilities.names ?? [])].slice(0, 16) : undefined;
+        n.takesUpdates = !!b.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY);
+      }
+      break;
+    }
+    // ADR-0019 Amendment A (t-645): how an update of the producer's machine goes; the latest one is kept.
+    case 'nodeUpdateProgress': {
+      const b = e.nodeUpdateProgress;
+      const n = v.nodes.get(producer);
+      const stage = String(b.stage ?? '');
+      if (n && UPDATE_STAGES.has(stage)) {
+        n.update = { version: visible(String(b.version ?? '')).slice(0, 64), stage, code: visible(String(b.code ?? '')).slice(0, 64), atMs: num(b.atMs) || at };
+      }
       break;
     }
     case 'nodeResources': {
@@ -1072,12 +1099,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[] }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 

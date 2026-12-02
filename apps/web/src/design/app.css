@@ -964,6 +964,11 @@
   /* A machine's workspace clean-up (ADR-0064 decision 3): one column, like the theme packs; the lists scroll inside when they are long. */
   .workspace-cleanup { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(34rem, calc(100vw - 2rem)); }
   .workspace-cleanup__list { max-height: 14rem; overflow: auto; }
+  /* ADR-0019 Amendment A (t-645): updating one machine: what will happen, then how it goes. */
+  .machine-update { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; width: min(32rem, calc(100vw - 2rem)); }
+  .machine-update__facts > div { @apply flex flex-wrap items-baseline gap-x-2; }
+  .machine-update__facts dt { @apply text-muted; min-width: 6rem; }
+  .machine-update__facts dd { @apply m-0 text-ink; }
   /* ADR-0142: a machine's list of agents it can install, and the plan a person signs. */
   .install-list { max-height: 22rem; overflow: auto; }
   .install-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }

@@ -140,6 +140,21 @@ stayed. A closed agent whose folder is a worktree Agora made (its `agent/` branc
 opens the same dialog for that workspace alone (or says the machine did not make it). `agora workspaces clean` does the same on the
 machine itself.
 
+**Update to X** (ADR-0019 Amendment A, t-645): in a machine's **More** menu, for the owner, when the machine is online, takes updates
+from the hub (`node.update.v1`) and names its release target and update channel, and the hub keeps a release of that channel newer
+than what the machine runs and not newer than the hub itself. The dialog says what will happen before anything is sent: the version
+now and the new one, the channel, how many agents keep running, and that the machine restarts its node (and goes back to the version it
+runs if the new one does not start). **Cancel** is first and focused; **Update to X** signs this device's decision over exactly that
+release and sends it. The dialog names the machine by its id too when that differs from its name, and, since the window does not know
+which machine runs the hub, always says that on the hub's machine the hub shares the program and starts with the new version next time
+(decision 9). What is shown is frozen when the dialog opens, so it stays through the machine's restart (it says when the machine is out
+of reach before that) and closes only when the person closes it. Until it is sent, **Update to X** stays off with a short note when the live machine no longer fits the offer (offline, no longer
+taking updates, or already on that version or a newer one). It then follows the machine's own word after this send only (an earlier
+attempt's word is not shown: downloading, checking, restarting) until it runs the new version, or says why it did not: a refusal in
+plain words, a put-back, a release the hub no longer keeps, or, when the hub runs an older version, "update the hub first". A release a
+node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) is never offered. Screens:
+`screens/machine-update-{dark,light}.png`, `screens/machine-update-sent-{dark,light}.png`.
+
 ![Remove workspace on a closed agent](screens/closed-remove-workspace-dark.png)
 ![Remove workspace on a closed agent, light](screens/closed-remove-workspace-light.png)
 

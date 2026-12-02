@@ -1,0 +1,29 @@
+// ADR-0019 Amendment A (t-645), for screenshots (`#/machines` with `?demo-update` in the address): the demo machines run 0.3.49, take
+// updates from the hub and name their release target; the demo hub keeps 0.3.50. Nothing is sent.
+import type { UpdateActions } from './net/nodeUpdate';
+import type { MachineModel } from './net/view';
+
+export const demoUpdate = () => { try { return new URLSearchParams(location.search).has('demo-update'); } catch { return false; } };
+
+const TARGETS: Record<string, string> = { linux: 'x86_64-unknown-linux-gnu', macos: 'aarch64-apple-darwin', windows: 'x86_64-pc-windows-msvc' };
+
+/** The demo machines as machines that take updates from the hub. */
+export function withDemoUpdates(ms: readonly MachineModel[]): MachineModel[] {
+  return ms.map((m) => (m.online && TARGETS[m.os]
+    ? { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable' }
+    : m));
+}
+
+const enc = new TextEncoder();
+export const demoUpdateActions: UpdateActions = {
+  releases: async () => ({
+    hubVersion: '0.3.50',
+    releases: [{
+      version: '0.3.50',
+      channel: 'stable',
+      manifest: enc.encode('{"format":1,"version":"0.3.50"}\n'),
+      targets: Object.values(TARGETS).map((target) => ({ target, file: `agora-${target}`, size: 31_000_000, sha256: 'a'.repeat(64) })),
+    }],
+  }),
+  update: async () => { await new Promise((r) => setTimeout(r, 300)); },
+};

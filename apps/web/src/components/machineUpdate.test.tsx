@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+// ADR-0019 Amendment A (t-645): updating one machine from the window. The dialog says what will happen before anything is sent (the
+// versions, the channel, the agents that keep running, the restart), sends exactly the offer, then follows the machine's own word.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { UpdateActions, UpdateOffer } from '../net/nodeUpdate';
+import type { MachineModel } from '../net/view';
+import { MachineUpdate } from './MachineUpdate';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+
+const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+const text = () => document.body.textContent?.replace(/[⁨⁩]/g, '') ?? '';
+const button = (name: RegExp) => [...document.querySelectorAll('button')].find((b) => name.test(b.textContent ?? '')) as HTMLButtonElement | undefined;
+
+const machine = (over: Partial<MachineModel> = {}): MachineModel => ({
+  id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 2, lastSeenMs: 1, build: '0.3.49', takesUpdates: true,
+  releaseTarget: 'aarch64-apple-darwin', updateChannel: 'stable', ...over,
+});
+const offer: UpdateOffer = { version: '0.3.50', channel: 'stable', target: 'aarch64-apple-darwin', manifestSha256: 'c'.repeat(64), binarySha256: 'd'.repeat(64), size: 3 };
+const actions = (update: UpdateActions['update']): UpdateActions => ({ releases: async () => ({ releases: [], hubVersion: '0.3.50' }), update });
+const show = (m: MachineModel, a: UpdateActions, onClose = () => {}, hubVersion = '0.3.50') =>
+  act(() => root.render(<MachineUpdate machine={m} offer={offer} hubVersion={hubVersion} actions={a} onClose={onClose} />));
+
+describe('updating a machine', () => {
+  it('says what will happen before anything is sent, with Cancel focused', async () => {
+    const update = vi.fn(async () => {});
+    show(machine(), actions(update));
+    await settle();
+    const shown = text();
+    expect(shown).toContain('Update mac to 0.3.50');
+    expect(shown).toContain('0.3.49 → 0.3.50');
+    expect(shown).toContain('Stable');
+    expect(shown).toContain('Its 2 agents keep running.');
+    expect(shown).toContain('restarts its node');
+    expect(shown).toContain('If this machine also runs the hub'); // decision 9: the window does not know which machine runs it
+    expect(shown).toContain('starts with 0.3.50 the next time it starts');
+    expect(document.activeElement?.textContent).toBe('Cancel');
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('sends exactly the offer, then follows the machine until it runs the new version', async () => {
+    const update = vi.fn(async () => {});
+    const a = actions(update);
+    show(machine(), a);
+    await act(async () => { button(/^Update to 0\.3\.50/)!.click(); });
+    await settle();
+    expect(update).toHaveBeenCalledWith('mac', offer);
+    expect(text()).toContain('The machine is checking the update');
+    show(machine({ update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 2 } }), a);
+    expect(text()).toContain('Restarting its node with the new version');
+    show(machine({ build: '0.3.50', update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 2 } }), a);
+    expect(text()).toContain('The machine runs 0.3.50 now.');
+  });
+
+  it('words a refusal, a put-back and a hub that runs an older version', async () => {
+    const a = actions(async () => {});
+    show(machine(), a);
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    show(machine({ update: { version: '0.3.50', stage: 'refused', code: 'update.supervisor_too_old', atMs: 2 } }), a);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Restart its service once');
+    show(machine({ update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 3 } }), a);
+    expect(text()).toContain('went back to the version it ran');
+    act(() => root.unmount());
+    root = createRoot(host);
+    show(machine(), actions(async () => { throw { code: 'update.not_available' }; }));
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The hub no longer keeps 0.3.50 (or its download ended early)');
+    act(() => root.unmount());
+    root = createRoot(host);
+    show(machine(), actions(async () => { throw { code: 'update.not_available' }; }), () => {}, '0.3.49');
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('The hub runs 0.3.49, older than 0.3.50: update the hub first');
+  });
+
+  it('shows only what the machine says after this send, not an earlier attempt of the same version', async () => {
+    const a = actions(async () => {});
+    const earlier = { version: '0.3.50', stage: 'refused', code: 'update.busy', atMs: 7 };
+    show(machine({ update: earlier }), a);
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    expect(text()).toContain('The machine is checking the update');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    show(machine({ update: { version: '0.3.50', stage: 'downloading', code: '', atMs: 8 } }), a);
+    expect(text()).toContain('Downloading the release');
+  });
+
+  it('names the machine by its id too when that differs, and says when it is out of reach before its restart', async () => {
+    const a = actions(async () => {});
+    show(machine({ id: 'mac-2', name: 'mac' }), a);
+    expect(text()).toContain('mac mac-2');
+    await act(async () => { button(/^Update to/)!.click(); });
+    await settle();
+    show(machine({ id: 'mac-2', name: 'mac', online: false }), a);
+    expect(text()).toContain('The machine is out of reach now');
+    show(machine({ id: 'mac-2', name: 'mac', online: false, update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 3 } }), a);
+    expect(text()).not.toContain('out of reach');
+  });
+
+  it('offers no confirm while the live machine no longer fits the offer: offline, not taking updates, or already on it or newer', () => {
+    const a = actions(async () => {});
+    for (const over of [{ online: false }, { takesUpdates: false }, { build: '0.3.50' }, { build: '0.3.52' }]) {
+      show(machine(over), a);
+      expect(button(/^Update to/)!.disabled, JSON.stringify(over)).toBe(true);
+      expect(text()).toContain('The machine has changed since this was opened');
+    }
+    show(machine(), a);
+    expect(button(/^Update to/)!.disabled).toBe(false);
+    expect(text()).not.toContain('has changed');
+  });
+});

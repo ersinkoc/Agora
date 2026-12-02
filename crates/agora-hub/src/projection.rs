@@ -65,6 +65,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     "agents.install",
     // t-606: the window offers Sign in only where the machine runs it.
     "agent.sign_in.v1",
+    // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
+    agora_protocol::handshake::NODE_UPDATE_V1,
 ];
 
 /// t-606: the most pending sign-ins kept per node (as the node keeps them).
@@ -2534,6 +2536,54 @@ mod tests {
             link("n1", false, NodeLinkReason::Closed, 2, 6),
         ));
         assert_eq!(shown(&v), None);
+    }
+
+    /// ADR-0019 Amendment A (t-645): a window learns that a machine takes updates (`node.update.v1` is published) and what an update
+    /// is signed for, also when the node's own `NodeOnline` (buffered across its restart) arrives after the hub's word on its link.
+    #[test]
+    fn a_machine_that_takes_updates_is_published_with_its_target_and_channel() {
+        use agora_protocol::v1::{NodeCapabilities, NodeCapabilitiesChanged};
+        let mut v = View::default();
+        v.apply(&ev(
+            RESERVED_HUB_ID,
+            1,
+            link("n1", true, NodeLinkReason::Opened, 1, 1),
+        ));
+        v.apply(&ev(
+            RESERVED_HUB_ID,
+            2,
+            Body::NodeCapabilitiesChanged(NodeCapabilitiesChanged {
+                node_id: "n1".into(),
+                generation: 1,
+                capabilities: Some(NodeCapabilities {
+                    names: vec![
+                        "task.dispatch".into(),
+                        agora_protocol::handshake::NODE_UPDATE_V1.into(),
+                    ],
+                }),
+            }),
+        ));
+        v.apply(&ev(
+            "n1",
+            3,
+            Body::NodeOnline(NodeOnline {
+                node_id: "n1".into(),
+                build: "0.3.50".into(),
+                release_target: "x86_64-unknown-linux-gnu".into(),
+                update_channel: "stable".into(),
+                ..Default::default()
+            }),
+        ));
+        let snap = crate::server::snapshot_of(&v, 3);
+        let n = snap.nodes.iter().find(|n| n.node_id == "n1").unwrap();
+        assert!(n.capabilities.as_ref().is_some_and(|c| c
+            .names
+            .iter()
+            .any(|x| x == agora_protocol::handshake::NODE_UPDATE_V1)));
+        assert_eq!(
+            (n.release_target.as_str(), n.update_channel.as_str()),
+            ("x86_64-unknown-linux-gnu", "stable")
+        );
     }
 
     fn link(node: &str, up: bool, reason: NodeLinkReason, generation: u64, heard: u64) -> Body {

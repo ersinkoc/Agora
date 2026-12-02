@@ -1,5 +1,6 @@
 import { StartApproval } from './components/StartApproval';
 import type { WorkspaceActions } from './components/WorkspaceCleanup';
+import type { UpdateActions } from './net/nodeUpdate';
 import type { InstallActions } from './components/AgentInstall';
 import { actionBytes, type InstallAction, type InstallFinished } from './net/agentInstall';
 import { HelperGrants, type HelperGrant } from './components/HelperGrants';
@@ -325,10 +326,10 @@ export function SettingsDemo({ section, onBack }: { section?: string; onBack: ()
 }
 
 // `pairing`: an owner's session (requests to join are shown here in full, not floating); `onStart` / `onNewTerminal`: a live link.
-export function MachinesPage({ machines, agents = [], onBack, onForget, focus, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces }: { focus?: string; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; workspaces?: WorkspaceActions }) {
+export function MachinesPage({ machines, agents = [], onBack, onForget, focus, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces, updates }: { focus?: string; machines: readonly MachineModel[]; agents?: readonly AgentTileModel[]; onBack: () => void; onForget?: (ids: string[], refuseReturn: boolean) => Promise<Map<string, string | undefined>>; pairing?: PairingUi; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; heldGrants?: (machine: string) => Promise<HelperGrant[]>; revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>; workspaces?: WorkspaceActions; updates?: UpdateActions }) {
   return (
     <PageFrame wide title={t('machines-title')} onBack={onBack}>
-      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} pairing={pairing} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} workspaces={workspaces} />
+      <NetworkView machines={machines} agents={agents} hubName={window.location.host} onForget={onForget} focus={focus} pairing={pairing} onStart={onStart} onNewTerminal={onNewTerminal} heldGrants={heldGrants} revokeHeld={revokeHeld} workspaces={workspaces} updates={updates} />
     </PageFrame>
   );
 }

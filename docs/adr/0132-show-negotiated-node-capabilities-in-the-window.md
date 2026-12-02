@@ -67,3 +67,4 @@ A machine whose current link is known to take tasks is offered again even if an 
 `apps/web/src/net/nodeCapabilities.test.ts`.
 
 2026-12-01: `workspaces.v1` (ADR-0064) and `prompt.startup` (ADR-0145, t-602) are published too.
+2026-12-02: `agents.install` (ADR-0142), `agent.sign_in.v1` (t-606) and `node.update.v1` (ADR-0019 Amendment A, t-645) are published too.

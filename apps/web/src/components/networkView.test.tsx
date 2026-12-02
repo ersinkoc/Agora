@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GALLERY_NOW, galleryMachineAgents, galleryMachines, galleryPairing } from '../fixtures';
 import { setLanguage } from '../i18n';
+import type { UpdateActions } from '../net/nodeUpdate';
 import type { MachineModel } from '../net/view';
 import { NetworkView } from './NetworkView';
 import type { PairingUi } from './Pairing';
@@ -246,5 +247,81 @@ describe('My machines in a browser', () => {
     const alert = dialog.querySelector('[role="alert"]') as HTMLElement;
     expect(alert.textContent).toBe('It is connected again, so it was not forgotten.');
     expect(alert.className).toContain('text-danger');
+  });
+});
+
+// ADR-0019 Amendment A (t-645): the update dialog is frozen when it is opened, so it lives through the machine's restart (offline, back
+// on the new version) and a put-back, and closes only when the person closes it.
+describe('updating a machine from its menu', () => {
+  let host: HTMLElement;
+  let root: Root;
+  beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+  afterEach(() => { act(() => root.unmount()); host.remove(); document.body.innerHTML = ''; });
+  const settle = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 0)); }); };
+  const strip = (s: string | null | undefined) => (s ?? '').replace(/[⁨⁩]/g, '');
+  const target = 'aarch64-apple-darwin';
+  const release = (version: string) => ({
+    version, channel: 'stable', manifest: new TextEncoder().encode(`{"version":"${version}"}\n`),
+    targets: [{ target, file: `agora-${target}`, size: 3, sha256: 'a'.repeat(64) }],
+  });
+  const mac = (over: Partial<MachineModel> = {}): MachineModel => ({
+    id: 'mac', name: 'mac', os: 'macos', online: true, agentsRunning: 1, lastSeenMs: NOW, build: '0.3.49', takesUpdates: true,
+    releaseTarget: target, updateChannel: 'stable', ...over,
+  });
+  const show = (m: MachineModel, updates: UpdateActions) =>
+    act(() => root.render(<NetworkView now={NOW} machines={[m]} agents={[]} hubName="h" updates={updates} />));
+  // The offer is worked out asynchronously (the manifest's SHA-256), so the menu is opened until it has the item.
+  const open = async () => {
+    const more = host.querySelector('#machine-mac button[aria-haspopup="menu"]') as HTMLButtonElement;
+    const item = () => [...document.querySelectorAll('[role="menuitem"]')].find((x) => strip(x.textContent) === 'Update to 0.3.50') as HTMLElement | undefined;
+    for (let i = 0; i < 100 && !item(); i++) {
+      if (more.getAttribute('aria-expanded') === 'true') act(() => more.click());
+      await settle();
+      act(() => more.click());
+    }
+    act(() => item()!.click());
+    await settle();
+  };
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  const confirm = () => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => strip(b.textContent) === 'Update to 0.3.50');
+  const close = () => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => strip(b.textContent) === 'Close') as HTMLButtonElement;
+
+  it('stays open through the restart, shows the new version, and closes only when closed', async () => {
+    const update = vi.fn(async () => {});
+    const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update };
+    show(mac({ update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 5 } }), updates); // an earlier attempt's word
+    await settle();
+    await open();
+    expect(strip(dialog()?.textContent)).toContain('Update mac to 0.3.50');
+    await act(async () => { confirm()!.click(); });
+    await settle();
+    expect(update).toHaveBeenCalledWith('mac', expect.objectContaining({ version: '0.3.50' }));
+    expect(strip(dialog()?.textContent)).toContain('The machine is checking the update'); // not the earlier put-back
+    show(mac({ online: false, update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 9 } }), updates);
+    await settle();
+    expect(strip(dialog()?.textContent)).toContain('Restarting its node with the new version');
+    show(mac({ build: '0.3.50', update: { version: '0.3.50', stage: 'done', code: '', atMs: 12 } }), updates);
+    await settle();
+    expect(strip(dialog()?.textContent)).toContain('The machine runs 0.3.50 now.');
+    act(() => close().click());
+    expect(dialog()).toBeNull();
+  });
+
+  it('after a put-back it says so and never offers a fresh confirm by itself', async () => {
+    const updates: UpdateActions = { releases: async () => ({ releases: [release('0.3.50')], hubVersion: '0.3.50' }), update: async () => {} };
+    show(mac(), updates);
+    await settle();
+    await open();
+    await act(async () => { confirm()!.click(); });
+    await settle();
+    show(mac({ online: false, update: { version: '0.3.50', stage: 'restarting', code: '', atMs: 9 } }), updates);
+    await settle();
+    show(mac({ update: { version: '0.3.50', stage: 'put_back', code: '', atMs: 20 } }), updates);
+    await settle();
+    expect(strip(dialog()?.textContent)).toContain('went back to the version it ran');
+    expect(confirm()).toBeUndefined();
+    act(() => close().click());
+    await settle();
+    expect(dialog()).toBeNull();
   });
 });

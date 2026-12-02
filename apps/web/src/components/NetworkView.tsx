@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNod
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
+import { MachineUpdate } from './MachineUpdate';
+import { offerFor, updatable, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { Menu } from '../layout/Menu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
@@ -23,7 +25,7 @@ import { isolated } from './pairChoice';
 // everywhere. Nothing here moves on its own: the old diagram's animated links are gone (visual-language.md, "nothing decorative loops").
 // ADR-0073: machines not seen for a day are listed apart, as old, folded; an offline machine can be forgotten, and the old ones cleaned
 // up in one go (`onForget` absent: no such actions, as in the demo). `now` fixes the clock (the gallery); by default it ticks every 5 s.
-export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces }: {
+export function NetworkView({ machines: all, agents, hubName, onForget, focus, now: clock, pairing, onStart, onNewTerminal, heldGrants, revokeHeld, workspaces, updates }: {
   /** ADR-0119: the standing grants a machine keeps for other machines' agents, and ending one there. */
   heldGrants?: (machine: string) => Promise<HelperGrant[]>;
   revokeHeld?: (machine: string, grant: HelperGrant) => Promise<void>;
@@ -39,9 +41,31 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   onNewTerminal?: (node: string) => void;
   /** ADR-0064 decision 3: the owner's clean-up of a machine's workspaces (signed by this device). Absent: not offered. */
   workspaces?: WorkspaceActions;
+  /** ADR-0019 Amendment A (t-645): the owner's updates of a machine from the hub's releases (signed by this device). Absent: not offered. */
+  updates?: UpdateActions;
 }) {
   const [ticked, setTicked] = useState(() => Date.now());
   const [cleaning, setCleaning] = useState<MachineModel>();
+  // The release each machine can be updated to (from the hub's list, never newer than the hub), and the update opened from a machine's
+  // menu: frozen when it is opened (the machine, the release and the hub's version), so the dialog outlives the machine's restart, a new
+  // list and a put-back, and closes only when the person closes it.
+  const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer> }>();
+  const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string }>();
+  const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
+  useEffect(() => {
+    if (!updates || !updateKey) { setOffers(undefined); return; }
+    let live = true;
+    void updates.releases().then(async ({ releases, hubVersion }) => {
+      const byMachine = new Map<string, UpdateOffer>();
+      for (const m of all.filter(updatable)) {
+        const o = await offerFor(releases, m.build ?? '', m.releaseTarget ?? '', m.updateChannel ?? '', hubVersion);
+        if (o) byMachine.set(m.id, o);
+      }
+      if (live) setOffers({ hubVersion, byMachine });
+    }, () => { if (live) setOffers(undefined); });
+    return () => { live = false; };
+  }, [updates, updateKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const updating = opened ? (all.find((m) => m.id === opened.machine.id) ?? opened.machine) : undefined;
   const now = clock ?? ticked;
   // Arriving from the command palette: the machine asked for is brought into view and focused.
   useEffect(() => { if (focus) { const el = document.getElementById(`machine-${focus}`); el?.scrollIntoView?.({ block: 'center' }); el?.focus({ preventScroll: true }); } }, [focus, all.length]);
@@ -100,6 +124,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         <MachineCard m={m} now={now} focused={focus === m.id} agents={agents.filter((a) => machineKey(a) === m.id)} share={totalMem > 0 && m.memoryBytes ? m.memoryBytes / totalMem : undefined}
           onForget={onForget ? () => setForgetting({ list: [m], cleanup: false }) : undefined} onStart={onStart} onNewTerminal={onNewTerminal}
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
+          updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g) } : undefined} />
       </li>)}
@@ -124,6 +149,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
       </ul>
       {onForget && <div className="flex justify-end"><Button onClick={() => setForgetting({ list: old, cleanup: true })}>{t('old-machines-cleanup')}</Button></div>}
     </details>}
+    {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} actions={updates} onClose={() => setOpened(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
@@ -134,9 +160,11 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
   return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
 }
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, colour }: {
+function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
+  /** ADR-0019 Amendment A (t-645): the release this machine can be updated to, and opening its update. */
+  updateTo?: string; onUpdate?: () => void;
   /** ADR-0113 amendment: the machine's frame colour, when the window shows one (two machines or more). */
   colour?: MachineColour;
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void> };
@@ -179,6 +207,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
           { label: t('machine-copy-id'), run: () => { void navigator.clipboard?.writeText(m.id).catch(() => {}); } },
           { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
           ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
+          ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),
         ]}><Icon name="more" /></Menu>
       </div>
     </> : <>
