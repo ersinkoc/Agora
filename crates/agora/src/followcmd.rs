@@ -156,7 +156,17 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
         let before = held.dir().join(format!("ca.pem.before-{}", r.epoch));
         let pinned_ok = agora_platform::write_private(&before, pinned.as_bytes()).is_ok()
             && agora_platform::write_private(&held.dir().join("ca.pem"), r.ca_cert_pem.as_bytes())
-                .is_ok();
+                .is_ok()
+            // The folder's own address follows (the old one kept beside the CA before), so a renewal and a later start reach the new hub.
+            && hub_record::first_url(&r).is_none_or(|url| {
+                if let Some(old) = read("url") {
+                    let _ = agora_platform::write_private(
+                        &held.dir().join(format!("url.before-{}", r.epoch)),
+                        old.as_bytes(),
+                    );
+                }
+                agora_platform::write_private(&held.dir().join("url"), url.as_bytes()).is_ok()
+            });
         if !pinned_ok {
             // The kept record pins its CA at the node's next dial (`hub_record::reconcile`).
             say.err(key!("cli-follow-failed"), &[]);

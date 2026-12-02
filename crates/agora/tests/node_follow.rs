@@ -183,6 +183,15 @@ fn a_record_is_followed_only_with_its_fingerprint_confirmed() {
         std::fs::read_to_string(m.home.join("link").join("ca.pem.before-2")).unwrap(),
         m.old_ca
     );
+    // The link folder's own address is the new hub's now (a renewal dials it); the old one kept beside the CA before.
+    assert_eq!(
+        std::fs::read_to_string(m.home.join("link").join("url")).unwrap(),
+        "wss://mac.local:7443"
+    );
+    assert_eq!(
+        std::fs::read_to_string(m.home.join("link").join("url.before-2")).unwrap(),
+        "wss://old.local:7443"
+    );
     // Again: already followed.
     let (code, out) = follow(&m, &[f, "--yes", "--fingerprint", &r.ca_fingerprint]);
     assert_eq!(code, 0, "{out}");

@@ -1011,9 +1011,10 @@ impl CertSource for Renewer {
         read(&self.dir, "ca.pem")
     }
 
-    fn pin_ca(&self, ca_pem: &str, epoch: u64) -> io::Result<()> {
+    fn pin_ca(&self, ca_pem: &str, epoch: u64, url: Option<&str>) -> io::Result<()> {
         let _guard = (self.hold)()?;
-        // The CA before, for diagnostics only: never read for trust (docs/design/hub-takeover.md).
+        // The CA before: never read by a dial that serves, only by the proof-only notify of the old hub (`hub_notify`), and deleted 90
+        // days after (docs/design/hub-takeover.md).
         if let Some(before) = read(&self.dir, "ca.pem") {
             self.ops.write(
                 &self.dir.join(format!("ca.pem.before-{epoch}")),
@@ -1022,6 +1023,17 @@ impl CertSource for Renewer {
         }
         self.ops
             .write(&self.dir.join("ca.pem"), ca_pem.as_bytes())?;
+        // The folder's own address follows: a renewal (which dials it) and a later start reach the new hub, not the old one. The old one
+        // is kept beside the CA before.
+        if let Some(url) = url {
+            if let Some(before) = read(&self.dir, "url") {
+                let _ = self.ops.write(
+                    &self.dir.join(format!("url.before-{epoch}")),
+                    before.as_bytes(),
+                );
+            }
+            self.ops.write(&self.dir.join("url"), url.as_bytes())?;
+        }
         self.log(format!(
             "link: following hub epoch {epoch}: its certificate authority is now the one pinned"
         ));
@@ -1336,7 +1348,10 @@ mod tests {
         // Not due, the pin unmoved: nothing asked.
         assert_eq!(r.tick().0, Outcome::Idle);
         assert_eq!(asked.load(Ordering::Relaxed), 0);
-        r.pin_ca(&new_ca.pem, 2).unwrap();
+        r.pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"))
+            .unwrap();
+        assert_eq!(read_file(&j.dir, "url"), "wss://mac.local:7443");
+        assert_eq!(read_file(&j.dir, "url.before-2"), "wss://localhost:1");
         assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem);
         assert_eq!(read_file(&j.dir, "ca.pem.before-2"), j.ca.pem);
         assert_eq!(r.current_ca(), Some(new_ca.pem.clone()));

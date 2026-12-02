@@ -315,9 +315,10 @@ pub fn offer(
         );
         // Then the pin: a crash between the two is finished by `reconcile` before the next dial.
         if let Some(pin) = pin {
-            pin.pin_ca(&r.ca_cert_pem, r.epoch).map_err(|_| {
-                Error::new(ErrorCode::Internal).with("incident_id", "hub-record-pin")
-            })?;
+            pin.pin_ca(&r.ca_cert_pem, r.epoch, first_url(r).as_deref())
+                .map_err(|_| {
+                    Error::new(ErrorCode::Internal).with("incident_id", "hub-record-pin")
+                })?;
             crate::log_line!(
                 "hub record: following epoch {} at a new certificate authority",
                 r.epoch
@@ -350,12 +351,19 @@ pub fn reconcile(
     if !crate::device_trust::verifies(&key, &signed_message(&r), &r.signature) {
         return None;
     }
-    pin.pin_ca(&r.ca_cert_pem, r.epoch).ok()?;
+    pin.pin_ca(&r.ca_cert_pem, r.epoch, first_url(&r).as_deref())
+        .ok()?;
     crate::log_line!(
         "hub record: finished following epoch {} (its certificate authority pinned)",
         r.epoch
     );
     Some(r.ca_cert_pem)
+}
+
+/// ADR-0086 step 3: the `wss://` URL of a record's first address: what the link folder's own address becomes when a takeover's
+/// record moves the pin.
+pub fn first_url(r: &HubRecord) -> Option<String> {
+    r.addresses.first().map(|a| format!("wss://{a}"))
 }
 
 /// ADR-0086 step 3: the epoch of the hub this node last completed a handshake with (`Welcome.hub_epoch`), in its data folder, so
@@ -679,7 +687,7 @@ mod tests {
         fn current_ca(&self) -> Option<String> {
             self.0.lock().unwrap().last().map(|(pem, _)| pem.clone())
         }
-        fn pin_ca(&self, ca_pem: &str, epoch: u64) -> std::io::Result<()> {
+        fn pin_ca(&self, ca_pem: &str, epoch: u64, _url: Option<&str>) -> std::io::Result<()> {
             self.0.lock().unwrap().push((ca_pem.to_string(), epoch));
             Ok(())
         }

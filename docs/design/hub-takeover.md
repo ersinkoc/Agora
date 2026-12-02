@@ -99,7 +99,9 @@ since B issues from the new CA, the node's old client certificate is B's to chec
   the folder never pins a CA without the record that names it;
 - the node dials the record's addresses first after a takeover (the link's own URL, the old hub's, last);
 - the certificate the old CA issued is renewed at once through ADR-0085's `RenewRequest` (`cert_renew::issued_by`), not when a
-  third of its life is left; the new hub takes it meanwhile only as a known (serial, key) pair.
+  third of its life is left; the new hub takes it meanwhile only as a known (serial, key) pair;
+- the link folder's own address (`url`) becomes the record's first address when the pin moves (the old one kept as
+  `url.before-<E>`), so a renewal, which dials it, and a later start reach the new hub rather than the old one.
 
 **The epoch floor** (change 4): after a takeover (a followed epoch of 2 or more), the node refuses **any** hub whose
 `Welcome.hub_epoch` is below the epoch it follows, whatever certificate the hub presented, with `hub.superseded` in its link state.

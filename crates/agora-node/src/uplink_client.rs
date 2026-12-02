@@ -173,8 +173,9 @@ pub trait CertSource: Send + Sync {
         None
     }
     /// ADR-0086 step 3: pins `ca_pem` alone in the link folder (written whole), keeping the one before as `ca.pem.before-<epoch>`,
-    /// which is never read for trust. Only after the takeover's record that names this CA was verified and kept.
-    fn pin_ca(&self, _ca_pem: &str, _epoch: u64) -> std::io::Result<()> {
+    /// which is never read for trust, and (with `url`) makes the folder's own address the new hub's, so a renewal and a later start
+    /// dial it, not the old hub. Only after the takeover's record that names this CA was verified and kept.
+    fn pin_ca(&self, _ca_pem: &str, _epoch: u64, _url: Option<&str>) -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     }
     /// ADR-0086 step 3: the CA pinned before epoch `epoch`'s takeover (`ca.pem.before-<epoch>`) and when it was set aside: read **only**
