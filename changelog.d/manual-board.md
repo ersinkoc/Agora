@@ -1,0 +1,1 @@
+- Use `agora manual board` for the project task board, dispatch, Review, and the web and terminal controls.

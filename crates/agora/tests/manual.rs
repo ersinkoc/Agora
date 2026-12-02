@@ -4,13 +4,14 @@
 
 use std::process::{Command, Output, Stdio};
 
-const TOPICS: [&str; 8] = [
+const TOPICS: [&str; 9] = [
     "scripting",
     "themes",
     "layouts",
     "keys",
     "plugins",
     "mesh",
+    "board",
     "files",
     "github",
 ];
@@ -97,6 +98,21 @@ fn a_topic_prints_as_it_is_written() {
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(v["id"], "mesh");
     assert!(v["text"].as_str().unwrap().starts_with("# Mesh"));
+}
+
+#[test]
+fn the_board_topic_prints_the_same_manual_in_text_and_json() {
+    let file = include_str!("../../../docs/manual/board.md");
+    let plain = run(&["manual", "board"]);
+    assert!(plain.status.success());
+    assert_eq!(text(&plain.stdout), file.replace("\r\n", "\n"));
+
+    let json = run(&["manual", "board", "--json"]);
+    assert!(json.status.success());
+    let board: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(board["id"], "board");
+    assert_eq!(board["text"].as_str(), Some(file));
+    assert!(board["summary"].as_str().unwrap().contains("task board"));
 }
 
 #[test]

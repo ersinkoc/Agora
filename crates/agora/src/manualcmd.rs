@@ -27,7 +27,7 @@ pub(crate) struct Topic {
 }
 
 /// Every topic, in the order the list shows them.
-pub(crate) static TOPICS: [Topic; 8] = [
+pub(crate) static TOPICS: [Topic; 9] = [
     Topic {
         id: "scripting",
         summary: key!("cli-manual-topic-scripting"),
@@ -57,6 +57,11 @@ pub(crate) static TOPICS: [Topic; 8] = [
         id: "mesh",
         summary: key!("cli-manual-topic-mesh"),
         text: include_str!("../../../docs/manual/mesh.md"),
+    },
+    Topic {
+        id: "board",
+        summary: key!("cli-manual-topic-board"),
+        text: include_str!("../../../docs/manual/board.md"),
     },
     Topic {
         id: "files",
@@ -731,14 +736,15 @@ mod tests {
     }
 
     #[test]
-    fn the_mesh_example_calls_real_tools_with_real_arguments() {
+    fn the_mesh_and_board_examples_call_real_tools_with_real_arguments() {
         let tools = mesh_tools();
-        let calls: Vec<Value> = blocks(topic("mesh"))
+        let calls: Vec<Value> = ["mesh", "board"]
             .into_iter()
+            .flat_map(|id| blocks(topic(id)))
             .filter(|(info, _)| info == "json mcp-calls")
             .flat_map(|(_, b)| serde_json::from_str::<Vec<Value>>(&b).unwrap())
             .collect();
-        assert_eq!(calls.len(), 3);
+        assert_eq!(calls.len(), 8);
         for c in calls {
             let name = c["name"].as_str().unwrap();
             let tool = tools
