@@ -2639,6 +2639,47 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// G022: inside a batch `inbox_wait` is refused (-32602, `data.field = "batch"`) whether or not messages are waiting, as the spec
+    /// says; before, it was answered when a message was already after `since`. The messages stay for the next `inbox`.
+    #[test]
+    fn inbox_wait_in_a_batch_is_refused_whatever_the_inbox_holds() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir, a, b) = two_agents("batchwait");
+        let mut cb = Wire::open(&b);
+        cb.initialize("2025-06-18");
+        let mut ca = Wire::open(&a);
+        ca.initialize("2025-03-26");
+        let batch = |ca: &mut Wire, args: Value| {
+            ca.send(&json!([{"jsonrpc":"2.0","id":21,"method":"ping"},
+                {"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"inbox_wait","arguments":args}}]).to_string());
+            let answers = ca.next(Duration::from_secs(2)).unwrap();
+            let answers = answers.as_array().unwrap().clone();
+            assert!(answers.iter().any(|x| x["id"] == 21), "{answers:?}");
+            answers.into_iter().find(|x| x["id"] == 22).unwrap()
+        };
+        let empty = batch(&mut ca, json!({}));
+        assert_eq!(rpc_error_code(&empty), -32602, "{empty}");
+        assert_eq!(empty["error"]["data"]["field"], "batch");
+        cb.send(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"send_message","arguments":{"to": "a1", "body": "hi"}}}).to_string());
+        assert_eq!(cb.answer()["id"], 3);
+        for args in [
+            json!({"since": "m-1"}),
+            json!({"since": "m-1", "timeout_s": 5}),
+        ] {
+            let waiting = batch(&mut ca, args);
+            assert_eq!(rpc_error_code(&waiting), -32602, "{waiting}");
+            assert_eq!(waiting["error"]["data"]["field"], "batch");
+        }
+        // Left unread: a plain `inbox` still has it.
+        ca.send(&json!({"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"inbox","arguments":{"since": "m-1"}}}).to_string());
+        let got = ca.next(Duration::from_secs(2)).unwrap();
+        let items = agora_mesh::mcp::tool_result_value(&got["result"]).unwrap();
+        assert_eq!(items[0]["body"], "hi", "{got}");
+        done(server, dir);
+    }
+
     /// The maintainer's decision (2026-11-27): a person's input ends the agent's `inbox_wait` at once, with what its inbox holds, so its
     /// turn ends and it reads what the person wrote. Another agent's input does not; a wait begun after the input waits as before.
     #[test]

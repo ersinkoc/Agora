@@ -751,6 +751,19 @@ pub(super) fn routed_in_batch(
     mesh: &Arc<Mutex<Mesh>>,
     links: &Links<'_>,
 ) -> Step {
+    // G022: refused before it is routed, whether or not messages are waiting (they stay for the next `inbox` or `inbox_wait`), so
+    // the same call never flips between a result and a refusal with what the inbox holds.
+    if let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(text) {
+        if method == "tools/call"
+            && params.get("name").and_then(Value::as_str) == Some("inbox_wait")
+        {
+            return Step::Reply(Message::ErrorResponse {
+                id,
+                code: agora_mesh::mcp::invalid_params_error(),
+                data: Some(json!({"field": "batch"})),
+            });
+        }
+    }
     s.in_batch = true;
     let step = route(text, s, mesh, links);
     s.in_batch = false;
