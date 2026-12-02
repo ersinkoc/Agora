@@ -201,3 +201,39 @@ it('prefers the inspected workspace identity without hiding tasks recorded under
   const existingBoard = boards(withLegacyTask).find(board => board.projectId === 'git-id');
   expect(existingBoard).toMatchObject({ folders: [{ path: '/work/repo' }], tasks: [{ title: 'Existing task' }] });
 });
+
+// The maintainer (2026-12-02): agents in worktrees must read as the same project. A worktree the node made for one agent is named
+// after that agent; the agent's project is still the folder people opened, on the same machine first.
+describe('an agent in a worktree the node made', () => {
+  it("shows its project's name, not its worktree's folder", () => {
+    const view = fromSnapshot({
+      nodes: [{ nodeId: 'n', hostname: 'Laptop' }, { nodeId: 'm', hostname: 'Mac' }],
+      checkouts: [{ checkoutId: 'm/c', nodeId: 'm', projectId: 'p', path: '/Users/me/Agora-mac' }],
+      workspaces: [
+        { workspaceId: 'n/main', nodeId: 'n', projectId: 'p', path: '/home/me/agora', gitRoot: '/home/me/agora' },
+        { workspaceId: 'n/wt', nodeId: 'n', projectId: 'p', path: '/home/me/.agora/worktrees/codex-1a2', gitRoot: '/home/me/.agora/worktrees/codex-1a2', branch: 'agent/codex-1a2', managedWorktree: true },
+        { workspaceId: 'm/wt', nodeId: 'm', projectId: 'p', path: '/Users/me/.agora/worktrees/shell-9f0', gitRoot: '/Users/me/.agora/worktrees/shell-9f0', managedWorktree: true },
+        { workspaceId: 'n/lone', nodeId: 'n', projectId: 'q', path: '/home/me/.agora/worktrees/codex-777', gitRoot: '/home/me/.agora/worktrees/codex-777', managedWorktree: true },
+      ],
+      agents: [
+        { agentId: 'n/a', nodeId: 'n', kind: 'codex', running: true },
+        { agentId: 'n/b', nodeId: 'n', kind: 'codex', running: true },
+        { agentId: 'm/c', nodeId: 'm', kind: 'shell', running: true },
+        { agentId: 'n/d', nodeId: 'n', kind: 'codex', running: true },
+      ],
+      agentWorkspaces: [
+        { agentId: 'n/a', workspaceId: 'n/main' }, { agentId: 'n/b', workspaceId: 'n/wt' },
+        { agentId: 'm/c', workspaceId: 'm/wt' }, { agentId: 'n/d', workspaceId: 'n/lone' },
+      ],
+    });
+    const byId = new Map(tiles(view).map((t) => [t.id, t]));
+    expect(byId.get('n/a')?.project).toBe('agora');
+    // The worktree keeps its own folder and branch; only the project it belongs to is named after the project.
+    expect([byId.get('n/b')?.project, byId.get('n/b')?.workspace, byId.get('n/b')?.branch]).toEqual(['agora', '/home/me/.agora/worktrees/codex-1a2', 'agent/codex-1a2']);
+    // Another machine's own name for the project.
+    expect(byId.get('m/c')?.project).toBe('Agora-mac');
+    // No other folder of the project is known: the worktree's own name, as before.
+    expect(byId.get('n/d')?.project).toBe('codex-777');
+    expect(new Set([byId.get('n/a')?.projectId, byId.get('n/b')?.projectId, byId.get('m/c')?.projectId])).toEqual(new Set(['p']));
+  });
+});

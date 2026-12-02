@@ -924,6 +924,16 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
   const waiting = new Set([...v.approvals.values()].map((a) => a.agentId));
   const sharingCounts = new Map<string, number>();
   for (const [id, agent] of v.agents) { const workspace = v.agentWorkspaces.get(id); if (agent.running && workspace) sharingCounts.set(workspace, (sharingCounts.get(workspace) ?? 0) + 1); }
+  // A project's name as people know it: the folder of a checkout or an opened workspace, never a worktree the node made for one agent
+  // (its folder is named after that agent). An agent in such a worktree shows its project's name, so it reads as the same project.
+  // The same machine's name for it first (a project may sit in differently named folders on two machines).
+  const projectNames = new Map<string, string>();
+  const nameProject = (nodeId: string, projectId: string, path: string) => {
+    if (!projectId || !path) return;
+    for (const key of [`${nodeId}\0${projectId}`, projectId]) if (!projectNames.has(key)) projectNames.set(key, lastSegment(path));
+  };
+  for (const w of v.workspaces.values()) if (!w.managed) nameProject(w.nodeId, w.projectId, w.gitRoot || w.path);
+  for (const c of v.checkouts.values()) nameProject(c.nodeId, c.projectId, c.path);
   const list = [...v.agents.entries()].map(([id, a]) => {
     const i = hash(id) % ACCENTS.length;
     const node = v.nodes.get(a.nodeId);
@@ -932,7 +942,10 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
     const selected = workspaceId ? v.workspaces.get(workspaceId) : undefined;
     const sharing = !!workspaceId && (sharingCounts.get(workspaceId) ?? 0) > 1;
     const workspace = selected ? selected.path : wt ? workspaceName(v, wt) : a.interrupted?.folder ?? '';
-    const project = selected ? lastSegment(selected.gitRoot || selected.path) : wt ? lastSegment(v.checkouts.get(wt.checkoutId)?.path ?? '') : '';
+    const project = selected
+      ? (selected.managed ? projectNames.get(`${selected.nodeId}\0${selected.projectId}`) ?? projectNames.get(selected.projectId) : undefined)
+        ?? lastSegment(selected.gitRoot || selected.path)
+      : wt ? lastSegment(v.checkouts.get(wt.checkoutId)?.path ?? '') : '';
     const branch = selected?.branch || wt?.branch || '';
     // A closed agent is finished, whatever state it had when its machine lost it (a blocked one that ended is not waiting for anyone).
     const state = !a.running ? 'finished' : waiting.has(id) ? 'needs-you' : uiState(a.state);
