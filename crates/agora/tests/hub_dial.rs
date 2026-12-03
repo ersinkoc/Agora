@@ -525,6 +525,139 @@ fn the_terminal_console_answers_an_approval_with_its_own_key_through_the_hub() {
 }
 
 #[test]
+/// ADR-0028 Amendment A, end to end: on a machine whose policy says `approvals.signed_detail = required`, the request reaches the
+/// console through the hub with `signed_detail`; an answer signed the older way (v1) is refused as `approval.signature_required` and the
+/// request keeps waiting; the console's own answer, over `agora-approval-v2`, is taken.
+fn a_machine_that_requires_signed_detail_takes_the_consoles_v2_answer_and_refuses_v1() {
+    use agora_node::control::Client;
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use agora_tui::client::{Hub as ConsoleHub, Session, Update};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let hub = hubside("node-test");
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("console-approve-v2");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    let fake = fake_agent_bin::path_buf();
+    std::fs::write(
+        manifests.join("ad.toml"),
+        format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake.to_string_lossy()),
+    )
+    .unwrap();
+
+    // This console's key; the machine's owner trusts it the way `agora node trust` does.
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &device.id,
+        &device.public_key_hex(),
+    )
+    .unwrap();
+    std::fs::write(
+        data.join(agora_node::daemon::POLICY_FILE),
+        "approvals.signed_detail = required\n",
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "node-test".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data,
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    wait("the node to be online in the hub", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get("node-test")
+            .is_some_and(|n| n.online)
+    });
+
+    // The adapter agent asks for something; the machine now waits for a signed answer.
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let started = local
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "adapted".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    local
+        .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: s.agent_id,
+            text: "ask".into(),
+        }))
+        .unwrap()
+        .unwrap();
+
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    let (mut session, snapshot) = loop {
+        let mut session = Session::connect(&console, "client-token").unwrap();
+        if let Update::Snapshot(s) = session.next(Duration::from_secs(2)) {
+            if !s.approvals.is_empty() {
+                break (session, *s);
+            }
+        }
+        assert!(
+            Instant::now() < end,
+            "the approval never reached the console"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(node.approvals.pending_count(), 1);
+
+    // The machine said it verifies the words, and the hub relayed it into the console's snapshot.
+    assert!(
+        snapshot.approvals[0].signed_detail,
+        "{:?}",
+        snapshot.approvals[0]
+    );
+    // An answer signed the older way (a console that does not know the field) is refused, and nothing is spent.
+    let mut older = snapshot.clone();
+    older.approvals[0].signed_detail = false;
+    assert_eq!(
+        session.resolve_first_approval(&older, &device, true),
+        Err("approval.signature_required".to_string())
+    );
+    assert_eq!(node.approvals.pending_count(), 1);
+    // The console's own answer names what it showed (v2) and is taken.
+    assert_eq!(
+        session.resolve_first_approval(&snapshot, &device, true),
+        Ok(true)
+    );
+    wait("the machine to take the answer", || {
+        node.approvals.pending_count() == 0
+    });
+    drop(node);
+}
+
+#[test]
 fn the_terminal_console_opens_an_agents_terminal_through_the_hub_types_into_it_and_leaves() {
     use agora_node::control::Client;
     use agora_protocol::v1::{self, command_request::Command as Cmd};

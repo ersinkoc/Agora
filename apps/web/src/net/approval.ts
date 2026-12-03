@@ -164,6 +164,8 @@ export function approvalFailureKey(code: string | undefined): string {
     case 'approval.scope_forbidden': return 'approval-scope-forbidden';
     case 'approval.scope_unavailable': return 'approval-scope-unavailable';
     case 'approval.adapter_outdated': return 'approval-adapter-outdated';
+    // ADR-0028 Amendment A: the machine requires the answer to name what was read, and it was signed the older way.
+    case 'approval.signature_required': return 'approval-signature-required';
     // ADR-0110: the agent did not take the answer in time (it may still be working), or it stopped.
     case 'adapter.no_answer': return 'approval-no-answer';
     case 'adapter.agent_exited': return 'approval-agent-exited';
@@ -221,19 +223,35 @@ export async function newDevice(store: KeyStore, subtle: SubtleCrypto = crypto.s
 }
 
 // WebCrypto returns the 64-byte r||s form the node verifies.
+// The signature of a single decision. ADR-0028 Amendment A: when the machine said `signedDetail`, over `agora-approval-v2` (the action
+// and the detail exactly as shown); otherwise over `agora-approval-v1`, as every machine before it takes.
 export async function signApproval(
   device: Device,
   nodeId: string,
   approvalId: string,
   approved: boolean,
+  shown?: { action: string; detail: string },
   subtle: SubtleCrypto = crypto.subtle,
 ): Promise<Uint8Array> {
-  const sig = await subtle.sign(
-    { name: 'ECDSA', hash: 'SHA-256' },
-    device.keys.privateKey,
-    signedMessage(nodeId, approvalId, approved) as BufferSource,
-  );
+  const message = shown
+    ? await signedMessageV2(nodeId, approvalId, approved, shown.action, shown.detail, subtle)
+    : signedMessage(nodeId, approvalId, approved);
+  const sig = await subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, message as BufferSource);
   return new Uint8Array(sig);
+}
+
+/** ADR-0028 Amendment A: the bytes of a single decision that names what was read: `agora-approval-v2`, one NUL, then F(node_id)
+ * F(approval_id) F(verdict) F(action) F(sha256(detail)), where F(x) is the UTF-8 byte length of x, `:`, then x, the verdict `1` or `0`
+ * and the hash in lowercase hex (crates/agora-node/src/approvals.rs `signed_message_v2`, vectors in
+ * schema/fixtures/signing/approval-v2.json). The action and the detail are used exactly as the machine announced them. */
+export async function signedMessageV2(
+  nodeId: string, approvalId: string, approved: boolean, action: string, detail: string,
+  subtle: SubtleCrypto = crypto.subtle,
+): Promise<Uint8Array> {
+  const enc = new TextEncoder();
+  const hash = toHex(new Uint8Array(await subtle.digest('SHA-256', enc.encode(detail) as BufferSource)));
+  const body = [nodeId, approvalId, approved ? '1' : '0', action, hash].map((f) => `${enc.encode(f).length}:${f}`).join('');
+  return Uint8Array.from([...enc.encode('agora-approval-v2'), 0, ...enc.encode(body)]);
 }
 
 // The signature of a decision on a start request (ADR-0057).

@@ -404,7 +404,7 @@ export function App() {
           ? signRemoteStart(device, a.node, remote.originNode, remote.originAgent, a.localId, approved, remoteGrant, a.detail)
           : a.start
             ? signStart(device, a.node, a.localId, approved, helperGrant, helpersMayStart, a.detail)
-            : signApproval(device, a.node, a.localId, approved)));
+            : signApproval(device, a.node, a.localId, approved, a.signedDetail ? { action: a.action, detail: a.detail } : undefined)));
       if (!fields) { setNotice('approval-scope-unavailable'); return false; }
       const { signature } = fields;
       // What this window answered, kept before the answer goes so a switch applied at once is still known as approved here.

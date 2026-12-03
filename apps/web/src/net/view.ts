@@ -174,7 +174,8 @@ function addUsage(a: AgentV, u: Record<string, any>): void {
 }
 export interface CheckoutV { nodeId: string; projectId: string; path: string }
 // ADR-0101: `scopes`, `alwaysLabel` and `alwaysOptionId` as the machine announced them (after its policy).
-export interface ApprovalV { agentId: string; action: string; detail: string; expiresAtMs: number; scopes?: number[]; alwaysLabel?: string; alwaysOptionId?: string }
+// ADR-0028 Amendment A: `signedDetail`, the machine verifies a single decision over `agora-approval-v2` (the action and the detail's hash).
+export interface ApprovalV { agentId: string; action: string; detail: string; expiresAtMs: number; scopes?: number[]; alwaysLabel?: string; alwaysOptionId?: string; signedDetail?: boolean }
 
 // ADR-0101: the always fields of a request as they came (nothing trimmed: an always answer is signed over them exactly).
 const alwaysFields = (p: { scopes?: readonly (number | null)[] | null; alwaysLabel?: string | null; alwaysOptionId?: string | null }): Pick<ApprovalV, 'scopes' | 'alwaysLabel' | 'alwaysOptionId'> =>
@@ -376,7 +377,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   }
   for (const p of s.approvals ?? []) {
     v.approvals.set(p.approvalId ?? '', {
-      agentId: p.agentId ?? '', action: p.action ?? '', detail: p.detail ?? '', expiresAtMs: num(p.expiresAtMs), ...alwaysFields(p),
+      agentId: p.agentId ?? '', action: p.action ?? '', detail: p.detail ?? '', expiresAtMs: num(p.expiresAtMs), ...alwaysFields(p), ...(p.signedDetail ? { signedDetail: true } : {}),
     });
   }
   for (const row of s.taskHandoffDeliveries ?? []) recordHandoff(v, row);
@@ -809,7 +810,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'approvalRequested': {
       const b = e.approvalRequested;
       if (v.resolved?.get(producer)?.has(b.approvalId ?? '')) break;
-      v.approvals.set(q(b.approvalId), { agentId: q(b.agentId), action: b.action ?? '', detail: b.detail ?? '', expiresAtMs: num(b.expiresAtMs), ...alwaysFields(b) });
+      v.approvals.set(q(b.approvalId), { agentId: q(b.agentId), action: b.action ?? '', detail: b.detail ?? '', expiresAtMs: num(b.expiresAtMs), ...alwaysFields(b), ...(b.signedDetail ? { signedDetail: true } : {}) });
       break;
     }
     case 'approvalResolved': {
@@ -1040,6 +1041,7 @@ export interface ApprovalModel {
   skip?: SkipRequest; // ADR-0090 Amendment A: what an `agent.skip_permissions` request says, read strictly
   skipUnknown?: boolean; // the action is that kind but the card is not the shape this window expects: nothing is signed
   always?: AlwaysOffer; // ADR-0101: the request offers an answer the agent remembers (and maybe only that)
+  signedDetail?: boolean; // ADR-0028 Amendment A: a single decision is signed over `agora-approval-v2` (the action and the detail as shown)
 }
 
 // An agent's request to start another (ADR-0057), read from the approval's detail. Every field is the asking agent's text: shown, never
@@ -1117,6 +1119,7 @@ export function approvalList(v: View): ApprovalModel[] {
         start: startRequest(a.action, a.detail),
         ...(a.scopes ? (() => { const o = alwaysOffer(a.action, a.scopes, a.alwaysLabel ?? '', a.alwaysOptionId ?? ''); return o ? { always: o } : {}; })() : {}),
         ...skipFields(skipOf(a.action, a.detail, at < 0 ? '' : id.slice(0, at), a.agentId)),
+        ...(a.signedDetail ? { signedDetail: true } : {}),
       };
     })
     .sort((a, b) => a.expiresAtMs - b.expiresAtMs);

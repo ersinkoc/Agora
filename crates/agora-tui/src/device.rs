@@ -61,6 +61,31 @@ pub fn approval_message(node_id: &str, approval_id: &str, approved: bool) -> Vec
     m
 }
 
+/// ADR-0028 Amendment A: the bytes a device signs to decide a single request that names what the person read
+/// (`agora-node::approvals::signed_message_v2`, which a test compares against, and `schema/fixtures/signing/approval-v2.json`):
+/// `agora-approval-v2`, one NUL, then F(node_id) F(approval_id) F(verdict) F(action) F(sha256(detail)), the verdict `1` or `0`, the action
+/// and the detail exactly as the machine announced them.
+pub fn approval_message_v2(
+    node_id: &str,
+    approval_id: &str,
+    approved: bool,
+    action: &str,
+    detail: &str,
+) -> Vec<u8> {
+    let hash = hex(ring::digest::digest(&ring::digest::SHA256, detail.as_bytes()).as_ref());
+    let mut m = b"agora-approval-v2\0".to_vec();
+    for part in [
+        node_id,
+        approval_id,
+        if approved { "1" } else { "0" },
+        action,
+        &hash,
+    ] {
+        field(&mut m, part.as_bytes());
+    }
+    m
+}
+
 /// ADR-0101: the bytes a device signs to allow a request always (`agora-node::approvals::always_signed_message`, which a test compares
 /// against, and `schema/fixtures/signing/approval-always-v1.json`): `agora-approval-always-v1`, one NUL, then F(node_id) F(approval_id)
 /// F(verdict) F(agent_id) F(sha256(action)) F(sha256(detail)) F(always_label) F(always_option_id), the verdict always `1`, `agent_id` the
@@ -871,6 +896,39 @@ mod tests {
             assert_eq!(hex, s("hex"), "{}", c["name"]);
         }
         assert!(seen >= 3);
+    }
+
+    /// ADR-0028 Amendment A: the single v2 bytes are the node's and reproduce every shared vector.
+    #[test]
+    fn the_v2_message_is_the_one_the_node_rebuilds() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../schema/fixtures/signing/approval-v2.json"
+        );
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for c in v["cases"].as_array().unwrap() {
+            let s = |k: &str| c[k].as_str().unwrap().to_string();
+            let approved = c["approved"].as_bool().unwrap();
+            let m = approval_message_v2(
+                &s("node"),
+                &s("approval_id"),
+                approved,
+                &s("action"),
+                &s("detail"),
+            );
+            assert_eq!(
+                m,
+                agora_node::approvals::signed_message_v2(
+                    &s("node"),
+                    &s("approval_id"),
+                    approved,
+                    &s("action"),
+                    &s("detail")
+                )
+            );
+            let hex: String = m.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, s("hex"), "{}", s("name"));
+        }
     }
 
     #[test]

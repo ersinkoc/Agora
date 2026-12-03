@@ -80,6 +80,7 @@ approval-allow-always-label = In its own words: “{ $label }”
 approval-scope-forbidden = This machine does not let agents act without asking, so only this one request can be allowed.
 approval-scope-unavailable = The agent does not offer that answer for this request. Nothing was sent; answer it again.
 approval-adapter-outdated = This agent was started by an older Agora, which could make it remember a single Allow. This machine allows single answers only: start the agent again, then answer.
+approval-signature-required = This machine needs your answer to name what you read, and this window answered the older way. Reload the window, then answer again.
 skip-approval-title = Let { $name } act without asking?
 skip-approval-body = It will run commands and change files without asking you first, until it ends or you switch it back.
 skip-approval-machine = Machine

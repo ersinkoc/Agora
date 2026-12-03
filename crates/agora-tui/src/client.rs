@@ -2140,18 +2140,21 @@ pub fn answer_message(
         .split_once('/')
         .unwrap_or(("", a.approval_id.as_str()));
     let offer = always_offer(a);
+    // ADR-0028 Amendment A: a single answer to an agent's request names what the card showed (`agora-approval-v2`) when the machine says
+    // it verifies that; the node's own requests (`agent.`) keep their own domains, and a machine that does not say it takes v1.
+    let single = |approved: bool| {
+        if a.signed_detail && !a.action.starts_with("agent.") {
+            crate::device::approval_message_v2(node, local, approved, &a.action, &a.detail)
+        } else {
+            decision_message(node, local, &a.action, &a.detail, approved)
+        }
+    };
     match answer {
-        Answer::Deny => Ok((
-            decision_message(node, local, &a.action, &a.detail, false),
-            ApprovalScope::Unspecified,
-        )),
+        Answer::Deny => Ok((single(false), ApprovalScope::Unspecified)),
         Answer::Allow if offer.as_ref().is_some_and(|o| o.only) => {
             Err("approval.scope_unavailable")
         }
-        Answer::Allow => Ok((
-            decision_message(node, local, &a.action, &a.detail, true),
-            ApprovalScope::Unspecified,
-        )),
+        Answer::Allow => Ok((single(true), ApprovalScope::Unspecified)),
         Answer::AllowAlways => {
             // The node's own id of the agent: the part of the hub-wide key after `<node>/`.
             let agent = a
@@ -2578,6 +2581,43 @@ mod always_tests {
                 approval_message("laptop", "ap-1", false),
                 ApprovalScope::Unspecified
             )
+        );
+    }
+
+    /// ADR-0028 Amendment A: a machine that says `signed_detail` gets single answers over `agora-approval-v2` (the action and the detail
+    /// the card showed); always answers and the node's own requests are unchanged.
+    #[test]
+    fn a_single_answer_names_what_was_shown_when_the_machine_says_it_verifies_that() {
+        use crate::device::approval_message_v2;
+        use ApprovalScope::{Always, Once};
+        let mut a = ask(&[Once, Always]);
+        a.signed_detail = true;
+        assert_eq!(
+            answer_message(&a, Answer::Allow).unwrap(),
+            (
+                approval_message_v2("laptop", "ap-1", true, &a.action, &a.detail),
+                ApprovalScope::Unspecified
+            )
+        );
+        assert_eq!(
+            answer_message(&a, Answer::Deny).unwrap(),
+            (
+                approval_message_v2("laptop", "ap-1", false, &a.action, &a.detail),
+                ApprovalScope::Unspecified
+            )
+        );
+        assert_eq!(
+            answer_message(&a, Answer::AllowAlways).unwrap().1,
+            ApprovalScope::Always
+        );
+        // A start request keeps its own domain whatever the field says.
+        let mut start = ask(&[]);
+        start.signed_detail = true;
+        start.action = "agent.start".into();
+        start.detail = "{}".into();
+        assert_eq!(
+            answer_message(&start, Answer::Allow).unwrap().0,
+            super::decision_message("laptop", "ap-1", "agent.start", "{}", true)
         );
     }
 

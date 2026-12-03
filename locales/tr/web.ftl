@@ -79,6 +79,8 @@ approval-allow-always-label = Kendi sözleriyle: “{ $label }”
 approval-scope-forbidden = Bu makine ajanların sormadan iş yapmasına izin vermiyor; yalnızca bu istek için izin verilebilir.
 approval-scope-unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtla.
 approval-adapter-outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlat, sonra yanıtla.
+# t-944: needs a native read.
+approval-signature-required = Bu makine yanıtınızın okuduğunuz şeyi adlandırmasını istiyor; bu pencere ise eski yolla yanıtladı. Pencereyi yeniden yükleyin, sonra yeniden yanıtlayın.
 skip-approval-title = { $name } sormadan çalışsın mı?
 skip-approval-body = Siz onay vermeden komut çalıştırır ve dosyaları değiştirir; bu, sona erene veya siz geri alana kadar sürer.
 skip-approval-machine = Makine
