@@ -60,7 +60,7 @@ A scope with no finding is recorded by the claims checked.
 | F2230 | 0bac2e021 | Forgetting a machine left it as the chain root of its helpers on other machines, so a chain grant kept matching. `HelperBroker::forget_node` clears those roots and keeps the depth. |
 | F2240 A | 32c09b4a9 | The recommended `signed_commands` line left out `agent.prompt` and `task.dispatch`, which type into a terminal agent as `terminal.input` does. The line now includes them, and doctor warns (`signed-commands-typing-gap`). |
 | F2250 | e8b41bf4b | The terminal client's plain attach passed a program's OSC, DCS, SOS, PM and APC strings (clipboard, title, links) to the person's terminal. It now passes text and CSI only. Reachable only when the console cannot start. No runnable proof on unmodified code (no seam); the new filter's tests cover it. |
-| F2260 | bf15001bf (install.sh) | The install scripts checked each file's signature but not its version, so an older signed program could be installed, and a newer local copy replaced unasked. The manifest is now verified first and the version checked; installing an older release needs its version named. `scripts/test-install.sh` has 13 cases. **install.ps1 (49b6194e5) waits on white/agent-73**, to run on PowerShell 5.1 and 7. |
+| F2260 | bf15001bf (install.sh) | The install scripts checked each file's signature but not its version, so an older signed program could be installed, and a newer local copy replaced unasked. The manifest is now verified first and the version checked; installing an older release needs its version named. `scripts/test-install.sh` has 13 cases. install.ps1 is on main as 050d0f795, its seven steps run by white/agent-73 in PowerShell 5.1 and 7 (plus a swap over a running program). |
 | F2270 | dba419f4e | `agora hub import` (and takeover) checked a database with its write-ahead log but copied the main file alone, so a `hub.db` from a hub that stopped without closing it was imported without the commits still in the log (in the proof, with no state at all) while the import said it succeeded. It now copies as SQLite reads it and checks the copy. |
 | F2280 | 7a99f7312 | An import took a trigger planted in the file, which would act on every later write and outlive a revocation. It now takes only what the hub's migrations make, the audit triggers word for word. |
 | F2290 | 29bde2138 | A test's "nobody listens" address was a freed ephemeral port another test running at once could be given (panelcmd's HubUntrusted flake), and `quiet_port` gave every call of one process the same port. Quiet ports now start 97 apart; the same shape fixed in hub_dial and the preview tests (which closes a candidate of the preview count flakes). Test-only. |
@@ -82,7 +82,6 @@ A scope with no finding is recorded by the claims checked.
 
 - **ADR-0086 step 3, the parts agent-86 wrote:** AGORA-FIND1, step-down's `check_proof`, and previous-CA admission. They wait on
   agent-169's independent read.
-- install.ps1 (above).
 - Low items recorded in `docs/backlog/follow-ups.md`, not patched:
   - the dormant `Files::watch` walk;
   - the enrollment client not checking the certificate it stores;
