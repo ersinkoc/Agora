@@ -3748,6 +3748,49 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Review F1: an agent that read nothing has a mark of 0, and that is kept too: after a node restart its messages are still
+    /// unread (no mark file would mean an inbox from before read marks, taken as read).
+    #[test]
+    fn a_mark_of_nothing_read_survives_a_node_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-mark0-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [9u8; 16];
+        {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server.bind_handoff_run(&a, "p", Some(run));
+            {
+                let mut m = server.mesh.lock().unwrap();
+                for body in ["one", "two"] {
+                    m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
+                }
+            }
+            assert_eq!(unread_count(&server, &a), 2);
+            server.flush_inboxes();
+        }
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.open_inboxes(&data).unwrap();
+        server.bind_handoff_run(&a, "p", Some(run));
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        assert_eq!(
+            unread_count(&server, &a),
+            2,
+            "still unread after the restart"
+        );
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn an_agent_in_inbox_wait_is_counted_as_waiting() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {

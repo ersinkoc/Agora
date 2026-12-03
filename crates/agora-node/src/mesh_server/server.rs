@@ -1454,12 +1454,12 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
             .into_iter()
             .map(|w| {
                 let items = m.ordinary_after(&w.agent, if w.whole { 0 } else { w.after });
-                // ADR-0147: the run's read mark, written beside its inbox.
-                let mark = (w.agent.clone(), m.read_mark(&w.agent).unwrap_or(0));
+                // ADR-0147: the run's read mark, written beside its inbox (none yet for an agent not on the mesh yet).
+                let mark = m.read_mark(&w.agent).map(|n| (w.agent.clone(), n));
                 ((w, items), mark)
             })
             .unzip()
     };
     s.write(got);
-    s.write_marks(marks);
+    s.write_marks(marks.into_iter().flatten().collect());
 }

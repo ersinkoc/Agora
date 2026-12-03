@@ -157,8 +157,9 @@ struct Bound {
     bytes: usize,
     /// Over a bound after the last append: the next pass writes the file again from the whole ring.
     rewrite: bool,
-    /// ADR-0147: the read mark written to its mark file (0: none yet).
-    mark: u64,
+    /// ADR-0147: the read mark written to its mark file (`None`: none yet, so the first is written, 0 included: a run with no mark file
+    /// is only one kept by a node from before read marks).
+    mark: Option<u64>,
 }
 
 /// What a run's files give back when it is bound ([`InboxStore::bind`]).
@@ -243,7 +244,7 @@ impl InboxStore {
                 bytes: good,
                 // A file that was not whole, or had another header, is written again (never appended after a broken tail).
                 rewrite: good != bytes.len() || records.is_empty(),
-                mark: mark.unwrap_or(0),
+                mark,
             },
         );
         Some(Restored {
@@ -261,19 +262,20 @@ impl InboxStore {
     }
 
     /// ADR-0147: writes each bound run's read mark that moved since it was last written (a small file of its own, owner-only, through
-    /// a temporary file and a rename). A failed write is tried again at the next pass.
+    /// a temporary file and a rename), and the first one of a run whatever it is (0 for an agent that read nothing yet). A failed write
+    /// is tried again at the next pass.
     pub(crate) fn write_marks(&mut self, marks: Vec<(AgentId, u64)>) {
         for (agent, n) in marks {
             let Some(b) = self.bound.get(&agent) else {
                 continue;
             };
-            if n <= b.mark {
+            if b.mark.is_some_and(|written| n <= written) {
                 continue;
             }
             let path = self.mark_path(&b.run);
             if agora_platform::write_private(&path, n.to_string().as_bytes()).is_ok() {
                 if let Some(b) = self.bound.get_mut(&agent) {
-                    b.mark = n;
+                    b.mark = Some(n);
                 }
             }
         }
