@@ -187,8 +187,18 @@ impl Node {
                 || "project".to_string(),
                 |n| n.to_string_lossy().into_owned(),
             );
+            // ADR-0052 Amendment A (option A): a node's own project takes the id its `.agent-project.json` gives, as a folder chosen in
+            // the window does, so one folder is one project (t-940).
+            let id = crate::directory::checkout_project(&info);
+            if id != info.project {
+                crate::log_line!(
+                    "project {}: the id of its .agent-project.json, {id}, in place of its checkout id {}",
+                    info.root.display(),
+                    info.project
+                );
+            }
             projects.push(ProjectEntry {
-                id: info.project.to_string(),
+                id: id.to_string(),
                 name,
                 root: info.root,
             });

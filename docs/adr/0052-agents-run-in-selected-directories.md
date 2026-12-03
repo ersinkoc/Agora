@@ -158,3 +158,20 @@ launches in Agora clones from `id:b7cd6c7e…` back to the checkout id, with one
 
 **Recommendation:** B, and remove Agora's file. B is the smallest change, rewrites no published id and keeps grants keyed on what the
 node itself discovered. A can follow later as an explicit, owner-confirmed "group this project across machines" step.
+
+**As built (option A, t-940).** The node reads a checkout's `.agent-project.json` at the root of the checkout a start is made from
+(`directory::checkout_project`): the owner's own project, or, for a helper an agent asks for, the folder that agent names, which may be
+its own worktree, where it can write the file. That is the id `directory.inspect` already gave that folder before this change; the start
+is signed over what inspect showed, and the check that a helper is never confined less than its asker (`below_asker`) keeps a copied id
+from lowering confinement. In detail:
+- a node's own project (`agora` in a folder, `node run --project`) is registered, and reported to the hub, under the file's id;
+- a start in a separate worktree takes it from the checkout it is made from, and the worktree's recorded project is that id;
+- a run recorded before, under the checkout's own id, keeps it: resume and restore take the recorded id, and the comparison accepts
+  either id of the folder (the file in an agent's worktree can only name the project the run already has).
+
+The upgrade, for a repository that carries the file and is a node's own project: at the node's next start the project's id becomes the
+file's, the node logs the change once (`project <root>: the id of its .agent-project.json, … in place of its checkout id …`), and the
+hub replaces the checkout's entry (it is keyed by the checkout's path), so `agora hub user projects` lists the folder once. Grants or
+board tasks stored under the checkout's id stay under it (none existed on blackview: every Agora run there was already under the
+file's id). Ticking "Create a shared project identity" in a node's own project while the node runs takes effect at its next start.
+

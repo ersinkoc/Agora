@@ -1351,10 +1351,16 @@ pub(crate) fn resume_agent(
         project
     } else {
         let checkout = git::discover_checkout(&folder).map_err(|_| folder_changed())?;
-        if !agora_core::same_project(&checkout.project.to_string(), &entry.project_id) {
+        // ADR-0052 Amendment A (option A): a run recorded under the checkout's id (before) or its `.agent-project.json` id (since)
+        // resumes in that recorded project. The file in an agent's worktree can only name the project the run already has.
+        let file = crate::directory::checkout_project(&checkout);
+        if agora_core::same_project(&checkout.project.to_string(), &entry.project_id) {
+            checkout.project
+        } else if agora_core::same_project(&file.to_string(), &entry.project_id) {
+            file
+        } else {
             return Err(folder_changed());
         }
-        checkout.project
     };
     let checked = held
         .map(|h| {

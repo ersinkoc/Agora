@@ -16,13 +16,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   … what they ask is refused", which is then untrue. Options: `agora node trust` warns, and asks again, when the key is one the owner
   removed (the node remembers the revocation); and/or the hint says "unless you trust it again by hand on a machine". To decide with
   the trust work; low (it needs the owner at the machine).
-- **One folder, two projects: a repository carrying `.agent-project.json` that is also a node's own project** (t-931, t-940,
-  2026-12-03). Cause, confirmed with agent-86: the node registers its own projects (the folder `agora` was typed in, `--project`) by
-  their checkout id and never reads `.agent-project.json`, while a folder chosen in the window takes that file's portable id
-  (`directory.inspect`). Agora's own repository carries the file (#1027), so an Agora clone is two projects. Effects: the folder
-  is listed twice, and ADR-0049 Amendment A gives it to neither, so a member granted either id cannot start there. A repository
-  without the file is one project. Fixed: the hub's CLI names such a folder by each project's id, and that id grants. Waiting:
-  which id wins, ADR-0052 Amendment A (Proposed; [decisions](decisions.md)).
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round

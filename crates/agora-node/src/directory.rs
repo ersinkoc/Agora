@@ -60,7 +60,44 @@ pub fn inspect(
             .map_err(|_| invalid("directory.metadata"))?;
         place_new(&metadata, &text, &h).map_err(|_| invalid("directory.metadata"))?;
     }
-    let portable = match std::fs::symlink_metadata(&metadata) {
+    let portable = read_portable(root)?;
+    let is_portable = portable.is_some();
+    let project = portable.unwrap_or_else(|| {
+        checkout.as_ref().map_or_else(
+            || ProjectId::directory(node, &path.to_string_lossy()),
+            |c| c.project.clone(),
+        )
+    });
+    // Only the branch is shown, so only the branch is asked: a whole `status` here cost two to four more git processes per start (about
+    // a second each on Windows) and its answer was thrown away.
+    let branch = checkout.as_ref().map_or(String::new(), |_| {
+        crate::git::refs_only(root)
+            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map_or(String::new(), |o| {
+                String::from_utf8_lossy(&o.stdout).trim().to_string()
+            })
+    });
+    Ok((
+        v1::DirectoryInfo {
+            path: path.to_string_lossy().into_owned(),
+            project_id: project.to_string(),
+            git_root: checkout.map_or(String::new(), |c| c.root.to_string_lossy().into_owned()),
+            branch,
+            portable: is_portable,
+            previous_project_id: String::new(),
+        },
+        project,
+    ))
+}
+
+/// The portable project id (ADR-0052) that `root`'s `.agent-project.json` gives, `None` without the file; an error for a file that is
+/// not one (a link, too large, not JSON, no valid `project_id`). Read without following a link and never past 4 KiB.
+pub fn read_portable(root: &Path) -> Result<Option<ProjectId>, Error> {
+    let metadata = root.join(METADATA);
+    Ok(match std::fs::symlink_metadata(&metadata) {
         Ok(meta) => {
             if !meta.is_file() || meta.len() > 4096 {
                 return Err(invalid("directory.metadata"));
@@ -92,37 +129,17 @@ pub fn inspect(
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err(invalid("directory.metadata")),
-    };
-    let is_portable = portable.is_some();
-    let project = portable.unwrap_or_else(|| {
-        checkout.as_ref().map_or_else(
-            || ProjectId::directory(node, &path.to_string_lossy()),
-            |c| c.project.clone(),
-        )
-    });
-    // Only the branch is shown, so only the branch is asked: a whole `status` here cost two to four more git processes per start (about
-    // a second each on Windows) and its answer was thrown away.
-    let branch = checkout.as_ref().map_or(String::new(), |_| {
-        crate::git::refs_only(root)
-            .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map_or(String::new(), |o| {
-                String::from_utf8_lossy(&o.stdout).trim().to_string()
-            })
-    });
-    Ok((
-        v1::DirectoryInfo {
-            path: path.to_string_lossy().into_owned(),
-            project_id: project.to_string(),
-            git_root: checkout.map_or(String::new(), |c| c.root.to_string_lossy().into_owned()),
-            branch,
-            portable: is_portable,
-            previous_project_id: String::new(),
-        },
-        project,
-    ))
+    })
+}
+
+/// ADR-0052 Amendment A (option A, 2026-12-03): the project of a checkout the node itself works from (a node's own project, the
+/// checkout a worktree is made from): the id its root's `.agent-project.json` gives, as `directory.inspect` answers for the same
+/// folder, else the checkout's own id. A file that cannot be read keeps the checkout's id (the window refuses that folder anyway).
+pub fn checkout_project(checkout: &crate::git::CheckoutInfo) -> ProjectId {
+    read_portable(&checkout.root)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| checkout.project.clone())
 }
 
 /// Places `text` at `path` as a new file, whole or not at all, and never over a file (or link) already there: an existing one is
@@ -286,8 +303,9 @@ impl Bindings {
 /// The project the node itself knows `requested` to belong to, for a device limited to some projects (ADR-0049, ADR-0053): the
 /// project of the nearest folder that is `requested` or contains it among the owner-confirmed folders in `bindings_file` (written by
 /// launches) and the registered checkouts in `projects` (`(id, root)`), compared as canonical paths. A registered project's id or name
-/// (what `directory.inspect` also accepts; an id before a name, a shared name for none) names its root. `None`: a folder the node knows for no project. What the folder itself
-/// claims (its metadata) is never asked, so a copied identity cannot place a folder in a project.
+/// (what `directory.inspect` also accepts; an id before a name, a shared name for none) names its root. `None`: a folder the node knows for no project. What a folder
+/// itself claims (its metadata) is never asked here, so a copied identity cannot place a folder in a project; a registered project's id
+/// is read from its root's `.agent-project.json` once, when the owner's node starts with it (ADR-0052 Amendment A), so it is the owner's.
 pub fn known_project(
     bindings_file: &Path,
     projects: &[(String, String, PathBuf)],
@@ -1015,6 +1033,40 @@ mod tests {
         assert_eq!(std::fs::read(a.join(METADATA)).unwrap(), original);
         let _ = std::fs::remove_dir_all(a);
         let _ = std::fs::remove_dir_all(b);
+    }
+
+    /// ADR-0052 Amendment A (option A, t-940): a checkout the node works from takes its `.agent-project.json` id, the one
+    /// `inspect` answers for the same folder, so a node's own project and a folder chosen in the window are one project; without the
+    /// file, or with one that is not a regular file, it keeps the checkout's id.
+    #[test]
+    fn a_checkout_takes_the_id_of_its_project_file_as_the_window_does() {
+        let repo = temp("checkout-project");
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+                .status()
+                .unwrap()
+                .success());
+        };
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "init"]);
+        let checkout = crate::git::discover_checkout(&repo).unwrap();
+        assert_eq!(checkout_project(&checkout), checkout.project);
+        let (info, _) = inspect(repo.to_str().unwrap(), "n", true).unwrap();
+        assert!(info.portable);
+        assert_eq!(checkout_project(&checkout).to_string(), info.project_id);
+        assert_ne!(checkout_project(&checkout), checkout.project);
+        // A file that is not one (a folder in its place) keeps the checkout's id.
+        std::fs::remove_file(repo.join(METADATA)).unwrap();
+        std::fs::create_dir(repo.join(METADATA)).unwrap();
+        assert_eq!(checkout_project(&checkout), checkout.project);
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     /// #1150 (review of #1234, F1): what a node stopped while placing the identity file left beside it (a second name of the file,

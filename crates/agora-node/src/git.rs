@@ -302,7 +302,12 @@ fn record_made(work: &Path, checkout: Option<&Path>) {
         None
     };
     // Keep the source checkout's project before any agent runs here.
-    let project = checkout.and_then(|checkout| discover_checkout(checkout).ok().map(|c| c.project));
+    // ADR-0052 Amendment A (option A): the source checkout's own `.agent-project.json` id when it has one.
+    let project = checkout.and_then(|checkout| {
+        discover_checkout(checkout)
+            .ok()
+            .map(|c| crate::directory::checkout_project(&c))
+    });
     let mut list = made();
     list.retain(|m| m.work != work);
     list.push(Made {

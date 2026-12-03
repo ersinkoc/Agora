@@ -145,7 +145,12 @@ impl Supervisor {
         // ADR-0047 decision 1: the project decides the agent's level with its kind, so it is known before anything is judged. A folder
         // that is no checkout fails the start below, as before; until then it is judged without a project, which lines only raise, so
         // never less strictly than with one.
-        let checkout = git::discover_checkout(&req.checkout);
+        // ADR-0052 Amendment A (option A): the project of the checkout the start is made from, its `.agent-project.json` id when it
+        // has one (`directory::checkout_project`), as the node's own project and the window's folder say.
+        let checkout = git::discover_checkout(&req.checkout).map(|mut c| {
+            c.project = crate::directory::checkout_project(&c);
+            c
+        });
         let pid = checkout
             .as_ref()
             .map(|c| c.project.to_string())
@@ -784,7 +789,8 @@ impl Supervisor {
         spec: &agora_adapters::manifest::AdapterSpec,
         launch: LaunchChoice,
     ) -> Result<AgentId, SupervisorError> {
-        let checkout = git::discover_checkout(&req.checkout)?;
+        let mut checkout = git::discover_checkout(&req.checkout)?;
+        checkout.project = crate::directory::checkout_project(&checkout);
         let worktree = req.worktree_root.join(&req.name);
         let branch = format!("agent/{}", req.name);
         if spec.command.is_empty() {

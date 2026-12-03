@@ -1345,6 +1345,19 @@ fn seed_projects(hub_dir: &Path) {
     put("n2", checkout("n2", "c1", "#ops2", "/opt/ops"));
     put("n3", online("n3", "box"));
     put("n3", checkout("n3", "c1", "#ops3", "/opt/ops"));
+    // ADR-0052 Amendment A (option A): a node's own project now reports the file's id, so the checkout and the folder chosen in the
+    // window name the same project at the same path: one project.
+    put("n1", checkout("n1", "c5", "id:dup", "/home/a/dup"));
+    put(
+        "n1",
+        Body::WorkspaceRegistered(WorkspaceRegistered {
+            workspace_id: "w3".into(),
+            node_id: "n1".into(),
+            project_id: "id:dup".into(),
+            path: "/home/a/dup".into(),
+            ..Default::default()
+        }),
+    );
     // t-940: one folder reported twice, by its checkout id and by the id its `.agent-project.json` gives.
     put("n1", checkout("n1", "c4", "#shop", "/home/a/shop"));
     put(
@@ -1492,6 +1505,15 @@ fn a_project_is_granted_by_the_name_the_window_shows_and_an_unknown_or_ambiguous
     let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "laptop", "/srv/api"]);
     assert!(ok, "{err}");
     assert!(grants().contains(&"n1/#api2".to_string()));
+    // ADR-0052 Amendment A: the same project reported as a checkout and as a folder is one line, and its name grants it.
+    let (ok, out, _) = run(&["hub", "user", "projects"]);
+    assert!(ok);
+    assert_eq!(out.matches("laptop/dup").count(), 1, "{out}");
+    let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "laptop/dup"]);
+    assert!(ok, "{err}");
+    assert!(grants().contains(&"n1/id:dup".to_string()));
+    let (ok, _, err) = run(&["hub", "user", "revoke", "ayse", "laptop/dup"]);
+    assert!(ok, "{err}");
     // t-940: the folder's name and its path both fit two projects; the choice names each by its id, and the id grants.
     for name in [vec!["laptop/shop"], vec!["laptop", "/home/a/shop"]] {
         let mut args = vec!["hub", "user", "grant", "ayse"];
