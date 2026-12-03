@@ -67,18 +67,22 @@ impl Env {
             "dialog.toml",
             format!("{BOX}[[frame]]\ntext = \"TRUST THIS FOLDER? (y/n)\"\ninput = true\n{HOLD}"),
         );
-        let kind = |name: &str, extra: &str, launch: &str| {
+        // `[mcp]`: the kind is given the mesh tools (its socket in a variable), so it can read what a notice is about.
+        const MESH: &str = "[mcp]\nmethod = \"env\"\n[mcp.env]\nAGORA_MCP_SOCKET = \"{socket}\"\n";
+        let kind = |name: &str, extra: &str, launch: &str, mesh: &str| {
             std::fs::write(
                 root.join(format!("manifests/{name}.toml")),
-                format!("kind = \"{name}\"\ndisplay_name = \"{name}\"\nversion = \"1\"\nmin_engine = 1\n{extra}[process]\nlaunch = {launch}\n"),
+                format!("kind = \"{name}\"\ndisplay_name = \"{name}\"\nversion = \"1\"\nmin_engine = 1\n{extra}[process]\nlaunch = {launch}\n{mesh}"),
             )
             .unwrap();
         };
-        kind("tell", &rules("^>[^\\S\\n]+\\S"), &boxes);
-        kind("tell-dialog", &rules("^>[^\\S\\n]+\\S"), &dialog);
+        kind("tell", &rules("^>[^\\S\\n]+\\S"), &boxes, MESH);
+        kind("tell-dialog", &rules("^>[^\\S\\n]+\\S"), &dialog, MESH);
         // The box shows only a first prompt as typed: anything else in it stands for keys someone else typed.
-        kind("tell-foreign", &rules("^>[^\\S\\n]+first"), &boxes);
-        kind("plain", "", &boxes);
+        kind("tell-foreign", &rules("^>[^\\S\\n]+first"), &boxes, MESH);
+        // The rules, but no mesh tools: it could not read its inbox.
+        kind("tell-nomesh", &rules("^>[^\\S\\n]+\\S"), &boxes, "");
+        kind("plain", "", &boxes, MESH);
         std::fs::write(
             root.join("manifests/adapted.toml"),
             format!(
@@ -337,6 +341,20 @@ fn a_kind_without_the_rules_gets_nothing() {
     let env = Env::new("plain", "");
     let id = env.launch("plain");
     env.wait("the box", || env.screen(&id).ends_with("BOOT-FOOTER>"));
+    env.send(&id, &["hello"]);
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(!env.screen(&id).contains("[Agora]"));
+    assert_eq!(env.audit(), "");
+}
+
+/// Review (minor): a kind with the rules but without the mesh tools (`[mcp]`) could not read what a notice is about: it gets none.
+#[test]
+fn a_kind_without_the_mesh_tools_gets_nothing() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("nomesh", "");
+    let id = env.ready_terminal("tell-nomesh");
     env.send(&id, &["hello"]);
     std::thread::sleep(Duration::from_secs(4));
     assert!(!env.screen(&id).contains("[Agora]"));

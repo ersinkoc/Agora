@@ -755,12 +755,15 @@ impl Supervisor {
     }
 
     /// ADR-0147: how a notice of waiting mesh messages reaches `id`, and whether it is in its startup window now (ADR-0145: no notice
-    /// then). A terminal agent takes it only through the startup rule, so only one of a kind with `[[ready]]`, `[[typed]]` and
-    /// `input_box` rules; a structured agent as a prompt between turns. `None` for any other agent, or one not running.
+    /// then). A terminal agent takes it only through the startup rule, so only one of a kind with `[mcp]`, `[[ready]]`, `[[typed]]`
+    /// and `input_box` rules; a structured agent as a prompt between turns. `None` for any other agent, or one not running.
     pub fn notice_route(&self, id: &AgentId) -> Option<(crate::mesh_notice::Route, bool)> {
         if let Some(e) = self.agents.get(id).filter(|e| e.terminal.is_some()) {
+            // Only a kind that is given the mesh tools (`[mcp]`) can read what the notice is about; another would be told every 5
+            // minutes forever. An adapter agent always gets them, in `session/start`.
             let ruled = self.kinds.get(&e.agent.kind).is_some_and(|k| {
-                !k.manifest.ready.is_empty()
+                k.manifest.mcp.is_some()
+                    && !k.manifest.ready.is_empty()
                     && !k.manifest.typed.is_empty()
                     && k.manifest.input_box.is_some()
             });

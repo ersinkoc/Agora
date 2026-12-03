@@ -104,7 +104,8 @@ shape (another node chooses its agents' ids), is counted among the more, never w
 
 - A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
   queued); its conversation shows it as a prompt, as one a person sent.
-- A **terminal agent** gets it only if its kind has `[[ready]]`, `[[typed]]` and `input_box` rules, by ADR-0145's rule: typed when two
+- A **terminal agent** gets it only if its kind is given the mesh tools (`[mcp]`) and has `[[ready]]`, `[[typed]]` and `input_box`
+  rules, by ADR-0145's rule: typed when two
   looks show the empty input box and an idle screen, entered when two more show exactly the notice in the box. Otherwise nothing is
   typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again
   a minute later at the earliest. A kind without those rules gets nothing typed.
