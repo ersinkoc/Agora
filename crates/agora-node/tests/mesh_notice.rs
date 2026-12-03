@@ -80,6 +80,13 @@ impl Env {
         };
         kind("tell", &rules("^>[^\\S\\n]+\\S"), &boxes, MESH);
         kind("tell-three", &rules("^>[^\\S\\n]+\\S"), &three, MESH);
+        // A box that reads one line only, as Codex's and WrongStack's do.
+        let one_line = rules("^>[^\\S\\n]+\\S").replace(
+            "input_box = '^>[^\\S\\n]*((?s:.*))$'",
+            "input_box = '^>[^\\S\\n]*([^\\n]*?)[^\\S\\n]*$'",
+        );
+        assert!(one_line.contains("([^\\n]*?)"), "{one_line}");
+        kind("tell-narrow", &one_line, &boxes, MESH);
         kind("tell-dialog", &rules("^>[^\\S\\n]+\\S"), &dialog, MESH);
         // The box shows only a first prompt as typed: anything else in it stands for keys someone else typed.
         kind("tell-foreign", &rules("^>[^\\S\\n]+first"), &boxes, MESH);
@@ -403,6 +410,25 @@ fn a_persons_prompt_waits_for_the_notice_being_typed() {
         env.audit()
             .contains(&format!("mesh_notice {id} count=1 typed"))
     });
+}
+
+/// Review F2: a box that reads one line only, 80 columns wide, has no room for the notice: nothing is typed (it would wrap, never be
+/// seen whole and stay in the box unsent), and the try is recorded as skipped for that reason.
+#[test]
+fn a_one_line_box_too_narrow_for_the_notice_gets_nothing_typed() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("narrow", "");
+    let id = env.ready_terminal("tell-narrow");
+    env.send(&id, &["hello"]);
+    env.wait("a try skipped as too narrow", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 skipped reason=narrow"))
+    });
+    std::thread::sleep(Duration::from_secs(1));
+    let s = env.screen(&id);
+    assert!(s.ends_with("BOOT-FOOTER>") && !s.contains("[Agora]"), "{s}");
 }
 
 /// A kind without ready and typed rules gets nothing typed, and no try is made.

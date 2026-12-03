@@ -105,6 +105,9 @@ pub enum Outcome {
     Sent,
     /// Not delivered: the screen was not ready, the text did not show in the box (no Enter), a turn began, or the agent was gone.
     Skipped,
+    /// Not delivered, nothing typed: the kind's box reads one line and the notice is longer than it has room for (review F2). Recorded
+    /// as `skipped reason=narrow`; tried again at the next idle moment, as any skip.
+    Narrow,
 }
 
 impl Outcome {
@@ -113,6 +116,7 @@ impl Outcome {
             Self::Typed => "typed",
             Self::Sent => "sent",
             Self::Skipped => "skipped",
+            Self::Narrow => "skipped reason=narrow",
         }
     }
 }
@@ -342,7 +346,7 @@ impl Notices {
                 .filter(|r| r.run == attempt.run)
             {
                 r.in_flight = false;
-                if outcome != Outcome::Skipped {
+                if matches!(outcome, Outcome::Typed | Outcome::Sent) {
                     r.told = Some((now, attempt.newest));
                     r.newer_since = None;
                 }
@@ -425,10 +429,11 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
     if !lock().notice_begin(&attempt.agent) {
         return Outcome::Skipped;
     }
-    let delivered = crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, || {});
+    let delivered = crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, true, || {});
     lock().notice_end(&attempt.agent);
     match delivered {
         Ok(()) => Outcome::Typed,
+        Err(crate::spawn::StartupRefusal::Narrow) => Outcome::Narrow,
         Err(_) => Outcome::Skipped,
     }
 }

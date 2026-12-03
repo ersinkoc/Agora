@@ -21,6 +21,9 @@ proposal left open was settled so:
 - `mesh.tell_idle` with a word that is neither `true`/`on` nor `false`/`off` reads as a list of kinds (it never widens: `flase` is a
   kind no agent has); a value that is not a list of kind names, or an unreadable policy file, is off.
 - No notice either while a dispatched task's prompt is held for the agent or was just pasted (ADR-0095).
+- From the independent review (2026-12-03): a terminal kind needs `[mcp]` too; a kind whose `input_box` reads one line gets the notice
+  only when it fits on that line (`skipped reason=narrow` otherwise); while a notice is typed a person's prompt waits (at most 3 s) and
+  a dispatch is not pasted; a write the rule gave up on is never made later; a read mark of 0 is kept like any other.
 Proposed by agent-113 after the maintainer asked for it (2026-12-02): "worktrees ile çalışan ajanlar ve bunların da mesh içinde görünmesi
 aynı proje olma olayları, proje bazında aynı projede çalışan ajanların daha rahat haberleşmesi gerek". It changes how the mesh reaches an
 agent (an exception to ADR-0128's "wakes no agent"), so it waits for the maintainer's decision. No schema change.

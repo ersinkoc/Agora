@@ -105,10 +105,12 @@ shape (another node chooses its agents' ids), is counted among the more, never w
 - A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
   queued); its conversation shows it as a prompt, as one a person sent.
 - A **terminal agent** gets it only if its kind is given the mesh tools (`[mcp]`) and has `[[ready]]`, `[[typed]]` and `input_box`
-  rules, by ADR-0145's rule: typed when two
-  looks show the empty input box and an idle screen, entered when two more show exactly the notice in the box. Otherwise nothing is
-  typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again
-  a minute later at the earliest. A kind without those rules gets nothing typed.
+  rules, by ADR-0145's rule: typed when two looks show the empty input box and an idle screen, entered when two more show exactly
+  the notice in the box. Otherwise nothing is typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the
+  box for the person), and the node tries again a minute later at the earliest. A kind without those rules gets nothing typed. A kind
+  whose `input_box` reads one line only (no `(?s` in it, as Codex's and WrongStack's) gets it only when the notice fits on the box's
+  line: the columns from the cursor in the empty box to the right edge, less the border drawn there and one column; in a narrower pane
+  nothing is typed (`skipped reason=narrow`), since a wrapped notice would never be seen whole and would stay in the box unsent.
 - While a notice is being typed into a terminal agent (from the rule's first look to its Enter), a person's `AgentPrompt` waits for it
   (at most 3 s, then `agent.blocked` with `reason = not_ready`, nothing typed) and a held dispatch prompt is not pasted, so neither
   shares the input box with it; a write the rule queued and then gave up on is never made later.
@@ -117,7 +119,8 @@ shape (another node chooses its agents' ids), is counted among the more, never w
 The owner switches it with the node policy line `mesh.tell_idle`: `true` (the default), `false`, or a list of kinds
 (`mesh.tell_idle = "codex, claude-code"`). Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
 shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), as
-`<ms> mesh_notice <agent> count=<n> typed|sent|skipped`, never with any text of a message; past 1 MiB it is moved to
+`<ms> mesh_notice <agent> count=<n> typed|sent|skipped` (`skipped reason=narrow` for a box too narrow), never with any text of a
+message; past 1 MiB it is moved to
 `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
 

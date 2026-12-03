@@ -694,6 +694,36 @@ impl Supervisor {
         self.parents.insert(child.clone(), parent.clone());
     }
 
+    /// ADR-0147 (review F2): how many characters a kind whose `input_box` reads one line only can show in its box now, measured from
+    /// the screen: the columns from the cursor (at the start of the empty box when it is ready) to the right edge, less the box's right
+    /// border (the characters drawn up to the edge) and one column for the cursor. `None` when there is no such limit: the kind's
+    /// `input_box` reads several lines (`(?s`), or it has none, or the agent has no terminal. A text longer than this would wrap, the
+    /// rule would never see exactly it in the box, and it would stay there unsent.
+    pub fn box_room(&self, id: &AgentId) -> Option<usize> {
+        let e = self.agents.get(id)?;
+        let term = e.terminal.as_ref()?;
+        let pattern = self
+            .kinds
+            .get(&e.agent.kind)?
+            .manifest
+            .input_box
+            .as_deref()?;
+        if pattern.contains("(?s") {
+            return None;
+        }
+        Some(term.inspect(|t| {
+            let (cols, cursor) = (t.size().cols, t.cursor());
+            let border = (0..cols)
+                .rev()
+                .take_while(|&c| t.cell(cursor.row, c).is_some_and(|cell| cell.ch != ' '))
+                .count();
+            usize::from(cols)
+                .saturating_sub(usize::from(cursor.col))
+                .saturating_sub(border)
+                .saturating_sub(1)
+        }))
+    }
+
     /// ADR-0057: a fresh look at a terminal agent's live screen, run on its bottom lines now (never the paced detection's last result):
     /// what its rules detect, whether its `[[ready]]` rules match, and whether its input box holds exactly `text` (`[[typed]]` and
     /// `input_box`). `None` for an agent without a terminal.

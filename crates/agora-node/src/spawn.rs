@@ -204,6 +204,9 @@ pub enum StartupRefusal {
     Typed,
     /// The agent ended meanwhile.
     Gone,
+    /// ADR-0147 (review F2): the box reads one line only and the text is longer than that line has room for now: nothing was typed (it
+    /// would wrap and never be seen whole, so it would stay in the box unsent). Only [`deliver_by_rule`] with `one_line` says so.
+    Narrow,
 }
 
 impl StartupRefusal {
@@ -211,14 +214,14 @@ impl StartupRefusal {
     pub fn error(self, agent: &AgentId) -> Error {
         match self {
             Self::Gone => Error::new(ErrorCode::AgentNotFound).with("agent_id", agent.as_str()),
-            Self::NotReady | Self::Typed => Error::new(ErrorCode::AgentBlocked)
+            Self::NotReady | Self::Typed | Self::Narrow => Error::new(ErrorCode::AgentBlocked)
                 .with("agent_id", agent.as_str())
                 .with(
                     "reason",
-                    if self == Self::NotReady {
-                        "not_ready"
-                    } else {
+                    if self == Self::Typed {
                         "typed"
+                    } else {
+                        "not_ready"
                     },
                 ),
         }
@@ -239,7 +242,7 @@ pub fn deliver_at_startup(
     text: &str,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
-    let outcome = deliver_by_rule(supervisor, agent, text, typing);
+    let outcome = deliver_by_rule(supervisor, agent, text, false, typing);
     supervisor
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -249,11 +252,14 @@ pub fn deliver_at_startup(
 
 /// The startup rule of [`deliver_at_startup`] on its own, for any moment (ADR-0147: a notice of waiting mesh messages is typed by it
 /// too): typed only when [`LOOKS`] fresh looks show the kind's empty input box and an idle state, entered only when [`LOOKS`] more show
-/// exactly `text` in the box. Leaves the agent's startup window as it is.
+/// exactly `text` in the box. Leaves the agent's startup window as it is. With `one_line` (ADR-0147 review F2), nothing is typed into a
+/// box that reads one line only when `text` is longer than the room it has now ([`Supervisor::box_room`], measured once the screen is
+/// ready): `Narrow`.
 pub fn deliver_by_rule(
     supervisor: &Mutex<Supervisor>,
     agent: &AgentId,
     text: &str,
+    one_line: bool,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
     let sup = || {
@@ -279,6 +285,14 @@ pub fn deliver_by_rule(
                 Step::Drop => return Err(StartupRefusal::Gone),
                 Step::Wait | Step::GiveUp | Step::Enter => return Err(StartupRefusal::NotReady),
             }
+        }
+        // As a helper's first prompt is typed, a line break becomes a space below: the width is the text's characters.
+        if one_line
+            && sup()
+                .box_room(agent)
+                .is_some_and(|room| text.chars().count() > room)
+        {
+            return Err(StartupRefusal::Narrow);
         }
         // As a helper's first prompt is typed: a line break would be Enter mid-prompt.
         let control = input().ok_or(StartupRefusal::Gone)?;
