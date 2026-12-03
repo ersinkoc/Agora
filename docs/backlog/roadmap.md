@@ -65,6 +65,10 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   started-with list in its pane, skills for Claude Code (a plugin folder per agent, shared from the window's form), and
   [ADR-0133](../adr/0133-shared-mcp-servers-can-restart-within-an-agent-run.md)'s restarts and URL bridge (its server stream and session end
   too, 2026-11-29), and a held run's bindings taken back after a node restart (2026-11-29); left: skills for other kinds (a real check per kind).
+  Checked 2026-12-03 (t-829, gmktec/agent-17, no account used): Claude Code 2.1.334 validates the shared plugin folder (`claude plugin
+  validate`), and Codex 0.172.0's app-server takes an extra skills root (`skills/extraRoots/set`, experimental API) that lists and removes
+  a skill outside the project. That is a possible path for Codex, but only for an app-server run; a terminal Codex has none, so an
+  integration needs a decision (ADR-0122 step for Codex). A real session invoking a shared skill is still a person's check.
 - [x] **M8.5 Agents never stop, also through updates**: the Windows holder (M2.6, done 2026-11-30); the node's exec handoff (M2.7, closed 2026-11-30: the holder is the one mechanism); the hub
   hands out signed node builds after approval (M7.8); a whole-fleet update from the window that keeps every agent and its state
   Recovery (the maintainer, 2026-11-27): a whole-machine power loss (hub, node, supervisors, holder and agents killed at once) brings
