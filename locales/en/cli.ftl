@@ -209,8 +209,9 @@ doctor-policy-write-terminals = The node's policy line "{ $detail }" lets confin
 doctor-policy-restart = The node reads its policy file { $detail } only when it starts: after you change it, restart the node ("agora node run"). Trusting or removing a device needs no restart.
 doctor-policy-changed = The policy file { $detail } changed after this node started, so the change does not apply yet. Restart the node ("agora node run") to apply it.
 doctor-signed-commands = Commands sent to this machine through the hub need a signature from one of your trusted devices: { $detail }.
+doctor-signed-commands-typing-gap = Typing into a terminal sent through the hub needs a signature here, but these commands, which type into an agent's terminal too, do not: { $detail }. Add them to the signed_commands line and restart the node.
 doctor-signed-commands-team = Some devices are limited to certain projects, so every command sent through the hub that changes something needs a signature from a trusted device: { $detail }.
-doctor-signed-commands-none = Commands sent to this machine through the hub (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls the hub could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail } and restart the node: signed_commands = agent.start, agent.stop, agent.prompt, terminal.input, files.write
+doctor-signed-commands-none = Commands sent to this machine through the hub (stop an agent, type into its terminal, write a file) run without a signature from your device, so whoever controls the hub could send them. Starting an agent in a folder from the window is always signed. To require a signature, add this line to { $detail } and restart the node: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
 doctor-devices = { $detail ->
     [one] One device is trusted on this machine
    *[other] { $detail } devices are trusted on this machine

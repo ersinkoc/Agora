@@ -876,6 +876,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("signed-commands", _) => key!("doctor-signed-commands"),
             ("signed-commands-team", _) => key!("doctor-signed-commands-team"),
             ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
+            ("signed-commands-typing-gap", _) => key!("doctor-signed-commands-typing-gap"),
             ("cert-node", Status::Ok) => key!("doctor-cert-node"),
             ("cert-node", Status::Warn) => key!("doctor-cert-node-soon"),
             ("cert-node", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-node-unusable"),

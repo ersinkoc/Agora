@@ -25,6 +25,11 @@ a stretch of use.
 3. **Defaults.** An absent `signed_commands` line means today's behaviour, so nothing changes for a machine until its owner sets the policy
    (a deliberate change, like the existing policy lines; the hub cannot change the file). The documented recommendation for a machine
    that is not a throwaway is `agent.start, terminal.input, files.write`, so reading (list, diff, history, chat, terminal output) stays free.
+   *Annotation (t-832 F2240, 2026-12-03):* the recommended line is now `agent.start, agent.prompt, task.dispatch, terminal.input, files.write`. With the line above, a
+   routed `agent.prompt` or `task.dispatch` needed no grant, yet for a terminal agent each types its text and Enter into the agent's
+   terminal just as `terminal.input` does, so a compromised hub could still type into every terminal agent unsigned. The matching rule is
+   unchanged (a command is gated by its own name); ADR-0041 Amendment B (Proposed) asks whether the gate should follow the effect instead.
+   `agora doctor` warns about a line that gates `terminal.input` but not those two (`signed-commands-typing-gap`).
 4. **Protocol (new messages and numbers only, ADR-0006).** `GrantCreate { grant_id, scope, commands[], expires_at_ms, signer_device_id,
    signature }` as a new routed command, answered with `Empty` or the error; `CommandRequest` is unchanged. A grant created through the
    hub is verified on the node, so a hub that forges one fails the signature check. `GrantList` / `GrantRevoke` let the owner see and end

@@ -491,6 +491,8 @@ fn now_ms() -> u64 {
 ///   projects turns on the team default) or `signed-commands-none` (a note; detail: the policy file): whether commands routed through
 ///   the hub need a device-signed grant (ADR-0041). Without one, whoever controls the hub can send them (threat model T1); starting
 ///   an agent in a folder from the window is signed regardless (ADR-0052).
+/// - `signed-commands-typing-gap` (a warning; detail: the commands missing): the line gates `terminal.input` but not `agent.prompt` or
+///   `task.dispatch`, which type into a terminal agent too, so the hub can still type unsigned (t-832 F2240).
 /// - `devices` (detail: how many devices are trusted now; `$unlimited`: how many of them may act in every project) or `devices-none`.
 /// - `skip-permissions` (detail: `allow`, `forbid` or `confined_only`; ADR-0059).
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
@@ -511,6 +513,18 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
     } else {
         check("signed-commands", Status::Ok, signed.0.join(", "))
     });
+    // t-832 F2240: typing into a terminal is gated, but a prompt or a dispatch, which type into a terminal agent too, is not.
+    let missing: Vec<&str> = ["agent.prompt", "task.dispatch"]
+        .into_iter()
+        .filter(|name| !signed.requires(name))
+        .collect();
+    if signed.requires("terminal.input") && !missing.is_empty() {
+        out.push(check(
+            "signed-commands-typing-gap",
+            Status::Warn,
+            missing.join(", "),
+        ));
+    }
 
     let (entries, _) =
         crate::device_trust::read_entries(&data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
@@ -1640,6 +1654,51 @@ mod tests {
             ("1", vec![("unlimited", "1".to_string())])
         );
         assert_eq!(find(&c, "skip-permissions")[0].detail, "confined_only");
+    }
+
+    /// t-832 F2240: a line that gates typing into a terminal but not the prompt or the dispatch that type into a terminal agent too.
+    #[test]
+    fn a_line_that_gates_typing_but_not_prompts_is_warned_about() {
+        let gap = |tag: &str, policy: &str| {
+            let c = authority_of(tag, policy, &format!("laptop {}\n", key(1)));
+            find(&c, "signed-commands-typing-gap")
+                .first()
+                .map(|w| (w.status, w.detail.clone()))
+        };
+        assert_eq!(
+            gap(
+                "gap-old",
+                "signed_commands = agent.start, terminal.input, files.write\n"
+            ),
+            Some((Status::Warn, "agent.prompt, task.dispatch".to_string()))
+        );
+        assert_eq!(
+            gap("gap-star", "signed_commands = agent.prompt, terminal.*\n"),
+            Some((Status::Warn, "task.dispatch".to_string()))
+        );
+        assert_eq!(
+            gap(
+                "gap-new",
+                "signed_commands = agent.start, agent.prompt, task.dispatch, terminal.input, files.write\n"
+            ),
+            None
+        );
+        assert_eq!(gap("gap-all", "signed_commands = *\n"), None);
+        assert_eq!(
+            gap("gap-none", "skip_permissions = allow\n"),
+            None,
+            "no line: the none warning says it"
+        );
+        assert_eq!(
+            gap("gap-team", "device.phone.projects = web\n"),
+            None,
+            "the team default covers both"
+        );
+        assert_eq!(
+            gap("gap-agents", "signed_commands = agent.start\n"),
+            None,
+            "typing is not gated at all"
+        );
     }
 
     #[test]
