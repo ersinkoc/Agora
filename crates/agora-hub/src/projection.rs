@@ -294,6 +294,8 @@ pub struct ApprovalView {
     pub scopes: Vec<i32>,
     pub always_label: String,
     pub always_option_id: String,
+    /// ADR-0028 Amendment A: `ApprovalRequested.signed_detail`, relayed as the node said it.
+    pub signed_detail: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1531,6 +1533,7 @@ impl View {
                         scopes: e.scopes.clone(),
                         always_label: e.always_label.clone(),
                         always_option_id: e.always_option_id.clone(),
+                        signed_detail: e.signed_detail,
                     },
                 );
             }
@@ -3409,6 +3412,7 @@ mod tests {
                 scopes: vec![ApprovalScope::Once as i32, ApprovalScope::Always as i32],
                 always_label: "Always allow git".into(),
                 always_option_id: "aa".into(),
+                signed_detail: true,
             }),
         ));
         let snap = crate::server::snapshot_of(&v, 2);
@@ -3422,6 +3426,8 @@ mod tests {
             (a.always_label.as_str(), a.always_option_id.as_str()),
             ("Always allow git", "aa")
         );
+        // ADR-0028 Amendment A: what the node verifies a single decision over reaches the window as it said it.
+        assert!(a.signed_detail);
     }
 
     /// ADR-0094: what runs inside a plain terminal, from `AgentRunsInside`: kept for a running agent of the producer, only as a plain

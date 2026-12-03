@@ -871,6 +871,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     ApprovalError::AdapterOutdated => {
                         Error::new(ErrorCode::ApprovalAdapterOutdated)
                     }
+                    ApprovalError::SignatureRequired => {
+                        Error::new(ErrorCode::ApprovalSignatureRequired)
+                            .with("domain", "agora-approval-v2")
+                    }
                 })?;
             // ADR-0057: a start request is the node's own, not an adapter's; its decision (verified above) goes to the spawner,
             // which announces it with the grant that was signed.

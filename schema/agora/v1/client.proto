@@ -165,6 +165,8 @@ message ApprovalSnapshot {
   repeated ApprovalScope scopes = 6;
   string always_label = 7;
   string always_option_id = 8;
+  // ADR-0028 Amendment A: `ApprovalRequested.signed_detail`, relayed as the node said it.
+  bool signed_detail = 9;
 }
 
 message TaskSnapshot {

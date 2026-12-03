@@ -1780,13 +1780,23 @@ node sets. The window's button and the terminal client's key come with the next 
   (untrusted text, control and format characters removed, at most 120 characters) and that one option's exact id (never altered: an id
   that is empty, longer than 128 bytes or holds such a character is never offered). The node takes them from the adapter's
   `approval/request` (`docs/specs/adapter-protocol.md`), only from an adapter that declared `approval_scopes`.
-- **The decision.** `ApprovalResolve.scope` (7). UNSPECIFIED and ONCE are signed over `agora-approval-v1` exactly as before. ALWAYS, only
+- **The decision.** `ApprovalResolve.scope` (7). UNSPECIFIED and ONCE are signed over `agora-approval-v1` exactly as before, or, when
+  the request says `signed_detail` (ADR-0028 Amendment A, below), over `agora-approval-v2`. ALWAYS, only
   with `approved` and never on an `agent.` request, is signed over the domain `agora-approval-always-v1`, one NUL byte, then
   `F(node_id) F(approval_id) F(verdict) F(agent_id) F(sha256(action)) F(sha256(detail)) F(always_label) F(always_option_id)`, where `F(x)` is
   the decimal byte length of `x`, `:`, then `x` (canonical decimal, raw bytes); `verdict` is `1`; `agent_id` is the node's own id of the
   agent (`ApprovalRequested.agent_id` as the node sent it; in an `ApprovalSnapshot` the part after `<node_id>/`); the hashes are of
   `action` and `detail` exactly as announced, lowercase hex; the label and option id are as announced. Vectors:
   `schema/fixtures/signing/approval-always-v1.json` (checked in `crates/agora-protocol/tests/approval_always_signing.rs` and by the node).
+- **A single decision that binds the words (ADR-0028 Amendment A).** `ApprovalRequested` / `ApprovalSnapshot` gain `signed_detail` (9):
+  the node verifies a single (UNSPECIFIED or ONCE) decision on this request over the domain `agora-approval-v2`, one NUL byte, then
+  `F(node_id) F(approval_id) F(verdict) F(action) F(sha256(detail))` (`verdict` `1` or `0`; `action` and the lowercase hex SHA-256 of
+  `detail` exactly as announced; `F` as above). A signer that knows the field signs v2 when it is true and `agora-approval-v1`
+  otherwise. The node builds the message from its own record of the request. It takes `agora-approval-v1` too, unless its policy says
+  `approvals.signed_detail = required` (`optional` is the default; any other value, and an unreadable policy file, require it): then a
+  v1 decision whose signature verifies is refused with `approval.signature_required` (`domain`: `agora-approval-v2`) and nothing is
+  spent. The start, skip, remote-start and always decisions keep their own domains and never read the field. Vectors:
+  `schema/fixtures/signing/approval-v2.json` (checked in `crates/agora-protocol/tests/approval_v2_signing.rs` and by the node).
 - **The node checks, in order:** the shape (an unknown scope; ALWAYS with a denial, a grant or on an `agent.` request is
   `approval.signature_invalid`); the signature against `trusted-devices`, over the bytes the decision's scope names, so a hub that turns
   ONCE into ALWAYS or ALWAYS into ONCE fails here (`approval.signature_invalid`); the offer it stored (an Allow on a request that offers

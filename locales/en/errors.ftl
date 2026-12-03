@@ -103,6 +103,7 @@ approval-scope_forbidden = This machine does not let agents act without asking, 
 approval-scope_unavailable = The agent does not offer that answer for this request. Nothing was sent; answer it again.
 approval-always_only_forbidden = The agent asked for “{ $action }” and offered only an answer it would remember. This machine allows single answers only, so it was refused.
 approval-adapter_outdated = This agent was started by an older Agora, which could make it remember a single Allow. This machine allows single answers only: start the agent again, then answer.
+approval-signature_required = This machine needs the answer to name what you read, and this device signed it the older way. Update this app or the terminal client, then answer again ({ $domain }).
 device-unknown = There is no device { $device_id } of yours on the hub.
 device-key_mismatch = The device { $device_id } is known with another key.
 device-untrusted = The device { $device_id } is not trusted on the machine { $node_id }.

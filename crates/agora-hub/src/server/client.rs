@@ -423,6 +423,7 @@ pub(super) fn fitted_snapshot(
                 scopes: a.scopes.clone(),
                 always_label: a.always_label.clone(),
                 always_option_id: a.always_option_id.clone(),
+                signed_detail: a.signed_detail,
             })
             .collect(),
         tasks: Vec::new(),

@@ -475,6 +475,10 @@ message ApprovalRequested {
   repeated ApprovalScope scopes = 6;
   string always_label = 7;
   string always_option_id = 8;
+  // ADR-0028 Amendment A: the node verifies a single (ONCE or unset) decision on this request over `agora-approval-v2`, which binds
+  // `action` and the SHA-256 of `detail` as announced. A signer that knows this field signs v2 when it is true, `agora-approval-v1`
+  // otherwise. Whether the node still takes v1 is its policy's (`approvals.signed_detail = required`), never this field's.
+  bool signed_detail = 9;
 }
 
 message ApprovalResolved {

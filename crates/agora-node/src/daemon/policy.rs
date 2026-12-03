@@ -19,6 +19,10 @@ pub struct Policy {
     /// An idle agent here may ask the hub for the next task the owner marked (`mesh.take_next`, default false; ADR-0131). Only the word
     /// `true` turns it on; the hub's settings decide too.
     pub take_next: bool,
+    /// ADR-0028 Amendment A: a single approval decision must be signed over `agora-approval-v2`, which binds the action and the detail
+    /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
+    /// and an unreadable file, require it: a typo never widens.
+    pub signed_detail_required: bool,
     /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
     pub signed_commands: crate::grants::SignedCommands,
     /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
@@ -124,6 +128,7 @@ impl Default for Policy {
             remote_helpers: true,
             mesh_fleet: true,
             take_next: false,
+            signed_detail_required: false,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
             sandbox: crate::sandbox::Sandboxes::default(),
@@ -230,6 +235,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may switch the registry's kinds off (#1133), and the agents' own state reports (ADR-0118).
             p.registry.off = true;
             p.install_off = true;
+            // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
+            p.signed_detail_required = true;
             p.self_report = false;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
@@ -270,6 +277,16 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     }
                 },
                 "mesh.take_next" => p.take_next = v.trim() == "true",
+                // ADR-0028 Amendment A: `required` or `optional`; anything else requires it (a typo never widens) and is a line not
+                // understood.
+                "approvals.signed_detail" => match unquote(v) {
+                    "required" => p.signed_detail_required = true,
+                    "optional" => p.signed_detail_required = false,
+                    _ => {
+                        p.signed_detail_required = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 // ADR-0118: anything but `on` or `off` keeps it off (a typo never widens) and is a line not understood.
                 "agents.self_report" => match unquote(v) {
                     "on" | "true" => p.self_report = true,

@@ -791,6 +791,9 @@ impl EventSink {
                 .as_ref()
                 .map(|a| a.option_id.clone())
                 .unwrap_or_default(),
+            // ADR-0028 Amendment A: every single decision is verified over `agora-approval-v2` here (v1 too, unless the policy
+            // requires v2). The start, skip and remote-start cards have domains of their own and never read it.
+            signed_detail: true,
         }));
     }
 

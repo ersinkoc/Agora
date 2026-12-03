@@ -59,6 +59,33 @@ pub fn signed_message(node_id: &str, approval_id: &str, approved: bool) -> Vec<u
     m
 }
 
+/// ADR-0028 Amendment A: what a device signs to decide a single request (ONCE or unset) when it binds the words the person read: the
+/// domain `agora-approval-v2`, one NUL, then `F(node_id) F(approval_id) F(verdict) F(action) F(sha256(detail))` (verdict `1` or `0`,
+/// the hash of the detail exactly as announced, in lowercase hex). The node builds it from its own record of the request, never from
+/// anything the decision carries, so a hub that showed the signer other words makes the signature fail. Shared vectors:
+/// `schema/fixtures/signing/approval-v2.json`.
+pub fn signed_message_v2(
+    node_id: &str,
+    approval_id: &str,
+    approved: bool,
+    action: &str,
+    detail: &str,
+) -> Vec<u8> {
+    let digest = ring::digest::digest(&ring::digest::SHA256, detail.as_bytes());
+    let hash: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    let mut m = b"agora-approval-v2\0".to_vec();
+    for part in [
+        node_id,
+        approval_id,
+        if approved { "1" } else { "0" },
+        action,
+        &hash,
+    ] {
+        framed(&mut m, part);
+    }
+    m
+}
+
 /// The action of an agent's request to start another agent (ADR-0057).
 pub const START_ACTION: &str = "agent.start";
 
@@ -575,6 +602,10 @@ pub enum ApprovalError {
     /// ADR-0101 (Codex review): a single Allow through an ACP bridge from before ADR-0101 under a policy that refuses "always"
     /// (`approval.adapter_outdated`). Nothing was spent.
     AdapterOutdated,
+    /// ADR-0028 Amendment A: a single decision signed over `agora-approval-v1` (which names no words) on a node whose policy says
+    /// `approvals.signed_detail = required` (`approval.signature_required`). Nothing was spent: the card can be answered again with
+    /// a v2 signature.
+    SignatureRequired,
 }
 
 pub struct Approvals<V: Verifier> {
@@ -587,6 +618,9 @@ pub struct Approvals<V: Verifier> {
     /// ADR-0110 (security review of PR #1190, S1): each answer taken, by request id, in [`replay_form`], so an answer to a request
     /// that was put back ([`Self::restore`]) cannot be the same signed answer again. Bounded like `spent` (it shares that cap).
     answered: VecDeque<(String, Vec<u8>)>,
+    /// ADR-0028 Amendment A: the policy line `approvals.signed_detail = required`: a single decision must be signed over
+    /// `agora-approval-v2`; without it `agora-approval-v1` is taken too.
+    signed_detail_required: bool,
 }
 
 /// Re-review of PR #1190, R1: what an answer's signature is compared by to refuse a replay. An ECDSA P-256 signature (`r || s`, 64
@@ -620,7 +654,13 @@ impl<V: Verifier> Approvals<V> {
             pending: BTreeMap::new(),
             spent: VecDeque::new(),
             answered: VecDeque::new(),
+            signed_detail_required: false,
         }
+    }
+
+    /// ADR-0028 Amendment A: `approvals.signed_detail = required` in the node's policy (read at node start).
+    pub fn require_signed_detail(&mut self, required: bool) {
+        self.signed_detail_required = required;
     }
 
     /// Replaces the verifier (when trusted device keys are loaded or changed).
@@ -864,11 +904,31 @@ impl<V: Verifier> Approvals<V> {
             // A grant means something only for a start; on any other request nothing would bind it, so it is refused.
             return Err(ApprovalError::BadSignature);
         } else {
-            signed_message(&self.node_id, &r.approval_id, r.approved)
+            // ADR-0028 Amendment A: a single decision binds the action and the detail the signer was shown (`agora-approval-v2`). The
+            // older message (`agora-approval-v1`, no words) is taken only while the policy does not require v2; under that line a v1
+            // signature that verifies says so (`SignatureRequired`), and one that does not is an invalid signature as always.
+            let v2 = signed_message_v2(
+                &self.node_id,
+                &r.approval_id,
+                r.approved,
+                &p.action,
+                &p.detail,
+            );
+            if !self.verifier.verify(&r.signer_device_id, &v2, &r.signature) {
+                let v1 = signed_message(&self.node_id, &r.approval_id, r.approved);
+                if !self.verifier.verify(&r.signer_device_id, &v1, &r.signature) {
+                    return Err(ApprovalError::BadSignature);
+                }
+                if self.signed_detail_required {
+                    return Err(ApprovalError::SignatureRequired);
+                }
+            }
+            Vec::new()
         };
-        if !self
-            .verifier
-            .verify(&r.signer_device_id, &msg, &r.signature)
+        if !msg.is_empty()
+            && !self
+                .verifier
+                .verify(&r.signer_device_id, &msg, &r.signature)
         {
             return Err(ApprovalError::BadSignature);
         }
@@ -1537,6 +1597,12 @@ impl NodeApprovals {
         let p = self.q().request_remote(detail, remote, now_ms, 0)?;
         routes.insert(p.id.clone(), (agora_core::AgentId::new(""), String::new()));
         Some(p)
+    }
+
+    /// ADR-0028 Amendment A: `approvals.signed_detail = required` in the policy file: single decisions only over
+    /// `agora-approval-v2`.
+    pub fn require_signed_detail(&self, required: bool) {
+        self.q().require_signed_detail(required);
     }
 
     /// Limits which requests each device may answer (`device.<id>.projects` in the policy file).
@@ -4742,5 +4808,142 @@ mod tests {
         assert_eq!(n.cancel_adapter_requests(&agent), vec![adapter.id]);
         let waiting: Vec<String> = n.waiting().into_iter().map(|p| p.id).collect();
         assert_eq!(waiting, vec![start.id]);
+    }
+
+    /// The vectors every signer signs a single decision by (`schema/fixtures/signing/approval-v2.json`, also checked by agora-protocol).
+    #[test]
+    fn the_shared_v2_vectors_match() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/approval-v2.json");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        for c in v["cases"].as_array().unwrap() {
+            let s = |k: &str| c[k].as_str().unwrap().to_string();
+            let bytes = signed_message_v2(
+                &s("node"),
+                &s("approval_id"),
+                c["approved"].as_bool().unwrap(),
+                &s("action"),
+                &s("detail"),
+            );
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, s("hex"), "{}", s("name"));
+        }
+    }
+
+    fn single(p: &Pending, approved: bool, message: &[u8]) -> ApprovalResolve {
+        ApprovalResolve {
+            approval_id: p.id.clone(),
+            approved,
+            signer_device_id: "phone".into(),
+            signature: sign("s3cret", message),
+            ..Default::default()
+        }
+    }
+
+    /// ADR-0028 Amendment A: a single decision signed over `agora-approval-v2` decides the request; one signed over the words a hub
+    /// showed instead of the request's own (another action, another detail) does not, and the card stays waiting.
+    #[test]
+    fn a_v2_single_decision_binds_the_action_and_the_detail_the_signer_read() {
+        let mut a = approvals();
+        let p = a
+            .request("agent-1", "run_command", "git push origin main", 1_000, 0)
+            .unwrap();
+        for (action, detail) in [
+            ("read_file", "git push origin main"),
+            ("run_command", "cat README.md"),
+            ("run_command", "git push origin main "),
+        ] {
+            let shown = signed_message_v2("node-1", &p.id, true, action, detail);
+            assert_eq!(
+                a.resolve(&single(&p, true, &shown), 2_000).unwrap_err(),
+                ApprovalError::BadSignature,
+                "{action} {detail:?}"
+            );
+        }
+        // Another node's or another request's message, and the verdict flipped, are refused too.
+        for wrong in [
+            signed_message_v2("node-2", &p.id, true, &p.action, &p.detail),
+            signed_message_v2("node-1", "ap-other", true, &p.action, &p.detail),
+            signed_message_v2("node-1", &p.id, false, &p.action, &p.detail),
+        ] {
+            assert_eq!(
+                a.resolve(&single(&p, true, &wrong), 2_000).unwrap_err(),
+                ApprovalError::BadSignature
+            );
+        }
+        let right = signed_message_v2("node-1", &p.id, true, "run_command", "git push origin main");
+        let (taken, verdict) = a.resolve(&single(&p, true, &right), 2_000).unwrap();
+        assert_eq!(
+            (taken.id.as_str(), verdict),
+            (p.id.as_str(), Verdict::Approved)
+        );
+    }
+
+    /// ADR-0028 Amendment A: without the policy line a v1 single decision still decides (signers from before keep working); with
+    /// `approvals.signed_detail = required` it is refused as `SignatureRequired`, nothing is spent, and a v2 answer then decides.
+    #[test]
+    fn a_v1_single_decision_is_taken_only_while_the_policy_does_not_require_v2() {
+        let mut a = approvals();
+        let p = a.request("agent-1", "run_command", "ls", 1_000, 0).unwrap();
+        let v1 = signed_message("node-1", &p.id, false);
+        assert_eq!(
+            a.resolve(&single(&p, false, &v1), 2_000).unwrap().1,
+            Verdict::Denied
+        );
+
+        let mut a = approvals();
+        a.require_signed_detail(true);
+        let p = a.request("agent-1", "run_command", "ls", 1_000, 0).unwrap();
+        let v1 = signed_message("node-1", &p.id, true);
+        assert_eq!(
+            a.resolve(&single(&p, true, &v1), 2_000).unwrap_err(),
+            ApprovalError::SignatureRequired
+        );
+        // A v1 signature that does not verify is an invalid signature, as always (the line says nothing to an unknown key).
+        let mut forged = single(&p, true, &v1);
+        forged.signature = sign("wrong", &v1);
+        assert_eq!(
+            a.resolve(&forged, 2_000).unwrap_err(),
+            ApprovalError::BadSignature
+        );
+        assert!(a.pending().any(|w| w.id == p.id), "nothing was spent");
+        let v2 = signed_message_v2("node-1", &p.id, true, "run_command", "ls");
+        assert_eq!(
+            a.resolve(&single(&p, true, &v2), 2_000).unwrap().1,
+            Verdict::Approved
+        );
+    }
+
+    /// The node's own requests keep their own domains: a v2 single message never decides a start or a skip request.
+    #[test]
+    fn a_v2_single_message_never_decides_a_start_request() {
+        let mut a = approvals();
+        let p = a.request("agent-1", START_ACTION, "{}", 1_000, 0).unwrap();
+        let v2 = signed_message_v2("node-1", &p.id, true, START_ACTION, "{}");
+        assert_eq!(
+            a.resolve(&single(&p, true, &v2), 2_000).unwrap_err(),
+            ApprovalError::BadSignature
+        );
+    }
+
+    /// The policy line: `required` and `optional`, and anything else (a typo) requires it and is a line not understood; no line, the
+    /// default, takes both.
+    #[test]
+    fn the_signed_detail_line_is_read_and_a_typo_never_widens() {
+        let read = |text: &str| {
+            let d = std::env::temp_dir().join(format!(
+                "agora-signed-detail-{}-{}",
+                std::process::id(),
+                text.len()
+            ));
+            std::fs::write(&d, text).unwrap();
+            let p = crate::daemon::read_policy(&d);
+            let _ = std::fs::remove_file(&d);
+            (p.signed_detail_required, p.problems.len())
+        };
+        assert_eq!(read(""), (false, 0));
+        assert_eq!(read("approvals.signed_detail = required\n"), (true, 0));
+        assert_eq!(read("approvals.signed_detail = optional\n"), (false, 0));
+        assert_eq!(read("approvals.signed_detail = requird\n"), (true, 1));
     }
 }

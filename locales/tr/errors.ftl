@@ -103,6 +103,8 @@ approval-scope_forbidden = Bu makine ajanların sormadan iş yapmasına izin ver
 approval-scope_unavailable = Ajan bu istek için bu yanıtı sunmuyor. Hiçbir şey gönderilmedi; yeniden yanıtla.
 approval-always_only_forbidden = Ajan “{ $action }” için izin istedi ve yalnızca hatırlayacağı bir yanıt sundu. Bu makine yalnızca tek seferlik yanıtlara izin veriyor, bu yüzden reddedildi.
 approval-adapter_outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlat, sonra yanıtla.
+# t-944: needs a native read.
+approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmasını istiyor; bu cihaz ise eski yolla imzaladı. Bu uygulamayı ya da terminal istemcisini güncelleyin, sonra yeniden yanıtlayın ({ $domain }).
 device-unknown = Hub'da sizin { $device_id } adlı bir cihazınız yok.
 device-key_mismatch = { $device_id } cihazı başka bir anahtarla biliniyor.
 device-untrusted = { $device_id } cihazına { $node_id } makinesinde güvenilmiyor.

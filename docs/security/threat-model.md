@@ -217,6 +217,15 @@ trust; renewed by use); a revocation signed by a trusted device, or `agora node 
 node's clock is also kept in `<data>/device-revocations-ahead` so the owner's re-trust overrides it when the hub sends it again (ADR-0081); every endorsement and revocation applied or refused is
 written to `<data>/device-trust.log`. The trusted-devices file stays owner-only (written beside itself and renamed).
 
+**A single decision binds the words (ADR-0028 Amendment A).** A single (ONCE or unset) decision is verified over `agora-approval-v2`
+(`F(node_id) F(approval_id) F(verdict) F(action) F(sha256(detail))`, built from the node's own record of the request), and every
+`ApprovalRequested` says so (`signed_detail`). A hub that shows the signer other words (another action or detail) than the node
+announced makes the signature fail, and the request stays waiting. The older `agora-approval-v1` (no words) is still taken unless the
+node's policy says `approvals.signed_detail = required` (the owner's line on the machine; any other value, and an unreadable policy,
+require it too; a hub cannot set it, and a hub that drops `signed_detail` on its way to a signer cannot make such a node take v1: the
+node answers `approval.signature_required` and spends nothing). This protects T1 and T60 for a key the hub's code cannot reach (the
+terminal client's, `agora approve`); a key in a page the hub serves (T55) gains nothing against a compromised hub.
+
 ### Signed grants for routed commands (ADR-0041)
 `agora-node::grants` gates the commands a hub routes to the node (the uplink path only; the node's own control socket is never gated).
 Policy line in `<data>/policy`: `signed_commands = agent.start, terminal.*, files.write` (exact names or a prefix ending in `*`; absent or

@@ -1,0 +1,13 @@
+{
+  "producerId": "n1",
+  "seq": "70",
+  "atMs": "1700000010000",
+  "approvalRequested": {
+    "approvalId": "ap-0123456789abcdef0123456789abcdef",
+    "agentId": "agent-1",
+    "action": "run_command",
+    "detail": "git push origin main",
+    "expiresAtMs": "1700000610000",
+    "signedDetail": true
+  }
+}

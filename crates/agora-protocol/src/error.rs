@@ -86,6 +86,8 @@ pub enum ErrorCode {
     ApprovalAlwaysOnlyForbidden,
     /// ADR-0101 (Codex review): the agent's bridge predates strict answers and may remember a plain Allow; the policy refuses that.
     ApprovalAdapterOutdated,
+    /// ADR-0028 Amendment A: the node requires a single decision to be signed over `agora-approval-v2` (its `domain`).
+    ApprovalSignatureRequired,
     /// ADR-0061: devices and the trust machines give them.
     DeviceUnknown,
     DeviceKeyMismatch,
@@ -285,6 +287,7 @@ impl ErrorCode {
         ErrorCode::ApprovalScopeUnavailable,
         ErrorCode::ApprovalAlwaysOnlyForbidden,
         ErrorCode::ApprovalAdapterOutdated,
+        ErrorCode::ApprovalSignatureRequired,
         ErrorCode::DeviceUnknown,
         ErrorCode::DeviceKeyMismatch,
         ErrorCode::DeviceUntrusted,
@@ -456,6 +459,7 @@ impl ErrorCode {
             ErrorCode::ApprovalScopeUnavailable => "approval.scope_unavailable",
             ErrorCode::ApprovalAlwaysOnlyForbidden => "approval.always_only_forbidden",
             ErrorCode::ApprovalAdapterOutdated => "approval.adapter_outdated",
+            ErrorCode::ApprovalSignatureRequired => "approval.signature_required",
             ErrorCode::DeviceUnknown => "device.unknown",
             ErrorCode::DeviceKeyMismatch => "device.key_mismatch",
             ErrorCode::DeviceUntrusted => "device.untrusted",
@@ -638,6 +642,7 @@ impl ErrorCode {
             ErrorCode::ApprovalScopeUnavailable => &[],
             ErrorCode::ApprovalAlwaysOnlyForbidden => &["action"],
             ErrorCode::ApprovalAdapterOutdated => &[],
+            ErrorCode::ApprovalSignatureRequired => &["domain"],
             ErrorCode::DeviceUnknown => &["device_id"],
             ErrorCode::DeviceKeyMismatch => &["device_id"],
             ErrorCode::DeviceUntrusted => &["device_id", "node_id"],

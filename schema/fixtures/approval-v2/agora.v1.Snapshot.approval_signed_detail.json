@@ -1,0 +1,13 @@
+{
+  "pos": "70",
+  "approvals": [
+    {
+      "approvalId": "ap-1",
+      "agentId": "n1/agent-1",
+      "action": "run_command",
+      "detail": "git push origin main",
+      "expiresAtMs": "1700000610000",
+      "signedDetail": true
+    }
+  ]
+}

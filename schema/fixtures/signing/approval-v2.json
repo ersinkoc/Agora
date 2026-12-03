@@ -1,0 +1,50 @@
+{
+ "about": "ADR-0028 Amendment A agora-approval-v2: the signed bytes of a single (ONCE or unset) decision on an approval request when the node announces `ApprovalRequested.signed_detail`. The domain `agora-approval-v2`, one NUL byte, then F(node_id) F(approval_id) F(verdict) F(action) F(sha256(detail)), concatenated, where F(x) is the decimal byte length of x, `:`, then x (no separators between fields). verdict is `1` (approved) or `0`; action is the request's `action` and the hash is SHA-256 of its `detail`, both exactly as announced (lowercase hex). Checked by crates/agora-protocol/tests/approval_v2_signing.rs, the node (crates/agora-node/src/approvals.rs) and every signer (the web window, the terminal client, agora approve).",
+ "cases": [
+  {
+   "name": "approved, a command",
+   "node": "laptop",
+   "approval_id": "ap-0f3c9a1b2d4e5f60718293a4b5c6d7e8",
+   "approved": true,
+   "action": "run_command",
+   "detail": "git push origin main",
+   "hex": "61676f72612d617070726f76616c2d763200363a6c6170746f7033353a61702d3066336339613162326434653566363037313832393361346235633664376538313a3131313a72756e5f636f6d6d616e6436343a31366638383032383463353166663531336666353436356630303832633735643963376562623138366536356539386234666133363235333430343438343661"
+  },
+  {
+   "name": "denied, a file edit",
+   "node": "laptop",
+   "approval_id": "ap-1",
+   "approved": false,
+   "action": "write_file",
+   "detail": "{\"path\":\"src/auth.rs\",\"diff\":\"+12 -3\"}",
+   "hex": "61676f72612d617070726f76616c2d763200363a6c6170746f70343a61702d31313a3031303a77726974655f66696c6536343a35663035373030346666643738383962653662323830353530633061366166356532616664353639333139663962326439333035653330373465383863316261"
+  },
+  {
+   "name": "approved, an empty detail",
+   "node": "build-01",
+   "approval_id": "ap-2",
+   "approved": true,
+   "action": "fetch",
+   "detail": "",
+   "hex": "61676f72612d617070726f76616c2d763200383a6275696c642d3031343a61702d32313a31353a666574636836343a65336230633434323938666331633134396166626634633839393666623932343237616534316534363439623933346361343935393931623738353262383535"
+  },
+  {
+   "name": "approved, words of more than one byte and a line break",
+   "node": "mac",
+   "approval_id": "ap-3",
+   "approved": true,
+   "action": "run_command",
+   "detail": "echo \"héllo ✓\"\nrm -rf build",
+   "hex": "61676f72612d617070726f76616c2d763200333a6d6163343a61702d33313a3131313a72756e5f636f6d6d616e6436343a35356561653132376337383636633064396133626461363535343764633031633034333937393065316261393135643037303431663262363465386164623437"
+  },
+  {
+   "name": "approved, a cut detail (the node signs what it announced, the cut mark included)",
+   "node": "laptop",
+   "approval_id": "ap-4",
+   "approved": true,
+   "action": "run_command",
+   "detail": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…",
+   "hex": "61676f72612d617070726f76616c2d763200363a6c6170746f70343a61702d34313a3131313a72756e5f636f6d6d616e6436343a64363535346365663137656536356136636138383066356535313138666661333930656666343334613331633466323033666532353931653735623061616132"
+  }
+ ]
+}

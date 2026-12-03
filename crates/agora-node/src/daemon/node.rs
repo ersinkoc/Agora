@@ -341,6 +341,8 @@ impl Node {
         // ADR-0061: a device endorsed by a limited device is limited the same way (kept in the trusted-devices file).
         limits.follow_trust_file(&cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
         approvals.set_limits(Arc::clone(&limits));
+        // ADR-0028 Amendment A: under `approvals.signed_detail = required` a single decision must name what the person read.
+        approvals.require_signed_detail(policy_now.signed_detail_required);
         let grants = Arc::new(
             crate::grants::Grants::new(&cfg.node_id, Arc::clone(&approvals), signed)
                 .with_limits(Arc::clone(&limits))
