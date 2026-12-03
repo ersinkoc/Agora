@@ -1,6 +1,6 @@
 // Where the hub is and how this browser proves itself. The hub serves this app, so its address is our own origin.
 // Signing in trades a one-time code (`agora hub login`, typed in or given as `#code=...`, a fragment that is never sent
-// to a server) for a session token via POST /api/session. The token lives for the tab and expires on the hub (12 h).
+// to a server) for a session token via POST /api/session, kept in this browser; it lasts 30 days on the hub, extended on use.
 // A long-lived token can still be given as `#token=...` for scripts and development. A passkey (net/passkey.ts) signs in
 // without a code once one has been added.
 

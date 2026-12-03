@@ -309,8 +309,13 @@ window: `apps/web/src/terminal/sizing.ts`; it says its size again right after ev
 
 Client sign-in (`agora-hub::signin`): `agora hub login` (and `agora hub run`, once at start) prints a one-time code (`XXXX-XXXX`, about 39
 bits, 10 minutes, single use). The web app trades it with `POST /api/session` (`{"code": "..."}` → `{"token": "..."}`, 401 for a
-wrong, expired or used code, 429 after five misses in a row) for a session token: 128 random bits, valid 12 hours, stored only as a
-hash. The token is the bearer credential above. `<hub dir>/token` stays valid for scripts. 
+wrong, expired or used code, 429 once an address or the whole hub is locked out: `agora-hub::password::Guard`, five free misses an
+address, then a lockout doubling from a minute up to an hour, and fifty for the hub) for a session token: 128 random bits, stored only as
+a hash, valid 30 days and extended to a full term on use once less than half is left (`SESSION_TTL_MS`); signing out, "sign out
+everywhere", a password change (every other session) or ending it from the list of where the person is signed in ends it at once,
+and a live connection on it within a second. The token is the bearer credential above (a browser sends it as the WebSocket subprotocol
+`agora.bearer.<token>`, which the hub never echoes). `<hub dir>/token` stays valid for scripts: it is not a session, so none of those
+ends it.
 
 Metrics token (ADR-0076, `agora-hub::metrics_token`; no protocol message, the hub's HTTP surface only): `GET` or `HEAD /api/metrics`
 (only with `agora hub run --metrics`, else answered as an unknown path) accepts `Authorization: Bearer agm_<64 hex digits>` besides the
