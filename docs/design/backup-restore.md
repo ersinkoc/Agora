@@ -42,7 +42,9 @@ the hub folder's other files, so it never holds `ca.key`, `token`, `server-cert.
 its people's sign-in sessions and the screen password, as hashes: keep it like a backup, readable by you only (it is written owner-only).
 
 On the new machine (or disk), stop any hub there and run `agora hub import FILE --hub-dir DIR` into a new hub folder. It checks the file
-first (an Agora hub database, this program's version or older; a newer one is refused) and writes only `hub.db`. Into a folder that already
+first (an Agora hub database, this program's version or older; a newer one is refused) and writes only `hub.db`. It copies the
+database as SQLite reads it and checks the copy again, so a `hub.db` taken from a hub that stopped without closing it (its `hub.db-wal`
+beside it, after a crash) comes with the commits still in that log; a copy of the file alone would have left them out. Into a folder that already
 holds a hub's data it refuses unless `--replace`, which keeps the current database beside it as `hub.db.before-import-<date>`.
 
 **The certificate authority is not part of it.** Every enrolled machine trusts the hub's CA (`ca.pem`, whose private key is `ca.key`).

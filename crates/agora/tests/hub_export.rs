@@ -378,3 +378,47 @@ fn set_user_version(db: &Path, v: u32) {
     bytes[60..64].copy_from_slice(&v.to_be_bytes());
     std::fs::write(db, bytes).unwrap();
 }
+
+/// t-832 F2270: a hub database whose last commits are still in its write-ahead log (a hub that stopped without closing it: a crash, or
+/// the disk of a machine that died) is imported as SQLite reads it, log included, so the import holds what it checked. A plain copy of
+/// the file took only the main file: here 4096 bytes, no hub state at all, and the import said it succeeded.
+#[test]
+fn an_import_carries_what_is_still_in_the_write_ahead_log() {
+    let root = tmp("wal");
+    let home = root.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let old = root.join("old");
+    std::fs::create_dir_all(&old).unwrap();
+    let store = SqliteStore::open(&old.join("hub.db")).unwrap();
+    store.append("laptop", 1, 0, b"e").unwrap();
+    store.set_setting("k", b"in the log").unwrap();
+    // The connection is never closed, as after a crash, so nothing is moved from the log into the file.
+    std::mem::forget(store);
+    assert!(std::fs::metadata(old.join("hub.db-wal")).is_ok_and(|m| m.len() > 0));
+    let fresh = root.join("fresh");
+    let (ok, text) = agora(
+        &home,
+        &[
+            "hub",
+            "import",
+            old.join("hub.db").to_str().unwrap(),
+            "--hub-dir",
+            fresh.to_str().unwrap(),
+        ],
+    );
+    assert!(ok, "{text}");
+    let got = SqliteStore::open(&fresh.join("hub.db")).unwrap();
+    assert_eq!(
+        got.setting("k").unwrap().as_deref(),
+        Some(b"in the log".as_slice())
+    );
+    assert_eq!(got.events_after(0, 10).unwrap().len(), 1);
+    drop(got);
+    // Only the database is made: no copy in progress is left behind.
+    let names: Vec<String> = files(&fresh)
+        .into_keys()
+        .filter(|n| !n.starts_with("hub.db-"))
+        .collect();
+    assert_eq!(names, vec!["hub.db".to_string()]);
+    let _ = std::fs::remove_dir_all(&root);
+}

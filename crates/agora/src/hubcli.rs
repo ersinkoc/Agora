@@ -2765,11 +2765,20 @@ pub fn hub_import(say: &Say, o: &Opts) -> ExitCode {
 }
 
 /// Puts the hub database `src` (checked by the caller) in place as `<dir>/hub.db`: what was there moves aside, dated (its write-ahead
-/// log with it), never deleted; the file is copied in owner-only, then renamed. Returns the name the old database was kept under.
+/// log with it), never deleted; the database is copied in owner-only (as SQLite reads it, [`agora_hub::store::copy_for_import`]) before
+/// anything moves, then renamed. Returns the name the old database was kept under.
 pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String> {
     private_hub_dir(dir)?;
     let io = |e: std::io::Error| e.to_string();
     let db = dir.join("hub.db");
+    // Copied first, as SQLite reads it (its write-ahead log included), and checked again (t-832 F2270); only then does anything move.
+    let tmp = dir.join("hub.db.importing");
+    let _ = std::fs::remove_file(&tmp);
+    agora_hub::store::copy_for_import(src, &tmp).map_err(|e| e.to_string())?;
+    if let Err(e) = agora_platform::close_to_others(&tmp) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(io(e));
+    }
     // What was there moves aside, dated (its write-ahead log with it), never deleted.
     let kept = if db.exists() {
         let name = format!("hub.db.before-import-{}", stamp(server::now_ms()));
@@ -2783,10 +2792,6 @@ pub(crate) fn import_db(dir: &Path, src: &Path) -> Result<Option<String>, String
     } else {
         None
     };
-    let tmp = dir.join("hub.db.importing");
-    let _ = std::fs::remove_file(&tmp);
-    std::fs::copy(src, &tmp).map_err(io)?;
-    agora_platform::close_to_others(&tmp).map_err(io)?;
     std::fs::rename(&tmp, &db).map_err(io)?;
     Ok(kept)
 }

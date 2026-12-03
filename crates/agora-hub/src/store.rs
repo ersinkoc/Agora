@@ -1027,6 +1027,29 @@ pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
     Ok(())
 }
 
+/// ADR-0086 step 1 (`agora hub import`, `agora hub takeover`): copies the hub database at `src` into the new file `out` as SQLite reads
+/// it, its write-ahead log included (`VACUUM INTO` through a read-only connection), then checks the copy as [`check_import`] does, so
+/// what is put in place is what was checked. A copy of the file alone leaves out the commits still in the log of a hub that stopped
+/// without closing its database (t-832 F2270). Never over an existing file; `out` is removed again when the copy or its check fails.
+pub fn copy_for_import(src: &Path, out: &Path) -> Result<(), StoreError> {
+    if out.exists() {
+        return Err(StoreError(format!("{} already exists", out.display())));
+    }
+    let path = out
+        .to_str()
+        .ok_or_else(|| StoreError("import path is not valid UTF-8".into()))?;
+    let copied = Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|conn| conn.execute("VACUUM INTO ?1", [path]))
+        .map_err(StoreError::from)
+        .and_then(|_| {
+            check_import(out).map_err(|r| StoreError(format!("the copy is refused: {r:?}")))
+        });
+    if copied.is_err() {
+        let _ = std::fs::remove_file(out);
+    }
+    copied
+}
+
 /// ADR-0086 step 1: whether the hub database at `path` holds state worth keeping (an event, a person or a machine). Read only; a file
 /// that cannot be read as one counts as holding state (an import does not move it aside without `--replace`).
 pub fn has_state(path: &Path) -> bool {
@@ -2051,6 +2074,45 @@ mod tests {
             check_import(&newer),
             Err(ImportRefusal::Newer(SCHEMA_VERSION + 1))
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-832 F2270: the copy an import puts in place is the database as SQLite reads it, its write-ahead log included; it never
+    /// replaces a file, and what it refuses leaves nothing behind.
+    #[test]
+    fn the_copy_for_an_import_holds_the_log_and_leaves_nothing_when_refused() {
+        let d = tmpdir("copy-import");
+        let src = d.join("hub.db");
+        let s = SqliteStore::open(&src).unwrap();
+        s.set_setting("k", b"in the log").unwrap();
+        // Still open: the setting is in the log, not yet in the file.
+        let out = d.join("copy.db");
+        copy_for_import(&src, &out).unwrap();
+        drop(s);
+        let c = SqliteStore::open(&out).unwrap();
+        assert_eq!(
+            c.setting("k").unwrap().as_deref(),
+            Some(b"in the log".as_slice())
+        );
+        drop(c);
+        // Never over an existing file, which stays as it was.
+        let there = d.join("there.db");
+        std::fs::write(&there, b"keep").unwrap();
+        assert!(copy_for_import(&src, &there).is_err());
+        assert_eq!(std::fs::read(&there).unwrap(), b"keep");
+        // A file that is not a hub database (or a newer one): refused, and no copy is left.
+        let junk = d.join("junk.db");
+        std::fs::write(&junk, b"this is not a database at all, just some bytes").unwrap();
+        let foreign = d.join("foreign.db");
+        Connection::open(&foreign)
+            .unwrap()
+            .execute_batch("CREATE TABLE x (a); PRAGMA user_version = 3;")
+            .unwrap();
+        for bad in [&junk, &foreign, &d.join("missing.db")] {
+            let out = d.join("refused.db");
+            assert!(copy_for_import(bad, &out).is_err(), "{}", bad.display());
+            assert!(!out.exists(), "{}", bad.display());
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }
