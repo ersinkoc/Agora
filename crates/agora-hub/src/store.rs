@@ -994,8 +994,83 @@ pub enum ImportRefusal {
     Newer(i64),
 }
 
+/// The triggers the hub's migrations make, each on the `audit` table, as `sqlite_master` keeps their text with its white space folded
+/// ([`folded`]): `audit_no_delete`, and `audit_only_the_outcome` as schema versions 6, 10, 14 and 24 made it (an older hub's file
+/// keeps an older one until its migration makes it again). [`check_import`] takes no other trigger (t-832 F2280); a test holds this
+/// list equal to every `CREATE TRIGGER` of the migrations.
+const HUB_TRIGGERS: &[(&str, &str)] = &[
+    (
+        "audit_no_delete",
+        "CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT RAISE(ABORT, 'the audit trail is append-only'); END",
+    ),
+    (
+        "audit_only_the_outcome",
+        "CREATE TRIGGER audit_only_the_outcome BEFORE UPDATE ON audit WHEN OLD.outcome != 'sent' OR NEW.id != OLD.id OR \
+         NEW.at_ms != OLD.at_ms OR NEW.who != OLD.who OR NEW.action != OLD.action OR NEW.node != OLD.node BEGIN SELECT RAISE(ABORT, \
+         'the audit trail is append-only'); END",
+    ),
+    (
+        "audit_only_the_outcome",
+        "CREATE TRIGGER audit_only_the_outcome BEFORE UPDATE ON audit WHEN OLD.outcome != 'sent' OR NEW.id != OLD.id OR \
+         NEW.at_ms != OLD.at_ms OR NEW.who != OLD.who OR NEW.action != OLD.action OR NEW.node != OLD.node OR NEW.session != \
+         OLD.session BEGIN SELECT RAISE(ABORT, 'the audit trail is append-only'); END",
+    ),
+    (
+        "audit_only_the_outcome",
+        "CREATE TRIGGER audit_only_the_outcome BEFORE UPDATE ON audit WHEN OLD.outcome != 'sent' OR NEW.id != OLD.id OR \
+         NEW.at_ms != OLD.at_ms OR NEW.who != OLD.who OR NEW.action != OLD.action OR NEW.node != OLD.node OR NEW.session != \
+         OLD.session OR NEW.project_id != OLD.project_id OR NEW.agent_id != OLD.agent_id OR NEW.requested_device_id != \
+         OLD.requested_device_id OR (NEW.signer_verified != OLD.signer_verified AND (NEW.signer_verified != 1 OR NEW.outcome != \
+         'ok' OR OLD.requested_device_id = '')) BEGIN SELECT RAISE(ABORT, 'the audit trail is append-only'); END",
+    ),
+    (
+        "audit_only_the_outcome",
+        "CREATE TRIGGER audit_only_the_outcome BEFORE UPDATE ON audit WHEN OLD.outcome != 'sent' OR NEW.id != OLD.id OR \
+         NEW.at_ms != OLD.at_ms OR NEW.who != OLD.who OR NEW.action != OLD.action OR NEW.node != OLD.node OR NEW.session != \
+         OLD.session OR NEW.project_id != OLD.project_id OR NEW.agent_id != OLD.agent_id OR NEW.requested_device_id != \
+         OLD.requested_device_id OR NEW.forward_id != OLD.forward_id OR NEW.port != OLD.port OR (NEW.signer_verified != \
+         OLD.signer_verified AND (NEW.signer_verified != 1 OR NEW.outcome != 'ok' OR OLD.requested_device_id = '')) BEGIN \
+         SELECT RAISE(ABORT, 'the audit trail is append-only'); END",
+    ),
+];
+
+/// `sql` with every run of white space made one space, and none at either end.
+fn folded(sql: &str) -> String {
+    sql.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `table` is one the hub's schema has (or had in an older version it still reads): exported, emptied by an export, or
+/// SQLite's own.
+fn hub_table(table: &str) -> bool {
+    EXPORTED_TABLES.contains(&table)
+        || NOT_EXPORTED.iter().any(|(t, _)| *t == table)
+        || SQLITE_OWN.contains(&table)
+}
+
+/// Whether one `sqlite_master` row is something the hub's migrations make (t-832 F2280): a plain table the hub knows, an automatic
+/// index of one, or one of [`HUB_TRIGGERS`] word for word. A view, another index, trigger or table is not: a trigger planted in a file
+/// would act on every write after the import, and outlive the owner's revocation.
+fn hub_object(kind: &str, name: &str, table: &str, sql: Option<&str>) -> bool {
+    match kind {
+        "table" => {
+            hub_table(name)
+                && sql.is_some_and(|s| folded(s).to_ascii_uppercase().starts_with("CREATE TABLE "))
+        }
+        "index" => sql.is_none() && name.starts_with("sqlite_autoindex_") && hub_table(table),
+        "trigger" => {
+            table == "audit"
+                && sql.is_some_and(|s| {
+                    let s = folded(s);
+                    HUB_TRIGGERS.iter().any(|(n, t)| *n == name && *t == s)
+                })
+        }
+        _ => false,
+    }
+}
+
 /// ADR-0086 step 1: whether `path` can be imported by this program: a healthy SQLite database with a hub's tables and a schema version
-/// this program knows or older (an older one is brought up to date by the hub's normal start). Read only.
+/// this program knows or older (an older one is brought up to date by the hub's normal start), holding nothing the hub's migrations do
+/// not make ([`hub_object`]: no planted trigger, view, index or table). Read only.
 pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| ImportRefusal::Invalid)?;
@@ -1012,6 +1087,20 @@ pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
     if ["events", "producers", "settings", "devices"]
         .iter()
         .any(|t| !tables.iter().any(|n| n == t))
+    {
+        return Err(ImportRefusal::NotAHub);
+    }
+    // Only what the hub's migrations make (t-832 F2280).
+    let objects: Vec<(String, String, String, Option<String>)> = conn
+        .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master")
+        .and_then(|mut q| {
+            q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect()
+        })
+        .map_err(|_| ImportRefusal::Invalid)?;
+    if !objects
+        .iter()
+        .all(|(kind, name, table, sql)| hub_object(kind, name, table, sql.as_deref()))
     {
         return Err(ImportRefusal::NotAHub);
     }
@@ -2114,5 +2203,96 @@ mod tests {
             assert!(!out.exists(), "{}", bad.display());
         }
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-832 F2280: a trigger planted in an imported file acts on every later write and outlives the owner's revocation (one that puts
+    /// a removed device back, say), which a one-time edit of the file does not. An import takes only what the hub's own migrations make:
+    /// its tables, their automatic indexes and its own audit triggers, word for word; any other trigger, a view, an index or a table it
+    /// does not know is refused.
+    #[test]
+    fn an_import_refuses_what_the_hubs_migrations_did_not_make() {
+        let d = tmpdir("planted");
+        let base = d.join("base.db");
+        SqliteStore::open(&base)
+            .unwrap()
+            .set_setting("k", b"v")
+            .unwrap();
+        // The hub's own database, its audit triggers included, is taken.
+        assert_eq!(check_import(&base), Ok(()));
+        let planted = [
+            (
+                "a trigger that puts a removed device back",
+                "CREATE TRIGGER keep AFTER DELETE ON devices BEGIN INSERT INTO devices SELECT OLD.*; END;",
+            ),
+            (
+                "the audit trigger's name with another body",
+                "DROP TRIGGER audit_no_delete; CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit BEGIN SELECT 1; END;",
+            ),
+            (
+                "an audit trigger's body on another table",
+                "CREATE TRIGGER audit_no_delete_2 BEFORE DELETE ON devices BEGIN SELECT RAISE(ABORT, 'the audit trail is append-only'); END;",
+            ),
+            ("a view", "CREATE VIEW v AS SELECT * FROM devices;"),
+            ("an index", "CREATE INDEX i ON settings (value);"),
+            ("a table", "CREATE TABLE extra (a);"),
+        ];
+        for (case, sql) in planted {
+            let f = d.join("planted.db");
+            let _ = std::fs::remove_file(&f);
+            std::fs::copy(&base, &f).unwrap();
+            Connection::open(&f).unwrap().execute_batch(sql).unwrap();
+            assert_eq!(check_import(&f), Err(ImportRefusal::NotAHub), "{case}");
+            let out = d.join("copy.db");
+            assert!(copy_for_import(&f, &out).is_err(), "{case}");
+            assert!(!out.exists(), "{case}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// [`HUB_TRIGGERS`] is every trigger the migrations make, word for word: a trigger added or changed in a migration without it would
+    /// make every hub's own file refused on import.
+    #[test]
+    fn the_import_trigger_list_is_every_trigger_the_migrations_make() {
+        let source = include_str!("store.rs");
+        // The migrations come before the list itself.
+        let migrations = &source[..source.find("const HUB_TRIGGERS").unwrap()];
+        let mut made: Vec<String> = Vec::new();
+        let mut rest = migrations;
+        while let Some(at) = rest.find("CREATE TRIGGER ") {
+            let tail = &rest[at..];
+            let end = tail.find("END;").unwrap() + "END".len();
+            made.push(folded(&tail[..end]));
+            rest = &tail[end..];
+        }
+        let listed: Vec<String> = HUB_TRIGGERS.iter().map(|(_, t)| folded(t)).collect();
+        assert_eq!(made, listed);
+        for (name, text) in HUB_TRIGGERS {
+            assert!(
+                text.starts_with(&format!("CREATE TRIGGER {name} ")),
+                "{name}"
+            );
+        }
+        // And a new hub's file holds exactly the newest of each.
+        let s = SqliteStore::open_in_memory().unwrap();
+        let conn = s.lock().unwrap();
+        let got: Vec<(String, String)> = conn
+            .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, folded(&r.get::<_, String>(1)?))))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let newest = |name: &str| {
+            HUB_TRIGGERS
+                .iter()
+                .rev()
+                .find(|(n, _)| *n == name)
+                .map(|(n, t)| ((*n).to_string(), (*t).to_string()))
+                .unwrap()
+        };
+        assert_eq!(
+            got,
+            vec![newest("audit_no_delete"), newest("audit_only_the_outcome")]
+        );
     }
 }

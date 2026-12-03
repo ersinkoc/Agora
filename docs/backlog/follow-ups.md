@@ -322,6 +322,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`hub_takeover_partition` failed once under load** (t-832, 2026-12-03, flake). Both tests failed together at the first
+  `hub_notify::done(&n.data, 2)` after one `hub_notify::pass` (lines 431 and 727), when run right after `hub_export` and
+  `hub_takeover` in one `cargo test` with `--test-threads=4`. They then passed serially twice and in parallel three times. One pass
+  may not finish its notify under load; waiting for `done`, as the test already does for the follows, would hold it.
 - `panelcmd::tests::a_missing_enrolment_an_unreachable_hub_and_a_foreign_ca_start_nothing` (blackview, 2026-12-02, t-807)
   returned `Some(HubUntrusted)` where `Some(HubUnreachable)` was expected at `crates/agora/src/panelcmd.rs:502` in the
   parallel CLI suite. The serial retry passed. This case drops an ephemeral listener before dialing its port. Port reuse

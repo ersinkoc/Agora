@@ -44,7 +44,11 @@ its people's sign-in sessions and the screen password, as hashes: keep it like a
 On the new machine (or disk), stop any hub there and run `agora hub import FILE --hub-dir DIR` into a new hub folder. It checks the file
 first (an Agora hub database, this program's version or older; a newer one is refused) and writes only `hub.db`. It copies the
 database as SQLite reads it and checks the copy again, so a `hub.db` taken from a hub that stopped without closing it (its `hub.db-wal`
-beside it, after a crash) comes with the commits still in that log; a copy of the file alone would have left them out. Into a folder that already
+beside it, after a crash) comes with the commits still in that log; a copy of the file alone would have left them out. To read that
+log SQLite must be able to open or make `hub.db-shm` beside the file, so from a read-only place (a dead machine's disk mounted
+read-only) copy the whole folder somewhere writable first; otherwise the import refuses the file. It also refuses a file that holds
+anything the hub's own migrations do not make: a trigger other than the hub's audit triggers word for word, a view, an index or a
+table it does not know. A trigger planted in a file would act on every later write, and could put back a device the owner removed. Into a folder that already
 holds a hub's data it refuses unless `--replace`, which keeps the current database beside it as `hub.db.before-import-<date>`.
 
 **The certificate authority is not part of it.** Every enrolled machine trusts the hub's CA (`ca.pem`, whose private key is `ca.key`).
