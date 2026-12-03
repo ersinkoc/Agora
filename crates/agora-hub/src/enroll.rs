@@ -178,24 +178,42 @@ fn to_i64(v: u64) -> i64 {
 /// Failed-guess bookkeeping, kept apart from [`Enrollment`] so one instance can be shared by every connection.
 #[derive(Debug, Default)]
 pub struct Lockout {
-    state: std::sync::Mutex<(u32, u64)>,
+    /// `(failures, locked until, attempts under way)`.
+    state: std::sync::Mutex<(u32, u64, u32)>,
 }
+
+/// How long an attempt waits when as many others are under way as may still fail before the lockout ([`Lockout::begin`]).
+const BUSY_MS: u64 = 1_000;
 
 impl Lockout {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub(crate) fn check(&self, now_ms: u64) -> Option<u64> {
+    /// Starts one attempt, before its code is looked at: `Some(ms)` (how long until one may start) while locked out, or while the
+    /// attempts under way could already make up the failures that start the lockout. Checked here and counted in the same lock:
+    /// counted only after the look, guesses that arrived together all passed the check before the first one failed, and many more
+    /// than [`MAX_FAILURES`] were tried (t-832 F2220). Each attempt that started ends with [`Self::failed`], [`Self::succeeded`] or
+    /// [`Self::not_a_guess`].
+    pub(crate) fn begin(&self, now_ms: u64) -> Option<u64> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.1 != 0 && now_ms >= s.1 {
             s.1 = 0;
         }
-        (now_ms < s.1).then(|| s.1 - now_ms)
+        if now_ms < s.1 {
+            return Some(s.1 - now_ms);
+        }
+        if s.0.saturating_add(s.2) >= MAX_FAILURES {
+            return Some(BUSY_MS);
+        }
+        s.2 += 1;
+        None
     }
 
+    /// The attempt's code was wrong; the [`MAX_FAILURES`]th failure starts the lockout.
     pub(crate) fn failed(&self, now_ms: u64) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.2 = s.2.saturating_sub(1);
         s.0 += 1;
         if s.0 >= MAX_FAILURES {
             s.0 = 0;
@@ -203,8 +221,17 @@ impl Lockout {
         }
     }
 
+    /// The attempt's code was right: the count starts again.
     pub(crate) fn succeeded(&self) {
-        self.state.lock().unwrap_or_else(|e| e.into_inner()).0 = 0;
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.2 = s.2.saturating_sub(1);
+        s.0 = 0;
+    }
+
+    /// The attempt ended for another reason than its code (a request the CA refused, a store that failed): not counted.
+    pub(crate) fn not_a_guess(&self) {
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        s.2 = s.2.saturating_sub(1);
     }
 }
 
@@ -250,9 +277,27 @@ impl<'a> Enrollment<'a> {
         csr_pem: &str,
         now_ms: u64,
     ) -> Result<IssuedCert, EnrollError> {
-        if let Some(retry_after_ms) = self.lockout.check(now_ms) {
+        if let Some(retry_after_ms) = self.lockout.begin(now_ms) {
             return Err(EnrollError::LockedOut { retry_after_ms });
         }
+        let result = self.redeem_counted(ca, code, node_id, csr_pem, now_ms);
+        match &result {
+            Ok(_) => self.lockout.succeeded(),
+            Err(EnrollError::BadCode) => self.lockout.failed(now_ms),
+            Err(_) => self.lockout.not_a_guess(),
+        }
+        result
+    }
+
+    /// [`Self::redeem`] once its attempt is counted.
+    fn redeem_counted(
+        &mut self,
+        ca: &Ca,
+        code: &str,
+        node_id: &str,
+        csr_pem: &str,
+        now_ms: u64,
+    ) -> Result<IssuedCert, EnrollError> {
         // Issue first: a bad CSR or node id must not burn a valid code (the user would have to start over).
         let mut conn = self.store.lock()?;
         let tx = crate::store::write_tx(&mut conn)?;
@@ -265,9 +310,6 @@ impl<'a> Enrollment<'a> {
             )
             .optional()?;
         let Some(expires_ms) = live else {
-            drop(tx);
-            drop(conn);
-            self.lockout.failed(now_ms);
             return Err(EnrollError::BadCode);
         };
         if expires_ms <= to_i64(now_ms) {
@@ -276,8 +318,6 @@ impl<'a> Enrollment<'a> {
                 [&code_hash],
             )?;
             tx.commit()?;
-            drop(conn);
-            self.lockout.failed(now_ms);
             return Err(EnrollError::BadCode);
         }
         let issued = ca.issue_node(node_id, csr_pem)?;
@@ -299,7 +339,6 @@ impl<'a> Enrollment<'a> {
             params![issued.serial_hex, node_id, to_i64(now_ms), key_hash.as_slice()],
         )?;
         tx.commit()?;
-        self.lockout.succeeded();
         Ok(issued)
     }
 
@@ -743,6 +782,73 @@ mod tests {
         assert!(!e.issued_ms_by_node().unwrap().contains_key("b"));
     }
 
+    /// t-832 F2220: guesses that arrive together are counted together. The lockout was checked before a guess and counted after it,
+    /// outside one lock, so twenty wrong codes held up by a busy store all passed the check and were all tried. Now at most
+    /// MAX_FAILURES are, in any order the threads run.
+    #[test]
+    fn guesses_that_arrive_together_are_counted_together() {
+        let (store, ca, csr) = setup();
+        // Control: one after the other, the sixth guess is locked out.
+        {
+            let lockout = std::sync::Arc::new(Lockout::new());
+            let mut e = Enrollment::with_lockout(&store, std::sync::Arc::clone(&lockout));
+            for _ in 0..MAX_FAILURES {
+                assert!(matches!(
+                    e.redeem(&ca, "AAAA-AAAA", "x", &csr, 1_000),
+                    Err(EnrollError::BadCode)
+                ));
+            }
+            assert!(matches!(
+                e.redeem(&ca, "AAAA-AAAA", "x", &csr, 1_001),
+                Err(EnrollError::LockedOut { .. })
+            ));
+        }
+        // Twenty guesses that arrive together (the store is busy for a moment, as with any other write).
+        let lockout = std::sync::Arc::new(Lockout::new());
+        let tried = std::sync::atomic::AtomicUsize::new(0);
+        let ready = std::sync::Barrier::new(21);
+        std::thread::scope(|scope| {
+            let busy = store.lock().unwrap();
+            for _ in 0..20 {
+                let (store, ca, csr, lockout, tried, ready) =
+                    (&store, &ca, &csr, &lockout, &tried, &ready);
+                scope.spawn(move || {
+                    let mut e = Enrollment::with_lockout(store, std::sync::Arc::clone(lockout));
+                    ready.wait();
+                    if matches!(
+                        e.redeem(ca, "AAAA-AAAA", "x", csr, 5_000),
+                        Err(EnrollError::BadCode)
+                    ) {
+                        tried.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    }
+                });
+            }
+            ready.wait();
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(busy);
+        });
+        let n = tried.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            n, MAX_FAILURES as usize,
+            "wrong codes tried before the lockout"
+        );
+        // A right code with a request the CA refuses is not a guess: it does not count.
+        let lockout = std::sync::Arc::new(Lockout::new());
+        let mut e = Enrollment::with_lockout(&store, std::sync::Arc::clone(&lockout));
+        let code = e.create_code(10_000).unwrap();
+        for _ in 0..MAX_FAILURES - 1 {
+            assert!(matches!(
+                e.redeem(&ca, "AAAA-AAAA", "x", &csr, 10_001),
+                Err(EnrollError::BadCode)
+            ));
+        }
+        assert!(e.redeem(&ca, &code, "x", "not a request", 10_002).is_err());
+        assert!(
+            e.redeem(&ca, &code, "x", &csr, 10_003).is_ok(),
+            "the refused request was not counted"
+        );
+    }
+
     #[test]
     fn a_code_enrolls_one_device_once() {
         let (store, ca, csr) = setup();
@@ -944,11 +1050,11 @@ mod tests {
         for _ in 0..MAX_FAILURES {
             lockout.failed(0);
         }
-        assert_eq!(lockout.check(1), Some(LOCKOUT_MS - 1));
+        assert_eq!(lockout.begin(1), Some(LOCKOUT_MS - 1));
         println!("CONTROL OK");
 
-        assert_eq!(lockout.check(LOCKOUT_MS + 1), None);
-        let actual = lockout.check(1);
+        assert_eq!(lockout.begin(LOCKOUT_MS + 1), None);
+        let actual = lockout.begin(1);
         println!("EXPECTED: None");
         println!("ACTUAL: {actual:?}");
         if actual.is_none() {
@@ -970,13 +1076,13 @@ mod tests {
         };
 
         let exact = locked();
-        assert_eq!(exact.check(10 + LOCKOUT_MS - 1), Some(1));
-        assert_eq!(exact.check(10 + LOCKOUT_MS), None);
-        assert_eq!(exact.check(10), None);
+        assert_eq!(exact.begin(10 + LOCKOUT_MS - 1), Some(1));
+        assert_eq!(exact.begin(10 + LOCKOUT_MS), None);
+        assert_eq!(exact.begin(10), None);
 
         let later = locked();
-        assert_eq!(later.check(10 + LOCKOUT_MS + 500), None);
-        assert_eq!(later.check(11), None);
+        assert_eq!(later.begin(10 + LOCKOUT_MS + 500), None);
+        assert_eq!(later.begin(11), None);
 
         println!("FIX VERIFIED");
     }
