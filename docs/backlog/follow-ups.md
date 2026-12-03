@@ -418,11 +418,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agent.not_found` races below). No repro on gmktec-ubuntu (2026-11-30): the whole of `agent_spawn.rs` 24 times, 6 at a time beside
   12 busy loops, all green.
 
-- `apps/web/src/themes/sync.test.ts` "carries packs to another device, where nothing of them is applied until picked": failed once on
-  CI (run 46215902890 on 9a7d2a33, a TUI-only commit; line 348, device a still listed the pack after b forgot it and a read again),
-  5 of 5 locally. Its sibling with a frozen clock passes, so look at the order of b's forget write and a's refresh with a real clock.
-  The shared checkout has uncommitted work in `themes/sync.ts`: leave the fix to whoever owns that.
-
 - `hub_streams::a_negotiated_handoff_returns_one_receipt_and_rejects_a_different_run` (tests/hub_streams.rs, the inbox count `== 1`):
   1 in 1 full `agora-node` run on blackview on 2026-11-29. Not a late write: the receipt is answered only after the record is stored
   and published under the mesh lock. No repro on 2026-11-30 (64 runs alone, 8 at a time; 24 runs of the whole file, 4 at a time). Left:
