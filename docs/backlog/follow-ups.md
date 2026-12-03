@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Desktop: preview in the system browser needs a ticket the browser can redeem without a command line** (t-832 desktop audit,
+  2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
+  one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
+  and in the browser's history (ADR-0088: never logged, the opener's only). A design is needed first.
 - **Run the desktop app's links on each system** (t-832 desktop audit, 2026-12-03, **mac**, **win**, release checklist). The
   navigation and new-window rules (`apps/desktop/src-tauri/src/nav.rs`) are tested as a decision only; the mock runtime cannot
   drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
