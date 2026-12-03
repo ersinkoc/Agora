@@ -1,6 +1,7 @@
 # 0149. Show the default subscription account on its machine
-Status: Proposed
+Status: Accepted
 Date: 2026-12-03
+Accepted: 2026-12-03 (the maintainer replied “devam et” to the explicit request for approval of ADR-0149 before pushing the implementation to main).
 
 ## Context
 
