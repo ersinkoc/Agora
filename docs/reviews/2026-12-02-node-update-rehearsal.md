@@ -120,3 +120,6 @@ agent-113. Apple M4, macOS 27.2.1.
   for a program run by launchd. The day before, toggling the `agora` entries in Settings did not clear a stale decision. What worked
   was removing the entries and restarting the Mac (now in `docs/getting-started.md`). Until a release is signed with a Team ID
   (M4.2), expect this after every update of a Mac that reaches its hub or peers over the LAN.
+- Recheck (2026-12-03 03:07): the maintainer allowed `agora` in Settings after the update, and the node was restarted once more
+  (03:06, both agents kept). The LAN was still refused (`os error 65`) for the new program and for the processes under the holder. So
+  allowing the entry again without removing it and restarting the Mac does not help either.
