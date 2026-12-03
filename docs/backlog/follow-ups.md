@@ -26,6 +26,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   … what they ask is refused", which is then untrue. Options: `agora node trust` warns, and asks again, when the key is one the owner
   removed (the node remembers the revocation); and/or the hint says "unless you trust it again by hand on a machine". To decide with
   the trust work; low (it needs the owner at the machine).
+- **A member's start window: Known folders name projects the member was not given, and Browse says "could not be listed"**
+  (gmktec/agent-2, t-936 RM-26, 0.3.52, 2026-12-03). Repro: `agora hub user add rm --role member` and `agora hub user grant rm
+  MACHINE/proj` on a machine whose node also knows other projects (two worktree projects from isolated starts, listed by `agora hub
+  user projects`); sign in as rm, Start an agent. (1) Known folders lists `MACHINE · shell-…` for both worktree projects with their
+  full paths, though only `proj` is granted (choosing one is refused: "Your role does not let you choose this folder."), so a member
+  learns the names and paths of projects outside its scope. (2) Before the machine trusts the member's browser, Browse folders shows
+  "The folder could not be listed." where choosing a folder shows the machine-trust notice; after `agora node trust --from-hub --yes
+  --include-others --fingerprint …` it lists the project. To fix: the Known folders a member gets are confined to its grants (hub
+  scope), and Browse gives the same trust notice.
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
