@@ -64,12 +64,9 @@ output, input and resize work at Low integrity; the Low label and every ledger e
 
 ## Amendment C (2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
 
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10). **Built in 06a622153 and
-reverted the same day**: measured on WHITE by white/agent-73, `RESTRICTED` in the restricting list lets a confined agent read every
-HKCU key that grants `RESTRICTED` read (`HKCU`, `Software`, `Environment`, `Control Panel`: read under 06a622153, refused under its
-parent), where programs may keep tokens. T100 is open again. The fix being measured is option (b) of t-817: no `RESTRICTED`, the
-agent's own SID granted on `WinSta0` and its desktop, and (a) for the node and the holder; it comes back to the maintainer as a
-correction of this amendment.
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10). **Built in 06a622153 and reverted the same day** (the correction
+below). The fix being measured is option (b) of t-817: no `RESTRICTED`, the agent's own SID granted on `WinSta0` and its desktop, and
+(a) for the node and the holder; it comes back to the maintainer as a correction of this amendment.
 
 Correction (2026-12-03, t-817): built in 06a622153, reverted: RESTRICTED opens every HKCU key that grants RESTRICTED read
 (measured: a confined `reg query` of `HKCU\Software` and of a `HKCU\Control Panel` value succeeded with it and was refused with the
