@@ -508,6 +508,45 @@ fn a_first_prompt_given_up_before_its_write_is_not_ready_and_never_typed() {
     );
 }
 
+/// Verification read, item 3: a person's prompt queued on the input line (here behind a write that takes 2 s) holds off any notice
+/// until its Enter was written, so a notice never lands after it; then the notice comes as usual, in the next box.
+#[test]
+fn no_notice_begins_while_a_persons_prompt_waits_on_the_line() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("person-first", "");
+    let id = env.ready_terminal("tell-three");
+    let agent = AgentId::new(id.as_str());
+    env.hold_line(&id, Duration::from_secs(2));
+    env.prompt(&id, "person");
+    let begin = |n: &Node| {
+        let mut s = n.supervisor.lock().unwrap();
+        let began = s.notice_begin(&agent);
+        if began {
+            s.notice_end(&agent);
+        }
+        began
+    };
+    assert!(
+        !begin(env.node()),
+        "no notice while the prompt waits on the line"
+    );
+    env.send(&id, &["hello"]);
+    // Once its Enter was written (the box it went into is cleared for the next one at once), a notice may begin again.
+    env.wait("a notice may begin again", || begin(env.node()));
+    env.wait("the notice typed after it", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 typed"))
+    });
+    // The notice went into the last box, after the person's (had it come first, the last box would hold the person's prompt).
+    env.wait("the notice entered in the last box", || {
+        env.screen(&id)
+            .contains(&format!("SUBMITTED:{}", notice(1)))
+    });
+    assert!(!env.screen(&id).contains("person"), "{}", env.screen(&id));
+}
+
 /// A kind without ready and typed rules gets nothing typed, and no try is made.
 #[test]
 fn a_kind_without_the_rules_gets_nothing() {

@@ -870,6 +870,7 @@ impl Supervisor {
                 startup: None,
                 startup_prompt: false,
                 notice_typing: false,
+                prompts_typing: 0,
                 native_since: None,
                 fresh_next: false,
                 // ADR-0060: no launch option comes back with a resume.

@@ -1509,6 +1509,8 @@ struct Entry {
     /// ADR-0147 (review F3): the node is typing a notice of waiting mesh messages into it by the startup rule now, from its first look
     /// until its Enter: a person's `AgentPrompt` waits for it, and a held dispatch prompt is not pasted meanwhile.
     notice_typing: bool,
+    /// ADR-0147 (verification 3): a person's prompts queued on its input line and not yet entered: no notice begins meanwhile.
+    prompts_typing: u32,
 }
 
 /// ADR-0145: how an `AgentPrompt` for an agent is delivered now ([`Supervisor::startup_gate`]).

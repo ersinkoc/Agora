@@ -819,10 +819,16 @@ impl Supervisor {
     }
 
     /// ADR-0147 (review F3): the node begins typing a notice into terminal agent `id`. `false` (nothing begins) when it has no terminal,
-    /// a prompt is being delivered by the startup rule, or another notice is being typed.
+    /// a prompt is being delivered by the startup rule, another notice is being typed, or a person's prompt is queued on its input line
+    /// and not entered yet (verification 3).
     pub fn notice_begin(&mut self, id: &AgentId) -> bool {
         match self.agents.get_mut(id) {
-            Some(e) if e.terminal.is_some() && !e.startup_prompt && !e.notice_typing => {
+            Some(e)
+                if e.terminal.is_some()
+                    && !e.startup_prompt
+                    && !e.notice_typing
+                    && e.prompts_typing == 0 =>
+            {
                 e.notice_typing = true;
                 true
             }
@@ -834,6 +840,20 @@ impl Supervisor {
     pub fn notice_end(&mut self, id: &AgentId) {
         if let Some(e) = self.agents.get_mut(id) {
             e.notice_typing = false;
+        }
+    }
+
+    /// ADR-0147 (verification 3): a person's prompt for terminal agent `id` is queued on its input line; [`Self::prompt_typing_end`]
+    /// once its Enter was written (or it was not queued). No notice begins meanwhile, so none lands after the person's Enter.
+    pub fn prompt_typing_begin(&mut self, id: &AgentId) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.prompts_typing = e.prompts_typing.saturating_add(1);
+        }
+    }
+
+    pub fn prompt_typing_end(&mut self, id: &AgentId) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.prompts_typing = e.prompts_typing.saturating_sub(1);
         }
     }
 

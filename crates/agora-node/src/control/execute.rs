@@ -736,20 +736,20 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             // ADR-0147 (review F3): while the node types a notice of waiting messages into it (half a second or so, from its first look
             // to its Enter), the prompt waits for that to end, so the two never share the input box; still under way after
             // `NOTICE_WAIT`, it is refused as one in the startup window is (`agent.blocked`, `reason = not_ready`), nothing typed.
+            // The lock it goes on with is the one under which no notice is typed, so none can begin before the prompt is counted below.
             if sup.notice_typing(&id) {
                 drop(sup);
                 let until = std::time::Instant::now() + NOTICE_WAIT;
-                loop {
+                sup = loop {
                     std::thread::sleep(std::time::Duration::from_millis(20));
-                    let typing = ctx.sup().notice_typing(&id);
-                    if !typing {
-                        break;
+                    let now = ctx.sup();
+                    if !now.notice_typing(&id) {
+                        break now;
                     }
                     if std::time::Instant::now() >= until {
                         return Err(crate::spawn::StartupRefusal::NotReady.error(&id));
                     }
-                }
-                sup = ctx.sup();
+                };
             }
             // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
             // rule now, or refused (`agent.blocked`, `reason`) with nothing entered. `person_input` only for a prompt that is typed.
@@ -778,10 +778,15 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             // it: a program that is not reading would otherwise hold this call until it reads (macOS's input queue takes about
             // 1 KiB). The call answers once it is queued; a program that ends first shows as ended. A line already full (a program
             // that does not read, sent to again and again) refuses it at once with nothing queued.
+            // ADR-0147 (verification 3): counted, under the same lock as the check above, until its Enter was written, so no notice begins
+            // and lands after the person's Enter (or in the box with the text).
+            sup.prompt_typing_begin(&id);
             drop(sup);
             let text = a.text.clone();
+            let typing = PromptTyping(Arc::clone(&ctx.supervisor), id.clone());
             control
                 .then(text.len(), move |c| {
+                    let _end = typing;
                     let _ = crate::task_dispatch::type_prompt(c, &text);
                 })
                 .map_err(|e| match e {
@@ -1247,6 +1252,19 @@ fn read_git_log(
     Ok(v1::CommandOk {
         result: Some(v1::command_ok::Result::GitLog(v1::GitLogResult { commits })),
     })
+}
+
+/// ADR-0147 (verification 3): a person's prompt counted on its agent ([`Supervisor::prompt_typing_begin`]) until this goes: when the
+/// queued write has run (its Enter written), when it panicked, or when it was never queued (the job is dropped with the refusal).
+struct PromptTyping(Arc<Mutex<Supervisor>>, AgentId);
+
+impl Drop for PromptTyping {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .prompt_typing_end(&self.1);
+    }
 }
 
 /// ADR-0147 (review F3): the longest a person's prompt waits for a notice being typed into the agent (the startup rule's looks and its
