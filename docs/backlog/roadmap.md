@@ -364,7 +364,9 @@ Items already in M2 and M3 are not repeated here.
   done 2026-11-30)
 - [ ] **M7.7 ACP authenticate** (ADR-0092 steps 2 and 3, **human** to verify): the states in the window; the registry update job.
   Done 2026-12-01 (t-591): the update job as a reviewed script (step 3) and `agent.sign_in_required` with the methods (step 2's slice);
-  choosing a method in the window waits on a **decision** ([the plan](../design/acp-authenticate.md)); real agents stay **human**
+  choosing a method in the window: decided 2026-12-01 (option A of [the plan](../design/acp-authenticate.md)) and built in t-606 (schema
+  6e3339730, bridge 162b64091, a pending sign-in signed in at the owner's word 5ff01113a, a terminal sign-in method in a terminal of its
+  own 20313b08f). Left: a check with real agents and real accounts (**human**)
 - [x] **M7.8 Live update** (ADR-0019, ADR-0075; G4): the hub hands out signed node binaries after approval; stable and preview channels
   (M2.7 is the handoff). Built as t-601 (ADR-0019 Amendment A): the signed release manifest, the verify path,
   `agora hub releases`, `ReleaseList`, `ReleaseFetch`, `NodeUpdate` on the node, the swap and the supervisor's restart and put-back;
