@@ -148,7 +148,8 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
 
 /** Sends the dispatch and says how it went; a refusal also teaches the window what the machine can do (`noteRefusal`). */
 export async function giveTask(command: Command, agent: AgentTileModel, task: GiveTask): Promise<GiveResult> {
-  if (task.writer && task.writer !== agent.machineId) return { ok: false, key: 'give-refused-other-project' };
+  // The dispatch wire cannot bind a local card to its writer across promotion.
+  if (task.writer) return { ok: false, key: 'give-failed' };
   const { node, body } = giveRequest(agent, task);
   if (!node) return { ok: false, key: 'give-failed' };
   return run(command, node, body);
@@ -187,8 +188,8 @@ export function givableTasks(
 ): GiveTask[] {
   const out: GiveTask[] = [];
   for (const b of boards) {
-    if (!b.projectId || b.frozen || (!canStart?.(b.projectId, b.writer?.id)
-      && giveCandidates(agents, b.projectId, online, b.writer?.id).length === 0)) continue;
+    if (!b.projectId || b.writer || b.frozen || (!canStart?.(b.projectId)
+      && giveCandidates(agents, b.projectId, online).length === 0)) continue;
     for (const t of b.tasks) {
       if (t.status !== 'open') continue;
       out.push(giveTaskOf(b, t));

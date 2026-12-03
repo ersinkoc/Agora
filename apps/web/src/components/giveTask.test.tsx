@@ -40,11 +40,15 @@ const useFolder = (scope: ParentNode) => { const b = button('Use this folder', s
 const click = (el: Element | null | undefined) => { if (!el) throw new Error('missing element'); act(() => { (el as HTMLElement).click(); }); };
 
 describe('Give to an agent on the board', () => {
-  it('only offers the local writer as a destination for a local task', () => {
+  it('refuses to dispatch a local card even when its writer can take shared tasks', async () => {
     const local = { ...board([task('1', 'open')]), writer: { id: 'n1', name: 'laptop' } };
-    expect(givableTasks([local], [agent('n2/a')])).toEqual([]);
-    expect(givableTasks([local], [agent('n1/a'), agent('n2/a')])[0]?.writer).toBe('n1');
-    expect(giveCandidates([agent('n1/a'), agent('n2/a')], 'p', undefined, 'n1').map(c => c.agent.id)).toEqual(['n1/a']);
+    const agents = [agent('n1/a'), agent('n2/a')];
+    render(<GiveContext.Provider value={api(agents)}><BoardColumns board={local} /></GiveContext.Provider>);
+    expect(button('Give to an agent', host)).toBeUndefined();
+    expect(givableTasks([local], agents, undefined, undefined, () => true)).toEqual([]);
+    const command = vi.fn(async () => ({ taskDispatch: { queued: true } }));
+    expect(await giveTask(command, agents[0]!, { ...theTask, writer: 'n1' })).toEqual({ ok: false, key: 'give-failed' });
+    expect(command).not.toHaveBeenCalled();
   });
   it('is offered on Backlog cards only', () => {
     render(<GiveContext.Provider value={api([agent('n1/a-1')])}><BoardColumns board={board([task('1', 'open'), task('2', 'claimed'), task('3', 'done'), task('4', 'open')])} /></GiveContext.Provider>);

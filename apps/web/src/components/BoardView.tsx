@@ -223,7 +223,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
     setReveal({ id });
   };
   const lanes = lanesOf(board.tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
-  const canGive = useCanGive(board.projectId, board.writer?.id);
+  const canGive = useCanGive(board.writer ? '' : board.projectId);
   if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
