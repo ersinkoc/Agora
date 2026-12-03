@@ -10,8 +10,9 @@ proposal left open was settled so:
 - An `ask`'s answer counts as read on its own, without moving the mark: an older message the agent was never handed stays unread.
 - Unread counts `message`, `ask`, `reply`, `handoff` and `task_accepted` items; a `presence` or `delivery_failed` notice does not (every
   agent joining or leaving a project would otherwise prompt every idle agent there).
-- The ids are joined with ", ", the rest is "and K more"; a sender id longer than 64 bytes or holding anything but ASCII letters,
-  digits and `-_./:@` is counted among the more, never written ("K agent(s)" when none is plain).
+- The ids are joined with ", ", the rest is "and K more"; a sender id longer than 64 bytes or not of the shape the node or the hub
+  gives (`[A-Za-z0-9][A-Za-z0-9._-]*`, optionally after one `<node>/` of the same shape) is counted among the more, never written
+  ("K agent(s)" when none is plain).
 - The audit record is the node's own owner-only file `<data>/mesh-notices.log` (a new event would be a schema change), one line per
   try. A notice typed but not entered (the box did not show exactly it) is `skipped`, as one never typed.
 - The grace after a notice: new messages wait their own 20 s before the next notice; the 5-minute repeat for the same messages needs

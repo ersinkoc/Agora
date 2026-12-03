@@ -28,8 +28,8 @@ pub const RETRY: Duration = Duration::from_secs(60);
 /// The most sender ids a notice names; the rest are "and K more".
 pub const MAX_IDS: usize = 3;
 /// The longest sender id a notice names: a node's or the hub's id (`agent-12`, `mac/agent-40`, `hub/board`). Another node chooses
-/// what it calls its agents, so an id that is longer, or holds anything but ASCII letters, digits and `-_./:@`, is counted among
-/// "more", never written.
+/// what it calls its agents, so an id that is longer, or not of the shape [`plain_id`] names, is counted among "more", never
+/// written.
 const MAX_ID_BYTES: usize = 64;
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
@@ -117,19 +117,28 @@ impl Outcome {
     }
 }
 
+/// Whether a sender id has exactly the shape of an id the node or the hub gives: `[A-Za-z0-9][A-Za-z0-9._-]*`, optionally after one
+/// `<node>/` of the same shape, at most [`MAX_ID_BYTES`] in all (`agent-12`, `mac/agent-40`, `hub/board`).
+fn plain_id(s: &str) -> bool {
+    let part = |p: &str| {
+        let b = p.as_bytes();
+        b.first().is_some_and(u8::is_ascii_alphanumeric)
+            && b.iter()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+    };
+    s.len() <= MAX_ID_BYTES
+        && match s.split_once('/') {
+            Some((node, agent)) => part(node) && part(agent),
+            None => part(s),
+        }
+}
+
 /// The notice, exactly as ADR-0147 gives it: `count` and the first [`MAX_IDS`] senders that are plain ids, the others counted as
 /// "and K more". Nothing else of a message is ever part of it.
 pub fn text(count: usize, senders: &[String]) -> String {
-    let plain = |s: &&String| {
-        !s.is_empty()
-            && s.len() <= MAX_ID_BYTES
-            && s.bytes().all(|b| {
-                b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/' | b':' | b'@')
-            })
-    };
     let named: Vec<&str> = senders
         .iter()
-        .filter(plain)
+        .filter(|s| plain_id(s))
         .take(MAX_IDS)
         .map(String::as_str)
         .collect();
@@ -510,6 +519,32 @@ mod tests {
         assert!(t.contains("(from: agent-2 and 2 more)"), "{t}");
         assert!(!t.contains('\r') && !t.contains("approve"), "{t}");
         assert!(text(1, &["a b".into()]).contains("(from: 1 agent(s))"));
+    }
+
+    /// Review F5: an id is written only in the exact shape the node or the hub gives (`agent-1`, `mac/agent-40`, `hub/board`); `@`,
+    /// `:`, a second `/`, an empty part or a leading `.` or `-` make it one of the "more".
+    #[test]
+    fn only_an_id_of_the_nodes_shape_is_written() {
+        for ok in ["agent-1", "mac/agent-40", "hub/board", "a.b_c-d"] {
+            assert!(plain_id(ok), "{ok}");
+        }
+        for bad in [
+            "user@host",
+            "mac:agent-1",
+            "a/b/c",
+            "/agent",
+            "mac/",
+            ".hidden",
+            "-x",
+            "mac/-x",
+            "",
+        ] {
+            assert!(!plain_id(bad), "{bad}");
+            assert!(
+                text(1, &[bad.to_string()]).contains("(from: 1 agent(s))"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

@@ -99,8 +99,8 @@ Once a second the node looks at its running agents. One gets a notice when all o
 
 The notice is exactly this text, in English: `[Agora] N new message(s) for you from agents on this project (from: <ids>). Read them
 with the agora-mesh inbox tool.` `<ids>` are the first three senders, as the node or the hub named them, followed by "and K more";
-an id that is longer than 64 bytes or holds anything but ASCII letters, digits and `-_./:@` (another node chooses its agents' ids) is
-counted among the more, never written. No body, subject, reference or path is ever part of it.
+an id that is longer than 64 bytes or not of the shape `[A-Za-z0-9][A-Za-z0-9._-]*`, optionally after one `<node>/` of the same
+shape (another node chooses its agents' ids), is counted among the more, never written. No body, subject, reference or path is ever part of it.
 
 - A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
   queued); its conversation shows it as a prompt, as one a person sent.
