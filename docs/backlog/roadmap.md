@@ -13,6 +13,9 @@ Gates, written in the task:
 - **human**: needs a person, a real account or a real device; agents never use real accounts or tokens.
 - **mac** / **win**: needs the macOS or Windows machine and its session (asked through comms).
 
+Every open **decision** and **human** item, with the Proposed ADRs and amendments, is gathered on one page for the maintainer:
+[decisions](decisions.md) (options, recommendation, and what each unblocks).
+
 Owner: the merger session (Claude, Linux) builds unless the task says otherwise.
 
 Where things stand (2026-11-26, evening): 0.3.40 is released (the theme catalog, hub-stored plugins with grants, theme packs, themes
