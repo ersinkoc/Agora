@@ -116,8 +116,6 @@ export function notifyText(items: readonly AttentionItem[], how: NotifyMode): No
   const tag = 'agora-needs-you'; // one at a time: a newer one replaces the older
   const generic: NotifyText = { title: { id: 'notify-title' }, body: { id: 'notify-body', params: { count: items.length } }, tag };
   const first = items[0];
-  // A machine that asks to join is not an agent: said as the card says it (no name, whatever the choice).
-  if (items.length === 1 && first?.kind === 'pair') return { title: { id: 'notify-title' }, body: { id: first.card.kind === 'browser' ? 'pair-browser-title' : 'pair-machine-title', params: {} }, tag };
   if (how !== 'named' || items.length !== 1 || !first || first.kind === 'pair') return generic;
   const who = whoOf(first);
   const name = plainName(who.name);
