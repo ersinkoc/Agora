@@ -87,6 +87,30 @@ final guard (as the decision says): cheapest, but the console would show one hol
 share a project are untouched. Tests: the `na`/`nb` sequence above (local lease, second node joins, the other node's lease is refused until the move, then
 one holder) and the idle-agent case (no board call on `na`).
 
+## Amendment C (Proposed, 2026-12-04) — Retire imported cards from the legacy board
+
+When `BoardJoin` imports a task under a new ID, the shared board lists the new task and the window keeps the old local card.
+In t-962, three local cards became six in the window while `task_list` still returned three. Completing a shared task left its
+local copy open. The extra cards also survived replay of the hub's event log.
+
+The hub records `LegacyTaskRetired` only for an accepted import, atomically with the shared task and its events. The record carries
+`project_id`, `source_node_id`, `source_task_id` and `shared_task_id`. The source node is the authenticated responder to
+`BoardJoin`. The projection retires the source card for that writer, project and task ID. Done tasks that stayed local, tasks
+from other writers and existing shared cards remain visible, including when their IDs match the retired source ID. A late node
+event for that task stays retired for that source run. A new node run can use the same local ID for a new task.
+
+Use the existing coalesced window snapshot refresh for windows that showed a retired card. Rebuilding the projection from the log
+applies the same retirement. The hub's import transaction and scoped retirement serve the same purpose as the accepted outcome
+and writer-scoped projection in [ADR-0125 Amendment A](0125-review-a-task-before-accepting-it.md). `BoardJoinV2` retains its durable
+commit handshake and retires the node's Review projection when the writer records promotion. The legacy event works with nodes
+that already support `BoardJoin`.
+
+The append-only proposal adds `legacy_task_retired` as field 121 of `Event`, with `LegacyTaskRetired` fields 1–4 in the order
+listed above. Only the hub may produce it. Implementation waits for the maintainer's explicit schema approval.
+
+Test the two-node join with three remapped tasks, completion of one shared task, and replay. Cover a colliding ID on a different
+writer or on the shared board, a local Done card and an event from the source arriving late.
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only
