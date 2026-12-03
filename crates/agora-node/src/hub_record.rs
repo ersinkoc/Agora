@@ -34,6 +34,10 @@ pub fn read_before(dir: &Path) -> Option<HubRecord> {
 /// (`<code> <epoch> <serial> <signer> <at ms>`): what `agora status` shows the owner. Other refusals (stale, untrusted, malformed) are
 /// in the node's log and its device-trust log only.
 pub const REFUSED_FILE: &str = "hub-record-refused";
+/// The last offer refused because its signer is not one of the owner's devices this node trusts (`hub.record_untrusted`), in the same
+/// shape: kept apart from [`REFUSED_FILE`] (it comes back at every connection and must not hide a conflict) and removed when a record
+/// is taken, so `agora status` and `agora doctor` can say this machine would not follow a takeover (white/agent-73, 0.3.52).
+pub const UNTRUSTED_FILE: &str = "hub-record-untrusted";
 /// The largest record file read.
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_NAME: usize = 64;
@@ -270,10 +274,12 @@ pub fn offer(
             "hub",
             &format!("{code}.e{}.s{}", r.epoch, r.serial),
         );
-        if matches!(
-            e.code,
-            ErrorCode::HubRecordConflict | ErrorCode::HubRecordOtherGroup
-        ) {
+        let note_file = match e.code {
+            ErrorCode::HubRecordConflict | ErrorCode::HubRecordOtherGroup => Some(REFUSED_FILE),
+            ErrorCode::HubRecordUntrusted => Some(UNTRUSTED_FILE),
+            _ => None,
+        };
+        if let Some(note_file) = note_file {
             let note = format!(
                 "{code} {} {} {} {now_ms}\n",
                 r.epoch,
@@ -281,13 +287,30 @@ pub fn offer(
                 crate::device_trust::shown(&r.signer_device_id, 64)
                     .replace(char::is_whitespace, "?")
             );
-            let _ = agora_platform::write_private_durable(
-                &place.dir.join(REFUSED_FILE),
-                note.as_bytes(),
-            );
+            // The same refusal again (a hub offers its record at every connection): kept as it is, with when it was first seen,
+            // and no durable write per connection (agent-86's review).
+            let same = refusal_note(&place.dir.join(note_file)).is_some_and(|(c, e, n, d, _)| {
+                (c.as_str(), e, n, d.as_str())
+                    == (
+                        code,
+                        r.epoch,
+                        r.serial,
+                        crate::device_trust::shown(&r.signer_device_id, 64)
+                            .replace(char::is_whitespace, "?")
+                            .as_str(),
+                    )
+            });
+            if !same {
+                let _ = agora_platform::write_private_durable(
+                    &place.dir.join(note_file),
+                    note.as_bytes(),
+                );
+            }
         }
     }
     let taken = taken?;
+    // A record taken (or the kept one confirmed): this node trusts its signer now, so an older untrusted refusal no longer stands.
+    let _ = std::fs::remove_file(place.dir.join(UNTRUSTED_FILE));
     if let Taken::New { gap, new_ca } = taken {
         // A new CA can only be followed where the link folder can pin it; refused before anything is kept.
         let pin = match (new_ca, &place.pin) {
@@ -387,8 +410,17 @@ pub fn connected(dir: &Path) -> Option<u64> {
 
 /// The last conflicting or other-Agora offer this node refused: `(code, epoch, serial, signer, at ms)`.
 pub fn last_refused(dir: &Path) -> Option<(String, u64, u64, String, u64)> {
-    let bytes =
-        agora_platform::read_small_regular_file_no_follow(&dir.join(REFUSED_FILE), 1024).ok()?;
+    refusal_note(&dir.join(REFUSED_FILE))
+}
+
+/// The last offer refused for an untrusted signer ([`UNTRUSTED_FILE`]) since a record was last taken: `(code, epoch, serial, signer,
+/// at ms)`.
+pub fn last_untrusted(dir: &Path) -> Option<(String, u64, u64, String, u64)> {
+    refusal_note(&dir.join(UNTRUSTED_FILE))
+}
+
+fn refusal_note(path: &Path) -> Option<(String, u64, u64, String, u64)> {
+    let bytes = agora_platform::read_small_regular_file_no_follow(path, 1024).ok()?;
     let text = String::from_utf8(bytes).ok()?;
     let mut w = text.split_whitespace();
     let code = w.next()?.to_string();
@@ -513,7 +545,20 @@ mod tests {
         }
         assert_eq!(read(&d), None);
         assert_eq!(epoch(&d), 0);
-        // Another CA (not pinned here): another installation.
+        // The untrusted refusal is noted apart for `agora status` and `agora doctor` (the last one), never as a conflict.
+        let untrusted = last_untrusted(&d).expect("an untrusted refusal is noted");
+        assert_eq!(
+            (untrusted.0.as_str(), untrusted.3.as_str()),
+            ("hub.record_untrusted", "web-none")
+        );
+        // The same refusal again keeps the note as it was, with when it was first seen.
+        let again = sign(&mine, record(&pinned, 1, 1, ""), "web-none");
+        assert_eq!(
+            code(offer(&place, &devices, &again, now + 60_000)),
+            ErrorCode::HubRecordUntrusted
+        );
+        assert_eq!(last_untrusted(&d), Some(untrusted));
+        assert_eq!(last_refused(&d), None);
         let other = ca();
         let foreign = sign(&mine, record(&other, 1, 1, ""), "web-mine");
         assert_eq!(
@@ -530,6 +575,8 @@ mod tests {
         );
         assert_eq!(read(&d), Some(first.clone()));
         assert_eq!(epoch(&d), 1);
+        // A record taken: its signer is trusted, so the untrusted note no longer stands.
+        assert_eq!(last_untrusted(&d), None);
         assert_eq!(offer(&place, &devices, &first, now), Ok(Taken::Same));
         // The next one chains; the first again is stale; another record of the same pair is a conflict, and the kept one stays.
         let second = sign(

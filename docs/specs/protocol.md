@@ -1259,7 +1259,9 @@ node with no record, a refused record or no hub keeps its agents running.
   folder); a refused offer leaves the kept record as it was. The record is written durably (a torn file would read as none and drop the
   epoch the node states to 0). Every refusal goes to the node's log and its device-trust log (`hub_record <signer> by=hub
   <code>.e<epoch>.s<serial>`); a conflicting record or one of another Agora is also kept in `<data>/hub-record-refused` and shown by
-  `agora status` with when and from which device, so the owner sees that someone offered one.
+  `agora status` with when and from which device, so the owner sees that someone offered one. A record refused because its signer is
+  not trusted here as the owner's (`hub.record_untrusted`) is kept apart in `<data>/hub-record-untrusted` until a record is taken, and
+  `agora status` and `agora doctor` say that this machine would not follow a takeover and how to trust the device.
 - **Fencing.** `Hello.known_hub_epoch` (6): the highest epoch the sender accepted (0: none); `Welcome.hub_epoch` (6): the hub's own (0:
   none). A hub told of a higher epoch than its own refuses that connection with `hub.superseded {epoch}` (the node reads the code as the
   connection closes) and writes it to its log. It is that machine's claim, which the hub cannot check, so it is kept as one: the audit

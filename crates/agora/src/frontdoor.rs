@@ -1371,6 +1371,22 @@ fn hub_record_refused_line(say: &Say, data: &std::path::Path) -> Option<String> 
     })
 }
 
+/// `agora status`'s line when the hub's record was refused because the device that signed it is not one of the owner's devices this
+/// machine trusts: this machine would not follow a takeover until it does (white/agent-73, 0.3.52). Nothing once a record is taken.
+fn hub_record_untrusted_line(say: &Say, data: &std::path::Path) -> Option<String> {
+    let (_, _, _, signer, at) = agora_node::hub_record::last_untrusted(data)?;
+    Some(say.text(
+        key!("status-hub-record-untrusted"),
+        &[
+            (
+                "device",
+                agora_node::device_trust::shown(&signer, 64).into(),
+            ),
+            ("when", crate::hubcli::utc(at).into()),
+        ],
+    ))
+}
+
 /// ADR-0086 step 3: a machine that follows a takeover's epoch and has not reached that hub yet (no handshake with it since): so a
 /// machine left behind is seen, with the hub it looks for.
 fn hub_record_stranded_line(say: &Say, data: &std::path::Path) -> Option<String> {
@@ -1547,6 +1563,9 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     detail_text(&line);
                 }
                 if let Some(line) = hub_record_refused_line(say, &data) {
+                    detail_text(&line);
+                }
+                if let Some(line) = hub_record_untrusted_line(say, &data) {
                     detail_text(&line);
                 }
                 if let Some(line) = hub_record_stranded_line(say, &data) {
@@ -1827,6 +1846,18 @@ mod tests {
         assert!(hub_record_refused_line(&say(), &data)
             .unwrap()
             .contains("another Agora"));
+        // The hub's record signed by a device this machine does not trust as the owner's: said, with the device and what to run.
+        assert_eq!(hub_record_untrusted_line(&say(), &data), None);
+        std::fs::write(
+            data.join(agora_node::hub_record::UNTRUSTED_FILE),
+            "hub.record_untrusted 1 1 web-860d 1700000000000\n",
+        )
+        .unwrap();
+        let line = hub_record_untrusted_line(&say(), &data).unwrap();
+        assert!(
+            line.contains("web-860d") && line.contains("agora node trust --from-hub"),
+            "{line}"
+        );
         let _ = std::fs::remove_dir_all(&data);
     }
 

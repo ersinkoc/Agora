@@ -573,6 +573,15 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         c.args = vec![("unlimited", unlimited.to_string())];
         c
     });
+    // The hub's record refused because no device this machine trusts as the owner's signed it (white/agent-73, 0.3.52): this machine
+    // would not follow a move of the hub, which nothing else says.
+    if let Some((_, _, _, signer, _)) = crate::hub_record::last_untrusted(data_dir) {
+        out.push(check(
+            "hub-record-untrusted",
+            Status::Warn,
+            crate::device_trust::shown(&signer, 64),
+        ));
+    }
 
     out.push(check(
         "skip-permissions",
@@ -1673,6 +1682,27 @@ mod tests {
 
     fn key(n: u8) -> String {
         format!("04{}", format!("{n:02x}").repeat(64))
+    }
+
+    /// white/agent-73 (0.3.52): a hub record refused for an untrusted signer is a warning naming the device; none without one.
+    #[test]
+    fn a_hub_record_refused_for_an_untrusted_signer_is_a_warning() {
+        assert!(find(&authority_of("record-none", "", ""), "hub-record-untrusted").is_empty());
+        let d = tmp("record-untrusted");
+        std::fs::write(
+            d.join(crate::hub_record::UNTRUSTED_FILE),
+            "hub.record_untrusted 1 1 web-860d 1700000000000\n",
+        )
+        .unwrap();
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        let c = authority(&d, &p, 1_000);
+        let w = find(&c, "hub-record-untrusted");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(
+            (w[0].status, w[0].detail.as_str()),
+            (Status::Warn, "web-860d")
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

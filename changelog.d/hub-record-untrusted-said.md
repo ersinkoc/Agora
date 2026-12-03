@@ -1,0 +1,1 @@
+- `agora status` and `agora doctor` say when this machine refused the hub's record because it does not trust the signing device as one of yours, which means it would not follow a move of the hub, and how to trust that device.

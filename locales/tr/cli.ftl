@@ -218,6 +218,7 @@ doctor-devices = { $detail ->
    *[other] Bu makinede { $detail } cihaz güvenilir
 }; bunlardan { $unlimited } tanesi her projede işlem yapabilir.
 doctor-devices-none = Bu makinede henüz güvenilen bir cihaz yok, bu yüzden imzalı hiçbir isteği kabul etmez: pencereden gelen onaylar ve başlatmalar burada reddedilir. Tarayıcına ya da terminaline "agora node trust --from-hub" ile güven.
+doctor-hub-record-untrusted = Bu makine hub kaydını reddetti: kaydı { $detail } cihazı imzalamış ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor. Bu yüzden hub başka bir makineye taşınırsa bu makine onu izlemez. Burada "agora node trust --from-hub" çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın.
 doctor-skip-permissions = { $detail ->
     [allow] Ajanlar, senin onayın ve imzanla, izin sorularını atlayan bir kipte başlatılabilir (politika: skip_permissions = allow).
     [confined_only] Ajanlar izin sorularını yalnızca sınırlandırılmışken atlayabilir (politika: skip_permissions = confined_only).
@@ -697,6 +698,7 @@ status-update-auto-off-unreadable = update.auto bir şey yapmıyor: node'un ilke
 status-hub-record = hub kaydı: dönem { $epoch }, kayıt { $serial }, cihazınız { $device } tarafından onaylandı
 status-hub-record-conflict = çelişen bir hub kaydı reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
 status-hub-record-other-group = başka bir Agora'nın hub kaydı reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
+status-hub-record-untrusted = hub kaydı reddedildi: kaydı { $device } cihazı imzalamış ({ $when }) ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor; bu yüzden hub başka bir makineye taşınırsa onu izlemez. Burada `agora node trust --from-hub` çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın
 status-hub-record-not-reached = { $epoch }. dönemin hub'ını ({ $name }) izliyor, henüz ulaşılamadı: bu makine önceki hub'ı reddediyor ve bunu denemeyi sürdürüyor
 status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
     [0] bir saatten kısa süre önce

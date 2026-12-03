@@ -893,6 +893,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("cert-hub", _) => key!("doctor-cert-hub-expired"),
             ("devices", _) => key!("doctor-devices"),
             ("devices-none", _) => key!("doctor-devices-none"),
+            ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
             ("skip-permissions", _) => key!("doctor-skip-permissions"),
             ("policy-problems", _) => key!("doctor-policy-problems"),
             ("policy-unreadable", _) => key!("doctor-policy-unreadable"),

@@ -218,6 +218,7 @@ doctor-devices = { $detail ->
    *[other] { $detail } devices are trusted on this machine
 }; { $unlimited } of them may act in every project.
 doctor-devices-none = No device is trusted on this machine yet, so it accepts no signed request: approvals and starts from the window are refused here. Trust your browser or terminal with "agora node trust --from-hub".
+doctor-hub-record-untrusted = This machine refused the hub's record: device { $detail } signed it, and this machine does not trust that device as one of your own. So if the hub moves to another machine, this one will not follow. Run "agora node trust --from-hub" here, compare the fingerprint it shows with "This device" in that browser, and answer y.
 doctor-skip-permissions = { $detail ->
     [allow] Agents may be started in a mode that skips their permission questions, after your confirmation and signature (policy: skip_permissions = allow).
     [confined_only] Agents may skip their permission questions only while they are confined (policy: skip_permissions = confined_only).
@@ -709,6 +710,7 @@ status-update-auto-off-unreadable = update.auto does nothing: the node's policy 
 status-hub-record = hub record: epoch { $epoch }, record { $serial }, confirmed by your device { $device }
 status-hub-record-conflict = refused a conflicting hub record: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
 status-hub-record-other-group = refused a hub record of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
+status-hub-record-untrusted = refused the hub's record: it is signed by device { $device } ({ $when }), which this machine does not trust as one of your own devices, so it would not follow a move of the hub to another machine. Run `agora node trust --from-hub` here, compare the fingerprint it shows with "This device" in that browser, and answer y
 status-hub-record-not-reached = following the hub of epoch { $epoch } ({ $name }), not reached yet: this machine refuses the hub before it and keeps trying this one
 status-update-auto-last-done = last update by itself: { $version }, { $hours ->
     [0] less than an hour ago
