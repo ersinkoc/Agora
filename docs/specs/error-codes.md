@@ -10,7 +10,8 @@ or a local response timeout has a localized retry message.
 
 The web window's Activity page shows an audit row's outcome code in the words of `errors.ftl` too (`apps/web/src/net/errorText.ts`).
 A row keeps the code but not its parameters, so only the machine and the agent are filled in and what another parameter would have
-said is left out; the code is the tooltip, and an unknown code is shown as it came.
+said is left out (a bracket left with only its label goes too); a message that starts or ends a clause on such a parameter, which
+would read cut short, is shown as its code. The code is the tooltip, and an unknown code is shown as it came.
 
 | Code | Params | Meaning |
 | --- | --- | --- |

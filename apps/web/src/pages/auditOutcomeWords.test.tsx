@@ -38,7 +38,20 @@ describe('an Activity outcome', () => {
     expect(errorText('auth.forbidden')).toBe('You are not allowed to do this.');
     expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start).');
     expect(errorText('no.such_code')).toBeUndefined();
+    // Turkish puts the approval first: with no approval to name, the code is shown.
     setLanguage('tr');
-    expect(errorText('approval.signature_invalid')).toBe('Onayı doğrulanamadı.');
+    expect(errorText('approval.signature_invalid')).toBeUndefined();
+    expect(errorText('auth.forbidden')).toBe('Bunu yapmaya izniniz yok.');
+  });
+
+  // Review of 08789c34b: "Is too large (limit:)", "Is in use by agent until", "Is not signed in on machine X".
+  it('shows the code for a sentence that starts or ends on a value the row does not keep, and drops a bracket left with only its label', () => {
+    expect(errorText('files.too_large')).toBeUndefined();
+    expect(errorText('lease.held')).toBeUndefined();
+    expect(errorText('agent.not_authenticated', { node_id: 'white' })).toBeUndefined();
+    expect(errorText('node.resource_limit')).toBeUndefined(); // "Machine limit reached for." would be cut short
+    expect(errorText('mesh.body_too_large')).toBe('The message is too large. Send a reference instead.');
+    expect(errorText('mesh.too_many_refs')).toBe('Too many references.');
+    expect(errorText('node.offline', { node_id: 'rm-two' })).toBe('Machine rm-two is not connected.');
   });
 });
