@@ -1197,6 +1197,138 @@ fn default_login_signatures_bind_the_kind_node_and_operation_and_are_single_use(
         BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
     )));
     assert!(limited.default_login_action(&signed, 100_000).is_err());
-    assert!(g.default_login_action(&signed, 100_000).is_ok());
-    assert!(g.default_login_action(&signed, 100_000).is_err());
+    // ADR-0149 decision 3 (t-832 F1): `browser` must be one of the owner's own devices.
+    let trust = owners_file("bind", &[("browser", &signer, true)]);
+    let owned = grants(&signer).with_owner_file(trust.clone());
+    assert!(owned.default_login_action(&signed, 100_000).is_ok());
+    assert!(
+        owned.default_login_action(&signed, 100_000).is_err(),
+        "single use"
+    );
+    let _ = std::fs::remove_dir_all(trust.parent().unwrap());
+}
+
+/// A trusted-devices file with `devices` (id, key, owner's own) as `agora node trust --from-hub` writes it: the owner's devices marked,
+/// another person's (`--include-others`) not.
+fn owners_file(
+    tag: &str,
+    devices: &[(&str, &signature::EcdsaKeyPair, bool)],
+) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("agora-owners-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("trusted-devices");
+    for (id, key, owner) in devices {
+        agora_node::device_trust::confirm(&file, id, key.public_key().as_ref(), *owner).unwrap();
+    }
+    file
+}
+
+/// t-832 F1 (ADR-0149 decision 3, "the hub cannot widen node policy"): the node answers the default login only to one of the owner's
+/// own devices. Another person's device it trusts with no project limit (`--include-others`, as a compromised hub could relay its
+/// signature) is refused (`auth.forbidden`, `action: default_login`), for the login and for the list of kinds; without the trusted
+/// devices file no device is the owner's. Red before the fix: the other person's device was answered.
+#[test]
+fn only_the_owners_own_device_reads_the_default_login() {
+    let (owner, member) = (key(), key());
+    let file = owners_file(
+        "f1",
+        &[
+            ("owner-browser", &owner, true),
+            ("member-browser", &member, false),
+        ],
+    );
+    let built = || {
+        Grants::new(
+            "node-a",
+            Arc::new(NodeApprovals::new(
+                "node-a",
+                Box::new(P256Verifier::load(&file).0),
+            )),
+            SignedCommands::default(),
+        )
+    };
+    let g = built().with_owner_file(file.clone());
+    let now = agora_node::grants::now_ms();
+    let query = |device: &str, signer: &signature::EcdsaKeyPair, nonce: &str, kind: &str| {
+        let operation = if kind.is_empty() {
+            "default_login_kinds"
+        } else {
+            "default_login"
+        };
+        let expires = now + 60_000;
+        let message = signed_message(
+            "node-a", operation, "", kind, "", false, false, nonce, expires,
+        );
+        v1::AgentDefaultLogin {
+            kind: kind.into(),
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: device.into(),
+                nonce: nonce.into(),
+                expires_at_ms: expires,
+                signature: signer
+                    .sign(&SystemRandom::new(), &message)
+                    .unwrap()
+                    .as_ref()
+                    .to_vec(),
+            }),
+        }
+    };
+    let forbidden = |r: Result<(), agora_protocol::Error>| {
+        let e = r.unwrap_err();
+        assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden, "{e:?}");
+        assert_eq!(e.params.get("action"), Some(&"default_login".into()));
+    };
+    assert!(g
+        .default_login_action(
+            &query(
+                "owner-browser",
+                &owner,
+                "00112233445566778899aabbccddee00",
+                "claude-code"
+            ),
+            now
+        )
+        .is_ok());
+    assert!(g
+        .default_login_action(
+            &query(
+                "owner-browser",
+                &owner,
+                "00112233445566778899aabbccddee01",
+                ""
+            ),
+            now
+        )
+        .is_ok());
+    forbidden(g.default_login_action(
+        &query(
+            "member-browser",
+            &member,
+            "ffeeddccbbaa99887766554433221100",
+            "claude-code",
+        ),
+        now,
+    ));
+    forbidden(g.default_login_action(
+        &query(
+            "member-browser",
+            &member,
+            "ffeeddccbbaa99887766554433221101",
+            "",
+        ),
+        now,
+    ));
+    // No trusted-devices file to read the marks from: nobody.
+    forbidden(built().default_login_action(
+        &query(
+            "owner-browser",
+            &owner,
+            "00112233445566778899aabbccddee02",
+            "claude-code",
+        ),
+        now,
+    ));
+    // The account list (ADR-0134) is not the default login: labels and statuses, still any unlimited trusted device.
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }

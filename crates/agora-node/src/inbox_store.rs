@@ -541,6 +541,13 @@ mod tests {
         store.write(g);
         let on_disk = read_records(&std::fs::read(&path).unwrap()).0;
         assert_eq!(on_disk, ring);
+        assert!(
+            std::fs::read_dir(&d)
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().contains(".tmp")),
+            "no temporary file left"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

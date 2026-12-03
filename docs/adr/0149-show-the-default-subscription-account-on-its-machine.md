@@ -51,3 +51,11 @@ Show that a member, viewer, scoped device or request with a substituted machine 
 signature cannot read the email. Verify that neither the provider email nor raw output lands
 in logs, events, snapshots, or the mesh. Verify the default launch and probe agree on the
 configuration directory on Linux, macOS and Windows before enabling the probe there.
+
+## Built
+
+The node checks decision 3's owner itself (t-832 F1, 2026-12-03): it answers the default login, and the list of kinds, only to a
+device marked as the owner's own in `trusted-devices.owners` (ADR-0086 step 2) with the key it is trusted with now, and refuses any
+other with `auth.forbidden` (`action: default_login`), so a compromised hub cannot relay another person's unlimited device's
+signature. A co-owner's devices are not marked, so the node refuses them although the hub forwards an unscoped owner's request; the
+open decision "Co-owners and the hub record" (`docs/backlog/follow-ups.md`) covers both.

@@ -344,7 +344,8 @@ impl Node {
         let grants = Arc::new(
             crate::grants::Grants::new(&cfg.node_id, Arc::clone(&approvals), signed)
                 .with_limits(Arc::clone(&limits))
-                .with_directory_nonce_file(cfg.data_dir.join("directory-nonces.json")),
+                .with_directory_nonce_file(cfg.data_dir.join("directory-nonces.json"))
+                .with_owner_file(cfg.data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE)),
         );
 
         let supervisor = Arc::new(Mutex::new(sup));

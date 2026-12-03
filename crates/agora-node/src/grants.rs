@@ -161,6 +161,9 @@ pub struct Grants {
     places: Mutex<Option<PlaceResolver>>,
     /// #1133: whether a start of a kind must be signed (the node's loaded manifests say). Unset: every `registry-*` kind.
     signed_starts: Mutex<Option<KindCheck>>,
+    /// ADR-0149 (t-832 F1): the trusted-devices file, whose owner marks (ADR-0086 step 2) say which devices are the owner's own.
+    /// Unset: no device is, and the default login is refused to every one.
+    owner_file: Option<std::path::PathBuf>,
 }
 
 /// Whether something holds for an agent kind, by the node's own manifests.
@@ -233,7 +236,28 @@ impl Grants {
             limits: Arc::new(crate::limits::DeviceLimits::default()),
             places: Mutex::new(None),
             signed_starts: Mutex::new(None),
+            owner_file: None,
         }
+    }
+
+    /// ADR-0149 (t-832 F1): which devices are the owner's own, by the owner marks beside `trusted_devices` (read at each query, so
+    /// as trusted now).
+    #[must_use]
+    pub fn with_owner_file(mut self, trusted_devices: std::path::PathBuf) -> Self {
+        self.owner_file = Some(trusted_devices);
+        self
+    }
+
+    /// Whether `device` is one of the owner's own devices with the key it is trusted with now (ADR-0086 step 2's mark); never without
+    /// the trusted-devices file.
+    fn is_owner_device(&self, device: &str) -> bool {
+        self.owner_file.as_deref().is_some_and(|file| {
+            let (entries, _) = crate::device_trust::read_entries(file);
+            entries
+                .iter()
+                .find(|e| e.id == device)
+                .is_some_and(|e| crate::device_trust::is_owner(file, e))
+        })
     }
 
     /// Tells grants which project a folder or an agent belongs to, so a device limited to some projects can take directory actions
@@ -509,6 +533,13 @@ impl Grants {
         }
         if self.limits.is_limited(&a.device_id) {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", operation));
+        }
+        // ADR-0149 decision 3 (t-832 F1): the default login is the owner's to read, and the node checks that itself rather than leave it
+        // to the hub ("the hub cannot widen node policy"): only a device marked as the owner's own. Another person's device trusted with
+        // `--include-others`, or an endorsed one, is refused even without a project limit, and so is a co-owner's (the open
+        // "Co-owners and the hub record" decision covers both).
+        if operation != "accounts" && !self.is_owner_device(&a.device_id) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "default_login"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|NonceSpent| bad())

@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
+  query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
+  returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
+  (ADR-0149) now checks the owner mark on the node. Decide whether the account list should too (same `Grants::account_query`).
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
@@ -23,7 +27,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Co-owners and the hub record** (ADR-0086 step 3, **decision**). Only the hub owner's own devices (the person `owner`) sign a hub
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
-  owner mark and needs an ADR.
+  owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
+  hub forwards an unscoped owner's request; a decision here covers both.
 - **Windows confinement: a confined agent can end the user's other processes** (white/agent-73, corrected 2026-12-03, t-817; first
   seen as CI run 46975783038). `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails
   wherever the targets were started the normal way, UAC on or off: the default DACL of such a process (the node, the holder, the
