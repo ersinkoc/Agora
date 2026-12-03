@@ -119,6 +119,18 @@ carry a review report or decision, a complete subtask tree, or a durable receipt
    `Event` 118, `TaskSnapshot` 10 and `BoardCall` 10. Confirm the numbers on main before editing the
    schema. Add golden fixtures for each new message and leave published fixtures intact.
 
+### Signing a local Review decision
+
+`agora-local-task-review-v1`, one NUL byte, then F(writer node ID), F(project ID), F(task ID),
+F(report revision), F(decision), F(device ID), F(nonce), F(expires_at_ms). F(x) is the decimal
+UTF-8 byte length of x, a colon, then the original bytes. Revision and expiry are unsigned canonical
+decimal integers. The decision is `accept` or `return`. The hub routes the signed request to the named
+writer. The node checks the exact request against its own identity and a currently trusted owner key,
+checks expiry and replay, and applies its routed-command policy and the project's Review revision
+before committing. A retry of a report decision can be signed with a fresh nonce and must use the
+same report revision. The node, web and terminal tests share
+[`local-task-review-v1.json`](../../schema/fixtures/signing/local-task-review-v1.json).
+
 ### Open questions for the maintainer
 
 - Should the first local opt-in be a node setting or an action available from the window and terminal client?

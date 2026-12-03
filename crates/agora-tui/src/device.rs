@@ -35,6 +35,27 @@ impl Device {
         hex(self.pair.public_key().as_ref())
     }
 
+    /// ADR-0125 Amendment A: signs the decision with a fresh, short-lived authorization.
+    pub fn sign_local_review(
+        &self,
+        writer: &str,
+        mut request: agora_protocol::v1::LocalTaskReviewDecide,
+        now_ms: u64,
+    ) -> Option<agora_protocol::v1::LocalTaskReviewDecide> {
+        use ring::rand::SecureRandom;
+        let mut nonce = [0; 16];
+        SystemRandom::new().fill(&mut nonce).ok()?;
+        request.authorization = Some(agora_protocol::v1::DirectoryAuthorization {
+            device_id: self.id.clone(),
+            nonce: hex(&nonce),
+            expires_at_ms: now_ms.checked_add(120_000)?,
+            signature: Vec::new(),
+        });
+        let message = agora_protocol::local_review::signed_message(writer, &request)?;
+        request.authorization.as_mut()?.signature = self.sign(&message)?;
+        Some(request)
+    }
+
     /// A fixed 64-byte (r || s) signature.
     pub fn sign(&self, message: &[u8]) -> Option<Vec<u8>> {
         let rng = SystemRandom::new();
@@ -896,6 +917,53 @@ mod tests {
             assert_eq!(hex, s("hex"), "{}", c["name"]);
         }
         assert!(seen >= 3);
+    }
+
+    #[test]
+    fn a_local_review_signature_matches_the_review_vectors() {
+        use agora_protocol::v1::{
+            DirectoryAuthorization, LocalTaskReviewDecide, TaskReviewDecision,
+        };
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/signing/local-task-review-v1.json"
+        ))
+        .unwrap();
+        for case in fixtures["cases"].as_array().unwrap() {
+            let field = |key: &str| case[key].as_str().unwrap();
+            let request = LocalTaskReviewDecide {
+                project_id: field("project").into(),
+                task_id: field("task").into(),
+                report_revision: field("report_revision").parse().unwrap(),
+                decision: if field("decision") == "accept" {
+                    TaskReviewDecision::Accept as i32
+                } else {
+                    TaskReviewDecision::Return as i32
+                },
+                authorization: Some(DirectoryAuthorization {
+                    device_id: field("device").into(),
+                    nonce: field("nonce").into(),
+                    expires_at_ms: field("expires_at_ms").parse().unwrap(),
+                    signature: Vec::new(),
+                }),
+            };
+            let writer = field("writer");
+            let message = agora_protocol::local_review::signed_message(writer, &request).unwrap();
+            assert_eq!(hex(&message), field("hex"), "{}", field("name"));
+
+            let (device, _) = Device::generate().unwrap();
+            let signed = device.sign_local_review(writer, request, 1_000).unwrap();
+            let auth = signed.authorization.as_ref().unwrap();
+            assert_eq!(auth.device_id, device.id);
+            assert_eq!(auth.nonce.len(), 32);
+            assert_eq!(auth.expires_at_ms, 121_000);
+            let message = agora_protocol::local_review::signed_message(writer, &signed).unwrap();
+            ring::signature::UnparsedPublicKey::new(
+                &ring::signature::ECDSA_P256_SHA256_FIXED,
+                device.pair.public_key().as_ref(),
+            )
+            .verify(&message, &auth.signature)
+            .unwrap();
+        }
     }
 
     /// ADR-0028 Amendment A: the single v2 bytes are the node's and reproduce every shared vector.

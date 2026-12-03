@@ -937,16 +937,45 @@ impl DeviceTrust {
         else {
             return Err("unknown");
         };
-        if !is_owner(&self.file, e) {
+        self.owner_eligibility(&entries, e)?;
+        Ok(e.key.clone())
+    }
+
+    fn owner_eligibility(&self, entries: &[Entry], entry: &Entry) -> Result<(), &'static str> {
+        if !is_owner(&self.file, entry) {
             return Err("not_owner");
         }
-        if self.limits_of(&entries, id).is_some() {
+        if self.limits_of(entries, &entry.id).is_some() {
             return Err("limited");
         }
-        if depth(&entries, e).is_none_or(|d| d >= MAX_DEPTH) {
+        if depth(entries, entry).is_none_or(|d| d >= MAX_DEPTH) {
             return Err("depth");
         }
-        Ok(e.key.clone())
+        Ok(())
+    }
+
+    /// Verifies an owner action against one trust snapshot. Only an authenticated,
+    /// currently trusted signer can receive an owner-policy refusal.
+    pub(crate) fn verify_owner_action(
+        &self,
+        id: &str,
+        message: &[u8],
+        signature: &[u8],
+        now_ms: u64,
+    ) -> Result<(), ErrorCode> {
+        let _g = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let (entries, _) = read_entries(&self.file);
+        let entry = self
+            .signer(&entries, id, id, message, signature, now_ms)
+            .map_err(|_| ErrorCode::ApprovalSignatureInvalid)?;
+        if read_revocations(&self.revocations())
+            .iter()
+            .any(|(device, _)| device == id)
+        {
+            return Err(ErrorCode::ApprovalSignatureInvalid);
+        }
+        self.owner_eligibility(&entries, &entry)
+            .map_err(|_| ErrorCode::AuthForbidden)
     }
 
     /// Applies an endorsement the hub carried, after checking everything ADR-0061 asks (docs/specs/protocol.md "Devices").

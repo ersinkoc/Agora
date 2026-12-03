@@ -553,6 +553,64 @@ impl Grants {
         self.account_query(operation, &q.kind, q.authorization.as_ref(), now)
     }
 
+    /// ADR-0125 Amendment A: authenticates the device and exact routed Review decision.
+    /// The caller still applies the project scope, grant policy and current report revision.
+    pub fn local_review_decision<'a>(
+        &self,
+        request: &'a v1::LocalTaskReviewDecide,
+        now: u64,
+    ) -> Result<&'a str, Error> {
+        let action = "board.local_review.decide";
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", action);
+        let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", action);
+        let authorization = request.authorization.as_ref().ok_or_else(bad)?;
+        if request.project_id.is_empty()
+            || request.project_id.len() > 512
+            || request.project_id.chars().any(char::is_control)
+            || request.task_id.is_empty()
+            || request.task_id.len() > 128
+            || request.task_id.chars().any(char::is_control)
+            || request.report_revision == 0
+            || authorization.device_id.is_empty()
+            || authorization.device_id.len() > 4096
+            || authorization.device_id.contains('\0')
+            || authorization.nonce.len() != 32
+            || !authorization
+                .nonce
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+            || authorization.signature.len() != 64
+            || authorization.expires_at_ms <= now
+            || authorization.expires_at_ms > now.saturating_add(5 * 60 * 1000)
+        {
+            return Err(bad());
+        }
+        let message =
+            agora_protocol::local_review::signed_message(&self.node_id, request).ok_or_else(bad)?;
+        let device = &authorization.device_id;
+        let file = self.owner_file.as_deref().ok_or_else(bad)?;
+        crate::device_trust::DeviceTrust::new(&self.node_id, file)
+            .verify_owner_action(device, &message, &authorization.signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    forbidden()
+                } else {
+                    bad()
+                }
+            })?;
+        if self.limits.is_limited(device) {
+            return Err(forbidden());
+        }
+        self.spend_nonce(
+            device,
+            &authorization.nonce,
+            authorization.expires_at_ms,
+            now,
+        )
+        .map_err(|NonceSpent| bad())?;
+        Ok(device)
+    }
+
     fn account_query(
         &self,
         operation: &'static str,
@@ -1180,6 +1238,146 @@ mod tests {
             approvals,
             SignedCommands(policy.iter().map(|s| (*s).to_string()).collect()),
         )
+    }
+
+    #[test]
+    fn local_review_decisions_bind_the_board_and_require_a_fresh_owner_signature() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let bytes = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, bytes.as_ref(), &rng).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("agora-local-review-auth-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+
+        let fixtures: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../schema/fixtures/signing/local-task-review-v1.json"
+        ))
+        .unwrap();
+        for case in fixtures["cases"].as_array().unwrap() {
+            let field = |key: &str| case[key].as_str().unwrap();
+            let device = field("device");
+            let writer = field("writer");
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), true).unwrap();
+            let verifier = || {
+                Grants::new(
+                    writer,
+                    Arc::new(NodeApprovals::new(writer, Box::new(Fake))),
+                    SignedCommands::default(),
+                )
+                .with_owner_file(file.clone())
+                .with_directory_nonce_file(dir.join("nonces"))
+            };
+            let check = verifier();
+            let mut request = v1::LocalTaskReviewDecide {
+                project_id: field("project").into(),
+                task_id: field("task").into(),
+                report_revision: field("report_revision").parse().unwrap(),
+                decision: if field("decision") == "accept" {
+                    v1::TaskReviewDecision::Accept as i32
+                } else {
+                    v1::TaskReviewDecision::Return as i32
+                },
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: device.into(),
+                    nonce: field("nonce").into(),
+                    expires_at_ms: field("expires_at_ms").parse().unwrap(),
+                    signature: Vec::new(),
+                }),
+            };
+            let message = agora_protocol::local_review::signed_message(writer, &request).unwrap();
+            let hex: String = message.iter().map(|b| format!("{b:02x}")).collect();
+            assert_eq!(hex, field("hex"), "{}", field("name"));
+            let authorization = request.authorization.as_mut().unwrap();
+            let expiry = authorization.expires_at_ms;
+            authorization.signature = key.sign(&rng, &message).unwrap().as_ref().to_vec();
+            let now = expiry - 1;
+            let invalid = |grants: &Grants, request: &v1::LocalTaskReviewDecide, at| {
+                assert_eq!(
+                    grants.local_review_decision(request, at).unwrap_err().code,
+                    ErrorCode::ApprovalSignatureInvalid
+                );
+            };
+            let resign = |request: &mut v1::LocalTaskReviewDecide| {
+                let message =
+                    agora_protocol::local_review::signed_message(writer, request).unwrap();
+                request.authorization.as_mut().unwrap().signature =
+                    key.sign(&rng, &message).unwrap().as_ref().to_vec();
+            };
+
+            let mut changed = request.clone();
+            changed.project_id.push('x');
+            invalid(&check, &changed, now);
+            changed = request.clone();
+            changed.task_id.push('x');
+            invalid(&check, &changed, now);
+            changed = request.clone();
+            changed.report_revision += 1;
+            invalid(&check, &changed, now);
+            changed = request.clone();
+            changed.decision = if request.decision() == v1::TaskReviewDecision::Accept {
+                v1::TaskReviewDecision::Return as i32
+            } else {
+                v1::TaskReviewDecision::Accept as i32
+            };
+            invalid(&check, &changed, now);
+            let wrong_writer = grants(&[]).with_owner_file(file.clone());
+            invalid(&wrong_writer, &request, now);
+            invalid(&check, &request, expiry);
+            changed = request.clone();
+            changed.authorization.as_mut().unwrap().expires_at_ms = now + 5 * 60 * 1000 + 1;
+            resign(&mut changed);
+            invalid(&check, &changed, now);
+
+            let mut unsigned = request.clone();
+            unsigned.authorization.as_mut().unwrap().signature[0] ^= 1;
+            invalid(&check, &unsigned, now);
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), false).unwrap();
+            invalid(&check, &unsigned, now);
+            assert_eq!(
+                check.local_review_decision(&request, now).unwrap_err().code,
+                ErrorCode::AuthForbidden
+            );
+            crate::device_trust::confirm(&file, device, key.public_key().as_ref(), true).unwrap();
+            let limited = verifier().with_limits(Arc::new(crate::limits::DeviceLimits::new(
+                [(device.to_string(), [field("project").to_string()].into())].into(),
+            )));
+            invalid(&limited, &unsigned, now);
+            assert_eq!(
+                limited
+                    .local_review_decision(&request, now)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthForbidden
+            );
+
+            assert_eq!(check.local_review_decision(&request, now).unwrap(), device);
+            invalid(&check, &request, now);
+            invalid(&verifier(), &request, now);
+            request.authorization.as_mut().unwrap().nonce = "f".repeat(32);
+            resign(&mut request);
+            let issued_at_ms = now.max(super::now_ms());
+            let mut revocation = v1::DeviceRevocation {
+                device_id: device.into(),
+                revoker_device_id: device.into(),
+                issued_at_ms,
+                signature: Vec::new(),
+            };
+            revocation.signature = key
+                .sign(&rng, &crate::device_trust::revoke_message(&revocation))
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            crate::device_trust::DeviceTrust::new(writer, &file)
+                .revoke(&revocation, issued_at_ms)
+                .unwrap();
+            invalid(&check, &request, now);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn grant(id: &str, scope: &str, commands: &[&str], expires: u64) -> v1::GrantCreate {
