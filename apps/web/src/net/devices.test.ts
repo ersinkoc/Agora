@@ -78,6 +78,13 @@ describe('device endorsements (ADR-0061)', () => {
     expect(browserName('')).toBe('Browser');
   });
 
+  it('names the desktop app as such, not by its web view (t-395)', () => {
+    const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko)';
+    expect(browserName(mac, false)).toBe('Browser · macOS');
+    expect(browserName(mac, true)).toBe('Desktop app · macOS');
+    expect(browserName('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36 Edg/126.0', true)).toBe('Desktop app · Windows');
+  });
+
   it('follows which devices each machine trusts, from the snapshot and then live', () => {
     const v = fromSnapshot({ pos: 1, nodes: [{ nodeId: 'laptop', online: true, trustedDeviceIds: ['web-old'] }, { nodeId: 'vps', online: true }] });
     expect(trustedBy(v.trusted, 'web-old')).toEqual(['laptop']);

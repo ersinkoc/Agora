@@ -7,6 +7,7 @@ import { visible } from './hidden';
 
 import type { agora } from '../gen/agora.js';
 import { toHex, type Device } from './approval';
+import { inDesktopApp } from './desktopNotify';
 
 export type DeviceInfo = agora.v1.IDeviceInfo;
 
@@ -105,9 +106,10 @@ export async function signAsk(device: Device, nowMs: number, subtle: SubtleCrypt
   return { deviceId: device.id, signedAtMs: nowMs, signature: await sign(device, askMessage(device.id, nowMs), subtle) };
 }
 
-// The name this browser registers under: the browser and the system, as the person would say it ("Firefox on Linux").
-export function browserName(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
-  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+// The name this browser registers under: the browser and the system, as the person would say it ("Firefox on Linux"). The desktop app
+// says so: its web view (WebKit on a Mac, WebView2 on Windows) would read as a plain "Browser" or as Edge (t-395).
+export function browserName(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent, desktop: boolean = inDesktopApp()): string {
+  const browser = desktop ? 'Desktop app' : /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
   const system = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '';
   return system ? `${browser} · ${system}` : browser;
 }

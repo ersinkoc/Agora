@@ -815,7 +815,10 @@ start-role = Your role does not let you start agents here. Ask the owner if you 
 workspace-shared = Shared folder · changes belong to the workspace
 filter-project = Project
 filter-all-projects = All projects
-filter-project-machines = { $name } · { $count } machine(s)
+filter-project-machines = { $name } · { $count ->
+    [one] { $count } machine
+   *[other] { $count } machines
+}
 
 start-directory-agent-unsupported = This agent needs an isolated working copy to load its configuration.
 
