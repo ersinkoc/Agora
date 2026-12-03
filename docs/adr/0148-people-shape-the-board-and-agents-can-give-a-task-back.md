@@ -1,5 +1,5 @@
 # 0148. People shape the board, and an agent can give a task back
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K2)
 Date: 2026-12-02
 Proposed by agent-113 after the maintainer asked for it (2026-12-02): "kanbanların çok daha iyi olması gerek, şu anki sistem çok basit
 duruyor; hem webui'da görüntü hem de içerik ve işleyiş olarak daha profesyonel kanban; kanban dispatch işinin agentlara iyi anlatılması;

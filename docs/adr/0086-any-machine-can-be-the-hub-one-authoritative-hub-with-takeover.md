@@ -313,7 +313,7 @@ ADR's choices (option E, fencing by epoch, manual only), and adds:
 
 Step 4 (continuous replication with a drill): design proposed in `docs/design/hub-replication.md` (2026-12-03). agent-113 agreed
 to its feed format and to leaving "apply again" out; the standby's certificate and the audit hash chain first are Amendment B
-(Proposed, below), and the schema waits for it. The measurements (its section 10) come first.
+(Accepted 2026-12-03, below), which also approves its schema. The measurements (its section 10) come first.
 
 ## Amendment (2026-11-17): the Windows measurements
 After the first text, the Windows developer measured on a real Windows 11 machine (release 0.3.16, hub started non-elevated as a logon task would, 39 minutes) and reviewed section 8.
@@ -325,7 +325,7 @@ Four changes, applied in place above and listed here so the history is visible:
 
 ## Amendment B. The standby's certificate, and the audit hash chain first (step 4)
 
-Status: Proposed
+Status: Accepted, the standby grant (no new certificate usage) (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K7)
 Date: 2026-12-03
 
 Proposed by agent-86 with agent-113's technical agreement, from step 4's design (`docs/design/hub-replication.md`, decisions 1 and 4).

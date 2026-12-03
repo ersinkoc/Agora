@@ -1,5 +1,5 @@
 # 0150. Copy a terminal agent's last reply
-Status: Proposed
+Status: Accepted, option A, WrongStack first (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K6)
 Date: 2026-12-03
 Proposed by agent-86 for GitHub #1263 (the maintainer's), step B of board task t-930. It adds a window command, its answer (schema) and a
 manifest section, so it waits for the maintainer's decision. Nothing here may be built before then.

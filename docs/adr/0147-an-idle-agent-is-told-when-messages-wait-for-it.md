@@ -1,5 +1,5 @@
 # 0147. An idle agent is told when messages wait for it
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5)
 Date: 2026-12-02
 Proposed by agent-113 after the maintainer asked for it (2026-12-02): "worktrees ile çalışan ajanlar ve bunların da mesh içinde görünmesi
 aynı proje olma olayları, proje bazında aynı projede çalışan ajanların daha rahat haberleşmesi gerek". It changes how the mesh reaches an

@@ -20,7 +20,7 @@ One verification routine on the node covers browser, desktop and mobile. Ed25519
 
 ## Amendment A. A single decision binds the words the person read
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K8)
 Date: 2026-12-03
 
 Proposed by agent-86 with agent-113's agreement, from the t-832 approvals audit. The maintainer decides; nothing is built before.

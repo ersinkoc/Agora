@@ -19,7 +19,7 @@ widen node policy), ADR-0029 (the hub forwards commands), ADR-0031 (mesh content
 
 ## Amendment A. The asking machine gives a floor for its helper's depth
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K11)
 Date: 2026-12-03
 
 Proposed by agent-86 with agent-113's agreement (agent-113 recommends it), from the t-832 approvals audit (follow-ups, "A chain's depth

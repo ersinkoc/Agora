@@ -120,9 +120,9 @@ are extended additively; the wire fields and signature format are documented in 
 - Reinterpret an empty `AgentStart.worktree_id`: this breaks the published request's meaning.
 - Automatically attach arbitrary existing terminal processes: a separate feature with process/PTY ownership requirements.
 
-## Amendment A: one project id per folder (Proposed, 2026-12-03)
+## Amendment A: one project id per folder (2026-12-03)
 
-Status: Proposed. Not built on until the maintainer decides.
+Status: **Accepted**, option **B**, and Agora's own `.agent-project.json` is removed (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K1).
 
 **What happens today** (t-940, found in agent-86's guide run, t-931). Two paths name a project differently:
 - A node's own projects (the folder `agora` was typed in, `node run --project`) are registered by their checkout id

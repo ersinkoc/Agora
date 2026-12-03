@@ -28,7 +28,7 @@ a stretch of use.
    *Annotation (t-832 F2240, 2026-12-03):* the recommended line is now `agent.start, agent.prompt, task.dispatch, terminal.input, files.write`. With the line above, a
    routed `agent.prompt` or `task.dispatch` needed no grant, yet for a terminal agent each types its text and Enter into the agent's
    terminal just as `terminal.input` does, so a compromised hub could still type into every terminal agent unsigned. The matching rule is
-   unchanged (a command is gated by its own name); Amendment A below (Proposed) asks whether the gate should follow the effect instead.
+   unchanged (a command is gated by its own name); Amendment A below (Accepted 2026-12-03) makes the gate follow the effect instead.
    `agora doctor` warns about a line that gates `terminal.input` but not those two (`signed-commands-typing-gap`).
 4. **Protocol (new messages and numbers only, ADR-0006).** `GrantCreate { grant_id, scope, commands[], expires_at_ms, signer_device_id,
    signature }` as a new routed command, answered with `Empty` or the error; `CommandRequest` is unchanged. A grant created through the
@@ -72,7 +72,7 @@ a stretch of use.
 
 ## Amendment A. The gate follows the effect: typing into a terminal, whatever command carries it
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K9)
 Date: 2026-12-03
 
 Proposed by agent-86 with agent-113's recommendation, from t-832 F2240. The maintainer decides; nothing is built before.

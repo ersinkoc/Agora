@@ -162,7 +162,7 @@ Date: YYYY-MM-DD
 | 0144 | Observe GitHub deliveries and confirm published commits | Accepted |
 | 0145 | A first message for a terminal agent waits for its ready screen | Accepted |
 | 0146 | Attribute unconfirmed GitHub reviews and comments | Proposed |
-| 0147 | An idle agent is told when messages wait for it | Proposed |
-| 0148 | People shape the board, and an agent can give a task back | Proposed |
+| 0147 | An idle agent is told when messages wait for it | Accepted |
+| 0148 | People shape the board, and an agent can give a task back | Accepted |
 | 0149 | Show the default subscription account on its machine | Accepted |
-| 0150 | Copy a terminal agent's last reply | Proposed |
+| 0150 | Copy a terminal agent's last reply | Accepted |

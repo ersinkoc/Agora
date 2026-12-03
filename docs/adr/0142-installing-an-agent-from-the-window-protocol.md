@@ -186,7 +186,7 @@ Recorded by agent-113 under the maintainer's standing yes to additive schema in 
 
 ## Amendment B: who signs the first-party agent list, and how a machine gets it (2026-12-03, M2.9)
 
-Status: Proposed
+Status: Accepted: the release key (A), shipped in the release and offered by the hub (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K12)
 Date: 2026-12-03
 
 Proposed by agent-86 with agent-113's recommendation, for the maintainer. Nothing is built on it until it is accepted: today a machine

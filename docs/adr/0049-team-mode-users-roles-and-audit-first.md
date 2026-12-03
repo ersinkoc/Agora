@@ -77,8 +77,8 @@ is allowed.
 
 ## Amendment B (2026-12-02): a member sees and works on the shared board of their project
 
-Status: **Proposed**. Written by agent-113 after the maintainer asked for a professional Kanban that stays clean with many agents and
-machines (2026-12-02). It waits for the maintainer's decision.
+Status: **Accepted** (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K3). Written by agent-113 after the maintainer asked for a professional Kanban that stays clean
+with many agents and machines (2026-12-02).
 
 **Context.** A member sees only the projects they were granted, as `MACHINE/PROJECT` pairs. The shared board of a project on two or
 more machines is hidden from them. `scope.rs` says why: "the shared board spans machines, so no single grant covers it". So in a team,
@@ -93,8 +93,8 @@ only the owner sees the board, and a member cannot give, follow or review work o
    same rule.
 3. **What they can do.**
    - Give an open task only to an agent they can see. This is the existing `TaskDispatch` check, now with the board's project.
-   - Accept or return a report only for a task whose owner they can see, or one the owner allows members to decide. Proposed: the owner
-     only, until a person asks for more.
+   - Accept or return a report only for a task whose owner they can see, or one the owner allows members to decide. Decided with the amendment: the
+     owner only, until a person asks for more.
    - Mark a task for idle pickup: owner only.
    - Board settings: owner only.
 4. **Events.** The hub's scope follows a board event when the member holds the board's project on some machine. It redacts the owner

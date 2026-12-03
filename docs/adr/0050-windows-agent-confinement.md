@@ -62,7 +62,9 @@ protected ACLs; and needs an administrator to grant `ALL APPLICATION PACKAGES` r
 agent's folder refused for writes, and an allowed folder that grants `Users` write refused before start; user-private files unreadable; `cmd`, `git` (with commit, under the profile and on a data volume), `node`, `python`, `sh` start; ConPTY
 output, input and resize work at Low integrity; the Low label and every ledger entry are gone after a normal stop, a killed agent and a node crash; the grant time of a large `sandbox.read` folder is reported.
 
-## Amendment C (Proposed, 2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
+## Amendment C (2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
+
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10).
 
 **What changes.** Decision 1 and Amendment B, 1: the restricting SIDs become the agent's SID, `Everyone`, `Users` and `RESTRICTED`
 (`S-1-5-12`), no longer the logon SID. Amendment B, 4: the refusal before start refuses a write grant to `RESTRICTED` where it refused

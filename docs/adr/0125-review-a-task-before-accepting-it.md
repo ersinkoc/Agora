@@ -55,7 +55,7 @@ three-column view against an older client and add new golden fixtures for the ap
 
 ## Amendment A. Node-local Review and promotion
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K4)
 Date: 2026-12-02
 
 ### Context
