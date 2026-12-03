@@ -217,9 +217,13 @@ fn service_install_status_remove_drive_a_user_unit_through_systemctl() {
     assert_eq!(stat("%a", &s.unit()), "600");
     let home = s.home().canonicalize().unwrap();
     let home_word = home.to_str().unwrap().replace('%', "%%").replace('$', "$$");
+    // The unit names the program as the running program finds itself (`current_exe`, links resolved), so the path is compared resolved
+    // too: a target folder reached through a link (a clone that shares another's `target`) gave the link's path here and failed.
+    let agora = std::fs::canonicalize(AGORA).unwrap();
+    let agora = agora.to_str().unwrap();
     assert!(
         unit.contains(&format!(
-            "ExecStart=\"{AGORA}\" \"supervise\" \"node\" \"--home\" \"{home_word}\" \"--log\"\n"
+            "ExecStart=\"{agora}\" \"supervise\" \"node\" \"--home\" \"{home_word}\" \"--log\"\n"
         )),
         "{unit}"
     );
@@ -253,7 +257,7 @@ fn service_install_status_remove_drive_a_user_unit_through_systemctl() {
     assert_eq!(
         words,
         [
-            AGORA,
+            agora,
             "supervise",
             "node",
             "--home",
