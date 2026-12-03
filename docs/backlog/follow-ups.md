@@ -362,6 +362,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-03): after `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). The test passes in about 12 s on
   ubuntu and macos. Not known yet whether it is the test (a `localhost` relay URL resolving to `::1` first?) or the node's notify
   dialing slowly on Windows. Board t-941 (WHITE).
+- `apps/web` full `vitest run` on WHITE (Windows 11, white/agent-73, 2026-12-04, at 032a7851b): 23 to 26 tests fail by their 5 s
+  limit (`TestTimeoutError: Test timed out in 5000ms`), a different count each run, in `src/appViewerGates.test.tsx`,
+  `src/keys/palette.test.tsx`, `src/components/reviewFixes.test.tsx`, `src/net/skipApproval.test.ts`,
+  `src/themes/ImportDialog.test.tsx`, `src/themes/ThemeEditor.test.tsx` and a property test in
+  `src/themes/import/convert.test.ts`. The same 7 files run alone pass (97 tests). Load on this machine with every file in
+  parallel, suspected; not seen on the other machines yet. Fix with a proof: a per-file limit or fewer workers on Windows, measured.
 - `scripts/e2e-plugin-hub.mjs` (CI web job, ubuntu, run 47065192311 at 9a555a3a3, 2026-12-03): after "Look at it", allowing
   `agents.read` and saving, `iframe[data-plugin-frame="sample-agents"]` was not on the page within 15 s (`locator.getAttribute:
   Timeout 15000ms exceeded`, the fourth check). Green in run 47061520027 an hour earlier on 074435dce and in blackview's local CI;
