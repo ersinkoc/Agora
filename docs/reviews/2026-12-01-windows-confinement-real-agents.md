@@ -110,3 +110,24 @@ with one. It can be turned on when:
 4. Windows PowerShell 5.1 starts confined (its registry reads), or the docs say it does not.
 
 Until then the Shell kind is the only one that works confined on Windows.
+
+## 2026-12-04 recheck after option (b) (t-799)
+
+On WHITE, built `a70d9f098ae735f9306b9d56ae2d29ec0393c773` with `cargo build --locked -p agora`. This includes the published
+t-965 token change (`6594b00a4` and `75841adb4`). The probes ran in disposable `C:` checkouts and nodes with `sandbox = worktree`
+and `AGORA_WINDOWS_CONFINEMENT=1`. The executable copies and output files were in those checkouts. The live node and installed agent
+configuration were left alone.
+
+| Probe | Result on option (b) |
+| --- | --- |
+| CMD | Wrote its success marker. |
+| Windows PowerShell 5.1, `-NoProfile` | Exited `-65536` during initialization with `Requested registry access is not allowed.` The success marker was absent. |
+| Git Bash, `--noprofile --norc` | The MSYS runtime failed during startup with `NtCreateDirectoryObject` status `0xC0000022`. The shell command did not run. |
+| Staged native Claude Code `2.1.336` and Codex CLI `0.172.0`, `--version` | Both exited `0`. Codex warned that its PATH aliases could not be created (`os error 183`). The test used the native executable, separate from the installed Bun launcher. |
+| Node.js `26.13.0`, `spawnSync` | Piped stdio returned `EPERM`. Inherited stdio started the child and returned `0`. See ADR-0105. |
+| Node.js TCP to a disposable IPv4 loopback listener | The confined process sent the expected payload, the listener received it, and the client exited `0`. |
+
+The earlier scratch `RESTRICTED` candidate (`2fa45d811`) allowed PowerShell 5.1 to start. That result applies to that candidate;
+the published option (b) leaves the registry restriction in place. The version probes did not exercise the normal launcher,
+interactive agent startup, provider requests, or tool execution through an authenticated agent. The existing Codex home
+`label_failed` report was not retested because this recheck used disposable folders. External network reachability remains unmeasured.
