@@ -49,7 +49,7 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     act(() => root.render(<PluginsDialog onClose={() => {}} />));
     const row = document.querySelector('[data-plugin-row="agents"]');
     expect(row?.textContent).toContain('Agent list');
-    expect(row?.textContent).toContain('installed on this hub');
+    expect(row?.textContent).toContain('installed in your Agora');
     expect(row?.textContent).not.toContain('development');
     expect(row?.textContent).toContain('Not shown');
     expect(button('Remove')).toBeUndefined();
@@ -83,7 +83,7 @@ describe('a plugin installed on the hub in the plugins dialog', () => {
     expect(shadowed?.textContent).toContain('Replaced in this browser');
     expect(shadowed?.querySelector('button')).toBeNull();
     act(() => button('What it can see and do')?.click());
-    expect(document.querySelector('[data-plugin-replaces]')?.textContent).toContain("Replaces the hub's Agent list in this browser");
+    expect(document.querySelector('[data-plugin-replaces]')?.textContent).toContain("Replaces your Agora's Agent list in this browser");
     act(() => button('Cancel')?.click());
     pluginStore.remove('agents');
   });

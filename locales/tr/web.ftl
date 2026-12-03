@@ -95,7 +95,8 @@ start-approval-title-nomachine = { $name }, bir { $kind } ajanı başlatmak isti
 approval-someone = Bir ajan
 start-approval-helper = İsteyen ajan kendisi de bir yardımcı
 start-approval-folder = Klasör
-start-approval-worktree = kendi çalışma ağacında
+# t-935: changed with the English text; needs a native read.
+start-approval-worktree = kendi çalışma kopyasında
 start-approval-outside = Bu klasör, isteyen ajanın kendi klasörünün dışında.
 start-approval-prompt = İlk istemi
 start-approval-no-prompt = İstem yok: başlar ve bekler.
@@ -298,7 +299,6 @@ start-which = Hangi ajan
 start-loading = Makineye soruluyor…
 start-kinds-failed = Makine yanıt vermedi. Yeniden deneyin.
 start-no-kinds = Bu makinede henüz ajan tanımlı değil.
-start-no-projects = Bağlı hiçbir makinede proje yok. Birinde "agora node run --project YOL" çalıştırın.
 start-not-installed = kurulu değil
 start-not-installed-why = Bu makine bu ajanın programını PATH içinde bulamıyor. Onu oraya kurun ya da Agora'yı o makinede programın çalıştığı bir terminalden başlatın.
 start-not-installed-program = Bu makine { $program } programını PATH içinde bulamıyor. Onu oraya kurun ya da Agora'yı o makinede { $program } programının çalıştığı bir terminalden başlatın.
@@ -665,7 +665,8 @@ grant-allowing = İzin veriliyor…
 grant-later = Şimdi değil
 grant-failed = İzin iletilemedi. Yeniden deneyin.
 audit-title = Hareketler
-audit-intro = Bu hub'da kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca hub sahibi görebilir.
+# t-935: changed with the English text; needs a native read.
+audit-intro = Agora'nızda kim ne yaptı? En yeni işlem en üstte gösterilir. Yalnızca sahibi görebilir.
 audit-person = Kişi
 audit-session = oturum { $id }
 audit-session-hint = Her giriş ayrı bir oturumdur: aynı kişinin iki penceresi farklı oturumlar gösterir.
@@ -901,15 +902,21 @@ start-browse-more = Gösterilenden fazla klasör var. Daha ileri gitmek için yo
 start-browse-failed = Klasör listelenemedi.
 start-browse-git = Bir Git projesi
 closed-clear-everyone = Kapanan her ajanı herkes için kaldır
-closed-forget-failed = Hub kaldırmadı: { $reason }
+# t-935: changed with the English text; needs a native read.
+closed-forget-failed = Agora'nız kaldırmadı: { $reason }
 closed-reason-forbidden = bunu kaldırma yetkiniz yok
 closed-reason-running = yeniden çalışıyor
-closed-reason-gone = hub artık bunu tanımıyor
-closed-reason-other = hub'a ulaşılamadı ya da reddetti
+# t-935: changed with the English text; needs a native read.
+closed-reason-gone = Agora'nız artık bunu tanımıyor
+# t-935: changed with the English text; needs a native read.
+closed-reason-other = Agora'nıza ulaşılamadı ya da reddetti
 
-trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece hub tek başına orada hiçbir program çalıştıramaz. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
-trust-hint-binary = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece hub tek başına orada hiçbir program çalıştıramaz. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
-trust-hint-file = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece hub tek başına orada hiçbir program çalıştıramaz. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+# t-935: changed with the English text; needs a native read.
+trust-hint = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. { $machine } üzerinde bir terminalde bu komutu çalıştırın, gösterdiği parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+# t-935: changed with the English text; needs a native read.
+trust-hint-binary = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Agora orada PATH üzerinde olmayan { $where } konumundan çalışıyor: o klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
+# t-935: changed with the English text; needs a native read.
+trust-hint-file = { $machine }, ajan başlatmadan önce bu tarayıcıya bir kez güvenmeli; böylece orada yalnızca kendi cihazlarınız program başlatabilir. Oradaki Agora programı ({ $file }) PATH üzerinde değil: o dosyanın bulunduğu klasörde bir terminalde (Windows'ta PowerShell) bu komutu çalıştırın, parmak izinin "Bu cihaz" ile aynı olduğunu kontrol edin ve y yazın. Sonra yeniden Başlat'a basın:
 trust-show-path = Yolun tamamını göster
 trust-copy = Kopyala
 trust-copied = Kopyalandı
@@ -961,7 +968,8 @@ provider-alibaba = Alibaba
 provider-moonshot = Moonshot
 map-panel = Harita
 map-label = { $machines } makine ve { $agents } ajanın haritası
-map-hub = Hub
+# t-935: changed with the English text; needs a native read.
+map-hub = Agora'nız
 map-you = siz
 map-machine-offline = { $name } (çevrim dışı)
 map-agent = { $name }, { $state }
@@ -996,8 +1004,10 @@ preview-suggested = { $agent }, uygulamasının { $port } portunda olduğunu sö
 preview-suggested-machine = { $machine } üzerinde { $port } portunu bir şey dinliyor
 preview-others = Başka yerden açılanlar
 preview-other-device = başka bir cihazdan açıldı
-preview-error-no-origin = Bu pencere hub'a bir vekil sunucu ya da başka bir port üzerinden ulaştı; bu yüzden önizlemenin kendi portuna ulaşamıyor. Hub'ı kendi adresi ve portuyla açın.
-preview-error-node-port = O port makinenin kendisine ait (hub'ın ya da Agora'nın); asla önizlenmez.
+# t-935: changed with the English text; needs a native read.
+preview-error-no-origin = Bu pencere Agora'nıza bir vekil sunucu ya da başka bir port üzerinden ulaştı; bu yüzden önizlemenin kendi portuna ulaşamıyor. Agora'nızı kendi adresi ve portuyla açın.
+# t-935: changed with the English text; needs a native read.
+preview-error-node-port = O port, Agora'nın o makinede kendisi kullandığı bir port; asla önizlenmez.
 preview-error-privileged = 1024'ün altındaki portlar yalnızca makinenin sahibi izin verirse önizlenir.
 preview-error-denied = Makinenin sahibi o portun önizlenmesine izin vermiyor.
 preview-error-not-listening = Makinede o portu dinleyen bir şey yok.
@@ -1006,7 +1016,8 @@ preview-error-unknown = O önizleme sona erdi.
 preview-error-limit = Makinede zaten 8 önizleme açık. Önce birini kapatın.
 preview-error-forbidden = Bir önizlemeyi yalnızca onu açan kişi görebilir.
 preview-error-untrusted = Makine bu cihaza güvenmiyor. Önce makineden güvenin.
-preview-error-old = O makine ya da hub önizleme için fazla eski.
+# t-935: changed with the English text; needs a native read.
+preview-error-old = O makinedeki Agora ya da Agora'nız önizleme için fazla eski.
 preview-error-offline = Makine çevrim dışı.
 preview-error-other = Açılmadı. Biraz sonra yeniden deneyin.
 agent-provider-title = Sağlayıcı: { $value }
@@ -1025,7 +1036,8 @@ agent-shared-title = { $count ->
    *[other] Ajanlarla paylaşılan { $count } sunucuyla başlatıldı: { $names }. Bir değişiklik, ajan yeniden başlayınca ona ulaşır.
 }
 agent-runs-inside = Shell içinde { $name }
-agent-runs-inside-explain = Makinesi bu programı terminalin önünde buldu, terminalde görünenden değil. npm betiği olarak kurulan bir ajan Node olarak çalışır ve tanınmaz; Windows'ta arka planda başlatılan bir ajan, istem öndeyken de işaretli kalır.
+# t-935: changed with the English text; needs a native read.
+agent-runs-inside-explain = Makinesi bu programı terminalin önünde buldu, terminalde görünenden değil. npm betiği olarak kurulan bir ajan Node.js olarak çalışır ve tanınmaz; Windows'ta arka planda başlatılan bir ajan, istem öndeyken de işaretli kalır.
 agent-always-allowed-explain = Bu oturum için { $count } isteğine izin verdin. Sona erene kadar bunlar için bir daha sormaz.
 agent-always-allowed-explain-kept = { $count } isteğinin yanıtını hatırlamasına izin verdin. Bunlar için bir daha sormaz; yanıtları ne kadar tutacağına kendisi karar verir.
 agent-does-not-ask-cause = Nedeni: { $value }
@@ -2285,7 +2297,8 @@ close-failed-offline = o makine çevrimdışı
 close-failed-timeout = o makine zamanında yanıt vermedi
 close-failed-gone = makine bu ajanı artık tanımıyor
 close-failed-unsupported = o makine bunu henüz yapamıyor. Güncelleyin
-close-failed-hub = hub'a ulaşılamadı
+# t-935: changed with the English text; needs a native read.
+close-failed-hub = Agora'nıza ulaşılamadı
 
 # Ayarlar → Ajanlar: her makinenin başlatabildiği ajanlar, hangilerinin kurulu olduğu ve başlatırken ne seçilebildiği.
 settings-agents = Ajanlar
@@ -2324,7 +2337,8 @@ shared-count = { $count ->
    *[other] { $count } sunucu
 }
 shared-loading = Paylaşılanlar yükleniyor…
-shared-load-failed = Hub yanıt vermedi. Bağlantı geri gelince yeniden deneyin.
+# t-935: changed with the English text; needs a native read.
+shared-load-failed = Agora'nız yanıt vermedi. Bağlantı geri gelince yeniden deneyin.
 shared-empty = Henüz bir şey paylaşılmadı. Buraya eklediğiniz sunucu ya da beceri ajanlara bir sonraki başlangıçlarında verilir.
 shared-empty-no-device = Henüz bir şey paylaşılmadı. Paylaşmak için cihaz anahtarı olan bir tarayıcı gerekir; Ayarlar'ı kendi tarayıcınızda açın.
 shared-kind-skill = Beceri
@@ -2398,10 +2412,12 @@ shared-check-instructions = Bir ajanın bu beceriyi kullanırken ne yapacağın�
 shared-check-size = Bir beceri toplamda en fazla 1 MiB metin tutar.
 shared-check-files = Bir beceri en fazla 64 dosya tutar.
 shared-check-skill-name = Windows bu adı bir aygıta ayırır; bir beceri bu adı kullanamaz.
-shared-error-device = Hub bu cihazın imzasını kabul etmedi. Bu tarayıcının cihazlarınızdan biri olduğunu kontrol edin (yukarıda, Bu cihaz).
+# t-935: changed with the English text; needs a native read.
+shared-error-device = Agora'nız bu cihazın imzasını kabul etmedi. Bu tarayıcının cihazlarınızdan biri olduğunu kontrol edin (yukarıda, Bu cihaz).
 shared-error-older = Bu ada daha yeni bir değişiklik bu arada paylaşıldı. Sayfayı yenileyip yeniden deneyin.
 shared-error-limit = En fazla 64 öge paylaşılabilir. Önce birini kaldırın.
-shared-error-invalid = Hub bunu yazıldığı haliyle reddetti. Adı, programı ve değerleri kontrol edin.
+# t-935: changed with the English text; needs a native read.
+shared-error-invalid = Agora'nız bunu yazıldığı haliyle reddetti. Adı, programı ve değerleri kontrol edin.
 shared-error-owner = Sunucuları ajanlarla yalnızca sahip paylaşır.
 shared-error-other = Gerçekleşmedi. Biraz sonra yeniden deneyin.
 agents-desc = Her makinenin başlatabildikleri. Seçimler bir ajanı başlatırken yapılır; neler aldığını görmek için bir kartı açın.
@@ -2485,7 +2501,8 @@ plugin-marker = Eklenti
 plugin-development = geliştirme
 plugin-frame-title = { $name } (eklenti)
 plugins-title = Eklentiler
-plugins-intro = Hub'ın sahibinin kurduğu eklentiler ve bir dosyadan yüklediğiniz eklentiler (yalnızca bu tarayıcıda) her biri kendi korumalı bölmesinde çalışır. Yalnızca izin verdiklerinizi görürler; anahtarlarınızı, ağı ve sizi bekleyenleri asla göremezler. Birini bir bölmede göstermek için bölmenin Göster… menüsünü kullanın.
+# t-935: changed with the English text; needs a native read.
+plugins-intro = Agora'nızın sahibinin kurduğu eklentiler ve bir dosyadan yüklediğiniz eklentiler (yalnızca bu tarayıcıda) her biri kendi korumalı bölmesinde çalışır. Yalnızca izin verdiklerinizi görürler; anahtarlarınızı, ağı ve sizi bekleyenleri asla göremezler. Birini bir bölmede göstermek için bölmenin Göster… menüsünü kullanın.
 plugins-safe = Güvenli kip: hiçbir eklenti çalışmıyor ve yerleşik tema açık. Eklentilerinizi yeniden kullanmak için güvenli kipten çıkın.
 plugins-done = Tamam
 plugin-load = Dosyadan yükle…
@@ -2510,25 +2527,33 @@ plugin-grant-does = Yapabilecekleri, yalnızca bölmesine az önce tıkladığı
 plugin-cancel = Vazgeç
 plugin-add = Eklentiyi ekle
 plugin-save = Kaydet
-plugin-from-hub = bu hub'da kurulu
+# t-935: changed with the English text; needs a native read.
+plugin-from-hub = Agora'nızda kurulu
 plugin-not-shown = Gösterilmiyor. Neleri görmek istediğine bakın, isterseniz gösterin.
 plugin-look = Bak
 plugin-hide = Göstermeyi bırak
 plugin-grant-title-hub = { $name } gösterilsin mi?
 plugin-show = Göster
-plugin-grant-failed = Hub seçiminizi saklamadı. Pencereyi yeniden açıp bir kez daha deneyin.
-plugin-replaces-hub = Bu tarayıcıda hub'ın { $name } eklentisinin yerini, burada izin verdiklerinizle alır. Hub'ınkini yeniden kullanmak için bunu kaldırın.
+# t-935: changed with the English text; needs a native read.
+plugin-grant-failed = Agora'nız seçiminizi saklamadı. Pencereyi yeniden açıp bir kez daha deneyin.
+# t-935: changed with the English text; needs a native read.
+plugin-replaces-hub = Bu tarayıcıda Agora'nızın { $name } eklentisinin yerini, burada izin verdiklerinizle alır. Agora'nızınkini yeniden kullanmak için bunu kaldırın.
 plugin-replaced = Bu tarayıcıda aynı kimlikli bir geliştirme eklentisi bunun yerini aldı. Bunu yeniden kullanmak için o eklentiyi kaldırın.
-plugin-catalog-title = Hub'ın kataloğundan
-plugin-catalog-intro = Hub'ın sahibinin bu hub'daki herkes için kurabileceği, incelenmiş topluluk eklentileri. Hub her birini kataloğun imzasına karşı denetledi.
-plugin-catalog-none = Hub'ın kataloğundaki her şey zaten kurulu.
+# t-935: changed with the English text; needs a native read.
+plugin-catalog-title = Agora'nızın kataloğundan
+# t-935: changed with the English text; needs a native read.
+plugin-catalog-intro = Agora'nızın sahibinin oradaki herkes için kurabileceği, incelenmiş topluluk eklentileri. Agora'nız her birini kataloğun imzasına karşı denetledi.
+# t-935: changed with the English text; needs a native read.
+plugin-catalog-none = Katalogdaki her şey zaten kurulu.
 plugin-catalog-asks = İstedikleri: { $what }
 plugin-catalog-unknown = { $count ->
     [one] bu pencerenin bilmediği bir şey
    *[other] bu pencerenin bilmediği { $count } şey
 }
-plugin-catalog-install-how = Onu yalnızca hub'ın sahibi, hub'ın makinesinde kurar:
-plugin-catalog-upgrade-how = Kurulu olandan daha yeni bir sürüm. Onu yalnızca hub'ın sahibi, hub'ın makinesinde yükseltir:
+# t-935: changed with the English text; needs a native read.
+plugin-catalog-install-how = Onu yalnızca Agora'nızın sahibi, Agora'nızın çalıştığı makinede kurar:
+# t-935: changed with the English text; needs a native read.
+plugin-catalog-upgrade-how = Kurulu olandan daha yeni bir sürüm. Onu yalnızca Agora'nızın sahibi, Agora'nızın çalıştığı makinede yükseltir:
 plugin-cap-agents-read = Ajanlarınızın adları, türleri ve durumları, makineleri ve projeleriyle birlikte
 plugin-cap-usage-read = Ajanlarınızın kullandığı token, bağlam ve süre
 plugin-cap-tasks-read = Projelerinizin ortak görevleri
@@ -2636,7 +2661,8 @@ catalog-gallery-intro = Agora sahibinin açtığı kataloglardan. Burada göster
 catalog-gallery-popularity = Popülerlik { $count }
 catalog-gallery-popularity-hint = Popülerlik, kataloğun yayınladığı haliyle. Agora kendisi hiçbir şey saymaz.
 catalog-gallery-added = Eklenme { $day }
-catalog-gallery-unavailable = Katalog şu an gösterilemiyor: pencere bir hub'a bağlı değil ya da hub galeriden eski.
+# t-935: changed with the English text; needs a native read.
+catalog-gallery-unavailable = Katalog şu an gösterilemiyor: pencere Agora'nıza bağlı değil ya da Agora'nız galeriden eski.
 catalog-gallery-no-match = Aramanızla eşleşen bir şey yok.
 catalog-gallery-preview-loading = Önizleme yükleniyor…
 catalog-gallery-preview-refused = Önizleme yok: bu pencere temayı reddetti.
@@ -2648,7 +2674,8 @@ catalog-gallery-dark = Koyu
 catalog-gallery-light = Açık
 catalog-gallery-you-have = Sizde { $version }. sürüm var; yalnızca siz güncellediğinizde değişir.
 catalog-gallery-theme-install-note = Kurmak, temayı kendi temalarınıza kopyalar; oturum açtığınız her cihazda olur. Bir temadaki hiçbir şey kod çalıştıramaz.
-catalog-gallery-plugins-off = Bu hub'da topluluk eklenti kataloğu kapalı. Sahibi agora hub plugins on ile açabilir.
+# t-935: changed with the English text; needs a native read.
+catalog-gallery-plugins-off = Agora'nızda topluluk eklenti kataloğu kapalı. Sahibi agora hub plugins on ile açabilir.
 catalog-gallery-plugin-not-added = Eklenmedi
 catalog-gallery-plugin-newer = { $version } çıktı (bu Agora'da { $from } var)
 catalog-gallery-plugin-added = Bu Agora'ya eklendi
@@ -2964,7 +2991,8 @@ give-helper-needs-you = Yardımcı önce size ihtiyaç duyuyor; örneğin oturum
 
 ## Where you're signed in (ADR-0067 rung 5): this person's own sessions at the hub
 sessions-title = Oturum açtığınız yerler
-sessions-desc = Bu hub'a sizin adınıza oturum açmış her tarayıcı. Birinin oturumunu kapatmak, pencerelerini birkaç saniye içinde kapatır; ajanlar çalışmaya devam eder.
+# t-935: changed with the English text; needs a native read.
+sessions-desc = Agora'nıza sizin adınıza oturum açmış her tarayıcı. Birinin oturumunu kapatmak, pencerelerini birkaç saniye içinde kapatır; ajanlar çalışmaya devam eder.
 sessions-count = { $count ->
         [one] { $count } oturum
        *[other] { $count } oturum
@@ -2981,7 +3009,8 @@ sessions-unknown-browser = Bir tarayıcı
 sessions-other-browser = Başka bir tarayıcı
 sessions-only-here = Yalnızca burada oturum açtınız.
 public-reachable = İnternetten erişilebilir: { $names }
-public-reachable-hint = Bu adresi bulan herkes ekran parolasıyla karşılaşır. Hub'ın makinesinde agora remote off ile kapatın.
+# t-935: changed with the English text; needs a native read.
+public-reachable-hint = Bu adresi bulan herkes ekran parolasıyla karşılaşır. Agora'nızın çalıştığı makinede agora remote off ile kapatın.
 audit-action-session-end = Bir oturumu kapattı
 
 ## t-577 (ADR-0047): how an agent's run is confined
