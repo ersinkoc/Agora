@@ -108,6 +108,8 @@ an agent makes a pane `agent`.
 
 Every layout from outside (this browser's storage, an imported file) is read through one function that never throws:
 
+0. Larger than **256 KiB** (as the terminal client's cap for the same files): refused (`layout-error-too-big`). A chosen file over
+   it is refused before it is read; pasted text is measured in bytes.
 1. Not JSON: refused (`layout-error-json`).
 2. Not an object with an integer `version` ≥ 1 and a `root` node of a known `type`: refused (`layout-error-invalid`). A split
    with an unknown direction, a pane without a `panel`, a split inside a tab group are refused the same way.

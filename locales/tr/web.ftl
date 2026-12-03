@@ -1099,6 +1099,7 @@ layout-error-invalid = Bu, bu pencerenin okuyabileceği bir yerleşim değil.
 layout-error-newer = Bu yerleşim daha yeni bir sürümle yapılmış. Kullanmak için güncelleyin.
 layout-error-too-deep = Bu yerleşim çok derin iç içe (en çok { $max } düzey).
 layout-error-too-many = Bu yerleşimde çok fazla bölme var (en çok { $max }).
+layout-error-too-big = Bu dosya bir yerleşim olamayacak kadar büyük (en çok { $max } KB).
 
 ## Klavye: komutlar ve tuşları (ADR-0068 4. basamak, docs/ux/keybindings.md)
 palette-keyboard = Klavye ayarları

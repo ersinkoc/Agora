@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setLanguage } from '../i18n';
 import { LayoutMenu } from './LayoutMenu';
 import { Menu } from './Menu';
 import { workspaceOf } from './engine';
 import { SAVED_KEY, savedLayouts } from './store';
-import { defaultLayout } from './tree';
+import { MAX_LAYOUT_BYTES, defaultLayout, deserialiseLayout, serialiseLayout } from './tree';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -105,5 +105,34 @@ describe('saved layout names', () => {
     expect(remove).toBeDefined();
     act(() => { remove?.click(); });
     expect(savedLayouts(window.localStorage)).toEqual([]);
+  });
+});
+
+describe('Layout import (t-832 F2310)', () => {
+  const choose = (size: number) => {
+    act(() => root.render(<LayoutMenu ws={workspaceOf(defaultLayout())} dispatch={() => {}} agents={() => []} onReset={() => {}} narrow={false} />));
+    act(() => { host.querySelector<HTMLButtonElement>('[aria-haspopup=menu]')?.click(); });
+    const find = (label: string) => [...document.body.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((b) => b.textContent?.includes(label));
+    act(() => { find('More')?.click(); });
+    act(() => { find('Import')?.click(); });
+    const input = document.body.querySelector<HTMLInputElement>('input[type=file]');
+    const text = vi.fn(() => Promise.resolve(serialiseLayout(defaultLayout())));
+    Object.defineProperty(input, 'files', { value: [{ size, name: 'layout.json', text }], configurable: true });
+    act(() => { input?.dispatchEvent(new Event('change', { bubbles: true })); });
+    return text;
+  };
+  it('reads a file up to the cap and refuses one over it before reading it, as the terminal client does', () => {
+    expect(choose(MAX_LAYOUT_BYTES)).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    root = createRoot(host);
+    const text = choose(512 * 1024 * 1024);
+    expect(text).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[role=alert]')?.textContent).toBe('This file is too large to be a layout (at most 256 KB).');
+  });
+  it('refuses pasted text over the cap too', () => {
+    expect(deserialiseLayout(' '.repeat(MAX_LAYOUT_BYTES + 1))).toEqual({ ok: false, error: 'too-big' });
+    expect(deserialiseLayout(serialiseLayout(defaultLayout())).ok).toBe(true);
+    // Counted in bytes: a text of multi-byte characters over the cap in bytes is refused although shorter in characters.
+    expect(deserialiseLayout('é'.repeat(MAX_LAYOUT_BYTES / 2 + 1))).toEqual({ ok: false, error: 'too-big' });
   });
 });

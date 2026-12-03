@@ -5,6 +5,9 @@ export const LAYOUT_VERSION = 1;
 export const MAX_DEPTH = 6; // nodes on the longest path from the root to a pane
 export const MAX_PANES = 32;
 export const MIN_RATIO = 0.1; // the smallest share a split gives one child
+/** The largest layout file or pasted text read (the terminal client's cap for the same files, docs/ux/layout.md); a chosen file over it
+ *  is refused before it is read (t-832 F2310). */
+export const MAX_LAYOUT_BYTES = 256 * 1024;
 const MAX_ID = 64;
 
 // A pane names its panel by id; which panels this window knows is the panel registry's (panels.ts). A layout may name others (a newer
@@ -18,7 +21,7 @@ export interface Split { type: 'split'; direction: 'row' | 'column'; ratios: num
 export type LayoutNode = Pane | Tabs | Split;
 export interface Layout { version: typeof LAYOUT_VERSION; root: LayoutNode }
 
-export type LayoutError = 'json' | 'invalid' | 'newer' | 'too-deep' | 'too-many';
+export type LayoutError = 'json' | 'invalid' | 'newer' | 'too-deep' | 'too-many' | 'too-big';
 export type Parsed = { ok: true; layout: Layout } | { ok: false; error: LayoutError };
 
 export const emptyPane = (id = 'p1'): Pane => ({ type: 'pane', id, panel: 'empty' });
@@ -180,6 +183,7 @@ export function parseLayout(value: unknown): Parsed {
 }
 
 export function deserialiseLayout(text: string): Parsed {
+  if (new TextEncoder().encode(text).length > MAX_LAYOUT_BYTES) return { ok: false, error: 'too-big' };
   let value: unknown;
   try { value = JSON.parse(text); } catch { return { ok: false, error: 'json' }; }
   return parseLayout(value);

@@ -1148,6 +1148,7 @@ layout-error-invalid = This is not a layout this window can read.
 layout-error-newer = This layout was made by a newer version. Update to use it.
 layout-error-too-deep = This layout is nested too deeply (at most { $max } levels).
 layout-error-too-many = This layout has too many panes (at most { $max }).
+layout-error-too-big = This file is too large to be a layout (at most { $max } KB).
 
 ## Keyboard: commands and their keys (ADR-0068 rung 4, docs/ux/keybindings.md)
 palette-keyboard = Keyboard settings

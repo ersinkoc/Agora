@@ -7,9 +7,9 @@ import { type Action, type Preset, type Workspace, PRESETS } from './engine';
 import { PICTOGRAM_BOX, pictogram, presetOf } from './preset';
 import { Menu, type MenuItem } from './Menu';
 import { MAX_NAME, type Named, deleteNamed, renameNamed, saveNamed, savedLayouts } from './store';
-import { type LayoutError, MAX_DEPTH, MAX_PANES, deserialiseLayout, serialiseLayout } from './tree';
+import { type LayoutError, MAX_DEPTH, MAX_LAYOUT_BYTES, MAX_PANES, deserialiseLayout, serialiseLayout } from './tree';
 
-export const errorText = (e: LayoutError) => t(`layout-error-${e}`, { max: e === 'too-deep' ? MAX_DEPTH : MAX_PANES });
+export const errorText = (e: LayoutError) => t(`layout-error-${e}`, { max: e === 'too-deep' ? MAX_DEPTH : e === 'too-big' ? MAX_LAYOUT_BYTES / 1024 : MAX_PANES });
 
 // The layout menu in the title bar: presets, maximize/restore, saved layouts, export/import, reset.
 export function LayoutMenu({ ws, dispatch, agents, onReset, narrow }: {
@@ -145,6 +145,8 @@ function ImportDialog({ onImport, onClose }: { onImport: (l: import('./tree').La
           const f = e.target.files?.[0];
           if (!f) return;
           const gen = ++readGen.current;
+          // Over the cap: refused before it is read, as every other file this window imports (t-832 F2310).
+          if (f.size > MAX_LAYOUT_BYTES) { setText(''); setError('too-big'); return; }
           void f.text().then((s) => { if (readGen.current === gen) { setText(s); setError(undefined); } }).catch(() => { if (readGen.current === gen) setError('json'); });
         }} />
       </label>
