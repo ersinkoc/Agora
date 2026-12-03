@@ -297,7 +297,7 @@ for a skipping mode; a stale card after the agent ended), the "Temporarily unava
   refused (at start or resume) or stopped under a refusing policy (`forbid`, unconfined `confined_only`); under `allow` it is still not asked (open: an agent cannot
   request this approval for itself, decision 4).
 - **Web** (built): `SkipApproval` draws the card for the new kind from the node's `detail` (the window writes its own words, shows the real `option` and
-  `value` ids beside the agent's names, strict shape check, anything else says "update your window" and signs nothing); the decision is signed over
+  `value` ids beside the agent's names where they differ from them, strict shape check, anything else says "update your window" and signs nothing); the decision is signed over
   `agora-approval-skip-v1` (`apps/web/src/net/skipApproval.ts`, vectors reproduced in `skipApproval.test.ts`). The SessionBar sends a skipping choice like any
   other, shows "Waiting for your approval" on the control with no value applied, an "Acts freely" badge while the current value skips (gone when the
   node reports a safe one), and returns to the previous value with a plain message when the card is declined, expires or is withdrawn; a policy refusal

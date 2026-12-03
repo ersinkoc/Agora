@@ -11,7 +11,7 @@ import { useAnswerHolds } from './useAnswerGuard';
 // ADR-0090 Amendment A: a window asked to switch a running agent to a mode or option in which it acts without asking, and the machine
 // wants the owner's signed answer first. Every field is the machine's own rendering of the request (`detail`), shown as it gave it with
 // any hidden character written as a visible escape: the agent's names for the setting and the choice are its own words, so the ids that
-// the answer is signed over are shown beside them. Nothing here is rebuilt from the window's own option labels.
+// the answer is signed over are shown beside them (unless an id only repeats its name, `IdBeside`). Nothing here is rebuilt from the window's own option labels.
 // The card is answerable only for a machine the window has heard offer this (`approval.skip_permissions`) and only in the shape it expects;
 // any other shape says to update the window and signs nothing.
 
@@ -57,6 +57,15 @@ export function useSkipAnswer(approval: ApprovalModel, busy: boolean | undefined
   return { capable, answerable, ready, wait, answer, denyOff: off || (denyWaits && !ready), allowOff: off || !ready };
 }
 
+/** The id the answer is signed over, beside the agent's name for it, only where it says something the name does not: "Turbo turbo" read
+ *  as the name twice (real-machine run 2026-12-03), so an id that is the name in another case is not shown again. */
+export function IdBeside({ name, id }: { name: string; id: string }) {
+  const n = visible(name).trim();
+  const i = visible(id);
+  if (n && n.toLowerCase() === i.toLowerCase()) return null;
+  return <>{n ? ' ' : null}<code dir="ltr" className="font-mono text-muted">{i}</code></>;
+}
+
 /** The setting a switch changes, in the agent's words (a mode is the window's word "Mode"). */
 const settingOf = (skip: NonNullable<ApprovalModel['skip']>) => (skip.optionType === 'mode' ? t('session-mode') : visible(skip.optionName) || visible(skip.option));
 
@@ -71,8 +80,8 @@ export function SkipSummary({ approval }: { approval: ApprovalModel }) {
   return (
     <div className="approval-req__summary" data-skip-summary>
       <p className="approval-req__line">
-        <span className="approval-req__clip">{settingOf(skip)}{skip.optionType === 'config' && <> <code dir="ltr" className="font-mono">{visible(skip.option)}</code></>}
-          {' · '}{t('skip-approval-choice')} <span className="text-ink">{visible(skip.valueName)}</span> <code dir="ltr" className="font-mono">{visible(skip.value)}</code></span>
+        <span className="approval-req__clip">{settingOf(skip)}{skip.optionType === 'config' && <IdBeside name={settingOf(skip)} id={skip.option} />}
+          {' · '}{t('skip-approval-choice')} <span className="text-ink">{visible(skip.valueName)}</span><IdBeside name={skip.valueName} id={skip.value} /></span>
       </p>
       <p className="approval-req__line"><span className="approval-req__clip font-mono" dir="ltr">{visible(skip.folder)}</span></p>
     </div>
@@ -112,8 +121,8 @@ export function SkipApproval({ approval, busy, onResolve, density = 'card', titl
   const facts = [
     ...(approval.machineName?.trim() ? [{ label: t('skip-approval-machine'), value: visible(approval.machineName) }] : []),
     { label: t('start-approval-folder'), value: <span dir="ltr">{visible(skip.folder)}</span>, mono: true },
-    { label: t('skip-approval-setting'), value: <>{settingOf(skip)}{skip.optionType === 'config' && <> <code dir="ltr" className="font-mono text-muted">{visible(skip.option)}</code></>}</> },
-    { label: t('skip-approval-choice'), value: <>{visible(skip.valueName)} <code dir="ltr" className="font-mono text-muted">{visible(skip.value)}</code></> },
+    { label: t('skip-approval-setting'), value: <>{settingOf(skip)}{skip.optionType === 'config' && <IdBeside name={settingOf(skip)} id={skip.option} />}</> },
+    { label: t('skip-approval-choice'), value: <>{visible(skip.valueName)}<IdBeside name={skip.valueName} id={skip.value} /></> },
   ];
   return (
     <ApprovalRequest density={density} alert={density !== 'full'} icon={ASK_ICON.skip} title={skipTitle(approval)} titleWrap={titleWrap} className="approval-req--skip" attrs={{ 'data-skip-approval': '' }}
