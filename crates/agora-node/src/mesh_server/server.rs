@@ -73,6 +73,7 @@ impl MeshServer {
             renewal_writer: Mutex::new(None),
             ids_file,
             dispatches: crate::task_dispatch::Dispatches::default(),
+            notices: Arc::new(crate::mesh_notice::Notices::default()),
         })
     }
 
@@ -390,8 +391,20 @@ impl MeshServer {
             }
         };
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(messages) = restored {
-            mesh.restore_inbox(agent, messages);
+        if let Some(restored) = restored {
+            // ADR-0147: the read mark kept with the run comes back with its inbox. An inbox kept by a node from before read marks has
+            // none: what it holds is taken as read (as a fresh start begins at its inbox's newest), so no notice is about old items.
+            let mark = restored.mark.or_else(|| {
+                restored
+                    .messages
+                    .iter()
+                    .filter_map(|m| m.id.strip_prefix("m-")?.parse::<u64>().ok())
+                    .max()
+            });
+            mesh.restore_inbox(agent, restored.messages);
+            if let Some(n) = mark {
+                mesh.restore_read_mark(agent, n);
+            }
         }
         let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
         let mut notices = self
@@ -863,6 +876,21 @@ impl MeshServer {
     /// ADR-0095: the dispatches that have not reached their agent yet.
     pub fn dispatches(&self) -> &crate::task_dispatch::Dispatches {
         &self.dispatches
+    }
+
+    /// ADR-0147: the rule that tells an idle agent that messages wait for it (its policy, its sizes and its audit file).
+    pub fn notices(&self) -> &Arc<crate::mesh_notice::Notices> {
+        &self.notices
+    }
+
+    /// ADR-0147: for each of `agents`, whether it waits in an `inbox_wait` now and what of its inbox is unread (one look under the
+    /// broker's lock).
+    pub fn unread_of(&self, agents: &[AgentId]) -> Vec<(bool, Option<agora_mesh::broker::Unread>)> {
+        let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        agents
+            .iter()
+            .map(|a| (m.in_inbox_wait(a), m.unread(a)))
+            .collect()
     }
 
     /// ADR-0095: gives back the task of a dispatch whose prompt never reached its agent, when it is on the node's own broker (the shared
@@ -1420,15 +1448,18 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
     if wants.is_empty() {
         return;
     }
-    let got: Vec<_> = {
+    let (got, marks): (Vec<_>, Vec<_>) = {
         let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         wants
             .into_iter()
             .map(|w| {
                 let items = m.ordinary_after(&w.agent, if w.whole { 0 } else { w.after });
-                (w, items)
+                // ADR-0147: the run's read mark, written beside its inbox.
+                let mark = (w.agent.clone(), m.read_mark(&w.agent).unwrap_or(0));
+                ((w, items), mark)
             })
-            .collect()
+            .unzip()
     };
     s.write(got);
+    s.write_marks(marks);
 }

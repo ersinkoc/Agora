@@ -630,6 +630,26 @@ impl Supervisor {
         }
     }
 
+    /// ADR-0147: a notice of waiting mesh messages for an adapter agent, only between turns: the call to make outside the lock, or
+    /// `None` when a turn runs or prompts wait behind one (nothing is queued: the notice is for an agent at rest).
+    pub fn adapter_submit_between_turns(
+        &mut self,
+        id: &AgentId,
+        text: &str,
+    ) -> Result<Option<AdapterCall>, SupervisorError> {
+        let Some(e) = self.adapters.get(id) else {
+            return Err(SupervisorError::NotFound(id.clone()));
+        };
+        if !e.running || e.rich.turn != Turn::Idle || !e.rich.queue.is_empty() {
+            return Ok(None);
+        }
+        // Idle with nothing queued: routed to be sent now, never queued (the closure that names a queued prompt is not called).
+        match self.adapter_submit(id, text, |_| 0)? {
+            Submit::Send(call) => Ok(Some(call)),
+            Submit::Queued { .. } => Ok(None),
+        }
+    }
+
     /// ADR-0090: the call of a [`Submit::Send`] failed: its turn never began, so the agent is free, and a prompt queued behind it while
     /// the call was made becomes the turn and is sent by the next poll (audit F2020).
     /// `generation` is the call's ([`AdapterCall::generation`]): a failure that comes back after the adapter restarted, or after

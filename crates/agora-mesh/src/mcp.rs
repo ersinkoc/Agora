@@ -389,6 +389,17 @@ pub const INBOX_WAIT_MIN_MS: u64 = 5_000;
 pub const INBOX_WAIT_MAX_MS: u64 = 3_600_000;
 
 /// Inbox messages as `inbox` and `inbox_wait` answer them.
+/// ADR-0147: a page of `inbox` or `inbox_wait` handed `agent` every item up to its last one.
+fn mark_handed(mesh: &mut Mesh, agent: &AgentId, page: &[crate::broker::Message]) {
+    if let Some(n) = page
+        .iter()
+        .filter_map(|m| inbox_message_number(&m.id))
+        .max()
+    {
+        mesh.mark_read_upto(agent, n);
+    }
+}
+
 fn inbox_items(ms: &[crate::broker::Message]) -> Value {
     json!(ms
         .iter()
@@ -1060,7 +1071,11 @@ impl McpConnection {
                         None => return bad(),
                     },
                 };
-                done(mesh.inbox(me, since, limit).map(|ms| inbox_items(&ms)))
+                let page = mesh.inbox(me, since, limit);
+                if let Ok(ms) = &page {
+                    mark_handed(mesh, me, ms);
+                }
+                done(page.map(|ms| inbox_items(&ms)))
             }
             "inbox_wait" => {
                 let (Ok(since), Ok(timeout)) = (
@@ -1088,7 +1103,10 @@ impl McpConnection {
                         .map(|n| format!("m-{n}")),
                 };
                 match mesh.inbox(me, since.as_deref(), limit) {
-                    Ok(ms) if !ms.is_empty() => reply(id, ok_result(&inbox_items(&ms))),
+                    Ok(ms) if !ms.is_empty() => {
+                        mark_handed(mesh, me, &ms);
+                        reply(id, ok_result(&inbox_items(&ms)))
+                    }
                     Ok(_) => Outcome::InboxWait {
                         request_id: id.clone(),
                         since,
@@ -1224,7 +1242,7 @@ impl McpConnection {
     /// from the broker (the agent is gone) ends it.
     pub fn finish_inbox_wait(
         &self,
-        mesh: &Mesh,
+        mesh: &mut Mesh,
         request_id: &Value,
         since: Option<&str>,
         limit: usize,
@@ -1236,7 +1254,10 @@ impl McpConnection {
             return None;
         }
         let mut result = match mesh.inbox(&self.agent, since, limit) {
-            Ok(ms) if !ms.is_empty() => ok_result(&inbox_items(&ms)),
+            Ok(ms) if !ms.is_empty() => {
+                mark_handed(mesh, &self.agent, &ms);
+                ok_result(&inbox_items(&ms))
+            }
             Ok(_) if end != WaitEnd::Open => ok_result(&json!([])),
             Ok(_) => return None,
             Err(e) => error_result(&e, &mesh.limits()),
@@ -1320,6 +1341,58 @@ mod tests {
             serde_json::from_str(&text).unwrap(),
             result["isError"].as_bool().unwrap(),
         )
+    }
+
+    /// ADR-0147: what `inbox` and `inbox_wait` hand an agent is read (its unread count falls); a `limit = 0` page hands nothing.
+    #[test]
+    fn inbox_pages_move_the_read_mark() {
+        let (mut m, mut ca, mut cb) = setup();
+        for body in ["one", "two", "three"] {
+            payload(call(
+                &mut cb,
+                &mut m,
+                1,
+                "send_message",
+                json!({"to": "a", "body": body}),
+            ));
+        }
+        let a = AgentId::new("a");
+        assert_eq!(m.unread(&a).map(|u| u.count), Some(3));
+        payload(call(&mut ca, &mut m, 2, "inbox", json!({"limit": 0})));
+        assert_eq!(m.unread(&a).map(|u| u.count), Some(3));
+        let (page, _) = payload(call(&mut ca, &mut m, 2, "inbox", json!({"limit": 1})));
+        assert_eq!(m.unread(&a).map(|u| u.count), Some(2));
+        let first = page[0]["message_id"].as_str().unwrap().to_string();
+        payload(call(
+            &mut ca,
+            &mut m,
+            3,
+            "inbox_wait",
+            json!({"since": first}),
+        ));
+        assert_eq!(m.unread(&a), None);
+        // A wait that is answered later hands its page too.
+        let Outcome::InboxWait {
+            request_id,
+            since,
+            limit,
+            ..
+        } = call(&mut ca, &mut m, 4, "inbox_wait", json!({}))
+        else {
+            panic!("did not wait")
+        };
+        payload(call(
+            &mut cb,
+            &mut m,
+            5,
+            "send_message",
+            json!({"to": "a", "body": "four"}),
+        ));
+        assert_eq!(m.unread(&a).map(|u| u.count), Some(1));
+        assert!(ca
+            .finish_inbox_wait(&mut m, &request_id, since.as_deref(), limit, WaitEnd::Open)
+            .is_some());
+        assert_eq!(m.unread(&a), None);
     }
 
     /// ADR-0095: `task_list` with `task_id` answers that task alone (or nothing), so a node looks one task up without the whole board.
@@ -1536,7 +1609,7 @@ mod tests {
         assert_eq!(since.as_deref(), Some(first.as_str()));
         assert_eq!((limit, deadline_ms), (50, 5_010));
         assert!(ca
-            .finish_inbox_wait(&m, &request_id, since.as_deref(), limit, WaitEnd::Open)
+            .finish_inbox_wait(&mut m, &request_id, since.as_deref(), limit, WaitEnd::Open)
             .is_none());
         payload(call(
             &mut cb,
@@ -1546,7 +1619,7 @@ mod tests {
             json!({"to": "a", "body": "new"}),
         ));
         let Some(Message::Response { result, .. }) =
-            ca.finish_inbox_wait(&m, &request_id, since.as_deref(), limit, WaitEnd::Open)
+            ca.finish_inbox_wait(&mut m, &request_id, since.as_deref(), limit, WaitEnd::Open)
         else {
             panic!("no answer")
         };
@@ -1575,9 +1648,13 @@ mod tests {
         else {
             panic!("did not wait")
         };
-        let Some(Message::Response { result, .. }) =
-            ca.finish_inbox_wait(&m, &request_id, since.as_deref(), limit, WaitEnd::TimedOut)
-        else {
+        let Some(Message::Response { result, .. }) = ca.finish_inbox_wait(
+            &mut m,
+            &request_id,
+            since.as_deref(),
+            limit,
+            WaitEnd::TimedOut,
+        ) else {
             panic!("no answer")
         };
         assert_eq!(tool_result_value(&result).unwrap(), json!([]));

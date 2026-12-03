@@ -152,6 +152,16 @@ impl Dispatches {
         st.held.is_empty() && st.queued.is_empty()
     }
 
+    /// ADR-0147: a dispatch prompt is held for `agent`, or was pasted into it within [`SETTLE`]: a notice of waiting messages waits.
+    pub fn busy_with(&self, agent: &AgentId, now: Instant) -> bool {
+        let st = self.st();
+        st.held.contains_key(agent)
+            || st
+                .pasted
+                .get(agent)
+                .is_some_and(|t| now.saturating_duration_since(*t) < SETTLE)
+    }
+
     /// Reserves terminal agent `agent`'s one hold slot before its task is claimed, so a second dispatch meanwhile is refused with
     /// `agent.queue_full` (`limit` 1) and claims nothing. After the claim, [`Self::decide`]; on a refused claim, [`Self::cancel`].
     pub fn reserve(&self, agent: &AgentId, now: Instant) -> Result<Token, Error> {

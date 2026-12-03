@@ -317,6 +317,35 @@ struct Ask {
     to: AgentId,
     deadline_ms: u64,
     answer: Option<(String, AgentId)>,
+    /// ADR-0147: the number of the reply that answered it (0 until answered): handed to the asker with the answer, so it is read.
+    answer_number: u64,
+}
+
+/// ADR-0147: what a run was handed of its inbox. `upto` is the highest number handed through `inbox` or `inbox_wait`; `also` the
+/// numbers above it handed one at a time (an `ask`'s answer), so an older message the agent never saw is not taken as read with them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ReadMark {
+    upto: u64,
+    also: BTreeSet<u64>,
+}
+
+/// ADR-0147: the most single numbers a read mark keeps above its `upto` (the oldest go first).
+const READ_ALSO_MAX: usize = 64;
+
+/// ADR-0147: the inbox items that count as unread messages: direct messages, `#project` posts, asks and their replies, handoffs and
+/// the task notice. A `presence` notice (an agent joined or left) or a `delivery_failed` notice about the agent's own message does not.
+const UNREAD_KINDS: [&str; 5] = ["message", "ask", "reply", "handoff", "task_accepted"];
+
+/// ADR-0147: the messages waiting unread for an agent ([`Mesh::unread`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Unread {
+    pub count: usize,
+    /// The number of the newest unread message.
+    pub newest: u64,
+    /// When the oldest unread message was posted (`at_ms`).
+    pub oldest_at_ms: u64,
+    /// Who sent them, each once, oldest first, as the node or hub named them (`provenance.from`).
+    pub senders: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -441,6 +470,10 @@ pub struct Mesh {
     id_ceiling: Option<u64>,
     /// ADR-0074: the ids of the latest messages sent to other nodes, with the node each went to.
     sent_remote: VecDeque<(String, String)>,
+    /// ADR-0147: what each registered agent was handed of its inbox.
+    read_marks: BTreeMap<AgentId, ReadMark>,
+    /// ADR-0147: how many `inbox_wait` calls each agent has waiting now (its connections say so).
+    inbox_waits: BTreeMap<AgentId, u32>,
 }
 
 impl Mesh {
@@ -466,6 +499,8 @@ impl Mesh {
             presence_sent: BTreeMap::new(),
             id_ceiling: None,
             sent_remote: VecDeque::new(),
+            read_marks: BTreeMap::new(),
+            inbox_waits: BTreeMap::new(),
         }
     }
 
@@ -698,6 +733,9 @@ impl Mesh {
             },
         );
         self.register(info.clone());
+        // ADR-0147: a fresh start begins at what its inbox holds now (a mark restored with its run stays when higher).
+        let newest = self.inbox_newest(&info.id).unwrap_or(0);
+        self.mark_read_upto(&info.id, newest);
         self.presence(&info, "joined", None, now_ms);
     }
 
@@ -883,6 +921,7 @@ impl Mesh {
         self.created.remove(agent);
         self.activity.remove(agent);
         self.presence_sent.remove(agent);
+        self.read_marks.remove(agent);
         // An accepted answer remains the live caller's until it polls or cancels, even after the responder exits.
         self.asks
             .retain(|_, a| &a.from != agent && (&a.to != agent || a.answer.is_some()));
@@ -1195,6 +1234,7 @@ impl Mesh {
             if let Some(a) = self.asks.get_mut(&ask_id) {
                 if a.answer.is_none() {
                     a.answer = Some((body.to_string(), from.clone()));
+                    a.answer_number = inbox_message_number(&m.id).unwrap_or(0);
                     a.deadline_ms = now_ms.saturating_add(ANSWER_PICKUP_MS);
                 }
             }
@@ -1244,6 +1284,7 @@ impl Mesh {
                 deadline_ms: now_ms
                     .saturating_add(timeout_ms.unwrap_or(self.limits.default_ask_timeout_ms)),
                 answer: None,
+                answer_number: 0,
             },
         );
         Ok(m.id)
@@ -1262,7 +1303,10 @@ impl Mesh {
                 reply: reply.clone(),
                 from: from.clone(),
             };
+            let (asker, number) = (a.from.clone(), a.answer_number);
             self.asks.remove(ask_id);
+            // ADR-0147: the answer is handed to the asker here, so its reply in the inbox is read (and only it).
+            self.mark_read_one(&asker, number);
             return out;
         }
         AskStatus::Pending
@@ -1425,6 +1469,98 @@ impl Mesh {
             .take(limit)
             .map(|(_, m)| m.clone())
             .collect())
+    }
+
+    // ---- ADR-0147: read marks ----
+
+    /// ADR-0147: `agent` was handed every inbox item up to `n` (a page of `inbox` or `inbox_wait`, which hands a whole range).
+    pub fn mark_read_upto(&mut self, agent: &AgentId, n: u64) {
+        let mark = self.read_marks.entry(agent.clone()).or_default();
+        if n > mark.upto {
+            mark.upto = n;
+            mark.also = mark.also.split_off(&(n + 1));
+        }
+    }
+
+    /// ADR-0147: `agent` was handed item `n` alone (an `ask`'s answer); older items it was not handed stay unread.
+    pub fn mark_read_one(&mut self, agent: &AgentId, n: u64) {
+        let mark = self.read_marks.entry(agent.clone()).or_default();
+        if n > mark.upto && mark.also.insert(n) && mark.also.len() > READ_ALSO_MAX {
+            mark.also.pop_first();
+        }
+    }
+
+    /// ADR-0147: the highest number `agent` was handed through `inbox` or `inbox_wait` (what the node keeps with its run).
+    pub fn read_mark(&self, agent: &AgentId) -> Option<u64> {
+        self.read_marks.get(agent).map(|m| m.upto)
+    }
+
+    /// ADR-0147: the mark kept with `agent`'s run, put back (a node restart that took the run up again); never lowers it.
+    pub fn restore_read_mark(&mut self, agent: &AgentId, n: u64) {
+        self.mark_read_upto(agent, n);
+    }
+
+    /// ADR-0147: an `inbox_wait` of `agent` began (`true`) or ended (`false`) on one of its connections.
+    pub fn inbox_wait_changed(&mut self, agent: &AgentId, began: bool) {
+        if began {
+            *self.inbox_waits.entry(agent.clone()).or_default() += 1;
+        } else if let Some(n) = self.inbox_waits.get_mut(agent) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                self.inbox_waits.remove(agent);
+            }
+        }
+    }
+
+    /// ADR-0147: whether `agent` waits in an `inbox_wait` now (that call receives its messages itself).
+    pub fn in_inbox_wait(&self, agent: &AgentId) -> bool {
+        self.inbox_waits.contains_key(agent)
+    }
+
+    /// ADR-0147: the messages in `agent`'s inbox (ordinary and durable) above its read mark and not handed one at a time, of the kinds
+    /// that count ([`UNREAD_KINDS`]) and not its own. `None` when it is not registered or nothing is unread.
+    pub fn unread(&self, agent: &AgentId) -> Option<Unread> {
+        self.caller(agent).ok()?;
+        let mark = self.read_marks.get(agent);
+        let upto = mark.map_or(0, |m| m.upto);
+        let ordinary = self
+            .inboxes
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .filter_map(|m| Some((inbox_message_number(&m.id)?, m)));
+        let durable = self
+            .handoff_inboxes
+            .get(agent)
+            .into_iter()
+            .flatten()
+            .map(|(n, m)| (*n, m.as_ref()));
+        let mut items: Vec<(u64, &Message)> = ordinary
+            .chain(durable)
+            .filter(|(n, m)| {
+                *n > upto
+                    && !mark.is_some_and(|k| k.also.contains(n))
+                    && UNREAD_KINDS.contains(&m.kind)
+                    && m.provenance.from != *agent
+            })
+            .collect();
+        if items.is_empty() {
+            return None;
+        }
+        items.sort_unstable_by_key(|(n, _)| *n);
+        let mut senders: Vec<String> = Vec::new();
+        for (_, m) in &items {
+            let from = m.provenance.from.as_str();
+            if !senders.iter().any(|s| s == from) {
+                senders.push(from.to_string());
+            }
+        }
+        Some(Unread {
+            count: items.len(),
+            newest: items.last().map_or(0, |(n, _)| *n),
+            oldest_at_ms: items.first().map_or(0, |(_, m)| m.at_ms),
+            senders,
+        })
     }
 
     // ---- tasks ----
@@ -3982,5 +4118,81 @@ mod tests {
                 Err(MeshError::IdsUnreserved)
             );
         }
+    }
+
+    /// ADR-0147: what counts as unread: direct messages, `#project` posts and asks above the read mark, never presence notices or the
+    /// agent's own; senders each once, oldest first; reading a page moves the mark past every item on it.
+    #[test]
+    fn unread_counts_messages_above_the_read_mark() {
+        let mut m = Mesh::new(Limits::default());
+        m.join(agent("a", "p", "n"), 0);
+        assert_eq!(m.unread(&id("a")), None);
+        // Presence notices (b and c joining) do not count.
+        m.join(agent("b", "p", "n"), 1);
+        m.join(agent("c", "p", "n"), 2);
+        assert_eq!(m.unread(&id("a")), None, "presence is not unread");
+        m.send_message(&id("b"), "a", "one", &[], None, 10).unwrap();
+        m.send_message(&id("c"), "#p", "two", &[], None, 20)
+            .unwrap();
+        m.send_message(&id("b"), "a", "three", &[], None, 30)
+            .unwrap();
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!(u.count, 3);
+        assert_eq!(u.senders, vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(u.oldest_at_ms, 10);
+        // The sender's own #p post is not unread for it.
+        assert_eq!(m.unread(&id("c")), None);
+        assert_eq!(m.unread(&id("b")).map(|u| u.count), Some(1), "c's post");
+        // A page moves the mark past its last item only (a's inbox: two presence notices, then the three messages).
+        let page = m.inbox(&id("a"), None, 3).unwrap();
+        assert_eq!(page[2].body, "one");
+        m.mark_read_upto(&id("a"), inbox_message_number(&page[2].id).unwrap());
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.oldest_at_ms), (2, 20));
+        m.mark_read_upto(&id("a"), u.newest);
+        assert_eq!(m.unread(&id("a")), None);
+        assert_eq!(m.read_mark(&id("a")), Some(u.newest));
+        // A fresh start (leaving and joining again) begins at what its inbox holds then.
+        m.leave(&id("a"), "finished", 40);
+        assert_eq!(m.read_mark(&id("a")), None);
+        m.join(agent("a", "p", "n"), 50);
+        assert_eq!(m.unread(&id("a")), None);
+    }
+
+    /// ADR-0147: an `ask`'s answer is handed to the asker with it, so its reply is read, while an older message it was never handed
+    /// stays unread.
+    #[test]
+    fn an_answered_ask_marks_its_reply_read_and_nothing_older() {
+        let mut m = mesh();
+        m.register(agent("d", "p", "n"));
+        m.send_message(&id("d"), "a", "older note", &[], None, 5)
+            .unwrap();
+        let ask = m.ask(&id("a"), "b", "which port?", Some(1000), 10).unwrap();
+        m.send_message(&id("b"), "a", "8080", &[], Some(&ask), 20)
+            .unwrap();
+        assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(2));
+        assert!(matches!(m.ask_status(&ask, 30), AskStatus::Answered { .. }));
+        let u = m.unread(&id("a")).unwrap();
+        assert_eq!((u.count, u.senders), (1, vec!["d".to_string()]));
+        assert_eq!(m.read_mark(&id("a")), Some(0), "the mark did not jump");
+    }
+
+    /// ADR-0147: a run's mark kept on disk comes back and never lowers the live one; an agent's `inbox_wait` calls are counted.
+    #[test]
+    fn a_restored_mark_never_lowers_and_inbox_waits_are_counted() {
+        let mut m = mesh();
+        m.mark_read_upto(&id("a"), 9);
+        m.restore_read_mark(&id("a"), 4);
+        assert_eq!(m.read_mark(&id("a")), Some(9));
+        m.restore_read_mark(&id("a"), 12);
+        assert_eq!(m.read_mark(&id("a")), Some(12));
+        assert!(!m.in_inbox_wait(&id("a")));
+        m.inbox_wait_changed(&id("a"), true);
+        m.inbox_wait_changed(&id("a"), true);
+        m.inbox_wait_changed(&id("a"), false);
+        assert!(m.in_inbox_wait(&id("a")));
+        m.inbox_wait_changed(&id("a"), false);
+        m.inbox_wait_changed(&id("a"), false);
+        assert!(!m.in_inbox_wait(&id("a")));
     }
 }

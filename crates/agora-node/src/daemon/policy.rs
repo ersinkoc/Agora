@@ -23,6 +23,10 @@ pub struct Policy {
     /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
     /// and an unreadable file, require it: a typo never widens.
     pub signed_detail_required: bool,
+    /// ADR-0147: whether an idle agent here is told when mesh messages wait for it (`mesh.tell_idle = true | false | "<kind>, ..."`,
+    /// default on). A value it does not understand, or an unreadable policy file, switches it off: the notice is input the agent did not
+    /// type, so a typo never widens.
+    pub tell_idle: crate::mesh_notice::TellIdle,
     /// Routed commands that need a user-signed grant (`signed_commands = a, b*`; ADR-0041). Empty: none do.
     pub signed_commands: crate::grants::SignedCommands,
     /// ADR-0122: whether this node gives its agents the owner's shared skills and MCP servers (`share.items = off` gives none), and
@@ -129,6 +133,7 @@ impl Default for Policy {
             mesh_fleet: true,
             take_next: false,
             signed_detail_required: false,
+            tell_idle: crate::mesh_notice::TellIdle::All,
             signed_commands: crate::grants::SignedCommands::default(),
             share: crate::shared_items::SharePolicy::default(),
             sandbox: crate::sandbox::Sandboxes::default(),
@@ -238,6 +243,8 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
             // ...and may require single decisions to name what was read (ADR-0028 Amendment A).
             p.signed_detail_required = true;
             p.self_report = false;
+            // ...and may switch off the notices of waiting messages (ADR-0147).
+            p.tell_idle = crate::mesh_notice::TellIdle::Off;
             // ...and may deny preview ports (ADR-0088 decision 3).
             p.preview_ports.deny_all = true;
             // ...and may confine any agent (ADR-0047 decision 1, maintainer 2026-11-30): no agent starts, rather than one unconfined.
@@ -284,6 +291,14 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     "optional" => p.signed_detail_required = false,
                     _ => {
                         p.signed_detail_required = true;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
+                // ADR-0147: anything but on, off or a list of kind names keeps it off (a typo never widens) and is a line not understood.
+                "mesh.tell_idle" => match crate::mesh_notice::TellIdle::parse(unquote(v)) {
+                    Some(t) => p.tell_idle = t,
+                    None => {
+                        p.tell_idle = crate::mesh_notice::TellIdle::Off;
                         p.problems.push(line.chars().take(80).collect());
                     }
                 },

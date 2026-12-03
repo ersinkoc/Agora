@@ -239,6 +239,23 @@ pub fn deliver_at_startup(
     text: &str,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
+    let outcome = deliver_by_rule(supervisor, agent, text, typing);
+    supervisor
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .startup_done(agent, outcome.is_ok());
+    outcome
+}
+
+/// The startup rule of [`deliver_at_startup`] on its own, for any moment (ADR-0147: a notice of waiting mesh messages is typed by it
+/// too): typed only when [`LOOKS`] fresh looks show the kind's empty input box and an idle state, entered only when [`LOOKS`] more show
+/// exactly `text` in the box. Leaves the agent's startup window as it is.
+pub fn deliver_by_rule(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+    typing: impl FnOnce(),
+) -> Result<(), StartupRefusal> {
     let sup = || {
         supervisor
             .lock()
@@ -249,7 +266,7 @@ pub fn deliver_at_startup(
         None => Seen::Gone,
     };
     let input = || sup().terminal(agent).and_then(|t| t.input_handle().ok());
-    let outcome = (|| {
+    (|| {
         let mut agreed = Agreed::default();
         // Ready: waited is zero, so a look that is not ready never waits for a better one (the asker may send it again).
         loop {
@@ -308,9 +325,7 @@ pub fn deliver_at_startup(
                 crate::terminal::LineError::Full => StartupRefusal::Typed,
                 crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
             })
-    })();
-    sup().startup_done(agent, outcome.is_ok());
-    outcome
+    })()
 }
 
 #[derive(Default)]

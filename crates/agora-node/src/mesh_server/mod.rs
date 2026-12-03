@@ -926,6 +926,8 @@ pub struct MeshServer {
     ids_file: Arc<Mutex<Option<PathBuf>>>,
     /// ADR-0095: the dispatches that have not reached their agent yet.
     dispatches: crate::task_dispatch::Dispatches,
+    /// ADR-0147: when an idle agent is told that messages wait for it.
+    notices: Arc<crate::mesh_notice::Notices>,
 }
 
 /// ADR-0095: a task claimed for an agent and the prompt that gives it the task.

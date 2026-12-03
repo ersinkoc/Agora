@@ -534,6 +534,54 @@ pub(super) fn deliver_held(
     .is_ok()
 }
 
+/// ADR-0147: how often the supervision loop looks at the running agents' unread mesh messages.
+pub(super) const NOTICE_LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// ADR-0147: one look at the running agents for a notice of waiting messages. The supervisor's lock is let go before the broker's is
+/// taken; each notice the rule gives is delivered on a thread of its own ([`crate::mesh_notice::deliver`]).
+pub(super) fn look_for_notices(
+    sup: &Arc<Mutex<Supervisor>>,
+    mesh: &Arc<crate::mesh_server::MeshServer>,
+    chat: &Arc<crate::chat::ChatBoard>,
+    views: &[crate::supervisor::AgentView],
+) {
+    let notices = mesh.notices();
+    if notices.policy() == crate::mesh_notice::TellIdle::Off {
+        return;
+    }
+    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
+    if running.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let routes: Vec<_> = {
+        let s = sup.lock().unwrap_or_else(|e| e.into_inner());
+        running.iter().map(|v| s.notice_route(&v.id)).collect()
+    };
+    let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+    let facts = mesh.unread_of(&ids);
+    let seen: Vec<crate::mesh_notice::Seen> = running
+        .iter()
+        .zip(routes)
+        .zip(facts)
+        .map(|((v, route), (waiting, unread))| crate::mesh_notice::Seen {
+            id: v.id.clone(),
+            run: v.run_id,
+            kind: v.kind.clone(),
+            state: v.state,
+            route: route.map(|(r, _)| r),
+            // In its startup window, or a task's prompt is about to reach it (ADR-0095).
+            starting: route.is_some_and(|(_, starting)| starting)
+                || mesh.dispatches().busy_with(&v.id, now),
+            waiting,
+            unread,
+        })
+        .collect();
+    for attempt in notices.tick(&seen, now, now_ms()) {
+        crate::mesh_notice::deliver(sup, chat, notices, attempt);
+    }
+}
+
 /// The node's agent kinds: the built-in manifests, then every `*.toml` in `dir` (a file there replaces the built-in kind of the same
 /// name or adds one; see `crate::manifests`), and each file that could not be read or parsed with the reason.
 /// The node reads them at start and again before it lists or starts agents, so a manifest added later is seen without a restart.

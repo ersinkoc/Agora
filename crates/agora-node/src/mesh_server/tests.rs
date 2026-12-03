@@ -3662,4 +3662,120 @@ mod server_tests {
         let id = AgentId::new("a1");
         let _guard = renewals.begin_call(&id, Duration::MAX);
     }
+
+    // ADR-0147: the read mark on the node: kept with the run on disk, back after a node restart and with a new run of the same agent;
+    // an agent's `inbox_wait` calls are counted while they wait.
+
+    fn notice_info(id: &str) -> AgentInfo {
+        AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: id.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        }
+    }
+
+    fn unread_count(server: &MeshServer, agent: &AgentId) -> usize {
+        server.unread_of(std::slice::from_ref(agent))[0]
+            .1
+            .as_ref()
+            .map_or(0, |u| u.count)
+    }
+
+    #[test]
+    fn the_read_mark_survives_a_node_restart_and_a_new_run() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-mark-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data = dir.join("data");
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        let run = [7u8; 16];
+        {
+            let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+            server.open_inboxes(&data).unwrap();
+            server.register(notice_info("a1")).unwrap();
+            server.register(notice_info("b1")).unwrap();
+            server.bind_handoff_run(&a, "p", Some(run));
+            {
+                let mut m = server.mesh.lock().unwrap();
+                for body in ["one", "two", "three"] {
+                    m.send_message(&b, "a1", body, &[], None, now_ms()).unwrap();
+                }
+                let two = m
+                    .inbox(&a, None, 50)
+                    .unwrap()
+                    .into_iter()
+                    .find(|x| x.body == "two")
+                    .unwrap();
+                m.mark_read_upto(&a, two.id[2..].parse().unwrap());
+            }
+            assert_eq!(unread_count(&server, &a), 1);
+            // The node stops with the holder keeping the agent: its run's files stay.
+            server.flush_inboxes();
+        }
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        server.open_inboxes(&data).unwrap();
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        server.bind_handoff_run(&a, "p", Some(run));
+        assert_eq!(
+            unread_count(&server, &a),
+            1,
+            "the mark came back with the run"
+        );
+        // The agent's process restarts: a new run of the same agent keeps the mark, and it is written with the new run.
+        server.bind_handoff_run(&a, "p", None);
+        let next = [8u8; 16];
+        server.bind_handoff_run(&a, "p", Some(next));
+        assert_eq!(
+            unread_count(&server, &a),
+            1,
+            "a new run of the agent keeps it"
+        );
+        server.flush_inboxes();
+        let hex: String = next.iter().map(|x| format!("{x:02x}")).collect();
+        let written = std::fs::read_to_string(data.join("inboxes").join(format!("{hex}.read")));
+        assert!(written.unwrap().parse::<u64>().unwrap() > 0);
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_agent_in_inbox_wait_is_counted_as_waiting() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-waiting-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let sock = server.register(notice_info("a1")).unwrap();
+        let a = AgentId::new("a1");
+        let waiting = |s: &MeshServer| s.unread_of(std::slice::from_ref(&a))[0].0;
+        assert!(!waiting(&server));
+        let mut ca = Wire::open(&sock);
+        ca.initialize("2025-06-18");
+        ca.send(&json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"inbox_wait","arguments":{"timeout_s": 30}}}).to_string());
+        let until = Instant::now() + Duration::from_secs(5);
+        while !waiting(&server) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(waiting(&server));
+        // The connection ends: its wait is no longer counted.
+        drop(ca);
+        let until = Instant::now() + Duration::from_secs(5);
+        while waiting(&server) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!waiting(&server));
+        server.unregister(&a);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

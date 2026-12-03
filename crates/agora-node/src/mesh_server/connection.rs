@@ -30,6 +30,37 @@ impl Drop for ConnectionAsks<'_> {
 
 pub(super) type WaitingAsk = (Value, String, u64);
 
+/// ADR-0147: how many `inbox_wait` calls of this connection the broker counts as waiting ([`Mesh::in_inbox_wait`]). [`Self::sync`]
+/// follows the connection's list; what is still counted when the connection ends (any return of [`serve`]) is taken back.
+pub(super) struct WaitsCounted<'a> {
+    pub(super) mesh: &'a Mutex<Mesh>,
+    pub(super) agent: &'a AgentId,
+    pub(super) n: usize,
+}
+
+impl WaitsCounted<'_> {
+    pub(super) fn sync(&mut self, now: usize) {
+        if now == self.n {
+            return;
+        }
+        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        while self.n < now {
+            m.inbox_wait_changed(self.agent, true);
+            self.n += 1;
+        }
+        while self.n > now {
+            m.inbox_wait_changed(self.agent, false);
+            self.n -= 1;
+        }
+    }
+}
+
+impl Drop for WaitsCounted<'_> {
+    fn drop(&mut self) {
+        self.sync(0);
+    }
+}
+
 /// An `inbox_wait` call waiting for a message after `since` until `deadline_ms`.
 pub(super) struct InboxWait {
     pub(super) request_id: Value,
@@ -54,10 +85,10 @@ pub(super) fn poll_inbox(
     let now = now_ms();
     let mut answers = Vec::new();
     {
-        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         waits.retain(|w| {
             match conn.finish_inbox_wait(
-                &m,
+                &mut m,
                 &w.request_id,
                 w.since.as_deref(),
                 w.limit,
@@ -871,9 +902,11 @@ pub(super) fn serve(
             held: Vec::new(),
         },
     };
+    let mut counted = WaitsCounted { mesh, agent, n: 0 };
     let mut line: Vec<u8> = Vec::new();
     let mut first = true;
     while !stop.load(Ordering::Acquire) {
+        counted.sync(s.inbox_waits.len());
         // At most one byte past the limit is read into the line: a client that keeps sending without a newline is cut off
         // there, instead of growing the line (and holding this loop) for as long as it sends.
         let room = (MAX_LINE + 1).saturating_sub(line.len()) as u64;
@@ -963,6 +996,7 @@ pub(super) fn serve(
         {
             return;
         }
+        counted.sync(s.inbox_waits.len());
     }
     // ADR-0133: the agent ended or the node stops: every server this connection's launcher still holds is told to close before the
     // connection goes (the launcher also closes its server when the connection ends).

@@ -157,7 +157,19 @@ struct Bound {
     bytes: usize,
     /// Over a bound after the last append: the next pass writes the file again from the whole ring.
     rewrite: bool,
+    /// ADR-0147: the read mark written to its mark file (0: none yet).
+    mark: u64,
 }
+
+/// What a run's files give back when it is bound ([`InboxStore::bind`]).
+pub(crate) struct Restored {
+    pub messages: Vec<Message>,
+    /// ADR-0147: the read mark kept with the run, `None` when it has no mark file.
+    pub mark: Option<u64>,
+}
+
+/// ADR-0147: the suffix of a run's read-mark file beside its inbox file (`<run id in hex>.read`, the number in decimal).
+const MARK_SUFFIX: &str = ".read";
 
 /// What the writer thread asks the broker for an agent: the items above `after`, or the whole ring when `whole`.
 pub(crate) struct Want {
@@ -201,12 +213,20 @@ impl InboxStore {
         self.dir.join(hex(run))
     }
 
+    fn mark_path(&self, run: &[u8; 16]) -> PathBuf {
+        self.dir.join(format!("{}{MARK_SUFFIX}", hex(run)))
+    }
+
     /// `agent` runs as `run` now: what its file holds, to put back in its inbox (`None` when it already ran as `run`: nothing changes).
     /// A run with no file starts one from the whole ring at the next pass (a restart of a process that died keeps its inbox).
-    pub(crate) fn bind(&mut self, agent: &AgentId, run: [u8; 16]) -> Option<Vec<Message>> {
+    pub(crate) fn bind(&mut self, agent: &AgentId, run: [u8; 16]) -> Option<Restored> {
         if self.bound.get(agent).is_some_and(|b| b.run == run) {
             return None;
         }
+        // ADR-0147: a mark file that does not hold a number is none.
+        let mark = std::fs::read_to_string(self.mark_path(&run))
+            .ok()
+            .and_then(|t| t.trim().parse::<u64>().ok());
         let bytes = std::fs::read(self.path(&run)).unwrap_or_default();
         let (records, good) = read_records(&bytes);
         let last = records
@@ -223,15 +243,39 @@ impl InboxStore {
                 bytes: good,
                 // A file that was not whole, or had another header, is written again (never appended after a broken tail).
                 rewrite: good != bytes.len() || records.is_empty(),
+                mark: mark.unwrap_or(0),
             },
         );
-        Some(records)
+        Some(Restored {
+            messages: records,
+            mark,
+        })
     }
 
-    /// `agent`'s run ended: its file goes.
+    /// `agent`'s run ended: its files go.
     pub(crate) fn unbind(&mut self, agent: &AgentId) {
         if let Some(b) = self.bound.remove(agent) {
             let _ = std::fs::remove_file(self.path(&b.run));
+            let _ = std::fs::remove_file(self.mark_path(&b.run));
+        }
+    }
+
+    /// ADR-0147: writes each bound run's read mark that moved since it was last written (a small file of its own, owner-only, through
+    /// a temporary file and a rename). A failed write is tried again at the next pass.
+    pub(crate) fn write_marks(&mut self, marks: Vec<(AgentId, u64)>) {
+        for (agent, n) in marks {
+            let Some(b) = self.bound.get(&agent) else {
+                continue;
+            };
+            if n <= b.mark {
+                continue;
+            }
+            let path = self.mark_path(&b.run);
+            if agora_platform::write_private(&path, n.to_string().as_bytes()).is_ok() {
+                if let Some(b) = self.bound.get_mut(&agent) {
+                    b.mark = n;
+                }
+            }
         }
     }
 
@@ -340,8 +384,10 @@ impl InboxStore {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            let ours = run_of(&path).is_some() || name.contains(".tmp-");
-            if ours && !keep.contains(&name) {
+            // ADR-0147: a run's mark file goes with its inbox file.
+            let run = name.strip_suffix(MARK_SUFFIX).unwrap_or(&name);
+            let ours = run_of(Path::new(run)).is_some() || name.contains(".tmp-");
+            if ours && !keep.iter().any(|k| k == run) {
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -450,8 +496,15 @@ mod tests {
         assert_eq!(highest, 0);
         let agent = AgentId::new("agent-1");
         let run = [7u8; 16];
-        assert_eq!(store.bind(&agent, run), Some(Vec::new()));
-        assert_eq!(store.bind(&agent, run), None, "the same run binds once");
+        assert_eq!(
+            store.bind(&agent, run).map(|r| r.messages),
+            Some(Vec::new())
+        );
+        assert_eq!(
+            store.bind(&agent, run).map(|r| r.messages),
+            None,
+            "the same run binds once"
+        );
         let mut ring = vec![message(1, "a"), message(2, "b")];
         let g = got(&store, &ring);
         store.write(g);
@@ -485,7 +538,10 @@ mod tests {
         // A new store (a node restart) sees the highest number, and binding the run gives the items back.
         let (mut again, highest) = InboxStore::open(&d, 3).unwrap();
         assert_eq!(highest, 7);
-        assert_eq!(again.bind(&agent, run), Some(ring.clone()));
+        assert_eq!(
+            again.bind(&agent, run).map(|r| r.messages),
+            Some(ring.clone())
+        );
         // A file of a run nobody runs as goes in the sweep; the bound one stays.
         let stale = d.join(hex(&[9u8; 16]));
         std::fs::write(&stale, MAGIC).unwrap();
@@ -510,7 +566,10 @@ mod tests {
         let agent = AgentId::new("agent-1");
         let run = [4u8; 16];
         let path = d.join(hex(&run));
-        assert_eq!(store.bind(&agent, run), Some(Vec::new()));
+        assert_eq!(
+            store.bind(&agent, run).map(|r| r.messages),
+            Some(Vec::new())
+        );
         let mut ring: Vec<Message> = (1..=capacity as u64).map(|n| message(n, "first")).collect();
         let g = got(&store, &ring);
         store.write(g);
@@ -563,7 +622,10 @@ mod tests {
         bytes.extend(encode(&message(5, "kept")));
         bytes.extend([0, 0, 0, 9, 1]);
         std::fs::write(&path, &bytes).unwrap();
-        assert_eq!(store.bind(&agent, run), Some(vec![message(5, "kept")]));
+        assert_eq!(
+            store.bind(&agent, run).map(|r| r.messages),
+            Some(vec![message(5, "kept")])
+        );
         let ring = vec![message(5, "kept"), message(6, "new")];
         let g = got(&store, &ring);
         store.write(g);
@@ -575,6 +637,39 @@ mod tests {
             std::fs::read(&path).unwrap().len(),
             "whole, no broken tail"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0147: a run's read mark is written beside its inbox, given back when the run is bound again (a node restart), and goes with
+    /// the run (its end, or the sweep of a run nobody runs as).
+    #[test]
+    fn a_runs_read_mark_is_kept_with_it_and_goes_with_it() {
+        let d = dir("mark");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let agent = AgentId::new("agent-1");
+        let run = [5u8; 16];
+        let bound = store.bind(&agent, run).unwrap();
+        assert_eq!(bound.mark, None, "a new run has no mark");
+        store.write_marks(vec![(agent.clone(), 12)]);
+        let mark = d.join(format!("{}.read", hex(&run)));
+        assert_eq!(std::fs::read_to_string(&mark).unwrap(), "12");
+        // A mark that did not move is not written again; a lower one never lowers it.
+        std::fs::remove_file(&mark).unwrap();
+        store.write_marks(vec![(agent.clone(), 12), (agent.clone(), 3)]);
+        assert!(!mark.exists());
+        store.write_marks(vec![(agent.clone(), 14)]);
+        // A node restart: the run bound again gets its mark back; the mark file is not taken for an inbox file.
+        let (mut again, highest) = InboxStore::open(&d, 10).unwrap();
+        assert_eq!(highest, 0);
+        assert_eq!(again.bind(&agent, run).unwrap().mark, Some(14));
+        // The sweep keeps a bound run's mark and removes another run's.
+        let stale = d.join(format!("{}.read", hex(&[9u8; 16])));
+        std::fs::write(&stale, "4").unwrap();
+        again.sweep();
+        assert!(!stale.exists());
+        assert!(mark.exists());
+        again.unbind(&agent);
+        assert!(!mark.exists(), "the run ended: its mark goes");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

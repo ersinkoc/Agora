@@ -96,6 +96,9 @@ impl Node {
         mesh.set_remote_allowed(policy.mesh_remote);
         mesh.set_fleet_allowed(policy.mesh_fleet);
         mesh.set_take_next_allowed(policy.take_next);
+        // ADR-0147: whether idle agents here are told of waiting messages, and the record of each notice.
+        mesh.notices().set_policy(policy.tell_idle.clone());
+        mesh.notices().set_audit_dir(&cfg.data_dir);
         // ADR-0109: the durable inbox opens first, so the reservation below starts above every restored record's number.
         if let Err(e) = mesh.open_handoffs(&cfg.data_dir) {
             crate::log_line!("mesh: durable handoffs unavailable: {e}");
@@ -692,6 +695,8 @@ impl Node {
                     let mut sessions = crate::session_files::SessionWatcher::default();
                     // ADR-0060: the process each agent runs as, as last written to the ledger.
                     let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
+                    // ADR-0147: when the running agents' unread messages were last looked at.
+                    let mut notices_looked = Instant::now();
                     while !stop.load(Ordering::Acquire) {
                         // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
                         // dropped by a list that predates it.
@@ -914,6 +919,12 @@ impl Node {
                             for g in &back {
                                 mesh.give_back(g);
                             }
+                        }
+                        // ADR-0147: an idle agent with unread mesh messages is told so, once a second at most; the notice is
+                        // delivered on a thread of its own.
+                        if notices_looked.elapsed() >= NOTICE_LOOK_EVERY {
+                            notices_looked = Instant::now();
+                            look_for_notices(&sup, &mesh, &chat, &views);
                         }
                         spawner.tick();
                         // ADR-0122: the hub's shared items, asked for and verified; what this node refused is said.
