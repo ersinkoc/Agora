@@ -154,19 +154,18 @@ pub fn node_follow(say: &Say, o: &Opts) -> ExitCode {
     }
     if new_ca {
         let before = held.dir().join(format!("ca.pem.before-{}", r.epoch));
-        let pinned_ok = agora_platform::write_private(&before, pinned.as_bytes()).is_ok()
+        // The folder's own address first (the old one kept beside the CA before, once per epoch), then the CA, as `Renewer::pin_ca`
+        // does (t-832): `reconcile` finishes a follow only while the CA is not pinned, so a stop between two writes is finished at the
+        // node's next dial, and a renewal and a later start reach the new hub.
+        let pinned_ok = hub_record::first_url(&r).is_none_or(|url| {
+            let kept = held.dir().join(format!("url.before-{}", r.epoch));
+            (kept.exists()
+                || read("url")
+                    .is_none_or(|old| agora_platform::write_private(&kept, old.as_bytes()).is_ok()))
+                && agora_platform::write_private(&held.dir().join("url"), url.as_bytes()).is_ok()
+        }) && agora_platform::write_private(&before, pinned.as_bytes()).is_ok()
             && agora_platform::write_private(&held.dir().join("ca.pem"), r.ca_cert_pem.as_bytes())
-                .is_ok()
-            // The folder's own address follows (the old one kept beside the CA before), so a renewal and a later start reach the new hub.
-            && hub_record::first_url(&r).is_none_or(|url| {
-                if let Some(old) = read("url") {
-                    let _ = agora_platform::write_private(
-                        &held.dir().join(format!("url.before-{}", r.epoch)),
-                        old.as_bytes(),
-                    );
-                }
-                agora_platform::write_private(&held.dir().join("url"), url.as_bytes()).is_ok()
-            });
+                .is_ok();
         if !pinned_ok {
             // The kept record pins its CA at the node's next dial (`hub_record::reconcile`).
             say.err(key!("cli-follow-failed"), &[]);

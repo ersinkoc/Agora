@@ -1013,6 +1013,19 @@ impl CertSource for Renewer {
 
     fn pin_ca(&self, ca_pem: &str, epoch: u64, url: Option<&str>) -> io::Result<()> {
         let _guard = (self.hold)()?;
+        // The folder's own address first, then the CA (t-832): a renewal (which dials the address) and a later start reach the new hub,
+        // not the old one. `reconcile` finishes a follow only while the CA is not pinned yet, so the CA is the last thing written: a stop
+        // between any two writes leaves the CA unpinned and the next dial's `reconcile` writes the rest. The old address is kept beside
+        // the CA before, written only once per epoch, so a second pass after a stop never replaces it with the new one.
+        if let Some(url) = url {
+            let kept = self.dir.join(format!("url.before-{epoch}"));
+            if !kept.exists() {
+                if let Some(before) = read(&self.dir, "url") {
+                    self.ops.write(&kept, before.as_bytes())?;
+                }
+            }
+            self.ops.write(&self.dir.join("url"), url.as_bytes())?;
+        }
         // The CA before: never read by a dial that serves, only by the proof-only notify of the old hub (`hub_notify`), and deleted 90
         // days after (docs/design/hub-takeover.md).
         if let Some(before) = read(&self.dir, "ca.pem") {
@@ -1023,17 +1036,6 @@ impl CertSource for Renewer {
         }
         self.ops
             .write(&self.dir.join("ca.pem"), ca_pem.as_bytes())?;
-        // The folder's own address follows: a renewal (which dials it) and a later start reach the new hub, not the old one. The old one
-        // is kept beside the CA before.
-        if let Some(url) = url {
-            if let Some(before) = read(&self.dir, "url") {
-                let _ = self.ops.write(
-                    &self.dir.join(format!("url.before-{epoch}")),
-                    before.as_bytes(),
-                );
-            }
-            self.ops.write(&self.dir.join("url"), url.as_bytes())?;
-        }
         self.log(format!(
             "link: following hub epoch {epoch}: its certificate authority is now the one pinned"
         ));
@@ -1325,6 +1327,46 @@ mod tests {
         assert_eq!(read_file(&j.dir, "key.pem"), j.key);
         assert!(same_pair(&j.dir));
         assert!(!j.dir.join(PREVIOUS).exists());
+    }
+
+    /// t-832 (agent-169's finding): a follow stopped between any two of its writes (a crash, a full disk) is finished by the next pass,
+    /// which `reconcile` makes only while the CA is not pinned yet: the address is the new hub's, the address and CA before are the old
+    /// ones. With the CA written before the address, a stop between the two left the CA pinned and the old address for good.
+    #[test]
+    fn a_follow_stopped_between_any_two_writes_ends_at_the_new_hub() {
+        use crate::uplink_client::CertSource;
+        let new_ca = ca();
+        for stop in 0..4 {
+            let j = joined(&format!("pinstop{stop}"));
+            let none: AskFn = away();
+            let stopping = renewer(&j, 0, none, Stops::at(stop));
+            // Stopped at write `stop` (whatever the call answers).
+            let _ = stopping.pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"));
+            // What `reconcile` does at the next dial: pin again only while the CA is not the record's.
+            let none: AskFn = away();
+            let next = renewer(&j, 0, none, Arc::new(Real));
+            if next.current_ca().as_deref() != Some(new_ca.pem.as_str()) {
+                next.pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"))
+                    .unwrap();
+            }
+            assert_eq!(
+                read_file(&j.dir, "url"),
+                "wss://mac.local:7443",
+                "stop {stop}"
+            );
+            assert_eq!(
+                read_file(&j.dir, "url.before-2"),
+                "wss://localhost:1",
+                "stop {stop}"
+            );
+            assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem, "stop {stop}");
+            assert_eq!(
+                read_file(&j.dir, "ca.pem.before-2"),
+                j.ca.pem,
+                "stop {stop}"
+            );
+            let _ = std::fs::remove_dir_all(&j.dir);
+        }
     }
 
     /// ADR-0086 step 3: a takeover's record pins the new hub's CA alone (the one before kept as `ca.pem.before-<epoch>`), the next
