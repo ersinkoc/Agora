@@ -585,6 +585,8 @@ impl Node {
         if policy.update_auto != UpdateAuto::Off {
             updates.spawn_auto();
         }
+        // ADR-0150: each live agent's own session files, kept by the supervision thread for `AgentLastReply`.
+        let reply_files = Arc::new(crate::last_reply::ReplyFiles::default());
         let mut ctx = ControlContext::new(
             Arc::clone(&supervisor),
             projects,
@@ -597,6 +599,7 @@ impl Node {
         )
         .with_manifests_dir(cfg.manifests_dir.clone())
         .with_default_login(cfg.data_dir.clone(), Arc::clone(&grants))
+        .with_reply_files(Arc::clone(&reply_files))
         .with_git_wake(Arc::clone(&git_wake))
         .with_spawner(Arc::clone(&spawner))
         .with_ledger(Arc::clone(&ledger))
@@ -683,6 +686,7 @@ impl Node {
                     let mut memory_checked = Instant::now();
                     let mut machine = crate::machine::MachineGate::default();
                     let mut usage = crate::usage_files::UsageWatcher::default();
+                    let mut reply_known = std::collections::HashMap::new();
                     // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
                     let mut quota = crate::usage_quota::QuotaGate::new(node_id.as_str());
                     let mut sessions = crate::session_files::SessionWatcher::default();
@@ -798,6 +802,12 @@ impl Node {
                         // Usage that terminal agents wrote to their own files (ADR-0042); the files are read outside the lock.
                         let mut used = usage.finish(Instant::now(), &ended);
                         used.extend(usage.poll(Instant::now(), &usage_targets));
+                        // ADR-0150: which session files are each agent's own, for `AgentLastReply` (handed over only when they changed).
+                        let replies = usage.reply_files();
+                        if replies != reply_known {
+                            reply_files.set(replies.clone());
+                            reply_known = replies;
+                        }
                         if !used.is_empty() {
                             ev.record_bodies(
                                 used.into_iter()

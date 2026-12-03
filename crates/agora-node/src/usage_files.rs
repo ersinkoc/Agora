@@ -246,6 +246,25 @@ impl UsageWatcher {
         }
     }
 
+    /// ADR-0150: the files that are each live agent's own session (the directory its lines record is the agent's, and its tokens count
+    /// for this agent: never a peer's file in a shared folder). What `AgentLastReply` reads; no file is looked at here (this runs on the
+    /// supervision thread), the reader picks the newest.
+    pub fn reply_files(&self) -> HashMap<AgentId, Vec<PathBuf>> {
+        self.agents
+            .iter()
+            .map(|(id, a)| {
+                let files: Vec<PathBuf> = a
+                    .files
+                    .iter()
+                    .filter(|(_, f)| f.owned == Some(true) && f.tokens)
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                (id.clone(), files)
+            })
+            .filter(|(_, files)| !files.is_empty())
+            .collect()
+    }
+
     /// The plan windows the last steps read, oldest first (ADR-0091). Only files that are an agent's own count, as for tokens.
     pub fn take_quota(&mut self) -> Vec<(String, QuotaRaw)> {
         std::mem::take(&mut self.quota_out)

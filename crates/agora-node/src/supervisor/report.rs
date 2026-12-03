@@ -542,9 +542,15 @@ impl Supervisor {
                         .accounts
                         .as_ref()
                         .is_some_and(|a| a.config_dir_env.is_some()),
+                    last_reply: m.reply.is_some(),
                 }
             })
             .collect()
+    }
+
+    /// ADR-0150: how to read the replies of an agent of `kind` (its manifest's `[reply]`), if it says.
+    pub fn reply_spec(&self, kind: &str) -> Option<agora_adapters::manifest::ReplySpec> {
+        self.kinds.get(kind).and_then(|k| k.manifest.reply.clone())
     }
 
     /// ADR-0149: discover the node's opted-in kinds without probing their logins.

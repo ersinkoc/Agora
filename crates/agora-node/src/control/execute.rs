@@ -209,8 +209,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 .map(|k| v1::AgentKind {
                     // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
                     accounts: k.accounts,
-                    // ADR-0150: set from step 2 on, when the node reads a kind's replies.
-                    last_reply: false,
+                    // ADR-0150: the kind's manifest says how to read its replies.
+                    last_reply: k.last_reply,
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,
@@ -446,9 +446,40 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::AgentAccounts(q) => Ok(v1::CommandOk {
             result: Some(Ok_::AgentAccounts(agent_accounts(ctx, &q.kind)?)),
         }),
-        // ADR-0150: the schema step; the node reads replies from step 2 on (until then it does not offer `agent.last_reply.v1`).
-        Cmd::AgentLastReply(_) => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
-            .with("capability", agora_protocol::handshake::LAST_REPLY_V1)),
+        // ADR-0150: the agent's last reply, read from the session file its usage reader bound to the run (never the screen).
+        Cmd::AgentLastReply(q) => {
+            let files = ctx
+                .reply_files
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::LAST_REPLY_V1))?;
+            let agent = AgentId::new(q.agent_id.as_str());
+            let (kind, spec) = {
+                let sup = ctx.sup();
+                let kind = sup
+                    .list()
+                    .into_iter()
+                    .find(|v| v.id == agent)
+                    .map(|v| v.kind)
+                    .ok_or_else(|| {
+                        Error::new(ErrorCode::AgentNotFound).with("agent_id", q.agent_id.as_str())
+                    })?;
+                let spec = sup.reply_spec(&kind);
+                (kind, spec)
+            };
+            let spec = spec.ok_or_else(|| {
+                Error::new(ErrorCode::AgentReplyUnsupported).with("kind", kind.as_str())
+            })?;
+            let reply = crate::last_reply::read(&files.of(&agent), &spec).ok_or_else(|| {
+                Error::new(ErrorCode::AgentNoReply).with("agent_id", q.agent_id.as_str())
+            })?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentLastReply(v1::AgentLastReplyResult {
+                    text: reply.text,
+                    cut: reply.cut,
+                    at_ms: reply.at_ms.unwrap_or(0),
+                })),
+            })
+        }
         Cmd::AgentDefaultLogin(q) => {
             let probe = ctx
                 .default_login

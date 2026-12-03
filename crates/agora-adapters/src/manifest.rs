@@ -10,7 +10,8 @@ use serde::Deserialize;
 /// 11: `[mcp] server_flag` and `server_url_flag` (ADR-0122 decision 5).
 /// 12: `[accounts] default_login` (ADR-0149).
 /// 13: `install_dirs`, the folders the tool's own installer puts its program in (#1262).
-pub const ENGINE_VERSION: u32 = 13;
+/// 14: `[reply]`, how to read the agent's last reply from its session file (ADR-0150).
+pub const ENGINE_VERSION: u32 = 14;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -396,6 +397,33 @@ pub struct UsageSpec {
     pub model_map: BTreeMap<String, String>,
 }
 
+/// ADR-0150 `[reply]`: how to read the agent's last reply from the session file its `[usage.file]` names (the same file the node's usage
+/// reader binds to the run, so a kind with `[reply]` must have `[usage.file]`). A record `select` names holds one message: its role at
+/// `role` (`person` for the person's, `agent` for the agent's) and its content at `parts` (a string, or parts whose `type` is
+/// `text_type` and whose text is at `text`). `time`, when set, is the path of the record's RFC 3339 time.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReplySpec {
+    pub select: UsageSelect,
+    pub role: String,
+    pub person: String,
+    pub agent: String,
+    pub parts: String,
+    #[serde(default = "reply_text")]
+    pub text_type: String,
+    #[serde(default = "reply_text")]
+    pub text: String,
+    #[serde(default)]
+    pub time: String,
+}
+
+fn reply_text() -> String {
+    "text".into()
+}
+
+/// The longest path or value a `[reply]` names.
+const MAX_REPLY_FIELD: usize = 128;
+
 /// Most entries a `[usage.model_map]` may have, and the longest model id on either side of one.
 pub const MAX_MODEL_MAP: usize = 256;
 pub const MAX_MODEL_ID: usize = 128;
@@ -579,6 +607,8 @@ pub struct Manifest {
     pub adapter: Option<AdapterSpec>,
     pub structured: Option<Structured>,
     pub usage: Option<UsageSpec>,
+    /// ADR-0150: how to read the agent's last reply from its usage file (`min_engine` 14).
+    pub reply: Option<ReplySpec>,
     /// What the agent needs beyond its worktree when the node confines agents (ADR-0047). Requests only: the node honours them for
     /// kinds its owner trusts.
     pub sandbox: Option<SandboxNeeds>,
@@ -973,6 +1003,29 @@ impl Manifest {
         }
         if self.min_engine == 0 {
             return Err(invalid("min_engine"));
+        }
+        if let Some(r) = &self.reply {
+            let fields = [
+                &r.select.path,
+                &r.select.equals,
+                &r.role,
+                &r.person,
+                &r.agent,
+                &r.parts,
+                &r.text_type,
+                &r.text,
+            ];
+            let has_file = self.usage.as_ref().is_some_and(|u| u.file.is_some());
+            if self.min_engine < 14
+                || !has_file
+                || fields
+                    .iter()
+                    .any(|f| f.is_empty() || f.len() > MAX_REPLY_FIELD)
+                || r.time.len() > MAX_REPLY_FIELD
+                || r.person == r.agent
+            {
+                return Err(invalid("reply"));
+            }
         }
         if let Some(d) = &self.detection {
             // A hold without a confirm would let a frame caught mid-redraw after a key make a blocked agent idle at once (agora-ac's
@@ -1638,6 +1691,51 @@ mod launch_tests {
         assert!(at(13, &long).is_err());
         // An engine before 13 cannot name them.
         assert!(at(12, r#"["~/.wrongstack/bin"]"#).is_err());
+    }
+
+    /// ADR-0150: `[reply]` needs engine 14 and a `[usage.file]` (it reads that file), names every path, and tells the person from the
+    /// agent.
+    #[test]
+    fn a_reply_section_is_bounded_and_needs_a_usage_file() {
+        let usage = "[usage]\nsource = \"file\"\n[usage.file]\nglob = \"{home}/.t/*.jsonl\"\ncwd = \"cwd\"\nmodel = \"m\"\ninput = \"i\"\noutput = \"o\"\nmode = \"delta\"\n";
+        let reply = "[reply]\nselect = { path = \"type\", equals = \"message\" }\nrole = \"role\"\nperson = \"user\"\nagent = \"assistant\"\nparts = \"content\"\n";
+        let at = |engine: u32, body: &str| {
+            Manifest::parse(&format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\n[process]\nlaunch = [\"k\"]\n{body}"))
+        };
+        let m = at(14, &format!("{usage}{reply}")).unwrap();
+        let r = m.reply.unwrap();
+        assert_eq!(
+            (r.text_type.as_str(), r.text.as_str(), r.time.as_str()),
+            ("text", "text", "")
+        );
+        assert!(at(13, &format!("{usage}{reply}")).is_err(), "engine 14");
+        assert!(at(14, reply).is_err(), "no usage file to read");
+        assert!(
+            at(
+                14,
+                &format!(
+                    "{usage}{}",
+                    reply.replace("agent = \"assistant\"", "agent = \"user\"")
+                )
+            )
+            .is_err(),
+            "person is agent"
+        );
+        assert!(
+            at(
+                14,
+                &format!(
+                    "{usage}{}",
+                    reply.replace("parts = \"content\"", "parts = \"\"")
+                )
+            )
+            .is_err(),
+            "an empty path"
+        );
+        assert!(
+            at(14, &format!("{usage}{reply}extra = 1\n")).is_err(),
+            "an unknown key"
+        );
     }
 
     /// ADR-0117 decision 1: `[detection]` gives the timing gate, within its bounds; absent, there is none.

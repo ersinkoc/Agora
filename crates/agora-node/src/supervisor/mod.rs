@@ -1054,6 +1054,8 @@ pub struct KindInfo {
     pub provider: String,
     /// ADR-0134 decision 4 (M3.10): the manifest has `[accounts] config_dir_env`, so the kind can launch in an account of its own.
     pub accounts: bool,
+    /// ADR-0150: the manifest has `[reply]`, so the node can answer `AgentLastReply` for an agent of the kind.
+    pub last_reply: bool,
 }
 
 struct KindEntry {

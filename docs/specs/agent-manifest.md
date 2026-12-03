@@ -462,6 +462,28 @@ whose different globs match the same files, or one folder spelled two ways. Limi
 parse or lacks the numbers adds nothing. Usage is reported as `AgentUsageReported`. Shipped for `claude-code` (`delta`, de-duplicated by
 `message.id`) and `codex` (`total`).
 
+## Last reply (`[reply]`, ADR-0150)
+
+`min_engine = 14`. How the node reads an agent's last reply from the session file its `[usage.file]` names (the same file the usage
+reader binds to the run, so `[reply]` needs `[usage.file]`), for the window's **Copy last reply**:
+
+```toml
+[reply]
+select = { path = "type", equals = "message_appended" }  # a record that holds one message
+role = "message.role"                                    # its role
+person = "user"                                          # the person's role
+agent = "assistant"                                      # the agent's role
+parts = "message.content"                                # its content: a string, or a list of parts
+text_type = "text"                                       # a part of this `type` holds text (default "text")
+text = "text"                                            # at this path in the part (default "text")
+time = "ts"                                              # optional: the record's RFC 3339 time
+```
+
+The reply is the agent's text after the person's last message that has text in it (a message of the person's holding only tool
+output does not count), its text parts joined in order: never thinking, tool calls or tool output. At most 256 KiB, cut at the end;
+only the last 8 MiB of the file is read. Every path is at most 128 bytes and `person` differs from `agent`. `AgentKind.last_reply` says
+a kind has it.
+
 ## `[mcp]` injection
 
 Placeholders in `path`, `flag` and `env` values: `{worktree}`, `{socket}` (this agent's mesh socket), `{mcp_command}` (the

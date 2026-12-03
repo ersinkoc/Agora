@@ -93,6 +93,8 @@ pub struct ControlContext {
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
     default_login: Option<crate::accounts::DefaultLoginProbe>,
+    /// ADR-0150: each live agent's own session files, for `AgentLastReply`. `None`: the command is a missing capability.
+    reply_files: Option<Arc<crate::last_reply::ReplyFiles>>,
     github_actions: Option<crate::github::actions::Preparer>,
     /// ADR-0142: installing agent programs from the node's own signed list. `None`: the three commands are a missing capability.
     installs: Option<Arc<crate::agent_installs::Installs>>,
@@ -187,6 +189,7 @@ impl ControlContext {
             mesh,
             approvals,
             default_login: None,
+            reply_files: None,
             chat,
             names: AtomicU64::new(0),
             manifests_dir: None,
@@ -221,6 +224,12 @@ impl ControlContext {
 
     /// t-606: keeps the starts of ACP agents nobody signed in as pending sign-ins ([`crate::sign_ins`]).
     #[must_use]
+    /// ADR-0150: answers `AgentLastReply` from the session files the supervision thread keeps in `files`.
+    pub fn with_reply_files(mut self, files: Arc<crate::last_reply::ReplyFiles>) -> Self {
+        self.reply_files = Some(files);
+        self
+    }
+
     pub fn with_sign_ins(mut self, sign_ins: Arc<crate::sign_ins::SignIns>) -> Self {
         self.sign_ins = Some(sign_ins);
         self

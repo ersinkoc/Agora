@@ -70,6 +70,8 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     // t-606: the window offers Sign in only where the machine runs it.
     "agent.sign_in.v1",
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
+    // ADR-0150: the window offers "Copy last reply" only where the machine answers it.
+    agora_protocol::handshake::LAST_REPLY_V1,
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,

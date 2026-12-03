@@ -13,6 +13,7 @@ pub mod package;
 pub mod perm;
 pub mod registry;
 pub mod registry_convert;
+pub mod reply;
 pub mod rules;
 pub mod text;
 pub mod usage;

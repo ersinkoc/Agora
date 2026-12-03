@@ -80,6 +80,8 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0134 decision 4 (M3.10): answers `AgentAccounts` and verifies a launch's account under `directory-action-v5`.
     "agent.accounts",
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
+    // ADR-0150: answers `AgentLastReply` from the agent's own session file.
+    agora_protocol::handshake::LAST_REPLY_V1,
     // ADR-0061: verifies the endorsements and revocations the hub carries, and reports `NodeTrustedDevices`.
     "device.trust",
     // ADR-0069: `AgentKind.program` and `NodeOnline.binary` are filled.
