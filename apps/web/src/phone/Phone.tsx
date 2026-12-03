@@ -263,7 +263,7 @@ function AgentRow({ agent: a, onOpen }: { agent: AgentTileModel; onOpen: (id: st
         <NoAskBadge agent={a} />
         <AsksLessChip agent={a} />
         <FinishedMark agentId={a.id} />
-        <StatusPill state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />
+        <StatusPill state={shownState(a).state} label={shownState(a).short} failed={endedWithError(a)} />
         <Icon name="chevron" className="size-4 flex-none text-muted rtl:rotate-180" />
       </button>
     </li>
@@ -436,7 +436,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
         <button type="button" className="phone-iconbtn" onClick={onBack} aria-label={t('phone-back')} title={t('phone-back')}><Icon name="chevron" className="size-5 rotate-180 rtl:rotate-0" /></button>
         <div className="min-w-0 flex-1">
           <h1 className="phone-title">{agent ? visible(agent.name) : t('focus-not-found')}</h1>
-          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent).state} label={shownState(agent).word} failed={endedWithError(agent)} /><span className="truncate">{visible(agent.machine)}</span></span>}
+          {agent && <span className="flex min-w-0 items-center gap-2 text-caption text-muted"><StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={endedWithError(agent)} /><span className="truncate">{visible(agent.machine)}</span></span>}
         </div>
         {agent && <NoAskBadge agent={agent} />}
         {agent && <RunsInsideChip agent={agent} />}

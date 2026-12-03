@@ -48,7 +48,7 @@ function Head({ agent, failed }: { agent: AgentTileModel; failed: boolean }) {
       <AgentAvatar accent={agent.accent} kind={kindOf(agent)} />
       <span className="tile__name">{visible(agent.name)}</span>
       <FinishedMark agentId={agent.id} />
-      <StatusPill state={shownState(agent).state} label={shownState(agent).word} failed={failed} />
+      <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} />
     </span>
   );
 }

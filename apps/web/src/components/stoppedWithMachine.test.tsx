@@ -46,11 +46,11 @@ describe('an agent stopped with its machine', () => {
   });
 
   it('is drawn idle with its own words wherever its state is shown (tabs, pane bars, tiles)', () => {
-    expect(shownState(stopped)).toEqual({ state: 'idle', word: 'Stopped with its machine' });
+    expect(shownState(stopped)).toEqual({ state: 'idle', word: 'Stopped with its machine', short: 'Stopped' });
     expect(shownState(done)).toEqual({ state: 'finished' });
     expect(shownState({ ...stopped, closed: false })).toEqual({ state: 'finished' });
     act(() => root.render(<AgentTile agent={stopped} onOpen={noop} />));
-    expect(host.textContent).toContain('Stopped with its machine');
+    expect(host.textContent).toContain('Stopped');
     expect(host.textContent).not.toContain('Finished');
   });
 
