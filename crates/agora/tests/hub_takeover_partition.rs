@@ -62,13 +62,40 @@ fn notify_until_done(
     epoch: u64,
     within: Duration,
 ) {
-    wait("the proof-only notify to tell the old hub", within, || {
-        rt.block_on(agora_node::hub_notify::pass(
-            link,
-            &mut std::collections::HashMap::new(),
-        ));
-        agora_node::hub_notify::done(data, epoch)
-    });
+    let started = Instant::now();
+    let mut passes = Vec::new();
+    loop {
+        let pass_started = Instant::now();
+        let mut attempts = std::collections::HashMap::new();
+        rt.block_on(agora_node::hub_notify::pass(link, &mut attempts));
+        let pass_finished = Instant::now();
+        if agora_node::hub_notify::done(data, epoch) {
+            return;
+        }
+        passes.push((pass_started, pass_finished, attempts));
+        if started.elapsed() >= within {
+            for (index, (begin, end, attempts)) in passes.into_iter().enumerate() {
+                let mut attempts: Vec<_> = attempts.into_iter().collect();
+                attempts.sort_unstable_by_key(|(_, attempted_at)| *attempted_at);
+                let targets: Vec<_> = attempts
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (url, attempted_at))| {
+                        let next = attempts.get(index + 1).map_or(end, |(_, next)| *next);
+                        format!("{url} ({:?})", next.duration_since(*attempted_at))
+                    })
+                    .collect();
+                eprintln!(
+                    "proof-only notify pass {} at +{:?}: pending after {:?}, targets {targets:?}",
+                    index + 1,
+                    begin.duration_since(started),
+                    end.duration_since(begin),
+                );
+            }
+            panic!("timed out waiting for the proof-only notify to tell the old hub");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// A hub serving on `port` (0: any): its CA, also trusting `previous_ca` for client certificates (a hub that took over).
