@@ -6,6 +6,49 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.52
+
+- WrongStack is found where its own installer puts it (`~/.wrongstack/bin`), even when the node was started from a service or a non-interactive shell whose `PATH` lacks that folder (#1262).
+- The window refuses a layout file over 256 KiB before reading it, as the terminal client does, instead of loading it whole
+  (t-832).
+- `agora node enroll` keeps the hub's answer only when its certificate is for this machine's own key and node id and its CA is the
+  one you gave; otherwise it says which check failed and changes nothing (t-832).
+- In the desktop app, a link in a conversation, a terminal or Settings now opens in your browser, and the app window stays on
+  the hub's page (ADR-0048, t-832).
+- `agora hub import` and `agora hub takeover` refuse a hub database that holds a trigger, view, index or table the hub did not
+  make, so a file edited to put back a removed device on every change cannot be brought in (ADR-0086, t-832).
+- `agora hub import` and `agora hub takeover` now bring in the commits still in a hub database's write-ahead log. Before, a `hub.db`
+  from a hub that stopped without closing it (a crash, a disk from a machine that died) could be imported with part or all of its
+  state missing, while the import said it succeeded (ADR-0086, t-832).
+- The install script checks that the program it downloads is the version asked for (by the release's signed manifest from 0.3.50), and does not replace a newer installed Agora with an older newest release unless you name that version (t-832).
+- In the terminal client's plain view, an agent can no longer set your clipboard, the window title or links through its output when you open its terminal (t-832).
+- `agora doctor` warns when the machine's policy asks for a signature to type into a terminal but not for the prompts and task dispatches that type into an agent's terminal too, and the recommended `signed_commands` line now includes them (ADR-0041).
+- `agora node trust`, `untrust` and `enroll` refuse a `--data` folder that holds other things and none of a node's files, and say where the trust file went when they had to make the folder (t-621).
+- A terminal agent's own state and plan-limit reports are now taken only from that agent's own processes, so another program on the machine can no longer speak for it (ADR-0118).
+- In Settings → Agents, an agent under "Add an agent" that the machine's signed list offers now says "On this machine's list" and has its own Install button, which opens the same plan to read and sign.
+- An agent that keeps running while its machine's Agora restarts (an update, a restart of the service) keeps the messages it had not read yet: they used to be lost with the restart.
+- An agent on Linux or macOS can ask a Windows machine for a helper in a folder such as `D:\Projects\app` (and the other way round): the asking machine no longer judges the folder by its own system's path rules.
+- Show each machine’s default Claude Code account in Usage for the owner.
+- A long prompt for an agent that is not reading its input no longer holds up the machine: a person's prompt, a start's prompt and a helper's first prompt are typed in the background, in order, so the call answers at once and the other agents keep being supervised (seen on macOS, where a terminal takes about 1 KiB at a time).
+- Show Claude Code’s five-hour and weekly subscription limits for each reporting Linux or macOS machine in Usage.
+- On Windows, `agora doctor` says whether Windows Firewall lets other machines reach the hub when it listens beyond this machine:
+  allowed, no rule (after Cancel or "public only" on the first-start prompt, which Windows does not show again, with where to allow
+  it), or blocked by a rule.
+- The Agents list shows each agent as a two-line card: its name on the first line, and on the second what it is doing and for how long, its worktree or branch, its machine, model and changed files. A "Needs you" section at the top lists the agents waiting for you, and each machine or project group counts the agents that need you and that are working. The second line also says what the agent is doing: what it asks you, the board task it holds, or a chat agent's latest line.
+- Changes no longer lists an extra file with a shortened name when the diff is cut mid-header (ADR-0071).
+- Deleting a theme no longer brings it back during sync when the deletion and last known edit have the same timestamp (ADR-0113).
+- On a floor of the 3D Office, the board wall now has a label with the project board's name and how many tasks are in Backlog, In progress, Review and Done; click it to open the board.
+- A hub that was taken over steps down as soon as a machine shows it the owner's newer record: it hands that record to the machines
+  still on it, then serves nobody, and `agora hub record` says so. A machine finds the new hub's record only with its Agora's own
+  key (ADR-0086 step 3).
+- `agora hub takeover --from EXPORT` makes this machine the hub of your Agora from the old hub's last export, when that hub is gone:
+  it makes its own new certificate authority, signs the move with this machine's terminal key (one of your own devices), names the
+  machines that will have to join again, and writes the file `agora node follow` takes (ADR-0086 step 3).
+- A machine follows its owner's takeover of the hub to another machine: it trusts the new hub's certificate authority, renews its own
+  certificate there, and never goes back to the hub before it. `agora node follow FILE` does it by hand on a machine that cannot find
+  the new hub, after the person compares its fingerprint; `agora status` says when a machine has not reached the new hub yet
+  (ADR-0086 step 3).
+
 ## 0.3.51
 
 - On macOS, giving a task to a terminal agent no longer keeps the window waiting when the agent's program is not reading its input at that moment; the task is still claimed and its prompt arrives as soon as the program reads.

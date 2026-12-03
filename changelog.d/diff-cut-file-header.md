@@ -1,1 +1,0 @@
-- Changes no longer lists an extra file with a shortened name when the diff is cut mid-header (ADR-0071).

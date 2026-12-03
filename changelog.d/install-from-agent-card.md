@@ -1,1 +1,0 @@
-- In Settings → Agents, an agent under "Add an agent" that the machine's signed list offers now says "On this machine's list" and has its own Install button, which opens the same plan to read and sign.

@@ -1,1 +1,0 @@
-- In the terminal client's plain view, an agent can no longer set your clipboard, the window title or links through its output when you open its terminal (t-832).

@@ -1,1 +1,0 @@
-- Show each machine’s default Claude Code account in Usage for the owner.

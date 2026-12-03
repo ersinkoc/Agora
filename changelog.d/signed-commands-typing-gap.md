@@ -1,1 +1,0 @@
-- `agora doctor` warns when the machine's policy asks for a signature to type into a terminal but not for the prompts and task dispatches that type into an agent's terminal too, and the recommended `signed_commands` line now includes them (ADR-0041).

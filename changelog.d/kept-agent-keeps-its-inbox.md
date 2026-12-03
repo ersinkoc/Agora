@@ -1,1 +1,0 @@
-- An agent that keeps running while its machine's Agora restarts (an update, a restart of the service) keeps the messages it had not read yet: they used to be lost with the restart.

@@ -1,1 +1,0 @@
-- WrongStack is found where its own installer puts it (`~/.wrongstack/bin`), even when the node was started from a service or a non-interactive shell whose `PATH` lacks that folder (#1262).

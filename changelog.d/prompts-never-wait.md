@@ -1,1 +1,0 @@
-- A long prompt for an agent that is not reading its input no longer holds up the machine: a person's prompt, a start's prompt and a helper's first prompt are typed in the background, in order, so the call answers at once and the other agents keep being supervised (seen on macOS, where a terminal takes about 1 KiB at a time).

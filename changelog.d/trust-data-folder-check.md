@@ -1,1 +1,0 @@
-- `agora node trust`, `untrust` and `enroll` refuse a `--data` folder that holds other things and none of a node's files, and say where the trust file went when they had to make the folder (t-621).

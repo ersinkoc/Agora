@@ -1,1 +1,0 @@
-- On a floor of the 3D Office, the board wall now has a label with the project board's name and how many tasks are in Backlog, In progress, Review and Done; click it to open the board.

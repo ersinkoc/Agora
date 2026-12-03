@@ -1,1 +1,0 @@
-- An agent on Linux or macOS can ask a Windows machine for a helper in a folder such as `D:\Projects\app` (and the other way round): the asking machine no longer judges the folder by its own system's path rules.
