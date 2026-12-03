@@ -7,7 +7,14 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-None waiting. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
+- **ADR-0039 Amendment C (Proposed 2026-12-04, t-962): retire imported cards from the legacy board.** A legacy `BoardJoin` remaps a
+  machine's tasks to shared IDs, but the window keeps the old local cards (3 tasks show as 6, and survive replay). Proposal: a hub-only,
+  append-only event `LegacyTaskRetired` (`Event` 121: project, source node, source task, shared task), written in the import's
+  transaction; the projection drops only that writer's matching source card, and old windows get the existing snapshot refresh. Options:
+  (a) approve the event (recommended: the bug has a red regression proof and no event on main can say "this card moved");
+  (b) no schema change, leave it to `BoardJoinV2` (ADR-0125 A Phase C), which only covers nodes that speak V2. Unblocks t-962.
+
+Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
 WrongStack first), ADR-0086 B, ADR-0028 A, ADR-0041 A, ADR-0050 C, ADR-0119 A, ADR-0142 B (release key; release plus hub). Each
