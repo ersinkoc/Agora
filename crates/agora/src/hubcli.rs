@@ -205,41 +205,31 @@ struct ClientTokens {
     sessions: Arc<HubSessions>,
 }
 
-/// K15 (the maintainer, 2026-12-03): the scripts' token, read again whenever `<hub dir>/token` changes (its length or time), so
-/// `agora hub token rotate` takes effect at once: the next check of a connection opened with the old token fails, and an open window
-/// or script using it is ended by the same periodic check that ends an expired session. A file that cannot be read, or is empty,
-/// matches nothing (fail closed) until it is good again.
+/// K15 (the maintainer, 2026-12-03): the scripts' token, read from `<hub dir>/token` at each check, so `agora hub token rotate` takes
+/// effect at once: the next check of a connection opened with the old token fails, and an open window or script using it is ended by
+/// the same periodic check that ends an expired session. The file is read without following a link and never past 4096 bytes. A file
+/// that cannot be read, or is empty, matches nothing (fail closed)
+/// until it is good again (the post-hoc review of 45e926e2e: a change signal from the file's time and length missed a rotation within
+/// one timestamp tick, and cached a failed read).
 struct FileToken {
     path: std::path::PathBuf,
-    seen: std::sync::Mutex<(String, Option<(std::time::SystemTime, u64)>)>,
 }
 
 impl FileToken {
-    fn new(path: std::path::PathBuf, token: String) -> Self {
-        let stamp = Self::stamp(&path);
-        Self {
-            path,
-            seen: std::sync::Mutex::new((token, stamp)),
-        }
-    }
-
-    fn stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
-        let m = std::fs::metadata(path).ok()?;
-        Some((m.modified().ok()?, m.len()))
+    fn new(path: std::path::PathBuf) -> Self {
+        Self { path }
     }
 
     fn matches(&self, token: &str) -> bool {
-        let stamp = Self::stamp(&self.path);
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if stamp != seen.1 {
-            let now = agora_platform::read_small_regular_file_no_follow(&self.path, 4096)
-                .ok()
-                .and_then(|b| String::from_utf8(b).ok())
-                .map(|t| t.trim().to_string())
-                .unwrap_or_default();
-            *seen = (now, stamp);
+        if token.is_empty() {
+            return false;
         }
-        !seen.0.is_empty() && is_file_token(&seen.0, token)
+        let now = agora_platform::read_small_regular_file_no_follow(&self.path, 4096)
+            .ok()
+            .and_then(|b| String::from_utf8(b).ok())
+            .map(|t| t.trim().to_string())
+            .unwrap_or_default();
+        !now.is_empty() && is_file_token(&now, token)
     }
 }
 
@@ -306,7 +296,8 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
     let run = || -> Result<(), String> {
         private_hub_dir(&dir)?;
         let ca = load_or_create_ca(&dir)?;
-        let token = load_or_create_token(&dir.join("token"))?;
+        // The scripts' token is created here when missing; the client auth reads the file at each check.
+        load_or_create_token(&dir.join("token"))?;
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
         let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
@@ -399,7 +390,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             ca: Some(ca),
             lockout: Arc::new(Lockout::new()),
             auth: Box::new(ClientTokens {
-                file_token: FileToken::new(dir.join("token"), token),
+                file_token: FileToken::new(dir.join("token")),
                 sessions: Arc::clone(&sessions),
             }),
             assets: web_assets(o),
@@ -753,7 +744,7 @@ pub fn new_login_code(dir: &Path) -> Result<String, String> {
 }
 
 /// `agora hub token rotate` (K15): a new scripts' token in `<hub dir>/token`, written whole (a reader never sees half of it). A running
-/// hub takes it at its next check, so every window or script that used the old one is ended within a minute. Scripts read the new
+/// hub takes it at its next check, so every window or script that used the old one is ended within about a second. Scripts read the new
 /// one from the file.
 pub fn hub_token(say: &Say, o: &Opts) -> ExitCode {
     if o.positional.as_slice() != ["rotate"] {
@@ -4440,22 +4431,30 @@ fn create_token(token_path: &Path) -> Result<String, String> {
 mod notify_tests {
     use super::*;
 
-    /// K15: the file token is read again when the file changes, so a rotation ends the old one at once; an emptied or missing
-    /// file matches nothing.
+    /// K15: the file token is read at each check, so a rotation ends the old one at once, even to a token of the same length written
+    /// within the same timestamp tick; an emptied or missing file matches nothing.
     #[test]
     fn a_rotated_file_token_ends_the_old_one() {
         let dir = std::env::temp_dir().join(format!("agora-file-token-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("token");
-        let old = "0123456789abcdef0123456789abcdef";
+        let (old, new) = (
+            "0123456789abcdef0123456789abcdef",
+            "fedcba9876543210fedcba9876543210",
+        );
         std::fs::write(&path, old).unwrap();
-        let t = FileToken::new(path.clone(), old.to_string());
+        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let t = FileToken::new(path.clone());
         assert!(t.matches(old));
-        let new = "fedcba9876543210fedcba9876543210ff";
         agora_platform::write_private_durable(&path, new.as_bytes()).unwrap();
+        // The same length and the same time as before, as a coarse clock would give: only the contents can tell them apart.
+        let f = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        f.set_modified(before).unwrap();
+        drop(f);
         assert!(!t.matches(old), "the old token after a rotation");
         assert!(t.matches(new));
+        assert!(!t.matches(&format!("{new}0")), "a longer token");
         std::fs::write(&path, "").unwrap();
         assert!(
             !t.matches(new) && !t.matches(""),
@@ -4463,6 +4462,8 @@ mod notify_tests {
         );
         std::fs::remove_file(&path).unwrap();
         assert!(!t.matches(new), "a missing file matches nothing");
+        std::fs::write(&path, new).unwrap();
+        assert!(t.matches(new), "a good file matches again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
