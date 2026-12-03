@@ -1,0 +1,1 @@
+- The desktop app keeps its saved sign-in when a busy local port makes it use a temporary port: the next start tries the original port again (M2.5, t-967).

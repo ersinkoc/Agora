@@ -2,6 +2,10 @@
 
 desktop-menu-help = Help
 desktop-menu-safe-mode = Open in Safe Mode
+desktop-menu-view = View
+desktop-menu-zoom-in = Zoom In
+desktop-menu-zoom-out = Zoom Out
+desktop-menu-actual-size = Actual Size
 
 # The app's own notifications (ADR-0048 Amendment A): fixed words with at most an agent's name, checked by the app. The title is
 # notify-title (notify.ftl).

@@ -6,6 +6,7 @@
 
 mod nav;
 mod notify;
+mod zoom;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -14,7 +15,9 @@ use std::time::Instant;
 
 use agora_desktop_tunnel::{check, fingerprint, open, Tunnel, TunnelError};
 use serde::{Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem, Submenu, HELP_SUBMENU_ID};
+use tauri::menu::{
+    Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
+};
 use tauri::{Manager, Runtime, State, Url};
 use tauri_plugin_notification::NotificationExt;
 
@@ -25,6 +28,24 @@ struct Saved {
     hub: String,
     ca_pem: String,
     port: u16,
+}
+
+impl Saved {
+    /// A fallback port is this run's origin only; the next start must retry the origin holding the original sign-in and device key.
+    fn for_connection(
+        hub: String,
+        ca_pem: String,
+        preferred_port: Option<u16>,
+        actual_port: u16,
+    ) -> Self {
+        Self {
+            hub,
+            ca_pem,
+            port: preferred_port
+                .filter(|port| *port != 0)
+                .unwrap_or(actual_port),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -38,13 +59,17 @@ struct Locale(Mutex<String>);
 /// the menu's "Open in Safe Mode" on the connect screen, and then kept for this run.
 struct SafeStart(AtomicBool);
 
-/// The shell's own menu item that opens the hub's page in safe mode; its words follow the system's language once the shell's screen
-/// reports it (`use_locale`), as the menu is made before.
-struct SafeItem {
+/// Native menu handles; their words follow the language the local connect screen reports (`use_locale`).
+struct AppMenu {
     item: MenuItem<tauri::Wry>,
     /// The Help menu when it is the shell's own (not the one the system gives a Mac app).
     help: Option<Submenu<tauri::Wry>>,
+    view: Submenu<tauri::Wry>,
+    zoom: Vec<MenuItem<tauri::Wry>>,
 }
+
+#[derive(Default)]
+struct PageZoom(Mutex<zoom::Level>);
 
 /// The menu item's id.
 const SAFE_ITEM: &str = "open-safe-mode";
@@ -122,9 +147,9 @@ fn open_safe(app: &tauri::AppHandle) {
     }
 }
 
-/// The app's menu with "Open in Safe Mode": in the Help menu of the menu the system gives a Mac app, and elsewhere as the only item
-/// of a Help menu of the shell's own, so no menu shortcut (copy, paste, close) takes a key the page's terminals need.
-fn add_safe_menu(app: &tauri::App) -> tauri::Result<()> {
+/// Keep the system's menus, adding native zoom to View and safe mode to Help. Other systems get those two menus only, so no edit
+/// shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page gets no additional IPC grant.
+fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let tag = app
         .state::<Locale>()
         .0
@@ -138,9 +163,54 @@ fn add_safe_menu(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let help = app
-        .menu()
-        .and_then(|m| m.get(HELP_SUBMENU_ID))
+    let menu = match app.menu() {
+        Some(menu) => menu,
+        None => Menu::new(app)?,
+    };
+    let command_zoom =
+        agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"));
+    let entries = menu.items()?;
+    // In pinned Tauri 2.12, the Mac's default View is immediately before the stable Window menu. Preserve Full Screen without
+    // relying on its label. Other systems have no default View; their menu has no accelerators that could take terminal keys.
+    let existing_view = if command_zoom {
+        entries
+            .iter()
+            .position(|entry| entry.id() == WINDOW_SUBMENU_ID)
+            .and_then(|position| position.checked_sub(1))
+            .and_then(|position| entries.get(position))
+            .and_then(|entry| entry.as_submenu().cloned())
+    } else {
+        None
+    };
+    let view = match existing_view {
+        Some(view) => {
+            view.set_text(word(&tag, "desktop-menu-view"))?;
+            view
+        }
+        None => {
+            let view = Submenu::with_items(app, word(&tag, "desktop-menu-view"), true, &[])?;
+            menu.append(&view)?;
+            view
+        }
+    };
+    let had_view_items = !view.items()?.is_empty();
+    let mut zoom = Vec::new();
+    for (position, (id, label)) in zoom::ITEMS.iter().enumerate() {
+        let item = MenuItem::with_id(
+            app,
+            *id,
+            word(&tag, label),
+            true,
+            zoom::accelerator(id, command_zoom),
+        )?;
+        view.insert(&item, position)?;
+        zoom.push(item);
+    }
+    if had_view_items {
+        view.insert(&PredefinedMenuItem::separator(app)?, zoom.len())?;
+    }
+    let help = menu
+        .get(HELP_SUBMENU_ID)
         .and_then(|h| h.as_submenu().cloned());
     let own = match help {
         Some(help) => {
@@ -149,12 +219,33 @@ fn add_safe_menu(app: &tauri::App) -> tauri::Result<()> {
         }
         None => {
             let help = Submenu::with_items(app, word(&tag, "desktop-menu-help"), true, &[&item])?;
-            app.set_menu(Menu::with_items(app, &[&help])?)?;
+            menu.append(&help)?;
             Some(help)
         }
     };
-    app.manage(SafeItem { item, help: own });
+    app.set_menu(menu)?;
+    app.manage(AppMenu {
+        item,
+        help: own,
+        view,
+        zoom,
+    });
     Ok(())
+}
+
+fn change_zoom(app: &tauri::AppHandle, id: &str) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let state = app.state::<PageZoom>();
+    let Ok(mut level) = state.0.lock() else {
+        return;
+    };
+    if let Some(next) = level.for_menu(id) {
+        if window.set_zoom(next.factor()).is_ok() {
+            *level = next;
+        }
+    }
 }
 
 /// The number of waiting approvals the hub's page shows in its title (`(N) …`, `apps/web/src/net/alert.ts`); 0 without one.
@@ -370,10 +461,14 @@ fn notify_agents<R: Runtime>(
 
 /// The shell's own screen reports the system language once (`navigator.language`).
 #[tauri::command]
-fn use_locale(locale: State<'_, Locale>, item: State<'_, SafeItem>, tag: String) {
+fn use_locale(locale: State<'_, Locale>, item: State<'_, AppMenu>, tag: String) {
     let _ = item.item.set_text(word(&tag, "desktop-menu-safe-mode"));
     if let Some(help) = &item.help {
         let _ = help.set_text(word(&tag, "desktop-menu-help"));
+    }
+    let _ = item.view.set_text(word(&tag, "desktop-menu-view"));
+    for (menu_item, (_, label)) in item.zoom.iter().zip(zoom::ITEMS) {
+        let _ = menu_item.set_text(word(&tag, label));
     }
     if let Ok(mut l) = locale.0.lock() {
         *l = tag;
@@ -420,7 +515,7 @@ async fn connect(
         }
         .to_string()
     })?;
-    // The remembered port first; if something else holds it now, any free one (the page then signs in again).
+    // The remembered port first; if something else holds it now, any free one for this run (the page then signs in again).
     let mut tunnel = match open(&hub, &ca_pem, port.unwrap_or(0)).await {
         Ok(t) => t,
         Err(_) if port.is_some() => open(&hub, &ca_pem, 0).await.map_err(|e| format!("{e:?}"))?,
@@ -431,11 +526,7 @@ async fn connect(
         tunnel.record_in(&dir);
     }
     let local = tunnel.local;
-    let saved = Saved {
-        hub,
-        ca_pem,
-        port: local.port(),
-    };
+    let saved = Saved::for_connection(hub, ca_pem, port, local.port());
     std::fs::write(
         config_file(&app)?,
         serde_json::to_vec(&saved).map_err(|e| e.to_string())?,
@@ -466,6 +557,7 @@ fn main() {
         .manage(Tunnels::default())
         .manage(Notices::default())
         .manage(AppOrigin::default())
+        .manage(PageZoom::default())
         // The app's notifications, from Rust only: the page is granted none of the plugin's commands (`capabilities/`).
         .plugin(tauri_plugin_notification::init())
         .manage(Locale(Mutex::new(agora_i18n::catalog::locale_from_env())))
@@ -475,13 +567,15 @@ fn main() {
         .on_menu_event(|app, event| {
             if event.id() == SAFE_ITEM {
                 open_safe(app);
+            } else {
+                change_zoom(app, event.id().as_ref());
             }
         })
         // The window is made here rather than from the config alone so its title follows the page's: the hub's page puts the number
         // of approvals waiting in its title, and the taskbar shows the window's. When that number grows while the window is out of
         // sight (hidden, minimized or not focused), one system notification says so (ADR-0048 decision 5).
         .setup(|app| {
-            add_safe_menu(app)?;
+            add_app_menu(app)?;
             // Set before any notification is shown, so every click is reported back (the plugin reports only then).
             let handle = app.handle().clone();
             app.notification().on_action(move |performed| {
@@ -544,6 +638,34 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_temporary_port_does_not_replace_the_origin_kept_for_the_next_start() {
+        let saved = super::Saved::for_connection(
+            "hub.example:7443".into(),
+            "confirmed-ca".into(),
+            Some(41001),
+            42001,
+        );
+        let encoded = serde_json::to_vec(&saved).unwrap();
+        let restored: super::Saved = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(restored.port, 41001);
+        assert_eq!(restored.hub, "hub.example:7443");
+        assert_eq!(restored.ca_pem, "confirmed-ca");
+    }
+
+    #[test]
+    fn the_first_connection_remembers_its_allocated_port() {
+        for requested in [None, Some(0)] {
+            let saved = super::Saved::for_connection(
+                "hub.example:7443".into(),
+                "confirmed-ca".into(),
+                requested,
+                42001,
+            );
+            assert_eq!(saved.port, 42001);
+        }
+    }
+
     #[test]
     fn the_waiting_count_is_read_from_the_title_prefix_only() {
         assert_eq!(super::waiting("(3) Agora"), 3);
@@ -897,7 +1019,14 @@ mod tests {
 
     #[test]
     fn the_menu_words_are_in_english_and_turkish() {
-        for id in ["desktop-menu-help", "desktop-menu-safe-mode"] {
+        for id in [
+            "desktop-menu-help",
+            "desktop-menu-safe-mode",
+            "desktop-menu-view",
+        ]
+        .into_iter()
+        .chain(super::zoom::ITEMS.iter().map(|(_, label)| *label))
+        {
             let en = super::word("en-US", id);
             let tr = super::word("tr-TR", id);
             assert_ne!(en, id, "{id} has no English text");

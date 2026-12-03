@@ -6,6 +6,10 @@ that certificate (a hub that does not answer or is not signed by it is reported 
 opens the hub's own page. The connection goes
 through a loopback tunnel (`crates/agora-desktop-tunnel`) that trusts only that CA. The hub's page gets no access to the shell beyond asking for a notification (below).
 
+The saved loopback port keeps the page's sign-in and device key at the same origin. If that port is busy, the app uses another port
+for this run only (which needs its own sign-in). The next start tries the saved port again, so the original sign-in returns once
+that port is free.
+
 This crate is its own Cargo workspace so that Tauri and its webview crates never enter the node, the hub or the main build.
 
 ```sh
@@ -21,6 +25,11 @@ identity, so the permission the user grants never applies to it.
 
 The window's title follows the page's, so the number of approvals waiting that the hub's page puts in its title shows in the taskbar.
 
+**View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
+<kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
+Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
+when the app restarts.
+
 **Where the window goes** (`src/nav.rs`): only to the hub's page through the current tunnel (`http://127.0.0.1:<port>`) and to the
 shell's own screen; any other navigation is refused (on macOS and Linux a frame's navigation is asked about too). A link the page
 opens in a new window (`target="_blank"`, `window.open`) never makes a window: an `http` or `https` address that
@@ -30,7 +39,7 @@ opens `about:blank` first and puts the entry address, with its one-time ticket, 
 nothing: the ticket is never put on another program's command line. Nothing here logs an address.
 
 Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's;
-on Windows and Linux a menu bar of the window's own with that one menu, no shortcuts), and `--safe` at start (`cargo run -- --safe`;
+on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
 on a Mac `open -a Agora --args --safe`). Both are the shell's, not the page's, so they work when a plugin has frozen the page: in WebKit
 a plugin's frame runs on the page's own thread (threat model T63). The menu item starts the app again with `--safe` (a frozen page
 never loads another address), and the hub opens at its start page with `?safe`. The menu's words are in `locales/<lang>/desktop.ftl`.

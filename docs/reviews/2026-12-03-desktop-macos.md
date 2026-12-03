@@ -110,6 +110,12 @@ WebKit's own snapshots of the page.
 
 ## Still to do
 
+After t-967's port and native zoom fixes land, check **View → Zoom In, Zoom Out, Actual Size** and
+<kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>, <kbd>⌘</kbd><kbd>0</kbd> in the app on the unlocked Mac. The code review and
+Rust tests do not establish native shortcut delivery, menu activation or the terminal's redraw at the new size. Record the result
+in both themes. Zoom should stay across Forget and reconnect and return to 100% after a restart. The shifted <kbd>⌘</kbd><kbd>+</kbd>
+alias and focus-aware zoom keys on Windows/Linux are deferred; those systems use View without taking Control keys from terminals.
+
 At an unlocked Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
 - momentum (row 4);
