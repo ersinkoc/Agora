@@ -20,6 +20,7 @@ pub mod machine_colour;
 pub mod pair;
 pub mod pane;
 pub mod panels;
+pub mod passthrough;
 pub mod picker;
 pub mod preview;
 pub mod render;

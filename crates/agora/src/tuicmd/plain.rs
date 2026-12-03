@@ -29,10 +29,16 @@ pub(super) fn attach(
     // Follows the paste framing of what was forwarded, so a question asked after a paste's opening marker went out reads the rest
     // of that paste as a paste (its `y` answers nothing).
     let mut forwarded = Parser::default();
+    // t-832 F2250: the program's control strings (the clipboard, OSC 52; the title; links; DCS, APC, PM, SOS) never reach the person's
+    // terminal; text and CSI pass, so it still draws.
+    let mut strings = agora_tui::passthrough::StringFilter::new();
+    let mut shown = Vec::new();
     'watch: loop {
         match session.terminal_next(stream, Duration::from_millis(50)) {
             TermEvent::Data(b) | TermEvent::Screen(b) => {
-                let _ = out.write_all(&b);
+                shown.clear();
+                strings.feed(&b, &mut shown);
+                let _ = out.write_all(&shown);
                 let _ = out.flush();
             }
             TermEvent::Exit(_) | TermEvent::Ended => break,
