@@ -1312,6 +1312,20 @@ says, and the new fields are absent or ignored.
 - **`agora hub takeover --from EXPORT`.** Before any change it refuses with `hub.takeover_no_record`, `hub.takeover_not_owner`
   (`device_id`), `hub.takeover_other_group` or `hub.takeover_serving`.
 
+### The audit hash chain (ADR-0086 Amendment B, t-947)
+
+- **What it is.** From schema 26 the hub links every audit row, and the one change a row may have (its outcome leaving `sent`), in the
+  append-only table `audit_chain`: each link is SHA-256 of `agora-audit-chain-v1`, a NUL byte, the previous link's 32 bytes and the
+  covered fields as `F(x)` (`crates/agora-hub/src/audit_chain.rs` holds the format and its byte test). It is written in the same
+  transaction as the row, and it moves with `agora hub export`, `import` and `takeover` (the takeover's own row links to the last link
+  of the hub before). An import refuses a file of schema 26 or newer whose chain does not hold. Threat model T108.
+- **`agora hub audit verify [SEQ:HEX] [--allow-unlinked]`.** Opens the hub's database read only and checks the chain link by link;
+  prints the last link as `SEQ:HEX` (keep it elsewhere: a later `verify SEQ:HEX` says whether it is still on the chain) and every row
+  adopted late (written by an older Agora during an update and linked at the next start). Exit codes: **0** the chain holds (and the
+  given link is on it); **1** it does not: a break (named: order, hash, missing row, sequence, changed, unlinked, malformed link, chain
+  table removed), rows or outcomes written without a link (with their ids; `--allow-unlinked` accepts them during an update), or the
+  given link is not on the chain; **2** a malformed `SEQ:HEX` or wrong arguments; **3** the database cannot be read.
+
 ### Pairing (ADR-0065)
 
 The hub answers these messages (`schema/agora/v1/pairing.proto`, `docs/specs/pairing.md` is the design and section 12 says how the hub core
