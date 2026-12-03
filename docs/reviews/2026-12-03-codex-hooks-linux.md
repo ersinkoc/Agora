@@ -53,8 +53,23 @@ codex -c 'hooks.SessionStart=[{hooks=[{type="command",command="<hook> SessionSta
 - Not seen and still needed: whether the dialog shows after a login with `-c` hooks, what each event's standard input holds (its
   `session_id`), and what `notify` is given at the end of a turn (the fallback decision 9 names).
 
+## A way that keeps the question with the person (agent-113's idea, to check)
+
+If every hook command Agora gives is byte-identical for every agent and every start (`'<agora>' agent report --state working --event
+PreToolUse`, the socket and the token from the environment as today, no per-agent path in the command), its content does not change,
+so the person meets "Hooks need review" once, trusts it themselves, and not again until Agora's path or version changes. Whether that
+holds depends on what the trust entry is keyed and hashed by, and the strings do not say:
+- the key (the `<id>` of `hooks.state."<id>"`) is made at run time; no format string for it is in the binary;
+- a hook carries a `source_path` (a field of its run events, beside `event_name`, `handler_type`, `execution_mode` and
+  `display_order`), and the config layers include `sessionFlags`, the `-c` layer (also `dotCodexFolder`, the managed ones, cloud);
+- so the key may name the hook's source as well as its event and place, and a hook given by `-c` may be keyed apart from the same
+  hook in `config.toml`, or not kept at all once trusted (a session layer is not a file to write back to).
+
+Which it is, content only or content and source, is for the run with a login: trust once with `-c` hooks, start again with the same
+hooks, and read `hooks.state` in the scratch `config.toml`.
+
 ## What is left
 
 A run with the maintainer's login, as the macOS run of Claude Code did (`2026-11-30-claude-code-hooks-macos.md`): the dialog after
-login, the events and their input over one trivial turn (a few tokens), and `notify`. Until then no Codex hook format ships and Codex
+login, the events and their input over one trivial turn (a few tokens), `notify`, and what the trust entry is keyed by (above). Until then no Codex hook format ships and Codex
 stays on its screen and title rules. The question is in `docs/backlog/follow-ups.md` (**human**).
