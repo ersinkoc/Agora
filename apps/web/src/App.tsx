@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
-import { demoAccounts, demoAgents, demoApprovals, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota } from './fixtures';
+import { demoAccounts, demoAgents, demoApprovals, demoLastReply, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota } from './fixtures';
 import { QuotaProvider } from './components/Quota';
 import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
@@ -64,6 +64,8 @@ import { agentTarget } from './components/sessionChoice';
 import { ChatActionsContext, type ChatActions, type PromptResult } from './components/chatActions';
 import { CloseAgentContext } from './components/CloseAgent';
 import { closeAsk } from './net/closeAgent';
+import { LastReplyContext, LastReplyDialog, type LastReplyAccess } from './components/LastReply';
+import { lastReplyAsk, offersLastReply } from './net/lastReply';
 import { canStartFor, forgetGiveSupport, forgetOffline, givableTasks, giveAsk, giveTask, noteCapabilities, useGiveAsk, useGiveSupport } from './net/give';
 import { GiveContext, GiveDialog, type GiveApi } from './components/GiveTask';
 import { plain } from './components/boardColumns';
@@ -211,6 +213,8 @@ export function App() {
       options: (k.launchOptions ?? []).filter((o) => usableId(o.id ?? '')).map((o) => ({ id: o.id ?? '', label: o.label ?? '', skipsPermissions: !!o.skipsPermissions })),
       // ADR-0134 decision 4 (M3.10): the kind can start in one of the machine's accounts.
       accounts: !!k.accounts,
+      // ADR-0150: the machine can read this kind's last reply.
+      lastReply: !!k.lastReply,
     }));
   }, [api]);
   // ADR-0134 decision 4 (M3.10): a machine's accounts for a kind, signed by this device (the machine answers its owner only). The owner's
@@ -686,6 +690,25 @@ export function App() {
       return name ? plainText(name, 40) : undefined;
     }, (node, kind) => kindOf(node, kind)?.provider);
   }, [hub, live, knownKinds, agentNames]);
+  // ADR-0150: "Copy last reply", offered where the agent's machine publishes the capability and said its kind has a reply reader. Every
+  // role may read it (it is text the person could already read on screen); the machine answers whoever may watch the agent.
+  const lastReplyAccess = useMemo((): LastReplyAccess | undefined => {
+    // The development page's demo window: its terminal agents answer with a sample reply (nothing is sent).
+    if (!hub && import.meta.env.DEV) return { offered: (a) => a.terminal !== false && !a.closed && !!a.machineId, read: async () => ({ text: demoLastReply, cut: false }) };
+    if (!hub || !api || !live) return undefined;
+    const caps = new Map(machines(live).map((m) => [m.id, m.capabilities]));
+    return {
+      offered: (a) => offersLastReply(a, (node) => caps.get(node), (node, kind) => !!knownKinds.get(node)?.kinds.find((k) => k.kind === kind)?.lastReply),
+      read: async (a) => {
+        if (!a.machineId) return { code: 'agent.not_found' };
+        const agentId = a.id.slice(a.id.indexOf('/') + 1);
+        try {
+          const ok = await api.command(a.machineId, { agentLastReply: { agentId } });
+          return { text: ok.agentLastReply?.text ?? '', cut: !!ok.agentLastReply?.cut };
+        } catch (e) { return { code: (e as { code?: string }).code ?? 'hub.unreachable' }; }
+      },
+    };
+  }, [hub, api, live, knownKinds]);
   // ADR-0095 step 2: "Give to an agent" on a Backlog task, from its board card or the command palette (a hub window only).
   // Step 3: "Start a new agent for this task" opens the ordinary start window with the same choices and the same signed command.
   const locations = useMemo(() => live ? projectLocations(live) : [], [live]);
@@ -996,11 +1019,13 @@ export function App() {
       ...agents.map((a) => ({ id: `agent-${a.id}`, label: t('palette-open-agent', { name: a.name }), run: () => open(a.id), group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })),
       // Close agent: opens that agent and asks for the confirm there; nothing is closed from the palette itself.
       ...(hub && api && changes ? agents.filter((a) => !a.closed && a.machineId).map((a) => ({ id: `close-${a.id}`, label: t('palette-close-agent', { name: a.name }), run: () => { open(a.id); closeAsk.ask(a.id, 'pane'); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
+      // ADR-0150: Copy last reply: opens that agent and shows its last reply there; nothing is copied before Copy.
+      ...(lastReplyAccess ? agents.filter((a) => lastReplyAccess.offered(a)).map((a) => ({ id: `reply-${a.id}`, label: t('palette-last-reply', { name: a.name }), run: () => { open(a.id); lastReplyAsk.ask(a.id); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
       // A Backlog task is a searchable object: choosing it opens "Give to an agent" for it (the dialog asks before anything is sent).
       ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
-  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one key listener of the window (docs/ux/keybindings.md): the keys in force, looked up on every key press.
   useEffect(() => listenForKeys({ map: () => keyStore.state().map, mac: IS_MAC }), []);
@@ -1024,6 +1049,7 @@ export function App() {
     <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
     <CloseAgentContext.Provider value={hub && api && changes ? closeAgent : undefined}>
+    <LastReplyContext.Provider value={lastReplyAccess}>
     <ChatActionsContext.Provider value={chatActions}>
     <AcknowledgeHandoffContext.Provider value={api && ownsMachines(role) ? async (deliveryId) => {
       await api.command('', { acknowledgeTaskHandoff: { deliveryId } });
@@ -1093,6 +1119,7 @@ export function App() {
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
       <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} onResolve={answerRequest} onReview={reviewAttention} />
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
+      <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
       {SAFE && <SafeModeNote />}
       {giving && giveApi && <GiveDialog key={giving.key} task={giving} give={giveApi} onClose={giveAsk.cancel} />}
@@ -1119,6 +1146,7 @@ export function App() {
     </TaskAnchorAccess.Provider>
     </AcknowledgeHandoffContext.Provider>
     </ChatActionsContext.Provider>
+    </LastReplyContext.Provider>
     </CloseAgentContext.Provider>
     </QuotaProvider>
     </DefaultLoginAccess.Provider>

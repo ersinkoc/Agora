@@ -14,6 +14,7 @@ import { RunsInsideChip } from '../components/RunsInside';
 import { ModelChip, SharedChip } from '../components/ModelChip';
 import { ApprovalBanners } from '../components/ApprovalBanner';
 import { CloseAgentContext, CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
+import { LastReplyContext } from '../components/LastReply';
 import { ChatActionsContext } from '../components/chatActions';
 import { GiveContext } from '../components/GiveTask';
 import { ClosedSummary } from '../components/ClosedSummary';
@@ -228,14 +229,16 @@ const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
   },
 };
 
-// The window's command paths that a built-in panel's components read from React context (closing an agent, an agent's settings, giving
-// a task), provided again from the panel's own actions, so what a panel can send is exactly what its context gives it. Providers draw nothing.
+// The window's command paths that a built-in panel's components read from React context (closing an agent, its last reply, an agent's
+// settings, giving a task), provided again from the panel's own actions, so what a panel can send is exactly what its context gives it. Providers draw nothing.
 export function withPaths(actions: PanelActions, view: ReactNode): ReactNode {
   return (
     <CloseAgentContext.Provider value={actions.closeAgent}>
-      <ChatActionsContext.Provider value={actions.chat}>
-        <GiveContext.Provider value={actions.give}>{view}</GiveContext.Provider>
-      </ChatActionsContext.Provider>
+      <LastReplyContext.Provider value={actions.lastReply}>
+        <ChatActionsContext.Provider value={actions.chat}>
+          <GiveContext.Provider value={actions.give}>{view}</GiveContext.Provider>
+        </ChatActionsContext.Provider>
+      </LastReplyContext.Provider>
     </CloseAgentContext.Provider>
   );
 }

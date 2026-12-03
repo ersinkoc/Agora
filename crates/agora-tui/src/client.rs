@@ -1890,6 +1890,26 @@ impl Session {
         )
     }
 
+    /// ADR-0150: the text of an agent's last reply, read by its machine from the session file the agent writes (`agent.no_reply`,
+    /// `agent.reply_unsupported` when there is none or the kind has no reader).
+    pub fn last_reply(
+        &mut self,
+        node: &str,
+        agent_id: &str,
+    ) -> Result<agora_protocol::v1::AgentLastReplyResult, String> {
+        let ok = self.command_ok(
+            node,
+            command_request::Command::AgentLastReply(agora_protocol::v1::AgentLastReply {
+                agent_id: agent_id.to_string(),
+            }),
+            Duration::from_secs(15),
+        )?;
+        match ok.result {
+            Some(command_ok::Result::AgentLastReply(r)) => Ok(r),
+            _ => Err("protocol.invalid_message".into()),
+        }
+    }
+
     /// Removes a closed agent from every client's list (ADR-0053 `agent.forget`). The hub answers it itself, so it names no machine;
     /// `agent_id` is the hub-wide `<node>/<id>`. `agent.running` while it runs. Errors keep the hub's code and parameters for
     /// localized messages; other command helpers retain their code-only result.

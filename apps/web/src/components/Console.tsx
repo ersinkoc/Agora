@@ -57,6 +57,7 @@ import { usePlugins } from '../plugins/usePlugins';
 import { withPlugins } from '../plugins/registry';
 import { TOOL_PANELS, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
+import { LastReplyContext } from './LastReply';
 import { ChatActionsContext } from './chatActions';
 import { GiveContext } from './GiveTask';
 
@@ -270,6 +271,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const closeAgent = useContext(CloseAgentContext);
   const chatActions = useContext(ChatActionsContext);
   const give = useContext(GiveContext);
+  const lastReply = useContext(LastReplyContext);
   const attention = needsAttention(fleet);
   const changed = changedFolders(fleet, projectFilter);
   // An agent that is waiting and has an approval open is one thing that needs you, not two.
@@ -380,7 +382,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     openAgent: onOpen, openFromHome: openFromFleet, openTool, review: setReviewing, history: setHistory, browse: setBrowsing,
     showNeeds: () => { setRailTab('needs'); setShowDetails(true); }, showChanges: () => { setRailTab('changes'); setShowDetails(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
-    resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, chat: chatActions, give,
+    resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, chat: chatActions, give,
     previews: previews?.actions, removeWorkspaceOf,
   });
   const welcome = homeView(panelState, panelActions);

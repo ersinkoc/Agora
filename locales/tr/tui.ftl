@@ -414,6 +414,7 @@ tui-give-too-small = Bu terminal onayın tamamını gösteremeyecek kadar küç�
 
 # ADR-0113 adım 3: terminal istemcisinde temalar. Sorunlar web penceresinin sözcükleriyle (web.ftl theme-error-*).
 tui-app-cmd-theme = Tema… (t)
+tui-app-cmd-last-reply = Son yanıtı kopyala… (Shift+R)
 tui-theme-title = Tema
 tui-theme-folder = Tema dosyaları { $folder } klasörüne konur. Kullanılan tema dosyası değiştiğinde yeniden okunur.
 tui-theme-keys = ↑↓ seç · Enter bu temayı kullan · q veya Esc geri
@@ -892,3 +893,19 @@ tui-chat-archive-failed = Kayıtlı oturum yüklenemedi.
 tui-board-anchor-unavailable = Kayıtlı bağlam kullanılamıyor
 tui-board-anchor-conversation = Görev verildiğindeki konuşma
 tui-board-anchor-history = Görev verildiğindeki geçmiş
+
+# ADR-0150: seçili ajanın son yanıtı, tam ekran; yalnızca c ile kopyalanır (t-946).
+tui-last-reply-title = { $agent } ajanının son yanıtı
+tui-last-reply-size = { $lines } satır, { $count } karakter
+tui-last-reply-length = { $count } karakter
+tui-last-reply-lines-warning = { $lines } satırı var. Bir kabuğa yapıştırılırsa her satır bir komut olarak çalışır.
+tui-last-reply-ends-with-break = Bir satır sonuyla bitiyor: kabuğa yapıştırılırsa hemen çalışır.
+tui-last-reply-cut = Bu yanıt daha uzun: burada yalnızca ilk 256 KB'ı var.
+tui-last-reply-refused = Gizli ya da yön değiştiren karakterler içeriyor (kod olarak gösterildi), bu yüzden kopyalanamaz.
+tui-last-reply-keys = c kopyala · j/k satır · Boşluk/b sayfa · q geri
+tui-last-reply-keys-refused = j/k satır · Boşluk/b sayfa · q geri
+tui-last-reply-copied = Son yanıt kopyalandı ({ $count } karakter).
+tui-last-reply-none = { $agent } henüz kopyalanacak bir yanıt yazmadı.
+tui-last-reply-unsupported = Agora bu türden bir ajanın yanıtlarını henüz okuyamıyor.
+tui-last-reply-old = O makinede yanıtları okuyamayan eski bir Agora çalışıyor. Üzerindeki Agora'yı güncelleyin.
+tui-last-reply-failed = Yanıt okunamadı ({ $code }).

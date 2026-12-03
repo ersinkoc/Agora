@@ -207,3 +207,21 @@ export const demoPreviewActions = {
   close: async () => undefined,
   enter: async () => ({ ok: false as const, code: 'preview.unavailable', reason: 'no_origin' }),
 };
+
+// ADR-0150: the demo window's "Copy last reply" (nothing is asked of a machine): a terminal agent's answer of several lines.
+export const demoLastReply = [
+  'Done. The login form now keeps the email when the password is wrong.',
+  '',
+  'What changed:',
+  '- `src/auth/LoginForm.tsx`: the email field is no longer cleared on a failed sign-in.',
+  '- `src/auth/session.ts`: a 401 answer shows "Wrong password" instead of a generic error.',
+  '- `src/auth/LoginForm.test.tsx`: two new tests for both cases.',
+  '',
+  'To check it yourself:',
+  '',
+  '    npm test -- LoginForm',
+  '    npm run dev',
+  '',
+  'Then sign in with a wrong password: the email stays, and the message says what went wrong.',
+  'All 214 tests pass. I did not touch the sign-up form; it has the same problem, if you want me to fix it too.',
+].join('\n');

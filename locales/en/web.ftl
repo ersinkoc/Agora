@@ -2536,6 +2536,27 @@ close-failed-gone = the machine no longer knows this agent
 close-failed-unsupported = that machine cannot do it yet. Update it
 close-failed-hub = your Agora could not be reached
 
+# ADR-0150: "Copy last reply" in an agent's menu and the command palette (t-946).
+last-reply-copy = Copy last reply
+palette-last-reply = Copy last reply: { $name }
+last-reply-title = Last reply of { $name }
+last-reply-loading = Reading the last reply…
+last-reply-preview = The agent's last reply
+last-reply-cut = This reply is longer: only its first 256 KB is here.
+last-reply-refused = This reply contains hidden or direction-changing characters (shown below as codes), so it is not offered for copying.
+last-reply-copy-button = Copy
+last-reply-close = Close
+last-reply-copy-failed = Your browser did not allow copying. Select the text and copy it yourself.
+last-reply-none = { $name } has no reply to copy yet.
+last-reply-unsupported = Agora cannot read the replies of this kind of agent yet.
+last-reply-old = That machine runs an older Agora that cannot read replies. Update Agora on it.
+last-reply-gone = The machine no longer knows this agent.
+last-reply-forbidden = You are not allowed to read this agent's replies.
+last-reply-offline = That machine is offline.
+last-reply-timeout = That machine did not answer in time.
+last-reply-hub = Your Agora could not be reached.
+last-reply-failed = The reply could not be read. Try again.
+
 # Settings → Agents: the agents each machine can start, which are installed, and what each takes when started.
 settings-agents = Agents
 settings-subtitle = Kept in this browser unless it says otherwise.

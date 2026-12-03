@@ -27,11 +27,17 @@ export function clipboardOffer(data: string): string | undefined {
   try {
     const bin = atob(payload);
     if (bin.length > MAX_OFFER) return undefined;
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))).replace(/\r\n/g, '\n');
-    if (text.length === 0 || /^[\n\t]*$/.test(text)) return undefined;
-    const rest = text.replace(LINE_BREAKS_AND_TABS, '');
-    return !UNSHOWABLE.test(rest) && !hasHidden(rest) ? text : undefined;
+    return showableText(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
   } catch { return undefined; }
+}
+
+/** Text the window may offer for the clipboard, with `\r\n` made `\n`, or `undefined` when it is empty (or only line breaks and tabs)
+ * or holds what an offer refuses (above). The OSC 52 offer and the agent's last reply (ADR-0150) both go through it. */
+export function showableText(raw: string): string | undefined {
+  const text = raw.replace(/\r\n/g, '\n');
+  if (text.length === 0 || /^[\n\t]*$/.test(text)) return undefined;
+  const rest = text.replace(LINE_BREAKS_AND_TABS, '');
+  return !UNSHOWABLE.test(rest) && !hasHidden(rest) ? text : undefined;
 }
 
 /** How many lines an offer spans (a trailing line break ends the last line, it does not start another). */

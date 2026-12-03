@@ -67,6 +67,8 @@ the machine, folder and branch, and the agent's terminal or chat. On the left, t
 - When the agent waits for you (a question, an approval), it shows **Needs you** and appears in the **Needs you** panel on the right.
 - **Back to Home** returns to all your agents; the agent keeps running.
 - To end an agent, choose **Close agent** in its menu (`...` beside it on the left). Its conversation stays in the closed list.
+- To copy what an agent in a terminal last answered, choose **Copy last reply** in the same menu: you see the whole reply first, and
+  **Copy** puts it on the clipboard. It is there for agents whose machine can read their replies (WrongStack for now).
 - From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
   stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
 

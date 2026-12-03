@@ -156,6 +156,16 @@ pub(super) fn command(
             });
             true
         }
+        // ADR-0150: the selected agent's last reply, read whole before anything is copied (`c` there copies it through the terminal).
+        LAST_REPLY if !selected.is_empty() => {
+            let (node, local) = selected.split_once('/').unwrap_or(("", &selected));
+            let (node, local) = (node.to_string(), local.to_string());
+            let name = agora_tui::split::agent_label(&s, &selected);
+            c.notice = over_console(say, c, session, None, rx, |session, ask| {
+                last_reply_view(say, session, ask, (&node, &local), &name)
+            });
+            false
+        }
         // What the selected agent changed (the web's review screen): its diff, whole-screen, until q or Esc. Like the console it
         // redraws when the window is resized and says when a new request arrives meanwhile.
         'r' if !selected.is_empty() => {
@@ -738,6 +748,113 @@ fn task_anchor_view(
             }
         }
         _ => return unavailable(),
+    }
+    String::new()
+}
+
+/// ADR-0150: an agent's last reply, whole-screen until q or Esc: its size, what pasting it into a shell does, the text wrapped to the
+/// window (no line runs out of sight sideways), and `c` to copy it through the terminal (OSC 52). A reply that holds a control,
+/// invisible or direction-changing character is shown with those spelled out and is never copied. Answers the console's next line.
+fn last_reply_view(
+    say: &Say,
+    session: &mut Session,
+    ask: &mut Over<'_>,
+    (node, local): (&str, &str),
+    name: &str,
+) -> String {
+    let reply = match session.last_reply(node, local) {
+        Ok(r) => r,
+        Err(code) => {
+            return match code.as_str() {
+                "agent.no_reply" => say.text(
+                    key!("tui-last-reply-none"),
+                    &[("agent", Arg::Str(name.to_string()))],
+                ),
+                "agent.reply_unsupported" => say.text(key!("tui-last-reply-unsupported"), &[]),
+                "protocol.capability_missing" => say.text(key!("tui-last-reply-old"), &[]),
+                _ => say.text(key!("tui-last-reply-failed"), &[("code", Arg::Str(code))]),
+            }
+        }
+    };
+    let (text, longer) = agora_tui::clip::bounded(&reply.text);
+    let offered = agora_tui::clip::offerable(text);
+    let shown = offered
+        .clone()
+        .unwrap_or_else(|| agora_core::text::visible(text));
+    let mut head = vec![say.text(
+        key!("tui-last-reply-title"),
+        &[("agent", Arg::Str(name.to_string()))],
+    )];
+    let (lines, count) = (
+        agora_tui::clip::line_count(&shown),
+        shown.chars().count() as i64,
+    );
+    head.push(if lines > 1 {
+        say.text(
+            key!("tui-last-reply-size"),
+            &[
+                ("lines", Arg::Num(lines as i64)),
+                ("count", Arg::Num(count)),
+            ],
+        )
+    } else {
+        say.text(key!("tui-last-reply-length"), &[("count", Arg::Num(count))])
+    });
+    if offered.is_none() {
+        head.push(say.text(key!("tui-last-reply-refused"), &[]));
+    } else {
+        if lines > 1 {
+            head.push(say.text(
+                key!("tui-last-reply-lines-warning"),
+                &[("lines", Arg::Num(lines as i64))],
+            ));
+        }
+        if shown.ends_with('\n') {
+            head.push(say.text(key!("tui-last-reply-ends-with-break"), &[]));
+        }
+    }
+    if reply.cut || longer {
+        head.push(say.text(key!("tui-last-reply-cut"), &[]));
+    }
+    let keys = say.text(
+        if offered.is_some() {
+            key!("tui-last-reply-keys")
+        } else {
+            key!("tui-last-reply-keys-refused")
+        },
+        &[],
+    );
+    let body: Vec<String> = shown.split('\n').map(agora_tui::render::plain).collect();
+    let mut view = ViewWait::new(say, ask);
+    let mut top = 0usize;
+    loop {
+        let mut foot = vec![keys.clone()];
+        if !view.banner.is_empty() {
+            foot.push(view.banner.clone());
+        }
+        let (page, settled, room) =
+            agora_tui::app::text_page(window_area(), &head, &body, top, &foot);
+        top = settled;
+        ask.show(&page);
+        match view.wait(say, ask, session) {
+            Wake::Key(b'j') => top += 1,
+            Wake::Key(b'k') => top = top.saturating_sub(1),
+            Wake::Key(b' ' | b'f') => top += room,
+            Wake::Key(b'b') => top = top.saturating_sub(room),
+            Wake::Key(b'c') => {
+                if let Some(text) = &offered {
+                    let mut out = std::io::stdout();
+                    let _ = out.write_all(&agora_tui::clip::osc52(text));
+                    let _ = out.flush();
+                    return say.text(
+                        key!("tui-last-reply-copied"),
+                        &[("count", Arg::Num(text.chars().count() as i64))],
+                    );
+                }
+            }
+            Wake::Gone | Wake::Key(b'q' | 0x1b | 3) => break,
+            _ => {}
+        }
     }
     String::new()
 }

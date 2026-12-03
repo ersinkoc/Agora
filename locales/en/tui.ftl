@@ -448,6 +448,7 @@ tui-give-too-small = This terminal is too small to show the whole confirmation, 
 # ADR-0113 step 3: themes in the terminal client. The theme list (t, or "Theme…" in the commands) and its problems; the problems use
 # the web window's wording (web.ftl theme-error-*), so both clients say the same thing about the same file.
 tui-app-cmd-theme = Theme… (t)
+tui-app-cmd-last-reply = Copy last reply… (Shift+R)
 tui-theme-title = Theme
 tui-theme-folder = Theme files go in { $folder }. A theme file in use is read again when it changes.
 tui-theme-keys = ↑↓ choose · Enter use this theme · q or Esc back
@@ -953,3 +954,22 @@ tui-chat-archive-failed = The saved session could not be loaded.
 tui-board-anchor-unavailable = Saved context unavailable
 tui-board-anchor-conversation = Conversation at assignment
 tui-board-anchor-history = History at assignment
+
+# ADR-0150: the selected agent's last reply, whole-screen, copied only on c (t-946).
+tui-last-reply-title = Last reply of { $agent }
+tui-last-reply-size = { $lines } lines, { $count } characters
+tui-last-reply-length = { $count ->
+    [one] 1 character
+   *[other] { $count } characters
+}
+tui-last-reply-lines-warning = It has { $lines } lines. Pasted into a shell, each line runs as a command.
+tui-last-reply-ends-with-break = It ends with a line break: pasted into a shell, it runs at once.
+tui-last-reply-cut = This reply is longer: only its first 256 KB is here.
+tui-last-reply-refused = It contains hidden or direction-changing characters (shown as codes), so it cannot be copied.
+tui-last-reply-keys = c copy · j/k line · Space/b page · q back
+tui-last-reply-keys-refused = j/k line · Space/b page · q back
+tui-last-reply-copied = Copied the last reply ({ $count } characters).
+tui-last-reply-none = { $agent } has no reply to copy yet.
+tui-last-reply-unsupported = Agora cannot read the replies of this kind of agent yet.
+tui-last-reply-old = That machine runs an older Agora that cannot read replies. Update Agora on it.
+tui-last-reply-failed = The reply could not be read ({ $code }).

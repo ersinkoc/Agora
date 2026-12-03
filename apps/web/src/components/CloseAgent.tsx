@@ -10,6 +10,8 @@ import { useSoundPrefs } from './SoundSettings';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { visible } from '../net/hidden';
+import { lastReplyAsk } from '../net/lastReply';
+import { LastReplyContext } from './LastReply';
 
 // What the window can do to end an agent: `AgentStop` for the agent it is given (undefined when it ended, else the error code). A context, so
 // the console, the full-size view and the phone read it without passing it down. Absent without a hub (the gallery and the demo): no control.
@@ -18,15 +20,18 @@ export const CloseAgentContext = createContext<((agent: AgentTileModel) => Promi
 /** Whether this agent can be closed from here: running, and the window can send the command. */
 export const useCanClose = (agent: AgentTileModel): boolean => !!useContext(CloseAgentContext) && !agent.closed;
 
-// The agent's menu: "Close agent" opens the confirm for the agent of that pane. Not "Stop turn" (that one is in the composer and keeps the
+// The agent's menu: "Copy last reply" opens that agent's last reply (ADR-0150, where it can be read); "Close agent" opens the confirm for the agent of that pane. Not "Stop turn" (that one is in the composer and keeps the
 // agent). While sounds are on in this browser it also mutes this agent's sounds (remembered here; net/sounds.ts).
 export function CloseAgentMenu({ agent, where = 'pane' }: { agent: AgentTileModel; where?: CloseAsk['where'] }) {
   const can = useCanClose(agent);
   const sounds = useSoundPrefs().on && canPlaySounds() && !agent.closed;
   const muted = useSyncExternalStore(soundPrefs.subscribe, () => soundPrefs.isMuted(agent.id), () => false);
+  // ADR-0150: the agent's last reply, where its machine and its kind can read it.
+  const reply = !!useContext(LastReplyContext)?.offered(agent);
   const items: MenuItem[] = [
-    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
-    ...(can ? [{ label: t('close-agent'), divider: sounds, run: () => closeAsk.ask(agent.id, where) }] : []),
+    ...(reply ? [{ label: t('last-reply-copy'), run: () => lastReplyAsk.ask(agent.id) }] : []),
+    ...(sounds ? [{ label: t('agent-sounds-mute'), checked: muted, divider: reply, run: () => soundPrefs.setMuted(agent.id, !muted) }] : []),
+    ...(can ? [{ label: t('close-agent'), divider: sounds || reply, run: () => closeAsk.ask(agent.id, where) }] : []),
   ];
   if (items.length === 0) return null;
   return <Menu label={t('agent-actions', { name: visible(agent.name) })} items={items}><Icon name="more" /></Menu>;

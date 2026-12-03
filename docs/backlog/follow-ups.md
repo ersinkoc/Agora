@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
+  Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
+  the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

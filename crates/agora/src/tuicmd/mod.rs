@@ -13,7 +13,8 @@ use agora_protocol::v1::{
     command_request::Command as WireCommand, param_value::Value, ChatEntry, ErrorInfo, Snapshot,
 };
 use agora_tui::app::{
-    Action, App, Area, Ctx, Event as AppEvent, Row, Screen as AppScreen, ALLOW_ALWAYS, START_HELPER,
+    Action, App, Area, Ctx, Event as AppEvent, Row, Screen as AppScreen, ALLOW_ALWAYS, LAST_REPLY,
+    START_HELPER,
 };
 use agora_tui::client::{sign_in, Answer, ChatEvent, ClientError, Hub, Session, TermEvent, Update};
 use agora_tui::device::Device;

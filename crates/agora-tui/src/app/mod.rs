@@ -187,6 +187,8 @@ pub const ALLOW_ALWAYS: char = 'A';
 /// ADR-0096: the command that starts Helper, the ready agent of the bundled preset (`crate::helper`). Offered by the commands only: a
 /// typed `H` in the tree does nothing, so a start that is signed and asks its questions is never one stray key away.
 pub const START_HELPER: char = 'H';
+/// ADR-0150: the selected agent's last reply (Shift+R), shown whole; copied only on `c` there.
+pub const LAST_REPLY: char = 'R';
 
 /// One agent in the tree, in the order the caller wants them shown. Words are already localised.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1078,6 +1080,43 @@ pub fn dialog_layout(area: Rect, lines: &[String]) -> (Rect, Vec<String>) {
 pub fn dialog_fits(area: Rect, lines: &[String]) -> bool {
     let (r, wrapped) = dialog_layout(area, lines);
     usize::from(r.height) >= wrapped.len() + 2
+}
+
+/// ADR-0150: one page of a long text in a question's box, so the box shows every line it is given: the `head` lines, a blank line, the
+/// rows of `body` from row `top` (each line wrapped to the box; its leading spaces kept, as no-break spaces, so an indented line stays
+/// indented) and the `foot` lines. Returns the lines to show, the `top` it settled on (never past the last page) and how many body
+/// rows a page holds.
+pub fn text_page(
+    area: Rect,
+    head: &[String],
+    body: &[String],
+    top: usize,
+    foot: &[String],
+) -> (Vec<String>, usize, usize) {
+    let most = area.width.saturating_sub(4).max(1).min(area.width);
+    let inner = usize::from(most.saturating_sub(4)).max(1);
+    let rows =
+        |lines: &[String]| -> Vec<String> { lines.iter().flat_map(|l| wrap(l, inner)).collect() };
+    let (head, foot) = (rows(head), rows(foot));
+    let body: Vec<String> = body
+        .iter()
+        .flat_map(|l| {
+            let indent = l.len() - l.trim_start_matches(' ').len();
+            wrap(
+                &format!("{}{}", "\u{a0}".repeat(indent), &l[indent..]),
+                inner,
+            )
+        })
+        .collect();
+    let capacity =
+        usize::from(area.height.saturating_sub(2).max(1).min(area.height)).saturating_sub(2);
+    let room = capacity.saturating_sub(head.len() + foot.len() + 1).max(1);
+    let top = top.min(body.len().saturating_sub(room));
+    let mut out = head;
+    out.push(String::new());
+    out.extend(body.into_iter().skip(top).take(room));
+    out.extend(foot);
+    (out, top, room)
 }
 
 pub fn text_width(s: &str) -> usize {

@@ -2431,6 +2431,27 @@ close-failed-unsupported = o makine bunu henüz yapamıyor. Güncelleyin
 # t-935: changed with the English text; needs a native read.
 close-failed-hub = Agora'nıza ulaşılamadı
 
+# ADR-0150: ajan menüsünde ve komut paletinde "Son yanıtı kopyala" (t-946).
+last-reply-copy = Son yanıtı kopyala
+palette-last-reply = Son yanıtı kopyala: { $name }
+last-reply-title = { $name } ajanının son yanıtı
+last-reply-loading = Son yanıt okunuyor…
+last-reply-preview = Ajanın son yanıtı
+last-reply-cut = Bu yanıt daha uzun: burada yalnızca ilk 256 KB'ı var.
+last-reply-refused = Bu yanıtta gizli ya da yön değiştiren karakterler var (aşağıda kod olarak gösteriliyor), bu yüzden kopyalamak için sunulmuyor.
+last-reply-copy-button = Kopyala
+last-reply-close = Kapat
+last-reply-copy-failed = Tarayıcınız kopyalamaya izin vermedi. Metni seçip kendiniz kopyalayın.
+last-reply-none = { $name } henüz kopyalanacak bir yanıt yazmadı.
+last-reply-unsupported = Agora bu türden bir ajanın yanıtlarını henüz okuyamıyor.
+last-reply-old = O makinede yanıtları okuyamayan eski bir Agora çalışıyor. Üzerindeki Agora'yı güncelleyin.
+last-reply-gone = Makine artık bu ajanı tanımıyor.
+last-reply-forbidden = Bu ajanın yanıtlarını okuma izniniz yok.
+last-reply-offline = O makine çevrim dışı.
+last-reply-timeout = O makine zamanında yanıt vermedi.
+last-reply-hub = Agora'nıza ulaşılamadı.
+last-reply-failed = Yanıt okunamadı. Yeniden deneyin.
+
 # Ayarlar → Ajanlar: her makinenin başlatabildiği ajanlar, hangilerinin kurulu olduğu ve başlatırken ne seçilebildiği.
 settings-agents = Ajanlar
 settings-subtitle = Aksi belirtilmedikçe bu tarayıcıda tutulur.

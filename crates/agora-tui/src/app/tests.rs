@@ -3855,4 +3855,31 @@ mod layout_tests {
             None
         );
     }
+
+    /// ADR-0150: a page of a long reply fits the box whole (nothing cut at its bottom), however long its lines; the last page stops at
+    /// the end, and an indented line keeps its indent.
+    #[test]
+    fn a_text_page_fits_its_box_and_keeps_indents() {
+        let area = Rect::new(0, 0, 60, 20);
+        let head = vec!["Last reply of claude".to_string(), "a long note ".repeat(9)];
+        let mut body: Vec<String> = (0..80)
+            .map(|i| format!("line {i} {}", "word ".repeat(i % 30)))
+            .collect();
+        body[1] = "    npm test".to_string();
+        let foot = vec!["c copy · q back".to_string()];
+        let (page, top, room) = text_page(area, &head, &body, 0, &foot);
+        assert!(dialog_fits(area, &page), "{page:?}");
+        assert_eq!(top, 0);
+        assert_eq!(page.len(), usize::from(area.height) - 4);
+        assert!(page.iter().any(|l| l == "\u{a0}\u{a0}\u{a0}\u{a0}npm test"));
+        let (end, last_top, _) = text_page(area, &head, &body, usize::MAX, &foot);
+        assert!(dialog_fits(area, &end) && last_top > 0);
+        let alone = text_page(area, &[], &body, usize::MAX, &[]).0;
+        assert_eq!(end.get(end.len() - 2), alone.last());
+        assert!(room >= 1);
+        // A window too small for the head still shows one row of the text.
+        let (tiny, _, room) = text_page(Rect::new(0, 0, 30, 6), &head, &body, 0, &foot);
+        assert_eq!(room, 1);
+        assert!(tiny.len() > 1);
+    }
 }

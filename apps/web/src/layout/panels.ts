@@ -163,6 +163,8 @@ export interface PanelActions {
   readonly pairing?: PairingUi;
   /** Close an agent (`AgentStop`); undefined where this window cannot. */
   readonly closeAgent?: (agent: AgentTileModel) => Promise<string | undefined>;
+  /** ADR-0150: an agent's last reply ("Copy last reply" in its menu); undefined where this window cannot ask for it. */
+  readonly lastReply?: import('../components/LastReply').LastReplyAccess;
   /** An agent's own settings and ending its turn, from its composer. */
   readonly chat: ChatActions;
   /** Giving a shared task to an agent (the board). */

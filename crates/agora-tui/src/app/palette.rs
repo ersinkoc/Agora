@@ -60,6 +60,7 @@ impl App {
             ('g', key!("tui-app-cmd-grant")),
             ('p', key!("tui-app-cmd-pair")),
             ('t', key!("tui-app-cmd-theme")),
+            (LAST_REPLY, key!("tui-app-cmd-last-reply")),
         ] {
             all.push((Command::Letter(c), t(label, &[])));
         }
