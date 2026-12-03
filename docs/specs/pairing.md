@@ -83,6 +83,11 @@ The verifier relaxes **one** check, trust in the issuer, and nothing else:
    needs no CA, so it is also checked as soon as the handshake ends, before step 1, and a leaf that does not name the dialled address ends
    the pairing there: no request, no number, no card for the owner, nothing issued, so the hub keeps no name for it (#901)); (c) only then does
    it store the CA and its certificate in its link folder, as `agora node enroll` does today. A mismatch is thrown away and nothing is stored.
+   `agora node enroll` (and `agora up`'s own enrollment) checks its answer the same way before it keeps it (t-832 F2300,
+   `uplink_client::check_enroll_answer`): the answer's CA is exactly the one pinned for the connection, and the certificate chains to it,
+   is valid (a start up to 24 h ahead is taken, ADR-0085 Amendment A), is for client authentication, names the node id and holds its
+   own request's key; otherwise nothing is written and the command says which check failed (`cli-enroll-answer-invalid`, CLI text only,
+   no error code).
 7. **Device trust in the same step** (ADR-0065 decision 5, ADR-0061): the machine then asks, on the machine, once, "Trust the owner's devices on
    this machine? [y/N]" with each device's fingerprint, reusing `agora node trust --from-hub`. It is the node's own question; the hub cannot
    answer it.

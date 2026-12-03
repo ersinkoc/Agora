@@ -1216,6 +1216,10 @@ fn enroll_self(say: &Say, m: &Machine) -> Result<(), ExitCode> {
         Err(EnrollFailure::Refused(code)) | Err(EnrollFailure::Other(code)) => {
             Err(failed(say, &code))
         }
+        Err(EnrollFailure::AnswerInvalid(what)) => {
+            say.err(key!("cli-enroll-answer-invalid"), &[("what", what.into())]);
+            Err(ExitCode::from(1))
+        }
     }
 }
 

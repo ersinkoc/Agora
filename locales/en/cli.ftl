@@ -451,6 +451,7 @@ cli-hub-user-not-granted = { $id } has no access to { $project }.
 cli-hub-code = Enrollment code: { $code } (valid for 10 minutes). On the other machine run: agora node enroll --hub wss://HOST:PORT --ca { $ca } --code { $code } --id NAME
 cli-enrolled = This machine is enrolled as { $id }. Start it with "agora node run"; it will connect to the hub by itself. Saved in { $dir }.
 cli-enroll-refused = The hub refused to enroll this machine ({ $code }). The code may be wrong, expired or already used.
+cli-enroll-answer-invalid = The hub answered with a certificate this machine cannot use ({ $what }), so nothing was kept. Check that the CA file is the hub's own (`agora hub fingerprint` on the hub) and that this machine's clock is right, then enroll again.
 cli-hub-notify-added = Added to { $file }. Restart the hub to use it.
 cli-hub-notify-none = No notification targets yet. Add one with --ntfy URL or --webhook URL ({ $file }).
 cli-hub-notify-bad-url = That is not an http:// or https:// address.

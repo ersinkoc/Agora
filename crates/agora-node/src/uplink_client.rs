@@ -2935,6 +2935,51 @@ pub fn renew(link: &HubLink, csr_pem: &str) -> Result<String, RenewError> {
     }
 }
 
+/// What an enrollment answer must be before this machine keeps it (t-832 F2300; the checks pairing makes, `docs/specs/pairing.md` section
+/// 5 step 6a): its `answer_ca_pem` is exactly one certificate, and one of `pinned_ca_pem`'s (the CA this machine trusted for the
+/// connection), so the hub cannot have it trust another CA for good; and its `cert_pem` chains to that CA, is valid now (a start up to
+/// [`crate::cert_renew::RENEW_FUTURE_START`] ahead is taken, as ADR-0085 Amendment A takes it, so a machine whose clock is behind still
+/// enrolls), lasts at most a year and a day, is for client authentication and not a CA, names `node_id`, and carries the key of
+/// `csr_pem` (this machine's own request: a certificate for another key is of no use). Returns the name of the check that failed: `ca`,
+/// `request`, `certificate`, `validity`, `chain`, `usage`, `subject` or `key`.
+pub fn check_enroll_answer(
+    pinned_ca_pem: &str,
+    answer_ca_pem: &str,
+    cert_pem: &str,
+    node_id: &str,
+    csr_pem: &str,
+    now_secs: i64,
+) -> Result<(), &'static str> {
+    let mut answer = CertificateDer::pem_slice_iter(answer_ca_pem.as_bytes());
+    let (Some(Ok(ca)), None) = (answer.next(), answer.next()) else {
+        return Err("ca");
+    };
+    let pinned = CertificateDer::pem_slice_iter(pinned_ca_pem.as_bytes())
+        .filter_map(Result::ok)
+        .any(|p| p.as_ref() == ca.as_ref());
+    if !pinned {
+        return Err("ca");
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca).map_err(|_| "ca")?;
+    let csr_der = x509_parser::pem::parse_x509_pem(csr_pem.as_bytes())
+        .map_err(|_| "request")?
+        .1
+        .contents;
+    crate::pairing_client::check_client_certificate(
+        Arc::new(roots),
+        cert_pem,
+        node_id,
+        &csr_der,
+        now_secs,
+        crate::cert_renew::RENEW_FUTURE_START,
+    )
+    .map_err(|e| match e {
+        crate::pairing_client::PairError::CertificateInvalid(what) => what,
+        _ => "certificate",
+    })
+}
+
 /// Enrolls this node with a hub: presents the one-time `code` and a CSR over TLS that trusts only `ca_pem`, and
 /// returns the hub's answer (the certificate for the id the hub approved, and the CA to keep pinning). Blocks the
 /// calling thread; enrollment happens once, from the CLI.

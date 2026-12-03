@@ -439,6 +439,7 @@ cli-hub-user-not-granted = { $id } kullanıcısının { $project } projesine eri
 cli-hub-code = Kayıt kodu: { $code } (10 dakika geçerli). Diğer makinede şunu çalıştırın: agora node enroll --hub wss://ADRES:PORT --ca { $ca } --code { $code } --id AD
 cli-enrolled = Bu makine { $id } adıyla kaydedildi. "agora node run" ile başlatın; hub'a kendiliğinden bağlanır. Kayıt yeri: { $dir }.
 cli-enroll-refused = Hub bu makineyi kaydetmeyi reddetti ({ $code }). Kod yanlış, süresi dolmuş veya zaten kullanılmış olabilir.
+cli-enroll-answer-invalid = Hub bu makinenin kullanamayacağı bir sertifikayla yanıt verdi ({ $what }); hiçbir şey saklanmadı. CA dosyasının hub'ın kendisine ait olduğunu (hub'da `agora hub fingerprint`) ve bu makinenin saatinin doğru olduğunu denetleyip yeniden kaydedin.
 cli-hub-notify-added = { $file } dosyasına eklendi. Kullanmak için hub'ı yeniden başlatın.
 cli-hub-notify-none = Henüz bildirim hedefi yok. --ntfy URL ya da --webhook URL ile ekleyin ({ $file }).
 cli-hub-notify-bad-url = Bu bir http:// ya da https:// adresi değil.
