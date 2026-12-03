@@ -58,9 +58,9 @@ with `EPERM`, and so does `kill -0` on a process outside the agent's domain (a t
 "not permitted", which most read as "it exists"). So an agent can't stop a dev server you or another agent started; stop it yourself, or
 let that agent start it. Signals to the agent (from the node, the holder, its terminal's Ctrl+C) are not affected. On an older kernel
 signals are not limited. On macOS the same holds: a confined agent signals only processes of its own sandbox (itself and what it
-started); another agent is a sandbox of its own even with the same policy. On Windows a confined agent cannot end, suspend or reach
-into a process it didn't start (the node, the holder, another agent, your shell and your other programs), nor send it Ctrl+Break, and
-it ends its own children (ADR-0050 Amendment C, measured 2026-12-03). Windows confinement is off by default.
+started); another agent is a sandbox of its own even with the same policy. On Windows a confined agent cannot suspend or reach into
+a process it didn't start, end another confined agent, or send Ctrl+Break, and it ends its own children; but it can still end the
+node, the holder, your shell and your other programs (measured 2026-12-03; being fixed, t-817). Windows confinement is off by default.
 
 ## Terminals and device files (G014)
 
@@ -220,7 +220,7 @@ what it names: do not add one.
 
 Confinement is **switched off** (`ENABLED = false`) until the maintainer turns it on. The design is ADR-0050 with Amendment B: a restricted token at
 Low integrity, Low labels on exactly the folders an agent may write, attributes-only entries on the folders above them, and a refusal before start
-when a folder the agent would be given lets `Users`, `Everyone` or `RESTRICTED` write. Measured on Windows 11 with a real node and probe agents
+when a folder the agent would be given lets `Users`, `Everyone` or your logon session write. Measured on Windows 11 with a real node and probe agents
 (`AGORA_WINDOWS_CONFINEMENT=1`):
 
 ```
@@ -243,7 +243,7 @@ PowerShell are not affected. Run such an agent with `sandbox = off` until this i
 `child_process.spawnSync` fails with `EPERM` whenever a stdio stream is a pipe (the default); with `stdio: 'ignore'` or `'inherit'` the
 child starts. The asynchronous `spawn` creates its pipes the same way and fails the same way (measured for ADR-0105). libuv creates each such pipe as a named pipe and opens the child's end by name. Windows gives a named pipe
 created without explicit security its own default permissions (full access for the owner, the system and administrators, read for
-`Everyone`), and a restricted token passes only what its restricting groups (the agent, `Everyone`, `Users`, `RESTRICTED`) are granted,
+`Everyone`), and a restricted token passes only what its restricting groups (the agent, `Everyone`, `Users`, the logon session) are granted,
 so that end cannot be opened for writing. **Consequence: a Node-based agent (Claude Code, Gemini CLI and others) that starts a tool or an MCP
 server with piped stdio, Node's default, cannot do so when confined on Windows.** Bun has the same cause (Bun 1.4.5, `Bun.spawnSync` and
 `child_process` with pipes: `EPERM` from `uv_spawn`), so Bun-built agents (Claude Code's own executable, WrongStack, opencode) are in the same

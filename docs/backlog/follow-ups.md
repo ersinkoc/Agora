@@ -80,6 +80,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
   owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
   hub forwards an unscoped owner's request; a decision here covers both.
+- **Windows confinement: a confined agent can end the user's other processes** (white/agent-73, corrected 2026-12-03, t-817; first
+  seen as CI run 46975783038). `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails
+  wherever the targets were started the normal way, UAC on or off: the default DACL of such a process (the node, the holder, the
+  person's shell, explorer) grants its logon SID `0x121411`, `PROCESS_TERMINATE` included; the confined token keeps the logon SID
+  in its restricting list (the console and desktop need it); and the Medium label (no-write-up, no-read-up) does not refuse
+  `PROCESS_TERMINATE`. Suspend, handle injection, `PROCESS_ALL_ACCESS` and ending another confined agent stay refused. It passed on
+  WHITE before only because processes started from a Claude Code tool get a DACL without the logon SID (T100). The fix (t-817
+  step 3), measured first: (b) take the logon SID out of the restricting list and grant the agent's SID on its own console and
+  desktop instead, which closes every outside process; (a) as a fallback, the node and the holder set their own DACL without
+  `PROCESS_TERMINATE` for the logon SID, which closes only those two. The test stays red until then.
 - **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
   past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
   the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though
