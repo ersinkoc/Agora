@@ -8,6 +8,10 @@ The terminal client's remove action preserves the hub's error parameters and ren
 selected language, including `agent.running` and `auth.forbidden`. Unknown codes remain visible as a fallback; a lost connection
 or a local response timeout has a localized retry message.
 
+The web window's Activity page shows an audit row's outcome code in the words of `errors.ftl` too (`apps/web/src/net/errorText.ts`).
+A row keeps the code but not its parameters, so only the machine and the agent are filled in and what another parameter would have
+said is left out; the code is the tooltip, and an unknown code is shown as it came.
+
 | Code | Params | Meaning |
 | --- | --- | --- |
 | `auth.unauthenticated` | — | No or invalid credentials |

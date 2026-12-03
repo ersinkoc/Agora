@@ -1,0 +1,44 @@
+// @vitest-environment jsdom
+// Real-machine run 2026-12-03 (RM-24): Activity showed a refusal as its raw code, "Selected a folder | rm-two |
+// approval.signature_invalid". A code is now shown in the words errors.ftl has for it, the code as its tooltip.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AuditRow } from '../net/audit';
+import { errorText } from '../net/errorText';
+import { AuditPage } from './AuditPage';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); setLanguage('en'); });
+
+const row = (id: number, outcome: string, over: Partial<AuditRow> = {}): AuditRow => ({ id, atMs: 1, who: 'owner', session: '', action: 'DirectoryInspect', node: 'rm-two', agentId: '', outcome, ...over });
+
+describe('an Activity outcome', () => {
+  it('is said in words, with the code as its tooltip', async () => {
+    const rows = [row(1, 'approval.signature_invalid'), row(2, 'node.offline'), row(3, 'something.new'), row(4, 'ok')];
+    await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows })} onBack={() => {}} />); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); }); // the page asks on a timer
+    const items = [...host.querySelectorAll('li')];
+    expect(items[0]?.textContent).toContain('Approval could not be verified.');
+    expect(items[0]?.textContent).not.toContain('approval.signature_invalid');
+    expect(items[0]?.querySelector('[title="approval.signature_invalid"]')).not.toBeNull();
+    expect(items[1]?.textContent).toContain('Machine rm-two is not connected.');
+    // A code this window has no words for stays as it came.
+    expect(items[2]?.textContent).toContain('something.new');
+    expect(items[3]?.textContent).toContain('Done');
+  });
+
+  it('leaves out what a parameter it does not know would have said, in every language', () => {
+    expect(errorText('approval.signature_invalid')).toBe('Approval could not be verified.');
+    expect(errorText('auth.forbidden')).toBe('You are not allowed to do this.');
+    expect(errorText('auth.forbidden', { action: 'agent.start' })).toBe('You are not allowed to do this (agent.start).');
+    expect(errorText('no.such_code')).toBeUndefined();
+    setLanguage('tr');
+    expect(errorText('approval.signature_invalid')).toBe('Onayı doğrulanamadı.');
+  });
+});

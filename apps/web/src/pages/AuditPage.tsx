@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { actionKey, outcomeKind, type AuditResult } from '../net/audit';
+import { actionKey, outcomeKind, type AuditResult, type AuditRow } from '../net/audit';
+import { errorText } from '../net/errorText';
 import { t } from '../i18n';
 import { PageFrame } from './PageFrame';
 
@@ -29,6 +30,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
             const decision = r.action.startsWith('approval.decision.');
             const outcome = outcomeKind(r.outcome);
             const action = actionLabel(r.action);
+            const words = outcome === 'problem' ? problem(r) : undefined;
             return (
               <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
                 <span className="muted">{new Date(r.atMs).toLocaleString()}</span>
@@ -40,8 +42,9 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
                 {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{targetLabel(r.action, r.node)}</span> : null}
                 {/* A change to the team carries the role in its outcome, which is a detail and not a result. */}
                 {r.action.startsWith('user.') && r.outcome !== 'ok' ? <span className="muted">{r.outcome}</span> : (
-                  <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? 'mono' : 'muted'}>
-                    {outcome === 'problem' ? r.outcome : t(`audit-outcome-${outcome}`)}
+                  <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? (words ? undefined : 'mono') : 'muted'}
+                    title={words ? r.outcome : undefined}>
+                    {outcome === 'problem' ? words ?? r.outcome : t(`audit-outcome-${outcome}`)}
                   </span>
                 )}
               </li>
@@ -52,6 +55,11 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
     </PageFrame>
   );
 }
+
+// A refusal or failure in words (errors.ftl, real-machine run 2026-12-03: "approval.signature_invalid" was shown as it came); the row
+// keeps the code, not its parameters, so only the machine and the agent are filled in. The code itself is the tooltip, and a code with no
+// message is shown as it came.
+const problem = (r: AuditRow): string | undefined => errorText(r.outcome, { ...(r.node ? { node_id: r.node } : {}), ...(r.agentId ? { agent_id: r.agentId } : {}) });
 
 // t-935: a setting's change names the setting by its key (the hub's `user_settings::KEYS`); the page says it in words.
 function targetLabel(action: string, node: string): string {
