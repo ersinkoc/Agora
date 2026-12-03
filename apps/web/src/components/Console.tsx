@@ -364,7 +364,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // the board task it holds, else a chat agent's latest line.
   const doingOf = useMemo(() => {
     const asking = new Map(approvals.map((approval) => [approval.agentId, approval]));
-    const tasksOf = new Map(boards.map((board) => [board.projectId, board.tasks]));
+    const tasksOf = new Map(boards.filter((board) => !board.writer).map((board) => [board.projectId, board.tasks]));
     return (a: AgentTileModel): string | undefined => {
       const ask = a.state === 'needs-you' ? asking.get(a.id) : undefined;
       if (ask) return t(`office-asks-${askKind(ask)}`);

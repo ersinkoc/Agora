@@ -48,10 +48,11 @@ export const GiveContext = createContext<GiveApi | undefined>(undefined);
 
 /** Whether a Backlog card of `projectId` offers "Give to an agent" now: a hub window, and an agent of the project that may take it or a
  *  window that can start one for it. */
-export function useCanGive(projectId: string): boolean {
+export function useCanGive(projectId: string, writer?: string): boolean {
   const give = useContext(GiveContext);
   useGiveSupport();
-  return !!give && !!projectId && ((!!give.start && canStartFor(give.start.projects, give.start.machines, projectId)) || giveCandidates(give.agents, projectId, give.online).length > 0);
+  return !!give && !!projectId && ((!!give.start && canStartFor(give.start.projects, give.start.machines, projectId, writer))
+    || giveCandidates(give.agents, projectId, give.online, writer).length > 0);
 }
 
 // Names in the confirmation are shown in full (only control and direction characters are taken out); this bound only stops a hostile
@@ -211,9 +212,10 @@ function HelperNone({ preset, onAdd }: { preset: ReadyPreset; onAdd: () => void 
 }
 
 /** Whether any connected machine with a folder of the project has an agent installed: `unknown` until they answer (or when none could). */
-function useAgentsInstalled(starter: StartForTask | undefined, projectId: string, on: boolean): 'unknown' | 'some' | 'none' {
+function useAgentsInstalled(starter: StartForTask | undefined, projectId: string, on: boolean, writer?: string): 'unknown' | 'some' | 'none' {
   const [state, setState] = useState<'unknown' | 'some' | 'none'>('unknown');
-  const nodes = on && starter ? [...new Set(starter.projects.filter((p) => p.projectId === projectId && offersGive(p.node) && starter.machines.some((m) => m.id === p.node && m.online)).map((p) => p.node))].slice(0, 8) : [];
+  const nodes = on && starter ? [...new Set(starter.projects.filter((p) => p.projectId === projectId && (!writer || p.node === writer)
+    && offersGive(p.node) && starter.machines.some((m) => m.id === p.node && m.online)).map((p) => p.node))].slice(0, 8) : [];
   const key = nodes.join('\n');
   useEffect(() => {
     if (!starter || nodes.length === 0) { setState('unknown'); return; }
@@ -232,7 +234,7 @@ function useAgentsInstalled(starter: StartForTask | undefined, projectId: string
 export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: GiveApi; onClose: () => void }) {
   useGiveSupport();
   const [step, setStep] = useState<Step>({ at: 'pick' });
-  const all = giveCandidates(give.agents, task.projectId, give.online);
+  const all = giveCandidates(give.agents, task.projectId, give.online, task.writer);
   // ADR-0123: one provider or one model at a time, once the agents that could take it run on more than one. A helper shown without the
   // agent that started it is not indented under nothing.
   const [pick, setPick] = useState<string | undefined>();
@@ -243,7 +245,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     sendBusy.current = false;
     setStep({ at: 'pick' });
     setPick(undefined);
-  }, [task.projectId, task.taskId]);
+  }, [task.projectId, task.taskId, task.writer]);
   useEffect(() => () => { taskGen.current++; sendBusy.current = false; }, []);
   const picks = modelPicks(all.map((c) => c.agent));
   const candidates = pick ? all.filter((c) => matchesModelPick(c.agent, pick)).map((c) => ({ ...c, depth: 0 })) : all;
@@ -258,7 +260,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     if (sendBusy.current) return;
     const agent = current(agentId);
     // Checked again at the moment of sending: it may have stopped, been closed or interrupted, or moved to another project meanwhile.
-    if (!agent || !canTake(agent, task.projectId, latest.current.online)) {
+    if (!agent || !canTake(agent, task.projectId, latest.current.online, task.writer)) {
       setStep({ at: 'result', agent: agent ?? ({ id: agentId, name: '', machine: '' } as AgentTileModel), result: { ok: false, key: cannotTakeKey(agent, latest.current.online) } });
       return;
     }
@@ -280,17 +282,17 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   // when the person goes back. Once it started, the same confirmation follows for the new agent; nothing is sent before it.
   const starter = give.start;
   // Only where an agent started could be given the task: a connected machine with a folder of the project, not heard to lack tasks.
-  const startable = !!starter && canStartFor(starter.projects, starter.machines, task.projectId);
+  const startable = !!starter && canStartFor(starter.projects, starter.machines, task.projectId, task.writer);
   // ADR-0096: the Helper is the default target; its instruction goes first, so the confirmation waits until it was sent.
   const presets = useSyncExternalStore(presetStore.subscribe, presetStore.state, presetStore.state);
   const helper = startable ? defaultPreset(presets) : undefined;
-  const installed = useAgentsInstalled(starter, task.projectId, !!helper);
+  const installed = useAgentsInstalled(starter, task.projectId, !!helper, task.writer);
   useInstructionVersion();
   const addAgent = () => { onClose(); window.location.hash = '#/device/agents'; };
   if (step.at === 'start' && starter) {
     const ready = step.ready;
-    const projects = starter.projects.filter((p) => p.projectId === task.projectId && offersGive(p.node));
-    return <StartAgent projects={projects} machines={starter.machines.filter((m) => offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
+    const projects = starter.projects.filter((p) => p.projectId === task.projectId && (!task.writer || p.node === task.writer) && offersGive(p.node));
+    return <StartAgent projects={projects} machines={starter.machines.filter((m) => (!task.writer || m.id === task.writer) && offersGive(m.id))} trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
       forTask={{ projectId: task.projectId, project: plain(task.project, FULL), title: plain(task.title, TITLE_MAX) || t('board-task-untitled') }}
       ready={ready} onAddAgent={addAgent}
       onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
@@ -356,7 +358,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
           {step.at === 'confirm' && ((!chosen || instructionWaiting(step.agentId)) && step.fresh
             // Started, and not in the live view yet: the confirmation follows as soon as it shows up.
             ? <WaitingForAgent onBack={() => setStep({ at: 'pick' })} helper={chosen} />
-            : chosen && (step.busy || canTake(chosen, task.projectId, give.online))
+            : chosen && (step.busy || canTake(chosen, task.projectId, give.online, task.writer))
             ? <GiveConfirm task={task} agent={chosen} machines={give.machines} busy={step.busy} onSend={() => void send(step.agentId, step.fresh)} onBack={() => setStep({ at: 'pick' })} />
             : <GiveOutcome result={{ ok: false, key: cannotTakeKey(chosen, give.online) }} agent={chosen ?? ({ id: step.agentId, name: '', machine: '' } as AgentTileModel)} onClose={onClose} onBack={() => setStep({ at: 'pick' })} />)}
           {step.at === 'result' && <GiveOutcome key={step.result.ok ? 'ok' : step.result.key} result={step.result} agent={step.agent} fresh={step.fresh} onClose={onClose} onBack={() => setStep({ at: 'pick' })}

@@ -7,6 +7,7 @@ import type { QuotaObs } from './quota';
 import { SKIP_ACTION, skipOf, type SkipRequest } from './skipApproval';
 import { AGENT_COLOUR_NAMES } from '../themes/tokens';
 import { agentNameOf } from './agentNames';
+import { deviceLabel } from './devices';
 import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
@@ -216,11 +217,12 @@ function recordHandoff(v: View, row: agora.v1.TaskHandoffDeliveryChanged.$Proper
 
 export interface TaskReviewModel {
   revision: number;
+  reportRevision?: NonNullable<agora.v1.TaskReview.$Properties['reportRevision']>;
   state: 'pending' | 'accepted' | 'returned';
   decidedAtMs?: number;
 }
 
-function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties): void {
+function reviewOf(row: agora.v1.TaskReview.$Properties): TaskReviewModel | undefined {
   const revision = num(row.reportRevision);
   const states = agora.v1.TaskReviewState;
   const state = row.state === states.TASK_REVIEW_STATE_PENDING ? 'pending'
@@ -228,12 +230,51 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
     : row.state === states.TASK_REVIEW_STATE_RETURNED ? 'returned' : undefined;
   if (revision > 0 && state) {
     const decidedAtMs = num(row.decidedAtMs);
-    v.reviews.set(key, { revision, state, ...(decidedAtMs > 0 && decidedAtMs <= 8.64e15 ? { decidedAtMs } : {}) });
+    return { revision, state, ...(decidedAtMs > 0 && decidedAtMs <= 8.64e15 ? { decidedAtMs } : {}) };
   }
+}
+
+function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties): void {
+  const review = reviewOf(row);
+  if (review) v.reviews.set(key, review);
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
 export interface TaskV { anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface LocalBoardV {
+  writer: string;
+  projectId: string;
+  revision: bigint;
+  state: agora.v1.LocalTaskBoardState;
+  tasks: Map<string, agora.v1.LocalTaskBoardRow.$Properties>;
+}
+
+function localBoardKey(writer: string, projectId: string): string {
+  return JSON.stringify([writer, projectId]);
+}
+
+function recordLocalBoard(
+  v: View, writer: string, change: agora.v1.LocalTaskBoardChanged.$Properties,
+): void {
+  const projectId = change.projectId ?? '';
+  const revision = BigInt(change.revision?.toString() ?? '0');
+  if (!writer || writer === 'hub' || !projectId || revision <= 0n) return;
+  const states = agora.v1.LocalTaskBoardState;
+  const state = change.state ?? states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED;
+  const key = localBoardKey(writer, projectId);
+  const boards = (v.localReviewBoards ??= new Map());
+  const before = boards.get(key);
+  if (before && (before.state === states.LOCAL_TASK_BOARD_STATE_PROMOTED || revision < before.revision)) return;
+  if (before && revision === before.revision && state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED && state !== before.state) return;
+  const board = before ?? { writer, projectId, revision, state: states.LOCAL_TASK_BOARD_STATE_WRITABLE, tasks: new Map() };
+  board.revision = revision;
+  if (state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED) board.state = state;
+  if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) board.tasks.clear();
+  else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, change.upsert);
+  else if (change.removeTaskId) board.tasks.delete(change.removeTaskId);
+  boards.set(key, board);
+}
+
 export interface LeaseV { agentId: string; path: string; expiresAtMs: number }
 // `producer` is the machine that recorded it; `paired` marks a copy already matched with its twin (#905). `via` is the machine whose
 // word alone names the sender: a copy recorded by another machine than the sender's (a receiver's, or a forged one) that neither the
@@ -254,6 +295,7 @@ export interface View {
   reviews: Map<string, TaskReviewModel>;
   reviewProjects: Set<string>;
   tasks: Map<string, TaskV>; // the shared board's tasks seen since this window opened (ADR-0039)
+  localReviewBoards?: Map<string, LocalBoardV>;
   leases: Map<string, LeaseV>;
   withTerminal: Set<string>; // agents that have a terminal; the others (chat agents) are talked to with prompts
   // ADR-0053: agents forgotten while this window watched. The hub keeps them, hidden, so a later `AgentInterrupted` about one does not
@@ -366,7 +408,13 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   }
   for (const tm of s.terminals ?? []) if (tm.agentId) v.withTerminal.add(tm.agentId);
   for (const project of s.reviewEnabledProjectIds ?? []) v.reviewProjects.add(project);
+  for (const board of s.localReviewBoards ?? []) recordLocalBoard(v, board.nodeId ?? '', board);
   for (const t of s.tasks ?? []) {
+    if (t.localBoardNodeId) {
+      const board = v.localReviewBoards?.get(localBoardKey(t.localBoardNodeId, t.projectId ?? ''));
+      if (t.taskId && board && board.state !== agora.v1.LocalTaskBoardState.LOCAL_TASK_BOARD_STATE_PROMOTED) board.tasks.set(t.taskId, t);
+      continue;
+    }
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
     v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}),
       ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
@@ -457,7 +505,8 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     // ADR-0130 Amendment B: the hub hands this hint to this person's windows only, at the position the window is at.
     || ev.body === 'personalNoticesChanged'
   );
-  const replacing = pos === v.pos && (hubMetadata || ev.body === 'agentSessionConfig' || ev.body === 'agentCommands' || ev.body === 'agentQuotaObserved');
+  const replacing = pos === v.pos && (hubMetadata || ev.body === 'agentSessionConfig' || ev.body === 'agentCommands'
+    || ev.body === 'agentQuotaObserved' || ev.body === 'localTaskBoardChanged');
   if (pos <= v.pos && !replacing) return;
   v.pos = pos;
   const producer = ev.producerId ?? '';
@@ -835,6 +884,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       break;
     case 'taskReviewEnabled':
       if (producer === 'hub' && e.taskReviewEnabled.projectId) v.reviewProjects.add(e.taskReviewEnabled.projectId);
+      break;
+    case 'localTaskBoardChanged':
+      if (ev.localTaskBoardChanged) recordLocalBoard(v, producer, ev.localTaskBoardChanged);
       break;
     case 'taskReviewChanged': {
       const b = e.taskReviewChanged;
@@ -1285,7 +1337,15 @@ interface BoardTaskContext {
 export interface BoardTaskModel { machine?: { id: string; name: string }; ownerAvatar?: { kind: string; accent: string }; pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { id?: string; title: string }; subtasks?: SubtaskProgress }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
-export interface BoardModel { machineIds?: readonly string[]; projectId: string; project: string; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+export interface BoardModel { machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+
+export function boardKey(board: BoardModel): string {
+  return boardWriterKey(board.projectId, board.writer?.id);
+}
+
+export function boardWriterKey(projectId: string, writer?: string): string {
+  return JSON.stringify([projectId, writer ?? '']);
+}
 
 function anchoredContext(v: View, projectId: string, anchor: agora.v1.TaskAnchor.$Properties, workspaceIds: ReadonlyMap<string, string>): BoardTaskContext | undefined {
   const agentId = anchor.agentId ?? '';
@@ -1416,7 +1476,58 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     if (!project) continue; // a holder this window does not know (yet) has no project to show it under
     board(project).leases.push({ path: l.path, holder: label(l.agentId), expiresAtMs: l.expiresAtMs });
   }
-  return [...by.values()].sort((a, b) => a.project.localeCompare(b.project) || a.projectId.localeCompare(b.projectId));
+  const localModels: BoardModel[] = [];
+  const hostNames = new Map<string, number>();
+  if (v.localReviewBoards?.size) for (const [id, node] of v.nodes) {
+    if (!node.forgotten) {
+      const name = node.hostname || id;
+      hostNames.set(name, (hostNames.get(name) ?? 0) + 1);
+    }
+  }
+  for (const local of v.localReviewBoards?.values() ?? []) {
+    const states = agora.v1.LocalTaskBoardState;
+    const node = v.nodes.get(local.writer);
+    if (node?.forgotten || local.state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) continue;
+    const context = contexts.get(local.projectId);
+    const name = node?.hostname || local.writer;
+    const machine = { id: local.writer, name: (hostNames.get(name) ?? 0) > 1 ? deviceLabel(name, local.writer) : name };
+    const keyOf = (taskId: string) => JSON.stringify([local.projectId, local.writer, taskId]);
+    const progress = new Map<string, SubtaskProgress>();
+    for (const row of local.tasks.values()) {
+      if (!row.parentTaskId) continue;
+      const count = progress.get(row.parentTaskId) ?? { accepted: 0, total: 0 };
+      count.total += 1;
+      if (row.review?.state === agora.v1.TaskReviewState.TASK_REVIEW_STATE_ACCEPTED) count.accepted += 1;
+      progress.set(row.parentTaskId, count);
+    }
+    const tasks: BoardTaskModel[] = [];
+    for (const [taskId, row] of local.tasks) {
+      const ownerId = row.claimedByAgentId ?? '';
+      const owner = agents.get(ownerId);
+      const review = row.review && reviewOf(row.review);
+      if (review && row.review?.reportRevision != null) review.reportRevision = row.review.reportRevision;
+      const context = row.anchor ? anchoredContext(v, local.projectId, row.anchor, workspaceIds) : taskContext(v, local.projectId, owner);
+      const parent = row.parentTaskId && local.tasks.get(row.parentTaskId);
+      tasks.push({
+        id: keyOf(taskId), taskId, title: row.title ?? '', context,
+        status: review?.state === 'pending' ? 'review' : row.done ? 'done' : ownerId ? 'claimed' : 'open',
+        ...(review ? { review } : {}), owner: ownerId ? label(ownerId) : '',
+        ...(ownerId ? { ownerId, held: heldBy.get(ownerId) ?? [] } : {}),
+        ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}),
+        ownerState: owner?.state, ownerSkips: owner?.skipsPermissions,
+        ...(parent && row.parentTaskId ? { parent: { id: keyOf(row.parentTaskId), title: parent.title ?? '' } } : {}),
+        subtasks: progress.get(taskId),
+      });
+    }
+    localModels.push({
+      machineIds, projectId: local.projectId, project: context?.project || local.projectId,
+      writer: machine, reviewEnabled: true, frozen: local.state === states.LOCAL_TASK_BOARD_STATE_FROZEN,
+      folders: [...(context?.folders.values() ?? [])].filter(folder => folder.nodeId === local.writer),
+      tasks, leases: [],
+    });
+  }
+  return [...by.values(), ...localModels].sort((a, b) => a.project.localeCompare(b.project)
+    || a.projectId.localeCompare(b.projectId) || (a.writer?.id ?? '').localeCompare(b.writer?.id ?? ''));
 }
 
 export interface ProjectCost { label: string; microUsd: number }

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { setLanguage, t } from './i18n';
 import type { AgentTileModel } from './model';
-import type { ApprovalModel } from './net/view';
+import type { ApprovalModel, BoardModel } from './net/view';
 import { Console } from './components/Console';
 import { TerminalFloat } from './terminal/TerminalFloat';
 import { isMachinesHash, machineOfHash, machinesHash, paletteExtras, projectsOf, type PaletteExtras } from './net/paletteExtras';
@@ -31,6 +31,17 @@ describe('"Needs you" is never hidden', () => {
   it('the status bar count opens that panel', () => {
     expect(renderToStaticMarkup(<Console {...props} />)).toContain('1 needs you');
   });
+});
+
+it('keeps the assigned shared task in the agent list when the project also has a local board', () => {
+  const shared: BoardModel = { projectId: 'p1', project: 'shop', folders: [], leases: [],
+    tasks: [{ id: 'p1/t-1', title: 'The shared assignment', status: 'claimed', owner: 'A', ownerId: 'n1/a' }] };
+  const local: BoardModel = { ...shared, writer: { id: 'n2', name: 'other machine' },
+    tasks: [{ id: 'local-t-1', title: 'Other machine task', status: 'claimed', owner: 'A', ownerId: 'n2/a' }] };
+  const html = renderToStaticMarkup(<Console agents={[agent('n1/a', { state: 'working' })]} machines={[]} approvals={[]} messages={[]}
+    boards={[shared, local]} terminalFor={() => demoSource('x')} onOpen={noop} link="live" />);
+  expect(html).toContain('The shared assignment');
+  expect(html).not.toContain('Other machine task');
 });
 
 describe('the terminal\'s bottom area', () => {

@@ -17,7 +17,8 @@ export function ProjectBoard({ board, showIdentity, onOpen }: {
     <span className="grid min-w-0 flex-1 gap-0.5">
       <span dir="auto" className="truncate text-xs font-semibold text-ink" title={visible(board.project)}>{visible(board.project)}</span>
       {showIdentity && <span dir="ltr" className="break-all font-mono text-xs text-muted" title={visible(board.projectId)}>{visible(board.projectId)}</span>}
-      {machines > 0 && <span className="text-xs text-muted">{t('projects-machines', { count: machines })}</span>}
+      {board.writer ? <span className="truncate text-xs text-muted" dir="auto">{visible(board.writer.name)}</span>
+        : machines > 0 && <span className="text-xs text-muted">{t('projects-machines', { count: machines })}</span>}
     </span>
     <Tag>{t('projects-task-count', { count: board.tasks.length })}</Tag>
     <Icon name="chevron" className="size-3.5 shrink-0 text-muted rtl:rotate-180" />

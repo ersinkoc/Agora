@@ -6,6 +6,7 @@ import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
+import { boardKey as projectBoardKey } from '../net/view';
 import { agoShort } from '../net/time';
 import { agentDoing, buildingCounts, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
@@ -135,11 +136,11 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const route = routeKey ? routes.get(routeKey) : undefined;
   const scopedCampus = (pane === 'campus' || pane === 'github') && !!project && !route;
   const sceneBuildings = scopedCampus ? project.buildings : buildings;
-  const repositoryBoard = pane === 'github' ? boards.find((entry) => entry.projectId === project?.id) : undefined;
+  const repositoryBoard = pane === 'github' ? boards.find((entry) => !entry.writer && entry.projectId === project?.id) : undefined;
   const investigationTarget = pane === 'github' && investigation?.projectId === project?.id ? investigation : undefined;
   const investigationPoint = investigationTarget?.point;
   const investigationMachine = sceneBuildings.find(({ id }) => id === investigationTarget?.machine);
-  const board = boards.find((entry) => entry.projectId === openedBoard?.id);
+  const board = boards.find((entry) => projectBoardKey(entry) === openedBoard?.id);
   const building = buildings.find((entry) => entry.id === picked?.machine);
   const floor = building?.floors.find((entry) => entry.id === picked?.floor);
   const agent = floor?.agents.find((entry) => entry.id === picked?.agent);
@@ -150,7 +151,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     const place = id ? agents.get(id) : undefined;
     return place ? [place] : [];
   });
-  const taskBoard = floor?.projectId ? boards.find((entry) => entry.projectId === floor.projectId) : undefined;
+  const taskBoard = floor?.board ? boards.find((entry) => projectBoardKey(entry) === floor.board) : undefined;
   const tile = fleet.find((entry) => entry.id === agent?.id);
   const recalling = recallCues.flatMap((cue) => {
     const place = agents.get(cue.id);
@@ -187,6 +188,11 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     }
     setOpenedBoard({ id, trigger });
   }, []);
+  const openProjectBoard = (id: string, trigger: HTMLElement) => {
+    const board = boards.find((entry) => !entry.writer && entry.projectId === id)
+      ?? boards.find((entry) => entry.projectId === id);
+    if (board) void openBoard(projectBoardKey(board), trigger);
+  };
   const followInvestigation = (id: string, node?: string) => {
     if (!project || project.id !== id) return;
     const destinations = project.buildings.slice(0, CAMPUS_LIMIT).filter((entry) => entry.floors[0]?.hasBoard);
@@ -271,7 +277,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
           <div className="office-viewport" ref={host} data-scene-label={t(walking ? 'office-walk-scene' : 'office-scene')}>
             <div className="office-labels" ref={labels}>
               {!unavailable && investigationPoint && repositoryBoard && <button className="office-tag office-route-tag" data-point={investigationPoint}
-                type="button" hidden onClick={(event) => void openBoard(repositoryBoard.projectId, event.currentTarget)}>
+                type="button" hidden onClick={(event) => void openBoard(projectBoardKey(repositoryBoard), event.currentTarget)}>
                 <Icon name="board" /><span>{t('office-board')}{investigationMachine && <small>{visible(investigationMachine.name)}</small>}</span>
               </button>}
               {!unavailable && route && endpoints.map((place) => (
@@ -326,7 +332,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && floor.hasBoard && floor.tasks.length > 0
                 && <BoardTag point={boardKey(building.id, floor.id)} tasks={floor.tasks}
-                  onOpen={taskBoard ? (trigger) => void openBoard(taskBoard.projectId, trigger) : undefined} />}
+                  onOpen={taskBoard ? (trigger) => void openBoard(projectBoardKey(taskBoard), trigger) : undefined} />}
               {!unavailable && !walking && !route && building && floor && agent && spoken && !recalling.some((cue) => cue.id === agent.id) && <span className="office-speech-anchor" data-point={officeKey(building.id, floor.id, agent.id)} hidden aria-hidden="true">
                 <span className="office-speech">{visible(spoken).slice(0, 72)}</span>
               </span>}
@@ -417,13 +423,13 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
           </div>}
           {pane === 'github' ? <RepositoryOffice projects={projects} project={project} fleet={fleet}
             live={link === 'live'} loadHistory={loadHistory} board={repositoryBoard} onReport={reportRepository}
-            onInvestigated={followInvestigation} onBoard={(id, trigger) => void openBoard(id, trigger)}
+            onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
             route={route} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
-            }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={(id, trigger) => void openBoard(id, trigger)} />
+            }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
           : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
             selection={selection} route={route} onVisit={visit} onRoute={showRoute} /> :
           <PlaceSearch places={places} onVisit={visit}>
@@ -498,7 +504,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
             {floor && <section className="office-section">
               <div className="office-section-heading">
                 <h3>{t('office-board')}</h3>
-                {taskBoard && <button type="button" className="kit-btn kit-btn--sm" onClick={(event) => void openBoard(taskBoard.projectId, event.currentTarget)}>
+                {taskBoard && <button type="button" className="kit-btn kit-btn--sm" onClick={(event) => void openBoard(projectBoardKey(taskBoard), event.currentTarget)}>
                   {t('office-open-board')}
                 </button>}
               </div>
@@ -514,7 +520,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
               </div>}
             </section>}
           </PlaceSearch>}
-          {board && <BoardView key={board.projectId} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}
+          {board && <BoardView key={projectBoardKey(board)} board={board} onClose={() => setOpenedBoard(undefined)} returnFocus={openedBoard?.trigger} onNavigate={onBoardNavigate} />}
         </aside>
       </div>
     </div>

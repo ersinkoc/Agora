@@ -1,6 +1,6 @@
 import { machineKey, type AgentTileModel, type UiState } from '../model';
 import { taskSignals } from '../net/fleetMap';
-import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel, ProjectLocation } from '../net/view';
+import { boardKey, boardWriterKey, type ApprovalModel, type BoardModel, type BoardTaskModel, type MachineModel, type MessageModel, type ProjectLocation } from '../net/view';
 
 export interface OfficeAgent {
   id: string;
@@ -14,6 +14,7 @@ export interface OfficeAgent {
 
 export interface OfficeFloor {
   id: string;
+  board?: string;
   name: string;
   projectId?: string;
   hasBoard?: boolean;
@@ -69,13 +70,15 @@ export function officePlan(
   const byId = new Map(buildings.map((building) => [building.id, building]));
   const byLabel = new Map<string, OfficeBuilding | undefined>();
   for (const building of buildings) byLabel.set(building.name, byLabel.has(building.name) ? undefined : building);
-  const boardsByProject = new Map(boards.map((board) => [board.projectId, board]));
+  const boardsByKey = new Map(boards.map((board) => [boardKey(board), board]));
+  const boardFor = (project: string, machine: string) =>
+    boardsByKey.get(boardWriterKey(project, machine)) ?? boardsByKey.get(boardWriterKey(project));
   const pending = new Set(approvals.map((approval) => approval.agentId));
   const addFloor = (building: OfficeBuilding, id: string, name: string, projectId?: string) => {
     let floor = building.floors.find((entry) => entry.id === id);
     if (!floor) {
-      const board = projectId ? boardsByProject.get(projectId) : undefined;
-      floor = { id, name, projectId, hasBoard: !!board, agents: [], tasks: board?.tasks ?? [] };
+      const board = projectId ? boardFor(projectId, building.id) : undefined;
+      floor = { id, name, projectId, hasBoard: !!board, ...(board ? { board: boardKey(board) } : {}), agents: [], tasks: board?.tasks ?? [] };
       building.floors.push(floor);
     }
     return floor;
@@ -87,7 +90,7 @@ export function officePlan(
     const building = enrolledId ? byId.get(enrolledId) : byId.get(agent.id.split('/')[0] ?? '') ?? byLabel.get(machineKey(agent));
     if (!building) continue;
     const id = agent.projectId ? `project:${agent.projectId}` : `workspace:${agent.workspace}`;
-    const board = agent.projectId ? boardsByProject.get(agent.projectId) : undefined;
+    const board = agent.projectId ? boardFor(agent.projectId, building.id) : undefined;
     addFloor(building, id, agent.project || board?.project || agent.workspace, agent.projectId).agents.push({
       id: agent.id, name: agent.name, kind: agent.kind, terminal: agent.terminal, parentId: agent.parentId,
       state: pending.has(agent.id) ? 'needs-you' : agent.state,
@@ -98,6 +101,11 @@ export function officePlan(
     if (building) addFloor(building, `project:${location.projectId}`, location.name, location.projectId);
   }
   for (const board of boards) {
+    if (board.writer) {
+      const building = byId.get(board.writer.id);
+      if (building) addFloor(building, `project:${board.projectId}`, board.project, board.projectId);
+      continue;
+    }
     for (const folder of board.folders) {
       const building = byId.get(folder.nodeId);
       if (building) addFloor(building, `project:${board.projectId}`, board.project, board.projectId);

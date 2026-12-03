@@ -18,6 +18,7 @@ export function signedGrantMessage(nodeId: string, grantId: string, scope: strin
 
 // `agentSetMode` is `agent.set_mode` on the wire.
 export function commandName(key: string): string {
+  if (key === 'localTaskReviewDecide') return 'board.local_review.decide';
   const words = key.replace(/([A-Z])/g, ' $1').toLowerCase().split(' ');
   return `${words[0]}.${words.slice(1).join('_')}`;
 }
@@ -63,6 +64,7 @@ export function grantFor(body: Record<string, unknown>): GrantAsk | undefined {
     return agent ? { scope: `agent:${agent}`, commands: [name], kind: agentKind } : { scope: 'node', commands: [name], kind: 'other' };
   }
   if (key === 'agentStart' && inner.projectId) return { scope: `project:${inner.projectId}`, commands: [name], kind: 'start' };
+  if (key === 'localTaskReviewDecide' && inner.projectId) return { scope: `project:${inner.projectId}`, commands: [name], kind: 'other' };
   return { scope: 'node', commands: [name], kind: 'other' };
 }
 

@@ -1,5 +1,6 @@
 import { TaskAnchorAccess } from './components/TaskAnchor';
 import { BoardReviewContext } from './components/BoardReview';
+import { authorizeLocalReview } from './net/localReview';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
@@ -471,7 +472,7 @@ export function App() {
     await api.command(machine, { grantRevoke: { grantId: grant.id } });
   }, [api]);
   // The owner allowed it: sign the grant with this device's key, send it to the machine, then repeat what was refused (net/useGrantFlow.ts).
-  const grants = useGrantFlow({ command: api?.command, sign: device ? (node, ask) => signGrant(device, node, ask, Date.now()) : undefined });
+  const grants = useGrantFlow({ command: api?.command, device, sign: device ? (node, ask) => signGrant(device, node, ask, Date.now()) : undefined });
   const grantAsk = grants.question;
   // ADR-0061: this browser registers its key and name with the hub on every connection (a candidate for the person's machines, never
   // trust by itself), then follows the person's devices: which wait for an approval, which machines trust which.
@@ -757,7 +758,7 @@ export function App() {
   const readPickupFor = useMemo(() => (api && noticesOwner ? (projectId: string) => readPickup(api.command, projectId) : undefined), [api, noticesOwner, link === 'live']); // eslint-disable-line react-hooks/exhaustive-deps
   const boardPickup = useMemo<BoardPickupApi | undefined>(() => (api && readPickupFor ? {
     machines: (projectId) => {
-      const folders = boardList.find((b) => b.projectId === projectId)?.folders ?? [];
+      const folders = boardList.find((b) => b.projectId === projectId && !b.writer)?.folders ?? [];
       return [...new Map(folders.map((f) => [f.nodeId, { id: f.nodeId, name: f.machine }])).values()];
     },
     kinds: (projectId) => [...new Set(agents.flatMap((a) => (a.projectId === projectId && a.kind ? [a.kind] : [])))],
@@ -1027,7 +1028,7 @@ export function App() {
       // ADR-0150: Copy last reply: opens that agent and shows its last reply there; nothing is copied before Copy.
       ...(lastReplyAccess ? agents.filter((a) => lastReplyAccess.offered(a)).map((a) => ({ id: `reply-${a.id}`, label: t('palette-last-reply', { name: a.name }), run: () => { open(a.id); lastReplyAsk.ask(a.id); }, group: 'agents' as const, agent: { accent: a.accent, kind: a.kind || a.name } })) : []),
       // A Backlog task is a searchable object: choosing it opens "Give to an agent" for it (the dialog asks before anything is sent).
-      ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
+      ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id, writer) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id, writer)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
   }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1082,6 +1083,19 @@ export function App() {
       },
       decide: ownsMachines(role) && link === 'live' ? async (request) => {
         await api.command('', { taskReviewDecide: request });
+      } : undefined,
+      readLocal: async (writer, request) => {
+        const response = await api.command(writer, { localTaskReviewRead: request });
+        if (!response.taskReviewReport) throw new Error('task.review_stale');
+        return response.taskReviewReport;
+      },
+      localGrantPending: (writer, request) => {
+        const held = grantAsk?.body.localTaskReviewDecide;
+        return !!held && grantAsk?.node === writer && held.projectId === request.projectId && held.taskId === request.taskId
+          && held.reportRevision?.toString() === request.reportRevision?.toString();
+      },
+      decideLocal: ownsMachines(role) && link === 'live' && device ? async (writer, request) => {
+        await api.command(writer, { localTaskReviewDecide: await authorizeLocalReview(device, writer, request) });
       } : undefined,
     } : undefined}>
     <ShowAcceptedTasks.Provider value={role === 'owner'}>

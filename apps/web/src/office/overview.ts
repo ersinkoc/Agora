@@ -57,19 +57,20 @@ export function campusOverview(
     }
   }
 
-  // Boards are shared by all floors of the same project. Count each one from the board data.
+  // Count each board once and summarize its work under the project.
   const tasks = { open: 0, claimed: 0, review: 0 };
-  const work = boards.flatMap((board) => {
-    let count = 0;
-    let review = 0;
+  const byProject = new Map<string, { id: string; name: string; count: number; review: number }>();
+  for (const board of boards) {
+    const row = byProject.get(board.projectId) ?? { id: board.projectId, name: board.project, count: 0, review: 0 };
     for (const task of board.tasks) {
       if (task.status === 'done') continue;
       tasks[task.status]++;
-      count++;
-      if (task.status === 'review') review++;
+      row.count++;
+      if (task.status === 'review') row.review++;
     }
-    return count ? [{ id: board.projectId, name: board.project, count, review }] : [];
-  }).sort((a, b) => b.review - a.review || b.count - a.count || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    if (row.count) byProject.set(row.id, row);
+  }
+  const work = [...byProject.values()].sort((a, b) => b.review - a.review || b.count - a.count || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 
   const connections = new Map<string, CampusRoute>();
   const seen = new Set<string>();

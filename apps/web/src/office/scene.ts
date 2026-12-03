@@ -375,7 +375,7 @@ export class OfficeScene {
           this.walker.setObstacles(floorObstacles(desks.length));
           if (floor.hasBoard && floor.projectId) {
             const boardCenter = origin.clone().add(new Vector3(3.42, 0, -4.43));
-            this.addTarget({ machine: building.id, floor: floor.id }, boardCenter, new Vector3(4.46, 1.7, 0.24), 0.94, 0, floor.projectId);
+            this.addTarget({ machine: building.id, floor: floor.id }, boardCenter, new Vector3(4.46, 1.7, 0.24), 0.94, 0, floor.board ?? floor.projectId);
           }
         }
         // Put floor pointers on the open front edge so every floor can be entered from the building view.

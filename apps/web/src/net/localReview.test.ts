@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import Long from 'long';
+import { agora } from '../gen/agora.js';
 import { toHex } from './approval';
-import { localReviewMessage, signLocalReview } from './localReview';
+import { authorizeLocalReview, localReviewMessage, signLocalReview } from './localReview';
 
 interface Vector {
   name: string;
@@ -41,4 +43,19 @@ it('signs the chosen revision and decision with a fresh device authorization', a
   );
   expect(await verifies(localReviewMessage(writer, review, authorization))).toBe(true);
   expect(await verifies(localReviewMessage(writer, { ...review, decision: 'return' }, authorization))).toBe(false);
+});
+
+it('re-signs a grant retry with the exact report revision and a different nonce', async () => {
+  const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const device = { id: 'web-1', keys, publicKeyHex: '' };
+  const reportRevision = Long.fromString('9007199254740993', true);
+  const request = { projectId: 'project', taskId: 't-1', reportRevision, decision: agora.v1.TaskReviewDecision.TASK_REVIEW_DECISION_RETURN };
+  const sent = await authorizeLocalReview(device, 'laptop', request);
+  const retried = await authorizeLocalReview(device, 'laptop', sent);
+  expect(retried.authorization.nonce).not.toBe(sent.authorization.nonce);
+  expect(retried.reportRevision?.toString()).toBe('9007199254740993');
+  const message = localReviewMessage('laptop', { ...request, decision: 'return', reportRevision: 9007199254740993n }, retried.authorization);
+  expect(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, keys.publicKey,
+    retried.authorization.signature as BufferSource, message as BufferSource)).toBe(true);
+  await expect(authorizeLocalReview(device, 'laptop', { ...request, reportRevision: Long.UZERO })).rejects.toThrow('task.review_stale');
 });

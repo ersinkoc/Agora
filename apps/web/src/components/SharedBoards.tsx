@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { getLanguage, t } from '../i18n';
-import type { BoardModel, BoardTaskModel } from '../net/view';
+import { boardKey, type BoardModel, type BoardTaskModel } from '../net/view';
 import { BoardView } from './BoardView';
 import { Icon } from './Icon';
 import { ProjectBoard } from './ProjectBoard';
@@ -37,10 +37,10 @@ export function acceptedTaskNotices(boards: readonly BoardModel[]): AcceptedTask
 export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
   const owner = useContext(ShowAcceptedTasks);
   const notices = useMemo(() => owner ? acceptedTaskNotices(boards) : [], [boards, owner]);
-  const [opened, setOpened] = useState<{ projectId: string; trigger: HTMLButtonElement }>();
-  const active = opened && boards.find(board => board.projectId === opened.projectId);
+  const [opened, setOpened] = useState<{ key: string; trigger: HTMLButtonElement }>();
+  const active = opened && boards.find(board => boardKey(board) === opened.key);
   useEffect(() => { if (opened && !active) setOpened(undefined); }, [opened, active]);
-  const open = (projectId: string, trigger: HTMLButtonElement) => setOpened({ projectId, trigger });
+  const open = (board: BoardModel, trigger: HTMLButtonElement) => setOpened({ key: boardKey(board), trigger });
   const dateFormat = notices.length > 0 ? new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short' }) : undefined;
 
   // A machine's ID is needed only when more than one machine shares its name.
@@ -57,11 +57,12 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
           return <li key={`${task.id}/${revision}`}>
             <button type="button" aria-haspopup="dialog" title={t('board-accepted-open')}
               className="ide-row min-h-11 w-full items-center justify-between gap-2 px-2 py-1.5 text-start"
-              onClick={e => open(board.projectId, e.currentTarget)}>
+              onClick={e => open(board, e.currentTarget)}>
               <span className="grid min-w-0 gap-0.5">
                 <span dir="auto" className="truncate text-xs font-medium text-ink">{title}</span>
                 <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs text-muted">
                   <span dir="auto" className="truncate">{plain(board.project, OWNER_MAX)}</span>
+                  {board.writer && <span dir="auto" className="truncate">{plain(board.writer.name, OWNER_MAX)}</span>}
                   <time dateTime={date.toISOString()}>{dateFormat.format(date)}</time>
                 </span>
               </span>
@@ -71,7 +72,7 @@ export function SharedBoards({ boards }: { boards: readonly BoardModel[] }) {
         })}
       </ul>
     </details>}
-    {boards.map(board => <ProjectBoard key={board.projectId} board={board} showIdentity={(nameCounts.get(board.project) ?? 0) > 1} onOpen={trigger => open(board.projectId, trigger)} />)}
-    {active && <BoardView key={active.projectId} board={active} machines={machines} onClose={() => setOpened(undefined)} returnFocus={opened?.trigger} />}
+    {boards.map(board => <ProjectBoard key={boardKey(board)} board={board} showIdentity={(nameCounts.get(board.project) ?? 0) > 1} onOpen={trigger => open(board, trigger)} />)}
+    {active && <BoardView key={boardKey(active)} board={active} machines={machines} onClose={() => setOpened(undefined)} returnFocus={opened?.trigger} />}
   </div>;
 }

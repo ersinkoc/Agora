@@ -9,7 +9,7 @@ import { refusalKey } from './refusal';
 import { actsFreely } from '../components/sessionChoice';
 
 /** The task a "Give to an agent" is about. `key` is the board's own key (`<project>/<task>`), `taskId` the id the node knows. */
-export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string }
+export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string; writer?: string }
 
 /** What the window says once it tried: given now, given and waiting for the turn to end, or the locale key of the refusal. `grant`: the
  *  machine asked for the owner's permission first; it settles with the answer to the command that is sent again once it is allowed. */
@@ -65,22 +65,22 @@ export function useGiveSupport(): number {
 
 /** The agents a task can be given to: running agents of the task's project on a connected machine that may take it, helpers right under
  *  the agent that started them (ADR-0057). Plain terminals are not agents and agents of other projects are never offered. */
-export function giveCandidates(agents: readonly AgentTileModel[], projectId: string, online?: ReadonlySet<string>): { agent: AgentTileModel; depth: number }[] {
+export function giveCandidates(agents: readonly AgentTileModel[], projectId: string, online?: ReadonlySet<string>, writer?: string): { agent: AgentTileModel; depth: number }[] {
   if (!projectId) return [];
-  return helperTree(agents.filter((a) => canTake(a, projectId, online)));
+  return helperTree(agents.filter((a) => canTake(a, projectId, online, writer)));
 }
 
 /** Whether this agent may be given a task of `projectId` now. By its lifecycle, not its state word: a running agent whose last turn is
  *  Finished is between turns and takes it; a closed or interrupted one does not. */
-export function canTake(a: AgentTileModel, projectId: string, online?: ReadonlySet<string>): boolean {
+export function canTake(a: AgentTileModel, projectId: string, online?: ReadonlySet<string>, writer?: string): boolean {
   return !!projectId && a.projectId === projectId && !a.closed && !a.interrupted && !!a.machineId && (a.hostKind ?? a.kind) !== 'shell'
-    && (!online || online.has(a.machineId)) && offersGive(a.machineId);
+    && (!writer || writer === a.machineId) && (!online || online.has(a.machineId)) && offersGive(a.machineId);
 }
 
 /** Whether a new agent for a task of `projectId` can be started here (ADR-0095 step 3): the project has a folder on a connected machine
  *  that was not heard to lack `task.dispatch`, so the agent started there could be given the task. */
-export function canStartFor(projects: readonly { node: string; projectId: string }[], machines: readonly { id: string; online: boolean }[], projectId: string): boolean {
-  return !!projectId && projects.some((p) => p.projectId === projectId && offersGive(p.node) && machines.some((m) => m.id === p.node && m.online));
+export function canStartFor(projects: readonly { node: string; projectId: string }[], machines: readonly { id: string; online: boolean }[], projectId: string, writer?: string): boolean {
+  return !!projectId && projects.some((p) => p.projectId === projectId && (!writer || writer === p.node) && offersGive(p.node) && machines.some((m) => m.id === p.node && m.online));
 }
 
 /** Why an agent cannot be given a task of `projectId` now, as the locale key the dialog shows: its machine is not connected, or was heard
@@ -148,6 +148,7 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
 
 /** Sends the dispatch and says how it went; a refusal also teaches the window what the machine can do (`noteRefusal`). */
 export async function giveTask(command: Command, agent: AgentTileModel, task: GiveTask): Promise<GiveResult> {
+  if (task.writer && task.writer !== agent.machineId) return { ok: false, key: 'give-refused-other-project' };
   const { node, body } = giveRequest(agent, task);
   if (!node) return { ok: false, key: 'give-failed' };
   return run(command, node, body);
@@ -178,15 +179,16 @@ export async function resendGive(command: Command, node: string, body: CommandBo
 /** The board's tasks a person can give to an agent now, for the command palette: Backlog, with at least one agent to take it, or any
  *  Backlog task of a project the window can start a new agent for (`canStart`, ADR-0095 step 3). */
 export function givableTasks(
-  boards: readonly { projectId: string; project: string; tasks: readonly { id: string; taskId?: string; title: string; status: string }[] }[],
+  boards: readonly { projectId: string; project: string; writer?: { id: string }; frozen?: boolean; tasks: readonly { id: string; taskId?: string; title: string; status: string }[] }[],
   agents: readonly AgentTileModel[],
   online?: ReadonlySet<string>,
   max = 300,
-  canStart?: (projectId: string) => boolean,
+  canStart?: (projectId: string, writer?: string) => boolean,
 ): GiveTask[] {
   const out: GiveTask[] = [];
   for (const b of boards) {
-    if (!b.projectId || (!canStart?.(b.projectId) && giveCandidates(agents, b.projectId, online).length === 0)) continue;
+    if (!b.projectId || b.frozen || (!canStart?.(b.projectId, b.writer?.id)
+      && giveCandidates(agents, b.projectId, online, b.writer?.id).length === 0)) continue;
     for (const t of b.tasks) {
       if (t.status !== 'open') continue;
       out.push(giveTaskOf(b, t));
@@ -197,8 +199,9 @@ export function givableTasks(
 }
 
 /** A board card as the task to give. */
-export function giveTaskOf(b: { projectId: string; project: string }, t: { id: string; taskId?: string; title: string }): GiveTask {
-  return { key: t.id, projectId: b.projectId, taskId: t.taskId ?? t.id.slice(b.projectId.length + 1), project: b.project, title: t.title };
+export function giveTaskOf(b: { projectId: string; project: string; writer?: { id: string } }, t: { id: string; taskId?: string; title: string }): GiveTask {
+  return { key: t.id, projectId: b.projectId, taskId: t.taskId ?? t.id.slice(b.projectId.length + 1), project: b.project, title: t.title,
+    ...(b.writer ? { writer: b.writer.id } : {}) };
 }
 
 // Which task the "Give to an agent" dialog is open for. One at a time; the board's cards and the command palette open it.

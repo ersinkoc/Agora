@@ -16,6 +16,12 @@ describe('grants', () => {
     expect(commandName('filesWrite')).toBe('files.write');
   });
 
+  it('grants local Review permission for only the specified project', () => {
+    expect(grantFor({ localTaskReviewDecide: { projectId: 'p', taskId: 't-1' } })).toEqual({
+      scope: 'project:p', commands: ['board.local_review.decide'], kind: 'other',
+    });
+  });
+
   it('asks for one agent when typing, one project when starting, the machine otherwise', () => {
     expect(grantFor({ agentPrompt: { agentId: 'a-1', text: 'x' } })).toEqual({
       scope: 'agent:a-1', commands: ['agent.prompt'], kind: 'prompt',

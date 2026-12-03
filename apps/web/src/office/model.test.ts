@@ -16,6 +16,18 @@ const message = (fromId: string, toId: string, overrides: Partial<MessageModel> 
   ({ from: fromId, to: toId, fromId, toId, atMs: 1, body: 'hello', crossMachine: false, ...overrides });
 
 describe('Office projection', () => {
+  it('gives each local machine its own board and leaves other floors on the shared board', () => {
+    const shared = board([{ id: 't-1', title: 'shared', status: 'open', owner: '' }]);
+    const local = (id: string): BoardModel => ({
+      ...shared, writer: { id, name: 'same-name' }, folders: [],
+      tasks: [{ id: 't-1', title: id, status: 'open', owner: '' }],
+    });
+    const plan = officePlan([machine('a'), machine('b'), machine('c')], [],
+      [shared, local('a'), local('b')], []);
+    expect(plan.map(machine => [machine.id, machine.floors[0]?.board, machine.floors[0]?.tasks[0]?.title])).toEqual([
+      ['a', '["p","a"]', 'a'], ['b', '["p","b"]', 'b'], ['c', '["p",""]', 'shared'],
+    ]);
+  });
   it('groups the same project across enrolled machines, without merging duplicate hostnames', () => {
     const machines = [machine('a', 'same-name'), machine('b', 'same-name'), machine('c', 'quiet', false)];
     const approval: ApprovalModel = { id: 'b/ok', node: 'b', agentId: 'b/1', agentName: 'agent', action: 'write_file', localId: 'ok', detail: '', expiresAtMs: 0 };

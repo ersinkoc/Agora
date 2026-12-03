@@ -6,6 +6,8 @@ import type { agora } from '../gen/agora.js';
 import { declineGive, isGive, resendGive } from './give';
 import { grantFor, type GrantAsk } from './grant';
 import type { CommandBody } from './live';
+import { authorizeLocalReview } from './localReview';
+import type { Device } from './approval';
 
 /** `reason`: why Allow failed, as a locale key, when the machine said why (an untrusted device: `approval-not-trusted`). */
 export interface GrantQuestion { id: number; node: string; body: CommandBody; ask: GrantAsk; busy: boolean; failed: boolean; reason?: string }
@@ -19,7 +21,7 @@ export function grantFailureKey(e: unknown): string {
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 /** `sign` makes the grant (`signGrant` with this device's key); undefined when the window cannot sign (no hub link, no device key). */
-export interface GrantDeps { command?: Command; sign?: (node: string, ask: GrantAsk) => Promise<agora.v1.GrantCreate.$Properties> }
+export interface GrantDeps { command?: Command; sign?: (node: string, ask: GrantAsk) => Promise<agora.v1.GrantCreate.$Properties>; device?: Device }
 
 export function useGrantFlow(deps: GrantDeps) {
   const [question, setQuestion] = useState<GrantQuestion | undefined>();
@@ -56,7 +58,7 @@ export function useGrantFlow(deps: GrantDeps) {
 
   const allow = useCallback(async () => {
     const g = question;
-    const { command, sign } = latest.current;
+    const { command, sign, device } = latest.current;
     if (!g || busy.current) return;
     if (!command || !sign) { setQuestion((c) => c && { ...c, failed: true }); return; }
     busy.current = true;
@@ -64,12 +66,19 @@ export function useGrantFlow(deps: GrantDeps) {
     try {
       const grant = await sign(g.node, g.ask);
       await command(g.node, { grantCreate: grant });
+      if (g.body.localTaskReviewDecide) {
+        if (!device) throw new Error('client.sign');
+        const renewed = await authorizeLocalReview(device, g.node, g.body.localTaskReviewDecide);
+        if (live.current !== g.id) return;
+        await command(g.node, { localTaskReviewDecide: renewed });
+      }
       busy.current = false;
       // Belt and braces: dismissal is refused while busy, but only the question still being answered sends its command again.
       if (live.current !== g.id) return;
       live.current = undefined;
       open.current = false;
       setQuestion(undefined);
+      if (g.body.localTaskReviewDecide) return;
       // A task given to an agent: the answer goes to its dialog (sent, queued or the refusal).
       if (isGive(g.body)) await resendGive(command, g.node, g.body);
       // A resize is sent again with the next one, and a refused subscription is tried again on its own stream by the window: neither is

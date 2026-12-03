@@ -1,4 +1,5 @@
 import { toHex, type Device } from './approval';
+import { agora } from '../gen/agora.js';
 
 interface LocalReviewDecision {
   projectId: string;
@@ -33,4 +34,15 @@ export async function signLocalReview(device: Device, writer: string, request: L
     { name: 'ECDSA', hash: 'SHA-256' }, device.keys.privateKey, message as BufferSource,
   ));
   return { ...authorization, signature };
+}
+
+export async function authorizeLocalReview(device: Device, writer: string, request: agora.v1.LocalTaskReviewDecide.$Properties) {
+  const { projectId, taskId, reportRevision } = request;
+  const decisions = agora.v1.TaskReviewDecision;
+  const decision = request.decision === decisions.TASK_REVIEW_DECISION_ACCEPT ? 'accept'
+    : request.decision === decisions.TASK_REVIEW_DECISION_RETURN ? 'return' : undefined;
+  const revision = BigInt(reportRevision?.toString() ?? '0');
+  if (!projectId || !taskId || revision <= 0n || !decision) throw new Error('task.review_stale');
+  const authorization = await signLocalReview(device, writer, { projectId, taskId, reportRevision: revision, decision });
+  return { ...request, authorization };
 }

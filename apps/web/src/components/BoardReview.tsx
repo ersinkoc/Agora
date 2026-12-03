@@ -11,9 +11,14 @@ type Decision = agora.v1.TaskReviewDecision;
 export const BoardReviewContext = createContext<{
   read: (request: Read) => Promise<Report>;
   decide?: (request: Decide) => Promise<void>;
+  readLocal?: (writer: string, request: Read) => Promise<Report>;
+  decideLocal?: (writer: string, request: Decide) => Promise<void>;
+  localGrantPending?: (writer: string, request: Read) => boolean;
 } | undefined>(undefined);
 
-export function BoardReview({ projectId, taskId, review }: { projectId: string; taskId: string; review: TaskReviewModel }) {
+export function BoardReview({ projectId, taskId, review, writer, frozen }: {
+  projectId: string; taskId: string; review: TaskReviewModel; writer?: string; frozen?: boolean;
+}) {
   const api = useContext(BoardReviewContext);
   const [report, setReport] = useState<Report>();
   const [busy, setBusy] = useState(false);
@@ -28,10 +33,12 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
     setBusy(false);
     setProblem(undefined);
     setSubmitted(false);
-  }, [projectId, taskId, review.revision]);
+  }, [projectId, taskId, writer, (review.reportRevision ?? review.revision).toString()]);
   useEffect(() => () => { reqGen.current++; busyRef.current = false; }, []);
-  if (!api) return null;
-  const request = { projectId, taskId, reportRevision: review.revision };
+  if (!api || (writer && !api.readLocal)) return null;
+  const request = { projectId, taskId, reportRevision: review.reportRevision ?? review.revision };
+  const mayDecide = !frozen && (writer ? !!api.decideLocal : !!api.decide);
+  const awaitingGrant = !!writer && !!api.localGrantPending?.(writer, request);
 
   async function read() {
     if (!api || busyRef.current) return;
@@ -40,7 +47,7 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
     setBusy(true);
     setProblem(undefined);
     try {
-      const next = await api.read(request);
+      const next = writer ? await api.readLocal?.(writer, request) : await api.read(request);
       if (reqGen.current === gen) setReport(next);
     }
     catch {
@@ -52,16 +59,17 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
   }
 
   async function decide(decision: Decision) {
-    if (!api?.decide || !report || busyRef.current || submitted || review.state !== 'pending') return;
+    if (!api || !mayDecide || !report || busyRef.current || submitted || awaitingGrant || review.state !== 'pending') return;
     const gen = ++reqGen.current;
     busyRef.current = true;
     setBusy(true);
     setProblem(undefined);
     try {
-      await api.decide({ ...request, decision });
+      if (writer) await api.decideLocal?.(writer, { ...request, decision });
+      else await api.decide?.({ ...request, decision });
       if (reqGen.current === gen) setSubmitted(true);
-    } catch {
-      if (reqGen.current === gen) setProblem('decision');
+    } catch (error) {
+      if (reqGen.current === gen && (error as { code?: string })?.code !== 'approval.grant_required') setProblem('decision');
     }
     finally {
       if (reqGen.current === gen) { busyRef.current = false; setBusy(false); }
@@ -77,10 +85,10 @@ export function BoardReview({ projectId, taskId, review }: { projectId: string; 
       {!!report.refs?.length && <ul className="m-0 grid gap-1 break-all ps-4 text-xs text-muted">
         {report.refs.map((ref, i) => <li key={i} dir="auto">{visible(ref)}</li>)}
       </ul>}
-      {api.decide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
-        <button type="button" className="kit-btn kit-btn--ghost min-h-11" disabled={busy || submitted}
+      {mayDecide && review.state === 'pending' && <div className="flex flex-wrap gap-1">
+        <button type="button" className="kit-btn kit-btn--ghost min-h-11" disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_RETURN)}>{t('board-review-return')}</button>
-        <button type="button" className="kit-btn kit-btn--primary min-h-11" disabled={busy || submitted}
+        <button type="button" className="kit-btn kit-btn--primary min-h-11" disabled={busy || submitted || awaitingGrant}
           onClick={() => void decide(decisions.TASK_REVIEW_DECISION_ACCEPT)}>{t('board-review-accept')}</button>
       </div>}
     </>}

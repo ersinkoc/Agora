@@ -76,9 +76,11 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-function Card({ task, projectId, give, review, column, onNavigate, selected, onSelect, onParent, colours }: {
+function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours }: {
   task: BoardTaskModel;
   projectId: string;
+  writer?: string;
+  frozen?: boolean;
   give?: BoardModel;
   review?: boolean;
   column: boolean;
@@ -118,7 +120,7 @@ function Card({ task, projectId, give, review, column, onNavigate, selected, onS
       {(task.status === 'claimed' || task.status === 'review') && !!task.held?.length && <HeldFiles paths={task.held} />}
       <div ref={actions} id={actionsId} role="group" aria-label={t('board-card-actions')} className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
-        {task.review && task.taskId && <BoardReview key={task.review.revision} projectId={projectId} taskId={task.taskId} review={task.review} />}
+        {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
         {review && task.status === 'open' && task.taskId && <PickupMark projectId={projectId} taskId={task.taskId} marked={!!task.pickup} />}
         {task.handoffs && <div className="w-full"><BoardHandoffs deliveries={task.handoffs} /></div>}
@@ -221,7 +223,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
     setReveal({ id });
   };
   const lanes = lanesOf(board.tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
-  const canGive = useCanGive(board.projectId);
+  const canGive = useCanGive(board.projectId, board.writer?.id);
   if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
@@ -240,9 +242,9 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
               className="grid min-w-0 content-start gap-2 rounded-m border border-line p-2">
               <LaneHead lane={lane} id={headId} colours={colours} />
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
-                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} onNavigate={onNavigate} column={lane.by !== 'column'}
+                {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
                   selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
-                  give={canGive && task.status === 'open' ? board : undefined} review={board.reviewEnabled} />)}
+                  give={canGive && !board.frozen && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />)}
               </ul>}
               {lane.total > lane.cards.length && <button type="button" className="kit-btn kit-btn--ghost kit-btn--sm" onClick={() => setShown({ ...shown, [lane.id]: (shown[lane.id] ?? COLUMN_PAGE) + COLUMN_PAGE })}>
                 {t('board-show-more', { count: lane.cards.length, total: lane.total })}
@@ -270,9 +272,10 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   const id = useId();
   const notices = useContext(BoardNoticesContext);
   const pickup = useContext(BoardPickupContext);
+  const github = useContext(ProjectGitHubContext);
   const tabs: ProjectTab[] = ['tasks', 'workspaces'];
-  if (useContext(ProjectGitHubContext)) tabs.push('github');
-  if (board.reviewEnabled && (notices || pickup)) tabs.push('settings');
+  if (!board.writer && github) tabs.push('github');
+  if (!board.writer && board.reviewEnabled && (notices || pickup)) tabs.push('settings');
   const [selected, setSelected] = useState<ProjectTab>('tasks');
   const active = tabs.includes(selected) ? selected : 'tasks';
   return (
@@ -299,6 +302,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
           <header className="flex flex-none items-center gap-3 border-b border-line px-4 py-3">
             <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" className="size-4" /></span>
             <Dialog.Title dir="auto" className="m-0 min-w-0 flex-1 truncate text-base font-semibold tracking-normal text-ink normal-case">{visible(board.project)}</Dialog.Title>
+            {board.writer && <span className="truncate text-xs text-muted" dir="auto">{visible(board.writer.name)}</span>}
             <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')} title={t('diff-close')}><Icon name="close" /></Dialog.Close>
           </header>
           <div role="tablist" aria-label={t('projects-tabs')} className="flex shrink-0 overflow-x-auto border-b border-line bg-surface-1" onKeyDown={(e) => {

@@ -40,6 +40,12 @@ const useFolder = (scope: ParentNode) => { const b = button('Use this folder', s
 const click = (el: Element | null | undefined) => { if (!el) throw new Error('missing element'); act(() => { (el as HTMLElement).click(); }); };
 
 describe('Give to an agent on the board', () => {
+  it('only offers the local writer as a destination for a local task', () => {
+    const local = { ...board([task('1', 'open')]), writer: { id: 'n1', name: 'laptop' } };
+    expect(givableTasks([local], [agent('n2/a')])).toEqual([]);
+    expect(givableTasks([local], [agent('n1/a'), agent('n2/a')])[0]?.writer).toBe('n1');
+    expect(giveCandidates([agent('n1/a'), agent('n2/a')], 'p', undefined, 'n1').map(c => c.agent.id)).toEqual(['n1/a']);
+  });
   it('is offered on Backlog cards only', () => {
     render(<GiveContext.Provider value={api([agent('n1/a-1')])}><BoardColumns board={board([task('1', 'open'), task('2', 'claimed'), task('3', 'done'), task('4', 'open')])} /></GiveContext.Provider>);
     const actions = [...host.querySelectorAll('button')].filter((b) => b.textContent === 'Give to an agent');
