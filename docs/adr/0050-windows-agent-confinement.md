@@ -79,7 +79,9 @@ grant the logon SID (and `RESTRICTED`) what a program that loads user32 needs, s
 long as it runs: `0x20060` on the station (`READ_CONTROL`, `WINSTA_ACCESSGLOBALATOMS`, `WINSTA_EXITWINDOWS`) and `0x83` on the desktop
 (`DESKTOP_READOBJECTS`, `DESKTOP_WRITEOBJECTS`, `DESKTOP_CREATEWINDOW`), measured bit by bit (dropping any of the first five fails the
 start of `node` and `git`; `DESKTOP_CREATEWINDOW` lets a message-only window be made). Not the clipboard, the screen, hooks, switching,
-nor the right to change either object's permissions. The entries are written to the confinement ledger before they are added (one
+nor the right to change either object's permissions. `WINSTA_EXITWINDOWS` likely lets the agent log the user off (no privilege is
+needed for that), which ends the session's node, holder and shell: a residual of T100, as it was with the logon SID, and not tried.
+A grant that cannot be made refuses the start (`agent.sandbox_unavailable`, reason `window_station_refused`). The entries are written to the confinement ledger before they are added (one
 `#window` line with the session, station, desktop and SID, after every other line), taken back when the agent ends unless a relaunch
 still uses them, and after a crash at the node's next start (a line of another session, or an entry already gone, counts as done).
 Amendment B, 4 is unchanged: a write grant to the logon SID is still refused before start, though no confined token holds it now.
@@ -97,8 +99,9 @@ Under (b) `node`, `git` and `python` start; Git's `sh`/`bash` fails as under bot
 as it did before (it reads `HKCU`); until the person decides whether to grant the agent's SID read on the keys it needs (that edits the
 user's `HKCU` permissions; `docs/backlog/follow-ups.md`), a confined Shell uses `cmd`, and `agora doctor` says why. Tests:
 `winconfine` (the restricting list, T100 against a normally started DACL, the window entries going with the agent and after a crash,
-the stop event) and `winsandbox` (T100, `HKCU` with a machine key as control, `Local\` names and a user32 program starting; each red
-without the change).
+a line of another session left alone, a ledger kept when an object cannot be opened, the stop event) and `winsandbox` (T100, `HKCU`
+with a machine key as control, `Local\` names and a user32 program starting). Each is red without the change, except `HKCU`, which
+the logon SID already kept closed: it is red under `RESTRICTED`.
 
 **What changes.** Decision 1 and Amendment B, 1: the restricting SIDs become the agent's SID, `Everyone`, `Users` and `RESTRICTED`
 (`S-1-5-12`), no longer the logon SID. Amendment B, 4: the refusal before start refuses a write grant to `RESTRICTED` where it refused

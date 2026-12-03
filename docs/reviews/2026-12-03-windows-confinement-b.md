@@ -49,6 +49,14 @@ own work folder only, Low integrity and its own agent SID, from a process outsid
   name are refused. Git's `sh`/`bash` fails under (b) as under the logon SID and `RESTRICTED` (msys's `\BaseNamedObjects`
   directory, 0xC0000022: the Low-integrity limit of ADR-0105). For reference, the session's `WinSta0` grants `RESTRICTED`
   `0xF037F` and AppContainers `0x20327`.
+- `WINSTA_EXITWINDOWS` (measured again for the review): without it (`0x20020`) `node`, `git` and the message-window probe fail
+  to start, `cmd` starts. It likely lets the agent log the user off (`ExitWindowsEx` with `EWX_LOGOFF` needs no privilege), which
+  ends the node, the holder and the shell with the session: a T100 residual the logon SID had too. Not tried on a live session.
+- The entries are added and taken back by reading the station's or desktop's DACL, changing it and writing it back. Agora's own
+  starts and ends do that one at a time (the confinement ledger's lock), but another program that changes the same DACL at the same
+  moment (the secondary logon service, `runas`) could have its change, or this one, overwritten. Not seen; recovery takes back an
+  agent entry left behind, and a grant lost before the agent starts refuses the start (one lost later leaves the agent's new
+  programs that load user32 unable to start).
 - Not measured here: real agents under (b) (t-799).
 
 Built as (b) with the ledger cleanup, these masks and tests for the three probes plus a user32 program starting, with a correction to

@@ -1487,8 +1487,9 @@ impl WindowObject {
         let mut ea: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
         ea.grfAccessPermissions = mask;
         ea.grfAccessMode = if grant { GRANT_ACCESS } else { REVOKE_ACCESS };
-        ea.grfInheritance = 0; // NO_INHERITANCE
-                               // SAFETY: `sid` outlives the call that reads the trustee.
+        // NO_INHERITANCE: window objects do not pass entries on.
+        ea.grfInheritance = 0;
+        // SAFETY: `sid` outlives the call that reads the trustee.
         unsafe { BuildTrusteeWithSidW(&mut ea.Trustee, sid) };
         let mut new_dacl: *mut ACL = null_mut();
         // SAFETY: one entry, the old DACL (valid while `sd` lives) and an out pointer.
@@ -1597,9 +1598,10 @@ struct WindowGrant {
     objects: Vec<WindowObject>,
 }
 
-/// Takes the entries of `sid` back from the window objects a `#window` line names (`rest`: what follows the mark). One of another
-/// session, of another window station than this process's, or one that cannot be opened is gone with its session, or out of reach
-/// and gone when that session ends: counted as done. Only a change that fails counts as not done.
+/// Takes the entries of `sid` back from the window objects a `#window` line names (`rest`: what follows the mark). A line of another
+/// session or of another window station than this process's is gone with its session, or out of reach and gone when that session
+/// ends: counted as done. On this session's own station, an object that cannot be opened or changed counts as not done, so the
+/// ledger is kept and tried again.
 fn recover_window_line(rest: &str) -> bool {
     let mut parts = rest.split('\t');
     let (Some(session), Some(station), Some(desktop), Some(sid), None) = (
@@ -1627,12 +1629,14 @@ fn recover_window_line(rest: &str) -> bool {
     for object in [
         WindowObject::station(station),
         WindowObject::desktop(desktop),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if object.has_entry(sid.0) && object.change(sid.0, 0, false).is_err() {
-            done = false;
+    ] {
+        match object {
+            Ok(object) => {
+                if object.has_entry(sid.0) && object.change(sid.0, 0, false).is_err() {
+                    done = false;
+                }
+            }
+            Err(_) => done = false,
         }
     }
     done
@@ -1836,12 +1840,15 @@ impl Confinement {
             .as_ref()
             .and_then(|l| l.text().ok())
             .unwrap_or_default();
-        // t-817 (b): the window station and desktop the agent starts on. Names that cannot be read (no window station) leave the
-        // entries out, as below.
-        let window_names = own_window_names().ok();
-        let window_text = window_names
-            .as_ref()
-            .map(|(station, desktop)| window_line(this_session(), station, desktop, &sid_text));
+        // t-817 (b): the window station and desktop the agent starts on. Names that cannot be read (no window station) refuse the
+        // start before anything is changed: the agent's programs that load user32 could not start there.
+        let (station, desktop) = own_window_names().map_err(|e| {
+            if first_time_left_out(Path::new("<window station>")) {
+                eprintln!("agora-platform: confinement: window station not found: {e}");
+            }
+            refused(SandboxRefusal::WindowStationRefused)
+        })?;
+        let window_text = window_line(this_session(), &station, &desktop, &sid_text);
         write_ledger(
             &ledger,
             &Plan {
@@ -1851,7 +1858,7 @@ impl Confinement {
                 labels: &labels,
                 logon: &logon_text,
                 sockets: &socket_plan,
-                window: window_text.as_deref(),
+                window: Some(&window_text),
             },
         )?;
         let mut confinement = Self {
@@ -1959,32 +1966,40 @@ impl Confinement {
         }
         // t-817 (b): the token holds no logon SID, so the window station and desktop, which grant the logon SID, would refuse the
         // agent's programs that load user32 (`node`, `git`; `cmd` starts all the same). Its own SID gets the least they need there, for
-        // as long as it runs. One that cannot be opened or changed (a station of another session, a node with none) is left out and
-        // said once: the agent gets less, never more, and its programs that need it fail to start.
-        if let (Some((station, desktop)), Some(line)) = (window_names, window_text) {
-            let sid = confinement.sid.0;
-            let grant = confinement.window.insert(WindowGrant {
-                line,
-                objects: Vec::new(),
+        // as long as it runs. One that cannot be opened or changed refuses the start (`window_station_refused`), said once per object:
+        // started without it, those programs would die at start.
+        let sid = confinement.sid.0;
+        let grant = confinement.window.insert(WindowGrant {
+            line: window_text,
+            objects: Vec::new(),
+        });
+        for (object, mask, place) in [
+            (
+                WindowObject::station(&station),
+                WINSTA_MASK,
+                station.clone(),
+            ),
+            (
+                WindowObject::desktop(&desktop),
+                DESKTOP_MASK,
+                format!("{station}\\{desktop}"),
+            ),
+        ] {
+            // Recorded before it is changed, so `drop` takes back a change that went half through.
+            let changed = object.and_then(|o| {
+                grant.objects.push(o);
+                grant
+                    .objects
+                    .last()
+                    .map_or(Ok(()), |o| o.change(sid, mask, true))
             });
-            for (object, mask) in [
-                (WindowObject::station(&station), WINSTA_MASK),
-                (WindowObject::desktop(&desktop), DESKTOP_MASK),
-            ] {
-                // Recorded before it is changed, so `drop` takes back a change that went half through.
-                let changed = object.and_then(|o| {
-                    grant.objects.push(o);
-                    grant
-                        .objects
-                        .last()
-                        .map_or(Ok(()), |o| o.change(sid, mask, true))
-                });
-                if let Err(e) = changed {
-                    let place = format!("{station}\\{desktop}");
-                    if first_time_left_out(Path::new(&place)) {
-                        eprintln!("agora-platform: confinement: window station entry on {place} left out: {e}");
-                    }
+            if let Err(e) = changed {
+                if first_time_left_out(Path::new(&place)) {
+                    eprintln!(
+                        "agora-platform: confinement: no entry could be added on {place}: {e}"
+                    );
                 }
+                return Err(refused(SandboxRefusal::WindowStationRefused));
             }
         }
         confinement.token = restricted_token(&confinement.sid)?;
@@ -2006,11 +2021,19 @@ impl Drop for Confinement {
         let mut all_removed = true;
         let _lock = LedgerLock::acquire();
         // The window station and desktop entries (t-817 (b)), unless a relaunch of the same agent (same SID) still uses them.
+        // When an object could not be opened at the start (its entry may have gone on all the same), it is taken back by name.
         if let Some(window) = &self.window {
             if !line_in_use_elsewhere(&window.line, &self.ledger) {
-                for object in &window.objects {
-                    if object.has_entry(self.sid.0) && object.change(self.sid.0, 0, false).is_err()
-                    {
+                if window.objects.len() == 2 {
+                    for object in &window.objects {
+                        if object.has_entry(self.sid.0)
+                            && object.change(self.sid.0, 0, false).is_err()
+                        {
+                            all_removed = false;
+                        }
+                    }
+                } else if let Some((_, rest)) = window.line.split_once('\t') {
+                    if !recover_window_line(rest) {
                         all_removed = false;
                     }
                 }
@@ -3338,16 +3361,21 @@ mod tests {
     }
 
     /// A `#window` line of another logon session (its window station is gone with it, or out of reach) is done: recovery drops the
-    /// ledger instead of keeping it for good.
+    /// ledger instead of keeping it for good, and leaves this session's objects alone, even an entry of that very SID here.
     #[test]
     fn recovery_counts_another_sessions_window_line_as_done() {
         let root = scratch("window-other");
         let ledgers = root.join("ledgers");
+        let sid_text = random_sid_string().unwrap();
+        let sid = Sid::from_string(&sid_text).unwrap();
+        let (station, desktop) = own_window_names().unwrap();
+        let object = WindowObject::station(&station).unwrap();
+        object.change(sid.0, WINSTA_MASK, true).unwrap();
         let line = window_line(
             this_session().wrapping_add(1000),
-            "WinSta0",
-            "Default",
-            &random_sid_string().unwrap(),
+            &station,
+            &desktop,
+            &sid_text,
         );
         std::fs::write(
             ledgers.join("other.acl"),
@@ -3355,9 +3383,39 @@ mod tests {
         )
         .unwrap();
         recover_in(&ledgers);
+        let kept = object.has_entry(sid.0);
+        let _ = object.change(sid.0, 0, false);
         let left = files_in(&ledgers);
         let _ = std::fs::remove_dir_all(&root);
+        assert!(
+            kept,
+            "recovery changed this session's station for another session's line"
+        );
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// On this session's own window station, an object a `#window` line names that cannot be opened is not counted as done: its entry
+    /// may still be there, so the ledger is kept and tried again. Here, a desktop of that name does not exist.
+    #[test]
+    fn recovery_keeps_a_ledger_whose_window_object_cannot_be_opened() {
+        let root = scratch("window-unopened");
+        let ledgers = root.join("ledgers");
+        let (station, _) = own_window_names().unwrap();
+        let line = window_line(
+            this_session(),
+            &station,
+            "agora-no-such-desktop",
+            &random_sid_string().unwrap(),
+        );
+        std::fs::write(
+            ledgers.join("unopened.acl"),
+            format!("{ENDED_OWNER}\n{line}\n"),
+        )
+        .unwrap();
+        recover_in(&ledgers);
+        let left = files_in(&ledgers);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(left.len(), 1, "{left:?}");
     }
 
     #[test]

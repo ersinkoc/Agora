@@ -2193,6 +2193,9 @@ pub enum SandboxRefusal {
     /// that other place too (#571). Windows: a regular file in the agent's worktree, outside `node_modules`, `target` and `.git`, whose
     /// links are made on purpose by package stores and git.
     WritableHasLinks,
+    /// Windows (t-817): the agent's SID could not be given its entry on the window station or desktop it would start on (or this
+    /// process has none), so its programs that load user32 could not start.
+    WindowStationRefused,
 }
 
 impl SandboxRefusal {
@@ -2205,6 +2208,7 @@ impl SandboxRefusal {
             Self::WorktreeNotFolder => "worktree_not_folder",
             Self::WritableIsLink => "writable_is_link",
             Self::WritableHasLinks => "writable_has_links",
+            Self::WindowStationRefused => "window_station_refused",
         }
     }
 }
