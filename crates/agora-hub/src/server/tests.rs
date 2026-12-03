@@ -139,15 +139,20 @@ mod snapshot_budget_tests {
                 parent_task_id: "t-2".into(),
             }),
         );
-        let result = snapshot(&view);
-        assert_eq!(result.encoded_len(), DEFAULT_MAX_PAYLOAD);
-        assert!(result.review_enabled_project_ids.is_empty());
-        assert!(result.tasks[0].review.is_none());
-        assert!(!result.tasks[0].done);
-        assert!(result.tasks[0].parent_task_id.is_none());
-        assert!(matches!(task_metadata_overflow(&view, &result).last(),
-            Some(Body::TaskParentLinked(link)) if link.task_id == "t-1" && link.parent_task_id == "t-2"
-        ));
+        // The project's Review mark cannot follow the snapshot, so it is fitted before the tasks (G020 follow-up): it takes the room the
+        // task had, and the task follows the snapshot at its position with its review and its parent.
+        let (result, events) = fitted_snapshot(&view, SNAPSHOT_POS, true, None);
+        assert!(result.encoded_len() <= DEFAULT_MAX_PAYLOAD);
+        assert_eq!(result.review_enabled_project_ids, ["p"]);
+        assert!(result.tasks.is_empty());
+        let bodies: Vec<_> = events.iter().filter_map(|e| e.body.as_ref()).collect();
+        assert!(bodies
+            .iter()
+            .any(|b| matches!(b, Body::TaskChanged(t) if t.task_id == "t-1" && !t.done)));
+        assert!(
+            bodies.iter().any(|b| matches!(b,
+            Body::TaskParentLinked(link) if link.task_id == "t-1" && link.parent_task_id == "t-2"))
+        );
     }
 
     #[test]
@@ -416,6 +421,53 @@ mod snapshot_budget_tests {
         for e in &events {
             assert!(p(e) > DEFAULT_MAX_PAYLOAD - 8, "event of {} bytes", p(e));
         }
+    }
+
+    /// G020 follow-up: a board big enough to fill the frame does not crowd out what cannot follow the snapshot. The recent messages
+    /// (their own 256 KiB at most) are fitted before the tasks, so every one of them is in the snapshot; the tasks that do not fit
+    /// follow it as events, and every task still arrives.
+    #[test]
+    fn a_big_board_does_not_crowd_out_the_recent_messages() {
+        let mut view = fixture("");
+        let mut pos = 10;
+        let mut said = Vec::new();
+        for i in 0..20 {
+            pos += 1;
+            said.push(
+                say(
+                    &mut view,
+                    pos,
+                    "n1",
+                    "n1/sender",
+                    &format!("note {i} {}", "m".repeat(2_000)),
+                )
+                .pos,
+            );
+        }
+        // Short tasks, far more than the frame left after the fixture's padding can hold.
+        for i in 0..20_000 {
+            pos += 1;
+            record(
+                &mut view,
+                pos,
+                crate::ca::RESERVED_HUB_ID,
+                hub_task(&format!("t-{i}"), format!("task {i}")),
+            );
+        }
+        let (snapshot, events) = fitted_snapshot(&view, pos, true, None);
+        assert_frames_fit(&snapshot, &events, pos);
+        let kept: Vec<u64> = snapshot.recent_messages.iter().map(|m| m.pos).collect();
+        assert_eq!(kept, said, "every recent message is in the snapshot");
+        let (tasks, _) = received(&snapshot, &events);
+        assert_eq!(
+            tasks.len(),
+            20_000,
+            "every task arrives, in the snapshot or after it"
+        );
+        assert!(
+            snapshot.tasks.len() < 20_000,
+            "the board did not all fit: the test needs a bigger board"
+        );
     }
 
     /// G020 follow-up: when the lists without a fitting of their own are over the frame, every pending approval is still in the

@@ -435,6 +435,51 @@ pub(super) fn fitted_snapshot(
     }
     fit_core(&mut snapshot);
     let mut remaining = DEFAULT_MAX_PAYLOAD.saturating_sub(snapshot.encoded_len());
+    // G020 follow-up: what has no way to arrive after the snapshot is fitted first: the projects with Review on, the handoff deliveries
+    // (the open ones first) and the recent messages (at most their own 256 KiB). Tasks and leases come after them: what of those does not
+    // fit follows the snapshot as the hub's events, so a big board no longer crowds the messages out.
+    for project in &view.review_projects {
+        let size = prost::encoding::key_len(14)
+            + prost::encoding::encoded_len_varint(project.len() as u64)
+            + project.len();
+        if size <= remaining {
+            remaining -= size;
+            snapshot.review_enabled_project_ids.push(project.clone());
+        }
+    }
+    if owner {
+        let mut statuses: Vec<_> = view.handoff_deliveries.values().collect();
+        statuses.sort_unstable_by_key(|(seq, status)| {
+            (crate::handoff::is_settled(status), std::cmp::Reverse(*seq))
+        });
+        let mut selected = Vec::new();
+        for (seq, status) in statuses {
+            let len = status.encoded_len();
+            let size = prost::encoding::key_len(13)
+                + prost::encoding::encoded_len_varint(len as u64)
+                + len;
+            if size <= remaining {
+                remaining -= size;
+                selected.push((*seq, status.clone()));
+            }
+        }
+        selected.sort_unstable_by_key(|(seq, _)| *seq);
+        snapshot.task_handoff_deliveries = selected.into_iter().map(|(_, status)| status).collect();
+    }
+    if !recent_messages.is_empty() {
+        // Each size includes the repeated field's tag and length. Keep the newest messages that fit, then send them oldest first.
+        for message in recent_messages.iter().rev() {
+            if message.size > remaining {
+                break;
+            }
+            remaining -= message.size;
+            snapshot.recent_messages.push(v1::PositionedEvent {
+                pos: message.pos,
+                event: Some(message.event.clone()),
+            });
+        }
+        snapshot.recent_messages.reverse();
+    }
     // G020: tasks and leases, whole, while they fit; the rest follows the snapshot as the hub's events.
     let mut task_overflow = Vec::new();
     for task in view.tasks.iter().map(|(key, t)| v1::TaskSnapshot {
@@ -476,15 +521,6 @@ pub(super) fn fitted_snapshot(
             snapshot.leases.push(lease);
         } else {
             lease_overflow.push(lease);
-        }
-    }
-    for project in &view.review_projects {
-        let size = prost::encoding::key_len(14)
-            + prost::encoding::encoded_len_varint(project.len() as u64)
-            + project.len();
-        if size <= remaining {
-            remaining -= size;
-            snapshot.review_enabled_project_ids.push(project.clone());
         }
     }
     for task in &mut snapshot.tasks {
@@ -532,39 +568,6 @@ pub(super) fn fitted_snapshot(
                 }
             }
         }
-    }
-    if owner {
-        let mut statuses: Vec<_> = view.handoff_deliveries.values().collect();
-        statuses.sort_unstable_by_key(|(seq, status)| {
-            (crate::handoff::is_settled(status), std::cmp::Reverse(*seq))
-        });
-        let mut selected = Vec::new();
-        for (seq, status) in statuses {
-            let len = status.encoded_len();
-            let size = prost::encoding::key_len(13)
-                + prost::encoding::encoded_len_varint(len as u64)
-                + len;
-            if size <= remaining {
-                remaining -= size;
-                selected.push((*seq, status.clone()));
-            }
-        }
-        selected.sort_unstable_by_key(|(seq, _)| *seq);
-        snapshot.task_handoff_deliveries = selected.into_iter().map(|(_, status)| status).collect();
-    }
-    if !recent_messages.is_empty() {
-        // Each size includes the repeated field's tag and length. Keep the newest messages that fit, then send them oldest first.
-        for message in recent_messages.iter().rev() {
-            if message.size > remaining {
-                break;
-            }
-            remaining -= message.size;
-            snapshot.recent_messages.push(v1::PositionedEvent {
-                pos: message.pos,
-                event: Some(message.event.clone()),
-            });
-        }
-        snapshot.recent_messages.reverse();
     }
     let mut overflow = task_metadata_overflow(view, &snapshot);
     for task in task_overflow {

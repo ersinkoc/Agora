@@ -40,11 +40,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`terminal::InputLine`), or the person's keys written then, can keep one thread past its terminal. The tick and the calls no longer
   wait for it (t-814). Options: write with `poll` and a deadline in `agora-platform`'s `write_input`, or end the line's write when
   the terminal ends (close the master after the actor ends). Measure on macOS too.
-- **What a full snapshot crowds out first** (G020 b, 2026-12-02). A window's snapshot fits tasks and leases before
-  `review_enabled_project_ids`, the handoff deliveries and `recent_messages`. On a board with many ordinary rows, say 20,000 short
-  tasks, those three are what is left out. The project marks and the open deliveries follow as events, but the settled deliveries
-  and the recent messages do not. Fitting the messages' 256 KiB before the tasks would keep them, since tasks have an overflow path.
-  The TUI keeps at most 4096 overflowed tasks and leases (and 16 MiB of text), so such a board is cut there too.
 - **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
   past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
   the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though
