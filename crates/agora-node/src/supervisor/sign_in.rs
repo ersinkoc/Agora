@@ -24,7 +24,7 @@ impl Supervisor {
         let spec = self
             .kinds
             .get(kind)
-            .and_then(|k| k.manifest.driver(&bridge_program()))
+            .and_then(|k| driver_of(&k.manifest))
             .filter(|s| !s.command.is_empty())
             .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
         // The account's confinement hold is written as for the start (the sign-in runs confined as the start will). It also notes the
@@ -93,14 +93,24 @@ impl Supervisor {
         if self.sign_in_terminals.contains_key(&id) {
             return Err(SupervisorError::StillRunning(id));
         }
-        let (argv, acp_env) = self
+        let (mut argv, acp_env, dirs) = self
             .kinds
             .get(kind)
-            .and_then(|k| k.manifest.structured.as_ref())
-            .and_then(|s| s.acp.as_ref())
-            .filter(|acp| !acp.argv.is_empty())
-            .map(|acp| (acp.argv.clone(), acp.env.clone()))
+            .and_then(|k| {
+                let acp = k.manifest.structured.as_ref()?.acp.as_ref()?;
+                Some((acp, crate::manifests::install_dirs(&k.manifest)))
+            })
+            .filter(|(acp, _)| !acp.argv.is_empty())
+            .map(|(acp, dirs)| (acp.argv.clone(), acp.env.clone(), dirs))
             .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
+        // #1262: the program as the agent's own start finds it, its install folders included.
+        if let Some(first) = argv.first_mut() {
+            *first = crate::doctor::start_program_with(
+                &agora_adapters::package::agora_home(),
+                first,
+                &dirs,
+            );
+        }
         let mut extra_env: Vec<(String, String)> = acp_env.into_iter().collect();
         for (k, v) in env {
             extra_env.retain(|(a, _)| a != k);

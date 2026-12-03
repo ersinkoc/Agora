@@ -64,6 +64,27 @@ pub(super) fn bridge_program() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("agora"))
 }
 
+/// The kind's driver ([`Manifest::driver`]) with the agent's own program resolved as a terminal agent's is (#1262): when neither
+/// `agora agent install` nor the node's `PATH` has it, the copy in one of the kind's install folders. The adapter's command is the
+/// program itself; an ACP bridge's is `<agora> acp-bridge -- <program> ...`.
+pub(super) fn driver_of(
+    m: &agora_adapters::manifest::Manifest,
+) -> Option<agora_adapters::manifest::AdapterSpec> {
+    let mut spec = m.driver(&bridge_program())?;
+    let at = if m.adapter.is_some() { 0 } else { 3 };
+    let dirs = crate::manifests::install_dirs(m);
+    if let Some(program) = spec.command.get_mut(at).filter(|_| !dirs.is_empty()) {
+        if crate::doctor::locate_in(&agora_adapters::package::agora_home(), program).is_none() {
+            *program = crate::doctor::start_program_with(
+                &agora_adapters::package::agora_home(),
+                program,
+                &dirs,
+            );
+        }
+    }
+    Some(spec)
+}
+
 /// The most modes or models kept per agent, and the longest id, name and description (ADR-0058). Adapters are untrusted: an option
 /// with a longer id is dropped (a cut id would name another option), longer text is cut.
 pub(super) const OPTIONS_MAX: usize = 200;

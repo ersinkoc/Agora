@@ -9,10 +9,15 @@ use serde::Deserialize;
 /// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3). 10: `[status_line]` (ADR-0091 step 4).
 /// 11: `[mcp] server_flag` and `server_url_flag` (ADR-0122 decision 5).
 /// 12: `[accounts] default_login` (ADR-0149).
-pub const ENGINE_VERSION: u32 = 12;
+/// 13: `install_dirs`, the folders the tool's own installer puts its program in (#1262).
+pub const ENGINE_VERSION: u32 = 13;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
+
+/// The most install folders a manifest names (`install_dirs`), and the longest one.
+pub const MAX_INSTALL_DIRS: usize = 4;
+pub const MAX_INSTALL_DIR_BYTES: usize = 200;
 
 /// ADR-0066: most `[[launch.setting]]`s one manifest may declare, most allowed values one may list, and most arguments one may add.
 pub const MAX_LAUNCH_SETTINGS: usize = 8;
@@ -580,6 +585,11 @@ pub struct Manifest {
     /// ADR-0059: `[[launch.option]]`s, in the order the start window lists them.
     #[serde(default)]
     pub launch: Launch,
+    /// #1262: folders in the user's home where the tool's own installer puts its program (`~/.wrongstack/bin`), searched after the
+    /// node's `PATH`, which may lack folders a shell's start file adds (a node started from a service or a non-interactive shell). At
+    /// most [`MAX_INSTALL_DIRS`], each `~/` and a plain relative path (`min_engine` 13).
+    #[serde(default)]
+    pub install_dirs: Vec<String>,
     /// ADR-0084: what the agent reads for its login (older engines ignore it).
     pub accounts: Option<Accounts>,
     /// ADR-0091: the plan limits the tool reports in its usage file (`min_engine` 5).
@@ -909,6 +919,16 @@ impl Manifest {
         })
     }
 
+    /// #1262: the kind's `install_dirs` under `home`, in order. Each was checked at load ([`install_dir_ok`]): `~/` and plain path
+    /// components, so none leaves `home`.
+    pub fn install_dirs_in(&self, home: &std::path::Path) -> Vec<std::path::PathBuf> {
+        self.install_dirs
+            .iter()
+            .filter_map(|d| d.strip_prefix("~/"))
+            .map(|rest| home.join(rest))
+            .collect()
+    }
+
     pub fn parse(src: &str) -> Result<Self, ManifestError> {
         let m: Self = toml::from_str(src).map_err(|e| ManifestError::Parse(e.to_string()))?;
         m.validate()?;
@@ -930,6 +950,13 @@ impl Manifest {
             && kind_chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
         if !kind_ok {
             return Err(invalid("kind"));
+        }
+        if !self.install_dirs.is_empty()
+            && (self.min_engine < 13
+                || self.install_dirs.len() > MAX_INSTALL_DIRS
+                || !self.install_dirs.iter().all(|d| install_dir_ok(d)))
+        {
+            return Err(invalid("install_dirs"));
         }
         if self.min_engine == 0 {
             return Err(invalid("min_engine"));
@@ -1514,6 +1541,23 @@ impl Manifest {
     }
 }
 
+/// An `install_dirs` entry: `~/` then one or more plain components (letters, digits, `.`, `_`, `-`), no `.` or `..` component, at
+/// most [`MAX_INSTALL_DIR_BYTES`]; so it names a folder inside the user's home and nothing else.
+fn install_dir_ok(d: &str) -> bool {
+    let Some(rest) = d.strip_prefix("~/") else {
+        return false;
+    };
+    d.len() <= MAX_INSTALL_DIR_BYTES
+        && !rest.is_empty()
+        && rest.split('/').all(|c| {
+            !c.is_empty()
+                && c != "."
+                && c != ".."
+                && c.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod launch_tests {
@@ -1527,6 +1571,43 @@ mod launch_tests {
 
     fn plain(tail: &str) -> String {
         format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n{tail}")
+    }
+
+    /// #1262: `install_dirs` names folders inside the user's home only (`~/` and plain components, at most four), needs engine 13,
+    /// and maps under the home given.
+    #[test]
+    fn install_dirs_stay_inside_the_home() {
+        let at = |engine: u32, dirs: &str| {
+            Manifest::parse(&format!(
+                "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {engine}\ninstall_dirs = {dirs}\n[process]\nlaunch = [\"k\"]\n"
+            ))
+        };
+        let m = at(13, r#"["~/.wrongstack/bin", "~/tools/k-1.0/bin"]"#).unwrap();
+        let home = std::path::Path::new("/home/u");
+        assert_eq!(
+            m.install_dirs_in(home),
+            [home.join(".wrongstack/bin"), home.join("tools/k-1.0/bin")]
+        );
+        assert!(at(13, "[]").unwrap().install_dirs_in(home).is_empty());
+        for bad in [
+            r#"["/usr/local/bin"]"#,
+            r#"["~"]"#,
+            r#"["~/"]"#,
+            r#"["~/../etc"]"#,
+            r#"["~/a/../../b"]"#,
+            r#"["~/./a"]"#,
+            r#"["~/a//b"]"#,
+            r#"["~/a b"]"#,
+            r#"["~/a\\b"]"#,
+            r#"["$HOME/bin"]"#,
+            r#"["~/a", "~/b", "~/c", "~/d", "~/e"]"#,
+        ] {
+            assert!(at(13, bad).is_err(), "{bad}");
+        }
+        let long = format!(r#"["~/{}"]"#, "a".repeat(MAX_INSTALL_DIR_BYTES));
+        assert!(at(13, &long).is_err());
+        // An engine before 13 cannot name them.
+        assert!(at(12, r#"["~/.wrongstack/bin"]"#).is_err());
     }
 
     /// ADR-0117 decision 1: `[detection]` gives the timing gate, within its bounds; absent, there is none.

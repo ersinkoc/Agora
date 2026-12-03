@@ -213,6 +213,12 @@ fn service_install_status_remove_drive_a_user_unit_through_systemctl() {
     assert!(out.contains("Registering \"agora-node\""), "{out}");
     assert!(out.contains("and it was started now"), "{out}");
     assert!(out.contains("loginctl enable-linger"), "{out}");
+    // #1262: run with no terminal (stdin is not one here), so the PATH written into the unit may lack ~/.bashrc's folders: said once.
+    assert_eq!(
+        out.matches("was not run from a terminal").count(),
+        1,
+        "{out}"
+    );
     let unit = std::fs::read_to_string(s.unit()).unwrap();
     assert_eq!(stat("%a", &s.unit()), "600");
     let home = s.home().canonicalize().unwrap();

@@ -337,6 +337,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - A logind delay lock on Linux (`Inhibit("shutdown:sleep", …, "delay")` with `PrepareForShutdown`) and a macOS power-off notice, so the
   node writes its state before anything is signalled. Linux needs D-Bus.
 
+- **The window's "not installed" reason does not name the node's PATH** (#1262 part 2, 2026-12-03). `install_dirs` (WrongStack's
+  `~/.wrongstack/bin`) and the `agora service install` warning cover the reported case, and `agora doctor` now finds programs as the
+  node does. But the start window and Settings → Agents still say only "cannot find the program on PATH", and the CLI's doctor runs
+  with the shell's PATH, not the node's. Showing the node's own PATH, or "found in a folder not on it", needs a field in the kinds
+  answer (`AgentKinds`): a schema decision.
+
 ## Flaky tests (fix with a proof)
 
 - `scripts/e2e-plugin-hub.mjs` (CI web job, ubuntu, run 47065192311 at 9a555a3a3, 2026-12-03): after "Look at it", allowing

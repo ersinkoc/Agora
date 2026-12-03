@@ -717,6 +717,7 @@ down-holder = ajanların tutucusu
 service-description = Oturum açtığınızda Agora { $role } sürecini başlatır (ve çalışır tutar).
 service-unsupported = Oturum açınca Agora'yı başlatma bu sistemde henüz yok. Oturum açtıktan sonra `agora` ile başlatın.
 service-registering = { $role } oturum açtığınızda başlasın diye "{ $name }" kaydediliyor. Çalıştırdığı komut: { $command }
+service-path-not-interactive = Bu komut bir terminalden çalıştırılmadı; bu yüzden servisin aldığı PATH, kabuğunuzun açılırken eklediği klasörleri (örneğin ~/.bashrc içindekileri) içermeyebilir. Programı yalnızca böyle bir klasörde olan bir ajan kurulu değil görünür. `agora service install` komutunu bir terminalden yeniden çalıştırın ya da klasörü ~/.profile dosyasına ekleyin.
 service-installed = { $role } artık oturum açtığınızda başlıyor ("{ $name }") ve şimdi de başlatıldı.
 service-already = { $role } zaten oturum açtığınızda başlıyor ("{ $name }"); hiçbir şey değişmedi. Yeniden kaydetmek için önce `agora service remove` çalıştırın.
 service-updated = { $role } hizmeti ("{ $name }") eski ayarlarla kurulmuştu; dosyası güncellendi. Çalışan hizmet, siz yeniden başlatana kadar eski ayarlarla sürer: `systemctl --user restart { $name }`.

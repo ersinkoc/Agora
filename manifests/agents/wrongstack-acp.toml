@@ -1,7 +1,10 @@
 kind = "wrongstack-acp"
 display_name = "WrongStack (structured)"
-version = "2026.11.09.1"
-min_engine = 1
+version = "2026.12.03.1"
+min_engine = 13
+# #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
+# service or a non-interactive shell does not read.
+install_dirs = ["~/.wrongstack/bin"]
 
 # L2: WrongStack as an Agent Client Protocol server (`wstack acp serve`, ACP protocol version 1; its `initialize` answer was
 # checked with `agora acp-bridge`: the bridge got an `IDLE` session without any model call). The node runs it through the bridge,

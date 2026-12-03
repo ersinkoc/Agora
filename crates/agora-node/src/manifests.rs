@@ -431,6 +431,13 @@ impl RegistryPolicy {
 
 /// The program the node looks for to tell whether a kind is installed: the L3 adapter's command, the ACP command, or the terminal
 /// launch command, whichever the manifest uses (the same order the node starts it in).
+/// #1262: the kind's install folders (its manifest's `install_dirs`) under the user's home; none without a home.
+pub fn install_dirs(m: &Manifest) -> Vec<PathBuf> {
+    crate::usage_files::home_dir()
+        .map(|home| m.install_dirs_in(&home))
+        .unwrap_or_default()
+}
+
 pub fn program(m: &Manifest) -> Option<&str> {
     let acp = m.structured.as_ref().and_then(|s| s.acp.as_ref());
     match (&m.adapter, acp) {

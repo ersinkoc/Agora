@@ -12,6 +12,7 @@
 //! Without a registered service it changes nothing (a role started by hand is stopped with `agora down`).
 
 use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -77,6 +78,12 @@ fn spec(say: &Say, h: &Path, role: Role) -> std::io::Result<ServiceSpec> {
         // such children, and keeps the whole control group ending with it.
         keep_children_on_stop: role == Role::Node,
     })
+}
+
+/// Whether a registered role runs with the PATH written into its service (Linux and macOS; a Windows logon task runs with the user's
+/// login environment).
+fn service_takes_path() -> bool {
+    !cfg!(windows)
 }
 
 /// The command line a person would type for `spec`, for the message before registering.
@@ -365,6 +372,12 @@ pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
                 code = ExitCode::from(1);
             }
         }
+    }
+    // #1262: the unit gets this shell's PATH (`spec`). A shell that is not a terminal (an `ssh host agora service install`) skipped
+    // its start file, so a folder only that file adds (`~/.bashrc`) is missing there, and a tool found only through it looks not
+    // installed to the node. Said once, where the PATH is written at all.
+    if registered && service_takes_path() && !std::io::stdin().is_terminal() {
+        say.err(key!("service-path-not-interactive"), &[]);
     }
     // A systemd user manager runs only while the user is logged in, unless lingering is turned on: Agora says so and never does it.
     if registered && agora_platform::SERVICES_NEED_LINGER_FOR_BOOT {

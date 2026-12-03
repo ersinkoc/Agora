@@ -527,8 +527,12 @@ impl Supervisor {
                     display_name: m.display_name.clone(),
                     level,
                     installed: program.is_some_and(|p| {
-                        crate::doctor::locate_in(&agora_adapters::package::agora_home(), p)
-                            .is_some()
+                        crate::doctor::locate_with(
+                            &agora_adapters::package::agora_home(),
+                            p,
+                            &crate::manifests::install_dirs(m),
+                        )
+                        .is_some()
                     }),
                     program: program.unwrap_or_default().to_string(),
                     launch_options: m.launch.option.clone(),

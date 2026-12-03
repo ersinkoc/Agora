@@ -45,7 +45,8 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
 names = ["example-agent", "exa"]        # foreground process names (ADR-0094): a plain terminal running one runs this kind
@@ -383,6 +384,16 @@ and refuses it for helpers an agent starts (ADR-0057). A shipped manifest declar
 agent, with that version in a comment; a flag that was not checked is not declared.
 
 Manifests in this repository: `claude-code` and `codex` (screens captured from the real agents, `manifests/agents/fixtures/`); `wrongstack` and `wrongstack-acp` ship too (`manifests/agents/`). `crates/agora-adapters/tests/shipped_manifests.rs` checks every shipped manifest against its captured screens.
+
+## Install folders (`install_dirs`, #1262)
+
+`install_dirs` (`min_engine = 13`) names at most four folders in the user's home where the tool's own installer puts its program, for
+example WrongStack's `~/.wrongstack/bin`. Each is `~/` followed by plain path components (letters, digits, `.`, `_`, `-`; no `.` or `..`
+component), at most 200 bytes, so it can name nothing outside the home. The node looks for the kind's program (the first word of
+`[process] launch`, `[structured] acp`'s `argv` or `[adapter] command`) first where `agora agent install` put it, then on its own
+`PATH`, and only then in these folders. A program found there is started by its full path, as a terminal agent, through the ACP bridge
+and for a sign-in, and the kind counts as installed. This matters when a tool's installer adds its folder to the `PATH` only in a shell
+start file such as `~/.bashrc`, which a node started from a service or a non-interactive shell does not read.
 
 ## Default login (`[accounts].default_login`, ADR-0149)
 

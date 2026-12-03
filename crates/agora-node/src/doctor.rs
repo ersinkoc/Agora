@@ -110,6 +110,33 @@ pub fn locate_in(home: &Path, program: &str) -> Option<Found> {
     locate(program).map(Found::You)
 }
 
+/// Like [`locate_in`], then (#1262) the kind's own install folders (`dirs`, from its manifest's `install_dirs`), searched after the
+/// `PATH` for a plain program name: a node started from a service or a non-interactive shell may lack the folder a shell's start file
+/// adds to the `PATH`.
+pub fn locate_with(home: &Path, program: &str, dirs: &[PathBuf]) -> Option<Found> {
+    locate_in(home, program).or_else(|| in_dirs(program, dirs).map(Found::You))
+}
+
+/// `program` (a plain name) in one of `dirs`, as the `PATH` search finds it.
+fn in_dirs(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+    if dirs.is_empty() || Path::new(program).components().count() != 1 {
+        return None;
+    }
+    search(&std::env::join_paths(dirs).ok()?, program)
+}
+
+/// The program to start for `program`, as [`start_program`], and (#1262) the full path of the copy in one of the kind's install
+/// folders when neither `agora agent install` nor the node's `PATH` has it.
+pub fn start_program_with(home: &Path, program: &str, dirs: &[PathBuf]) -> String {
+    let start = start_program(home, program);
+    if start != program || locate(program).is_some() {
+        return start;
+    }
+    in_dirs(program, dirs)
+        .and_then(|p| p.to_str().map(str::to_string))
+        .unwrap_or(start)
+}
+
 /// The program to start for `program`: the installed one's full path, else `program` unchanged.
 pub fn start_program(home: &Path, program: &str) -> String {
     use agora_adapters::agent_install::{lookup_installed, Lookup};
@@ -737,10 +764,11 @@ fn manifests(
         let program = crate::manifests::program(&l.manifest)
             .unwrap_or_default()
             .to_string();
+        // As the node finds it (#1262): installed by agora, the PATH, then the kind's install folders.
         let found = if program.is_empty() {
             None
         } else {
-            locate_in(home, &program)
+            locate_with(home, &program, &crate::manifests::install_dirs(&l.manifest))
         };
         // Found but not runnable is "broken": the program is there and starting it would fail (ADR-0087 rung 1). Nothing is run to
         // find out, so a program that starts and then fails its own checks is not caught here.
@@ -1477,6 +1505,42 @@ mod tests {
     fn on_path_finds_real_programs_only() {
         assert!(on_path(if cfg!(windows) { "cmd" } else { "sh" }));
         assert!(!on_path("definitely-not-installed-xyz"));
+    }
+
+    /// #1262: a program that is neither installed by agora nor on the node's PATH is found in the kind's install folders, and the
+    /// launch starts that copy by its full path; one on the PATH is left to the PATH as before; a path-like name is never looked up there.
+    #[test]
+    #[cfg(unix)]
+    fn a_program_in_its_installers_folder_is_found_after_the_path() {
+        let d = tmp("install-dirs");
+        let dir = d.join(".tool/bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = "agora-install-dir-probe-xyz";
+        std::fs::write(dir.join(program), "#!/bin/sh\n").unwrap();
+        agora_platform::set_executable(&dir.join(program), true).unwrap();
+        let home = none_home();
+        assert_eq!(locate_in(&home, program), None, "not on the PATH");
+        assert_eq!(
+            locate_with(&home, program, std::slice::from_ref(&dir)),
+            Some(Found::You(dir.join(program)))
+        );
+        assert_eq!(locate_with(&home, program, &[]), None);
+        assert_eq!(
+            start_program_with(&home, program, std::slice::from_ref(&dir)),
+            dir.join(program).to_str().unwrap()
+        );
+        assert_eq!(start_program_with(&home, program, &[]), program);
+        // On the PATH: the PATH's, as before (the name stays for the launch's own search).
+        assert_eq!(
+            start_program_with(&home, "sh", std::slice::from_ref(&dir)),
+            "sh"
+        );
+        // A path-like name is not looked up in the folders.
+        assert_eq!(
+            locate_with(&home, &format!("x/{program}"), std::slice::from_ref(&dir)),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

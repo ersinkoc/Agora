@@ -21,9 +21,19 @@ impl Supervisor {
         // ADR-0134: the account chosen for the kind, checked again at every launch (a restart after a crash included).
         let account = self.launch_account(id, project, kind)?;
         let mut argv = argv.to_vec();
-        // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before).
+        // ADR-0087 item 3: a program `agora agent install` made is found first, then the user's PATH (the node's own, as before), then
+        // (#1262) the kind's own install folders.
+        let dirs = self
+            .kinds
+            .get(kind)
+            .map(|k| crate::manifests::install_dirs(&k.manifest))
+            .unwrap_or_default();
         if let Some(first) = argv.first_mut() {
-            *first = crate::doctor::start_program(&agora_adapters::package::agora_home(), first);
+            *first = crate::doctor::start_program_with(
+                &agora_adapters::package::agora_home(),
+                first,
+                &dirs,
+            );
         }
         argv.extend(extras.options.iter().cloned());
         argv.extend(extras.argv.iter().cloned());
@@ -772,7 +782,7 @@ impl Supervisor {
             .get(&r.kind)
             .ok_or_else(|| SupervisorError::UnknownKind(r.kind.clone()))?;
         let worktree = (!r.directory).then(|| WorktreeId::new(r.folder.to_string_lossy()));
-        if let Some(spec) = kind.manifest.driver(&bridge_program()) {
+        if let Some(spec) = driver_of(&kind.manifest) {
             let mut agent = Agent::new(
                 r.id.clone(),
                 r.project,
@@ -893,14 +903,15 @@ impl Supervisor {
         let SupervisorError::Spawn(text) = &e else {
             return e;
         };
-        let Some(program) = self
-            .kinds
-            .get(kind)
-            .and_then(|k| crate::manifests::program(&k.manifest))
-        else {
+        let Some((program, dirs)) = self.kinds.get(kind).and_then(|k| {
+            crate::manifests::program(&k.manifest)
+                .map(|p| (p, crate::manifests::install_dirs(&k.manifest)))
+        }) else {
             return e;
         };
-        if crate::doctor::locate_in(&agora_adapters::package::agora_home(), program).is_some() {
+        if crate::doctor::locate_with(&agora_adapters::package::agora_home(), program, &dirs)
+            .is_some()
+        {
             return e;
         }
         crate::log_line!("agent start failed: {text:?}");

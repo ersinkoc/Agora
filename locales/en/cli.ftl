@@ -735,6 +735,7 @@ down-holder = agents' keeper
 service-description = Starts the Agora { $role } when you log in (it keeps it running).
 service-unsupported = Starting Agora when you log in is not available on this system yet. Start it with `agora` after logging in.
 service-registering = Registering "{ $name }" to start the { $role } when you log in. It runs: { $command }
+service-path-not-interactive = This was not run from a terminal, so the PATH the service got may lack folders your shell adds when it starts (for example in ~/.bashrc). An agent whose program is only in such a folder will show as not installed. Run `agora service install` again from a terminal, or add the folder to ~/.profile.
 service-installed = The { $role } now starts when you log in ("{ $name }"), and it was started now.
 service-already = The { $role } already starts when you log in ("{ $name }"); nothing changed. To register it anew, run `agora service remove` first.
 service-updated = The { $role }'s service ("{ $name }") was set up with older settings; its file is updated. The running service keeps the old settings until you restart it: `systemctl --user restart { $name }`.
