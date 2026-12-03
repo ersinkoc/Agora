@@ -1059,13 +1059,19 @@ impl CertSource for Renewer {
 
     fn drop_previous_ca(&self, epoch: u64) {
         if let Ok(_guard) = (self.hold)() {
+            // The address before goes with it, and first: the notify runs (and calls this again) only while the CA before is kept, so a
+            // stop between the two leaves the CA, and the next pass removes both; the address never outlives it.
             if self
                 .ops
-                .remove(&self.dir.join(format!("ca.pem.before-{epoch}")))
+                .remove(&self.dir.join(format!("url.before-{epoch}")))
                 .is_ok()
+                && self
+                    .ops
+                    .remove(&self.dir.join(format!("ca.pem.before-{epoch}")))
+                    .is_ok()
             {
                 self.log(format!(
-                    "link: the certificate authority before hub epoch {epoch} is no longer kept"
+                    "link: the certificate authority and address before hub epoch {epoch} are no longer kept"
                 ));
             }
         }
@@ -1365,6 +1371,32 @@ mod tests {
                 j.ca.pem,
                 "stop {stop}"
             );
+            let _ = std::fs::remove_dir_all(&j.dir);
+        }
+    }
+
+    /// The address before a takeover goes with the CA before, 90 days on: a stop between the two removals leaves the CA before, so
+    /// the next pass (which runs while that is kept) removes both; the address never outlives it.
+    #[test]
+    fn the_address_before_goes_with_the_ca_before_even_after_a_stop() {
+        use crate::uplink_client::CertSource;
+        for stop in 0..2 {
+            let j = joined(&format!("dropstop{stop}"));
+            let none: AskFn = away();
+            let r = renewer(&j, 0, none, Arc::new(Real));
+            r.pin_ca(&ca().pem, 2, Some("wss://mac.local:7443"))
+                .unwrap();
+            assert!(j.dir.join("url.before-2").exists());
+            let none: AskFn = away();
+            renewer(&j, 0, none, Stops::at(stop)).drop_previous_ca(2);
+            let none: AskFn = away();
+            let next = renewer(&j, 0, none, Arc::new(Real));
+            if next.previous_ca(2).is_some() {
+                next.drop_previous_ca(2);
+            }
+            assert!(!j.dir.join("ca.pem.before-2").exists(), "stop {stop}");
+            assert!(!j.dir.join("url.before-2").exists(), "stop {stop}");
+            assert_eq!(read_file(&j.dir, "url"), "wss://mac.local:7443");
             let _ = std::fs::remove_dir_all(&j.dir);
         }
     }
