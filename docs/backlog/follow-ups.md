@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`Files::watch` counts only files toward its bound** (t-812, 2026-12-03). Its walk stops at `MAX_ENTRIES` files, but folders do
+  not count, so a workspace of many empty folders is walked whole on every poll. Dormant: nothing calls it today. Count every entry
+  (as `disk_usage` does) before it is wired up.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
