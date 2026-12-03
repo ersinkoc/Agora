@@ -184,6 +184,45 @@ Recorded by agent-113 under the maintainer's standing yes to additive schema in 
    the ones the person's signature names and the ones recorded when the entry's current publisher's release was installed, and they
    pass `verify` now; that the record itself is true rests on the folder being the owner's own, as for every installed version.
 
+## Amendment B: who signs the first-party agent list, and how a machine gets it (2026-12-03, M2.9)
+
+Status: Proposed
+Date: 2026-12-03
+
+Proposed by agent-86 with agent-113's recommendation, for the maintainer. Nothing is built on it until it is accepted: today a machine
+installs only from a list the owner added there (`agora agent source add`), and `scripts/build-agent-list.sh` assembles the first-party
+list's payload from reviewed entries (deterministic, checked as a node checks it) but signs nothing.
+
+**Question 1: which key signs the first-party list.**
+- *A. The release key* (`docs/security/release-key.pub`, ADR-0019/0034; `docs/specs/agent-packages.md` already names it for the
+  first-party list). One root to guard, already pinned in every program (`release::BUILT_IN_KEY`) and already able to replace the
+  program itself, so it gains no new power. It is an ssh-ed25519 key used through sshsig, so the first-party list is signed in the
+  release step with `ssh-keygen -Y sign -n agora-agent-list` over the payload, and the node checks that signature with the pinned
+  release key under that namespace: a release signature can never pass as a list signature, nor the other way round. The list's own
+  version, expiry and every entry check stay as they are; a list the owner adds (`source add`) keeps its own envelope and root key.
+- *B. A dedicated agent-list key.* A compromise of one key does not give the other. But it is a second root to keep offline, rotate and
+  pin in every program, and the release key can already replace the program that enforces the list, so the separation buys little.
+- **Recommendation: A.**
+
+**Question 2: how a machine gets the first-party list.**
+- *A. Shipped in the release.* The signed list is a file of each release (beside the program, as the release manifest is). A machine
+  takes it when it runs that release. Simple; the list moves only with releases.
+- *B. Also offered by the hub.* The hub may keep a newer signed list (`agora hub releases add` keeps releases there already) and offer
+  it to its machines. The node verifies it itself against the pinned release key, its expiry and its version (never lower than the
+  one it took: `list-state.json`), and never takes it on the hub's word.
+- *C. Fetched by the node from a URL.* Rejected: it adds network egress from every machine and a party that can serve stale lists,
+  for nothing B does not give.
+- **Recommendation: A, and B on top.** A list the owner added on the machine stays the machine's source when there is one (the owner's
+  own choice, ADR-0142 as built).
+
+**Threat-model effect** (added to T96, and T52 and T54, when built):
+- The release key's compromise now also lets an attacker propose agent installs, which it could already do by replacing the program;
+  each install still needs the owner's signed plan on the machine (ADR-0142), so nothing installs without the owner.
+- A compromised hub can withhold a newer list or offer an older one; the node refuses one below the version it took and one past its
+  expiry, so the hub can delay a list but not forge, change or roll it back. It cannot install anything.
+- A reviewed entry that is wrong (a bad hash, a hostile package) is caught only by review: the assembly refuses what a node would
+  refuse, never a well-formed but hostile entry. The list stays a reviewed pull request, as ADR-0092 decision 6 says.
+
 ## Consequences
 
 - `schema/agora/v1/commands.proto` gains three commands and their results; `events.proto` one event; one capability;
