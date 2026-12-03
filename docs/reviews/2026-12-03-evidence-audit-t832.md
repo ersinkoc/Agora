@@ -84,7 +84,6 @@ A scope with no finding is recorded by the claims checked.
   agent-169's independent read.
 - Low items recorded in `docs/backlog/follow-ups.md`, not patched:
   - the dormant `Files::watch` walk;
-  - the enrollment client not checking the certificate it stores;
   - the depth reset after a lost chain record (ADR-0119 Amendment A proposes the fix);
   - a rotation command for the hub's file token.
 - Decisions recorded in follow-ups: the hub's cap on connections at once (a per-address cap on connections still opening, a global cap, the owner's loopback exempt); a desktop preview in the system browser needs a ticket the browser can redeem without a command line.
