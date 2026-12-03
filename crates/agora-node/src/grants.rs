@@ -1602,6 +1602,50 @@ mod tests {
         assert_eq!(g.list(NOW).len(), 2);
     }
 
+    /// ADR-0041 Amendment A with ADR-0049: under the team default (all three typing commands listed), a project-limited device's typing
+    /// grant covers a prompt and a dispatch to an agent of its own project through the class, and nothing of another project.
+    #[test]
+    fn a_limited_devices_typing_grant_covers_the_class_within_its_project_only() {
+        let limits = Arc::new(crate::limits::DeviceLimits::new(
+            [("dev-1".to_string(), ["p-1".to_string()].into())].into(),
+        ));
+        let resolve = |a: &str| match a {
+            "a-1" => Some("p-1".to_string()),
+            "a-2" => Some("p-2".to_string()),
+            _ => None,
+        };
+        limits.set_project_resolver(Box::new(resolve));
+        let approvals = Arc::new(NodeApprovals::new("node-a", Box::new(Fake)));
+        let g =
+            Grants::new("node-a", approvals, SignedCommands::team_default()).with_limits(limits);
+        g.set_project_resolver(Box::new(resolve));
+        g.create(
+            &grant("g-p1", "project:p-1", &["terminal.input"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(
+            g.gate(&prompt("a-1"), NOW).is_ok(),
+            "a prompt to its own project's agent"
+        );
+        assert!(
+            g.gate(&dispatch("a-1"), NOW).is_ok(),
+            "a dispatch to its own project's agent"
+        );
+        assert!(
+            refused(g.gate(&prompt("a-2"), NOW)),
+            "another project's agent"
+        );
+        assert!(
+            refused(g.gate(&dispatch("a-2"), NOW)),
+            "another project's agent"
+        );
+        assert!(
+            refused(g.gate(&stop("a-1"), NOW)),
+            "the class covers typing only"
+        );
+    }
+
     /// Trusts exactly these devices, each in its term (signatures as [`sign`] makes them).
     struct Trusted(Vec<(&'static str, Term)>);
     impl Verifier for Trusted {
