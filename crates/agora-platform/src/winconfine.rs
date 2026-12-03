@@ -1,11 +1,13 @@
 //! Windows agent confinement (ADR-0050): a restricted token with one restricting SID per agent.
 //!
 //! Windows grants an access to a process with a restricted token only when the normal check **and** the check against the restricting
-//! SIDs both pass. The restricting list is this agent's own random SID plus `Everyone`, `Users` and the logon SID. The node adds an ACL
-//! entry for the agent's SID to exactly the folders the agent may use, so everything the user alone can reach (the profile, the node's
-//! keys, another agent's folders) is refused, while system folders that every user can read stay readable.
+//! SIDs both pass. The restricting list is this agent's own random SID plus `Everyone` and `Users` (t-817 (b): not the logon SID). The
+//! node adds an ACL entry for the agent's SID to exactly the folders the agent may use, so everything the user alone can reach (the
+//! profile, the node's keys, another agent's folders, the user's registry hive, the user's other processes) is refused, while system
+//! folders that every user can read stay readable. It adds one on the window station and desktop too, which refuse a program that loads
+//! user32 without it.
 //!
-//! The entries are recorded in a ledger file *before* they are added and removed when the agent ends; [`recover_stale`] undoes what a
+//! The entries (the window station's and desktop's too) are recorded in a ledger file *before* they are added and removed when the agent ends; [`recover_stale`] undoes what a
 //! crashed node left behind. The feature stays off ([`enabled`]) until the maintainer switches it on after real-machine checks.
 
 use std::io;
@@ -69,8 +71,9 @@ const WRITE_OWNER: u32 = 0x0008_0000;
 /// `Authenticated Users` (`S-1-5-11`) here is decision (B). [`refused_writers`] adds the logon SID.
 const REFUSED_WRITERS: [&str; 2] = ["S-1-5-32-545", "S-1-1-0"];
 /// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]), and the logon SID of
-/// this process: the restricted token's restricting list holds it too, so a folder or socket it may write would, once labelled Low,
-/// be open to every confined agent of this logon session, not only the one it was given to. Not while the self-grant is on, which
+/// this process: the restricted token's restricting list held it until t-817 (b), when a folder or socket it may write would, once
+/// labelled Low, have been open to every confined agent of this logon session. No confined token holds it now, so this refusal is
+/// stricter than needed; it is kept until a decision drops it (`docs/backlog/follow-ups.md`). Not while the self-grant is on, which
 /// gives the logon SID `WRITE_OWNER` on labelled folders itself; nor where this process has no logon SID (its agents' tokens then
 /// have none either).
 fn refused_writers() -> io::Result<Vec<Sid>> {
@@ -1335,6 +1338,306 @@ fn owner_alive(line: &str) -> bool {
     running && same
 }
 
+/// t-817 (b): what the agent's SID is given on the window station its process starts in, for as long as it runs: `READ_CONTROL`,
+/// `WINSTA_ACCESSGLOBALATOMS` and `WINSTA_EXITWINDOWS`, the least a program that loads user32 (`node`, `git`) starts with (measured bit
+/// by bit on a Windows machine, 2026-12-03: dropping any one of the three fails the start; `cmd` needs none). Not the clipboard, the
+/// screen, the list of desktops, nor the right to change the station's own permissions.
+const WINSTA_MASK: u32 = 0x0002_0060;
+/// The same on its desktop: `DESKTOP_READOBJECTS` and `DESKTOP_WRITEOBJECTS` (the least to start) and `DESKTOP_CREATEWINDOW` (a
+/// message-only window, which COM and many libraries make). No hooks, journals, switching or listing windows of other desktops.
+const DESKTOP_MASK: u32 = 0x0000_0083;
+/// `#window\t<session>\t<station>\t<desktop>\t<agent SID>`: the agent's entries on the window station and desktop of the node's logon
+/// session (t-817 (b)). After every other line, so a ledger an older node reads is undone as before (that node leaves these entries
+/// until the session ends, as they always ended at logoff).
+const WINDOW_LINE: &str = "#window";
+/// `READ_CONTROL | WRITE_DAC`: enough to read and change the DACL of a window station or desktop, nothing else.
+const WINDOW_DACL_ACCESS: u32 = 0x0002_0000 | 0x0004_0000;
+
+fn window_line(session: u32, station: &str, desktop: &str, sid: &str) -> String {
+    format!("{WINDOW_LINE}\t{session}\t{station}\t{desktop}\t{sid}")
+}
+
+/// The id of this process's logon session (Terminal Services), which window stations belong to; `u32::MAX` if it cannot be read.
+fn this_session() -> u32 {
+    use windows_sys::Win32::Security::TokenSessionId;
+    let mut token: HANDLE = null_mut();
+    // SAFETY: the pseudo handle of this process and an out pointer.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return u32::MAX;
+    }
+    let token = Token(token);
+    let (mut session, mut needed) = (u32::MAX, 0u32);
+    // SAFETY: a token opened for query and a buffer of the size given.
+    if unsafe {
+        GetTokenInformation(
+            token.0,
+            TokenSessionId,
+            (&mut session as *mut u32).cast(),
+            4,
+            &mut needed,
+        )
+    } == 0
+    {
+        return u32::MAX;
+    }
+    session
+}
+
+/// The name of a window station or desktop handle.
+fn user_object_name(handle: HANDLE) -> io::Result<String> {
+    use windows_sys::Win32::System::StationsAndDesktops::{GetUserObjectInformationW, UOI_NAME};
+    let mut buf = [0u16; 256];
+    let mut needed = 0u32;
+    // SAFETY: a live handle, a buffer of the size given and an out pointer.
+    if unsafe {
+        GetUserObjectInformationW(
+            handle,
+            UOI_NAME,
+            buf.as_mut_ptr().cast(),
+            (buf.len() * 2) as u32,
+            &mut needed,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let len = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    Ok(String::from_utf16_lossy(&buf[..len]))
+}
+
+/// The window station and desktop an agent this process starts runs on: its own (a child started with no desktop named inherits them).
+fn own_window_names() -> io::Result<(String, String)> {
+    use windows_sys::Win32::System::StationsAndDesktops::{
+        GetProcessWindowStation, GetThreadDesktop,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    // SAFETY: plain calls; neither handle is closed (the system owns them).
+    let station = unsafe { GetProcessWindowStation() };
+    if station.is_null() {
+        return Err(last_error());
+    }
+    // SAFETY: as above.
+    let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    if desktop.is_null() {
+        return Err(last_error());
+    }
+    Ok((
+        user_object_name(station as HANDLE)?,
+        user_object_name(desktop as HANDLE)?,
+    ))
+}
+
+/// A window station or desktop of this session opened to read and change its DACL, closed when dropped.
+struct WindowObject {
+    handle: HANDLE,
+    desktop: bool,
+}
+
+impl WindowObject {
+    /// The window station `name` of this session.
+    fn station(name: &str) -> io::Result<Self> {
+        use windows_sys::Win32::System::StationsAndDesktops::OpenWindowStationW;
+        // SAFETY: a NUL-terminated name.
+        let h = unsafe { OpenWindowStationW(wide(name.as_ref()).as_ptr(), 0, WINDOW_DACL_ACCESS) };
+        if h.is_null() {
+            return Err(last_error());
+        }
+        Ok(Self {
+            handle: h as HANDLE,
+            desktop: false,
+        })
+    }
+
+    /// The desktop `name` of this process's window station.
+    fn desktop(name: &str) -> io::Result<Self> {
+        use windows_sys::Win32::System::StationsAndDesktops::OpenDesktopW;
+        // SAFETY: a NUL-terminated name.
+        let h = unsafe { OpenDesktopW(wide(name.as_ref()).as_ptr(), 0, 0, WINDOW_DACL_ACCESS) };
+        if h.is_null() {
+            return Err(last_error());
+        }
+        Ok(Self {
+            handle: h as HANDLE,
+            desktop: true,
+        })
+    }
+
+    /// Adds (`grant`, with `mask`) or removes every entry of `sid`, on this object only (window objects do not pass entries on).
+    fn change(&self, sid: PSID, mask: u32, grant: bool) -> io::Result<()> {
+        use windows_sys::Win32::Security::Authorization::SE_WINDOW_OBJECT;
+        let mut sd = null_mut();
+        let mut dacl: *mut ACL = null_mut();
+        // SAFETY: a handle opened with READ_CONTROL and out pointers; `sd` is freed below.
+        let rc = unsafe {
+            GetSecurityInfo(
+                self.handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut sd,
+            )
+        };
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        // SAFETY: a zeroed EXPLICIT_ACCESS_W is a valid start; its trustee is set to `sid` below.
+        let mut ea: EXPLICIT_ACCESS_W = unsafe { std::mem::zeroed() };
+        ea.grfAccessPermissions = mask;
+        ea.grfAccessMode = if grant { GRANT_ACCESS } else { REVOKE_ACCESS };
+        ea.grfInheritance = 0; // NO_INHERITANCE
+                               // SAFETY: `sid` outlives the call that reads the trustee.
+        unsafe { BuildTrusteeWithSidW(&mut ea.Trustee, sid) };
+        let mut new_dacl: *mut ACL = null_mut();
+        // SAFETY: one entry, the old DACL (valid while `sd` lives) and an out pointer.
+        let rc = unsafe { SetEntriesInAclW(1, &ea, dacl, &mut new_dacl) };
+        if rc != 0 {
+            // SAFETY: allocated by GetSecurityInfo.
+            unsafe { LocalFree(sd) };
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        // SAFETY: a handle opened with WRITE_DAC and the DACL made above.
+        let rc = unsafe {
+            SetSecurityInfo(
+                self.handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                new_dacl,
+                null(),
+            )
+        };
+        // SAFETY: allocated by SetEntriesInAclW and GetSecurityInfo.
+        unsafe {
+            LocalFree(new_dacl.cast());
+            LocalFree(sd);
+        }
+        if rc != 0 {
+            return Err(io::Error::from_raw_os_error(rc as i32));
+        }
+        Ok(())
+    }
+
+    /// Whether the DACL holds an entry for `sid` (one that could not be read counts as held, so it is tried again).
+    fn has_entry(&self, sid: PSID) -> bool {
+        use windows_sys::Win32::Security::Authorization::SE_WINDOW_OBJECT;
+        let mut sd = null_mut();
+        let mut dacl: *mut ACL = null_mut();
+        // SAFETY: as in `change`.
+        let rc = unsafe {
+            GetSecurityInfo(
+                self.handle,
+                SE_WINDOW_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &mut dacl,
+                null_mut(),
+                &mut sd,
+            )
+        };
+        if rc != 0 {
+            return true;
+        }
+        let found = acl_names(dacl, sid);
+        // SAFETY: allocated by GetSecurityInfo.
+        unsafe { LocalFree(sd) };
+        found
+    }
+}
+
+impl Drop for WindowObject {
+    fn drop(&mut self) {
+        use windows_sys::Win32::System::StationsAndDesktops::{CloseDesktop, CloseWindowStation};
+        // SAFETY: opened by `station`/`desktop`, closed once.
+        unsafe {
+            if self.desktop {
+                CloseDesktop(self.handle as _);
+            } else {
+                CloseWindowStation(self.handle as _);
+            }
+        }
+    }
+}
+
+/// Whether the access-allowed entries of `dacl` (none when it is null) name `sid`.
+fn acl_names(dacl: *const ACL, sid: PSID) -> bool {
+    if dacl.is_null() {
+        return false;
+    }
+    // SAFETY: a valid ACL from GetSecurityInfo.
+    let count = unsafe { (*dacl).AceCount };
+    for i in 0..u32::from(count) {
+        let mut ace: *mut core::ffi::c_void = null_mut();
+        // SAFETY: an index below AceCount and an out pointer.
+        if unsafe { GetAce(dacl, i, &mut ace) } == 0 {
+            continue;
+        }
+        // SAFETY: GetAce returned an entry; its header says its type.
+        let header = unsafe { &*(ace as *const ACE_HEADER) };
+        if header.AceType != 0 {
+            continue; // ACCESS_ALLOWED_ACE_TYPE only
+        }
+        // SAFETY: an ACCESS_ALLOWED_ACE, whose SID starts at `SidStart`.
+        let ace_sid = unsafe { std::ptr::addr_of!((*(ace as *const ACCESS_ALLOWED_ACE)).SidStart) };
+        // SAFETY: two valid SIDs.
+        if unsafe { EqualSid(ace_sid as PSID, sid) } != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// The agent's entries on its window station and desktop (t-817 (b)), taken back when the confinement ends.
+struct WindowGrant {
+    line: String,
+    objects: Vec<WindowObject>,
+}
+
+/// Takes the entries of `sid` back from the window objects a `#window` line names (`rest`: what follows the mark). One of another
+/// session, of another window station than this process's, or one that cannot be opened is gone with its session, or out of reach
+/// and gone when that session ends: counted as done. Only a change that fails counts as not done.
+fn recover_window_line(rest: &str) -> bool {
+    let mut parts = rest.split('\t');
+    let (Some(session), Some(station), Some(desktop), Some(sid), None) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return true;
+    };
+    if session.parse::<u32>().ok() != Some(this_session()) {
+        return true;
+    }
+    if own_window_names()
+        .map(|(own, _)| own != station)
+        .unwrap_or(true)
+    {
+        return true;
+    }
+    let Ok(sid) = Sid::from_string(sid) else {
+        return true;
+    };
+    let mut done = true;
+    for object in [
+        WindowObject::station(station),
+        WindowObject::desktop(desktop),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if object.has_entry(sid.0) && object.change(sid.0, 0, false).is_err() {
+            done = false;
+        }
+    }
+    done
+}
+
 /// What one agent changes, written to its ledger *before* any of it is done.
 struct Plan<'a> {
     sid: &'a str,
@@ -1345,6 +1648,8 @@ struct Plan<'a> {
     logon: &'a str,
     /// Owner-listed socket files, each with whether this agent labels it.
     sockets: &'a [(PathBuf, bool)],
+    /// The `#window` line of the agent's entries on its window station and desktop (t-817 (b)), when their names could be read.
+    window: Option<&'a str>,
 }
 
 fn wo_line(path: &Path, logon: &str) -> String {
@@ -1373,6 +1678,10 @@ fn write_ledger(file: &Path, plan: &Plan) -> io::Result<()> {
             text.push('\n');
         }
     }
+    if let Some(line) = plan.window {
+        text.push_str(line);
+        text.push('\n');
+    }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -1399,6 +1708,8 @@ pub(crate) struct Confinement {
     sockets: Vec<(PathBuf, bool)>,
     logon: Option<LogonSid>,
     logon_text: String,
+    /// The agent's entries on its window station and desktop (t-817 (b)).
+    window: Option<WindowGrant>,
     ledger: PathBuf,
     token: Token,
     git_config: Option<PathBuf>,
@@ -1525,6 +1836,12 @@ impl Confinement {
             .as_ref()
             .and_then(|l| l.text().ok())
             .unwrap_or_default();
+        // t-817 (b): the window station and desktop the agent starts on. Names that cannot be read (no window station) leave the
+        // entries out, as below.
+        let window_names = own_window_names().ok();
+        let window_text = window_names
+            .as_ref()
+            .map(|(station, desktop)| window_line(this_session(), station, desktop, &sid_text));
         write_ledger(
             &ledger,
             &Plan {
@@ -1534,6 +1851,7 @@ impl Confinement {
                 labels: &labels,
                 logon: &logon_text,
                 sockets: &socket_plan,
+                window: window_text.as_deref(),
             },
         )?;
         let mut confinement = Self {
@@ -1545,6 +1863,7 @@ impl Confinement {
             sockets: Vec::new(),
             logon,
             logon_text,
+            window: None,
             ledger,
             token: Token(null_mut()),
             git_config: None,
@@ -1638,6 +1957,36 @@ impl Confinement {
                 let _ = change_socket_acl(&file, confinement.sid.0, true);
             }
         }
+        // t-817 (b): the token holds no logon SID, so the window station and desktop, which grant the logon SID, would refuse the
+        // agent's programs that load user32 (`node`, `git`; `cmd` starts all the same). Its own SID gets the least they need there, for
+        // as long as it runs. One that cannot be opened or changed (a station of another session, a node with none) is left out and
+        // said once: the agent gets less, never more, and its programs that need it fail to start.
+        if let (Some((station, desktop)), Some(line)) = (window_names, window_text) {
+            let sid = confinement.sid.0;
+            let grant = confinement.window.insert(WindowGrant {
+                line,
+                objects: Vec::new(),
+            });
+            for (object, mask) in [
+                (WindowObject::station(&station), WINSTA_MASK),
+                (WindowObject::desktop(&desktop), DESKTOP_MASK),
+            ] {
+                // Recorded before it is changed, so `drop` takes back a change that went half through.
+                let changed = object.and_then(|o| {
+                    grant.objects.push(o);
+                    grant
+                        .objects
+                        .last()
+                        .map_or(Ok(()), |o| o.change(sid, mask, true))
+                });
+                if let Err(e) = changed {
+                    let place = format!("{station}\\{desktop}");
+                    if first_time_left_out(Path::new(&place)) {
+                        eprintln!("agora-platform: confinement: window station entry on {place} left out: {e}");
+                    }
+                }
+            }
+        }
         confinement.token = restricted_token(&confinement.sid)?;
         Ok(confinement)
     }
@@ -1656,6 +2005,17 @@ impl Drop for Confinement {
     fn drop(&mut self) {
         let mut all_removed = true;
         let _lock = LedgerLock::acquire();
+        // The window station and desktop entries (t-817 (b)), unless a relaunch of the same agent (same SID) still uses them.
+        if let Some(window) = &self.window {
+            if !line_in_use_elsewhere(&window.line, &self.ledger) {
+                for object in &window.objects {
+                    if object.has_entry(self.sid.0) && object.change(self.sid.0, 0, false).is_err()
+                    {
+                        all_removed = false;
+                    }
+                }
+            }
+        }
         // Labels first (setting them may need the self-grant), each only when no other live agent still uses that folder.
         for path in &self.labelled {
             let line = format!("{LABEL_LINE}\t{}", ledger_path(path));
@@ -2012,8 +2372,11 @@ fn set_default_dacl(token: HANDLE, sddl: &str) -> io::Result<()> {
     }
 }
 
-/// The current process's token, restricted: every privilege dropped, and the restricting list is the agent's SID, `Everyone`,
-/// `Users` and the logon SID (without that last one the console and desktop refuse the process).
+/// The current process's token, restricted: every privilege dropped, and the restricting list is the agent's SID, `Everyone` and
+/// `Users`. Not the logon SID (t-817 (b)): every normally started process of the user grants it `PROCESS_TERMINATE` (`0x121411`), so
+/// an agent holding it could end the node, the holder and the person's shell (T100), and the session's `Local\` namespace lets it make
+/// objects there. Nor `RESTRICTED` (`S-1-5-12`, ADR-0050 Amendment C as first written): the user's registry hive grants it read. The
+/// window station and desktop, which needed the logon SID, give the agent's own SID what it needs instead (`WINSTA_MASK`).
 fn restricted_token(agent: &Sid) -> io::Result<Token> {
     let mut own: HANDLE = null_mut();
     // SAFETY: the pseudo handle of this process and an out pointer.
@@ -2032,46 +2395,10 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
 
     let everyone = Sid::from_string("S-1-1-0")?;
     let users = Sid::from_string("S-1-5-32-545")?;
-    // The logon SID: the one group of the token flagged as the logon session.
-    let mut needed = 0u32;
-    // SAFETY: the documented size query.
-    unsafe { GetTokenInformation(own.0, TokenLogonSid, null_mut(), 0, &mut needed) };
-    let mut buf = vec![0u8; (needed as usize).max(16)];
-    // SAFETY: `buf` is `needed` bytes.
-    if unsafe {
-        GetTokenInformation(
-            own.0,
-            TokenLogonSid,
-            buf.as_mut_ptr().cast(),
-            buf.len() as u32,
-            &mut needed,
-        )
-    } == 0
-    {
-        return Err(last_error());
-    }
-    // SAFETY: GetTokenInformation(TokenLogonSid) wrote a TOKEN_GROUPS at the start of `buf`.
-    let groups = unsafe { &*(buf.as_ptr().cast::<TOKEN_GROUPS>()) };
-    let mut list = vec![
-        SID_AND_ATTRIBUTES {
-            Sid: agent.0,
-            Attributes: 0,
-        },
-        SID_AND_ATTRIBUTES {
-            Sid: everyone.0,
-            Attributes: 0,
-        },
-        SID_AND_ATTRIBUTES {
-            Sid: users.0,
-            Attributes: 0,
-        },
-    ];
-    if groups.GroupCount > 0 {
-        list.push(SID_AND_ATTRIBUTES {
-            Sid: groups.Groups[0].Sid,
-            Attributes: 0,
-        });
-    }
+    let list = [agent.0, everyone.0, users.0].map(|sid| SID_AND_ATTRIBUTES {
+        Sid: sid,
+        Attributes: 0,
+    });
     let mut restricted: HANDLE = null_mut();
     // SAFETY: `list` and the SIDs it points to outlive the call.
     let ok = unsafe {
@@ -2102,8 +2429,8 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
     // Objects the agent creates itself (its own process and threads, the pipes `cmd` makes for `a | b`, events) get the token's default
     // DACL. The user's default names the user and SYSTEM, and the user alone does not pass the restricting check, so the agent could
     // not open what it just made ("Not enough memory resources" from `cmd`). The user's SID passes the first check and the agent's SID
-    // the second; no other confined agent holds both, so none can open this agent's process (review of #273, 1: the logon SID, which
-    // every confined agent of the session holds in both lists, is not named).
+    // the second; no other confined agent holds both, so none can open this agent's process (review of #273, 1: no group that every
+    // confined agent holds, such as `Everyone`, is named).
     let agent_text = sid_text(agent.0)?;
     let user_text = current_user_sid_text()?;
     set_default_dacl(
@@ -2125,6 +2452,58 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
         return Err(last_error());
     }
     Ok(restricted)
+}
+
+#[cfg(test)]
+/// T100, t-817: whether a confined agent's token may open the process `pid` for ending (`PROCESS_TERMINATE`). The token every confined
+/// agent gets is worn by one thread, which asks the kernel for that process: the same access check the agent's own `OpenProcess` meets.
+/// Since t-817 (b) the answer is no for every process the user started the normal way (their DACL grants the logon SID, which the
+/// token no longer holds); the Medium label alone never refused it.
+fn confined_can_end(pid: u32) -> io::Result<bool> {
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+        TOKEN_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Threading::{SetThreadToken, PROCESS_TERMINATE};
+    let agent = Sid::from_string(&random_sid_string()?)?;
+    let token = restricted_token(&agent)?;
+    let mut imp: HANDLE = null_mut();
+    // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
+    if unsafe {
+        DuplicateTokenEx(
+            token.0,
+            TOKEN_IMPERSONATE | TOKEN_QUERY,
+            null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut imp,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let imp = Token(imp);
+    let raw = imp.0 as usize;
+    let out = std::thread::spawn(move || {
+        // SAFETY: an impersonation token that outlives this thread (joined below), set on this thread only.
+        if unsafe { SetThreadToken(null(), raw as HANDLE) } == 0 {
+            return Err(last_error());
+        }
+        // SAFETY: a plain open; the handle, if any, is closed at once.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        let opened = !h.is_null();
+        if opened {
+            // SAFETY: opened above, closed once.
+            unsafe { CloseHandle(h) };
+        }
+        // SAFETY: undoes this thread's impersonation.
+        unsafe { RevertToSelf() };
+        Ok(opened)
+    })
+    .join()
+    .map_err(|_| io::Error::other("probe thread"))?;
+    drop(imp);
+    out
 }
 
 /// Removes the entries a crashed node left behind. Call it once when the node starts, before any agent is running.
@@ -2203,6 +2582,14 @@ fn recover_in(ledgers: &Path) {
                     {
                         clean = false;
                     }
+                }
+                continue;
+            }
+            if mark == WINDOW_LINE {
+                // t-817 (b): the agent's entries on the window station and desktop of the node's session, unless a live relaunch of
+                // the same agent still uses them.
+                if !line_in_use_elsewhere(line, &path) && !recover_window_line(folder) {
+                    clean = false;
                 }
                 continue;
             }
@@ -2831,6 +3218,148 @@ mod tests {
         assert!(ledgers_after_both.is_empty(), "{ledgers_after_both:?}");
     }
 
+    /// t-817 (b): the restricting list is the agent's SID, `Everyone` and `Users`: no logon SID (T100, `Local\` names) and no
+    /// `RESTRICTED` (the user's registry hive).
+    #[test]
+    fn the_restricting_list_holds_neither_the_logon_sid_nor_restricted() {
+        use windows_sys::Win32::Security::TokenRestrictedSids;
+        let agent_text = random_sid_string().unwrap();
+        let token = restricted_token(&Sid::from_string(&agent_text).unwrap()).unwrap();
+        let mut needed = 0u32;
+        // SAFETY: the documented size query.
+        unsafe { GetTokenInformation(token.0, TokenRestrictedSids, null_mut(), 0, &mut needed) };
+        let mut buf = vec![0u8; needed as usize];
+        // SAFETY: `buf` is `needed` bytes.
+        assert!(
+            unsafe {
+                GetTokenInformation(
+                    token.0,
+                    TokenRestrictedSids,
+                    buf.as_mut_ptr().cast(),
+                    needed,
+                    &mut needed,
+                )
+            } != 0
+        );
+        // SAFETY: a TOKEN_GROUPS at the start of `buf`, holding `GroupCount` entries.
+        let groups = unsafe { &*(buf.as_ptr().cast::<TOKEN_GROUPS>()) };
+        // SAFETY: as above.
+        let entries = unsafe {
+            std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize)
+        };
+        let mut got: Vec<String> = entries.iter().map(|g| sid_text(g.Sid).unwrap()).collect();
+        got.sort();
+        let mut want = vec![
+            agent_text,
+            "S-1-1-0".to_string(),
+            "S-1-5-32-545".to_string(),
+        ];
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    /// Whether the window station and desktop this process starts agents on hold an entry for `sid`: `(station, desktop)`.
+    fn window_entries(sid: &str) -> (bool, bool) {
+        let (station, desktop) = own_window_names().unwrap();
+        let sid = Sid::from_string(sid).unwrap();
+        (
+            WindowObject::station(&station).unwrap().has_entry(sid.0),
+            WindowObject::desktop(&desktop).unwrap().has_entry(sid.0),
+        )
+    }
+
+    /// t-817 (b): a confinement gives its SID an entry on its window station and desktop and takes both back when it ends, ledger and
+    /// all. A relaunch of the same agent keeps them until it ends too.
+    #[test]
+    fn the_window_entries_go_with_the_agent() {
+        let root = scratch("window");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let identity = random_sid_string().unwrap();
+        let sandbox = Sandbox {
+            read: vec![],
+            write: vec![work.clone()],
+            ..Default::default()
+        };
+        let earlier = Confinement::in_ledger_dir(&sandbox, &ledgers, Some(&identity)).unwrap();
+        let during = window_entries(&identity);
+        let text = std::fs::read_to_string(&files_in(&ledgers)[0]).unwrap();
+        let next = Confinement::in_ledger_dir(&sandbox, &ledgers, Some(&identity)).unwrap();
+        drop(earlier);
+        let after_earlier = window_entries(&identity);
+        drop(next);
+        let after = window_entries(&identity);
+        let left = files_in(&ledgers);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(during, (true, true));
+        let last = text.lines().last().unwrap_or_default();
+        assert!(
+            last.starts_with(&format!("{WINDOW_LINE}\t{}\t", this_session()))
+                && last.ends_with(&identity),
+            "{text}"
+        );
+        assert_eq!(after_earlier, (true, true), "a relaunch lost its entries");
+        assert_eq!(after, (false, false));
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// t-817 (b): after a crash (the confinement never dropped, its node gone) recovery takes the window station and desktop entries
+    /// back with the folder grants, and drops the ledger.
+    #[test]
+    fn recovery_takes_back_a_crashed_agents_window_entries() {
+        let root = scratch("window-crash");
+        let ledgers = root.join("ledgers");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let identity = random_sid_string().unwrap();
+        let sandbox = Sandbox {
+            read: vec![],
+            write: vec![work.clone()],
+            ..Default::default()
+        };
+        let crashed = Confinement::in_ledger_dir(&sandbox, &ledgers, Some(&identity)).unwrap();
+        let during = window_entries(&identity);
+        // As a crash leaves it: nothing taken back, and the ledger's owner gone.
+        std::mem::forget(crashed);
+        let ledger = files_in(&ledgers).pop().unwrap();
+        let text = std::fs::read_to_string(&ledger).unwrap();
+        let rest = text.split_once('\n').unwrap().1;
+        std::fs::write(&ledger, format!("{ENDED_OWNER}\n{rest}")).unwrap();
+        recover_in(&ledgers);
+        let after = window_entries(&identity);
+        let acl = icacls(&[&work.to_string_lossy()]);
+        let left = files_in(&ledgers);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(during, (true, true));
+        assert_eq!(after, (false, false));
+        assert!(!acl.contains(&identity), "{acl}");
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// A `#window` line of another logon session (its window station is gone with it, or out of reach) is done: recovery drops the
+    /// ledger instead of keeping it for good.
+    #[test]
+    fn recovery_counts_another_sessions_window_line_as_done() {
+        let root = scratch("window-other");
+        let ledgers = root.join("ledgers");
+        let line = window_line(
+            this_session().wrapping_add(1000),
+            "WinSta0",
+            "Default",
+            &random_sid_string().unwrap(),
+        );
+        std::fs::write(
+            ledgers.join("other.acl"),
+            format!("{ENDED_OWNER}\n{line}\n"),
+        )
+        .unwrap();
+        recover_in(&ledgers);
+        let left = files_in(&ledgers);
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(left.is_empty(), "{left:?}");
+    }
+
     #[test]
     fn a_ledger_is_alive_while_its_owner_runs_and_stale_otherwise() {
         // This very process owns the line it just wrote.
@@ -3274,8 +3803,76 @@ mod stop_event_tests {
         out
     }
 
+    /// Gives the process `pid` (a child of this test) the DACL `sddl`.
+    fn set_process_dacl(pid: u32, sddl: &str) {
+        use windows_sys::Win32::Security::Authorization::{SetSecurityInfo, SE_KERNEL_OBJECT};
+        use windows_sys::Win32::Security::GetSecurityDescriptorDacl;
+        use windows_sys::Win32::System::Threading::PROCESS_ALL_ACCESS;
+        let mut sd = null_mut();
+        // SAFETY: a valid NUL-terminated string and an out pointer.
+        assert!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide(sddl.as_ref()).as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    null_mut(),
+                )
+            } != 0
+        );
+        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, null_mut::<ACL>());
+        // SAFETY: `sd` is valid until freed below.
+        unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) };
+        // SAFETY: our own child, opened for everything; `dacl` lives until `sd` is freed.
+        let h = unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) };
+        assert!(!h.is_null());
+        // SAFETY: a live handle and a DACL valid until `sd` is freed.
+        let rc = unsafe {
+            SetSecurityInfo(
+                h,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null(),
+            )
+        };
+        // SAFETY: opened above; allocated by the conversion above.
+        unsafe {
+            CloseHandle(h);
+            LocalFree(sd);
+        }
+        assert_eq!(rc, 0);
+    }
+
+    /// T100, t-817 (b): a confined agent's token cannot open a normally started process of the user for ending. The target gets the
+    /// DACL such a process has (the user and SYSTEM all, the logon SID `0x121411`), whatever this test's own parent gave it. The
+    /// control: the same target with that entry for `Everyone` (in the restricting list) is opened, so the probe tells the two apart.
     #[test]
-    fn a_confined_agent_cannot_set_a_stop_event_and_one_it_makes_is_never_used() {
+    fn a_confined_token_cannot_end_a_normally_started_process() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 30 127.0.0.1 > nul"])
+            .spawn()
+            .unwrap();
+        let user = current_user_sid_text().unwrap();
+        let logon = LogonSid::of_this_process().unwrap().text().unwrap();
+        let normal = format!("D:(A;;0x1fffff;;;{user})(A;;0x1fffff;;;SY)(A;;0x121411;;;{logon})");
+        set_process_dacl(child.id(), &normal);
+        let can = confined_can_end(child.id()).unwrap();
+        set_process_dacl(child.id(), &format!("{normal}(A;;0x121411;;;WD)"));
+        let control = confined_can_end(child.id()).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!can, "a confined token may end a normally started process");
+        assert!(
+            control,
+            "the probe could not open a process that grants Everyone"
+        );
+    }
+
+    #[test]
+    fn a_confined_agent_cannot_set_a_stop_event_nor_take_its_name() {
         // Pids that no process has here (pids are multiples of four).
         let pid = 0x7ff0_0001 | (random_numbers().unwrap()[0] & 0xff00);
         let other = pid + 2;
@@ -3326,40 +3923,35 @@ mod stop_event_tests {
         });
         assert!(!set, "a confined agent set a stop event");
         assert!(!opened, "a confined agent opened a stop event to set it");
-        assert!(
-            hostile.iter().all(|h| *h != 0),
-            "the agent could not take the names"
-        );
-        for p in [mutex_pid, locked_pid] {
-            // The real process cannot make its event then (and starts all the same, catching nothing); the asker ends it outright.
-            assert!(crate::windows::make_stop_event(p).is_err());
-            assert!(!crate::windows::request_stop(p));
-        }
+        // t-817 (b): its token holds no logon SID, and the session's `Local\` namespace lets none of the agent's restricting SIDs
+        // (its own, `Everyone`, `Users`) make objects in it, so the agent can take no name there: not a mutex, not an event only it may use, not a stop
+        // event under another process's name.
         for h in hostile {
-            // SAFETY: handles the agent's thread made, owned here and closed once.
-            unsafe { CloseHandle(h as HANDLE) };
-        }
-        // It can make one under another process's name (the namespace lets it), but that event is Low and is never used: the asker
-        // ends that process outright instead, and the process itself still starts.
-        let squat = made.expect("the namespace let the agent make the event");
-        // Refused for its Low label, not for a label that could not be read: the owner's own event passes the same check.
-        assert!(kernel_object_labelled_below_medium(squat as HANDLE));
-        {
-            use std::os::windows::io::AsRawHandle;
-            assert!(!kernel_object_labelled_below_medium(
-                event.as_raw_handle().cast()
-            ));
+            if h != 0 {
+                // SAFETY: a handle the agent's thread made, owned here and closed once.
+                unsafe { CloseHandle(h as HANDLE) };
+            }
         }
         assert!(
-            !crate::windows::request_stop(other),
-            "a stop event a confined agent made was used"
+            hostile.iter().all(|h| *h == 0),
+            "the agent took a name in the session namespace"
         );
-        assert_eq!(
-            crate::windows::make_stop_event(other).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        // SAFETY: the handle the agent's thread made, owned here and closed once.
-        unsafe { CloseHandle(squat as HANDLE) };
+        if let Ok(h) = made {
+            // SAFETY: the handle the agent's thread made, owned here and closed once.
+            unsafe { CloseHandle(h as HANDLE) };
+            panic!("the agent made a stop event under another process's name");
+        }
+        // So each of those processes makes its own event and is asked to stop through it.
+        for p in [mutex_pid, locked_pid, other] {
+            let own = crate::windows::make_stop_event(p).unwrap();
+            {
+                use std::os::windows::io::AsRawHandle;
+                assert!(!kernel_object_labelled_below_medium(
+                    own.as_raw_handle().cast()
+                ));
+            }
+            assert!(crate::windows::request_stop(p));
+        }
         // This process (the owner) can, and one of that name already there is refused.
         assert!(crate::windows::request_stop(pid));
         assert_eq!(

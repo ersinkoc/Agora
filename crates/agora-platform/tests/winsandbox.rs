@@ -1026,15 +1026,91 @@ fn signal_helper() {
     );
 }
 
+/// Gives the process `pid` the DACL a normally started process of the user has (measured on WHITE for the node, the holder and
+/// explorer): the user and SYSTEM all, the logon SID `0x121411` (`PROCESS_TERMINATE` included). A process started from some tool
+/// shells or through WMI gets one without the logon SID, which would let T100's test pass whatever the confined token holds.
+fn give_normal_dacl(pid: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenLogonSid, TokenUser, ACL,
+        DACL_SECURITY_INFORMATION, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_ALL_ACCESS,
+    };
+    // SAFETY (whole block): plain Win32 calls on buffers sized for them, every handle and allocation released once.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        assert!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0);
+        let text = |sid: *mut core::ffi::c_void| {
+            let mut s: *mut u16 = std::ptr::null_mut();
+            assert!(ConvertSidToStringSidW(sid, &mut s) != 0);
+            let len = (0..).take_while(|&i| *s.add(i) != 0).count();
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, len));
+            LocalFree(s.cast());
+            out
+        };
+        let mut buf = vec![0u8; 512];
+        let mut needed = 0u32;
+        assert!(
+            GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), 512, &mut needed) != 0
+        );
+        let user = text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid);
+        assert!(
+            GetTokenInformation(
+                token,
+                TokenLogonSid,
+                buf.as_mut_ptr().cast(),
+                512,
+                &mut needed
+            ) != 0
+        );
+        let logon = text((*buf.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid);
+        CloseHandle(token);
+        let sddl: Vec<u16> =
+            format!("D:(A;;0x1fffff;;;{user})(A;;0x1fffff;;;SY)(A;;0x121411;;;{logon})")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+        let mut sd = std::ptr::null_mut();
+        assert!(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut()
+            ) != 0
+        );
+        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, std::ptr::null_mut::<ACL>());
+        GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
+        let h = OpenProcess(PROCESS_ALL_ACCESS, 0, pid);
+        assert!(!h.is_null());
+        let rc = SetSecurityInfo(
+            h,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        );
+        CloseHandle(h);
+        LocalFree(sd);
+        assert_eq!(rc, 0, "could not set the DACL of {pid}");
+    }
+}
+
 /// G017 on Windows (the threat model's T100): a confined agent (a restricted token at Low integrity) cannot end, suspend or put a handle
 /// into a process of the user it did not start: a process at medium integrity (the node, the holder, the person's shell; here a
-/// process the test starts, an unconfined agent and the test itself) or another confined agent. Ctrl+Break reaches none of them (an
-/// agent has a console of its own). Its own child it ends. The negative control: the same probe from an agent that is not confined
-/// opens the medium process for ending. Every target is alive after both.
-///
-/// Red until t-817 step 3 (`docs/backlog/follow-ups.md`): ending (`TERMINATE`) is still granted on every target started the normal
-/// way, UAC on or off, through the logon SID the confined token keeps. Run from a Claude Code tool on Windows it passes falsely: those
-/// processes' DACL names no logon SID. Start it through `Win32_Process.Create` to see the real result.
+/// process the test starts, an unconfined agent and the test itself, each given the DACL a normally started process has) or another
+/// confined agent. Ctrl+Break reaches none of them (an agent has a console of its own). Its own child it ends. The negative control:
+/// the same probe from an agent that is not confined opens the medium process for ending. Every target is alive after both. Ending
+/// is refused because the token no longer holds the logon SID those DACLs grant (t-817 (b)); the Medium label alone does not refuse
+/// it.
 #[test]
 fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
     use std::os::windows::process::CommandExt;
@@ -1075,6 +1151,9 @@ fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
         .unwrap();
     let plain = held(&c, false);
     let confined = held(&a, true);
+    for pid in [medium.id(), plain.pid(), std::process::id()] {
+        give_normal_dacl(pid);
+    }
     let targets = format!(
         "medium={},plain={},confined={},node={}",
         medium.id(),
@@ -1150,4 +1229,179 @@ fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
         }
     }
     assert!(control.contains("OWN-CHILD-ENDED"), "{control}");
+}
+
+/// Runs `argv` in `dir`, confined by `sandbox` when one is given, and returns what it printed.
+fn run_argv(argv: Vec<String>, dir: &Path, sandbox: Option<Sandbox>) -> String {
+    let mut cfg = PtyConfig::new(argv);
+    cfg.cwd = Some(dir.to_path_buf());
+    cfg.sandbox = sandbox;
+    let pty = spawn(&cfg).unwrap();
+    let mut out = Vec::new();
+    let end = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < end {
+        match pty.output().recv_timeout(Duration::from_millis(100)) {
+            Ok(b) => out.extend(b),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(_) => {}
+        }
+    }
+    drop(pty);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// t-817 (b): a confined agent reads no key of the user's registry hive (`HKCU`, which grants the user and `RESTRICTED`, not the
+/// agent's restricting SIDs), while a machine key every user reads stays readable, so the refusal is the hive's, not `reg`'s. The
+/// control: the same script unconfined reads them all. Nothing read is printed.
+#[test]
+fn a_confined_agent_reads_no_key_of_the_users_registry() {
+    enable();
+    let root = scratch("hkcu");
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let script = work.join("reg.cmd");
+    std::fs::write(
+        &script,
+        "@echo off\r\n\
+         reg query \"HKCU\\Software\" >nul 2>&1 && echo HKCU-SOFTWARE-READ|| echo HKCU-SOFTWARE-REFUSED\r\n\
+         reg query \"HKCU\\Environment\" >nul 2>&1 && echo HKCU-ENVIRONMENT-READ|| echo HKCU-ENVIRONMENT-REFUSED\r\n\
+         reg query \"HKCU\\Control Panel\\International\" /v sShortDate >nul 2>&1 && echo HKCU-CONTROLPANEL-READ|| echo HKCU-CONTROLPANEL-REFUSED\r\n\
+         reg query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v ProductName >nul 2>&1 && echo HKLM-READ|| echo HKLM-REFUSED\r\n",
+    )
+    .unwrap();
+    let argv = || {
+        vec![
+            "cmd.exe".to_string(),
+            "/c".to_string(),
+            script.display().to_string(),
+        ]
+    };
+    let confined = run_argv(
+        argv(),
+        &work,
+        Some(Sandbox {
+            read: vec![],
+            write: vec![work.clone()],
+            ..Default::default()
+        }),
+    );
+    let control = run_argv(argv(), &work, None);
+    let _ = std::fs::remove_dir_all(&root);
+    for key in ["SOFTWARE", "ENVIRONMENT", "CONTROLPANEL"] {
+        assert!(
+            confined.contains(&format!("HKCU-{key}-REFUSED")),
+            "{key}: {confined}"
+        );
+        assert!(
+            control.contains(&format!("HKCU-{key}-READ")),
+            "{key}: {control}"
+        );
+    }
+    assert!(confined.contains("HKLM-READ"), "{confined}");
+    assert!(control.contains("HKLM-READ"), "{control}");
+}
+
+/// The probe of `a_confined_agent_takes_no_session_name_and_its_programs_start`, run inside an agent; on its own it does nothing. It
+/// makes an event in the session's `Local\` namespace and a message-only window (this program loads user32, so it starts only where
+/// the window station and desktop let it), and prints what happened.
+#[test]
+#[ignore = "helper run inside an agent"]
+fn session_probe_helper() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HWND_MESSAGE,
+    };
+    if std::env::var("AGORA_TEST_SESSION_PROBE").is_err() {
+        return;
+    }
+    println!("PROBE-STARTED");
+    let name: Vec<u16> = format!("Local\\agora-test-name-{}\0", std::process::id())
+        .encode_utf16()
+        .collect();
+    // SAFETY: default attributes and a NUL-terminated name; a handle made is closed at once.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
+    if event.is_null() {
+        println!("LOCAL-NAME-REFUSED");
+    } else {
+        println!("LOCAL-NAME-MADE");
+        // SAFETY: made above, closed once.
+        unsafe { CloseHandle(event) };
+    }
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    // SAFETY: a system class and a message-only parent; a window made is destroyed at once.
+    let window = unsafe {
+        CreateWindowExW(
+            0,
+            class.as_ptr(),
+            std::ptr::null(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            HWND_MESSAGE,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    if window.is_null() {
+        println!("WINDOW-REFUSED");
+    } else {
+        println!("WINDOW-MADE");
+        // SAFETY: made above, destroyed once.
+        unsafe { DestroyWindow(window) };
+    }
+}
+
+/// t-817 (b): a confined agent takes no name in the session's `Local\` namespace (its token holds no logon SID), so it cannot squat a
+/// name a process of the user is about to make (a stop event). Its programs that load user32 still start and can make a message-only
+/// window: its own SID is given what they need on the window station and desktop (without it they fail to start; measured). The
+/// control: unconfined, the same probe makes the name.
+#[test]
+fn a_confined_agent_takes_no_session_name_and_its_programs_start() {
+    enable();
+    let root = scratch("session");
+    let work = root.join("work");
+    std::fs::create_dir_all(&work).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let probe = |sandbox: Option<Sandbox>| {
+        let mut cfg = PtyConfig::new(vec![
+            exe.display().to_string(),
+            "--exact".into(),
+            "session_probe_helper".into(),
+            "--ignored".into(),
+            "--nocapture".into(),
+            "--test-threads=1".into(),
+        ]);
+        cfg.cwd = Some(work.clone());
+        cfg.env
+            .push(("AGORA_TEST_SESSION_PROBE".into(), "1".into()));
+        cfg.sandbox = sandbox;
+        let pty = spawn(&cfg).unwrap();
+        let mut out = Vec::new();
+        let end = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < end {
+            match pty.output().recv_timeout(Duration::from_millis(100)) {
+                Ok(b) => out.extend(b),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(_) => {}
+            }
+        }
+        drop(pty);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+    let confined = probe(Some(Sandbox {
+        read: vec![],
+        write: vec![work.clone()],
+        ..Default::default()
+    }));
+    let control = probe(None);
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(confined.contains("PROBE-STARTED"), "{confined}");
+    assert!(confined.contains("LOCAL-NAME-REFUSED"), "{confined}");
+    assert!(confined.contains("WINDOW-MADE"), "{confined}");
+    assert!(control.contains("LOCAL-NAME-MADE"), "{control}");
+    assert!(control.contains("WINDOW-MADE"), "{control}");
 }

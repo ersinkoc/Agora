@@ -39,8 +39,17 @@ own work folder only, Low integrity and its own agent SID, from a process outsid
 - What (b) touches: one entry per running confined agent on the user's interactive `WinSta0` and `Default` desktop, taken back when
   the confinement ends. After the runs both DACLs held no agent SID. After a node crash an entry would stay until logoff, so the
   build records it in the confinement ledger and takes it back at the next start, as for folder grants. The masks measured here are
-  the logon SID's own; the build uses the narrowest that still lets `cmd` start.
+  the logon SID's own; the build narrows them (below).
+- Masks (measured after this table, same machine): `cmd` starts under (b) with no window station or desktop entry at all, so it does
+  not tell the masks; a program that loads user32 does (`node -e`, `git --version` and a message-window probe fail to start with
+  none). The least they start with is `0x20060` on the station (`READ_CONTROL`, `WINSTA_ACCESSGLOBALATOMS`, `WINSTA_EXITWINDOWS`;
+  dropping any one fails the start) and `0x81` on the desktop (`DESKTOP_READOBJECTS`, `DESKTOP_WRITEOBJECTS`); `0x83` adds
+  `DESKTOP_CREATEWINDOW`, which a message-only window needs. The build uses `0x20060` and `0x83`: the clipboard is refused under it
+  (it opened under `0xF037F`). Under it `cmd`, `node`, `git` and `python` start, and T100, the three `HKCU` reads and the `Local\`
+  name are refused. Git's `sh`/`bash` fails under (b) as under the logon SID and `RESTRICTED` (msys's `\BaseNamedObjects`
+  directory, 0xC0000022: the Low-integrity limit of ADR-0105). For reference, the session's `WinSta0` grants `RESTRICTED`
+  `0xF037F` and AppContainers `0x20327`.
 - Not measured here: real agents under (b) (t-799).
 
-Next: (b) is built with the ledger cleanup, narrowed masks and tests for the three probes plus `cmd` starting, and goes to review
-before main with a correction to ADR-0050 Amendment C.
+Built as (b) with the ledger cleanup, these masks and tests for the three probes plus a user32 program starting, with a correction to
+ADR-0050 Amendment C.

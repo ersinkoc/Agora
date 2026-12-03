@@ -64,14 +64,41 @@ output, input and resize work at Low integrity; the Low label and every ledger e
 
 ## Amendment C (2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
 
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10). **Built in 06a622153 and reverted the same day** (the correction
-below). The fix being measured is option (b) of t-817: no `RESTRICTED`, the agent's own SID granted on `WinSta0` and its desktop, and
-(a) for the node and the holder; it comes back to the maintainer as a correction of this amendment.
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10). **Built in 06a622153 and reverted the same day**
+(the first correction below); **built as (b), `RESTRICTED` not used** (the second correction, put to the maintainer by agent-113; it
+replaces "What changes" below once accepted).
 
 Correction (2026-12-03, t-817): built in 06a622153, reverted: RESTRICTED opens every HKCU key that grants RESTRICTED read
 (measured: a confined `reg query` of `HKCU\Software` and of a `HKCU\Control Panel` value succeeded with it and was refused with the
 logon SID; `HKCU`, `Software`, `Environment` and `Control Panel` grant `NT AUTHORITY\RESTRICTED` ReadKey); the fix is pending, and T100
 stays open until then.
+
+Correction (2026-12-03, t-817, awaiting the maintainer's decision): **built as (b), `RESTRICTED` not used.** The restricting SIDs are
+the agent's SID, `Everyone` and `Users`: neither the logon SID nor `RESTRICTED`. The window station and desktop the agent starts on
+grant the logon SID (and `RESTRICTED`) what a program that loads user32 needs, so the agent's own SID is given the least of it for as
+long as it runs: `0x20060` on the station (`READ_CONTROL`, `WINSTA_ACCESSGLOBALATOMS`, `WINSTA_EXITWINDOWS`) and `0x83` on the desktop
+(`DESKTOP_READOBJECTS`, `DESKTOP_WRITEOBJECTS`, `DESKTOP_CREATEWINDOW`), measured bit by bit (dropping any of the first five fails the
+start of `node` and `git`; `DESKTOP_CREATEWINDOW` lets a message-only window be made). Not the clipboard, the screen, hooks, switching,
+nor the right to change either object's permissions. The entries are written to the confinement ledger before they are added (one
+`#window` line with the session, station, desktop and SID, after every other line), taken back when the agent ends unless a relaunch
+still uses them, and after a crash at the node's next start (a line of another session, or an entry already gone, counts as done).
+Amendment B, 4 is unchanged: a write grant to the logon SID is still refused before start, though no confined token holds it now.
+Measured on WHITE (`docs/reviews/2026-12-03-windows-confinement-b.md`), per candidate: start of `cmd` / start of Windows PowerShell 5.1
+/ ending explorer (T100) / reading three `HKCU` keys / making a `Local\` name:
+
+| Candidate | cmd | PowerShell 5.1 | T100 | HKCU | `Local\` |
+|---|---|---|---|---|---|
+| The logon SID (before) | starts | fails | **ended** | refused | **made** |
+| `RESTRICTED` (06a622153, reverted) | starts | starts | refused | **read** | refused |
+| (b), as built | starts | fails (as before) | refused | refused | refused |
+| (b2), a private window station per agent | not buildable: `CreateWindowStationW` refuses a normal process (5) | | | | |
+
+Under (b) `node`, `git` and `python` start; Git's `sh`/`bash` fails as under both others (msys, ADR-0105). Windows PowerShell 5.1 fails
+as it did before (it reads `HKCU`); until the person decides whether to grant the agent's SID read on the keys it needs (that edits the
+user's `HKCU` permissions; `docs/backlog/follow-ups.md`), a confined Shell uses `cmd`, and `agora doctor` says why. Tests:
+`winconfine` (the restricting list, T100 against a normally started DACL, the window entries going with the agent and after a crash,
+the stop event) and `winsandbox` (T100, `HKCU` with a machine key as control, `Local\` names and a user32 program starting; each red
+without the change).
 
 **What changes.** Decision 1 and Amendment B, 1: the restricting SIDs become the agent's SID, `Everyone`, `Users` and `RESTRICTED`
 (`S-1-5-12`), no longer the logon SID. Amendment B, 4: the refusal before start refuses a write grant to `RESTRICTED` where it refused

@@ -842,6 +842,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("sandbox-line", _) => key!("doctor-sandbox-line"),
             ("sockets-profile", _) => key!("doctor-sockets-profile"),
             ("sockets-token", _) => key!("doctor-sockets-token"),
+            ("confined-powershell", _) => key!("doctor-confined-powershell"),
             ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
             ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
             ("sockets-none", _) => key!("doctor-sockets-none"),

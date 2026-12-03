@@ -78,16 +78,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
   owner mark and needs an ADR. The same mark gates the default login (ADR-0149, t-832 F1): the node refuses a co-owner's devices there too, though the
   hub forwards an unscoped owner's request; a decision here covers both.
-- **Windows confinement: a confined agent can end the user's other processes** (white/agent-73, corrected 2026-12-03, t-817; first
-  seen as CI run 46975783038). `winsandbox.rs` `a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start` fails
-  wherever the targets were started the normal way, UAC on or off: the default DACL of such a process (the node, the holder, the
-  person's shell, explorer) grants its logon SID `0x121411`, `PROCESS_TERMINATE` included; the confined token keeps the logon SID
-  in its restricting list (the console and desktop need it); and the Medium label (no-write-up, no-read-up) does not refuse
-  `PROCESS_TERMINATE`. Suspend, handle injection, `PROCESS_ALL_ACCESS` and ending another confined agent stay refused. It passed on
-  WHITE before only because processes started from a Claude Code tool get a DACL without the logon SID (T100). The fix (t-817
-  step 3), measured first: (b) take the logon SID out of the restricting list and grant the agent's SID on its own console and
-  desktop instead, which closes every outside process; (a) as a fallback, the node and the holder set their own DACL without
-  `PROCESS_TERMINATE` for the logon SID, which closes only those two. The test stays red until then.
+- **Windows PowerShell 5.1 in a confined agent: a decision for the person** (white/agent-73, 2026-12-03, t-817). It does not start
+  confined ("Requested registry access is not allowed"), before t-817 and after: it reads the user's registry hive, which grants the
+  user and `RESTRICTED`, not the agent's restricting SIDs. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. The
+  choice: give the agent's SID read on the few `HKCU` keys PowerShell needs, measured key by key (it changes the user's own registry
+  permissions, so it is the person's to allow), or keep `cmd`. PowerShell 7 (`pwsh`) is not measured.
+- **Windows confinement: the logon SID's write grant still refuses a start** (white/agent-73, 2026-12-03, t-817). Amendment B, 4
+  refuses a folder or socket the logon SID may write, because every confined token held it. Since t-817 (b) none does, so the
+  refusal is stricter than needed; dropping it is a decision (`winconfine::refused_writers`).
 - **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
   originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
   correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out

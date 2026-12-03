@@ -236,6 +236,15 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         out.extend(policy_paths(&policy_file));
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.
         out.extend(socket_checks(&sandbox));
+        // t-817: Windows PowerShell 5.1 does not start confined (it reads the user's registry hive, which a confined agent is not
+        // given), so the doctor says which shell a confined Shell runs instead (`%ComSpec%`, normally `cmd`).
+        if std::env::consts::OS == "windows" {
+            out.push(check(
+                "confined-powershell",
+                Status::Ok,
+                agora_platform::default_shell(),
+            ));
+        }
         // ADR-0078: a confined agent commits with the identity the node copies from the person's git configuration.
         // F68: each `git config` read is time-limited like the version probe below, so a git that hangs cannot hold the doctor.
         if identity_missing_within(crate::gitconfig::key_command, GIT_TIMEOUT) {

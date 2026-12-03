@@ -119,15 +119,15 @@ next frame's.
   the request on to the process `forward_stop_to` names (the supervisor's node), and `end_as_stopped` ends with code 1, what
   `TerminateProcess` gave, so a supervisor that was not asked itself starts its node again as it does after `SIGTERM` on Unix.
   `wait_unreaped` waits on the child's handle, so the pid a request is passed on to stays that child's.
-  - A confined agent's token is restricted to its own SID, `Everyone`, `Users` and the logon SID, never this user, so it cannot set the
-    event. The namespace lets it make one of that name before the process does; that event is labelled Low (an object a Low process
-    makes is, and it cannot raise it), and `terminate_process` never sets an event labelled below Medium, or one whose label it cannot
-    read: it ends that process outright, as before. A process that cannot make its event, for any reason (the name taken by an event, a
+  - A confined agent's token is restricted to its own SID, `Everyone` and `Users` (t-817), never this
+    user, so it cannot set the event, nor make one of that name before the process does: the session's `Local\` namespace lets none of
+    those make objects in it (measured). Should such an event be there all the same, `terminate_process` never sets an event
+    labelled below Medium, or one whose label it cannot read: it ends that process outright, as before. A process that cannot make its event, for any reason (the name taken by an event, a
     mutex or anything else, or an event it may not open), is not stopped from starting; it catches no request and is ended outright.
   - Tested: a process that catches requests is asked and ends by itself (`windows::stop_request_tests`); with a real confined token a
-    thread can neither open a stop event to set it nor have one set for it: the event it makes under another process's name is refused
-    for its Low label (the owner's own passes the same check), and a mutex or an event only it may open under such a name leaves that
-    process starting and the asker ending it outright (`winconfine::stop_event_tests`);
+    thread can neither open a stop event to set it nor take any name in the session namespace (a mutex, an event only it may open, a
+    stop event under another process's name), so each of those processes makes its own event and is asked through it
+    (`winconfine::stop_event_tests`);
     `wait_unreaped` lasts as long as the child (`wait_unreaped.rs`); `agora down` keeps the usage the node was still gathering, and
     `agora down --agents` lets the holder end its agents and remove its file (`front_door.rs`, `hold_node.rs`).
   - Limits, plainly: a process of this user that is not confined can set the event, as it can end the process with `TerminateProcess`
