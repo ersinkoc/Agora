@@ -1581,6 +1581,39 @@ mod event_redaction_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// G023 (t-580): the note an agent writes in a preview suggestion is its own words too: the
+    /// `PreviewSuggested` event carries it with the node's secret values replaced, as the start
+    /// card's folder already does.
+    #[test]
+    fn a_preview_suggestions_note_holds_no_secret() {
+        let value = "SK-SUGGESTED-0123456789-ABCDEFGH";
+        let dir = std::env::temp_dir().join(format!("agora-ev-suggested-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::credentials::SecretStore::in_data(&dir)
+            .set("T", &crate::credentials::Secret::new(value).unwrap())
+            .unwrap();
+        let store = Arc::new(crate::transcript::Store::new(
+            &dir,
+            crate::transcript::Limits::default(),
+            Some(crate::credentials::SecretStore::in_data(&dir)),
+        ));
+        let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+        sink.set_secrets(store);
+        sink.preview_suggested("a", 3000, &format!("app on 3000, key {value}"));
+        let text = format!(
+            "{:?}",
+            sink.events_after(0)
+                .iter()
+                .map(|e| &e.body)
+                .collect::<Vec<_>>()
+        );
+        assert!(text.contains("PreviewSuggested"), "{text}");
+        assert!(!text.contains(value), "{text}");
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// G009 (t-580): an error the node answers the hub with holds no secret value of the node in its text parameters: an L3 adapter's
     /// `adapter.agent_exited` carries its agent's stderr tail, which may print the key the node gave the agent. Codes, numbers and
     /// other answers are left as they are.

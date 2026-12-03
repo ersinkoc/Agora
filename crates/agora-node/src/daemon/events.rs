@@ -98,6 +98,8 @@ impl EventSink {
             Body::TaskChanged(t) => r(&mut t.title),
             // G011 (t-580): the folder an agent asked a refused helper start for, as the start card's folder is replaced.
             Body::AgentStartRefused(a) => r(&mut a.folder),
+            // G023 (t-580): the note an agent writes in a preview suggestion, as the start card's folder is replaced.
+            Body::PreviewSuggested(p) => r(&mut p.note),
             Body::HandoffCreated(h) => {
                 r(&mut h.summary);
                 h.refs.iter_mut().for_each(r);
