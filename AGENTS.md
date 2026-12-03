@@ -64,17 +64,23 @@ The maintainer's rule: one line of history, no review queue.
   local checks above are the gate. Start it before a release, or after a change whose other operating systems no machine ran (each OS
   session runs its own checks on its own machine first). Do not poll GitHub for runs. A run that finds a break is fixed forward at once by
   whoever pushed the change.
-- **No git worktrees and no `git stash`.** A separate checkout, when one is needed, is a plain clone that is deleted afterwards.
-  Never edit the shared main checkout while someone else's work is in progress there.
+- **One shared folder per machine (the maintainer, 2026-12-03).** Every agent on a machine works in that machine's one Agora folder
+  (blackview `~/Codebox/Agora`, gmktec-ubuntu `~/Codebox/Agora`, mac `~/Codebox/agora`, WHITE `D:\Codebox\PROJECTS\Agora`), like one
+  developer. No git worktrees (an agent is never started with "separate worktree"), no extra clones, no `git stash`, no pull requests.
+  - Before editing files another agent may touch, take a mesh lease on the paths (`lease_acquire`), and release it after the commit.
+  - Commit only your own files, small and often: each finished step, and never leave work uncommitted for long. Then
+    `git pull --rebase` and `git push origin main` right away, so every machine stays in sync. Never commit, revert or stage another
+    agent's files.
+  - Builds share the folder's `target/`, so cargo runs one at a time on a machine by itself.
 - **No open issues.** The plan is `docs/backlog/roadmap.md`; leftovers, suspected bugs and flaky tests go in
   `docs/backlog/follow-ups.md`, and an item is removed in the commit that fixes it.
-- **One machine produces (from 2026-12-01).** All feature and fix work is written on blackview, by the sessions there, one change at a
-  time. The Windows and macOS machines (and any other machine) take no work of their own: they run only when blackview asks for
-  something that needs their system: platform code in their `<os>.rs`, a check or test only that system can run, or a measurement there.
-  They do that one thing on the named commit, push it straight to `main` after their local checks (no review branch unless the change is
-  risky), report the resulting hash, and go idle. Before pushing outside their own `<os>.rs` they post a one-line note in comms.
+- **Each machine does its share; agent-113 coordinates (the maintainer, 2026-12-03).** blackview is the main machine and takes most
+  feature and fix work. gmktec-ubuntu takes Linux work and the tasks agent-113 assigns it there. WHITE and mac take what needs Windows or
+  macOS (platform code in their `<os>.rs`, checks, measurements, desktop work) and the tasks assigned to them. Work is assigned on the
+  mesh board; an agent claims its task, reports the hashes it pushed to agent-113, and takes the next one.
 - **No review branches for ordinary work.** A change is pushed to `main` once its local checks pass. Only a risky change (below) waits for
-  a review, and on blackview the reviewer reads the commit in the author's clone, so nothing is pushed to a `review/*` branch for it.
+  a review: the author commits it in the shared folder without pushing, the reviewer reads that commit there, and it is pushed after the
+  review; nothing is pushed to a `review/*` branch for it.
 - **Architecture changes need an ADR first.** If your change alters an invariant, a protocol message, crate boundaries, or a dependency
   policy, write `docs/adr/NNNN-title.md` with status `Proposed`, commit it, and stop for the maintainer's decision before building on it.
   Schema changes need the maintainer's explicit OK.
