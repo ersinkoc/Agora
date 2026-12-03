@@ -16,6 +16,8 @@ pub struct Policy {
     /// Agents may see every machine and agent of the hub (`mesh.fleet`, default true; ADR-0112): the node offers `machines_list` and
     /// `agents_list {scope: "hub"}` and asks the hub for its view only when this allows it.
     pub mesh_fleet: bool,
+    /// Projects explicitly opted into a node-local Review board (ADR-0125 Amendment A).
+    pub local_review_projects: std::collections::BTreeSet<String>,
     /// An idle agent here may ask the hub for the next task the owner marked (`mesh.take_next`, default false; ADR-0131). Only the word
     /// `true` turns it on; the hub's settings decide too.
     pub take_next: bool,
@@ -131,6 +133,7 @@ impl Default for Policy {
             mesh_remote: true,
             remote_helpers: true,
             mesh_fleet: true,
+            local_review_projects: Default::default(),
             take_next: false,
             signed_detail_required: false,
             tell_idle: crate::mesh_notice::TellIdle::All,
@@ -266,6 +269,17 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                 "mesh.remote" => p.mesh_remote = v.trim() == "true",
                 "mesh.remote_helpers" => p.remote_helpers = v.trim() == "true",
                 "mesh.fleet" => p.mesh_fleet = v.trim() == "true",
+                "board.local_review" => {
+                    let projects = v.split(',').map(unquote).filter(|p| !p.is_empty());
+                    for project in projects {
+                        if project.len() <= 512 && !project.chars().any(char::is_control) {
+                            p.local_review_projects
+                                .insert(agora_core::fold_project_id(project).into_owned());
+                        } else {
+                            p.problems.push(line.chars().take(80).collect());
+                        }
+                    }
+                }
                 "update.channel" => match unquote(v) {
                     "preview" => p.update_preview = true,
                     "stable" => p.update_preview = false,

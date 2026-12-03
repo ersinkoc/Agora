@@ -2255,6 +2255,20 @@ transaction. A repeated request for an acknowledged outcome succeeds while that 
 invalid or ineligible delivery ID is `protocol.invalid_message` with `field = delivery_id`.
 
 
+### Node-local Review (ADR-0125 Amendment A)
+
+A node with a durable local board offers `board.local_review.v1`. `LocalTaskReviewRead` (172) and
+`LocalTaskReviewDecide` (173) name the writer in `target_node`, and the project, task and report revision in
+the command. A reader needs access to the project on that writer. The read returns `TaskReviewReport` on
+demand. A decision needs an unscoped owner session and a device signature which the node verifies.
+
+`agora-local-task-review-v1`, one NUL byte, then F(writer), F(project), F(task), F(report revision),
+F(decision), F(device), F(nonce), F(expires_at_ms). F frames the UTF-8 bytes with their decimal byte
+length and a colon. Revision and expiry are unsigned canonical decimal integers and decision is
+`accept` or `return`. The node verifies the signature, current owner trust and nonce, applies its routed
+command policy, and checks the same project and report revision against the stored board before
+committing. An older or conflicting revision is refused. Report contents stay outside snapshots.
+
 ### Shared-board Review (ADR-0125)
 
 A hub operator opts in per shared project with `agora hub task-review enable PROJECT_ID`. The hub confirms the opt-in

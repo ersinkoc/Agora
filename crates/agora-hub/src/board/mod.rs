@@ -1127,6 +1127,7 @@ impl Boards {
                     (Some(_), false) => TaskStatus::Claimed,
                 },
                 owner,
+                creator: None,
                 summary: t["summary"].as_str().map(str::to_string),
                 review,
             });

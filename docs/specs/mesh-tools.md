@@ -544,6 +544,13 @@ first so a refused handoff moves nothing), and cleanup when an agent ends. Limit
 minute per agent, 5 open asks. Every change queues a protocol event for the audit log. The transport (a local socket per agent, `agora mesh stdio`), the injection into each agent's MCP configuration (the manifest's `[mcp]`), routing across nodes (ADR-0031) and the shared board with its persistence (ADR-0039, ADR-0040) are described in the sections above. Not done: delivery fallback to the integration level's input path.
 
 
+### Node-local Review
+
+The machine owner can list project IDs under `board.local_review` in the node's policy, separated by commas.
+The local board persists its tasks, links and Review reports across restart. A pending report blocks dependent
+tasks until accepted. An agent in that project can create subtasks while its hub is unreachable. The legacy
+board transfer is refused for a local Review board.
+
 ### Shared-board Review
 
 `task_report_github` completes a claimed GitHub investigation and files an action draft for the

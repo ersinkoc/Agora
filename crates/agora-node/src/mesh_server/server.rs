@@ -58,6 +58,7 @@ impl MeshServer {
             shares: Arc::new(Shares::default()),
             renewals,
             mesh,
+            local_boards: Arc::new(Mutex::new(None)),
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
@@ -74,6 +75,96 @@ impl MeshServer {
             ids_file,
             dispatches: crate::task_dispatch::Dispatches::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
+        })
+    }
+
+    pub(crate) fn open_local_boards(
+        &self,
+        data: &Path,
+        node: &str,
+        projects: &std::collections::BTreeSet<String>,
+    ) -> io::Result<()> {
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        *self.local_boards.lock().unwrap_or_else(|e| e.into_inner()) =
+            local_board::LocalBoards::open(data, node, projects, &mut mesh)?;
+        Ok(())
+    }
+
+    pub(crate) fn release_unadopted_local_board_claims(&self) {
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(boards) = self
+            .local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            if let Err(error) = boards.mutate(&mut mesh, "", |mesh| {
+                mesh.release_orphans();
+                Ok(())
+            }) {
+                crate::log_line!(
+                    "local board: could not settle orphaned claims: {}",
+                    error.code.as_str()
+                );
+            }
+        }
+    }
+
+    pub(crate) fn has_local_boards(&self) -> bool {
+        self.local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    pub(crate) fn local_review_report(
+        &self,
+        req: &agora_protocol::v1::LocalTaskReviewRead,
+    ) -> Result<agora_protocol::v1::TaskReviewReport, agora_protocol::Error> {
+        let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let project = agora_core::fold_project_id(&req.project_id);
+        if !mesh.review_enabled(&project) {
+            return Err(board_unavailable(&project));
+        }
+        mesh.review_report(&project, &req.task_id, req.report_revision)
+            .map_err(|e| e.to_error(&mesh.limits()))
+    }
+
+    pub(crate) fn local_review_decide(
+        &self,
+        req: &agora_protocol::v1::LocalTaskReviewDecide,
+        reviewer: &str,
+        at: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::v1::TaskReviewDecision;
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let project = agora_core::fold_project_id(&req.project_id);
+        if !mesh.review_enabled(&project) {
+            return Err(board_unavailable(&project));
+        }
+        let accept = match req.decision() {
+            TaskReviewDecision::Accept => true,
+            TaskReviewDecision::Return => false,
+            TaskReviewDecision::Unspecified => {
+                return Err(agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::ProtocolInvalidMessage,
+                )
+                .with("field", "decision"));
+            }
+        };
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let boards = boards.as_mut().ok_or_else(|| board_unavailable(&project))?;
+        boards.mutate(&mut mesh, &project, |candidate| {
+            candidate
+                .review_decide(
+                    &project,
+                    &req.task_id,
+                    req.report_revision,
+                    reviewer,
+                    accept,
+                    at,
+                )
+                .map_err(|e| e.to_error(&candidate.limits()))
         })
     }
 
@@ -993,15 +1084,26 @@ impl MeshServer {
             m.limits()
         };
         let local = || {
-            self.mesh
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .dispatch(project, agent, task_id)
-                .map(|prompt| DispatchClaim {
-                    prompt,
-                    shared: false,
-                })
-                .map_err(|e| e.to_error(&limits))
+            let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let claim = |m: &mut Mesh| {
+                m.dispatch(project, agent, task_id)
+                    .map(|prompt| DispatchClaim {
+                        prompt,
+                        shared: false,
+                    })
+                    .map_err(|e| e.to_error(&limits))
+            };
+            if mesh.review_enabled(project) {
+                if let Some(boards) = self
+                    .local_boards
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_mut()
+                {
+                    return boards.mutate(&mut mesh, project, claim);
+                }
+            }
+            claim(&mut mesh)
         };
         // A result from the board: its text, or the board's own refusal.
         let answer = |v: &Value| -> Result<String, agora_protocol::Error> {
@@ -1071,10 +1173,24 @@ impl MeshServer {
 
     /// ADR-0095: give back a task claimed on the node's own broker whose prompt was not sent (open again if `agent` still holds it).
     pub fn dispatch_release(&self, agent: &AgentId, task_id: &str) -> bool {
-        self.mesh
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .task_release(agent, task_id)
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(project) = mesh
+            .agent_info(agent)
+            .map(|a| a.project.clone())
+            .filter(|p| mesh.review_enabled(p))
+        {
+            if let Some(boards) = self
+                .local_boards
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+            {
+                return boards
+                    .mutate(&mut mesh, &project, |m| Ok(m.task_release(agent, task_id)))
+                    .unwrap_or(false);
+            }
+        }
+        mesh.task_release(agent, task_id)
     }
 
     pub fn socket_path(&self, agent: &AgentId) -> PathBuf {
@@ -1148,6 +1264,7 @@ impl MeshServer {
             let typed = Arc::clone(&typed);
             let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
             let take_next = Arc::clone(&self.take_next);
+            let local_boards = Arc::clone(&self.local_boards);
             let launch_slot = Arc::clone(&self.shared_launch);
             let report_slot = Arc::clone(&self.state_reports);
             let suggest_slot = Arc::clone(&self.preview_suggest);
@@ -1184,6 +1301,7 @@ impl MeshServer {
                                 let typed = Arc::clone(&typed);
                                 let subtasks_agreed = Arc::clone(&subtasks_agreed);
                                 let take_next = Arc::clone(&take_next);
+                                let local_boards = Arc::clone(&local_boards);
                                 let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
                                     Arc::clone(&mesh),
                                     Arc::clone(&stop),
@@ -1223,6 +1341,7 @@ impl MeshServer {
                                                 fleet: &fleet,
                                                 subtasks_agreed: &subtasks_agreed,
                                                 take_next: &take_next,
+                                                local_boards: &local_boards,
                                                 helpers,
                                                 launch,
                                                 reports,
@@ -1315,7 +1434,26 @@ impl MeshServer {
         }
         {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            mesh.leave(agent, reason, now_ms());
+            let left = |m: &mut Mesh| m.leave(agent, reason, now_ms());
+            let project = mesh.agent_info(agent).map(|a| a.project.clone());
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            if let (Some(boards), Some(project)) =
+                (boards.as_mut(), project.filter(|p| mesh.review_enabled(p)))
+            {
+                if let Err(error) = boards.mutate(&mut mesh, &project, |m| {
+                    left(m);
+                    Ok(())
+                }) {
+                    crate::log_line!(
+                        "local board: could not settle an agent's claims: {}",
+                        error.code.as_str()
+                    );
+                    left(&mut mesh);
+                }
+            } else {
+                left(&mut mesh);
+            }
+            drop(boards);
             if let Some(handoffs) = self
                 .handoffs
                 .lock()
@@ -1380,10 +1518,16 @@ impl MeshServer {
 
     /// Audit events produced by mesh activity since the last call.
     pub fn take_events(&self) -> Vec<Body> {
-        self.mesh
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take_events()
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let mut events = mesh.take_events();
+        // These variants are reserved for the shared writer. Local metadata
+        // is exposed through its own projection rather than forging hub events.
+        events.retain(|event| match event {
+            Body::TaskReviewChanged(review) => !mesh.review_enabled(&review.project_id),
+            Body::TaskParentLinked(link) => !mesh.review_enabled(&link.project_id),
+            _ => true,
+        });
+        events
     }
 
     pub fn is_registered(&self, agent: &AgentId) -> bool {

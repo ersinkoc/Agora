@@ -955,6 +955,10 @@ impl Router {
             Some(command_request::Command::ChatEarlierHistory(_)) => {
                 Some(agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1)
             }
+            Some(
+                command_request::Command::LocalTaskReviewRead(_)
+                | command_request::Command::LocalTaskReviewDecide(_),
+            ) => Some(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1),
             Some(command_request::Command::TaskAnchorConversationRead(_)) => {
                 Some(agora_protocol::handshake::BOARD_TASK_ANCHORS_V1)
             }

@@ -185,8 +185,33 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0039 amendment B: only the hub asks for this, and the uplink answers it where the hub's commands enter; from the
         // local socket it would hand this node's board work to nobody.
         Cmd::BoardJoin(_) => Err(capability_missing("board.join.local")),
-        Cmd::LocalTaskReviewRead(_) | Cmd::LocalTaskReviewDecide(_) => {
-            Err(capability_missing("board.local_review.v1"))
+        Cmd::LocalTaskReviewRead(q) => {
+            let mesh = ctx.mesh.as_ref().ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1)
+            })?;
+            let mut report = mesh.local_review_report(q)?;
+            report.summary = ctx.chat.redact_text(&report.summary);
+            for reference in &mut report.refs {
+                *reference = ctx.chat.redact_text(reference);
+            }
+            Ok(v1::CommandOk {
+                result: Some(Ok_::TaskReviewReport(report)),
+            })
+        }
+        Cmd::LocalTaskReviewDecide(q) => {
+            let mesh = ctx.mesh.as_ref().ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1)
+            })?;
+            let grants = ctx.local_review_grants.as_ref().ok_or_else(|| {
+                capability_missing(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1)
+            })?;
+            let now = crate::grants::now_ms();
+            let reviewer = grants.local_review_decision(q, now)?;
+            grants.gate(cmd, now)?;
+            mesh.local_review_decide(q, reviewer, now)?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::Empty(v1::Empty {})),
+            })
         }
         // ADR-0109: only the hub delivers a durable handoff; the uplink takes it where the hub's commands enter, once negotiated
         // and under the node's grant policy. A local client cannot add an entry to an agent's durable inbox.

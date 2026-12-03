@@ -1065,3 +1065,137 @@ mod prompt_line_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[test]
+#[allow(clippy::unwrap_used)]
+fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
+    use crate::approvals::{NodeApprovals, Verifier};
+    use crate::grants::{Grants, SignedCommands};
+    use agora_mesh::broker::{AgentInfo, Limits};
+    use ring::rand::SystemRandom;
+    use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+    struct Unused;
+    impl Verifier for Unused {
+        fn verify(&self, _: &str, _: &[u8], _: &[u8]) -> bool {
+            false
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("agora-local-review-route-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let node = "n";
+    let project = "p";
+    let agent = AgentId::new("a");
+    let mesh =
+        Arc::new(crate::mesh_server::MeshServer::new(&dir.join("m"), Limits::default()).unwrap());
+    let task = {
+        let mesh = mesh.mesh();
+        let mut mesh = mesh.lock().unwrap();
+        mesh.enable_review(project);
+        mesh.register(AgentInfo {
+            id: agent.clone(),
+            kind: "fixture".into(),
+            node: node.into(),
+            project: project.into(),
+            label: "A".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        let task = mesh.task_create(&agent, "Check", "", &[]).unwrap();
+        mesh.task_claim(&agent, task.as_str()).unwrap();
+        mesh.task_complete_with_refs(&agent, task.as_str(), "Checked", &["proof".into()], 50)
+            .unwrap();
+        task.as_str().to_owned()
+    };
+    mesh.open_local_boards(&dir, node, &[project.into()].into())
+        .unwrap();
+    let rng = SystemRandom::new();
+    let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+    let private = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+    let key = EcdsaKeyPair::from_pkcs8(algorithm, private.as_ref(), &rng).unwrap();
+    let trust = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+    crate::device_trust::confirm(&trust, "owner", key.public_key().as_ref(), true).unwrap();
+    let approvals = Arc::new(NodeApprovals::new(node, Box::new(Unused)));
+    let context = |policy| {
+        let grants = Arc::new(
+            Grants::new(node, Arc::clone(&approvals), SignedCommands(policy))
+                .with_owner_file(trust.clone()),
+        );
+        ControlContext::new(
+            Arc::new(Mutex::new(Supervisor::new(
+                crate::supervisor::SupervisorConfig {
+                    node: agora_core::NodeId::new(node),
+                    restart: crate::supervisor::RestartPolicy::default(),
+                    terminal: crate::terminal::TerminalOptions::default(),
+                    limits: crate::supervisor::NodeLimits::default(),
+                },
+            ))),
+            Vec::new(),
+            dir.join("worktrees"),
+            node.into(),
+            None,
+            Some(Arc::clone(&mesh)),
+            None,
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_local_review_grants(grants)
+    };
+    let decide = |project: &str, revision, nonce: u64| {
+        let mut request = v1::LocalTaskReviewDecide {
+            project_id: project.into(),
+            task_id: task.clone(),
+            report_revision: revision,
+            decision: v1::TaskReviewDecision::Accept as i32,
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "owner".into(),
+                nonce: format!("{nonce:032x}"),
+                expires_at_ms: crate::grants::now_ms().saturating_add(60_000),
+                signature: Vec::new(),
+            }),
+        };
+        let message = agora_protocol::local_review::signed_message(node, &request).unwrap();
+        request.authorization.as_mut().unwrap().signature =
+            key.sign(&rng, &message).unwrap().as_ref().to_vec();
+        Cmd::LocalTaskReviewDecide(request)
+    };
+    let guarded = context(vec!["board.local_review.decide".into()]);
+    assert_eq!(
+        execute::execute(&guarded, &decide(project, 1, 1))
+            .unwrap_err()
+            .code,
+        ErrorCode::ApprovalGrantRequired
+    );
+    let ctx = context(Vec::new());
+    assert_eq!(
+        execute::execute(&ctx, &decide("q", 1, 2)).unwrap_err().code,
+        ErrorCode::BoardUnavailable
+    );
+    assert_eq!(
+        execute::execute(&ctx, &decide(project, 2, 3))
+            .unwrap_err()
+            .code,
+        ErrorCode::TaskReviewStale
+    );
+    execute::execute(&ctx, &decide(project, 1, 4)).unwrap();
+    execute::execute(&ctx, &decide(project, 1, 5)).unwrap();
+    let reopened =
+        crate::mesh_server::MeshServer::new(&dir.join("next"), Limits::default()).unwrap();
+    reopened
+        .open_local_boards(&dir, node, &Default::default())
+        .unwrap();
+    let reopened_mesh = reopened.mesh();
+    let (_, rows) = reopened_mesh.lock().unwrap().export_tasks();
+    assert_eq!(rows.len(), 1);
+    let review = rows[0].review.as_ref().unwrap();
+    assert_eq!(review.metadata.state(), v1::TaskReviewState::Accepted);
+    assert_eq!(review.metadata.reviewer_id, "owner");
+    assert_eq!(review.refs, ["proof"]);
+    assert_eq!(rows[0].creator.as_ref(), Some(&agent));
+    drop(reopened);
+    drop(ctx);
+    drop(guarded);
+    drop(mesh);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -92,6 +92,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             ) || who.role == Role::Owner)
             && (!matches!(c, C::TaskReviewRead(_) | C::TaskReviewDecide(_))
                 || who.projects.is_none())
+            && (!matches!(c, C::LocalTaskReviewDecide(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
+            && (!matches!(c, C::LocalTaskReviewRead(_))
+                || who.role == Role::Owner || scope.is_some())
             // ADR-0130: the owner's, unscoped, in this step.
             && (!matches!(
                 c,
@@ -129,9 +133,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
     }
     let names_a_node = !req.target_node.is_empty();
     match &req.command {
-        Some(C::LocalTaskReviewRead(_) | C::LocalTaskReviewDecide(_)) => Route::Forbidden {
-            action: command_name(req),
-        },
+        Some(C::LocalTaskReviewRead(_) | C::LocalTaskReviewDecide(_)) if !names_a_node => {
+            Route::TargetNotAllowed
+        }
         Some(C::AgentForget(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::AgentForget(f)) => Route::ForgetAgent {
             agent_id: f.agent_id.clone(),
@@ -509,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn local_review_wire_commands_are_refused_until_routing_is_enabled() {
+    fn local_review_commands_require_a_target_and_an_owner_for_deciding() {
         let mut owner = who(Role::Owner);
         owner.projects = None;
         for command in [
@@ -521,8 +525,38 @@ mod tests {
                 target_node: "n".into(),
                 ..Default::default()
             };
+            assert_eq!(route(&owner, None, &request), Route::Forward);
             assert!(matches!(
-                route(&owner, None, &request),
+                route(&who(Role::Member), None, &request),
+                Route::Forbidden { .. }
+            ));
+            let mut missing = request;
+            missing.target_node.clear();
+            assert!(matches!(
+                route(&owner, None, &missing),
+                Route::TargetNotAllowed
+            ));
+        }
+    }
+
+    #[test]
+    fn local_review_report_reads_follow_project_scope_on_the_writer() {
+        let request = CommandRequest {
+            command: Some(C::LocalTaskReviewRead(v1::LocalTaskReviewRead {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                report_revision: 1,
+            })),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let view = crate::projection::View::default();
+        for role in [Role::Member, Role::Viewer] {
+            let matching = Scope::from_view(["n/p".to_owned()].into(), &view);
+            let other = Scope::from_view(["other/p".to_owned(), "n/q".to_owned()].into(), &view);
+            assert_eq!(route(&who(role), Some(&matching), &request), Route::Forward);
+            assert!(matches!(
+                route(&who(role), Some(&other), &request),
                 Route::Forbidden { .. }
             ));
         }

@@ -93,6 +93,7 @@ impl Node {
             &mesh_dir,
             agora_mesh::broker::Limits::default(),
         )?);
+        mesh.open_local_boards(&cfg.data_dir, &cfg.node_id, &policy.local_review_projects)?;
         mesh.set_remote_allowed(policy.mesh_remote);
         mesh.set_fleet_allowed(policy.mesh_fleet);
         mesh.set_take_next_allowed(policy.take_next);
@@ -278,6 +279,7 @@ impl Node {
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
+        mesh.release_unadopted_local_board_claims();
         // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
         mesh.sweep_inboxes();
         let views = sup.list();
@@ -602,6 +604,7 @@ impl Node {
         )
         .with_manifests_dir(cfg.manifests_dir.clone())
         .with_default_login(cfg.data_dir.clone(), Arc::clone(&grants))
+        .with_local_review_grants(Arc::clone(&grants))
         .with_reply_files(Arc::clone(&reply_files))
         .with_git_wake(Arc::clone(&git_wake))
         .with_spawner(Arc::clone(&spawner))

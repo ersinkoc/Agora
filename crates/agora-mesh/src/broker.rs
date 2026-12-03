@@ -374,6 +374,7 @@ pub struct TaskEntry {
     pub parent_task_id: Option<TaskId>,
     pub status: TaskStatus,
     pub owner: Option<AgentId>,
+    pub creator: Option<AgentId>,
     pub summary: Option<String>,
     pub review: Option<ReviewReport>,
 }
@@ -390,6 +391,7 @@ pub enum TaskStatus {
 struct TaskRec {
     task: Task,
     project: String,
+    creator: Option<AgentId>,
     detail: String,
     depends_on: Vec<TaskId>,
     parent_task_id: Option<TaskId>,
@@ -1602,6 +1604,7 @@ impl Mesh {
             parent_task_id: t.parent_task_id.clone(),
             status,
             owner,
+            creator: t.creator.clone(),
             summary: t.summary.clone(),
             review: t.review.clone(),
         }
@@ -1698,6 +1701,7 @@ impl Mesh {
             TaskRec {
                 task: Task::new(id.clone(), title),
                 project: project.clone(),
+                creator: Some(by.clone()),
                 detail: detail.to_string(),
                 depends_on: deps,
                 parent_task_id: parent_task_id.clone(),
@@ -1747,6 +1751,7 @@ impl Mesh {
                 TaskRec {
                     task,
                     project: e.project.clone(),
+                    creator: e.creator.clone(),
                     detail: e.detail.clone(),
                     depends_on: e.depends_on.clone(),
                     parent_task_id: e.parent_task_id.clone(),

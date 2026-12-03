@@ -1189,6 +1189,9 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
     }
+    if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
+        capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
+    }
     // ADR-0131: offered only while the node's policy allows it (`mesh.take_next`) and its mesh reaches the hub.
     if mesh.as_ref().is_some_and(|mesh| mesh.take_next_offered()) {
         capabilities.push(agora_protocol::handshake::BOARD_TAKE_NEXT_V1);
@@ -2505,7 +2508,8 @@ fn run_local_on(
             // for or used here. ADR-0149 likewise verifies the default login query in the control handler itself.
             Some(
                 command_request::Command::NodeUpdate(_)
-                | command_request::Command::AgentDefaultLogin(_),
+                | command_request::Command::AgentDefaultLogin(_)
+                | command_request::Command::LocalTaskReviewDecide(_),
             ) => {}
             // ADR-0088: only a person's signature opens a forward, never a grant (the hub acting for a while). The control socket
             // takes the verified device as the forward's creator.

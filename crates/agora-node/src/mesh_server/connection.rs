@@ -147,6 +147,7 @@ pub(super) struct Links<'a> {
     pub(super) subtasks_agreed: &'a AtomicBool,
     /// ADR-0131.
     pub(super) take_next: &'a TakeNext,
+    pub(super) local_boards: &'a Mutex<Option<local_board::LocalBoards>>,
     pub(super) helpers: Option<Arc<dyn Helpers>>,
     /// ADR-0122 Amendment A: the shared servers' launcher.
     pub(super) launch: Option<Arc<dyn SharedLaunch>>,
@@ -666,7 +667,46 @@ pub(super) fn route(
     let sent_at_ms = mono_ms();
     let outcome = {
         let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
-        s.conn.handle(text, &mut m, now_ms())
+        let call = match agora_protocol::jsonrpc::parse_line(text) {
+            Ok(Message::Request { id, method, params })
+                if local_review
+                    && method == "tools/call"
+                    && params["name"]
+                        .as_str()
+                        .is_some_and(|tool| BOARD_TOOLS.contains(&tool) && tool != "task_list") =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
+        if let Some(id) = call {
+            let Some(project) = m.agent_info(s.conn.agent()).map(|a| a.project.clone()) else {
+                return Step::Reply(tool_reply(
+                    &id,
+                    agora_mesh::mcp::protocol_error_result(&board_unavailable("")),
+                ));
+            };
+            let mut boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(boards) = boards.as_mut() {
+                let outcome = boards.mutate(&mut m, &project, |candidate| {
+                    Ok(s.conn.handle(text, candidate, now_ms()))
+                });
+                match outcome {
+                    Ok(outcome) => outcome,
+                    Err(error) => {
+                        return Step::Reply(tool_reply(
+                            &id,
+                            agora_mesh::mcp::protocol_error_result(&error),
+                        ))
+                    }
+                }
+            } else {
+                // In-memory mesh fixtures may enable Review directly; the daemon activates it only by opening a store.
+                s.conn.handle(text, &mut m, now_ms())
+            }
+        } else {
+            s.conn.handle(text, &mut m, now_ms())
+        }
     };
     dispatch_outbound(mesh, remote, allowed);
     if let Outcome::Reply(msg) = &outcome {

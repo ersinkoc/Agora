@@ -512,6 +512,7 @@ pub fn viewer_may(command: &agora_protocol::v1::command_request::Command) -> boo
             | C::ChatEarlierHistory(_)
             // ADR-0150: the text the agent's terminal already shows.
             | C::AgentLastReply(_)
+            | C::LocalTaskReviewRead(_)
     )
 }
 

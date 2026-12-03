@@ -1862,6 +1862,90 @@ mod server_tests {
     }
 
     #[test]
+    fn local_review_mcp_tasks_survive_restart_and_disk_failure_does_not_acknowledge() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let id = AgentId::new("a");
+        let register = |server: &MeshServer| {
+            server
+                .register(AgentInfo {
+                    id: id.clone(),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: "a".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server
+            .open_local_boards(&dir, "n", &["p".into()].into())
+            .unwrap();
+        let mut client = Client::new(&register(&server));
+        let root = client.tool("task_create", json!({"title": "root"}));
+        let root = root["task_id"].as_str().unwrap();
+        let child = client.tool(
+            SUBTASK_TOOL,
+            json!({"title": "child", "parent_task_id": root, "depends_on":[root]}),
+        );
+        let child = child["task_id"].as_str().unwrap();
+        assert_eq!(
+            client.tool("task_claim", json!({"task_id": root}))["ok"],
+            true
+        );
+        assert_eq!(
+            client.tool(
+                "task_complete",
+                json!({"task_id": root, "summary": "checked", "refs":["proof"]})
+            )["ok"],
+            true
+        );
+        drop(client);
+        drop(server);
+
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server
+            .open_local_boards(&dir, "n", &Default::default())
+            .unwrap();
+        let mut client = Client::new(&register(&server));
+        let report = server
+            .local_review_report(&agora_protocol::v1::LocalTaskReviewRead {
+                project_id: "p".into(),
+                task_id: root.into(),
+                report_revision: 1,
+            })
+            .unwrap();
+        assert_eq!(report.summary, "checked");
+        assert_eq!(report.refs, ["proof"]);
+        assert!(client.tool("task_claim", json!({"task_id": child}))["error"]["code"].is_string());
+
+        let file = dir.join("local-task-boards.json");
+        let backup = dir.join("board.saved");
+        std::fs::rename(&file, &backup).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_eq!(
+            client.tool("task_create", json!({"title":"uncommitted"}))["error"]["code"],
+            "board.unavailable",
+        );
+        assert_eq!(
+            client
+                .tool("task_list", json!({}))
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        drop(client);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn legacy_join_cannot_mark_a_review_board_shared_or_remove_its_work() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;

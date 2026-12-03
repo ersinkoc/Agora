@@ -93,6 +93,7 @@ pub struct ControlContext {
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
     default_login: Option<crate::accounts::DefaultLoginProbe>,
+    pub(crate) local_review_grants: Option<Arc<crate::grants::Grants>>,
     /// ADR-0150: each live agent's own session files, for `AgentLastReply`. `None`: the command is a missing capability.
     reply_files: Option<Arc<crate::last_reply::ReplyFiles>>,
     github_actions: Option<crate::github::actions::Preparer>,
@@ -189,6 +190,7 @@ impl ControlContext {
             mesh,
             approvals,
             default_login: None,
+            local_review_grants: None,
             reply_files: None,
             chat,
             names: AtomicU64::new(0),
@@ -209,6 +211,12 @@ impl ControlContext {
             updates: None,
             me: std::sync::OnceLock::new(),
         }
+    }
+
+    #[must_use]
+    pub(crate) fn with_local_review_grants(mut self, grants: Arc<crate::grants::Grants>) -> Self {
+        self.local_review_grants = Some(grants);
+        self
     }
 
     /// ADR-0149: enables signed default-login queries for this node.

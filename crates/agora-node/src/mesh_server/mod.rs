@@ -29,6 +29,7 @@ use crate::lease_renewal::{self, Outcome as RenewOutcome, Renewals};
 
 mod connection;
 mod leases;
+mod local_board;
 mod replies;
 mod server;
 
@@ -898,6 +899,8 @@ pub struct MeshServer {
     /// ADR-0039: the shared-board leases renewed for running agents (a leaf lock).
     renewals: Arc<LeaseRenewals>,
     mesh: Arc<Mutex<Mesh>>,
+    /// Taken under the mesh lock. No command acknowledges a local board change before this store commits.
+    local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     dir: PathBuf,
     // When both locks are needed, take the broker before the handoff store. This orders
     // a durable write and publication with MCP cursors and with the next run of an agent.

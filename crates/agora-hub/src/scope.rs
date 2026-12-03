@@ -536,6 +536,8 @@ impl Scope {
             // ADR-0150: whoever may watch the agent may read its last reply.
             C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::LocalTaskReviewRead(c) => self.projects.contains(&pq(node, &c.project_id)),
+            C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalSubscribe(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
