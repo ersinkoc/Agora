@@ -28,8 +28,17 @@ import { EarlierChat } from './EarlierChat';
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
 
+// Notices that only mark where the conversation goes on (ADR-0089 decision 5): a divider, never drawn as something that went wrong
+// (mac/agent-40, t-937: the resumed mark showed as a red error).
+const MARKS: ReadonlySet<string> = new Set(['agent.resumed', 'agent.started_again']);
+export const isMark = (line: ChatLine): boolean => line.code !== undefined && MARKS.has(line.code);
+
 // A notice (ADR-0058): something went wrong or changed in the conversation, said by the window from the code the adapter sent.
-const notice = (line: ChatLine) => (
+const notice = (line: ChatLine) => isMark(line) ? (
+  <div role="note" data-notice="mark" className="flex max-w-3xl items-center gap-3 py-1 text-[0.8125rem] text-muted">
+    <span aria-hidden="true" className="h-px flex-1 bg-line" /><span className="min-w-0 break-words">{noticeText(line, t)}</span><span aria-hidden="true" className="h-px flex-1 bg-line" />
+  </div>
+) : (
   <div role="note" className="flex max-w-3xl items-start gap-2 rounded-m border border-danger/60 bg-surface-1 px-3 py-2 text-[0.8125rem] break-words whitespace-pre-wrap text-ink">
     <Icon name="warn" className="mt-0.5 size-3.5 flex-none text-danger" /><span className="min-w-0"><span className="sr-only">{t('chat-error-label')}: </span>{noticeText(line, t)}</span>
   </div>

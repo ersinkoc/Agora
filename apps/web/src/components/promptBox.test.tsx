@@ -205,3 +205,21 @@ describe('a folded group never hides what needs you', () => {
     expect(group.textContent).toContain('Waiting for you');
   });
 });
+
+// mac/agent-40 (t-937): the mark where a resumed conversation goes on is a divider, not "Something went wrong"; a real failure still is.
+describe('notices', () => {
+  it('draws the resumed mark as a divider and a failed turn as an error', () => {
+    const notice = (id: number, code: string, params: Record<string, string> = {}): ChatLine =>
+      ({ id, atMs: 0, role: 'agent', kind: 'notice', text: '', path: '', code, params });
+    const source: ChatSource = { connect(on) { on([user(1), notice(2, 'agent.resumed'), notice(3, 'adapter.turn_failed', { rpc_code: '-32603', stderr_tail: '' })], true); return { close() {} }; } };
+    act(() => root.render(<PromptBox agent={agent()} source={source} />));
+    const notes = [...host.querySelectorAll<HTMLElement>('[role=note]')];
+    const mark = notes.find((n) => n.textContent?.includes('goes on here'));
+    const failed = notes.find((n) => n.textContent?.includes('turn failed'));
+    expect(mark?.dataset.notice).toBe('mark');
+    expect(mark?.textContent).not.toContain('Something went wrong');
+    expect(mark?.querySelector('.text-danger')).toBeNull();
+    expect(failed?.dataset.notice).toBeUndefined();
+    expect(failed?.textContent).toContain('Something went wrong');
+  });
+});

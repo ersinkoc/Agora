@@ -80,6 +80,8 @@ export function demoConversation(): ChatLine[] {
   add(day(19, 9, 33, 3), 'agent', 'diff', '--- a/src/api.rs\n+++ b/src/api.rs\n@@ -3,5 +3,5 @@\n-use crate::auth::retry;\n+use crate::retry::with_backoff;\n', 'src/api.rs');
   say(day(19, 9, 36), '## Done\n\nThe helper lives in `src/retry.rs` as `with_backoff`, and the three call sites use it. All tests pass.\n\nA few things worth a look:\n\n1. `with_backoff` doubles the wait each time, starting at 100 ms\n2. it gives up after `tries` attempts and returns the last error\n3. `<script>alert(1)</script>` in a comment is shown as text, never run\n\n```typescript\nconst wait = (ms: number) => new Promise((r) => setTimeout(r, ms));\n```');
   add(day(19, 9, 37), 'agent', 'notice', '', '', { code: 'adapter.turn_empty', params: {} });
+  // Where a resumed conversation goes on (ADR-0089 decision 5): a divider, not an error (t-937).
+  add(day(19, 9, 39), 'agent', 'notice', '', '', { code: 'agent.resumed', params: {} });
   user(day(19, 9, 40), 'Thanks. Run the whole suite once more and tell me how long it takes.');
   steps(day(19, 9, 41), [['execute', { command: ['bash', '-lc', 'time cargo test --workspace'] }]]);
   say(day(19, 9, 44), 'The whole workspace takes about 41 seconds: 38 s to build, 3 s to run 212 tests. Nothing failed.');
