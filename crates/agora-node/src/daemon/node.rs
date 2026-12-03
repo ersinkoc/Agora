@@ -354,6 +354,13 @@ impl Node {
         {
             // #1133: a registry kind started through a package runner is started from the hub only by a signed launch.
             let sup = Arc::clone(&supervisor);
+            let sup2 = Arc::clone(&sup);
+            // ADR-0041 Amendment A: a prompt to an adapter agent does not type into a terminal, so it is gated by its own name.
+            grants.set_adapter_check(Box::new(move |agent| {
+                sup2.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_adapter_agent(&agora_core::AgentId::new(agent))
+            }));
             grants.set_signed_start_check(Box::new(move |kind| {
                 sup.lock()
                     .unwrap_or_else(|e| e.into_inner())

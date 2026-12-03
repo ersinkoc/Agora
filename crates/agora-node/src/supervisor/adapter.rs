@@ -1053,6 +1053,11 @@ impl Supervisor {
     /// ([`adapter_epoch`](Self::adapter_epoch)). A single Allow is
     /// refused (Codex review of ADR-0101) only for an agent behind an ACP bridge that did not declare `approval_scopes` (one from
     /// before ADR-0101, kept across a node update, which may answer it with a remembered option) while "always" is not permitted.
+    /// ADR-0041 Amendment A: whether this agent runs behind an adapter (its prompts go through the adapter's protocol, not a terminal).
+    pub fn is_adapter_agent(&self, id: &AgentId) -> bool {
+        self.adapters.contains_key(id)
+    }
+
     pub fn approval_decide(&self, id: &AgentId) -> crate::approvals::Decide {
         let Some(e) = self.adapters.get(id) else {
             return crate::approvals::Decide::default();

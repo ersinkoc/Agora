@@ -518,8 +518,8 @@ fn now_ms() -> u64 {
 ///   projects turns on the team default) or `signed-commands-none` (a note; detail: the policy file): whether commands routed through
 ///   the hub need a device-signed grant (ADR-0041). Without one, whoever controls the hub can send them (threat model T1); starting
 ///   an agent in a folder from the window is signed regardless (ADR-0052).
-/// - `signed-commands-typing-gap` (a warning; detail: the commands missing): the line gates `terminal.input` but not `agent.prompt` or
-///   `task.dispatch`, which type into a terminal agent too, so the hub can still type unsigned (t-832 F2240).
+///   The detail spells out the effect class (ADR-0041 Amendment A): a line that gates any form of typing into a terminal agent gates
+///   `terminal.input`, `agent.prompt` and `task.dispatch` alike, and all three are shown.
 /// - `signed-detail` (the policy requires single approvals over `agora-approval-v2`) or `signed-detail-optional` (a warning; detail: the
 ///   policy file): whether a single approval must name the words the person read (ADR-0028 Amendment A). With the default a hub that
 ///   drops `signed_detail` on its way to a signer still gets an older answer taken; the line closes it.
@@ -539,22 +539,14 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
                 .to_string(),
         )
     } else if policy.signed_commands.0.is_empty() {
-        check("signed-commands-team", Status::Ok, signed.0.join(", "))
+        check(
+            "signed-commands-team",
+            Status::Ok,
+            signed.shown().join(", "),
+        )
     } else {
-        check("signed-commands", Status::Ok, signed.0.join(", "))
+        check("signed-commands", Status::Ok, signed.shown().join(", "))
     });
-    // t-832 F2240: typing into a terminal is gated, but a prompt or a dispatch, which type into a terminal agent too, is not.
-    let missing: Vec<&str> = ["agent.prompt", "task.dispatch"]
-        .into_iter()
-        .filter(|name| !signed.requires(name))
-        .collect();
-    if signed.requires("terminal.input") && !missing.is_empty() {
-        out.push(check(
-            "signed-commands-typing-gap",
-            Status::Warn,
-            missing.join(", "),
-        ));
-    }
 
     // ADR-0028 Amendment A: whether a single approval must name the words read; nothing else tells the owner the line exists.
     out.push(if policy.signed_detail_required {
@@ -1758,7 +1750,11 @@ mod tests {
         );
         let s = find(&c, "signed-commands");
         assert_eq!(s[0].status, Status::Ok);
-        assert_eq!(s[0].detail, "agent.start, terminal.*");
+        // ADR-0041 Amendment A: `terminal.*` gates the typing class, which is spelled out.
+        assert_eq!(
+            s[0].detail,
+            "agent.start, terminal.*, agent.prompt, task.dispatch"
+        );
         let d = find(&c, "devices");
         assert_eq!(
             (d[0].detail.as_str(), d[0].args.clone()),
@@ -1792,48 +1788,36 @@ mod tests {
         );
     }
 
-    /// t-832 F2240: a line that gates typing into a terminal but not the prompt or the dispatch that type into a terminal agent too.
+    /// ADR-0041 Amendment A: a line that gates any form of typing into a terminal agent gates all three, and doctor shows all three; no
+    /// warning about a gap is left (there is none).
     #[test]
-    fn a_line_that_gates_typing_but_not_prompts_is_warned_about() {
-        let gap = |tag: &str, policy: &str| {
+    fn the_typing_class_is_shown_whole_and_no_gap_is_warned_about() {
+        let shown = |tag: &str, policy: &str| {
             let c = authority_of(tag, policy, &format!("laptop {}\n", key(1)));
-            find(&c, "signed-commands-typing-gap")
+            assert!(find(&c, "signed-commands-typing-gap").is_empty());
+            find(&c, "signed-commands")
                 .first()
-                .map(|w| (w.status, w.detail.clone()))
+                .map(|w| w.detail.clone())
         };
         assert_eq!(
-            gap(
-                "gap-old",
+            shown(
+                "class-old",
                 "signed_commands = agent.start, terminal.input, files.write\n"
-            ),
-            Some((Status::Warn, "agent.prompt, task.dispatch".to_string()))
+            )
+            .as_deref(),
+            Some("agent.start, terminal.input, files.write, agent.prompt, task.dispatch")
         );
         assert_eq!(
-            gap("gap-star", "signed_commands = agent.prompt, terminal.*\n"),
-            Some((Status::Warn, "task.dispatch".to_string()))
+            shown("class-star", "signed_commands = agent.prompt, terminal.*\n").as_deref(),
+            Some("agent.prompt, terminal.*, task.dispatch")
         );
         assert_eq!(
-            gap(
-                "gap-new",
-                "signed_commands = agent.start, agent.prompt, task.dispatch, terminal.input, files.write\n"
-            ),
-            None
-        );
-        assert_eq!(gap("gap-all", "signed_commands = *\n"), None);
-        assert_eq!(
-            gap("gap-none", "skip_permissions = allow\n"),
-            None,
-            "no line: the none warning says it"
+            shown("class-none", "signed_commands = agent.start, files.write\n").as_deref(),
+            Some("agent.start, files.write")
         );
         assert_eq!(
-            gap("gap-team", "device.phone.projects = web\n"),
-            None,
-            "the team default covers both"
-        );
-        assert_eq!(
-            gap("gap-agents", "signed_commands = agent.start\n"),
-            None,
-            "typing is not gated at all"
+            shown("class-all", "signed_commands = *\n").as_deref(),
+            Some("*")
         );
     }
 

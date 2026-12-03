@@ -29,7 +29,8 @@ a stretch of use.
    routed `agent.prompt` or `task.dispatch` needed no grant, yet for a terminal agent each types its text and Enter into the agent's
    terminal just as `terminal.input` does, so a compromised hub could still type into every terminal agent unsigned. The matching rule is
    unchanged (a command is gated by its own name); Amendment A below (Accepted 2026-12-03) makes the gate follow the effect instead.
-   `agora doctor` warns about a line that gates `terminal.input` but not those two (`signed-commands-typing-gap`).
+   `agora doctor` warned about a line that gates `terminal.input` but not those two (`signed-commands-typing-gap`); with Amendment A built
+   (t-944) there is no such gap and the warning is gone: doctor lists the class spelled out.
 4. **Protocol (new messages and numbers only, ADR-0006).** `GrantCreate { grant_id, scope, commands[], expires_at_ms, signer_device_id,
    signature }` as a new routed command, answered with `Empty` or the error; `CommandRequest` is unchanged. A grant created through the
    hub is verified on the node, so a hub that forges one fails the signature check. `GrantList` / `GrantRevoke` let the owner see and end

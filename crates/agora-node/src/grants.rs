@@ -96,8 +96,46 @@ impl SignedCommands {
         )
     }
 
+    /// Whether `name` needs a grant, as the gate asks it for a command whose target it does not know (the stricter reading: an
+    /// `agent.prompt` is taken as one to a terminal agent). See [`Self::requires_as`].
     pub fn requires(&self, name: &str) -> bool {
-        self.0.iter().any(|p| matches(p, name))
+        self.requires_as(name, TERMINAL_INPUT.contains(&name))
+    }
+
+    /// ADR-0041 Amendment A: whether `name` needs a grant, `typing` saying whether this command types into a terminal agent (the
+    /// effect class [`TERMINAL_INPUT`]): a line that names any member of the class, or a pattern that matches one, gates every member.
+    /// A command outside the class (an `agent.prompt` to an adapter agent) is gated by its own name.
+    pub fn requires_as(&self, name: &str, typing: bool) -> bool {
+        self.0.iter().any(|p| covers(p, name, typing))
+    }
+
+    /// The commands the line gates, as `agora doctor` and a grant list show them: its own patterns, then the members of the effect class
+    /// that it gates without naming them.
+    pub fn shown(&self) -> Vec<String> {
+        let mut out = self.0.clone();
+        if TERMINAL_INPUT.iter().any(|m| self.requires_as(m, true)) {
+            for m in TERMINAL_INPUT {
+                if !self.0.iter().any(|p| matches(p, m)) {
+                    out.push(m.to_string());
+                }
+            }
+        }
+        out
+    }
+}
+
+/// ADR-0041 Amendment A: the commands that type into a terminal agent, one effect however it is carried: `terminal.input` writes to its
+/// terminal, `agent.prompt` types its text and Enter there (to a terminal agent; one to an adapter agent goes through its adapter's
+/// protocol and is not in the class), and `task.dispatch` pastes its prompt there the same way.
+pub const TERMINAL_INPUT: [&str; 3] = ["terminal.input", "agent.prompt", "task.dispatch"];
+
+/// Whether `pattern` (from a `signed_commands` line or a grant's commands) covers `name`: by its own name, or, when the command types
+/// into a terminal agent (`typing`), by any member of [`TERMINAL_INPUT`].
+fn covers(pattern: &str, name: &str, typing: bool) -> bool {
+    if typing {
+        TERMINAL_INPUT.iter().any(|m| matches(pattern, m))
+    } else {
+        matches(pattern, name)
     }
 }
 
@@ -161,6 +199,9 @@ pub struct Grants {
     places: Mutex<Option<PlaceResolver>>,
     /// #1133: whether a start of a kind must be signed (the node's loaded manifests say). Unset: every `registry-*` kind.
     signed_starts: Mutex<Option<KindCheck>>,
+    /// ADR-0041 Amendment A: whether an agent (the node's own id) runs behind an adapter, so a prompt to it does not type into a terminal.
+    /// Unset: every agent is taken as a terminal agent (the stricter reading).
+    adapter_agent: Mutex<Option<KindCheck>>,
     /// ADR-0149 (t-832 F1): the trusted-devices file, whose owner marks (ADR-0086 step 2) say which devices are the owner's own.
     /// Unset: no device is, and the default login is refused to every one.
     owner_file: Option<std::path::PathBuf>,
@@ -236,6 +277,7 @@ impl Grants {
             limits: Arc::new(crate::limits::DeviceLimits::default()),
             places: Mutex::new(None),
             signed_starts: Mutex::new(None),
+            adapter_agent: Mutex::new(None),
             owner_file: None,
         }
     }
@@ -275,6 +317,25 @@ impl Grants {
             Some(f) => f(kind),
             None => kind.starts_with(crate::manifests::REGISTRY_PREFIX),
         }
+    }
+
+    /// ADR-0041 Amendment A: how to tell an agent that runs behind an adapter (its prompts go through its adapter's protocol, not a
+    /// terminal).
+    pub fn set_adapter_check(&self, f: KindCheck) {
+        *self.adapter_agent.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+    }
+
+    /// ADR-0041 Amendment A: whether this command types into a terminal agent ([`TERMINAL_INPUT`]); an `agent.prompt` to an agent known
+    /// to run behind an adapter does not.
+    fn types_into_terminal(&self, name: &str, agent: Option<&str>) -> bool {
+        if !TERMINAL_INPUT.contains(&name) {
+            return false;
+        }
+        if name != "agent.prompt" {
+            return true;
+        }
+        let guard = self.adapter_agent.lock().unwrap_or_else(|e| e.into_inner());
+        !matches!((guard.as_ref(), agent), (Some(f), Some(a)) if f(a))
     }
 
     pub fn set_place_resolver(&self, f: PlaceResolver) {
@@ -1012,7 +1073,14 @@ impl Grants {
         let mut out: Vec<v1::GrantInfo> = {
             let mut st = self.st();
             st.live.retain(|x| x.info.expires_at_ms > now_ms);
-            st.live.iter().map(|x| x.info.clone()).collect()
+            // ADR-0041 Amendment A: a grant is listed with the commands it covers, the effect class spelled out.
+            st.live
+                .iter()
+                .map(|x| v1::GrantInfo {
+                    commands: SignedCommands(x.info.commands.clone()).shown(),
+                    ..x.info.clone()
+                })
+                .collect()
         };
         out.extend(
             self.approvals
@@ -1043,10 +1111,12 @@ impl Grants {
     /// covers a command only while its signer still vouches for it ([`Self::recheck`]); when that cannot be told, it does not.
     pub fn gate(&self, c: &Cmd, now_ms: u64) -> Result<(), Error> {
         let name = command_name(c);
-        if !self.policy.requires(name) {
+        let subject = subject(c);
+        // ADR-0041 Amendment A: the gate follows the effect: typing into a terminal agent, whichever command carries it.
+        let typing = self.types_into_terminal(name, subject.agent.as_deref());
+        if !self.policy.requires_as(name, typing) {
             return Ok(());
         }
-        let subject = subject(c);
         let project = subject.project.clone().or_else(|| {
             let agent = subject.agent.as_deref()?;
             let guard = self.project_of.lock().unwrap_or_else(|e| e.into_inner());
@@ -1058,7 +1128,7 @@ impl Grants {
             let g = &x.info;
             generation.is_some_and(|at| !x.stale(at, now_ms))
                 && g.expires_at_ms > now_ms
-                && g.commands.iter().any(|p| matches(p, name))
+                && g.commands.iter().any(|p| covers(p, name, typing))
                 && match g.scope.split_once(':') {
                     None => g.scope == "node",
                     Some(("agent", id)) => subject.agent.as_deref() == Some(id),
@@ -1170,9 +1240,23 @@ mod tests {
         assert!(g.gate(&list, NOW).is_ok(), "reading stays free");
     }
 
+    fn stop(agent: &str) -> Cmd {
+        Cmd::AgentStop(v1::AgentStop {
+            agent_id: agent.into(),
+            ..Default::default()
+        })
+    }
+
+    fn dispatch(agent: &str) -> Cmd {
+        Cmd::TaskDispatch(v1::TaskDispatch {
+            agent_id: agent.into(),
+            ..Default::default()
+        })
+    }
+
     #[test]
     fn a_valid_grant_allows_its_scope_and_commands_only() {
-        let g = grants(&["agent.prompt", "terminal.input"]);
+        let g = grants(&["agent.stop", "terminal.input"]);
         g.create(
             &grant("g1", "agent:a-1", &["terminal.input"], NOW + HOUR),
             NOW,
@@ -1180,8 +1264,96 @@ mod tests {
         .unwrap();
         assert!(g.gate(&typing("a-1"), NOW).is_ok());
         assert!(refused(g.gate(&typing("a-2"), NOW)), "another agent");
-        assert!(refused(g.gate(&prompt("a-1"), NOW)), "another command");
+        assert!(refused(g.gate(&stop("a-1"), NOW)), "another command");
         assert!(refused(g.gate(&typing("a-1"), NOW + HOUR)), "expired");
+    }
+
+    /// ADR-0041 Amendment A: the gate follows the effect. A line that names any command that types into a terminal agent (or a
+    /// pattern that matches one) gates all three: `terminal.input`, `agent.prompt` to a terminal agent and `task.dispatch`.
+    #[test]
+    fn a_line_naming_one_form_of_typing_gates_every_form() {
+        for line in [
+            &["terminal.input"][..],
+            &["agent.prompt"],
+            &["task.dispatch"],
+            &["terminal.*"],
+            &["agent.*"],
+            &["task.*"],
+        ] {
+            let g = grants(line);
+            assert!(refused(g.gate(&typing("a-1"), NOW)), "{line:?} typing");
+            assert!(refused(g.gate(&prompt("a-1"), NOW)), "{line:?} prompt");
+            assert!(refused(g.gate(&dispatch("a-1"), NOW)), "{line:?} dispatch");
+        }
+        // A line with none of them leaves them free, and the class gates nothing else.
+        let g = grants(&["agent.stop", "files.write"]);
+        assert!(g.gate(&typing("a-1"), NOW).is_ok());
+        assert!(g.gate(&prompt("a-1"), NOW).is_ok());
+        assert!(g.gate(&dispatch("a-1"), NOW).is_ok());
+        let g = grants(&["terminal.input"]);
+        assert!(
+            g.gate(&stop("a-1"), NOW).is_ok(),
+            "not typing: not gated by the class"
+        );
+    }
+
+    /// ADR-0041 Amendment A, point 2: one grant for typing into an agent covers a prompt and a dispatch to that agent too (and the
+    /// other way round), for its scope only.
+    #[test]
+    fn a_grant_for_one_form_of_typing_covers_every_form_for_its_scope() {
+        let g = grants(&["terminal.input", "agent.prompt", "task.dispatch"]);
+        g.create(
+            &grant("g1", "agent:a-1", &["terminal.input"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&typing("a-1"), NOW).is_ok());
+        assert!(g.gate(&prompt("a-1"), NOW).is_ok());
+        assert!(g.gate(&dispatch("a-1"), NOW).is_ok());
+        assert!(refused(g.gate(&prompt("a-2"), NOW)), "another agent");
+        let g = grants(&["terminal.input"]);
+        g.create(
+            &grant("g2", "agent:a-1", &["agent.prompt"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&typing("a-1"), NOW).is_ok());
+        // The list says what the grant covers, the class spelled out.
+        let listed = g.list(NOW);
+        assert_eq!(
+            listed[0].commands,
+            vec!["agent.prompt", "terminal.input", "task.dispatch"]
+        );
+    }
+
+    /// ADR-0041 Amendment A, point 3: a prompt to an adapter agent goes through its adapter's protocol, not a terminal: it is gated by
+    /// its own name only. Without a way to tell, every agent is taken as a terminal agent (the stricter reading).
+    #[test]
+    fn a_prompt_to_an_adapter_agent_is_gated_by_its_own_name() {
+        let g = grants(&["terminal.input"]);
+        assert!(
+            refused(g.gate(&prompt("chat-1"), NOW)),
+            "unknown: taken as a terminal agent"
+        );
+        g.set_adapter_check(Box::new(|agent| agent == "chat-1"));
+        assert!(
+            g.gate(&prompt("chat-1"), NOW).is_ok(),
+            "an adapter agent: not typing"
+        );
+        assert!(
+            refused(g.gate(&prompt("term-1"), NOW)),
+            "a terminal agent: typing"
+        );
+        let g = grants(&["agent.prompt"]);
+        g.set_adapter_check(Box::new(|agent| agent == "chat-1"));
+        assert!(
+            refused(g.gate(&prompt("chat-1"), NOW)),
+            "its own name gates it"
+        );
+        assert!(
+            refused(g.gate(&typing("term-1"), NOW)),
+            "the line names the class too"
+        );
     }
 
     /// ADR-0108: the forget the hub passes on goes through the gate like any routed command: free unless the policy lists
@@ -1473,10 +1645,12 @@ mod tests {
             NOW,
         )
         .unwrap();
-        assert!(g.gate(&prompt("a-1"), NOW).is_ok());
+        // An agent only the stolen device's node grant covers (the owner's covers a-1, and since ADR-0041 Amendment A its typing grant
+        // covers prompts to a-1 too).
+        assert!(g.gate(&prompt("a-2"), NOW).is_ok());
 
         approvals.set_verifier(Box::new(Trusted(vec![("owner", FOREVER)])));
-        assert!(refused(g.gate(&prompt("a-1"), NOW + 1)), "revoked signer");
+        assert!(refused(g.gate(&prompt("a-2"), NOW + 1)), "revoked signer");
         assert!(g.gate(&typing("a-1"), NOW + 1).is_ok(), "the other device");
         let live: Vec<String> = g.list(NOW + 1).into_iter().map(|x| x.grant_id).collect();
         assert_eq!(live, ["g-o"]);
@@ -1486,7 +1660,7 @@ mod tests {
             ("owner", FOREVER),
         ])));
         assert!(
-            refused(g.gate(&prompt("a-1"), NOW + 2)),
+            refused(g.gate(&prompt("a-2"), NOW + 2)),
             "trusted again: the old grant stays ended"
         );
         assert!(g.gate(&typing("a-1"), NOW + 2).is_ok());
