@@ -955,6 +955,20 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
 
+    /// A free loopback port between 20000 and 30000, outside every system's ephemeral range (Linux 32768+, macOS and Windows 49152+), so no
+    /// `:0` bind of another test running at once is given it (t-832 F2290; the rule of `agora`'s `panelcmd` tests): each call starts its
+    /// search 97 apart from a per-process counter, and the port is bound and dropped to check that it is free right then.
+    fn quiet_port() -> u16 {
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
+        (0..10_000u32)
+            // At most 29999, so the cast keeps every value.
+            .map(|i| (20_000 + (start + i) % 10_000) as u16)
+            .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+            .expect("a free port between 20000 and 30000")
+    }
+
     fn listener() -> (TcpListener, u16) {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let p = l.local_addr().unwrap().port();
@@ -1093,9 +1107,8 @@ mod tests {
             assert_eq!(code(&e), "preview.port_refused");
             assert_eq!(reason(&e), Some(why), "{port}");
         }
-        // A port nobody listens on: bound, then let go.
-        let (l, silent) = listener();
-        drop(l);
+        // A port nobody listens on: a quiet one, never a freed `:0` one that another test can be given meanwhile (t-832 F2290).
+        let silent = quiet_port();
         let e = p.open(u32::from(silent), 0, "owner", 1).unwrap_err();
         assert_eq!(reason(&e), Some("not_loopback"));
         assert!(p.list(1).0.is_empty());

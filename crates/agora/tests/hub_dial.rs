@@ -1094,13 +1094,26 @@ fn the_terminal_console_learns_that_typing_was_refused_for_want_of_a_grant() {
     drop(node);
 }
 
+/// A free loopback port between 20000 and 30000, outside every system's ephemeral range (Linux 32768+, macOS and Windows 49152+), so no
+/// `:0` bind of another test running at once is given it (t-832 F2290; the rule of `agora`'s `panelcmd` tests): each call starts its
+/// search 97 apart from a per-process counter, and the port is bound and dropped to check that it is free right then.
+fn quiet_port() -> u16 {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
+    (0..10_000u32)
+        // At most 29999, so the cast keeps every value.
+        .map(|i| (20_000 + (start + i) % 10_000) as u16)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .expect("a free port between 20000 and 30000")
+}
+
 #[test]
 fn a_node_keeps_working_without_the_hub_and_catches_up_when_it_appears() {
     let hub = hubside("server");
-    // Reserve a port, then release it so the node's first attempts are refused.
-    let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let addr = probe.local_addr().unwrap();
-    drop(probe);
+    // A port nobody listens on yet, so the node's first attempts are refused: a quiet one, never a freed `:0` one that another test's
+    // listener can be given before this hub listens there (t-832 F2290).
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], quiet_port()));
     let sink = sink_with_agent(&tmp("late"), "server");
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
     // Events keep being recorded locally while nobody listens.

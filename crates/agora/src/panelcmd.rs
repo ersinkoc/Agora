@@ -450,11 +450,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A free loopback port between 20000 and 30000: outside the ephemeral ranges of Linux (32768+), macOS and Windows (49152+).
+    /// A free loopback port between 20000 and 30000: outside the ephemeral ranges of Linux (32768+), macOS and Windows (49152+), so no
+    /// `:0` bind of another test is ever given it once it is freed. Each call starts its search at another place (97 apart, a step
+    /// coprime with the range, from a per-process counter), so tests running at once never draw the same port while none holds it yet
+    /// (t-832 F2290: before, every call of one process began at the same port); the port is still bound and dropped to check that it
+    /// is free right then, and the next is tried if not (a real service in the range).
     fn quiet_port() -> u16 {
-        let start = 20_000 + (std::process::id() % 10_000) as u16;
-        (0..10_000u16)
-            .map(|i| 20_000 + (start - 20_000 + i) % 10_000)
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
+        (0..10_000u32)
+            // At most 29999, so the cast keeps every value.
+            .map(|i| (20_000 + (start + i) % 10_000) as u16)
             .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
             .expect("a free port between 20000 and 30000")
     }
@@ -494,10 +501,9 @@ mod tests {
         let wrong = enrolment("wrongca", hub, &other);
         assert_eq!(start(&wrong, 0).await.err(), Some(PanelError::HubUntrusted));
         assert_eq!(stored_port(&wrong), None);
-        // Nobody listens at the hub's address.
-        let gone = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let gone_addr = gone.local_addr().unwrap();
-        drop(gone);
+        // Nobody listens at the hub's address: a quiet port, never a freed `:0` one, which another test running at once can be given
+        // for its own hub (under its own CA: the answer was then HubUntrusted, t-832 F2290).
+        let gone_addr = SocketAddr::from(([127, 0, 0, 1], quiet_port()));
         let down = enrolment("down", gone_addr, &ca);
         assert_eq!(
             start(&down, 0).await.err(),
@@ -523,5 +529,20 @@ mod tests {
         assert_eq!(hub_host_port("WSS://[::1]/"), Some("[::1]:443".into()));
         assert_eq!(hub_host_port("wss://[]/"), None);
         assert_eq!(hub_host_port("wss://[not-an-ip]:7443/"), None);
+    }
+
+    /// t-832 F2290: quiet ports drawn at the same moment, before any test holds one, are different, outside every ephemeral range and
+    /// free; so the "nobody listens" address of one test is neither another test's quiet port nor any port a `:0` bind is given.
+    #[test]
+    fn quiet_ports_drawn_together_differ_and_no_ephemeral_bind_is_given_one() {
+        let drawn: Vec<u16> = (0..8).map(|_| quiet_port()).collect();
+        let mut distinct = drawn.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(distinct.len(), drawn.len(), "{drawn:?}");
+        for p in drawn {
+            assert!((20_000..30_000).contains(&p), "{p}");
+            assert!(std::net::TcpListener::bind(("127.0.0.1", p)).is_ok(), "{p}");
+        }
     }
 }

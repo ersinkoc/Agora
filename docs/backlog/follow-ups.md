@@ -337,11 +337,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- `panelcmd::tests::a_missing_enrolment_an_unreachable_hub_and_a_foreign_ca_start_nothing` (blackview, 2026-12-02, t-807)
-  returned `Some(HubUntrusted)` where `Some(HubUnreachable)` was expected at `crates/agora/src/panelcmd.rs:502` in the
-  parallel CLI suite. The serial retry passed. This case drops an ephemeral listener before dialing its port. Port reuse
-  remains a hypothesis.
-
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
@@ -481,6 +476,8 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
   no failure. The only dial of a freed port in the file is the `not_loopback` open of `silent` (preview.rs:331), and Linux gave a
   just-freed port to the next `bind(0)` once in 20000 tries there, so a stray dial is unlikely. Another candidate fits both counts:
   `settled` gives 0 when the probe's accept comes after its 5 s, and that late accept then counts as one more relayed connection.
+  2026-12-03 (t-832 F2290): the stray dial is closed: the `not_loopback` open now uses a quiet port (20000–30000, outside every
+  ephemeral range), which no other test's echo can be given; if either count fails again, only the late-accept candidate is left.
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).

@@ -328,8 +328,9 @@ fn the_nodes_own_ports_privileged_and_silent_ports_are_refused_for_the_owner_too
     }
     let r = local(&e, open(80, 0));
     assert_eq!(reason(&r), "privileged");
-    let (gone, silent) = server();
-    drop(gone);
+    // Nobody listens there: a quiet port, never a freed `:0` one, which another test's echo can be given meanwhile, and the open's look
+    // would then be one more connection that echo counts (t-832 F2290).
+    let silent = u32::from(quiet_port());
     assert_eq!(reason(&local(&e, open(silent, 0))), "not_loopback");
     assert!(listed(&e).is_empty());
 }
@@ -458,6 +459,20 @@ fn a_used_signature_stays_used_after_the_node_restarts() {
 use agora_protocol::frame::STREAM_CLOSE;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// A free loopback port between 20000 and 30000, outside every system's ephemeral range (Linux 32768+, macOS and Windows 49152+), so no
+/// `:0` bind of another test running at once is given it (t-832 F2290; the rule of `agora`'s `panelcmd` tests): each call starts its
+/// search 97 apart from a per-process counter, and the port is bound and dropped to check that it is free right then.
+fn quiet_port() -> u16 {
+    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
+    (0..10_000u32)
+        // At most 29999, so the cast keeps every value.
+        .map(|i| (20_000 + (start + i) % 10_000) as u16)
+        .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
+        .expect("a free port between 20000 and 30000")
+}
 
 /// A server that echoes what it reads and counts the connections it accepted.
 fn echo() -> (u32, Arc<AtomicUsize>) {
