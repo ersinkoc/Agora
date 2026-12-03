@@ -77,7 +77,7 @@ The commands are for a Unix shell; on Windows use PowerShell, with `$env:AGORA_H
 AGORA_HOME="$RM/home"` (always inside the run's own folder from S0, never a fixed path). Every path that starts with `$RM` stands
 for the run's absolute folder: quote it when you type it (`"$RM/home"`), and never run a step in a shell where `RM` is not set
 (check `echo "$RM"` first). In the window,
-a node is a **Machine** and an approval is a card that says "… asks permission" with Allow and Deny (under "Waiting for your answer").
+a node is a **Machine** and an approval is a card that says "<agent> wants to …" (for example "wants to run a command") with Allow and Deny (under "Waiting for your answer").
 
 **S0. Run folder, new for each run.** `RM="$(mktemp -d "$HOME/agora-rm-$(date +%Y%m%dT%H%M%S)-XXXX")"` (a new, empty folder whose
 name no other run has; on Windows `$RM = (New-Item -ItemType Directory (Join-Path $env:TEMP ("agora-rm-" + (Get-Date -Format
@@ -295,7 +295,7 @@ not built: nothing to check.
 - **OS:** Linux, macOS, Windows.
 - **Do:** S2. Start `rm-acp`; send `plan`, then `ask`, then `hello`. Then **human, dedicated account:** start opencode, WrongStack and
   Antigravity (structured) and give each one prompt.
-- **See:** the agent opens as a chat (no terminal); `plan` shows a plan and a change; `ask` shows "asks permission" with Allow / Deny,
+- **See:** the agent opens as a chat (no terminal); `plan` shows a plan and a change; `ask` shows "<agent> wants to run a command" with Allow / Deny,
   and the agent says `allowed` after Allow; `hello` is echoed; the real agents answer, or a failed start shows the agent's own reason.
 - **Evidence so far:** [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass (fake agent).
 
