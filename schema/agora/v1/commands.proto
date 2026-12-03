@@ -196,6 +196,8 @@ message CommandRequest {
     HubRecordOffer hub_record_offer = 171;
     // ADR-0095: page the saved conversation identified by a task-time anchor.
     TaskAnchorConversationRead task_anchor_conversation_read = 176;
+    // ADR-0149: owner-only default subscription login, capability agent.default_login.v1.
+    AgentDefaultLogin agent_default_login = 177;
   }
 }
 
@@ -298,6 +300,8 @@ message CommandOk {
     AgentAccountsResult agent_accounts = 74;
     // ADR-0086 step 2 (M3.9).
     HubRecordDraftResult hub_record_draft = 75;
+    // ADR-0149: sent only in the response to the requesting owner.
+    AgentDefaultLoginResult agent_default_login = 76;
   }
 }
 
@@ -1253,6 +1257,26 @@ message AgentAccount {
 message AgentAccountsResult {
   // At most 64, in the order the node keeps them.
   repeated AgentAccount accounts = 1;
+}
+
+// ADR-0149: signed over directory-action-v1 with operation default_login and the agent kind.
+message AgentDefaultLogin {
+  // Empty only for tool discovery, signed over operation default_login_kinds.
+  string kind = 1;
+  DirectoryAuthorization authorization = 2;
+}
+
+message AgentDefaultLoginResult {
+  AccountStatus status = 1;
+  // Default subscription login's email when verified by the local CLI. Empty when absent.
+  string email = 2;
+  // Only for discovery. Lists the manifest kinds that offer this query, without checking any login.
+  repeated AgentDefaultLoginTool tools = 3;
+}
+
+message AgentDefaultLoginTool {
+  string kind = 1;
+  string display_name = 2;
 }
 
 message AgentLaunchResult {

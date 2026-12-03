@@ -1,0 +1,10 @@
+{
+  "status": "ACCOUNT_STATUS_READY",
+  "email": "x",
+  "tools": [
+    {
+      "kind": "x",
+      "displayName": "x"
+    }
+  ]
+}

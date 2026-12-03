@@ -1003,6 +1003,25 @@ ever in a message.
 - **The node's record** (`<data>/accounts/audit.log`) gets a `launch` row (id, kind, outcome) for a launch that named an account or
   resumed with a recorded one; never a path or a provider identifier. Threat model: T101.
 
+### Default Claude Code account (ADR-0149, M3.10)
+
+A hub owner can send `AgentDefaultLogin` to a specific machine advertising
+`agent.default_login.v1`. Its `DirectoryAuthorization` signs `directory-action-v1`
+with operation `default_login`, the target machine and requested kind, empty path and
+project, and both flags off. For tool discovery, the owner signs
+`default_login_kinds` with an empty kind. That reply lists up to 64 opted-in tool
+kinds and display names without running their status commands. The node checks the signature, device scope, expiry and
+single-use nonce even on its own control socket. A grant cannot substitute for the
+signature. The hub refuses viewers, members and project-scoped requests.
+
+The response carries an `AccountStatus` and, for the default subscription configured
+on that machine, a validated email of at most 254 bytes when the CLI supplies one.
+The hub relays the response to the requesting session. The response is absent from
+events, snapshots, shared state and the node's command reply cache. The node caches
+the bounded probe in memory for up to five minutes. Plan limits retain their
+machine-and-tool scope under ADR-0091.
+
+
 ### Launch options (ADR-0059)
 
 All additions; nothing published changed. Node capability `agent.launch_options`.

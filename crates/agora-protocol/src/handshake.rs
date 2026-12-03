@@ -9,6 +9,9 @@ pub const GITHUB_TRACKING_V1: &str = "github.tracking.v1";
 pub const GITHUB_ACTION_PREPARE_V1: &str = "github.action-prepare.v1";
 pub const GITHUB_ACTIONS_V1: &str = "github.actions.v1";
 
+/// The node can answer a signed default subscription login query (ADR-0149).
+pub const DEFAULT_LOGIN_V1: &str = "agent.default_login.v1";
+
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
 
@@ -47,6 +50,7 @@ pub const NAMED: &[&str] = &[
     GITHUB_TRACKING_V1,
     GITHUB_ACTION_PREPARE_V1,
     GITHUB_ACTIONS_V1,
+    DEFAULT_LOGIN_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
