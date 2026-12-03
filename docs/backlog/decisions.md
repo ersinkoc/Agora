@@ -41,6 +41,10 @@ or roadmap line) and its line here is removed in the same commit.
 - **ADR-0148**: people create, edit, rank and archive tasks from the window; priority and labels; an agent can give a task back.
   Options: accept, or keep the board agent-driven. Recommendation: **accept** (asked for by the maintainer). Unblocks: a usable
   Kanban, and "No cap on a board's tasks" (archive).
+- **ADR-0150** (GitHub #1263, step B of t-930): **Copy last reply** for a terminal agent, read by the node from the agent's own
+  session file (a new command and answer, a manifest `[reply.file]` section). Options: accept, a plain-text transcript view instead,
+  or rely on agents' own OSC 52 offers (step A, on main). Recommendation: **accept**, WrongStack first; the card is shown before
+  copying. Unblocks: closing #1263 for the agents people use.
 - Already answered, kept for reference: **ADR-0146** (GitHub review and comment receipts) was deferred by the maintainer on 2026-12-02
   ("Ertele").
 
