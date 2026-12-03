@@ -242,6 +242,10 @@ All were sent to agent-113 with their RM numbers.
 - **F9:** the SSH install's failure names a code, not words: "Stopped at step "binary" on rm-ssh: update.signature" (RM-08).
 - **F10:** rm-acp's stopped pane says "Resume continues its conversation", but that kind cannot load a session, so a resume starts a
   new conversation (RM-20).
+- **F11:** `agora down` leaves the hub's SSH tunnel running: after the run hub stopped, its `ssh -N … -R 127.0.0.1:17443:…` (started
+  by the hub, now with parent 1) and the far side's session were still up and holding the port, until killed by hand (RM-08, found at
+  the clean-up). The tunnel's `ssh` is killed only when the hub's `Dialer` is dropped (`crates/agora-hub/src/ssh.rs`, `supervise`);
+  a hub ended by a signal does not get there. The next hub start then finds the far port still held (as the 2026-11-09 run saw).
 
 ## Checklist lines out of date (0.3.52)
 
