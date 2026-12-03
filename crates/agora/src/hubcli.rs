@@ -450,6 +450,25 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             // (`agora tui --hub-dir`). Best effort: a client without it falls back to the default address, as before.
             let _ =
                 agora_platform::write_private(&dir.join(LISTEN_FILE), addr.to_string().as_bytes());
+            if let Some(ca) = &state.ca {
+                let (dir, ca_pem) = (dir.clone(), ca.cert_pem().to_string());
+                // Enrollment may hold the link guard while waiting for this hub to accept connections.
+                let _ = std::thread::Builder::new()
+                    .name("local-link-address".into())
+                    .spawn(move || {
+                        if let Err(e) =
+                            crate::frontdoor::update_local_link(&home(), &dir, addr, &ca_pem)
+                        {
+                            let say = Say(agora_i18n::Catalog::for_locale(
+                                &agora_i18n::catalog::locale_from_env(),
+                            ));
+                            say.err(
+                                key!("cli-local-link-address-unsaved"),
+                                &[("reason", e.to_string().into())],
+                            );
+                        }
+                    });
+            }
             say.out(
                 key!("cli-hub-listening"),
                 &[

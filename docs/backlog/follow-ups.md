@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Scoped IPv6 listener URLs need an encoded zone delimiter** (t-966). A local listener such as `[fe80::1%2]:7443` keeps the
+  raw `%` when it becomes the node's URL. Encode the delimiter as `%25` for the URL.
+- **Listener moves after a takeover can require a node restart** (t-966). A node that has been running since before a hub takeover
+  picks up a later change to the local listener on its own next start.
+
 - **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
   Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
   the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".

@@ -175,6 +175,10 @@ pub trait CertSource: Send + Sync {
     fn current_ca(&self) -> Option<String> {
         None
     }
+    /// The saved address, when the enrollment still has the running node's id and the CA it started with.
+    fn current_url(&self, _started_ca: &str) -> Option<String> {
+        None
+    }
     /// ADR-0086 step 3: pins `ca_pem` alone in the link folder (written whole), keeping the one before as `ca.pem.before-<epoch>`,
     /// which is never read for trust, and (with `url`) makes the folder's own address the new hub's, so a renewal and a later start
     /// dial it, not the old hub. Only after the takeover's record that names this CA was verified and kept.
@@ -2683,10 +2687,10 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                 let now = tokio::task::spawn_blocking(move || {
                                     let mut ca = source.current_ca();
                                     if let (Some(dir), Some(devices)) = (&state_dir, &devices) {
-                                        let pinned = ca.clone().unwrap_or(started_ca);
+                                        let pinned = ca.as_deref().unwrap_or(&started_ca);
                                         if let Some(moved) = crate::hub_record::reconcile(
                                             dir,
-                                            &pinned,
+                                            pinned,
                                             devices,
                                             source.as_ref(),
                                             crate::grants::now_ms(),
@@ -2694,12 +2698,16 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                             ca = Some(moved);
                                         }
                                     }
-                                    (source.current(), ca)
+                                    let url = source.current_url(&started_ca);
+                                    (source.current(), ca, url)
                                 })
                                 .await
                                 .ok();
-                                let (pair, ca) = now.unwrap_or((None, None));
+                                let (pair, ca, url) = now.unwrap_or_default();
                                 let mut l = link.clone();
+                                if let Some(url) = url {
+                                    l.url = url;
+                                }
                                 if let Some((cert_pem, key_pem)) = pair {
                                     l.cert_pem = cert_pem;
                                     l.key_pem = key_pem;

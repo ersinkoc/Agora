@@ -113,11 +113,6 @@ impl Machine {
             .or_else(|| Some(format!("127.0.0.1:{}", self.port()?)))
     }
 
-    /// The hub address a node enrolled with this machine's own hub keeps in its link folder.
-    fn own_hub_url(&self) -> Option<String> {
-        Some(format!("wss://localhost:{}", self.port()?))
-    }
-
     /// The settings of a machine that joined a hub elsewhere (ADR-0065): it runs a node and no hub, and offers no folder yet (any folder
     /// is chosen later in the interface). `ui` is the system default, as for a first run.
     pub(crate) fn joined(home: &Path) -> Machine {
@@ -1007,19 +1002,67 @@ fn is_reparse(m: &std::fs::Metadata) -> bool {
     agora_platform::is_reparse_point(m)
 }
 
-/// Where this machine reaches its own hub now. A hub that runs (its lock's holder is alive) is reached where it wrote that it listens
-/// (`<hub dir>/listen`, when written since that lock was): `agora --listen` changes `hub_listen` only from the next start on, so the
-/// running hub may still be at the address before. Otherwise, and before a new hub has written it, where `hub_listen` names.
-fn hub_addr(home: &Path, m: &Machine) -> Option<String> {
+/// A live hub's bound address, when its listen record was written since the current lock. A saved `--listen` only takes effect on
+/// the next start.
+fn running_hub_listener(home: &Path, m: &Machine) -> Option<SocketAddr> {
     let modified = |p: &Path| std::fs::metadata(p).and_then(|d| d.modified()).ok();
     let record = m.hub_dir.join(crate::hubcli::LISTEN_FILE);
     let running =
         holder(home, Role::Hub).is_some() && modified(&record) >= modified(&Role::Hub.lock(home));
-    // Its port, on loopback, as `local_addr` reaches it.
-    running
-        .then(|| crate::hubcli::own_hub_addr(&m.hub_dir))
-        .flatten()
+    if !running {
+        return None;
+    }
+    std::fs::read_to_string(record).ok()?.trim().parse().ok()
+}
+
+/// Where this machine reaches its own hub now, falling back to the saved listener until the running hub records its address.
+fn hub_addr(home: &Path, m: &Machine) -> Option<String> {
+    running_hub_listener(home, m)
+        .and_then(|addr| crate::hubcli::local_dial_addr(&addr.to_string()))
         .or_else(|| m.local_addr())
+}
+
+/// A wildcard listener is reached through the certificate's `localhost` name. A specific address other than the default IPv4
+/// loopback must be dialled at that address; it is named in the leaf when the hub binds.
+fn own_hub_url(listen: SocketAddr) -> String {
+    if listen.ip().is_unspecified() || listen.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) {
+        format!("wss://localhost:{}", listen.port())
+    } else {
+        format!("wss://{listen}")
+    }
+}
+
+/// Keep the managed node's route in step with its own hub once the new listener is bound. The link's guard serializes this with
+/// enrollment and takeover. A link to another CA still belongs to that hub.
+pub(crate) fn update_local_link(
+    home: &Path,
+    hub_dir: &Path,
+    listen: SocketAddr,
+    ca_pem: &str,
+) -> std::io::Result<()> {
+    let dir = home.join("link");
+    if !dir.join("node-id").exists()
+        || !load(home).is_some_and(|m| m.has("hub") && m.has("node") && m.hub_dir == hub_dir)
+    {
+        return Ok(());
+    }
+    let held = crate::hubcli::hold_link(&dir)?;
+    let ca = held.dir().join("ca.pem");
+    let url = held.dir().join("url");
+    let read = |path: &Path| {
+        String::from_utf8(agora_platform::read_small_regular_file_no_follow(
+            path,
+            64 * 1024,
+        )?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+    };
+    if held.dir().join("node-id").exists() && read(&ca)?.trim() == ca_pem.trim() {
+        let next = own_hub_url(listen);
+        if read(&url)?.trim() != next {
+            agora_platform::write_private(&url, next.as_bytes())?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether the role answers: the hub at its address, the node on its control socket.
@@ -1189,7 +1232,7 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
     }
     if m.has("node") {
         if m.has("hub") && !crate::hubcli::link_dir().join("node-id").exists() {
-            enroll_self(say, m)?;
+            enroll_self(say, home, m)?;
         }
         ensure(say, home, m, Role::Node, resume)?;
         if m.has("hub") {
@@ -1202,16 +1245,16 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
 /// Enrolls this machine's node with this machine's own hub: a one-time code made here and used at once, never shown. Nothing is enrolled
 /// when the link folder got a link since `up` looked (another `agora` started at the same time, audit F1030): the look is made again,
 /// and the enrollment and the save follow it, under the folder's guard.
-fn enroll_self(say: &Say, m: &Machine) -> Result<(), ExitCode> {
-    let (Some(url), Ok(ca_pem)) = (
-        m.own_hub_url(),
+fn enroll_self(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
+    let (Some(listen), Ok(ca_pem)) = (
+        running_hub_listener(home, m).or_else(|| m.hub_listen.parse().ok()),
         std::fs::read_to_string(m.hub_dir.join("ca.pem")),
     ) else {
         return Err(failed(say, &m.hub_dir.join("ca.pem").display().to_string()));
     };
     let code = new_enrollment_code(&m.hub_dir).map_err(|e| failed(say, &e))?;
     let id = node_id_from(agora_platform::hostname());
-    match enroll_unless_linked(&url, &ca_pem, &code, &id) {
+    match enroll_unless_linked(&own_hub_url(listen), &ca_pem, &code, &id) {
         Ok(_) => Ok(()),
         Err(EnrollFailure::Refused(code)) | Err(EnrollFailure::Other(code)) => {
             Err(failed(say, &code))
@@ -1225,27 +1268,15 @@ fn enroll_self(say: &Say, m: &Machine) -> Result<(), ExitCode> {
 
 /// Waits until this machine's own hub sees the node online (when the node is linked to it).
 fn wait_linked(say: &Say, home: &Path, m: &Machine) -> Result<(), ExitCode> {
-    let link = crate::hubcli::link_dir();
-    let read = |n: &str| {
-        std::fs::read_to_string(link.join(n))
-            .ok()
-            .map(|t| t.trim().to_string())
-    };
-    let (Some(node_id), Some(addr), Ok(ca_pem)) = (
-        read("node-id"),
+    let (Ok(Some((node_id, link))), Some(addr), Ok(ca_pem)) = (
+        crate::hubcli::load_link(home.join("node.sock")),
         hub_addr(home, m),
         std::fs::read_to_string(m.hub_dir.join("ca.pem")),
     ) else {
         return Ok(());
     };
-    // A node linked to another hub is not waited for here. This hub's own node is linked at its saved port, or at the port the
-    // running hub has while a `--listen` change waits for its next start.
-    let running_url = addr
-        .parse::<SocketAddr>()
-        .ok()
-        .map(|a| format!("wss://localhost:{}", a.port()));
-    let url = read("url");
-    if url != m.own_hub_url() && url != running_url {
+    // The pinned CA identifies this hub even while the node's saved destination still names the previous listener.
+    if link.ca_pem.trim() != ca_pem.trim() {
         return Ok(());
     }
     let hub = Hub { addr, ca_pem };
@@ -2246,6 +2277,39 @@ mod tests {
         assert_eq!(m.local_addr().as_deref(), Some("[::1]:7449"));
     }
 
+    #[test]
+    fn a_new_local_listener_does_not_redirect_a_link_to_another_hub() {
+        let home = tmp("other-hub-listener");
+        let mut m = Machine::joined(&home);
+        m.roles.push("hub".into());
+        m.hub_listen = "127.0.0.1:7451".into();
+        save(&home, &m).unwrap();
+        let ca = agora_hub::ca::Ca::generate("local hub").unwrap();
+        let other = agora_hub::ca::Ca::generate("other hub").unwrap();
+        let dir = home.join("link");
+        std::fs::create_dir_all(&dir).unwrap();
+        let url = dir.join("url");
+        let remote_url = "wss://other.example.test:7450";
+        std::fs::write(&url, remote_url).unwrap();
+        std::fs::write(dir.join("node-id"), "desk").unwrap();
+        std::fs::write(dir.join("ca.pem"), other.cert_pem()).unwrap();
+
+        update_local_link(
+            &home,
+            &m.hub_dir,
+            m.hub_listen.parse().unwrap(),
+            ca.cert_pem(),
+        )
+        .unwrap();
+
+        assert_eq!(std::fs::read_to_string(url).unwrap(), remote_url);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("ca.pem")).unwrap(),
+            other.cert_pem()
+        );
+        let _ = std::fs::remove_dir_all(home);
+    }
+
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("agora-fd-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -2325,7 +2389,10 @@ mod tests {
         };
         assert_eq!(Machine::parse(&m.to_toml()), Some(m.clone()));
         assert_eq!(m.local_addr().as_deref(), Some("127.0.0.1:7445"));
-        assert_eq!(m.own_hub_url().as_deref(), Some("wss://localhost:7445"));
+        assert_eq!(
+            own_hub_url(m.hub_listen.parse().unwrap()),
+            "wss://localhost:7445"
+        );
         // Unknown keys are ignored; a hub without an address is not a usable file.
         let text = format!("{}future = \"x\"\n", m.to_toml());
         assert!(Machine::parse(&text).is_some());

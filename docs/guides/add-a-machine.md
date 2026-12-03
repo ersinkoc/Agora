@@ -22,6 +22,8 @@ agora --listen 192.168.2.111:7443
 ```
 It says `The hub will listen on 192.168.2.111:7443 from its next start (`agora down`, then `agora`).` Restart it that way:
 `agora down`, then `agora`. On Linux with the login service, use `systemctl --user restart agora-hub agora-node` instead.
+The node on the hub's machine can keep running and follows the address on the hub's next start using its existing enrollment.
+If the node has been running since before a hub takeover, restart it to pick up a later change to the listener.
 **Windows:** allow Agora in the Windows Firewall prompt (private networks). `agora doctor` says whether the firewall lets other
 machines in.
 

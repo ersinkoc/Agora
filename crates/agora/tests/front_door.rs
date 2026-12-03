@@ -301,6 +301,76 @@ fn agora_brings_the_machine_up_and_killing_the_interface_leaves_agents_running()
     let _ = std::fs::remove_dir_all(home);
 }
 
+#[test]
+fn the_local_node_follows_the_hubs_listener_after_a_restart() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = tmp("relisten");
+    let port = free_port(19900);
+    let original = format!("127.0.0.1:{port}");
+    let other_loopback = format!("127.0.0.2:{port}");
+    // Linux supports the whole 127/8 block by default. Where the second address is unavailable, exercise a port change.
+    let next = if std::net::TcpListener::bind(&other_loopback).is_ok() {
+        other_loopback
+    } else {
+        format!("127.0.0.1:{}", free_port(port + 1))
+    };
+    std::fs::write(
+        home.join("machine.toml"),
+        format!(
+            "roles = [\"hub\", \"node\"]\nui = \"none\"\nhub_listen = \"{original}\"\nhub_names = [\"localhost\"]\nhub_dir = {}\nnode_projects = []\n",
+            toml_string(&home.join("hub").to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let _down = Down(home.clone());
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let link = home.join("link");
+    let old_url = std::fs::read_to_string(link.join("url")).unwrap();
+    let cert = std::fs::read(link.join("cert.pem")).unwrap();
+
+    let (code, out, err) = run(&home, &["--listen", &next]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert_eq!(std::fs::read_to_string(link.join("url")).unwrap(), old_url);
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let (_, status, _) = run(&home, &["status"]);
+    let url = std::fs::read_to_string(link.join("url")).unwrap();
+    assert_ne!(url, old_url);
+    assert!(has_row(&status, &format!("connected to {url}")), "{status}");
+    assert_eq!(std::fs::read(link.join("cert.pem")).unwrap(), cert);
+
+    // Login services have separate supervisors, so the node can still be running when the hub restarts.
+    let node = lock_pid(&home, "node").unwrap();
+    let hub = lock_pid(&home, "hub").unwrap();
+    let (code, out, err) = run(&home, &["--listen", &original]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    agora_platform::terminate_process(hub).unwrap();
+    wait_for(
+        "the hub supervisor to stop",
+        Duration::from_secs(10),
+        || !alive(hub),
+    );
+    let (code, out, err) = run(&home, &[]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    assert_eq!(lock_pid(&home, "node"), Some(node));
+    let (_, status, _) = run(&home, &["status"]);
+    assert!(
+        has_row(&status, &format!("connected to {old_url}")),
+        "{status}"
+    );
+    assert_eq!(std::fs::read_to_string(link.join("url")).unwrap(), old_url);
+    assert_eq!(std::fs::read(link.join("cert.pem")).unwrap(), cert);
+
+    let (code, out, err) = run(&home, &["down"]);
+    assert_eq!(code, 0, "{out}{err}{}", logs(&home));
+    let _ = std::fs::remove_dir_all(home);
+}
+
 /// `agora status` said "connected to <hub>" for the hub a machine was configured for while every dial failed (found on a Mac whose
 /// local network permission was gone). The node here is enrolled with a hub address that refuses connections: status must say it is
 /// not connected, with the reason, and never use the "connected to" wording.

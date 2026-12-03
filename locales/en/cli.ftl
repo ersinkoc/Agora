@@ -358,6 +358,7 @@ cli-devices-not-enrolled = This machine is not enrolled with a hub. Run "agora n
 cli-node-in-use = Another node already runs on the data folder { $dir } (or on its control socket). Nothing was read or changed. Stop that node first, or use another data folder.
 cli-link-busy = The link folder { $dir } is held by another Agora command that has not finished in time (stopped, or not answering). Nothing was read from it. End that command, then try again.
 cli-link-unreadable = The link folder { $dir } could not be read ({ $reason }). Nothing was read from it.
+cli-local-link-address-unsaved = The hub is listening. The address for this machine's connection could not be saved ({ $reason }).
 cli-devices-failed = Could not get the devices from the hub ({ $reason }).
 cli-untrusted = Device { $id } is no longer trusted on this machine.
 cli-untrust-unknown = Device { $id } was not trusted on this machine. It stays refused if the hub carries an earlier approval of it.

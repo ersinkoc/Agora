@@ -350,6 +350,7 @@ cli-devices-not-enrolled = Bu makine bir hub'a kayıtlı değil. Önce "agora no
 cli-node-in-use = { $dir } veri klasöründe (ya da onun denetim soketinde) zaten başka bir düğüm çalışıyor. Hiçbir şey okunmadı ya da değiştirilmedi. Önce o düğümü durdurun ya da başka bir veri klasörü kullanın.
 cli-link-busy = { $dir } bağlantı klasörü, zamanında bitmeyen başka bir Agora komutunun elinde (durdurulmuş ya da yanıt vermiyor). Ondan hiçbir şey okunmadı. O komutu sonlandırıp yeniden deneyin.
 cli-link-unreadable = { $dir } bağlantı klasörü okunamadı ({ $reason }). Ondan hiçbir şey okunmadı.
+cli-local-link-address-unsaved = Hub bağlantı kabul ediyor. Bu makinenin bağlantı adresi kaydedilemedi ({ $reason }).
 cli-devices-failed = Cihazlar hub'dan alınamadı ({ $reason }).
 cli-untrusted = { $id } cihazına artık bu makinede güvenilmiyor.
 cli-untrust-unknown = { $id } cihazına bu makinede zaten güvenilmiyordu. Hub onun daha önceki bir onayını getirse de reddedilir.

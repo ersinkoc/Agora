@@ -1011,6 +1011,19 @@ impl CertSource for Renewer {
         read(&self.dir, "ca.pem")
     }
 
+    fn current_url(&self, started_ca: &str) -> Option<String> {
+        let _guard = (self.hold)().ok()?;
+        let id = self.running_id()?;
+        let saved_id = read(&self.dir, "node-id")?;
+        let ca = read(&self.dir, "ca.pem")?;
+        if saved_id.trim() != id || ca.trim() != started_ca.trim() {
+            return None;
+        }
+        let url = read(&self.dir, "url")?;
+        let url = url.trim();
+        url.starts_with("wss://").then(|| url.to_string())
+    }
+
     fn pin_ca(&self, ca_pem: &str, epoch: u64, url: Option<&str>) -> io::Result<()> {
         let _guard = (self.hold)()?;
         // The folder's own address first, then the CA (t-832): a renewal (which dials the address) and a later start reach the new hub,
@@ -1304,6 +1317,28 @@ mod tests {
 
     fn away() -> AskFn {
         Box::new(|_, _| Err(RenewError::Link(LinkError::Transport("down".into()))))
+    }
+
+    #[test]
+    fn a_running_node_reads_the_new_url_for_its_enrollment() {
+        let j = joined("local-url");
+        let r = renewer(&j, 0, away(), Arc::new(Real));
+        r.set_running_id("m");
+        let id = j.dir.join("node-id");
+        let url = j.dir.join("url");
+
+        std::fs::write(&id, "another-node").unwrap();
+        assert_eq!(r.current_url(&j.ca.pem), None);
+        std::fs::write(&id, "m").unwrap();
+        assert_eq!(r.current_url(&ca().pem), None);
+
+        std::fs::write(&url, "ws://localhost:7444").unwrap();
+        assert_eq!(r.current_url(&j.ca.pem), None);
+
+        let updated = "wss://localhost:7444";
+        std::fs::write(&url, updated).unwrap();
+        assert_eq!(r.current_url(&j.ca.pem).as_deref(), Some(updated));
+        let _ = std::fs::remove_dir_all(j.dir);
     }
 
     fn read_file(d: &Path, n: &str) -> String {
