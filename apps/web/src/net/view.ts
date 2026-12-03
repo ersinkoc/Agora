@@ -911,6 +911,12 @@ function hash(s: string): number {
   return h;
 }
 
+/** What tells an agent apart from another of the same name: its local id's number ("white/agent-2" → "2"), else its local id. */
+export function twinNumber(id: string): string {
+  const local = visible(id.slice(id.indexOf('/') + 1));
+  return local.startsWith('agent-') && local.length > 6 ? local.slice(6) : local;
+}
+
 function lastSegment(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? '';
@@ -955,6 +961,11 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
   };
   for (const w of v.workspaces.values()) if (!w.managed) nameProject(w.nodeId, w.projectId, w.gitRoot || w.path);
   for (const c of v.checkouts.values()) nameProject(c.nodeId, c.projectId, c.path);
+  // The name made from an agent's kind and colour; two agents that would read the same get their number after it ("shell · rose 2"),
+  // as the terminal client names them (`agora-tui` `board::agent_name`), so both clients tell them apart the same way.
+  const baseName = (id: string, a: AgentV) => `${visible((a.running ? a.runsInside : undefined) ?? a.kind)} · ${ACCENT_NAMES[hash(id) % ACCENTS.length]}`;
+  const baseCount = new Map<string, number>();
+  for (const [id, a] of v.agents) { const b = baseName(id, a); baseCount.set(b, (baseCount.get(b) ?? 0) + 1); }
   const list = [...v.agents.entries()].map(([id, a]) => {
     const i = hash(id) % ACCENTS.length;
     const node = v.nodes.get(a.nodeId);
@@ -975,7 +986,8 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
     const shownKind = inside ?? a.kind;
     const me = modelAndEffort(a);
     // The name the person gave this agent in this window (net/agentNames.ts), else the one made from its kind and colour.
-    const autoName = `${visible(shownKind)} · ${ACCENT_NAMES[i]}`;
+    const base = baseName(id, a);
+    const autoName = (baseCount.get(base) ?? 0) > 1 ? `${base} ${twinNumber(id)}` : base;
     const own = agentNameOf(id);
     return {
       id,
