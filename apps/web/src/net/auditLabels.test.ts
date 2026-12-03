@@ -18,3 +18,15 @@ it('has words for every command the audit trail can name', () => {
     expect(t(actionKey(a)), a).not.toBe(actionKey(a));
   }
 });
+
+// t-935: a setting's change shows the setting, not its key; the keys are the hub's list (`user_settings::KEYS`).
+it('has words for every setting key the hub keeps', () => {
+  const src = readFileSync('../../crates/agora-hub/src/user_settings.rs', 'utf8');
+  const list = /pub const KEYS: &\[&str\] = &\[([^\]]*)\]/.exec(src)?.[1] ?? '';
+  const keys = [...list.matchAll(/"([a-z_]+)"/g)].map((m) => m[1] as string);
+  expect(keys).toContain('themes');
+  for (const k of keys) {
+    const id = `audit-setting-${k.replace(/_/g, '-')}`;
+    expect(t(id), k).not.toBe(id);
+  }
+});

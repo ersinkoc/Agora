@@ -37,7 +37,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
                 <span className={decision ? 'min-w-0 wrap-anywhere md:flex-1' : undefined}>{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
                   : action}</span>
-                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : 'muted mono'}>{r.node}</span> : null}
+                {r.node ? <span className={decision ? 'muted mono min-w-0 max-w-24 wrap-anywhere' : r.action === 'settings.set' ? 'muted' : 'muted mono'}>{targetLabel(r.action, r.node)}</span> : null}
                 {/* A change to the team carries the role in its outcome, which is a detail and not a result. */}
                 {r.action.startsWith('user.') && r.outcome !== 'ok' ? <span className="muted">{r.outcome}</span> : (
                   <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? 'mono' : 'muted'}>
@@ -51,6 +51,14 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
       )}
     </PageFrame>
   );
+}
+
+// t-935: a setting's change names the setting by its key (the hub's `user_settings::KEYS`); the page says it in words.
+function targetLabel(action: string, node: string): string {
+  if (action !== 'settings.set') return node;
+  const key = `audit-setting-${node.replace(/_/g, '-')}`;
+  const text = t(key);
+  return text === key ? node : text;
 }
 
 function actionLabel(action: string): string {

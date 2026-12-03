@@ -708,7 +708,10 @@ audit-action-plugin-catalog-key = Eklenti kataloğunun anahtarını ayarladı
 audit-action-plugin-catalog-update = Eklenti kataloğunu getirdi
 audit-action-plugin-catalog-install = Katalogdan bir eklenti kurdu
 audit-action-plugin-catalog-upgrade = Katalogdan bir eklentiyi yükseltti
-audit-action-settings-set = Temalarını cihazlarında aynı tuttu
+# t-935: changed with the English text; needs a native read.
+audit-action-settings-set = Tüm cihazları için bir ayarı kaydetti
+audit-setting-themes = Temalar
+audit-setting-agent-names = Ajan adları
 audit-action-pair-open = Yeni makinelerin katılmak istemesine izin verdi
 audit-action-pair-close = Yeni makinelerin katılmak istemesini kapattı
 audit-action-pair-status = Yeni makinelerin katılmak isteyip isteyemeyeceğine baktı
