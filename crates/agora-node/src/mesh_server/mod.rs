@@ -899,7 +899,8 @@ pub struct MeshServer {
     /// ADR-0039: the shared-board leases renewed for running agents (a leaf lock).
     renewals: Arc<LeaseRenewals>,
     mesh: Arc<Mutex<Mesh>>,
-    /// Taken under the mesh lock. No command acknowledges a local board change before this store commits.
+    /// Serializes local writers. Take it before the broker lock when both are needed.
+    /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     dir: PathBuf,
     // When both locks are needed, take the broker before the handoff store. This orders

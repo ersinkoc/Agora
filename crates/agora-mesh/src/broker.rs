@@ -457,11 +457,13 @@ pub struct Mesh {
     created: BTreeMap<AgentId, VecDeque<u64>>,
     asks: BTreeMap<String, Ask>,
     tasks: BTreeMap<TaskId, TaskRec>,
+    task_revision: u64,
     retained_claims: BTreeMap<TaskId, AgentId>,
     review_projects: BTreeSet<String>,
     leases: BTreeMap<String, LeaseTable>,
     batches: BTreeMap<String, LeaseBatch>,
     next: u64,
+    deferred_ids: u64,
     events: Vec<Body>,
     activity: BTreeMap<AgentId, Activity>,
     /// Files changed in each worktree, from the node's own git status.
@@ -490,11 +492,13 @@ impl Mesh {
             created: BTreeMap::new(),
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            task_revision: 0,
             retained_claims: BTreeMap::new(),
             review_projects: BTreeSet::new(),
             leases: BTreeMap::new(),
             batches: BTreeMap::new(),
             next: 1,
+            deferred_ids: 0,
             events: Vec::new(),
             activity: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -529,13 +533,18 @@ impl Mesh {
 
     /// Ids left below the reserved bound, `None` when unbounded.
     pub fn message_ids_left(&self) -> Option<u64> {
-        self.id_ceiling.map(|c| c.saturating_sub(self.next))
+        self.id_ceiling
+            .map(|c| c.saturating_sub(self.next.saturating_add(self.deferred_ids)))
     }
 
     /// Whether `n` more ids are reserved. Every id (`m-`, `t-`, `l-`, `h-`) is checked before anything changes: a kept agent holds
     /// task and lease ids across a restart as it holds its cursor.
     fn ids_open(&self, n: u64) -> bool {
-        let Some(end) = self.next.checked_add(n) else {
+        let Some(end) = self
+            .next
+            .checked_add(n)
+            .and_then(|end| end.checked_add(self.deferred_ids))
+        else {
             return false;
         };
         self.id_ceiling.is_none_or(|c| end <= c)
@@ -956,6 +965,11 @@ impl Mesh {
                 }
             }
         }
+        self.release_agent_claims(agent);
+    }
+
+    /// Releases an agent's claims without changing its registration or inbox.
+    pub fn release_agent_claims(&mut self, agent: &AgentId) {
         let owned: Vec<TaskId> = self
             .tasks
             .iter()
@@ -1571,6 +1585,7 @@ impl Mesh {
     // ---- tasks ----
 
     fn task_changed(&mut self, id: &TaskId) {
+        self.task_revision = self.task_revision.wrapping_add(1);
         if let Some(t) = self.tasks.get(id) {
             let owner = match t.task.state() {
                 TaskState::Open => String::new(),
@@ -1718,6 +1733,110 @@ impl Mesh {
             }));
         }
         Ok(id)
+    }
+
+    /// The revision of the task rows, separate from ordinary mesh state.
+    pub fn task_revision(&self) -> u64 {
+        self.task_revision
+    }
+
+    /// A task-only working copy for a project. No inbox, lease, ask or message
+    /// queue is cloned. The caller serializes task writers for this project.
+    pub fn stage_project_tasks(&self, project: &str) -> Self {
+        let mut candidate = Self::new(self.limits);
+        candidate.next = self.next;
+        candidate.deferred_ids = self.deferred_ids;
+        candidate.id_ceiling = self.id_ceiling;
+        candidate.task_revision = self.task_revision;
+        candidate.review_projects = self.review_projects.clone();
+        candidate.tasks = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| row.project == project)
+            .map(|(id, row)| (id.clone(), row.clone()))
+            .collect();
+        candidate.agents = self
+            .agents
+            .iter()
+            .filter(|(_, agent)| agent.project == project)
+            .map(|(id, agent)| (id.clone(), agent.clone()))
+            .collect();
+        candidate.created = self
+            .created
+            .iter()
+            .filter(|(agent, _)| candidate.agents.contains_key(*agent))
+            .map(|(agent, times)| (agent.clone(), times.clone()))
+            .collect();
+        candidate.retained_claims = self
+            .retained_claims
+            .iter()
+            .filter(|(id, _)| candidate.tasks.contains_key(*id))
+            .map(|(id, agent)| (id.clone(), agent.clone()))
+            .collect();
+        candidate
+    }
+
+    /// Stages a task handoff without copying existing inboxes. The candidate's
+    /// only inbox item is the just-produced message.
+    pub fn stage_project_handoff(&self, project: &str, sender: &AgentId) -> Self {
+        let mut candidate = self.stage_project_tasks(project);
+        if let Some(sent) = self.sent.get(sender) {
+            candidate.sent.insert(sender.clone(), sent.clone());
+        }
+        candidate
+    }
+
+    /// Reserves the handoff's returned ID and space for its deferred message.
+    /// The actual message ID comes at delivery so an inbox cursor cannot skip it.
+    pub fn reserve_staged_handoff(
+        &mut self,
+        candidate: &Self,
+        sender: &AgentId,
+    ) -> Result<(), MeshError> {
+        let consumed = candidate.next.saturating_sub(self.next);
+        if !self.ids_open(consumed.saturating_add(1)) {
+            return Err(MeshError::IdsUnreserved);
+        }
+        self.reserve_staged_task_ids(candidate);
+        self.deferred_ids += 1;
+        if let Some(sent) = candidate.sent.get(sender) {
+            self.sent.insert(sender.clone(), sent.clone());
+        }
+        Ok(())
+    }
+
+    pub fn release_staged_handoff(&mut self) {
+        self.deferred_ids = self.deferred_ids.saturating_sub(1);
+    }
+
+    /// Delivers the handoff and publishes the committed task move under one broker lock.
+    pub fn publish_project_handoff(&mut self, project: &str, mut candidate: Self) {
+        self.release_staged_handoff();
+        candidate
+            .events
+            .retain(|event| !matches!(event, Body::MessagePosted(_)));
+        for (recipient, messages) in std::mem::take(&mut candidate.inboxes) {
+            for mut message in messages {
+                message.id = self.id("m");
+                self.deliver(std::slice::from_ref(&recipient), &message);
+            }
+        }
+        self.publish_project_tasks(project, candidate);
+    }
+
+    /// Keeps staged task IDs out of the shared allocation range while the writer commits.
+    pub fn reserve_staged_task_ids(&mut self, candidate: &Self) {
+        self.next = self.next.max(candidate.next);
+    }
+
+    /// Installs only the staged task rows and their effects. Ordinary MCP state
+    /// may have changed while the writer was committing.
+    pub fn publish_project_tasks(&mut self, project: &str, candidate: Self) {
+        self.tasks.retain(|_, row| row.project != project);
+        self.tasks.extend(candidate.tasks);
+        self.created.extend(candidate.created);
+        self.events.extend(candidate.events);
+        self.task_revision = self.task_revision.wrapping_add(1);
     }
 
     /// Every task of every project, and the id counter, for a store that outlives this broker (ADR-0039).
@@ -2533,6 +2652,61 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    #[test]
+    fn a_staged_handoff_delivers_after_intervening_messages_with_a_fresh_cursor() {
+        let mut active = mesh();
+        let owner = id("a");
+        let recipient = id("b");
+        let task = active.task_create(&owner, "Task", "", &[]).unwrap();
+        active.task_claim(&owner, task.as_str()).unwrap();
+        let mut staged = active.stage_project_handoff("p", &owner);
+        staged
+            .handoff(&owner, "b", Some(task.as_str()), "handoff", &[], 10)
+            .unwrap();
+        active.reserve_staged_handoff(&staged, &owner).unwrap();
+        active
+            .post(&owner, "b", "ordinary", &[], None, "message", 11)
+            .unwrap();
+        let ordinary = active.ordinary_after(&recipient, 0).pop().unwrap();
+        let cursor = inbox_message_number(&ordinary.id).unwrap();
+        active.publish_project_handoff("p", staged);
+        let received = active.ordinary_after(&recipient, cursor);
+        assert_eq!(received.len(), 1);
+        assert_eq!(received[0].body, "handoff");
+        let rows = active.task_list(&recipient, None).unwrap();
+        assert_eq!(rows[0].owner.as_ref(), Some(&recipient));
+    }
+
+    #[test]
+    #[ignore = "local board staging benchmark"]
+    fn measure_local_board_staging() {
+        use std::{hint::black_box, time::Instant};
+        let mut mesh = mesh();
+        let text = "x".repeat(1024);
+        for agent in ["a", "b", "c"] {
+            mesh.inboxes
+                .insert(id(agent), (1..=1000).map(|id| item(id, &text)).collect());
+        }
+        for number in 0..100 {
+            mesh.task_create(&id("a"), &format!("Task {number}"), "", &[])
+                .unwrap();
+        }
+        let started = Instant::now();
+        for _ in 0..200 {
+            let cloned = black_box(mesh.clone());
+            black_box(cloned.export_tasks());
+            black_box(mesh.export_tasks());
+        }
+        let whole = started.elapsed();
+        let started = Instant::now();
+        for _ in 0..200 {
+            let staged = black_box(mesh.stage_project_tasks("p"));
+            black_box(staged.task_revision());
+            black_box(staged.export_tasks());
+        }
+        eprintln!("200 writes: old whole clone and two exports {whole:?}; task-only stage and one export {:?}", started.elapsed());
     }
 
     fn item(n: u64, body: &str) -> Message {

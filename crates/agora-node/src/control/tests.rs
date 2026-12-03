@@ -1109,8 +1109,7 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
             .unwrap();
         task.as_str().to_owned()
     };
-    mesh.open_local_boards(&dir, node, &[project.into()].into())
-        .unwrap();
+    mesh.open_local_boards(&dir, node, &[project.into(), "q".into()].into());
     let rng = SystemRandom::new();
     let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
     let private = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
@@ -1170,7 +1169,7 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
     let ctx = context(Vec::new());
     assert_eq!(
         execute::execute(&ctx, &decide("q", 1, 2)).unwrap_err().code,
-        ErrorCode::BoardUnavailable
+        ErrorCode::TaskNotFound
     );
     assert_eq!(
         execute::execute(&ctx, &decide(project, 2, 3))
@@ -1179,12 +1178,16 @@ fn local_review_routing_checks_the_grant_and_the_persisted_task_revision() {
         ErrorCode::TaskReviewStale
     );
     execute::execute(&ctx, &decide(project, 1, 4)).unwrap();
+    assert_eq!(
+        execute::execute(&ctx, &decide(project, 1, 4))
+            .unwrap_err()
+            .code,
+        ErrorCode::ApprovalSignatureInvalid
+    );
     execute::execute(&ctx, &decide(project, 1, 5)).unwrap();
     let reopened =
         crate::mesh_server::MeshServer::new(&dir.join("next"), Limits::default()).unwrap();
-    reopened
-        .open_local_boards(&dir, node, &Default::default())
-        .unwrap();
+    reopened.open_local_boards(&dir, node, &Default::default());
     let reopened_mesh = reopened.mesh();
     let (_, rows) = reopened_mesh.lock().unwrap().export_tasks();
     assert_eq!(rows.len(), 1);

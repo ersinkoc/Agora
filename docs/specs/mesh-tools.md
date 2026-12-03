@@ -547,7 +547,8 @@ minute per agent, 5 open asks. Every change queues a protocol event for the audi
 ### Node-local Review
 
 The machine owner can list project IDs under `board.local_review` in the node's policy, separated by commas.
-The local board persists its tasks, links and Review reports across restart. A pending report blocks dependent
+Once opened, the local board stays enabled when the owner removes that line. A damaged store is set aside as
+`local-task-boards.json.corrupt` and the node runs without local Review. The local board persists its tasks, links and Review reports across restart. A pending report blocks dependent
 tasks until accepted. An agent in that project can create subtasks while its hub is unreachable. The legacy
 board transfer is refused for a local Review board.
 

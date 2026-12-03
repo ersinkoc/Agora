@@ -665,48 +665,55 @@ pub(super) fn route(
         return Step::Reply(msg);
     }
     let sent_at_ms = mono_ms();
-    let outcome = {
-        let mut m = mesh.lock().unwrap_or_else(|e| e.into_inner());
-        let call = match agora_protocol::jsonrpc::parse_line(text) {
-            Ok(Message::Request { id, method, params })
-                if local_review
-                    && method == "tools/call"
-                    && params["name"]
-                        .as_str()
-                        .is_some_and(|tool| BOARD_TOOLS.contains(&tool) && tool != "task_list") =>
-            {
-                Some(id)
+    let durable_call = if local_review && s.conn.initialized() {
+        match agora_protocol::jsonrpc::parse_line(text) {
+            Ok(Message::Request { id, method, params }) if method == "tools/call" => {
+                match params["name"].as_str() {
+                    Some("task_create" | SUBTASK_TOOL | "task_claim" | "task_complete") => {
+                        Some((id, false))
+                    }
+                    Some("handoff") if params["arguments"]["task_id"].is_string() => {
+                        Some((id, true))
+                    }
+                    _ => None,
+                }
             }
             _ => None,
-        };
-        if let Some(id) = call {
-            let Some(project) = m.agent_info(s.conn.agent()).map(|a| a.project.clone()) else {
-                return Step::Reply(tool_reply(
-                    &id,
-                    agora_mesh::mcp::protocol_error_result(&board_unavailable("")),
-                ));
-            };
-            let mut boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(boards) = boards.as_mut() {
-                let outcome = boards.mutate(&mut m, &project, |candidate| {
-                    Ok(s.conn.handle(text, candidate, now_ms()))
-                });
-                match outcome {
-                    Ok(outcome) => outcome,
-                    Err(error) => {
-                        return Step::Reply(tool_reply(
-                            &id,
-                            agora_mesh::mcp::protocol_error_result(&error),
-                        ))
-                    }
-                }
+        }
+    } else {
+        None
+    };
+    let agent = s.conn.agent().clone();
+    let mut run = |m: &mut Mesh| s.conn.handle(text, m, now_ms());
+    let outcome = if let Some((id, handoff)) = durable_call {
+        let project = mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .agent_info(&agent)
+            .map(|agent| agent.project.clone())
+            .unwrap_or_default();
+        let mut boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(boards) = boards.as_mut() {
+            let change = |m: &mut Mesh| Ok(run(m));
+            let result = if handoff {
+                boards.mutate_handoff(mesh, &project, &agent, change)
             } else {
-                // In-memory mesh fixtures may enable Review directly; the daemon activates it only by opening a store.
-                s.conn.handle(text, &mut m, now_ms())
+                boards.mutate(mesh, &project, change)
+            };
+            match result {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    return Step::Reply(tool_reply(
+                        &id,
+                        agora_mesh::mcp::protocol_error_result(&error),
+                    ))
+                }
             }
         } else {
-            s.conn.handle(text, &mut m, now_ms())
+            run(&mut mesh.lock().unwrap_or_else(|e| e.into_inner()))
         }
+    } else {
+        run(&mut mesh.lock().unwrap_or_else(|e| e.into_inner()))
     };
     dispatch_outbound(mesh, remote, allowed);
     if let Outcome::Reply(msg) = &outcome {

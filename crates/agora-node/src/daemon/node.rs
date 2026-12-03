@@ -93,7 +93,7 @@ impl Node {
             &mesh_dir,
             agora_mesh::broker::Limits::default(),
         )?);
-        mesh.open_local_boards(&cfg.data_dir, &cfg.node_id, &policy.local_review_projects)?;
+        mesh.open_local_boards(&cfg.data_dir, &cfg.node_id, &policy.local_review_projects);
         mesh.set_remote_allowed(policy.mesh_remote);
         mesh.set_fleet_allowed(policy.mesh_fleet);
         mesh.set_take_next_allowed(policy.take_next);

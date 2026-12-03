@@ -1875,7 +1875,7 @@ mod server_tests {
                     id: id.clone(),
                     kind: "fixture".into(),
                     node: "n".into(),
-                    project: "p".into(),
+                    project: "github.com/Owner/Repo#root".into(),
                     label: "a".into(),
                     worktree: String::new(),
                     state: "idle".into(),
@@ -1883,9 +1883,7 @@ mod server_tests {
                 .unwrap()
         };
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
-        server
-            .open_local_boards(&dir, "n", &["p".into()].into())
-            .unwrap();
+        server.open_local_boards(&dir, "n", &["github.com/owner/repo#root".into()].into());
         let mut client = Client::new(&register(&server));
         let root = client.tool("task_create", json!({"title": "root"}));
         let root = root["task_id"].as_str().unwrap();
@@ -1909,13 +1907,11 @@ mod server_tests {
         drop(server);
 
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
-        server
-            .open_local_boards(&dir, "n", &Default::default())
-            .unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
         let mut client = Client::new(&register(&server));
         let report = server
             .local_review_report(&agora_protocol::v1::LocalTaskReviewRead {
-                project_id: "p".into(),
+                project_id: "github.com/OWNER/Repo#root".into(),
                 task_id: root.into(),
                 report_revision: 1,
             })
@@ -1940,7 +1936,61 @@ mod server_tests {
                 .len(),
             2
         );
+        let decision = agora_protocol::v1::LocalTaskReviewDecide {
+            project_id: "github.com/Owner/Repo#root".into(),
+            task_id: root.into(),
+            report_revision: 1,
+            decision: agora_protocol::v1::TaskReviewDecision::Accept as i32,
+            authorization: None,
+        };
+        assert_eq!(
+            server
+                .local_review_decide(&decision, "owner", 60)
+                .unwrap_err()
+                .code,
+            agora_protocol::ErrorCode::BoardUnavailable
+        );
+        assert!(client.tool("task_claim", json!({"task_id": child}))["error"]["code"].is_string());
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(backup, file).unwrap();
+        server.local_review_decide(&decision, "owner", 61).unwrap();
+        assert_eq!(
+            client.tool("task_claim", json!({"task_id": child}))["ok"],
+            true
+        );
         drop(client);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_review_quarantines_an_invalid_store_without_disabling_the_mesh() {
+        let dir = std::env::temp_dir().join(format!("lb-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let file = dir.join("local-task-boards.json");
+        std::fs::write(&file, br#"{"version":999}"#).unwrap();
+        let configured = ["p".into()].into();
+        server.open_local_boards(&dir, "n", &configured);
+        assert!(!server.has_local_boards());
+        assert!(!file.exists());
+        assert!(file.with_extension("json.corrupt").is_file());
+        server.open_local_boards(&dir, "n", &configured);
+        assert!(!server.has_local_boards());
+        let agent = AgentId::new("live");
+        let mesh = server.mesh();
+        let mut mesh = mesh.lock().unwrap();
+        mesh.register(AgentInfo {
+            id: agent.clone(),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: "live".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        assert!(mesh.task_create(&agent, "working", "", &[]).is_ok());
+        drop(mesh);
         drop(server);
         std::fs::remove_dir_all(dir).unwrap();
     }

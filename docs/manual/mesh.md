@@ -45,6 +45,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
   from agents on this project (from: ...)`, typed into your input box or sent as a prompt; read them with `inbox`. It never carries
   any message's text. The machine's owner turns it off with `mesh.tell_idle = false` in the node's policy (on by default), or
   limits it to some kinds (`mesh.tell_idle = "codex, claude-code"`).
+- Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place.
 - `machines_list` and `scope: "hub"` are listed only when the machine's owner allows the hub-wide view (`mesh.fleet` in the node's
   policy, on by default).
 - `agent_start`, `agent_wait` and `agent_output` are listed when the node offers them. `agent_start` starts a **helper**: the person

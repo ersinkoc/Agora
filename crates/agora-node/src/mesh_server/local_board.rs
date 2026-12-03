@@ -3,9 +3,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use agora_core::{AgentId, TaskId};
-use agora_mesh::broker::{Mesh, ReviewReport, TaskEntry, TaskStatus};
+use agora_mesh::broker::{Limits, Mesh, ReviewReport, TaskEntry, TaskStatus};
 use agora_protocol::v1::{TaskReview, TaskReviewState};
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 const FILE: &str = "local-task-boards.json";
 const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_TASKS: usize = 4096;
 
 /// Kept under the broker lock for a transaction. The writer freezes after an
 /// uncertain disk write so a later command cannot overwrite that outcome.
@@ -22,9 +24,11 @@ pub(super) struct LocalBoards {
     projects: BTreeSet<String>,
     revision: u64,
     failed: bool,
+    committed: Option<ring::digest::Digest>,
+    committed_rows: Vec<Row>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Stored {
     version: u32,
@@ -35,7 +39,7 @@ struct Stored {
     tasks: Vec<Row>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Open,
@@ -44,7 +48,7 @@ enum State {
     Done,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Row {
     id: String,
@@ -60,7 +64,7 @@ struct Row {
     review: Option<Report>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Report {
     metadata: Vec<u8>,
@@ -181,6 +185,8 @@ impl LocalBoards {
             projects: configured.clone(),
             revision: 0,
             failed: false,
+            committed: None,
+            committed_rows: Vec::new(),
         };
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
@@ -188,12 +194,22 @@ impl LocalBoards {
                 if stored.version != VERSION || stored.node != node || stored.revision == 0 {
                     return Err(invalid());
                 }
-                let tasks = Self::validated_tasks(stored.next, &stored.projects, stored.tasks)?;
+                let tasks = Self::validated_tasks(
+                    stored.next,
+                    &stored.projects,
+                    stored.tasks,
+                    mesh.limits(),
+                )?;
+                boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
                 mesh.import_tasks(stored.next, &tasks);
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound && configured.is_empty() => {
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    && (configured.is_empty()
+                        || boards.path.with_extension("json.corrupt").exists()) =>
+            {
                 return Ok(None);
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -210,13 +226,26 @@ impl LocalBoards {
         next: u64,
         projects: &BTreeSet<String>,
         rows: Vec<Row>,
+        limits: Limits,
     ) -> io::Result<Vec<TaskEntry>> {
-        if next == 0 || next >= super::MAX_FIRST_ID {
+        if next == 0 || next >= super::MAX_FIRST_ID || rows.len() > MAX_TASKS {
             return Err(invalid());
         }
         let mut ids = BTreeMap::new();
         for row in &rows {
             if !projects.contains(&row.project)
+                || row.title.len() > limits.max_title_bytes
+                || row.detail.len() > limits.max_body_bytes
+                || row
+                    .summary
+                    .as_ref()
+                    .is_some_and(|summary| summary.len() > limits.max_body_bytes)
+                || row.review.as_ref().is_some_and(|review| {
+                    limits
+                        .check_content(row.summary.as_deref().unwrap_or_default(), &review.refs)
+                        .is_err()
+                })
+                || row.dependencies.len() > limits.max_depends_on
                 || task_number(&row.id).is_none_or(|id| id >= next)
                 || ids.insert(row.id.as_str(), row.project.as_str()).is_some()
             {
@@ -238,29 +267,138 @@ impl LocalBoards {
 
     pub(super) fn mutate<T>(
         &mut self,
-        mesh: &mut Mesh,
+        mesh: &Mutex<Mesh>,
         project: &str,
+        change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+    ) -> Result<T, agora_protocol::Error> {
+        self.mutate_and_commit(mesh, project, change, |board, candidate| {
+            board.commit_project(project, candidate)
+        })
+    }
+
+    fn mutate_and_commit<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+        commit: impl FnOnce(&mut Self, &Mesh) -> io::Result<()>,
+    ) -> Result<T, agora_protocol::Error> {
+        if self.failed {
+            return Err(super::board_unavailable(project));
+        }
+        let (candidate, answer) = {
+            let mut active = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let mut candidate = active.stage_project_tasks(project);
+            let before = candidate.task_revision();
+            let answer = change(&mut candidate)?;
+            if candidate.task_revision() == before {
+                return Ok(answer);
+            }
+            active.reserve_staged_task_ids(&candidate);
+            (candidate, answer)
+        };
+        commit(self, &candidate).map_err(|_| super::board_unavailable(project))?;
+        mesh.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .publish_project_tasks(project, candidate);
+        Ok(answer)
+    }
+
+    pub(super) fn mutate_handoff<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        sender: &AgentId,
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
     ) -> Result<T, agora_protocol::Error> {
         if self.failed {
             return Err(super::board_unavailable(project));
         }
-        let mut candidate = mesh.clone();
-        let before = mesh.export_tasks().1;
-        let answer = change(&mut candidate)?;
-        if candidate.export_tasks().1 != before {
-            self.commit(&candidate)
-                .map_err(|_| super::board_unavailable(project))?;
+        let (candidate, answer) = {
+            let mut active = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let mut candidate = active.stage_project_handoff(project, sender);
+            let before = candidate.task_revision();
+            let answer = change(&mut candidate)?;
+            if candidate.task_revision() == before {
+                return Ok(answer);
+            }
+            active
+                .reserve_staged_handoff(&candidate, sender)
+                .map_err(|error| error.to_error(&active.limits()))?;
+            (candidate, answer)
+        };
+        let persisted = self.commit_project(project, &candidate);
+        let mut active = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if persisted.is_err() {
+            active.release_staged_handoff();
+            return Err(super::board_unavailable(project));
         }
-        *mesh = candidate;
+        active.publish_project_handoff(project, candidate);
         Ok(answer)
     }
 
-    pub(super) fn commit(&mut self, mesh: &Mesh) -> io::Result<()> {
+    fn commit_project(&mut self, project: &str, mesh: &Mesh) -> io::Result<()> {
+        let (next, entries) = mesh.export_tasks();
+        let rows = self
+            .committed_rows
+            .iter()
+            .filter(|row| row.project != project)
+            .cloned()
+            .chain(entries.into_iter().map(Row::from_entry))
+            .collect();
+        self.commit_rows(next, rows)
+    }
+
+    pub(super) fn projects(&self) -> impl Iterator<Item = &str> {
+        self.projects.iter().map(String::as_str)
+    }
+
+    pub(super) fn quarantine(dir: &Path) -> io::Result<()> {
+        let path = dir.join(FILE);
+        let aside = path.with_extension("json.corrupt");
+        if aside.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "local board quarantine exists",
+            ));
+        }
+        std::fs::rename(path, aside)
+    }
+
+    fn keep_previous_on_error(&mut self) {
+        let unchanged =
+            match agora_platform::read_small_regular_file_no_follow(&self.path, MAX_BYTES) {
+                Ok(bytes) => self.committed.as_ref().is_some_and(|before| {
+                    before.as_ref() == ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref()
+                }),
+                Err(error) => {
+                    if error.kind() == io::ErrorKind::NotFound {
+                        self.committed.is_none()
+                    } else {
+                        // An existing directory cannot have replaced the file as part of this write.
+                        self.path
+                            .symlink_metadata()
+                            .is_ok_and(|metadata| metadata.is_dir())
+                    }
+                }
+            };
+        self.failed = !unchanged;
+    }
+
+    fn commit(&mut self, mesh: &Mesh) -> io::Result<()> {
+        let (next, tasks) = mesh.export_tasks();
+        let rows = tasks
+            .into_iter()
+            .filter(|task| self.projects.contains(&task.project))
+            .map(Row::from_entry)
+            .collect();
+        self.commit_rows(next, rows)
+    }
+
+    fn commit_rows(&mut self, next: u64, rows: Vec<Row>) -> io::Result<()> {
         if self.failed {
             return Err(io::Error::other("local board is frozen"));
         }
-        let (next, tasks) = mesh.export_tasks();
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;
         let stored = Stored {
             version: VERSION,
@@ -268,21 +406,86 @@ impl LocalBoards {
             revision,
             next,
             projects: self.projects.clone(),
-            tasks: tasks
-                .into_iter()
-                .filter(|task| self.projects.contains(&task.project))
-                .map(Row::from_entry)
-                .collect(),
+            tasks: rows,
         };
+        if stored.tasks.len() > MAX_TASKS {
+            return Err(io::Error::other("local board is full"));
+        }
         let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
         if bytes.len() as u64 > MAX_BYTES {
             return Err(io::Error::other("local board is full"));
         }
         if let Err(e) = agora_platform::write_private_durable(&self.path, &bytes) {
-            self.failed = true;
+            self.keep_previous_on_error();
             return Err(e);
         }
+        self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
+        self.committed_rows = stored.tasks;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use agora_mesh::broker::AgentInfo;
+
+    #[test]
+    fn local_review_commit_does_not_hold_the_mesh_lock_or_overwrite_other_projects() {
+        let dir = std::env::temp_dir().join(format!("lb-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let mut active = Mesh::new(Limits::default());
+        let a = AgentId::new("a");
+        let b = AgentId::new("b");
+        for (agent, project) in [(&a, "p"), (&b, "q")] {
+            active.register(AgentInfo {
+                id: agent.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: project.into(),
+                label: agent.as_str().into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        }
+        let mut board = LocalBoards::open(&dir, "n", &["p".into(), "q".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let mesh = Mutex::new(active);
+        board
+            .mutate(&mesh, "q", |mesh| {
+                mesh.task_create(&b, "already durable", "", &[]).unwrap();
+                Ok(())
+            })
+            .unwrap();
+        board
+            .mutate_and_commit(
+                &mesh,
+                "p",
+                |mesh| {
+                    mesh.task_create(&a, "first", "", &[]).unwrap();
+                    Ok(())
+                },
+                |board, candidate| {
+                    let mut active = mesh.try_lock().unwrap();
+                    assert!(active.task_list(&a, None).unwrap().is_empty());
+                    assert_eq!(active.task_list(&b, None).unwrap().len(), 1);
+                    active.set_state(&b, "working");
+                    drop(active);
+                    board.commit_project("p", candidate)
+                },
+            )
+            .unwrap();
+        let active = mesh.lock().unwrap();
+        assert_eq!(active.task_list(&a, None).unwrap()[0].title, "first");
+        assert_eq!(
+            active.task_list(&b, None).unwrap()[0].title,
+            "already durable"
+        );
+        assert_eq!(active.agent_info(&b).unwrap().state, "working");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
