@@ -176,7 +176,8 @@ describe('installing an agent from the window', () => {
     await settle();
     await settle();
     const card = (title: string) => [...document.querySelectorAll('.set-kind')].find((c) => c.querySelector('.set-kind__title')?.textContent === title)!;
-    expect(card('goose').querySelector('.set-kind__caption')?.textContent).toContain("On this machine's list");
+    // First in the caption, so a collapsed card cut short at its width still shows it.
+    expect(card('goose').querySelector('.set-kind__caption')?.textContent?.startsWith("On this machine's list")).toBe(true);
     const install = [...card('goose').querySelectorAll('button')].find((b) => b.textContent === 'Install') as HTMLButtonElement;
     expect(install).toBeDefined();
     for (const other of ['Kiro CLI', 'opencode']) {

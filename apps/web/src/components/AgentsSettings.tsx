@@ -128,11 +128,12 @@ function KindCard({ k, suggested, onInstall }: { k: KindInfo; suggested?: boolea
   const name = plainText(k.name || k.kind);
   const skips = options.some((o) => o.skipsPermissions);
   const caption = [
+    // M2.9: first, so a collapsed card that is cut short at its width still says it can be installed from the list.
+    ...(onInstall ? [t('agents-on-list')] : []),
     ...(k.installed ? [t(`agents-runs-short-${how}`), ...settings.map((s) => plainText(settingName(s, t), 24))] : [t('agents-not-installed')]),
     // ADR-0092: the mark of an ACP registry kind, on the card's face, in words.
     ...(untested ? [t('agents-untested')] : []),
     ...(suggested ? [t('agents-suggested-helper')] : []),
-    ...(onInstall ? [t('agents-on-list')] : []),
   ].join(' · ');
   const facts = [
     { label: t('agents-kind'), value: plainText(k.kind, 32), mono: true },
