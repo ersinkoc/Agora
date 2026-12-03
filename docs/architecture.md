@@ -17,7 +17,8 @@ Status: living document. Decisions referenced here are recorded in `adr/`.
 
 - **Hub-and-spoke.** Nodes connect to the hub; clients connect to the hub. Clients do not connect to nodes
   directly today (ADR-0002); a direct client ↔ node path for terminals is accepted but not built (ADR-0023). One hub is
-  authoritative; a standby that can take over is accepted but not built (ADR-0086).
+  authoritative; the owner can move it to another machine with a signed manual takeover (ADR-0086). A standby kept current by
+  continuous replication, and automatic takeover, are accepted but not built yet.
 - **Outbound by default.** Nodes dial the hub (WSS or QUIC with mTLS), so nodes behind NAT/firewalls work
   without opening ports.
 - **SSH bootstrap.** For machines where the user cannot or will not install a service, the hub connects

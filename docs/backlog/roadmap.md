@@ -266,7 +266,8 @@ checkpoint and retention decision.
   - [x] the signed hub record (**schema**), 2026-12-02: schema 79b2ae99d, hub e7b7d7fec, node 36b1fb35a and 274559f35, the owner's card
     in the web window 25f5cc661, and `agora hub record` on the hub machine.
   - [x] manual takeover with partition tests (`docs/design/hub-takeover.md`, a6d071aef..879125d95 and ea90af470, 2026-12-03)
-  - [ ] continuous replication with a drill (design proposed: `docs/design/hub-replication.md`, t-815)
+  - [ ] continuous replication with a drill (design: `docs/design/hub-replication.md`; Amendment B accepted, K7, ce366ce23; built
+    in t-947, the audit hash chain first)
   - [ ] automatic takeover (3+ machines)
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
   - [x] Show the default Claude Code subscription login per machine to the owner ([ADR-0149](../adr/0149-show-the-default-subscription-account-on-its-machine.md)).
