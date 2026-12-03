@@ -135,22 +135,21 @@ impl<'a> SignIn<'a> {
     /// Spends `code` and returns a new session token (128 random bits, hex).
     pub fn redeem(&self, code: &str, now_ms: u64) -> Result<String, SignInError> {
         // Counted when it starts, as enrollment's (t-832 F2220): attempts that arrive together are counted together.
-        if let Some(retry_after_ms) = self.lockout.begin(now_ms) {
-            return Err(SignInError::LockedOut { retry_after_ms });
-        }
+        let attempt = self
+            .lockout
+            .begin(now_ms)
+            .map_err(|retry_after_ms| SignInError::LockedOut { retry_after_ms })?;
         match self.exchange(code, now_ms, "") {
             Err(SignInError::BadCode) => {
-                self.lockout.failed(now_ms);
+                attempt.failed(now_ms);
                 Err(SignInError::BadCode)
             }
             Ok(token) => {
-                self.lockout.succeeded();
+                attempt.succeeded();
                 Ok(token)
             }
-            Err(e) => {
-                self.lockout.not_a_guess();
-                Err(e)
-            }
+            // Dropped: not counted.
+            Err(e) => Err(e),
         }
     }
 

@@ -190,48 +190,74 @@ impl Lockout {
         Self::default()
     }
 
-    /// Starts one attempt, before its code is looked at: `Some(ms)` (how long until one may start) while locked out, or while the
+    /// Starts one attempt, before its code is looked at: `Err(ms)` (how long until one may start) while locked out, or while the
     /// attempts under way could already make up the failures that start the lockout. Checked here and counted in the same lock:
     /// counted only after the look, guesses that arrived together all passed the check before the first one failed, and many more
-    /// than [`MAX_FAILURES`] were tried (t-832 F2220). Each attempt that started ends with [`Self::failed`], [`Self::succeeded`] or
-    /// [`Self::not_a_guess`].
-    pub(crate) fn begin(&self, now_ms: u64) -> Option<u64> {
+    /// than [`MAX_FAILURES`] were tried (t-832 F2220). The attempt is ended by [`Attempt::failed`] or [`Attempt::succeeded`]; dropped
+    /// otherwise (a request the CA refused, a store error, a panic), it is not counted and its place is free again.
+    pub(crate) fn begin(&self, now_ms: u64) -> Result<Attempt<'_>, u64> {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if s.1 != 0 && now_ms >= s.1 {
             s.1 = 0;
         }
         if now_ms < s.1 {
-            return Some(s.1 - now_ms);
+            return Err(s.1 - now_ms);
         }
         if s.0.saturating_add(s.2) >= MAX_FAILURES {
-            return Some(BUSY_MS);
+            return Err(BUSY_MS);
         }
         s.2 += 1;
-        None
+        Ok(Attempt {
+            lockout: self,
+            ended: false,
+        })
     }
 
-    /// The attempt's code was wrong; the [`MAX_FAILURES`]th failure starts the lockout.
-    pub(crate) fn failed(&self, now_ms: u64) {
+    /// Ends an attempt under way: `failure` counts it (the [`MAX_FAILURES`]th starts the lockout), `Some(false)` starts the count
+    /// again (a right code), `None` counts nothing.
+    fn end(&self, outcome: Option<bool>, now_ms: u64) {
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         s.2 = s.2.saturating_sub(1);
-        s.0 += 1;
-        if s.0 >= MAX_FAILURES {
-            s.0 = 0;
-            s.1 = now_ms.saturating_add(LOCKOUT_MS);
+        match outcome {
+            Some(true) => {
+                s.0 += 1;
+                if s.0 >= MAX_FAILURES {
+                    s.0 = 0;
+                    s.1 = now_ms.saturating_add(LOCKOUT_MS);
+                }
+            }
+            Some(false) => s.0 = 0,
+            None => {}
         }
     }
+}
 
-    /// The attempt's code was right: the count starts again.
-    pub(crate) fn succeeded(&self) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.2 = s.2.saturating_sub(1);
-        s.0 = 0;
+/// One attempt under way ([`Lockout::begin`]). Its place among the attempts under way is given back exactly once: by
+/// [`Self::failed`], [`Self::succeeded`], or when it is dropped, so no path, a panic included, can keep it for good.
+pub(crate) struct Attempt<'a> {
+    lockout: &'a Lockout,
+    ended: bool,
+}
+
+impl Attempt<'_> {
+    /// The code was wrong.
+    pub(crate) fn failed(mut self, now_ms: u64) {
+        self.ended = true;
+        self.lockout.end(Some(true), now_ms);
     }
 
-    /// The attempt ended for another reason than its code (a request the CA refused, a store that failed): not counted.
-    pub(crate) fn not_a_guess(&self) {
-        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        s.2 = s.2.saturating_sub(1);
+    /// The code was right: the count starts again.
+    pub(crate) fn succeeded(mut self) {
+        self.ended = true;
+        self.lockout.end(Some(false), 0);
+    }
+}
+
+impl Drop for Attempt<'_> {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.lockout.end(None, 0);
+        }
     }
 }
 
@@ -277,14 +303,16 @@ impl<'a> Enrollment<'a> {
         csr_pem: &str,
         now_ms: u64,
     ) -> Result<IssuedCert, EnrollError> {
-        if let Some(retry_after_ms) = self.lockout.begin(now_ms) {
-            return Err(EnrollError::LockedOut { retry_after_ms });
-        }
+        let lockout = std::sync::Arc::clone(&self.lockout);
+        let attempt = lockout
+            .begin(now_ms)
+            .map_err(|retry_after_ms| EnrollError::LockedOut { retry_after_ms })?;
         let result = self.redeem_counted(ca, code, node_id, csr_pem, now_ms);
+        // Anything else (a request the CA refused, a store error) drops the attempt: not counted.
         match &result {
-            Ok(_) => self.lockout.succeeded(),
-            Err(EnrollError::BadCode) => self.lockout.failed(now_ms),
-            Err(_) => self.lockout.not_a_guess(),
+            Ok(_) => attempt.succeeded(),
+            Err(EnrollError::BadCode) => attempt.failed(now_ms),
+            Err(_) => {}
         }
         result
     }
@@ -1048,13 +1076,13 @@ mod tests {
     fn f382_an_ended_enrollment_lockout_does_not_return_after_clock_rollback() {
         let lockout = Lockout::new();
         for _ in 0..MAX_FAILURES {
-            lockout.failed(0);
+            lockout.begin(0).expect("an attempt may start").failed(0);
         }
-        assert_eq!(lockout.begin(1), Some(LOCKOUT_MS - 1));
+        assert_eq!(lockout.begin(1).err(), Some(LOCKOUT_MS - 1));
         println!("CONTROL OK");
 
-        assert_eq!(lockout.begin(LOCKOUT_MS + 1), None);
-        let actual = lockout.begin(1);
+        assert_eq!(lockout.begin(LOCKOUT_MS + 1).err(), None);
+        let actual = lockout.begin(1).err();
         println!("EXPECTED: None");
         println!("ACTUAL: {actual:?}");
         if actual.is_none() {
@@ -1070,21 +1098,52 @@ mod tests {
         let locked = || {
             let lockout = Lockout::new();
             for _ in 0..MAX_FAILURES {
-                lockout.failed(10);
+                lockout.begin(10).expect("an attempt may start").failed(10);
             }
             lockout
         };
 
         let exact = locked();
-        assert_eq!(exact.begin(10 + LOCKOUT_MS - 1), Some(1));
-        assert_eq!(exact.begin(10 + LOCKOUT_MS), None);
-        assert_eq!(exact.begin(10), None);
+        assert_eq!(exact.begin(10 + LOCKOUT_MS - 1).err(), Some(1));
+        assert_eq!(exact.begin(10 + LOCKOUT_MS).err(), None);
+        assert_eq!(exact.begin(10).err(), None);
 
         let later = locked();
-        assert_eq!(later.begin(10 + LOCKOUT_MS + 500), None);
-        assert_eq!(later.begin(11), None);
+        assert_eq!(later.begin(10 + LOCKOUT_MS + 500).err(), None);
+        assert_eq!(later.begin(11).err(), None);
 
         println!("FIX VERIFIED");
+    }
+
+    /// An attempt that is dropped without an end (a refused request, a store error, a panic) gives its place back and counts nothing:
+    /// were it kept, five such attempts would refuse every later one until the hub restarted.
+    #[test]
+    fn a_dropped_attempt_frees_its_place_and_counts_nothing() {
+        let lockout = Lockout::new();
+        let held: Vec<_> = (0..MAX_FAILURES)
+            .map(|_| lockout.begin(0).expect("an attempt may start"))
+            .collect();
+        assert_eq!(
+            lockout.begin(0).err(),
+            Some(BUSY_MS),
+            "every place is taken"
+        );
+        drop(held);
+        // A panic in the middle of an attempt gives its place back too.
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _attempt = lockout.begin(0).expect("an attempt may start");
+            panic!("injected");
+        }));
+        assert!(unwound.is_err());
+        // All places free and nothing counted: four wrong codes and a right one, then four more, never locked out.
+        for _ in 0..MAX_FAILURES - 1 {
+            lockout.begin(1).expect("free").failed(1);
+        }
+        lockout.begin(1).expect("free").succeeded();
+        for _ in 0..MAX_FAILURES - 1 {
+            lockout.begin(2).expect("free").failed(2);
+        }
+        assert!(lockout.begin(2).is_ok());
     }
 
     #[test]

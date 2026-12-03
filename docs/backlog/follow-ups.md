@@ -11,6 +11,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **`Files::watch` counts only files toward its bound** (t-812, 2026-12-03). Its walk stops at `MAX_ENTRIES` files, but folders do
   not count, so a workspace of many empty folders is walked whole on every poll. Dormant: nothing calls it today. Count every entry
   (as `disk_usage` does) before it is wired up.
+- **`agora node enroll` keeps what the hub answers unchecked** (t-832 enrollment audit, 2026-12-03, low).
+  `uplink_client::enroll` stores the `ca_pem` and `cert_pem` of the answer without checking that the certificate is for its own key
+  and node id and that the CA is the one it pinned for the connection; pairing checks both (docs/specs/pairing.md section 5, step 6a).
+  Only the hub the pin authenticated can answer, and a wrong answer only keeps the machine from connecting.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
