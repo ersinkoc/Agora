@@ -133,6 +133,11 @@ pub(crate) fn info_path(home: &Path) -> PathBuf {
 
 /// The running holder of `home` and how many agents it keeps running; `None` when there is none (the file is stale, or missing).
 pub(crate) fn read_info(home: &Path) -> Option<(u32, usize)> {
+    read_identity(home).map(|(pid, _, agents)| (pid, agents))
+}
+
+/// [`read_info`] with the holder's start time as `hold.pid` records it, for [`agora_platform::terminate_if_started`].
+pub(crate) fn read_identity(home: &Path) -> Option<(u32, u64, usize)> {
     let text = std::fs::read_to_string(info_path(home)).ok()?;
     let mut w = text.split_whitespace();
     let (pid, start, agents): (u32, u64, usize) = (
@@ -140,7 +145,7 @@ pub(crate) fn read_info(home: &Path) -> Option<(u32, usize)> {
         w.next()?.parse().ok()?,
         w.next()?.parse().ok()?,
     );
-    (agora_platform::process_start_time(pid) == Some(start)).then_some((pid, agents))
+    (agora_platform::process_start_time(pid) == Some(start)).then_some((pid, start, agents))
 }
 
 /// Decides, from the kernel's record of who connected, whether a peer may use the holder: the verified start time, or `None`.

@@ -2857,6 +2857,32 @@ pub fn terminate_process(pid: u32) -> io::Result<()> {
     }
 }
 
+/// Asks process `pid` to end, as [`terminate_process`] does, only when it is still the process that started at `start` (as
+/// [`process_start_time`] reads it, the value a pid file or a lock records with the pid). `NotFound` when no such process runs (it ended,
+/// or its pid now belongs to another process), and nothing is sent then.
+///
+/// Linux: a pidfd is opened first, which names that one process for good; the start time is then read and compared, and the signal is
+/// sent through the pidfd (`pidfd_send_signal`), so a pid handed to another process between the check and the signal is never signalled
+/// (the pidfd's own process has ended: `ESRCH`). On a kernel without pidfds (before 5.3) it falls back to the check, then the signal.
+/// macOS and Windows: the check, then [`terminate_process`]: a few microseconds remain between them, in which the process would have to
+/// end and its pid be given to another process for that one to be signalled.
+pub fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
+    if pid == 0 {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::terminate_if_started(pid, start)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if process_start_time(pid) != Some(start) {
+            return Err(io::Error::from(io::ErrorKind::NotFound));
+        }
+        terminate_process(pid)
+    }
+}
+
 /// The variable through which [`spawn_bound`] tells a child (on Unix) which process it must end with; [`end_with_supervisor`] reads
 /// and removes it.
 const SUPERVISOR_VAR: &str = "AGORA_SUPERVISOR_PID";
@@ -4779,6 +4805,52 @@ mod accept_timeout_tests {
         ] {
             assert_eq!(split_temporary(other), None, "{other}");
         }
+    }
+
+    /// t-832: a process is asked to end only while it is the one that started at the given time; a wrong start time sends nothing,
+    /// and a pid whose process ended (and was collected) is refused. Each `SIGTERM` the child gets is a line in its file, so a refused
+    /// call that sent one anyway would show as a second line.
+    #[cfg(unix)]
+    #[test]
+    fn terminate_if_started_signals_only_the_process_that_started_then() {
+        let dir = std::env::temp_dir().join(format!("agora-term-started-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let got = dir.join("got");
+        let ready = dir.join("ready");
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(
+                "trap 'echo term >> \"$1\"; exit 0' TERM; : > \"$2\"; while :; do sleep 0.02; done",
+            )
+            .arg("sh")
+            .arg(&got)
+            .arg(&ready)
+            .spawn()
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready.exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid = child.id();
+        let start = process_start_time(pid).expect("a live child has a start time");
+        // A wrong start time: refused, nothing sent.
+        let err = terminate_if_started(pid, start.wrapping_add(1)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert!(child.try_wait().unwrap().is_none());
+        // The right one: the child gets exactly one SIGTERM.
+        terminate_if_started(pid, start).unwrap();
+        let status = child.wait().unwrap();
+        assert!(status.success(), "{status:?}");
+        assert_eq!(std::fs::read_to_string(&got).unwrap(), "term\n");
+        // Ended and collected: refused (no process has that pid and start time).
+        let err = terminate_if_started(pid, start).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(
+            terminate_if_started(0, start).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

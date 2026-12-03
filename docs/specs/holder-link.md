@@ -202,7 +202,9 @@ next frame's.
 - **`agora down`:** stops the node and hub as before; the holder keeps running. The holder writes `run/hold.pid` (`pid start agents`)
   whenever the number of running agents changes; `agora down` says how many keep running and `agora status` counts them while the
   node is down. `agora down --agents` sends the holder `SIGTERM`: it asks every agent's group to end, kills what remains after 3
-  seconds, and ends.
+  seconds, and ends. The signal goes only to the process `hold.pid` names by pid and start time (`agora_platform::terminate_if_started`:
+  on Linux through a pidfd opened before the start time is compared, so a pid given to another process meanwhile is never signalled;
+  elsewhere the check, then the signal), and `agora down` stops the node's lock holder the same way.
 - **Known limits:** (1) a selected folder is checked to be in place right before and right after the start, but the holder changes
   into the *path*, not into the handle the node holds (the node's own start uses `fchdir` on the handle): a swap within that window is
   possible, and the agent is ended at once if the check after fails; carrying the folder handle needs a new tag. (2) Under `agora

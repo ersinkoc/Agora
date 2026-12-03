@@ -1653,6 +1653,56 @@ pub(crate) fn disks(marks: &[&std::path::Path]) -> io::Result<Vec<crate::DiskSpa
         .collect())
 }
 
+/// See [`crate::terminate_if_started`]: a pidfd first, then the start time compared, then `SIGTERM` through the pidfd.
+pub(crate) fn terminate_if_started(pid: u32, start: u64) -> io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let gone = || io::Error::from(io::ErrorKind::NotFound);
+    let raw =
+        libc::pid_t::try_from(pid).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // SAFETY: pidfd_open takes a pid and flags and returns a new descriptor or -1.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, raw, 0u32) };
+    if fd < 0 {
+        let e = io::Error::last_os_error();
+        return match e.raw_os_error() {
+            Some(libc::ESRCH) => Err(gone()),
+            // No pidfds on this kernel: the check, then the signal.
+            Some(libc::ENOSYS) => {
+                if crate::process_start_time(pid) != Some(start) {
+                    return Err(gone());
+                }
+                crate::unix::terminate(pid)
+            }
+            _ => Err(e),
+        };
+    }
+    // SAFETY: a descriptor pidfd_open just returned, owned from here on.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) };
+    // The pidfd names one process from here on: the start time read now is that process's, or the pid's next owner's (then it differs,
+    // or the signal below finds the pidfd's process gone).
+    if crate::process_start_time(pid) != Some(start) {
+        return Err(gone());
+    }
+    // SAFETY: a live pidfd, a signal number, no siginfo, no flags.
+    let r = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            fd.as_raw_fd(),
+            libc::SIGTERM,
+            std::ptr::null::<libc::siginfo_t>(),
+            0u32,
+        )
+    };
+    if r < 0 {
+        let e = io::Error::last_os_error();
+        return Err(if e.raw_os_error() == Some(libc::ESRCH) {
+            gone()
+        } else {
+            e
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod machine_tests {

@@ -1629,7 +1629,8 @@ pub(crate) fn stop_role(
         }
         let label: Arg = role.label(say).into();
         let supervised = supervised_child(l.pid).is_some();
-        if let Err(e) = agora_platform::terminate_process(l.pid) {
+        // Only the process the lock names (its pid and start time), never one given its pid since (t-832).
+        if let Err(e) = agora_platform::terminate_if_started(l.pid, l.start) {
             say.err(
                 key!("down-failed"),
                 &[("role", label), ("reason", e.to_string().into())],
@@ -1682,7 +1683,7 @@ pub(crate) fn stop_role(
 /// ADR-0079: what `agora down` does about the terminal holder, after the node is stopped. The holder keeps the agents running
 /// (plain `agora down` says how many); with `agents` it is asked to end them (`SIGTERM`: it ends every agent's group, then itself).
 fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
-    let Some((pid, running)) = crate::hold::read_info(h) else {
+    let Some((pid, start, running)) = crate::hold::read_identity(h) else {
         return false;
     };
     if !agents {
@@ -1705,7 +1706,8 @@ fn stop_holder(say: &Say, h: &Path, agents: bool, code: &mut ExitCode) -> bool {
         );
         *code = ExitCode::from(1);
     };
-    if let Err(e) = agora_platform::terminate_process(pid) {
+    // Only the holder `hold.pid` names (its pid and start time), never a process given its pid since (t-832).
+    if let Err(e) = agora_platform::terminate_if_started(pid, start) {
         failed(code, e.to_string().into());
         return false;
     }
