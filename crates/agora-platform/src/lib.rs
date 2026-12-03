@@ -2564,6 +2564,56 @@ pub fn process_children(pid: u32) -> io::Result<Vec<u32>> {
     }
 }
 
+/// ADR-0118 (T80): how many parents [`descends_from`] climbs at most when the node asks whether a state report came from inside an
+/// agent's process tree. A hook runs a few processes below the agent (the tool, a shell, the reporter): 64 is far above any real chain
+/// and bounds the walk.
+pub const ANCESTRY_DEPTH: usize = 64;
+
+/// ADR-0118 (T80): whether process `pid` is `root` or runs below it, found by climbing from `pid` through at most `max_depth` parents
+/// (never by listing the tree). A process whose parent ended before it was asked about was reparented (to init or a subreaper) and is
+/// not found below `root`. A parent that cannot be read ends the walk as `false`, and where parents cannot be read at all the answer
+/// is always `false`: callers refuse what they cannot place.
+pub fn descends_from(pid: u32, root: u32, max_depth: usize) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        climbs_to(pid, root, max_depth, procinfo::parent)
+    }
+    #[cfg(windows)]
+    {
+        procinfo::descends_from(pid, root, max_depth)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = (pid, root, max_depth);
+        false
+    }
+}
+
+/// [`descends_from`] over `parent` (a process's parent, `None` when it cannot be read): `true` once the walk reaches `root` within
+/// `max_depth` steps up; `false` at a parent that is unknown, 0 or the process itself, or when the steps run out.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    allow(dead_code)
+)]
+fn climbs_to(
+    pid: u32,
+    root: u32,
+    max_depth: usize,
+    mut parent: impl FnMut(u32) -> Option<u32>,
+) -> bool {
+    let mut at = pid;
+    for _ in 0..max_depth {
+        if at == root {
+            return true;
+        }
+        match parent(at) {
+            Some(up) if up != 0 && up != at => at = up,
+            _ => return false,
+        }
+    }
+    at == root
+}
+
 /// Makes a helper program the node runs for itself (git, and the like) start with no window of its own. The node has no console
 /// (it runs detached, ADR-0062), and on Windows every console program started by a process without one gets a new console window:
 /// each `git` behind a diff flashed a window and took the focus. Windows: `CREATE_NO_WINDOW`, so the helper gets a console with no
@@ -4870,5 +4920,76 @@ mod own_program_tests {
         assert_eq!(undeleted(gone.clone()), gone);
         assert!(super::own_program().unwrap().is_absolute());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod ancestry_tests {
+    use super::{climbs_to, descends_from, ANCESTRY_DEPTH};
+    use std::collections::HashMap;
+
+    fn table(pairs: &[(u32, u32)]) -> impl FnMut(u32) -> Option<u32> {
+        let map: HashMap<u32, u32> = pairs.iter().copied().collect();
+        move |pid| map.get(&pid).copied()
+    }
+
+    #[test]
+    fn the_walk_climbs_parents_to_the_root_and_no_further_than_its_bound() {
+        // 40 -> 30 -> 20 -> 10 -> 1
+        let chain = [(40, 30), (30, 20), (20, 10), (10, 1)];
+        assert!(
+            climbs_to(10, 10, 4, table(&chain)),
+            "the root itself is inside"
+        );
+        assert!(climbs_to(40, 10, 3, table(&chain)));
+        assert!(
+            !climbs_to(40, 10, 2, table(&chain)),
+            "three steps up need a bound of three"
+        );
+        assert!(
+            !climbs_to(10, 40, 64, table(&chain)),
+            "a parent is not below its child"
+        );
+        // A sibling tree, an unknown parent, a parent of 0 and a process that names itself all end the walk.
+        assert!(!climbs_to(50, 10, 64, table(&[(50, 1)])));
+        assert!(!climbs_to(60, 10, 64, table(&[])));
+        assert!(!climbs_to(70, 10, 64, table(&[(70, 0)])));
+        assert!(!climbs_to(80, 10, 64, table(&[(80, 80)])));
+        // A loop is cut by the bound.
+        let mut asked = 0;
+        let mut looping = table(&[(90, 91), (91, 90)]);
+        assert!(!climbs_to(90, 10, 64, |p| {
+            asked += 1;
+            looping(p)
+        }));
+        assert_eq!(asked, 64);
+    }
+
+    #[test]
+    fn a_child_descends_from_this_process_and_not_the_other_way() {
+        // Elsewhere parents are not read, and the answer is always `false`.
+        if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
+            return;
+        }
+        let me = std::process::id();
+        assert!(descends_from(me, me, ANCESTRY_DEPTH));
+        let Ok(mut child) = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
+            .args(if cfg!(windows) {
+                ["/C", "ping -n 30 127.0.0.1 >NUL"]
+            } else {
+                ["-c", "sleep 30"]
+            })
+            .spawn()
+        else {
+            return;
+        };
+        let pid = child.id();
+        let below = descends_from(pid, me, ANCESTRY_DEPTH);
+        let above = descends_from(me, pid, ANCESTRY_DEPTH);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(below, "a child is below its parent");
+        assert!(!above, "a parent is not below its child");
+        assert!(!descends_from(u32::MAX - 1, me, ANCESTRY_DEPTH));
     }
 }

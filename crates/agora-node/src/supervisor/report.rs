@@ -29,6 +29,15 @@ impl Supervisor {
             .map(str::to_string)
     }
 
+    /// ADR-0118 T80: the process a terminal agent's reports must come from inside of: its terminal's process (the program, kept through
+    /// a scope of its own or a confinement that runs it in place). `None` for an adapter or ACP agent, or one with no process here.
+    pub fn report_root(&self, id: &AgentId) -> Option<u32> {
+        if self.adapters.contains_key(id) {
+            return None;
+        }
+        Some(self.agents.get(id)?.terminal.as_ref()?.pid())
+    }
+
     /// ADR-0118: a terminal agent's own report of its state through its mesh socket (`agora/report_state`). `Err` is the stable reason
     /// of `agent.report_refused`: `not_terminal` (an adapter or ACP agent), `disabled` (policy off, or this process was given no token),
     /// `token`, `rate` (more than [`REPORT_RATE`] a second), `state`, `session` (another conversation's id, decision 6) or `stale` (a

@@ -931,6 +931,27 @@ pub(crate) fn identity(pid: u32) -> io::Result<crate::ProcessIdentity> {
     })
 }
 
+/// See [`crate::descends_from`]: the parent `proc_pidinfo` reports (`pbi_ppid`), `None` when the process cannot be read.
+pub(crate) fn parent(pid: u32) -> Option<u32> {
+    // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: the buffer is a live proc_bsdinfo of `size` bytes.
+    let n = unsafe {
+        libc::proc_pidinfo(
+            i32::try_from(pid).ok()?,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&mut info as *mut libc::proc_bsdinfo).cast(),
+            size,
+        )
+    };
+    if n < size {
+        return None;
+    }
+    Some(info.pbi_ppid)
+}
+
 /// See [`crate::process_start_time`]: the start time `proc_pidinfo` reports, in microseconds; a zombie counts as ended.
 pub(crate) fn start_time(pid: u32) -> Option<u64> {
     // SAFETY: an all-zero proc_bsdinfo is a valid buffer for the kernel to fill.

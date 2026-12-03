@@ -568,15 +568,41 @@ struct HookReports {
     events: Arc<EventSink>,
 }
 
+impl HookReports {
+    /// ADR-0118 T80: a report is taken only from a process inside the agent's own tree, climbing from the one that connected to the
+    /// agent's process within [`agora_platform::ANCESTRY_DEPTH`] parents, before its token is looked at (so an outsider learns
+    /// nothing of it). A reporter whose parent ended before it connected was reparented and is refused: the accepted cost. An agent
+    /// with no process here (an adapter, or none running) is left to the supervisor, which refuses it with its own reason. The walk
+    /// runs with the supervisor unlocked.
+    fn check_inside(&self, agent: &AgentId, peer: Option<u32>) -> Result<(), &'static str> {
+        let root = self
+            .supervisor
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .report_root(agent);
+        match root {
+            None => Ok(()),
+            Some(root) => peer
+                .is_some_and(|pid| {
+                    agora_platform::descends_from(pid, root, agora_platform::ANCESTRY_DEPTH)
+                })
+                .then_some(())
+                .ok_or("process"),
+        }
+    }
+}
+
 impl crate::mesh_server::StateReports for HookReports {
     fn report(
         &self,
         agent: &AgentId,
+        peer: Option<u32>,
         token: &str,
         state: &str,
         seq: u64,
         session: Option<&str>,
     ) -> Result<(), &'static str> {
+        self.check_inside(agent, peer)?;
         let report = crate::supervisor::HookReport {
             token,
             state,
@@ -602,9 +628,11 @@ impl crate::mesh_server::StateReports for HookReports {
     fn quota(
         &self,
         agent: &AgentId,
+        peer: Option<u32>,
         token: &str,
         windows: &[agora_adapters::usage::QuotaRaw],
     ) -> Result<(), &'static str> {
+        self.check_inside(agent, peer)?;
         self.supervisor
             .lock()
             .unwrap_or_else(|e| e.into_inner())

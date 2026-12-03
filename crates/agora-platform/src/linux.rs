@@ -41,6 +41,11 @@ pub(crate) fn cwd(pid: u32) -> io::Result<PathBuf> {
 }
 
 /// Parent pid from `/proc/<pid>/stat`: the field after the last `)` (the name may contain parentheses).
+/// See [`crate::descends_from`]: the parent of a process, from `/proc/<pid>/stat`.
+pub(crate) fn parent(pid: u32) -> Option<u32> {
+    ppid(pid)
+}
+
 fn ppid(pid: u32) -> Option<u32> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let rest = &stat[stat.rfind(')')? + 1..];

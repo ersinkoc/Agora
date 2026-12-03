@@ -134,7 +134,7 @@ fn rig_with(tag: &str, hooks: &str, script: &str) -> Option<Rig> {
     }
     let home = std::env::temp_dir().join(format!("agora-selfrep-{tag}-{}", std::process::id()));
     let repo = home.join("demo");
-    rig_in(home, repo, None, "", fake_agent(), hooks, script)
+    rig_in(home, repo, None, "", fake_agent(), hooks, script, AGORA)
 }
 
 /// [`rig_with`] with the agent confined at `level` (`sandbox = LEVEL` in the node's policy), its home in a folder out of the agent's
@@ -159,10 +159,13 @@ fn confined_rig(tag: &str, level: &str, hooks: &str, script: &str) -> Rig {
         program.display().to_string(),
         hooks,
         script,
+        AGORA,
     )
     .unwrap()
 }
 
+// A test rig: every part is the caller's choice, the reporter program the last (T80's reparented one).
+#[allow(clippy::too_many_arguments)]
 fn rig_in(
     home: PathBuf,
     repo: PathBuf,
@@ -171,6 +174,7 @@ fn rig_in(
     program: String,
     hooks: &str,
     script: &str,
+    reporter: &str,
 ) -> Option<Rig> {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(&repo).unwrap();
@@ -199,7 +203,7 @@ fn rig_in(
             "kind = \"hooky\"\ndisplay_name = \"Hooky\"\nversion = \"1\"\nmin_engine = {min_engine}\n[process]\nlaunch = {launch}\n\
              [process.env]\nAGORA_FAKE_REPORTER = {}\n{hooks}\
              [[rules]]\nid = \"never\"\nstate = \"working\"\npriority = 1\nregion = \"bottom_lines(2)\"\ncontains = \"NEVER-ON-SCREEN\"\n",
-            q(AGORA)
+            q(reporter)
         ),
     )
     .unwrap();
@@ -262,6 +266,67 @@ fn a_kind_without_hooks_reports_nothing() {
         !["blocked", "working", "idle"].contains(&state.as_str()),
         "{state}"
     );
+}
+
+/// T80: a reporter whose parent ended before it connected was reparented, out of the agent's process tree: the real `agora agent
+/// report`, with the agent's own socket and token, is refused, and the agent's state stays what its screen says (the accepted cost).
+#[cfg(unix)]
+#[test]
+fn a_reparented_reporter_is_refused_though_it_holds_the_token() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX {
+        eprintln!(
+            "skipped: no `sh` on PATH, or hook commands are not run through it on this system"
+        );
+        return;
+    }
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let home = std::env::temp_dir().join(format!("agora-selfrep-orphan-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    let bin = home.with_extension("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    // The reporter the fake agent runs ends at once; what it left behind reports only once it has been reaped (no sleep decides the
+    // order), then leaves a mark.
+    let done = bin.join("done");
+    let wrapper = bin.join("detached-report");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh
+( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; '{AGORA}' \"$@\"; : > '{}' ) &
+",
+            done.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &wrapper,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let script = "[[frame]]\ntext = \"Quiet screen\"\nreport = \"blocked\"\ndelay_ms = 120000\n";
+    let repo = home.join("demo");
+    let rig = rig_in(
+        home,
+        repo,
+        None,
+        "",
+        fake_agent(),
+        DIRECT_HOOKS,
+        script,
+        &wrapper.display().to_string(),
+    )
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(40);
+    while !done.exists() {
+        assert!(Instant::now() < end, "the detached reporter never ran");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let state = rig.state();
+    assert_ne!(state, "blocked", "a reparented reporter's word was taken");
+    drop(rig);
+    let _ = std::fs::remove_dir_all(&bin);
 }
 
 /// Step 4: the node writes the kind's hooks file, adds `--settings FILE` to the launch, and the agent's hooks (run through the shell, as

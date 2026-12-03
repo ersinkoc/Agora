@@ -25,6 +25,27 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
+    if std::env::args().nth(1).as_deref() == Some("--send-report") {
+        // ADR-0118 (T80): `--send-report LINE ANSWER` sends one report line to `$AGORA_AGENT_SOCKET`, `@TOKEN@` replaced by
+        // `$AGORA_REPORT_TOKEN`, as a reporter of this process's would, and writes the node's answer line to ANSWER (whole or not at all).
+        let line = std::env::args().nth(2).unwrap_or_default();
+        let Some(answer_file) = std::env::args().nth(3) else {
+            return ExitCode::from(2);
+        };
+        return match send_report(&line) {
+            Some(answer) => {
+                let tmp = format!("{answer_file}.tmp");
+                if std::fs::write(&tmp, answer).is_ok()
+                    && std::fs::rename(&tmp, &answer_file).is_ok()
+                {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(1)
+                }
+            }
+            None => ExitCode::from(1),
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("--print-env") {
         // Says which environment variables it was started with, so a test can see what a parent leaked into it.
         let mut lines: Vec<String> = std::env::vars()
@@ -207,4 +228,21 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// The answer line the node gave to one report line (see `--send-report`); `None` when there was no socket, token or answer.
+fn send_report(line: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    let socket = std::env::var_os("AGORA_AGENT_SOCKET")?;
+    let token = std::env::var("AGORA_REPORT_TOKEN").ok()?;
+    let mut stream = agora_platform::local_connect(std::path::Path::new(&socket)).ok()?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+        .ok()?;
+    stream
+        .write_all(format!("{}\n", line.replace("@TOKEN@", &token)).as_bytes())
+        .ok()?;
+    let mut answer = String::new();
+    BufReader::new(stream).read_line(&mut answer).ok()?;
+    (!answer.is_empty()).then_some(answer)
 }

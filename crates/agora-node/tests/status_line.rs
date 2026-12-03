@@ -1,13 +1,13 @@
 //! ADR-0091 step 4 through a running node: a kind with `[status_line]` is started with a settings file that sets its status line to
-//! `agora agent statusline` (chaining the person's own one, from their user-level settings only) and a report token; a report on the
-//! agent's own socket with that token reaches the event log as `AgentQuotaObserved` from `statusline`, with the agent's kind as the
-//! tool, whatever the line says. The agent is a plain shell (never a real tool); the test speaks for its reporter on the socket.
+//! `agora agent statusline` (chaining the person's own one, from their user-level settings only) and a report token. The agent is a
+//! plain shell (never a real tool); this test, outside the agent's process tree, is refused whatever its token (T80): the report from
+//! inside the tree that reaches the event log is `report_peer.rs`'s.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use agora_core::AgentId;
 use agora_node::control::Client;
@@ -170,12 +170,13 @@ fn a_status_line_report_reaches_the_event_log_with_the_agents_kind_and_numbers_o
         .as_millis() as u64
         + 3_600_000;
     let report = |token: &str, windows: serde_json::Value| serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_quota", "params": {"token": token, "windows": windows}});
-    // Another token, a malformed window, a window carrying anything more: refused, nothing recorded.
+    // A malformed window, a window carrying anything more: refused for their shape; this process, outside the agent's tree, with
+    // another token or the right one: refused as `process`. Nothing is recorded.
     let refused = |a: serde_json::Value| a["error"]["data"]["reason"].clone();
     let good = serde_json::json!([{"minutes": 300, "percent": 41.6, "resets_ms": resets}]);
     assert_eq!(
         refused(say(&socket, &report("nope", good.clone()))),
-        "token"
+        "process"
     );
     assert_eq!(
         refused(say(
@@ -197,37 +198,8 @@ fn a_status_line_report_reaches_the_event_log_with_the_agents_kind_and_numbers_o
         )),
         "quota"
     );
-    let ok = say(&socket, &report(&token, good));
-    assert_eq!(ok["result"]["accepted"], true, "{ok}");
-
-    let end = Instant::now() + Duration::from_secs(20);
-    let got = loop {
-        let got = quota_events(&n);
-        if !got.is_empty() || Instant::now() > end {
-            break got;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    assert_eq!(got.len(), 1, "{got:?}");
-    let q = &got[0];
-    assert_eq!(
-        (
-            q.node_id.as_str(),
-            q.tool.as_str(),
-            q.window.as_str(),
-            q.used_percent,
-            q.resets_at_ms,
-            q.source.as_str()
-        ),
-        (
-            "node-test",
-            "statussh",
-            "five_hour",
-            42,
-            resets,
-            "statusline"
-        )
-    );
+    assert_eq!(refused(say(&socket, &report(&token, good))), "process");
+    assert!(quota_events(&n).is_empty());
     drop(n);
     std::env::remove_var("STATUSSH_CONFIG_DIR");
     let _ = std::fs::remove_dir_all(&dir);

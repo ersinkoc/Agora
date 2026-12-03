@@ -300,4 +300,13 @@ The maintainer resolved these questions on 2026-11-27.
    written on Windows yet (`agora_platform::HOOK_COMMANDS_POSIX`: cmd.exe or PowerShell would not read the POSIX quoting); the node
    sweeps `<data>/hooks` at start, keeping only the files of agents taken up from the holder. Confinement is node-wide
    (`sandbox` level), so the node's level decides.
-
+5. T80 tightened (2026-12-03, agora-ac's approval; from mac/agent-40's macOS check): a report, `agora/report_state` or
+   `agora/report_quota`, is taken only from a process inside the agent's own tree. The socket's peer (`LocalStream::peer`) goes with the
+   line to `StateReports`; the node's `HookReports` climbs its parents to the agent's process (`Supervisor::report_root`,
+   `agora_platform::descends_from` within `ANCESTRY_DEPTH` 64, the supervisor unlocked) before the supervisor looks at the token, and
+   refuses `process` otherwise. A reporter that was reparented is refused (the accepted cost, threat-model T80). Tests:
+   `crates/agora-node/tests/report_peer.rs` (both methods from inside, from a reparented reporter and from the test process; on Linux
+   the agent in a scope of its own), `crates/agora/tests/self_report.rs` `a_reparented_reporter_is_refused_though_it_holds_the_token`
+   (the real `agora agent report`), `crates/agora/tests/hold_node.rs` `a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not`,
+   and `agora-platform`'s `ancestry_tests`. macOS and Windows: `agora-platform` and `agora-fake-agent` pass clippy for both targets
+   here (the node crate needs a C cross compiler for `ring`); the tests run in the pre-release CI.

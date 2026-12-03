@@ -195,11 +195,15 @@ mod server_tests {
             fn report(
                 &self,
                 agent: &AgentId,
+                peer: Option<u32>,
                 token: &str,
                 state: &str,
                 seq: u64,
                 session: Option<&str>,
             ) -> Result<(), &'static str> {
+                if peer != Some(77) {
+                    return Err("process");
+                }
                 match (agent.as_str(), token, state, seq, session) {
                     ("agent-1", "t", "idle", 9, Some("s")) => Ok(()),
                     (_, "t", ..) => Err("stale"),
@@ -209,7 +213,7 @@ mod server_tests {
         }
         let agent = AgentId::new("agent-1");
         let answer = |line: &str, judge: Option<&dyn StateReports>| {
-            report_reply(line, &agent, judge).map(|m| {
+            report_reply(line, &agent, Some(77), judge).map(|m| {
                 serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap()
             })
         };
@@ -222,6 +226,16 @@ mod server_tests {
             (ok["id"].clone(), ok["result"]["accepted"].clone()),
             (json!(3), json!(true))
         );
+        // T80: the process that connected goes to the taker as the system gave it.
+        let elsewhere = report_reply(
+            r#"{"jsonrpc":"2.0","id":3,"method":"agora/report_state","params":{"token":"t","state":"idle","seq":9,"session_id":"s"}}"#,
+            &agent,
+            None,
+            Some(&Judge),
+        )
+        .map(|m| serde_json::from_str::<Value>(&agora_protocol::jsonrpc::to_line(&m)).unwrap())
+        .unwrap();
+        assert_eq!(elsewhere["error"]["data"]["reason"], "process");
         let refused = answer(
             r#"{"jsonrpc":"2.0","id":4,"method":"agora/report_state","params":{"token":"secret-x","state":"idle","seq":9}}"#,
             Some(&Judge),

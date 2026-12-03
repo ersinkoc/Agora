@@ -493,11 +493,14 @@ pub const MAX_REPORT_LINE: usize = 4096;
 /// length in minutes, share used and reset time.
 pub const REPORT_QUOTA_METHOD: &str = "agora/report_quota";
 
-/// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`.
+/// Who takes [`REPORT_STATE_METHOD`] (the node's supervisor). `Err` is the stable reason of `agent.report_refused`. `peer` is the
+/// process that connected (the system's word, `None` when it could not be read): T80 takes a report only from inside the agent's own
+/// process tree.
 pub trait StateReports: Send + Sync {
     fn report(
         &self,
         agent: &AgentId,
+        peer: Option<u32>,
         token: &str,
         state: &str,
         seq: u64,
@@ -509,6 +512,7 @@ pub trait StateReports: Send + Sync {
     fn quota(
         &self,
         _agent: &AgentId,
+        _peer: Option<u32>,
         _token: &str,
         _windows: &[agora_adapters::usage::QuotaRaw],
     ) -> Result<(), &'static str> {
@@ -546,6 +550,7 @@ type ReportSlot = Mutex<Option<Arc<dyn StateReports>>>;
 fn report_reply(
     text: &str,
     agent: &AgentId,
+    peer: Option<u32>,
     reports: Option<&dyn StateReports>,
 ) -> Option<Message> {
     // A report line over the limit is refused unread (never parsed): only a look for the method's name decides it is one.
@@ -576,12 +581,13 @@ fn report_reply(
         // ADR-0091 step 4: numbers only; the tool they belong to is the agent's kind, the taker's to know.
         Some(r) if method == Some(REPORT_QUOTA_METHOD) => match quota_windows(p) {
             None => Err("quota"),
-            Some(windows) => r.quota(agent, str_of("token").unwrap_or(""), &windows),
+            Some(windows) => r.quota(agent, peer, str_of("token").unwrap_or(""), &windows),
         },
         Some(r) => match p.and_then(|p| p.get("seq")).and_then(Value::as_u64) {
             None => Err("stale"),
             Some(seq) => r.report(
                 agent,
+                peer,
                 str_of("token").unwrap_or(""),
                 str_of("state").unwrap_or(""),
                 seq,

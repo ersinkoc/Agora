@@ -1,0 +1,1 @@
+- A terminal agent's own state and plan-limit reports are now taken only from that agent's own processes, so another program on the machine can no longer speak for it (ADR-0118).

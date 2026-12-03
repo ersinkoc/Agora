@@ -185,6 +185,45 @@ pub(crate) fn children(pid: u32) -> io::Result<Vec<u32>> {
     Ok(out)
 }
 
+/// See [`crate::descends_from`]: one process snapshot, climbed through `th32ParentProcessID`. Windows keeps the id of a parent that
+/// ended and reuses ids, so a step up also needs the parent to have started no later than the child, both times read: a listed parent
+/// whose holder is younger (an earlier holder of that id was the parent), or whose time cannot be read (it ended), ends the walk as
+/// `false`. Unlike [`children`], an unknown time is never kept: the answer decides whether a report is trusted.
+pub(crate) fn descends_from(pid: u32, root: u32, max_depth: usize) -> bool {
+    let Ok(parents) = parent_table() else {
+        return false;
+    };
+    crate::climbs_to(pid, root, max_depth, |child| {
+        let parent = *parents.get(&child)?;
+        match (start_time(parent), start_time(child)) {
+            (Some(p), Some(c)) if p <= c => Some(parent),
+            _ => None,
+        }
+    })
+}
+
+/// Every running process's listed parent, from one snapshot.
+fn parent_table() -> io::Result<std::collections::HashMap<u32, u32>> {
+    // SAFETY: plain call.
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return Err(last_error());
+    }
+    let snap = Process(snap);
+    // SAFETY: an all-zero entry with its size set is the documented starting state.
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut out = std::collections::HashMap::new();
+    // SAFETY: a live snapshot and an entry with its size set.
+    let mut more = unsafe { Process32FirstW(snap.0, &mut entry) } != 0;
+    while more {
+        out.insert(entry.th32ProcessID, entry.th32ParentProcessID);
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snap.0, &mut entry) } != 0;
+    }
+    Ok(out)
+}
+
 /// See [`crate::process_start_time`]: the creation time (100 ns units since 1601) of a process that has not ended.
 pub(crate) fn start_time(pid: u32) -> Option<u64> {
     started_of(&Process::open(pid).ok()?)

@@ -598,6 +598,83 @@ fn stopping_a_held_agent_ends_its_process() {
     wait_for("the holder to end", || !rig.hold_pid_file().exists());
 }
 
+/// ADR-0118 T80: a held agent's own reporter (a child of the agent, which runs below the holder, not the node) is taken; this test
+/// process, outside the agent's tree, is refused with the same token.
+#[test]
+fn a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not() {
+    if !holder_here() || cfg!(windows) {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("report", &up_and_wait());
+    let answer_file = rig.root.join("held-answer");
+    let line = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "agora/report_state", "params": {"token": "@TOKEN@", "state": "blocked", "seq": 1}}).to_string();
+    let q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let launch = agent(
+        &format!(
+            "{} --send-report {} {}; sleep 600",
+            q(&fake_agent_bin::path()),
+            q(&line),
+            q(&answer_file.display().to_string())
+        ),
+        "",
+    );
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!(
+            "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {}\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{{hooks_file}}\"]\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+            serde_json::to_string(&launch).unwrap()
+        ),
+    )
+    .unwrap();
+    let node = rig.node();
+    let id = rig.launch(&node);
+    assert!(held(&node, &id));
+    wait_for("the reporter's answer", || answer_file.exists());
+    let answer: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&answer_file).unwrap()).unwrap();
+    assert_eq!(answer["result"]["accepted"], true, "{answer}");
+    // The agent's process the node knows is the program the holder started (the walk's root), not the holder.
+    let root = pid_of(&node, &id);
+    let holder: u32 = std::fs::read_to_string(rig.hold_pid_file())
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_ne!(root, holder);
+    assert!(agora_platform::descends_from(
+        root,
+        holder,
+        agora_platform::ANCESTRY_DEPTH
+    ));
+    let agent_id = AgentId::new(&id);
+    let token = node
+        .supervisor
+        .lock()
+        .unwrap()
+        .report_token(&agent_id)
+        .unwrap();
+    let mut s = agora_platform::local_connect(&node.mesh.socket_path(&agent_id)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    std::io::Write::write_all(
+        &mut s,
+        format!(
+            "{}\n",
+            line.replace("@TOKEN@", &token)
+                .replace("\"seq\":1", "\"seq\":2")
+        )
+        .as_bytes(),
+    )
+    .unwrap();
+    let mut outside = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(s), &mut outside).unwrap();
+    let outside: serde_json::Value = serde_json::from_str(&outside).unwrap();
+    assert_eq!(outside["error"]["data"]["reason"], "process", "{outside}");
+}
+
 fn agora(rig: &Rig, args: &[&str]) -> (bool, String) {
     let out = Command::new(AGORA)
         .args(args)

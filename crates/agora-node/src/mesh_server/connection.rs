@@ -893,7 +893,10 @@ pub(super) fn serve(
                 }
                 // ADR-0118: a state report is the first line of a connection of its own: answered, then the connection ends.
                 if std::mem::take(&mut first) {
-                    if let Some(answer) = report_reply(&text, agent, links.reports.as_deref()) {
+                    // T80: the process that connected, which the node checks is inside the agent's own tree.
+                    let peer = writer.peer().ok().map(|p| p.pid);
+                    if let Some(answer) = report_reply(&text, agent, peer, links.reports.as_deref())
+                    {
                         let _ = send(&mut writer, &answer);
                         break;
                     }

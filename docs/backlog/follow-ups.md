@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **`detection_gate` puts its node's sockets under `CARGO_TARGET_TMPDIR`** (T80 gate, 2026-12-03). In a checkout with a long path
+  (a scratchpad clone) the control socket's path passes `SUN_LEN` and the test fails before it starts (`path must be shorter than
+  SUN_LEN`); the other node tests keep theirs short (`tests/short_socket`). Flaky by location, not by code.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
@@ -123,11 +126,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
   tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
   agent its hooks file read only (decision 8). Codex waits on its own check.
-- **A state report is trusted on its token alone** (ADR-0118, T80; agent-113, from mac/agent-40's macOS check, 2026-12-01):
-  `Supervisor::report_hook` checks the token and nothing about the process that connected. Where a neighbour can reach an agent's socket
-  and read its environment (unconfined, or a profile that leaves the socket open), it can report as that agent. Checking the peer's
-  credentials (`getpeereid`/`LOCAL_PEERPID`, `SO_PEERCRED`: a process in that agent's own tree) would make the socket boundary hold
-  there too.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.

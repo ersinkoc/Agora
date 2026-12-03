@@ -14,3 +14,6 @@ toml = "1.2"
 serde = { version = "1", features = ["derive"] }
 # The fake adapter speaks JSON-RPC over stdio (docs/specs/adapter-protocol.md).
 serde_json = "1"
+# `--send-report` speaks to an agent's mesh socket (a Unix socket or a Windows named pipe) as a hook's reporter does: the workspace's
+# own local stream, no new external crate.
+agora-platform = { path = "../agora-platform" }
