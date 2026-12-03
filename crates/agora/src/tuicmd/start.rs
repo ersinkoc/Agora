@@ -754,7 +754,7 @@ pub(super) fn show_notice(say: &Say, c: &mut Console, text: String) {
         .as_ref()
         .map(|s| app_rows(s, now_ms(), &t))
         .unwrap_or_default();
-    draw_console(say, c, &rows, None, None, None, window_area(), None);
+    draw_console(say, c, &rows, None, None, None, window_area(), None, None);
 }
 
 /// How long a notice stays in the footer before the summary comes back.

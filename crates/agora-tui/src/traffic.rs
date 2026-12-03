@@ -148,7 +148,11 @@ fn notice_rows(s: &Snapshot, notices: &[Notice], personal: bool) -> Vec<NoticeRo
             title: s
                 .tasks
                 .iter()
-                .find(|t| t.project_id == n.project_id && t.task_id == n.task_id)
+                .find(|t| {
+                    t.local_board_node_id.is_empty()
+                        && t.project_id == n.project_id
+                        && t.task_id == n.task_id
+                })
                 .map(|t| crate::board::one_line(&t.title, crate::board::TITLE_MAX)),
             project: crate::board::project_label(s, &n.project_id),
             at_ms: n.accepted_ms,
@@ -447,12 +451,28 @@ mod tests {
     fn notices_are_the_newest_five_of_each_sort_with_the_boards_titles() {
         use agora_protocol::v1::TaskSnapshot;
         let s = Snapshot {
-            tasks: vec![TaskSnapshot {
-                project_id: "p".into(),
-                task_id: "t1".into(),
-                title: "Ship\x1b[2J it".into(),
-                ..Default::default()
-            }],
+            tasks: vec![
+                TaskSnapshot {
+                    project_id: "p".into(),
+                    task_id: "t1".into(),
+                    title: "Local t1".into(),
+                    local_board_node_id: "n1".into(),
+                    ..Default::default()
+                },
+                TaskSnapshot {
+                    project_id: "p".into(),
+                    task_id: "t9".into(),
+                    title: "Local t9".into(),
+                    local_board_node_id: "n1".into(),
+                    ..Default::default()
+                },
+                TaskSnapshot {
+                    project_id: "p".into(),
+                    task_id: "t1".into(),
+                    title: "Ship\x1b[2J it".into(),
+                    ..Default::default()
+                },
+            ],
             ..Default::default()
         };
         let notice = |i: u64, personal: bool, task: &str| Notice {

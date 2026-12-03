@@ -253,6 +253,9 @@ struct HeldFiles {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     pub project_id: String,
+    pub writer: Option<String>,
+    pub frozen: bool,
+    pub partial: bool,
     /// The project's name (plain, one line).
     pub project: String,
     pub columns: Vec<Cards>,
@@ -454,8 +457,27 @@ pub fn board_with(
     options: &BoardOptions,
     t: Text<'_>,
 ) -> Board {
+    board_for_writer(s, project_id, None, given, options, t)
+}
+
+pub fn board_for_writer(
+    s: &Snapshot,
+    project_id: &str,
+    writer: Option<&str>,
+    given: &[(String, String)],
+    options: &BoardOptions,
+    t: Text<'_>,
+) -> Board {
     use agora_protocol::v1::TaskReviewState;
-    let review_on = s.review_enabled_project_ids.iter().any(|p| p == project_id);
+    let review_on =
+        writer.is_some() || s.review_enabled_project_ids.iter().any(|p| p == project_id);
+    let frozen = writer.is_some_and(|writer| {
+        s.local_review_boards.iter().any(|board| {
+            board.node_id == writer
+                && board.project_id == project_id
+                && board.state() == agora_protocol::v1::LocalTaskBoardState::Frozen
+        })
+    });
     let order: &[Column] = if review_on {
         &[Column::Backlog, Column::Doing, Column::Review, Column::Done]
     } else {
@@ -464,7 +486,9 @@ pub fn board_with(
     let tasks: Vec<_> = s
         .tasks
         .iter()
-        .filter(|x| x.project_id == project_id)
+        .filter(|x| {
+            x.project_id == project_id && x.local_board_node_id == writer.unwrap_or_default()
+        })
         .collect();
     let places = if tasks.iter().any(|task| task.anchor.is_some()) {
         anchor_places(s, project_id)
@@ -506,6 +530,7 @@ pub fn board_with(
                 .map(|w| w.node_id.as_str()),
         )
         .filter(|id| !id.is_empty())
+        .filter(|id| writer.is_none_or(|writer| *id == writer))
         .collect();
     let mut agent_choices = BTreeMap::new();
     let mut machine_choices = BTreeMap::new();
@@ -530,6 +555,7 @@ pub fn board_with(
             .and_then(|a| a.agent_id.split_once('/').map(|(node, _)| node))
             .filter(|id| !id.is_empty())
             .or(owner_node)
+            .or(writer)
             .unwrap_or_default();
         if !owner_id.is_empty() {
             agent_choices.entry(owner_id).or_insert_with(|| {
@@ -623,7 +649,11 @@ pub fn board_with(
             let (path, branch) = agent.map_or(("", ""), |a| live_place(s, project_id, a));
             (one_line(last_folder(path), NAME_MAX), branch)
         };
-        let (handoffs, handoff_history) = handoffs_of(s, project_id, &task.task_id);
+        let (handoffs, handoff_history) = if writer.is_none() {
+            handoffs_of(s, project_id, &task.task_id)
+        } else {
+            (Vec::new(), 0)
+        };
         lane.cards.push(Card {
             column,
             pickup: task.pickup_eligible && column == Column::Backlog,
@@ -653,7 +683,7 @@ pub fn board_with(
             review_revision: task
                 .review
                 .as_ref()
-                .filter(|_| pending)
+                .filter(|_| pending || writer.is_some())
                 .map_or(0, |r| r.report_revision),
         });
     }
@@ -669,7 +699,13 @@ pub fn board_with(
     let mut held = BTreeMap::<String, HeldFiles>::new();
     let mut held_total = 0;
     for l in &s.leases {
-        if project_of(s, &l.agent_id).as_deref() == Some(project_id) {
+        if project_of(s, &l.agent_id).as_deref() == Some(project_id)
+            && writer.is_none_or(|writer| {
+                l.agent_id
+                    .split_once('/')
+                    .is_some_and(|(node, _)| node == writer)
+            })
+        {
             held_total += 1;
             let files = held.entry(l.agent_id.clone()).or_default();
             files.total += 1;
@@ -678,9 +714,30 @@ pub fn board_with(
             }
         }
     }
+    let project = project_label(s, project_id);
+    let project = if let Some(writer) = writer {
+        t(
+            key!("tui-board-project-machine"),
+            &[
+                ("project", Arg::Str(project)),
+                (
+                    "machine",
+                    Arg::Str(one_line(&machine_label(s, writer, t), NAME_MAX)),
+                ),
+            ],
+        )
+    } else {
+        project
+    };
     Board {
         project_id: project_id.to_string(),
-        project: project_label(s, project_id),
+        writer: writer.map(str::to_owned),
+        frozen,
+        partial: writer.is_none()
+            && s.local_review_boards
+                .iter()
+                .any(|board| board.project_id == project_id),
+        project,
         columns,
         group,
         multi_machine,
@@ -1102,6 +1159,11 @@ pub fn draw_board(
             ),
         ],
     );
+    let controls = if b.partial {
+        format!("{}  {controls}", t(key!("tui-board-partial"), &[]))
+    } else {
+        controls
+    };
     parts(
         f,
         &[head, Line::styled(controls, dim)],
@@ -1110,7 +1172,9 @@ pub fn draw_board(
             banner,
             notice,
             t(
-                if watching {
+                if b.writer.is_some() {
+                    key!("tui-board-local-keys")
+                } else if watching {
                     key!("tui-board-keys-viewer")
                 } else {
                     key!("tui-board-keys")

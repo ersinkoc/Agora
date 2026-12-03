@@ -252,8 +252,13 @@ pub struct Seen {
     /// G020: the tasks and leases the hub sent right after the snapshot because they did not fit in its frame, at most
     /// [`MAX_OVERFLOW_ITEMS`] of them and [`MAX_OVERFLOW_BYTES`] of text.
     task_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskSnapshot>,
+    local_board_overflow:
+        std::collections::BTreeMap<(String, String), agora_protocol::v1::LocalReviewBoardSnapshot>,
+    local_task_overflow:
+        std::collections::BTreeMap<(String, String, String), agora_protocol::v1::TaskSnapshot>,
     lease_overflow: Vec<agora_protocol::v1::LeaseSnapshot>,
     overflow_bytes: usize,
+    board_overflow_truncated: bool,
     /// A report changed an agent's options since [`Session::take_configs_changed`] (a view that shows them draws again).
     pub configs_changed: bool,
     /// ADR-0090: each agent's state as the last `AgentStateChanged` after the snapshot said it, by hub-wide id (a full-screen chat
@@ -295,8 +300,11 @@ impl Seen {
         self.snapshot_pos = Some(pos);
         self.anchor_overflow.clear();
         self.task_overflow.clear();
+        self.local_board_overflow.clear();
+        self.local_task_overflow.clear();
         self.lease_overflow.clear();
         self.overflow_bytes = 0;
+        self.board_overflow_truncated = false;
     }
 
     /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
@@ -306,23 +314,52 @@ impl Seen {
         if seen.snapshot_pos != Some(snapshot.pos)
             || (seen.anchor_overflow.is_empty()
                 && seen.task_overflow.is_empty()
+                && seen.local_board_overflow.is_empty()
+                && seen.local_task_overflow.is_empty()
                 && seen.lease_overflow.is_empty())
         {
             return Cow::Borrowed(snapshot);
         }
         let mut snapshot = snapshot.clone();
         for (key, task) in &seen.task_overflow {
-            if !snapshot
-                .tasks
-                .iter()
-                .any(|t| (&t.project_id, &t.task_id) == (&key.0, &key.1))
-            {
+            if !snapshot.tasks.iter().any(|t| {
+                t.local_board_node_id.is_empty() && (&t.project_id, &t.task_id) == (&key.0, &key.1)
+            }) {
                 snapshot.tasks.push(task.clone());
             }
         }
+        if !seen.local_board_overflow.is_empty() {
+            let known: std::collections::BTreeSet<_> = snapshot
+                .local_review_boards
+                .iter()
+                .map(|board| (&board.node_id, &board.project_id))
+                .collect();
+            let additional: Vec<_> = seen
+                .local_board_overflow
+                .iter()
+                .filter(|((writer, project), _)| !known.contains(&(writer, project)))
+                .map(|(_, board)| board.clone())
+                .collect();
+            snapshot.local_review_boards.extend(additional);
+        }
+        if !seen.local_task_overflow.is_empty() {
+            let known: std::collections::BTreeSet<_> = snapshot
+                .tasks
+                .iter()
+                .filter(|t| !t.local_board_node_id.is_empty())
+                .map(|t| (&t.local_board_node_id, &t.project_id, &t.task_id))
+                .collect();
+            let additional: Vec<_> = seen
+                .local_task_overflow
+                .iter()
+                .filter(|((writer, project, task), _)| !known.contains(&(writer, project, task)))
+                .map(|(_, row)| row.clone())
+                .collect();
+            snapshot.tasks.extend(additional);
+        }
         snapshot.leases.extend(seen.lease_overflow.iter().cloned());
         for task in &mut snapshot.tasks {
-            if task.anchor.is_none() {
+            if task.anchor.is_none() && task.local_board_node_id.is_empty() {
                 task.anchor = seen
                     .anchor_overflow
                     .get(&(task.project_id.clone(), task.task_id.clone()))
@@ -333,15 +370,88 @@ impl Seen {
     }
 
     /// G020: whether one more item of `bytes` text may be kept with what followed the snapshot.
-    fn overflow_room(&mut self, bytes: usize) -> bool {
-        let items = self.task_overflow.len() + self.lease_overflow.len();
+    fn overflow_room(&mut self, bytes: usize, board_item: bool) -> bool {
+        let items = self.task_overflow.len()
+            + self.lease_overflow.len()
+            + self.local_board_overflow.len()
+            + self.local_task_overflow.len();
         let room = items < MAX_OVERFLOW_ITEMS && self.overflow_bytes + bytes <= MAX_OVERFLOW_BYTES;
         if room {
             self.overflow_bytes += bytes;
             // A board on screen draws again with it.
             self.configs_changed = true;
+        } else if board_item && !self.board_overflow_truncated {
+            self.board_overflow_truncated = true;
+            self.configs_changed = true;
         }
         room
+    }
+
+    fn note_local_board_overflow(
+        &mut self,
+        writer: &str,
+        change: &agora_protocol::v1::LocalTaskBoardChanged,
+    ) {
+        use agora_protocol::v1::{
+            local_task_board_changed::Task, LocalReviewBoardSnapshot, LocalTaskBoardState,
+            TaskSnapshot,
+        };
+        if writer.is_empty()
+            || writer == "hub"
+            || change.project_id.is_empty()
+            || change.revision == 0
+        {
+            return;
+        }
+        if matches!(
+            change.state(),
+            LocalTaskBoardState::Writable | LocalTaskBoardState::Frozen
+        ) {
+            let key = (writer.to_owned(), change.project_id.clone());
+            if !self.local_board_overflow.contains_key(&key)
+                && self.overflow_room(writer.len() + change.project_id.len(), true)
+            {
+                self.local_board_overflow.insert(
+                    key,
+                    LocalReviewBoardSnapshot {
+                        node_id: writer.to_owned(),
+                        project_id: change.project_id.clone(),
+                        revision: change.revision,
+                        state: change.state,
+                    },
+                );
+            }
+        }
+        if let Some(Task::Upsert(row)) = &change.task {
+            let key = (
+                writer.to_owned(),
+                change.project_id.clone(),
+                row.task_id.clone(),
+            );
+            if !row.task_id.is_empty()
+                && !self.local_task_overflow.contains_key(&key)
+                && self.overflow_room(
+                    writer.len() + change.project_id.len() + row.encoded_len(),
+                    true,
+                )
+            {
+                self.local_task_overflow.insert(
+                    key,
+                    TaskSnapshot {
+                        project_id: change.project_id.clone(),
+                        local_board_node_id: writer.to_owned(),
+                        task_id: row.task_id.clone(),
+                        title: row.title.clone(),
+                        claimed_by_agent_id: row.claimed_by_agent_id.clone(),
+                        done: row.done,
+                        review: row.review.clone(),
+                        parent_task_id: row.parent_task_id.clone(),
+                        anchor: row.anchor.clone(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
     }
 
     /// Reads one positioned event: keeps an agent's config options (each report replaces the last), and says whether the event is
@@ -352,6 +462,12 @@ impl Seen {
         };
         let newer = self.snapshot_pos.is_none_or(|at| p.pos > at);
         match p.event.as_ref().map(|e| (&e.producer_id, &e.body)) {
+            Some((
+                writer,
+                Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change)),
+            )) if self.snapshot_pos == Some(p.pos) => {
+                self.note_local_board_overflow(writer, change);
+            }
             Some((producer, Some(agora_protocol::v1::event::Body::TaskAnchorChanged(change))))
                 if producer == "hub"
                     && self.snapshot_pos == Some(p.pos)
@@ -369,7 +485,7 @@ impl Seen {
             {
                 let size = t.title.len() + t.task_id.len() + t.project_id.len();
                 let key = (t.project_id.clone(), t.task_id.clone());
-                if !self.task_overflow.contains_key(&key) && self.overflow_room(size) {
+                if !self.task_overflow.contains_key(&key) && self.overflow_room(size, true) {
                     self.task_overflow.insert(
                         key,
                         agora_protocol::v1::TaskSnapshot {
@@ -386,7 +502,7 @@ impl Seen {
             Some((producer, Some(agora_protocol::v1::event::Body::LeaseGranted(l))))
                 if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
             {
-                if self.overflow_room(l.path.len() + l.agent_id.len()) {
+                if self.overflow_room(l.path.len() + l.agent_id.len(), false) {
                     self.lease_overflow.push(agora_protocol::v1::LeaseSnapshot {
                         agent_id: l.agent_id.clone(),
                         path: l.path.clone(),
@@ -661,6 +777,7 @@ impl Session {
             // ADR-0139: this client pays for relayed frames with credits (an older hub ignores the field and the credits).
             let sub = agora_protocol::v1::Subscribe {
                 relay_credits: true,
+                local_review_boards: true,
                 ..Default::default()
             }
             .encode_to_vec();
@@ -718,6 +835,11 @@ impl Session {
     }
 
     /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
+    /// Whether a board or card exceeded the snapshot overflow budget.
+    pub fn board_overflow_truncated(&self) -> bool {
+        self.seen.board_overflow_truncated
+    }
+
     pub fn with_overflow<'a>(&self, snapshot: &'a Snapshot) -> std::borrow::Cow<'a, Snapshot> {
         self.seen.with_overflow(snapshot)
     }
@@ -3598,9 +3720,69 @@ mod same_process_tests {
         }
         assert!(seen.overflow_bytes <= MAX_OVERFLOW_BYTES);
         assert!(seen.task_overflow.len() < 40);
+        assert!(seen.board_overflow_truncated);
         seen.snapshot_at(9);
         assert!(seen.task_overflow.is_empty() && seen.lease_overflow.is_empty());
         assert_eq!(seen.overflow_bytes, 0);
+        assert!(!seen.board_overflow_truncated);
+    }
+
+    #[test]
+    fn local_task_overflow_keeps_the_writer_and_the_shared_card() {
+        use agora_protocol::v1::{
+            local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
+            LocalTaskBoardState, TaskSnapshot,
+        };
+        let mut seen = Seen::default();
+        seen.snapshot_at(7);
+        for writer in ["alpha", "beta", "hub"] {
+            let frame = Frame {
+                stream_id: STREAM_EVENTS,
+                kind: kinds::POSITIONED_EVENT,
+                seq: None,
+                payload: PositionedEvent {
+                    pos: 7,
+                    event: Some(Event {
+                        producer_id: writer.into(),
+                        body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                            project_id: "p".into(),
+                            revision: 1,
+                            state: LocalTaskBoardState::Writable as i32,
+                            task: Some(Task::Upsert(LocalTaskBoardRow {
+                                task_id: "t-1".into(),
+                                title: writer.into(),
+                                ..Default::default()
+                            })),
+                        })),
+                        ..Default::default()
+                    }),
+                }
+                .encode_to_vec(),
+            };
+            assert!(!seen.note(&frame));
+        }
+        let snapshot = Snapshot {
+            pos: 7,
+            tasks: vec![TaskSnapshot {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                title: "shared".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let merged = seen.with_overflow(&snapshot);
+        assert_eq!(merged.local_review_boards.len(), 2);
+        assert_eq!(
+            merged
+                .tasks
+                .iter()
+                .map(|t| (t.local_board_node_id.as_str(), t.title.as_str()))
+                .collect::<Vec<_>>(),
+            [("", "shared"), ("alpha", "alpha"), ("beta", "beta")]
+        );
+        seen.snapshot_at(8);
+        assert!(seen.local_task_overflow.is_empty() && seen.local_board_overflow.is_empty());
     }
 
     /// ADR-0130 (M8.9): only the hub's own notice hints count; a node cannot make the window read the notices again.

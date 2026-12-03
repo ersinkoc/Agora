@@ -282,8 +282,18 @@ pub(super) fn command(
                 c.notice = say.text(key!("tui-board-no-project"), &[]);
                 return false;
             };
+            let snapshot = session.with_overflow(&s);
+            let writer = selected
+                .split_once('/')
+                .map(|(node, _)| node)
+                .filter(|writer| {
+                    snapshot
+                        .local_review_boards
+                        .iter()
+                        .any(|board| board.node_id == *writer && board.project_id == project)
+                });
             c.notice = over_console(say, c, session, None, rx, |session, ask| {
-                board_view(say, session, ask, &project)
+                board_view(say, session, ask, &project, writer)
             });
             let _ = c.window.invalidate();
             false
@@ -514,6 +524,7 @@ pub(super) fn board_view(
     session: &mut Session,
     ask: &mut Over<'_>,
     project: &str,
+    writer: Option<&str>,
 ) -> String {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     // Tasks given from here: shown under Doing until the hub's next snapshot says where they are.
@@ -531,7 +542,11 @@ pub(super) fn board_view(
     loop {
         let Some(mut b) = ask.c.snapshot.as_ref().map(|s| {
             let snapshot = session.with_overflow(s);
-            agora_tui::board::board_with(&snapshot, project, &given, &options, &text)
+            let mut board = agora_tui::board::board_for_writer(
+                &snapshot, project, writer, &given, &options, &text,
+            );
+            board.partial |= session.board_overflow_truncated();
+            board
         }) else {
             return String::new();
         };
@@ -566,7 +581,13 @@ pub(super) fn board_view(
             Wake::Key(b'\r' | b'\n' | b'g') if watching => {
                 notice = say.text(key!("tui-viewer-watching"), &[]);
             }
+            Wake::Key(b'\r' | b'\n' | b'g') if b.frozen => {
+                notice = say.text(key!("tui-board-frozen"), &[]);
+            }
             Wake::Key(b'\r' | b'\n' | b'g') => match cards.get(at).copied() {
+                Some((agora_tui::board::Column::Backlog, _)) if b.writer.is_some() => {
+                    notice = say.text(key!("tui-board-local-give-unavailable"), &[]);
+                }
                 Some((agora_tui::board::Column::Backlog, card)) => {
                     notice = give_task(say, session, ask, &mut view, &b, card, &mut given);
                     let _ = ask.c.window.invalidate();
@@ -580,7 +601,10 @@ pub(super) fn board_view(
             },
             // ADR-0125: r reads the report waiting on a Review card (the owner then accepts or returns it there).
             Wake::Key(b'r') => match cards.get(at).copied() {
-                Some((agora_tui::board::Column::Review, card)) => {
+                Some((column, card))
+                    if column == agora_tui::board::Column::Review
+                        || (b.writer.is_some() && card.review_revision != 0) =>
+                {
                     notice = review_task(say, session, ask, &b, card);
                     let _ = ask.c.window.invalidate();
                 }
@@ -596,7 +620,7 @@ pub(super) fn board_view(
                 let _ = ask.c.window.invalidate();
             }
             // ADR-0131: m offers a Backlog task to idle agents, or stops offering it (the owner's).
-            Wake::Key(b'm') => match cards.get(at).copied() {
+            Wake::Key(b'm') if b.writer.is_none() => match cards.get(at).copied() {
                 Some((agora_tui::board::Column::Backlog, card)) => {
                     let on = !card.pickup;
                     notice = match session.command_info(
@@ -630,7 +654,7 @@ pub(super) fn board_view(
                 None => {}
             },
             // M8.9: S opens the board's owner settings (notices and automatic pickup).
-            Wake::Key(b'S') => {
+            Wake::Key(b'S') if b.writer.is_none() => {
                 notice = board_settings(say, session, ask, &b);
                 let _ = ask.c.window.invalidate();
             }
@@ -1082,19 +1106,38 @@ pub(super) fn review_task(
 ) -> String {
     use agora_tui::board;
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
-    let report = match session.command_info(
-        "",
-        board::review_read(&b.project_id, card),
-        Duration::from_secs(15),
-    ) {
+    let writer = b.writer.as_deref().unwrap_or_default();
+    let read = if writer.is_empty() {
+        board::review_read(&b.project_id, card)
+    } else {
+        WireCommand::LocalTaskReviewRead(agora_protocol::v1::LocalTaskReviewRead {
+            project_id: b.project_id.clone(),
+            task_id: card.task_id.clone(),
+            report_revision: card.review_revision,
+        })
+    };
+    let report = match session.command_info(writer, read, Duration::from_secs(15)) {
         Ok(ok) => match ok.result {
             Some(agora_protocol::v1::command_ok::Result::TaskReviewReport(r)) => r,
             _ => return say.text(key!("tui-report-read-failed"), &[]),
         },
         Err(e) => return board::review_refusal_text(&e, &text),
     };
-    // A viewer reads; the keys that decide are shown to the owner and a member alike (the hub refuses a member and says so).
-    let decide = !ask.c.app.viewer;
+    // Local decisions require the owner's device key and a writable board.
+    let local_device = if !writer.is_empty()
+        && !b.frozen
+        && card.column == board::Column::Review
+        && session.person_role() == agora_protocol::v1::PersonRole::Owner
+    {
+        device()
+    } else {
+        None
+    };
+    let decide = if writer.is_empty() {
+        !ask.c.app.viewer
+    } else {
+        local_device.is_some()
+    };
     let lines = board::review_lines(&card.title, &report, decide, &text);
     let accept = loop {
         match ask.answer(&lines, Duration::from_secs(600)) {
@@ -1104,11 +1147,54 @@ pub(super) fn review_task(
             Some(_) => {}
         }
     };
-    match session.command_info(
-        "",
-        board::review_decide(&b.project_id, card, accept),
-        Duration::from_secs(15),
-    ) {
+    let response = if let Some(device) = local_device {
+        use agora_protocol::v1::{LocalTaskReviewDecide, TaskReviewDecision};
+        let request = LocalTaskReviewDecide {
+            project_id: b.project_id.clone(),
+            task_id: card.task_id.clone(),
+            report_revision: card.review_revision,
+            decision: if accept {
+                TaskReviewDecision::Accept
+            } else {
+                TaskReviewDecision::Return
+            } as i32,
+            authorization: None,
+        };
+        let scope = format!("project:{}", b.project_id);
+        match with_grant(
+            say,
+            session,
+            ask,
+            (writer, &scope, &["board.local_review.decide"]),
+            |session| {
+                // A refusal can spend the nonce before the grant is issued.
+                let request = device
+                    .sign_local_review(writer, request.clone(), now_ms())
+                    .ok_or_else(|| "client.sign".to_owned())?;
+                session
+                    .command_info(
+                        writer,
+                        WireCommand::LocalTaskReviewDecide(request),
+                        Duration::from_secs(15),
+                    )
+                    .map_err(|error| error.code)
+            },
+        ) {
+            Tried::Done(result) => result.map_err(|code| agora_protocol::v1::ErrorInfo {
+                code,
+                ..Default::default()
+            }),
+            Tried::Declined => return String::new(),
+            Tried::Line(line) => return line,
+        }
+    } else {
+        session.command_info(
+            writer,
+            board::review_decide(&b.project_id, card, accept),
+            Duration::from_secs(15),
+        )
+    };
+    match response {
         Ok(_) => {
             // The board changed: the console asks for a fresh snapshot once the board is closed.
             ask.c.stale = true;
@@ -1149,6 +1235,11 @@ pub(super) fn give_task(
         let choices: Vec<(String, String)> =
             board::candidates(&s, &b.project_id, &ask.c.give_lacking)
                 .into_iter()
+                .filter(|(agent, _)| {
+                    b.writer
+                        .as_ref()
+                        .is_none_or(|writer| &agent.node_id == writer)
+                })
                 .map(|(a, depth)| {
                     (
                         a.agent_id.clone(),

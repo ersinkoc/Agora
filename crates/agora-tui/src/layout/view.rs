@@ -663,10 +663,12 @@ pub fn draw(
             },
             Draws::Tasks => match tiles
                 .panels
-                .and_then(|p| p.tasks.as_deref())
-                .filter(|b| !b.is_empty())
+                .and_then(|p| p.tasks.as_deref().map(|boards| (boards, p.tasks_partial)))
+                .filter(|(boards, partial)| !boards.is_empty() || *partial)
             {
-                Some(boards) => Paragraph::new(tasks(boards, body.width, t, &st)).render(body, buf),
+                Some((boards, partial)) => {
+                    Paragraph::new(tasks(boards, partial, body.width, t, &st)).render(body, buf);
+                }
                 None => say(buf, t(key!("tui-tasks-none"), &[]), st.dim),
             },
             Draws::Conversation => {
@@ -986,6 +988,7 @@ fn map(
 /// how to give a task. Task text is drawn as plain text on one line.
 fn tasks(
     boards: &[crate::board::Board],
+    partial: bool,
     width: u16,
     t: Text<'_>,
     st: &PaneStyles,
@@ -993,6 +996,12 @@ fn tasks(
     use crate::board::LineKind;
     let width = usize::from(width);
     let mut lines = Vec::new();
+    if partial {
+        lines.push(Line::styled(
+            cut(&t(key!("tui-board-partial"), &[]), width),
+            st.dim,
+        ));
+    }
     for b in boards {
         lines.push(Line::styled(cut(&b.project, width), st.strong));
         for (kind, text) in crate::board::board_lines(b, t) {
@@ -1868,7 +1877,7 @@ mod tests {
             themed: false,
         };
         let boards = crate::panels::boards(&s, &text);
-        let lines: Vec<String> = tasks(&boards, 80, &text, &st)
+        let lines: Vec<String> = tasks(&boards, false, 80, &text, &st)
             .iter()
             .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
             .collect();

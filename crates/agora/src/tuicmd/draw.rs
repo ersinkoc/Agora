@@ -53,6 +53,7 @@ pub(super) fn draw_console(
     tiles: Option<&agora_tui::layout::streams::Streams<Preview>>,
     area: Area,
     dialog: Option<&[String]>,
+    session: Option<&Session>,
 ) {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     // ADR-0068: the screens of the agents on screen in a tiled layout (the one in focus is drawn from `term` below).
@@ -134,8 +135,11 @@ pub(super) fn draw_console(
         .map(|(a, l, ..)| (a.clone(), l.clone()))
         .collect();
     let panels = c.snapshot.as_ref().map(|s| {
+        let board_session =
+            session.filter(|_| c.app.shows(|d| d == agora_tui::layout::view::Draws::Tasks));
+        let snapshot = board_session.map(|session| session.with_overflow(s));
         agora_tui::panels::Panels::of(
-            s,
+            snapshot.as_deref().unwrap_or(s),
             rows,
             agora_tui::panels::Asked {
                 quotas: &c.quotas,
@@ -143,6 +147,8 @@ pub(super) fn draw_console(
                 changes: &changes,
                 conversations: &convos,
                 listings: &listings,
+                board_overflow_truncated: board_session
+                    .is_some_and(Session::board_overflow_truncated),
             },
             &|d| c.app.shows(|x| x == d),
             now_ms(),

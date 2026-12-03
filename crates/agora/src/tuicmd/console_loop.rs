@@ -871,6 +871,7 @@ pub(super) fn console(
                 Some(&tiles),
                 area,
                 archive.as_deref(),
+                Some(session),
             );
             last_draw = Instant::now();
             redraw = false;

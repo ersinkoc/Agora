@@ -138,6 +138,7 @@ impl Asker for Over<'_> {
             None,
             area,
             Some(lines),
+            None,
         );
         self.drawn = Some(area);
     }
