@@ -100,6 +100,6 @@ or roadmap line) and its line here is removed in the same commit.
   M4.2 signed releases and installs with no warnings, the desktop app's notarization.
 - **M1.2 Real agents**: fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...) and
   one kanban dispatch with real Claude Code and Codex. Unblocks: M6.1, detection for those kinds.
-- **M4.1** name, logo and domain; **M4.3** a native read of the Turkish locale; **M4.4** first-run measured with people; **M4.5** a
+- **M4.1** name, logo and domain; **M4.3** a native read of the Turkish locale (start with the 42 keys the English pass changed: `grep -n "t-935: changed" locales/tr/*.ftl`); **M4.4** first-run measured with people; **M4.5** a
   real Cloudflare Tunnel and a phone on mobile data; **M2.4** a two-person team run on the LAN; **M7.7** ACP sign-in with real agents;
   the catalog repositories and keys (M5.5, ADR-0114 step 4).
