@@ -213,6 +213,10 @@ doctor-signed-commands = Hub üzerinden bu makineye gelen komutlar, güvendiğin
 doctor-signed-commands-typing-gap = Hub üzerinden bir terminale yazmak burada imza ister, ama bir ajanın terminaline aynı şekilde yazan şu komutlar istemez: { $detail }. Bunları signed_commands satırına ekleyip düğümü yeniden başlat.
 doctor-signed-commands-team = Bazı cihazlar belirli projelerle sınırlı; bu yüzden hub üzerinden gelen ve bir şeyi değiştiren her komut, güvenilen bir cihazın imzasını ister: { $detail }.
 doctor-signed-commands-none = Hub üzerinden bu makineye gelen komutlar (bir ajanı durdurmak, terminaline yazmak, dosya yazmak) cihazının imzası olmadan çalışır; yani hub'ı ele geçiren biri de bunları gönderebilir. Pencereden bir klasörde ajan başlatmak her zaman imzalıdır. İmza istemek için { $detail } dosyasına şu satırı ekleyip düğümü yeniden başlat: signed_commands = agent.start, agent.stop, agent.prompt, task.dispatch, terminal.input, files.write
+# t-944: needs a native read.
+doctor-signed-detail = Bu makinede tek seferlik bir onay, okuduğunuz sözcükleri adlandırmak zorunda (approvals.signed_detail = required); böylece bir hub cihazınıza ajanın istediğinden başka sözcükler gösteremez.
+# t-944: needs a native read.
+doctor-signed-detail-optional = Bu makine, okuduğunuz sözcükleri adlandırmayan eski yolla imzalanmış tek seferlik onayları da kabul ediyor: makinenin bunları denetlediğini gizleyen bir hub, yanıtınızı başka sözcükler için aldırabilir. Pencereleriniz ve terminal istemcileriniz güncellenince { $detail } dosyasına "approvals.signed_detail = required" satırını ekleyin ve node'u yeniden başlatın.
 doctor-devices = { $detail ->
     [one] Bu makinede bir cihaz güvenilir
    *[other] Bu makinede { $detail } cihaz güvenilir

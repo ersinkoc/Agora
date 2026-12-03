@@ -828,6 +828,7 @@ impl<V: Verifier> Approvals<V> {
         } else {
             (Vec::new(), Vec::new())
         };
+        // `None`: the single decision below was verified already (over v2, or v1 where the policy allows it).
         let msg = if p.action == SKIP_ACTION {
             // Only the skip domain decides it, and it carries no grant: anything else on it is refused. A request without a binding
             // (it cannot exist: the node makes one only through `request_bound`) is never decided.
@@ -837,13 +838,13 @@ impl<V: Verifier> Approvals<V> {
             if r.helper_grant != 0 || r.helpers_may_start {
                 return Err(ApprovalError::BadSignature);
             }
-            skip_signed_message(
+            Some(skip_signed_message(
                 &self.node_id,
                 &r.approval_id,
                 r.approved,
                 binding,
                 &p.detail,
-            )
+            ))
         } else if p.action == REMOTE_START_ACTION {
             // ADR-0119: only v4 decides it. The published local grant fields mean nothing here; a denial or a start that skips
             // permissions carries no grant; a grant must be one that can be (`remote_grant_end`).
@@ -860,7 +861,7 @@ impl<V: Verifier> Approvals<V> {
             if remote_grant_end(&remote_grant, now_ms).is_err() {
                 return Err(ApprovalError::BadSignature);
             }
-            start_signed_message_v4(
+            Some(start_signed_message_v4(
                 &self.node_id,
                 remote,
                 &r.approval_id,
@@ -869,9 +870,9 @@ impl<V: Verifier> Approvals<V> {
                 &options,
                 &remote_grant,
                 &p.detail,
-            )
+            ))
         } else if p.action == START_ACTION && !options.is_empty() {
-            start_signed_message_v3(
+            Some(start_signed_message_v3(
                 &self.node_id,
                 &r.approval_id,
                 r.approved,
@@ -880,9 +881,9 @@ impl<V: Verifier> Approvals<V> {
                 &settings,
                 &options,
                 &p.detail,
-            )
+            ))
         } else if p.action == START_ACTION && !settings.is_empty() {
-            start_signed_message_v2(
+            Some(start_signed_message_v2(
                 &self.node_id,
                 &r.approval_id,
                 r.approved,
@@ -890,16 +891,16 @@ impl<V: Verifier> Approvals<V> {
                 r.helpers_may_start,
                 &settings,
                 &p.detail,
-            )
+            ))
         } else if p.action == START_ACTION {
-            start_signed_message(
+            Some(start_signed_message(
                 &self.node_id,
                 &r.approval_id,
                 r.approved,
                 r.helper_grant,
                 r.helpers_may_start,
                 &p.detail,
-            )
+            ))
         } else if r.helper_grant != 0 || r.helpers_may_start {
             // A grant means something only for a start; on any other request nothing would bind it, so it is refused.
             return Err(ApprovalError::BadSignature);
@@ -923,13 +924,13 @@ impl<V: Verifier> Approvals<V> {
                     return Err(ApprovalError::SignatureRequired);
                 }
             }
-            Vec::new()
+            None
         };
-        if !msg.is_empty()
-            && !self
+        if msg.is_some_and(|msg| {
+            !self
                 .verifier
                 .verify(&r.signer_device_id, &msg, &r.signature)
-        {
+        }) {
             return Err(ApprovalError::BadSignature);
         }
         // ADR-0101: a single Allow on a request that offers only "always" would be remembered by the agent: refused, the card stays.

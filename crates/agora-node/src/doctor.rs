@@ -520,6 +520,9 @@ fn now_ms() -> u64 {
 ///   an agent in a folder from the window is signed regardless (ADR-0052).
 /// - `signed-commands-typing-gap` (a warning; detail: the commands missing): the line gates `terminal.input` but not `agent.prompt` or
 ///   `task.dispatch`, which type into a terminal agent too, so the hub can still type unsigned (t-832 F2240).
+/// - `signed-detail` (the policy requires single approvals over `agora-approval-v2`) or `signed-detail-optional` (a warning; detail: the
+///   policy file): whether a single approval must name the words the person read (ADR-0028 Amendment A). With the default a hub that
+///   drops `signed_detail` on its way to a signer still gets an older answer taken; the line closes it.
 /// - `devices` (detail: how many devices are trusted now; `$unlimited`: how many of them may act in every project) or `devices-none`.
 /// - `skip-permissions` (detail: `allow`, `forbid` or `confined_only`; ADR-0059).
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
@@ -552,6 +555,20 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
             missing.join(", "),
         ));
     }
+
+    // ADR-0028 Amendment A: whether a single approval must name the words read; nothing else tells the owner the line exists.
+    out.push(if policy.signed_detail_required {
+        check("signed-detail", Status::Ok, "")
+    } else {
+        check(
+            "signed-detail-optional",
+            Status::Warn,
+            data_dir
+                .join(crate::daemon::POLICY_FILE)
+                .display()
+                .to_string(),
+        )
+    });
 
     let (entries, _) =
         crate::device_trust::read_entries(&data_dir.join(crate::approvals::TRUSTED_DEVICES_FILE));
@@ -1748,6 +1765,31 @@ mod tests {
             ("1", vec![("unlimited", "1".to_string())])
         );
         assert_eq!(find(&c, "skip-permissions")[0].detail, "confined_only");
+    }
+
+    /// ADR-0028 Amendment A: the owner is told whether single approvals must name the words read, and how to require it.
+    #[test]
+    fn whether_single_approvals_must_name_the_words_is_said() {
+        let said = |tag: &str, policy: &str| {
+            let c = authority_of(tag, policy, &format!("laptop {}\n", key(1)));
+            let ok = find(&c, "signed-detail").len();
+            let warn = find(&c, "signed-detail-optional")
+                .first()
+                .map(|w| (w.status, w.detail.ends_with(crate::daemon::POLICY_FILE)));
+            (ok, warn)
+        };
+        assert_eq!(
+            said("detail-required", "approvals.signed_detail = required\n"),
+            (1, None)
+        );
+        assert_eq!(
+            said("detail-default", "skip_permissions = allow\n"),
+            (0, Some((Status::Warn, true)))
+        );
+        assert_eq!(
+            said("detail-optional", "approvals.signed_detail = optional\n"),
+            (0, Some((Status::Warn, true)))
+        );
     }
 
     /// t-832 F2240: a line that gates typing into a terminal but not the prompt or the dispatch that type into a terminal agent too.

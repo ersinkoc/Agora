@@ -40,7 +40,8 @@ hash of the request's `detail` or the request itself. This is the one decision w
    the start messages. Shared vectors in `schema/fixtures/signing/approval-v2.json`.
 2. The node says which it takes: `ApprovalRequested` gets a new field (append-only, ADR-0006) `signed_detail` (bool): true when the node
    verifies `agora-approval-v2` for this request. A signer that knows the field signs v2 when it is set and v1 otherwise. The node takes
-   v2, and v1 as long as its policy allows it (3).
+   v2, and v1 as long as its policy allows it (3). `ApprovalSnapshot` carries the same flag (`signed_detail`, field 9), relayed by the hub
+   as the node said it, so a window that loads its requests from a snapshot knows it too (agent-113's review of the build).
 3. A node policy line `approvals.signed_detail = required` (the owner's, on the machine; the hub cannot set it): the node then refuses a
    v1 single decision (`approval.signature_required`, a new error code with `domain`). Without the line it takes both, so signers from
    before keep working. A hub that drops `signed_detail` on its way to a signer cannot make such a node take a v1 answer: the line, not
