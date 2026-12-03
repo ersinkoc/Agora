@@ -238,10 +238,11 @@ until the person opens the new one (ADR-0086 section 5, stated there).
   rate limits first, the HMAC tag, a nonce answered once, the source as DISCO's, the reply at most the request's size, carrying
   the epoch. It answers DISCO only while the pairing switch is open. `agora hub run` gives `find` from the record in force, and
   none after a step down.
-- **The machine.** After 60 s without a hub, then less often up to 10 minutes, the machine asks over IPv4 (`find_group`, through
-  the program's finder `hub_find::set_finder`). It fetches each answering hub's record with `hub_find::fetch_record` (TLS not
-  trusted, the gated `GET`) and offers it to itself (`hub_record::offer`). A record taken is dialled at once. Over IPv6 the machine
-  does not ask yet (follow-up).
+- **The machine.** After 60 s without a hub, then less often up to 10 minutes, the machine asks over IPv4 (`find_group`) and over
+  IPv6 on each interface with a link-local address (`find_group6`, one nonce per interface, the hub offered at its address on the
+  link the answer came in on), at once, through the program's finder `hub_find::set_finder` (`joincmd::find_group_hubs`). It
+  fetches each answering hub's record with `hub_find::fetch_record` (TLS not trusted, the gated `GET`) and offers it to itself
+  (`hub_record::offer`). A record taken is dialled at once.
 
 **How the old hub learns** (agreed with agent-113 while planning P2/P3).
 

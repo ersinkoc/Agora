@@ -827,16 +827,9 @@ pub fn find_group(
     group_id: &str,
     nonce: [u8; 16],
 ) -> Vec<FoundGroup> {
-    let Some(key) = agora_protocol::hub_record::group_key(group_id) else {
+    let Some(q) = find_query(group_id, nonce) else {
         return Vec::new();
     };
-    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key);
-    let Ok(tag) = <[u8; 32]>::try_from(
-        ring::hmac::sign(&key, &agora_protocol::hub_record::find_tag_message(&nonce)).as_ref(),
-    ) else {
-        return Vec::new();
-    };
-    let q = agora_protocol::hub_record::find_request(&nonce, &tag);
     let sockets: Vec<(UdpSocket, &[SocketAddr])> = queries
         .iter()
         .filter_map(|(ip, targets)| {
@@ -868,6 +861,95 @@ pub fn find_group(
                     break;
                 };
                 let Some(f) = parse_find_answer(&buf[..n], src.ip()) else {
+                    continue;
+                };
+                if found.len() < MAX_FOUND
+                    && !found.iter().any(|g| g.addr == f.addr && g.port == f.port)
+                {
+                    found.push(f);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    found
+}
+
+/// The `AGORA-FIND1` request for `group_id` over `nonce`, tagged with the group key; `None` for a group id that is not one.
+fn find_query(group_id: &str, nonce: [u8; 16]) -> Option<Vec<u8>> {
+    let key = agora_protocol::hub_record::group_key(group_id)?;
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &key);
+    let tag = <[u8; 32]>::try_from(
+        ring::hmac::sign(&key, &agora_protocol::hub_record::find_tag_message(&nonce)).as_ref(),
+    )
+    .ok()?;
+    Some(agora_protocol::hub_record::find_request(&nonce, &tag))
+}
+
+/// The nonce a search over IPv6 asks with on the interface `index`: SHA-256 of `nonce` and the index, cut to 16 bytes. A hub answers
+/// a nonce once, so the interfaces (and the IPv4 search, which has a nonce of its own) must not share one, or a hub on two links
+/// would answer on one only; derived from one random `nonce`, each is as unpredictable as it is.
+fn nonce_on(nonce: [u8; 16], index: u32) -> [u8; 16] {
+    let d = ring::digest::digest(
+        &ring::digest::SHA256,
+        &[nonce.as_slice(), &index.to_be_bytes()].concat(),
+    );
+    let mut out = [0u8; 16];
+    out.copy_from_slice(&d.as_ref()[..16]);
+    out
+}
+
+/// An answer to `AGORA-FIND1` heard over IPv6 from `src` ([`find_group6`]): only on an interface in `ifaces` (by the scope it came
+/// in on), and offered at the address it announced on that link ([`on_link`]), never at its link-local source; `None` when it has no
+/// address there or is not an answer.
+fn found_group6(datagram: &[u8], src: SocketAddrV6, ifaces: &[Iface6]) -> Option<FoundGroup> {
+    let iface = ifaces.iter().find(|i| i.index == src.scope_id())?;
+    let mut f = parse_find_answer(datagram, IpAddr::V6(*src.ip()))?;
+    f.addr = IpAddr::V6(on_link(&f.addresses, &iface.prefixes)?);
+    Some(f)
+}
+
+/// ADR-0086 step 3 (follow-up "`AGORA-FIND1` over IPv6"): [`find_group`] over IPv6. Asks [`GROUP6`] on each interface in `ifaces`
+/// that has a link-local address, from a socket bound to it (as [`find6`] does, so a hub sees a link-local source with a scope it
+/// joined, which is all it answers over IPv6), every half second until `wait` ends, each interface with its own nonce
+/// ([`nonce_on`]). A hub is offered at an address it announced on the link its answer came in on, never its link-local source (the
+/// record fetch then dials it like any address); an answer with none is not offered. Each hub once (at most [`MAX_FOUND`]).
+pub fn find_group6(
+    ifaces: &[Iface6],
+    port: u16,
+    wait: Duration,
+    group_id: &str,
+    nonce: [u8; 16],
+) -> Vec<FoundGroup> {
+    let sockets: Vec<(UdpSocket, u32, Vec<u8>)> = askable(ifaces)
+        .into_iter()
+        .filter_map(|(index, ll)| {
+            let q = find_query(group_id, nonce_on(nonce, index))?;
+            let s = UdpSocket::bind(SocketAddr::V6(SocketAddrV6::new(ll, 0, 0, index))).ok()?;
+            s.set_nonblocking(true).ok()?;
+            Some((s, index, q))
+        })
+        .collect();
+    let start = Instant::now();
+    let mut last_send: Option<Instant> = None;
+    let mut found: Vec<FoundGroup> = Vec::new();
+    let mut buf = [0u8; 2048];
+    'listen: while !sockets.is_empty() && start.elapsed() < wait {
+        if last_send.is_none_or(|t| t.elapsed() >= Duration::from_millis(500)) {
+            for (s, index, q) in &sockets {
+                let _ = s.send_to(q, SocketAddrV6::new(GROUP6, port, 0, *index));
+            }
+            last_send = Some(Instant::now());
+        }
+        for (s, _, _) in &sockets {
+            for _ in 0..READS_PER_PASS {
+                if start.elapsed() >= wait {
+                    break 'listen;
+                }
+                let Ok((n, SocketAddr::V6(src))) = s.recv_from(&mut buf) else {
+                    break;
+                };
+                let Some(f) = found_group6(&buf[..n], src, ifaces) else {
                     continue;
                 };
                 if found.len() < MAX_FOUND
@@ -1835,6 +1917,73 @@ mod tests {
         let silent = responder(0, vec![ip("127.0.0.1"), ip("::1")]);
         silent.joined_for_test(vec![2]);
         assert!(silent.answer(&request2([8; 16]), from).is_none());
+    }
+
+    /// ADR-0086 step 3 (follow-up "`AGORA-FIND1` over IPv6"): a machine asks for its group's hub over IPv6 from a link-local address,
+    /// one nonce per interface. The hub answers it (from a joined link) with its epoch and addresses; the machine offers the address the
+    /// hub announced on the link the answer came in on, never the link-local source; an answer heard on an interface it did not ask
+    /// from, or with no address on that link, is not offered. The nonces of two interfaces differ, so a hub on both answers on both.
+    #[test]
+    fn a_machine_finds_its_groups_hub_over_ipv6_at_the_address_on_its_link() {
+        let group = "0123456789abcdef0123456789abcdef";
+        let facts = Arc::new(Mutex::new(Some((group.to_string(), 3))));
+        let r = Responder::new(Config {
+            port: 0,
+            bind: Ipv4Addr::LOCALHOST,
+            name: Box::new(|| "mac".into()),
+            hub_port: 7443,
+            ca_fingerprint: FP,
+            version: "9.9.9",
+            addresses: Box::new(|| vec![ip("2001:db8:1::20"), ip("192.168.1.30")]),
+            ipv6: None,
+            find: Some(Box::new(move || facts.lock().unwrap().clone())),
+        });
+        r.joined_for_test(vec![2]);
+        let ifaces = [
+            Iface6 {
+                index: 2,
+                link_local: Some(v6("fe80::10")),
+                prefixes: vec![(v6("2001:db8:1::10"), 64)],
+            },
+            Iface6 {
+                index: 3,
+                link_local: Some(v6("fe80::11")),
+                prefixes: vec![(v6("2001:db8:7::10"), 64)],
+            },
+        ];
+        let (n2, n3) = (nonce_on([5; 16], 2), nonce_on([5; 16], 3));
+        assert_ne!(n2, n3, "one nonce per interface");
+        assert_ne!(n2, [5; 16]);
+        let from = |scope: u32| match scoped("fe80::99", scope) {
+            SocketAddr::V6(a) => a,
+            SocketAddr::V4(_) => unreachable!(),
+        };
+        let reply = r
+            .answer(&find_query(group, n2).unwrap(), SocketAddr::V6(from(2)))
+            .unwrap();
+        let f = found_group6(&reply, from(2), &ifaces).unwrap();
+        assert_eq!(
+            f.addr,
+            ip("2001:db8:1::20"),
+            "the hub's address on this link"
+        );
+        assert_eq!((f.port, f.epoch, f.name.as_str()), (7443, 3, "mac"));
+        // Heard on interface 3, whose link holds none of the hub's addresses: not offered; on an interface not asked: not offered.
+        assert_eq!(found_group6(&reply, from(3), &ifaces), None);
+        assert_eq!(found_group6(&reply, from(9), &ifaces), None);
+        // Another group's tag gets nothing, and the same nonce is not answered twice.
+        assert!(r
+            .answer(
+                &find_query("ffffffffffffffffffffffffffffffff", n3).unwrap(),
+                SocketAddr::V6(from(2))
+            )
+            .is_none());
+        assert!(r
+            .answer(&find_query(group, n2).unwrap(), SocketAddr::V6(from(2)))
+            .is_none());
+        assert!(r
+            .answer(&find_query(group, n3).unwrap(), SocketAddr::V6(from(2)))
+            .is_some());
     }
 
     /// agora-ac's review of c9c7d620f: the IPv6 socket also receives datagrams sent to the hub's routable addresses, from anywhere when

@@ -62,29 +62,48 @@ impl Stop {
 /// How long `agora join` listens for hubs that are open for new machines.
 const SEARCH: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// The queries this machine sends: from each IPv4 address of each interface that is up (not loopback, not link-local), to that
-/// network's broadcast address and to the limited broadcast address, on the discovery port.
-/// ADR-0086 step 3: where the hubs of `group_id` answer `AGORA-FIND1` on this machine's LAN (IPv4 broadcast, as `agora join` asks), as
-/// `host:port` of each: the address its answer came from and the port of its `wss://` listener.
+/// ADR-0086 step 3: where the hubs of `group_id` answer `AGORA-FIND1` on this machine's LAN, as `host:port` of each: IPv4 broadcast (as
+/// `agora join` asks; the address the answer came from) and IPv6 multicast on each interface with a link-local address (the address the
+/// hub announced on the link its answer came in on), at once, each with its own random nonce (a hub answers a nonce once), each hub
+/// address once, the IPv4 ones first. The port is that of its `wss://` listener.
 pub(crate) fn find_group_hubs(group_id: &str, _epoch: u64) -> Vec<String> {
-    let mut nonce = [0u8; 16];
-    if getrandom::getrandom(&mut nonce).is_err() {
+    let (mut nonce4, mut nonce6) = ([0u8; 16], [0u8; 16]);
+    if getrandom::getrandom(&mut nonce4).is_err() || getrandom::getrandom(&mut nonce6).is_err() {
         return Vec::new();
     }
-    agora_hub::discovery::find_group(
-        &queries(),
-        std::time::Duration::from_secs(3),
-        group_id,
-        nonce,
-    )
-    .into_iter()
-    .map(|f| match f.addr {
-        std::net::IpAddr::V4(a) => format!("{a}:{}", f.port),
-        std::net::IpAddr::V6(a) => format!("[{a}]:{}", f.port),
-    })
-    .collect()
+    let wait = std::time::Duration::from_secs(3);
+    let ifaces6 = agora_platform::interface_addresses()
+        .map(|l| ipv6_interfaces(&l))
+        .unwrap_or_default();
+    let group = group_id.to_string();
+    let six = std::thread::Builder::new()
+        .name("agora-find6".into())
+        .spawn(move || {
+            agora_hub::discovery::find_group6(
+                &ifaces6,
+                agora_hub::discovery::DISCOVERY_PORT,
+                wait,
+                &group,
+                nonce6,
+            )
+        });
+    let mut found = agora_hub::discovery::find_group(&queries(), wait, group_id, nonce4);
+    for f in six.ok().and_then(|t| t.join().ok()).unwrap_or_default() {
+        if !found.iter().any(|g| g.addr == f.addr && g.port == f.port) {
+            found.push(f);
+        }
+    }
+    found
+        .into_iter()
+        .map(|f| match f.addr {
+            std::net::IpAddr::V4(a) => format!("{a}:{}", f.port),
+            std::net::IpAddr::V6(a) => format!("[{a}]:{}", f.port),
+        })
+        .collect()
 }
 
+/// The queries this machine sends: from each IPv4 address of each interface that is up (not loopback, not link-local), to that
+/// network's broadcast address and to the limited broadcast address, on the discovery port.
 fn queries() -> Vec<(std::net::Ipv4Addr, Vec<std::net::SocketAddr>)> {
     use agora_hub::discovery::{directed_broadcast, DISCOVERY_PORT};
     use std::net::{IpAddr, Ipv4Addr, SocketAddr};
