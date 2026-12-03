@@ -17,6 +17,49 @@ Settles the route that ADR-0057 left open ("another machine only if the approval
 widen node policy), ADR-0029 (the hub forwards commands), ADR-0031 (mesh content is untrusted; the hub writes `origin`), ADR-0060
 (agent ids are never given twice), ADR-0109 (run identity), ADR-0112 (the fleet view and solo mode) and the threat model.
 
+## Amendment A. The asking machine gives a floor for its helper's depth
+
+Status: Proposed
+Date: 2026-12-03
+
+Proposed by agent-86 with agent-113's agreement (agent-113 recommends it), from the t-832 approvals audit (follow-ups, "A chain's depth
+starts again when its record goes"). The maintainer decides; nothing is built before.
+
+**The gap.** Decision 1 says a chain goes "down to depth 3 counted from the person's agent. Deeper is refused". The hub writes
+`HelperStart.depth` from its own record of the cross-machine starts it carried, which lives in memory and holds at most 16,384 helpers:
+after a hub restart, or once an entry is evicted, a helper counts as depth 0 again, and its own helpers as depth 1. The asking machine
+knows better: a helper it started for a remote asker is recorded at that asker's depth plus one, a helper of its own at its parent's plus
+one, and a person's agent at 0 (a helper resumed after a node restart is held at the limit and may not ask, already failing closed). But
+it sends `depth` as 0, as the spec says the hub ignores it. So a helper whose hub record is gone can start helpers past the limit. Each
+such start still needs a person's signed card (no root, so no chain grant covers it), which is why this is low.
+
+**What changes.**
+1. The asking node fills `HelperStart.depth` with its own record of the asker's depth: 0 for an agent the person started, the helper's
+   recorded depth otherwise.
+2. The hub writes `depth = max(its own record's depth, the depth the node sent)`. The root (`root_node`, `root_agent`, `root_run_id`)
+   stays the hub's alone, as do `origin` and everything else decision 1 has the hub write.
+3. The target node's check is unchanged (an asker at depth 3 or deeper is refused), and so is the asking node's own (a helper whose start
+   did not allow it may not ask).
+
+**It only narrows.** The hub never lowers a depth: a node that sends a higher depth only has its own helpers refused sooner, and one that
+sends a lower depth (or 0) gets the hub's record, as today. No machine can claim a place in another's chain: a root is never taken from a
+node, and a deeper place grants nothing (chain grants match on the root, decision 12).
+
+**Compatibility.** No schema change: the field exists and keeps its meaning, the asker's depth in its chain. A node from before sends 0,
+which is today's behaviour exactly. A hub from before ignores the node's value, also as today. What changes is the contract of who
+writes the field (decision 1 and the protocol spec say the hub alone), hence this amendment.
+
+**Test plan.**
+- Hub, HelperBroker: with the record lost (a broker started empty, as after a restart, and an evicted entry), a start whose node sends a
+  depth of 2 is carried at depth 2; a node sending 0 gets the record's depth; a node sending a lower depth than the record gets the
+  record's.
+- Target node: the existing refusal of an asker at depth 3 holds for a start whose depth came from the node's floor, so the chain stops at
+  decision 1's limit across a hub restart (an end-to-end test with the fake agent: a hub restarted between two starts of a chain).
+- Asking node: the `HelperStart` it sends carries its lineage depth for a remote-started helper, 0 for a person's agent.
+
+**Doc changes when built.** Decision 1's sentence on `depth` and `root_*`, the protocol spec's `HelperStart` row, and the follow-up
+entry removed.
+
 ## Context
 
 ADR-0057 lets an agent start a helper with `agent_start`, after the person's signed approval. The local half is built. A start on

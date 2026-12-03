@@ -35,7 +35,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   lives in memory and holds at most 16,384 helpers; after a hub restart, or once an entry is evicted, the helper asks as depth 0 and its
   own root. Chain grants then narrow as documented (no root matches), but the chain can go past ADR-0119's depth 3. Every start past
   that point still needs a person's signed card. Keeping the depth (or refusing an asker the hub no longer knows that says it is a
-  helper) would close it.
+  helper) would close it. Proposed: ADR-0119 Amendment A (the asking node gives a floor; **decision**).
 - **The scripts' hub token cannot be rotated and is not listed** (t-832 session audit, 2026-12-03, **decision**, a feature).
   `<hub dir>/token` is the owner's bearer for scripts: it never expires, sign out everywhere and a password change do not end it, and the
   list of where the owner is signed in does not show it. Offer a command that replaces it (ending connections that use the old one) and a
