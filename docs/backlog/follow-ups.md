@@ -15,6 +15,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `uplink_client::enroll` stores the `ca_pem` and `cert_pem` of the answer without checking that the certificate is for its own key
   and node id and that the CA is the one it pinned for the connection; pairing checks both (docs/specs/pairing.md section 5, step 6a).
   Only the hub the pin authenticated can answer, and a wrong answer only keeps the machine from connecting.
+- **A single approval's words are not signed** (t-832 approvals audit, 2026-12-03, **decision**): ADR-0028 Amendment A (Proposed)
+  binds the action and detail of a ONCE decision in `agora-approval-v2`, behind a node policy line. Waits for the maintainer.
+- **A chain's depth starts again when its record goes** (t-832 approvals audit, 2026-12-03, low). The hub's record of a helper's chain
+  lives in memory and holds at most 16,384 helpers; after a hub restart, or once an entry is evicted, the helper asks as depth 0 and its
+  own root. Chain grants then narrow as documented (no root matches), but the chain can go past ADR-0119's depth 3. Every start past
+  that point still needs a person's signed card. Keeping the depth (or refusing an asker the hub no longer knows that says it is a
+  helper) would close it.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
