@@ -176,6 +176,8 @@ impl Drop for Node {
         }
         // ADR-0039: the lease renewals as they are now, before agents leave the mesh below (the holder keeps them running).
         self.mesh.freeze_lease_renewals();
+        // ADR-0079: the inboxes as they are now, for the agents the holder keeps (the writer's next pass may not come).
+        self.mesh.flush_inboxes();
         let began = Instant::now();
         // Shutdown safety: `agora node`'s stop may be an OS shutdown's, which may not wait for the whole deadline: the usage, the ledger and
         // the event log are written first, and again below with what the drain adds. The conversation keeps its one last batch after

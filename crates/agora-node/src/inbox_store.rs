@@ -1,0 +1,519 @@
+//! The node's durable copy of each agent run's ordinary mesh inbox (ADR-0079: an agent the holder keeps across a node restart keeps
+//! its unread messages; the follow-up "A mesh message to another machine's agent lost around that node's restart", 2026-12-03). The
+//! broker's inbox ring lives in memory; this store writes what enters it to `<data>/inboxes/<run id in hex>`, off the broker's lock
+//! (the mesh server's writer thread copies the new items under the lock and writes after it), and gives it back when the run is taken
+//! up again.
+//!
+//! A file is the 8-byte header [`MAGIC`] (its last byte the format version) and then records, each a 4-byte big-endian length and that
+//! many bytes of JSON. Reading stops at the first record that is not whole or does not parse (a short tail after a kill, a corrupt
+//! byte), and a file with another header reads as empty: what is past the last good record is nothing, never a panic. A file holds at
+//! most the ring's own count ([`agora_mesh::broker::Limits::inbox_capacity`]) and [`MAX_BYTES`]: past either, it is written again with
+//! the newest items, through a temporary file and a rename (`agora_platform::write_private`, owner-only), never cut in place. It is
+//! removed when its run ends, and at start-up when no run taken up is its own.
+
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use agora_core::AgentId;
+use agora_mesh::broker::{Message, Provenance, RemoteId, TaskAcceptance};
+use serde_json::{json, Value};
+
+/// The header of an inbox file: `AGINBOX` and the format version.
+pub(crate) const MAGIC: &[u8; 8] = b"AGINBOX\x01";
+/// The most bytes an inbox file holds after it is written again (the newest items that fit).
+pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
+/// A record longer than this is not one (a corrupt length): reading stops there.
+const MAX_RECORD: usize = 4 * 1024 * 1024;
+
+/// A run id as its file is named: 32 lowercase hex digits.
+fn hex(run: &[u8; 16]) -> String {
+    run.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The number of a broker message id (`m-<number>`).
+fn number(id: &str) -> Option<u64> {
+    id.strip_prefix("m-")?.parse().ok()
+}
+
+/// The kinds an ordinary inbox item can have, as the broker names them (`&'static str`).
+fn kind(word: &str) -> Option<&'static str> {
+    [
+        "message",
+        "ask",
+        "reply",
+        "handoff",
+        "delivery_failed",
+        "presence",
+    ]
+    .into_iter()
+    .find(|k| *k == word)
+}
+
+pub(crate) fn encode(m: &Message) -> Vec<u8> {
+    let v = json!({
+        "id": m.id,
+        "from": m.provenance.from.as_str(),
+        "from_kind": m.provenance.kind,
+        "node": m.provenance.node,
+        "project": m.provenance.project,
+        "to": m.to,
+        "body": m.body,
+        "refs": m.refs,
+        "at_ms": m.at_ms,
+        "reply_to": m.reply_to,
+        "kind": m.kind,
+        "task_acceptance": m.task_acceptance.as_ref().map(|t| json!({
+            "project_id": t.project_id, "task_id": t.task_id,
+            "report_revision": t.report_revision, "accepted_at_ms": t.accepted_at_ms,
+        })),
+        "remote": m.remote.as_ref().map(|r| json!({"node": r.node, "id": r.id})),
+    });
+    let body = v.to_string().into_bytes();
+    let mut out = Vec::with_capacity(4 + body.len());
+    out.extend_from_slice(&u32::try_from(body.len()).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(&body);
+    out
+}
+
+fn decode(bytes: &[u8]) -> Option<Message> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let s = |k: &str| v.get(k)?.as_str().map(str::to_string);
+    let id = s("id")?;
+    number(&id)?;
+    let task_acceptance = match v.get("task_acceptance") {
+        Some(Value::Null) | None => None,
+        Some(t) => Some(Box::new(TaskAcceptance {
+            project_id: t.get("project_id")?.as_str()?.to_string(),
+            task_id: t.get("task_id")?.as_str()?.to_string(),
+            report_revision: t.get("report_revision")?.as_u64()?,
+            accepted_at_ms: t.get("accepted_at_ms")?.as_u64()?,
+        })),
+    };
+    let remote = match v.get("remote") {
+        Some(Value::Null) | None => None,
+        Some(r) => Some(Box::new(RemoteId {
+            node: r.get("node")?.as_str()?.to_string(),
+            id: r.get("id")?.as_str()?.to_string(),
+        })),
+    };
+    Some(Message {
+        id,
+        provenance: Provenance {
+            from: AgentId::new(s("from")?),
+            kind: s("from_kind")?,
+            node: s("node")?,
+            project: s("project")?,
+        },
+        to: s("to")?,
+        body: s("body")?,
+        refs: v
+            .get("refs")?
+            .as_array()?
+            .iter()
+            .map(|r| r.as_str().map(str::to_string))
+            .collect::<Option<_>>()?,
+        at_ms: v.get("at_ms")?.as_u64()?,
+        reply_to: match v.get("reply_to") {
+            Some(Value::Null) | None => None,
+            Some(r) => Some(r.as_str()?.to_string()),
+        },
+        kind: kind(v.get("kind")?.as_str()?)?,
+        task_acceptance,
+        remote,
+    })
+}
+
+/// The records of an inbox file's bytes, up to the last good one, with the length of the whole part read; nothing for another header.
+pub(crate) fn read_records(bytes: &[u8]) -> (Vec<Message>, usize) {
+    let Some(mut rest) = bytes.strip_prefix(MAGIC.as_slice()) else {
+        return (Vec::new(), 0);
+    };
+    let mut out = Vec::new();
+    let mut good = MAGIC.len();
+    while rest.len() >= 4 {
+        let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
+        if len > MAX_RECORD || rest.len() < 4 + len {
+            break;
+        }
+        let Some(m) = decode(&rest[4..4 + len]) else {
+            break;
+        };
+        out.push(m);
+        good += 4 + len;
+        rest = &rest[4 + len..];
+    }
+    (out, good)
+}
+
+/// What the store knows of an agent's run.
+struct Bound {
+    run: [u8; 16],
+    /// The highest message number written for it.
+    last: u64,
+    count: usize,
+    bytes: usize,
+    /// Over a bound after the last append: the next pass writes the file again from the whole ring.
+    rewrite: bool,
+}
+
+/// What the writer thread asks the broker for an agent: the items above `after`, or the whole ring when `whole`.
+pub(crate) struct Want {
+    pub agent: AgentId,
+    pub after: u64,
+    pub whole: bool,
+}
+
+pub(crate) struct InboxStore {
+    dir: PathBuf,
+    capacity: usize,
+    bound: HashMap<AgentId, Bound>,
+}
+
+impl InboxStore {
+    /// Opens (making it, owner-only) the folder; returns the store and the highest message number its files hold (0 when none), which
+    /// the broker's ids must stay above.
+    pub(crate) fn open(dir: &Path, capacity: usize) -> io::Result<(Self, u64)> {
+        agora_platform::ensure_private_dir(dir)?;
+        let mut highest = 0;
+        for entry in std::fs::read_dir(dir)?.flatten() {
+            if run_of(&entry.path()).is_some() {
+                let bytes = std::fs::read(entry.path()).unwrap_or_default();
+                let (records, _) = read_records(&bytes);
+                if let Some(n) = records.iter().filter_map(|m| number(&m.id)).max() {
+                    highest = highest.max(n);
+                }
+            }
+        }
+        Ok((
+            Self {
+                dir: dir.to_path_buf(),
+                capacity: capacity.max(1),
+                bound: HashMap::new(),
+            },
+            highest,
+        ))
+    }
+
+    fn path(&self, run: &[u8; 16]) -> PathBuf {
+        self.dir.join(hex(run))
+    }
+
+    /// `agent` runs as `run` now: what its file holds, to put back in its inbox (`None` when it already ran as `run`: nothing changes).
+    /// A run with no file starts one from the whole ring at the next pass (a restart of a process that died keeps its inbox).
+    pub(crate) fn bind(&mut self, agent: &AgentId, run: [u8; 16]) -> Option<Vec<Message>> {
+        if self.bound.get(agent).is_some_and(|b| b.run == run) {
+            return None;
+        }
+        let bytes = std::fs::read(self.path(&run)).unwrap_or_default();
+        let (records, good) = read_records(&bytes);
+        let last = records
+            .iter()
+            .filter_map(|m| number(&m.id))
+            .max()
+            .unwrap_or(0);
+        self.bound.insert(
+            agent.clone(),
+            Bound {
+                run,
+                last,
+                count: records.len(),
+                bytes: good,
+                // A file that was not whole, or had another header, is written again (never appended after a broken tail).
+                rewrite: good != bytes.len() || records.is_empty(),
+            },
+        );
+        Some(records)
+    }
+
+    /// `agent`'s run ended: its file goes.
+    pub(crate) fn unbind(&mut self, agent: &AgentId) {
+        if let Some(b) = self.bound.remove(agent) {
+            let _ = std::fs::remove_file(self.path(&b.run));
+        }
+    }
+
+    /// What the writer thread asks the broker for, for each run bound.
+    pub(crate) fn wants(&self) -> Vec<Want> {
+        self.bound
+            .iter()
+            .map(|(agent, b)| Want {
+                agent: agent.clone(),
+                after: b.last,
+                whole: b.rewrite,
+            })
+            .collect()
+    }
+
+    /// Writes what the broker gave for each [`Want`]: appended, or the whole file again for a `whole` one or one past a bound.
+    pub(crate) fn write(&mut self, got: Vec<(Want, Vec<Message>)>) {
+        for (want, messages) in got {
+            let Some(b) = self.bound.get(&want.agent) else {
+                continue;
+            };
+            let path = self.path(&b.run);
+            let records: Vec<(u64, Vec<u8>)> = messages
+                .iter()
+                .filter_map(|m| Some((number(&m.id)?, encode(m))))
+                .collect();
+            let over = b.count + records.len() > self.capacity
+                || b.bytes + records.iter().map(|(_, r)| r.len()).sum::<usize>() > MAX_BYTES;
+            if want.whole {
+                self.rewrite(&want.agent, &path, records);
+            } else if over {
+                // Appending would pass a bound: the next pass asks for the whole ring and writes the file again.
+                if let Some(b) = self.bound.get_mut(&want.agent) {
+                    b.rewrite = true;
+                }
+            } else if !records.is_empty() {
+                self.append(&want.agent, &path, records);
+            }
+        }
+    }
+
+    fn append(&mut self, agent: &AgentId, path: &Path, records: Vec<(u64, Vec<u8>)>) {
+        let added: usize = records.iter().map(|(_, r)| r.len()).sum();
+        let last = records.last().map_or(0, |(n, _)| *n);
+        let mut buf = Vec::with_capacity(added);
+        for (_, r) in &records {
+            buf.extend_from_slice(r);
+        }
+        let written = std::fs::OpenOptions::new()
+            .append(true)
+            .open(path)
+            .and_then(|mut f| f.write_all(&buf));
+        let Some(b) = self.bound.get_mut(agent) else {
+            return;
+        };
+        match written {
+            Ok(()) => {
+                b.last = b.last.max(last);
+                b.count += records.len();
+                b.bytes += added;
+            }
+            // No file (removed under it) or a failed write: written again whole at the next pass.
+            Err(_) => b.rewrite = true,
+        }
+    }
+
+    /// Writes the file again with the newest of `records` that fit the bounds, through a temporary file and a rename.
+    fn rewrite(&mut self, agent: &AgentId, path: &Path, records: Vec<(u64, Vec<u8>)>) {
+        let mut kept: Vec<(u64, Vec<u8>)> = Vec::new();
+        let mut size = MAGIC.len();
+        for (n, r) in records.into_iter().rev() {
+            if kept.len() >= self.capacity || size + r.len() > MAX_BYTES {
+                break;
+            }
+            size += r.len();
+            kept.push((n, r));
+        }
+        kept.reverse();
+        let mut buf = Vec::with_capacity(size);
+        buf.extend_from_slice(MAGIC);
+        for (_, r) in &kept {
+            buf.extend_from_slice(r);
+        }
+        let written = agora_platform::write_private(path, &buf);
+        let Some(b) = self.bound.get_mut(agent) else {
+            return;
+        };
+        if written.is_ok() {
+            b.last = b.last.max(kept.last().map_or(0, |(n, _)| *n));
+            b.count = kept.len();
+            b.bytes = size;
+            b.rewrite = false;
+        }
+    }
+
+    /// At start-up, after the holder's agents were taken up: every file (and temporary file left by a write) of a run that is not
+    /// bound goes.
+    pub(crate) fn sweep(&self) {
+        let Ok(entries) = std::fs::read_dir(&self.dir) else {
+            return;
+        };
+        let keep: Vec<String> = self.bound.values().map(|b| hex(&b.run)).collect();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ours = run_of(&path).is_some() || name.contains(".tmp-");
+            if ours && !keep.contains(&name) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// The run a file in the folder is for, by its name.
+fn run_of(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    (name.len() == 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+    .then(|| name.to_string())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn message(n: u64, body: &str) -> Message {
+        Message {
+            id: format!("m-{n}"),
+            provenance: Provenance {
+                from: AgentId::new("mac/agent-40"),
+                kind: "remote".into(),
+                node: "mac".into(),
+                project: "p".into(),
+            },
+            to: "agent-1".into(),
+            body: body.into(),
+            refs: vec!["a.rs".into()],
+            at_ms: 7,
+            reply_to: Some("m-3".into()),
+            kind: "message",
+            task_acceptance: None,
+            remote: Some(Box::new(RemoteId {
+                node: "mac".into(),
+                id: "m-99".into(),
+            })),
+        }
+    }
+
+    fn dir(tag: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("agora-inbox-store-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn got(store: &InboxStore, ring: &[Message]) -> Vec<(Want, Vec<Message>)> {
+        store
+            .wants()
+            .into_iter()
+            .map(|w| {
+                let items = ring
+                    .iter()
+                    .filter(|m| w.whole || number(&m.id).unwrap() > w.after)
+                    .cloned()
+                    .collect();
+                (w, items)
+            })
+            .collect()
+    }
+
+    /// Records read back as written; a short tail, a corrupt record and another header read as what came before them (no panic).
+    #[test]
+    fn a_file_reads_back_up_to_its_last_good_record() {
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(encode(&message(5, "first")));
+        bytes.extend(encode(&message(6, "second")));
+        let whole = bytes.len();
+        assert_eq!(
+            read_records(&bytes).0,
+            vec![message(5, "first"), message(6, "second")]
+        );
+        assert_eq!(read_records(&bytes).1, whole);
+        // A short tail (a kill in the middle of an append).
+        let mut short = bytes.clone();
+        short.extend(&encode(&message(7, "third"))[..9]);
+        assert_eq!(read_records(&short).0.len(), 2);
+        assert_eq!(read_records(&short).1, whole);
+        // A corrupt record, and a length past any record.
+        let mut corrupt = bytes.clone();
+        corrupt.extend([0, 0, 0, 3, b'{', b'x', b'}']);
+        corrupt.extend(encode(&message(8, "after the bad one")));
+        assert_eq!(read_records(&corrupt).0.len(), 2);
+        let mut huge = bytes.clone();
+        huge.extend([0xff, 0xff, 0xff, 0xff, 1, 2, 3]);
+        assert_eq!(read_records(&huge).0.len(), 2);
+        // Another version or no header: nothing.
+        let mut other = bytes.clone();
+        other[7] = 2;
+        assert!(read_records(&other).0.is_empty());
+        assert!(read_records(b"").0.is_empty());
+        assert!(read_records(&bytes[..5]).0.is_empty());
+    }
+
+    /// A run bound with no file starts one from the ring; appends follow; past the ring's count the file is written again (through a
+    /// rename) with the newest only; an unbound run's file goes; the sweep removes a file of a run no agent runs as.
+    #[test]
+    fn a_runs_file_follows_the_ring_within_its_bounds_and_goes_with_the_run() {
+        let d = dir("bounds");
+        let (mut store, highest) = InboxStore::open(&d, 3).unwrap();
+        assert_eq!(highest, 0);
+        let agent = AgentId::new("agent-1");
+        let run = [7u8; 16];
+        assert_eq!(store.bind(&agent, run), Some(Vec::new()));
+        assert_eq!(store.bind(&agent, run), None, "the same run binds once");
+        let mut ring = vec![message(1, "a"), message(2, "b")];
+        let g = got(&store, &ring);
+        store.write(g);
+        let path = d.join(hex(&run));
+        assert_eq!(read_records(&std::fs::read(&path).unwrap()).0, ring);
+        ring.push(message(3, "c"));
+        let g = got(&store, &ring);
+        store.write(g);
+        assert_eq!(read_records(&std::fs::read(&path).unwrap()).0.len(), 3);
+        // Past the count: marked, then written again from the whole ring (the newest three).
+        ring.push(message(4, "d"));
+        ring.remove(0);
+        let g = got(&store, &ring);
+        store.write(g);
+        let g = got(&store, &ring);
+        store.write(g);
+        let back = read_records(&std::fs::read(&path).unwrap()).0;
+        assert_eq!(back, ring, "the newest only");
+        assert!(
+            std::fs::read_dir(&d)
+                .unwrap()
+                .flatten()
+                .all(|e| !e.file_name().to_string_lossy().contains(".tmp")),
+            "no temporary file left"
+        );
+        // A new store (a node restart) sees the highest number, and binding the run gives the items back.
+        let (mut again, highest) = InboxStore::open(&d, 3).unwrap();
+        assert_eq!(highest, 4);
+        assert_eq!(again.bind(&agent, run), Some(ring.clone()));
+        // A file of a run nobody runs as goes in the sweep; the bound one stays.
+        let stale = d.join(hex(&[9u8; 16]));
+        std::fs::write(&stale, MAGIC).unwrap();
+        std::fs::write(d.join("0123.tmp-1-2"), b"x").unwrap();
+        again.sweep();
+        assert!(!stale.exists());
+        assert!(!d.join("0123.tmp-1-2").exists());
+        assert!(path.exists());
+        // The run ends: its file goes.
+        again.unbind(&agent);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file with a broken tail is written again from the ring at the next pass, never appended after the break.
+    #[test]
+    fn a_broken_file_is_written_again_not_appended_to() {
+        let d = dir("broken");
+        let (mut store, _) = InboxStore::open(&d, 10).unwrap();
+        let agent = AgentId::new("agent-1");
+        let run = [3u8; 16];
+        let path = d.join(hex(&run));
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(encode(&message(5, "kept")));
+        bytes.extend([0, 0, 0, 9, 1]);
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(store.bind(&agent, run), Some(vec![message(5, "kept")]));
+        let ring = vec![message(5, "kept"), message(6, "new")];
+        let g = got(&store, &ring);
+        store.write(g);
+        assert_eq!(read_records(&std::fs::read(&path).unwrap()).0, ring);
+        let (b, good) = read_records(&std::fs::read(&path).unwrap());
+        assert_eq!(b.len(), 2);
+        assert_eq!(
+            good,
+            std::fs::read(&path).unwrap().len(),
+            "whole, no broken tail"
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

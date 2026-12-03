@@ -61,6 +61,8 @@ impl MeshServer {
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
+            inbox_store: Arc::new(Mutex::new(None)),
+            inbox_writer: Mutex::new(None),
             agents: Mutex::new(HashMap::new()),
             leaving: Mutex::new(HashMap::new()),
             left: Condvar::new(),
@@ -278,6 +280,59 @@ impl MeshServer {
         Ok(())
     }
 
+    /// ADR-0079: opens the durable copy of the runs' ordinary inboxes in `<data>/inboxes` and starts its writer. The broker's ids are
+    /// kept above every number a file holds, as for the handoff records. Called before agents are taken up.
+    pub(crate) fn open_inboxes(&self, data_dir: &Path) -> io::Result<()> {
+        let capacity = self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .inbox_capacity();
+        let (store, highest) =
+            crate::inbox_store::InboxStore::open(&data_dir.join("inboxes"), capacity)?;
+        if highest > 0 {
+            let next = highest + 1;
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reserve_ids(next, next);
+        }
+        *self.inbox_store.lock().unwrap_or_else(|e| e.into_inner()) = Some(store);
+        let (mesh, store, stop) = (
+            Arc::clone(&self.mesh),
+            Arc::clone(&self.inbox_store),
+            Arc::clone(&self.stop),
+        );
+        let writer = std::thread::Builder::new()
+            .name("agora-mesh-inboxes".into())
+            .spawn(move || {
+                while !stop.load(Ordering::Acquire) {
+                    flush_inboxes(&mesh, &store);
+                    std::thread::sleep(INBOX_FLUSH_EVERY);
+                }
+            })?;
+        *self.inbox_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer);
+        Ok(())
+    }
+
+    /// ADR-0079: after the holder's agents were taken up, the inbox files of runs none of them runs as go (their runs ended while no
+    /// node was there).
+    pub(crate) fn sweep_inboxes(&self) {
+        if let Some(store) = self
+            .inbox_store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            store.sweep();
+        }
+    }
+
+    /// Writes what entered the runs' inboxes since the last pass (the node stops: nothing waits for the writer's next pass).
+    pub(crate) fn flush_inboxes(&self) {
+        flush_inboxes(&self.mesh, &self.inbox_store);
+    }
+
     pub(crate) fn has_handoffs(&self) -> bool {
         self.handoffs
             .lock()
@@ -322,7 +377,22 @@ impl MeshServer {
         project: &str,
         run: Option<crate::handoff_store::Id>,
     ) {
+        // ADR-0079: the run's durable inbox, read (or removed when the run ended) before the broker's lock is taken.
+        let restored = {
+            let mut store = self.inbox_store.lock().unwrap_or_else(|e| e.into_inner());
+            match (store.as_mut(), run) {
+                (Some(s), Some(run)) => s.bind(agent, run),
+                (Some(s), None) => {
+                    s.unbind(agent);
+                    None
+                }
+                (None, _) => None,
+            }
+        };
         let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(messages) = restored {
+            mesh.restore_inbox(agent, messages);
+        }
         let mut handoffs = self.handoffs.lock().unwrap_or_else(|e| e.into_inner());
         let mut notices = self
             .acceptance_notices
@@ -1289,6 +1359,16 @@ impl Drop for MeshServer {
         if let Some(t) = self.ticker.take() {
             let _ = t.join();
         }
+        // ADR-0079: what entered the inboxes since the writer's last pass is written before the agents leave the broker below.
+        let writer = self
+            .inbox_writer
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(w) = writer {
+            let _ = w.join();
+        }
+        self.flush_inboxes();
         // ADR-0039: the renewal table is kept as it is now, before the agents leave below: an agent the holder keeps running is
         // taken up by the next run with its leases (the agents that really ended are told to the hub, which gives theirs back).
         self.renewals.wake.notify_all();
@@ -1311,4 +1391,31 @@ impl Drop for MeshServer {
             self.unregister(&id);
         }
     }
+}
+
+/// How often the inbox writer copies new items out of the broker and writes them.
+const INBOX_FLUSH_EVERY: Duration = Duration::from_millis(50);
+
+/// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,
+/// briefly, no file I/O) and then written.
+fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::InboxStore>>) {
+    let mut store = store.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(s) = store.as_mut() else {
+        return;
+    };
+    let wants = s.wants();
+    if wants.is_empty() {
+        return;
+    }
+    let got: Vec<_> = {
+        let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        wants
+            .into_iter()
+            .map(|w| {
+                let items = m.ordinary_after(&w.agent, if w.whole { 0 } else { w.after });
+                (w, items)
+            })
+            .collect()
+    };
+    s.write(got);
 }

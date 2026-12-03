@@ -179,6 +179,12 @@ for this node's agents are not made. Calls that go through the hub instead (a `#
 project, below) are not numbered here and work as usual, except that a copy for an agent of this node is refused like any message
 from another node. The node tries again every half second. Numbers are per node: the same number on two nodes names two messages.
 
+**An agent kept across a node restart keeps its inbox** (ADR-0079). The node writes each agent run's ordinary inbox ring to
+`<data>/inboxes/<run id>` (off the broker's lock, every 50 ms and when the node stops) and gives it back, with its numbers, when the
+holder's agent is taken up again; an unread message delivered before the restart is still there, and one that arrives after it is
+numbered above it. The file holds at most the ring (`inbox_capacity`, 1000 items) and 8 MiB, goes when the run ends, and a file of a
+run nobody takes up goes at the node's next start. Delivery stays at most once: a machine crash can lose the last 50 ms.
+
 When the receiving node and hub negotiate ADR-0109 for a cross-node task handoff, the recipient sees a durable `handoff` message. It shares the same
 cursor as ordinary messages and keeps its original number if that process is taken up from the holder. Ordinary message traffic
 does not evict it. A replacement process under the same agent id cannot see it. The `inbox` call still reads without removing.

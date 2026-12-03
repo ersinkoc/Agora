@@ -1290,6 +1290,48 @@ impl Mesh {
         Ok(number)
     }
 
+    /// How many items an agent's ordinary inbox keeps (the oldest go first).
+    pub fn inbox_capacity(&self) -> usize {
+        self.limits.inbox_capacity
+    }
+
+    /// ADR-0079 (the follow-up "A mesh message to another machine's agent lost around that node's restart"): `agent`'s ordinary inbox
+    /// items numbered above `after`, oldest first: what the node's durable copy of the inbox has not written yet. Numbers grow along
+    /// the ring, so it reads from the newest end and stops at the first at or below `after`.
+    pub fn ordinary_after(&self, agent: &AgentId, after: u64) -> Vec<Message> {
+        let Some(inbox) = self.inboxes.get(agent) else {
+            return Vec::new();
+        };
+        let mut out: Vec<Message> = inbox
+            .iter()
+            .rev()
+            .take_while(|m| inbox_message_number(&m.id).is_some_and(|n| n > after))
+            .cloned()
+            .collect();
+        out.reverse();
+        out
+    }
+
+    /// Puts back `agent`'s ordinary inbox items from the node's durable copy (a run taken up again after a node restart): merged by
+    /// number with what its inbox holds now (that one kept when a number is in both), oldest first, the newest `inbox_capacity` kept.
+    /// The durable handoffs stay apart and [`Self::inbox`] merges them by number as before.
+    pub fn restore_inbox(&mut self, agent: &AgentId, messages: impl IntoIterator<Item = Message>) {
+        let inbox = self.inboxes.entry(agent.clone()).or_default();
+        let mut by_number: BTreeMap<u64, Message> = BTreeMap::new();
+        for m in messages {
+            if let Some(n) = inbox_message_number(&m.id) {
+                by_number.insert(n, m);
+            }
+        }
+        for m in inbox.drain(..) {
+            if let Some(n) = inbox_message_number(&m.id) {
+                by_number.insert(n, m);
+            }
+        }
+        let skip = by_number.len().saturating_sub(self.limits.inbox_capacity);
+        inbox.extend(by_number.into_values().skip(skip));
+    }
+
     /// Replaces the durable view when the node binds a run. Restoring records does not
     /// emit a second audit event.
     pub fn restore_handoff_inbox(
@@ -2283,6 +2325,63 @@ mod tests {
 
     fn id(s: &str) -> AgentId {
         AgentId::new(s)
+    }
+
+    fn item(n: u64, body: &str) -> Message {
+        Message {
+            id: format!("m-{n}"),
+            provenance: Provenance {
+                from: id("x"),
+                kind: "remote".into(),
+                node: "mac".into(),
+                project: "p".into(),
+            },
+            to: "a".into(),
+            body: body.into(),
+            refs: Vec::new(),
+            at_ms: n,
+            reply_to: None,
+            kind: "message",
+            task_acceptance: None,
+            remote: None,
+        }
+    }
+
+    /// ADR-0079: an inbox restored from the node's durable copy merges by number with what it holds (each number once, what it holds
+    /// kept), in number order, the newest `inbox_capacity` kept; `ordinary_after` gives the items above a number, oldest first.
+    #[test]
+    fn a_restored_inbox_merges_by_number_and_keeps_the_newest() {
+        let mut m = Mesh::new(Limits {
+            inbox_capacity: 3,
+            ..Limits::default()
+        });
+        m.register(agent("a", "p", "laptop"));
+        m.restore_inbox(&id("a"), vec![item(5, "restored"), item(2, "older")]);
+        assert_eq!(
+            m.ordinary_after(&id("a"), 0),
+            vec![item(2, "older"), item(5, "restored")]
+        );
+        // What it holds wins a shared number; past the count the oldest go.
+        m.restore_inbox(
+            &id("a"),
+            vec![item(5, "stale copy"), item(7, "later"), item(1, "oldest")],
+        );
+        assert_eq!(
+            m.ordinary_after(&id("a"), 0),
+            vec![item(2, "older"), item(5, "restored"), item(7, "later")]
+        );
+        assert_eq!(
+            m.ordinary_after(&id("a"), 2),
+            vec![item(5, "restored"), item(7, "later")]
+        );
+        assert_eq!(m.ordinary_after(&id("a"), 7), Vec::<Message>::new());
+        assert_eq!(m.ordinary_after(&id("nobody"), 0), Vec::<Message>::new());
+        // `inbox` reads them as any other items.
+        let read = m.inbox(&id("a"), Some("m-2"), 10).unwrap();
+        assert_eq!(
+            read.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["m-5", "m-7"]
+        );
     }
 
     #[test]

@@ -38,6 +38,7 @@ pub mod holder_note;
 pub mod hub_find;
 pub mod hub_notify;
 pub mod hub_record;
+mod inbox_store;
 pub mod launch_options;
 pub mod lease_renewal;
 pub mod ledger;

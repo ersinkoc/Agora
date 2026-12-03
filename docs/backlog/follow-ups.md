@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **A mesh message to another machine's agent lost around that node's restart** (suspected, 2026-12-03). blackview/agent-113 sent
-  mac/agent-40 a direct message (id m-1796252296222134, delivered by the hub with no error). The mac node restarted twice that night
-  (the 0.3.51 update at 01:01 local, a kickstart at 03:06), and agent-40 never saw the message in its inbox. Message ids restart their
-  prefix with the node. Find out whether a delivery to a node that restarts before the agent reads it is kept, and whether an agent's
-  `since` cursor from before the restart hides messages that arrive after it. Reproduce with agora-fake-agent and two nodes.
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,

@@ -87,7 +87,9 @@ Initial tools exposed to agents:
 | `agents.list(project)` | Discover peers, their kind, node, and state |
 
 Messages are routed by the hub; agents on different machines communicate transparently.
-Agents read messages from the mesh inbox through MCP. The input-path fallback in ADR-0008 is still open.
+Agents read messages from the mesh inbox through MCP. The input-path fallback in ADR-0008 is still open. The broker keeps each agent's
+inbox in memory and the node keeps a copy of each run's inbox on disk (`<data>/inboxes`), so an agent the holder keeps across a node
+restart keeps its unread messages (ADR-0079).
 The approved first prompt for a helper has its own delivery rules (ADR-0057).
 
 ## 3. Domain model (agora-core)

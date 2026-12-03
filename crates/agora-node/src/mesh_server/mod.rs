@@ -897,6 +897,11 @@ pub struct MeshServer {
     // a durable write and publication with MCP cursors and with the next run of an agent.
     handoffs: Mutex<Option<Handoffs>>,
     acceptance_notices: Mutex<Option<Handoffs<AcceptanceNotice>>>,
+    /// ADR-0079: the durable copy of each run's ordinary inbox ([`crate::inbox_store`]). Taken before the broker when both are held
+    /// (the writer thread); a run's binding takes it alone, then the broker.
+    inbox_store: Arc<Mutex<Option<crate::inbox_store::InboxStore>>>,
+    /// Writes new inbox items to [`Self::inbox_store`] every [`INBOX_FLUSH_EVERY`] (started by [`Self::open_inboxes`]).
+    inbox_writer: Mutex<Option<JoinHandle<()>>>,
     agents: Mutex<HashMap<AgentId, AgentServer>>,
     /// #1093: agents whose endpoint is closing (an `unregister` between taking it out of `agents` and its broker `leave`), with how
     /// many closings are under way. Taken before `agents` wherever both are held. A registration of the agent waits until none is

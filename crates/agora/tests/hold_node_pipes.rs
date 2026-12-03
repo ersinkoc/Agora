@@ -449,6 +449,168 @@ fn stopping_a_held_adapter_ends_its_process_and_the_holder() {
     }
 }
 
+/// One MCP conversation on an agent's mesh socket: `initialize`, then `tools/call` of `tool` with `arguments`; the tool's answer, or
+/// `None` when nothing serves the socket.
+fn mesh_call(socket: &Path, tool: &str, arguments: serde_json::Value) -> Option<serde_json::Value> {
+    use std::io::{BufRead, Write};
+    let stream = agora_platform::local_connect(socket).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .ok()?;
+    let mut out = stream.try_clone().ok()?;
+    let mut lines = std::io::BufReader::new(stream).lines();
+    let mut ask = |msg: serde_json::Value| -> Option<serde_json::Value> {
+        writeln!(out, "{msg}").ok()?;
+        out.flush().ok()?;
+        if msg.get("id").is_none() {
+            return Some(serde_json::Value::Null);
+        }
+        serde_json::from_str(&lines.next()?.ok()?).ok()
+    };
+    ask(
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}),
+    )?;
+    ask(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    ask(
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
+    )
+}
+
+/// The ids of an inbox answer, in order.
+fn inbox_ids(answer: &serde_json::Value) -> Vec<String> {
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("[]");
+    let items: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    items
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| m["message_id"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn number(id: &str) -> u64 {
+    id.trim_start_matches("m-").parse().unwrap()
+}
+
+/// The inbox files the node keeps (ADR-0079: one per run), by name.
+fn inbox_files(rig: &Rig) -> Vec<String> {
+    std::fs::read_dir(rig.root.join("data").join("inboxes"))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The follow-up "A mesh message to another machine's agent lost around that node's restart" (2026-12-03), ADR-0079: a message from
+/// another machine reaches an agent the holder keeps, and the node restarts before the agent reads its inbox. The message is still in
+/// the inbox after the restart, with its number; one that arrives after the take-up is numbered above it and listed after it; when
+/// the run ends, its inbox file goes.
+#[test]
+fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbox() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("kept-inbox");
+    let node = rig.node();
+    let id = started(&rig, &node);
+    let socket = rig.root.join("m").join(format!("{id}.sock"));
+    node.mesh
+        .deliver_remote(
+            "mac",
+            "agent-40",
+            &AgentId::new(id.clone()),
+            "hello across machines",
+            &[],
+        )
+        .expect("delivered");
+    let before =
+        mesh_call(&socket, "inbox", serde_json::json!({})).expect("the inbox before the restart");
+    assert!(
+        before.to_string().contains("hello across machines"),
+        "{before}"
+    );
+    let kept = inbox_ids(&before);
+    node.mesh.unregister(&AgentId::new(id.clone()));
+    drop(node);
+
+    let node = rig.node();
+    assert!(held(&node, &id), "the agent was not taken up again");
+    let after =
+        mesh_call(&socket, "inbox", serde_json::json!({})).expect("the inbox after the restart");
+    assert!(
+        after.to_string().contains("hello across machines"),
+        "the unread message is gone after the node restarted: {after}"
+    );
+    assert_eq!(
+        inbox_ids(&after),
+        kept,
+        "the same items, with their numbers"
+    );
+    // A message after the take-up: numbered above what was restored, and listed after it.
+    node.mesh
+        .deliver_remote(
+            "mac",
+            "agent-40",
+            &AgentId::new(id.clone()),
+            "and one more",
+            &[],
+        )
+        .expect("delivered");
+    let later = mesh_call(&socket, "inbox", serde_json::json!({})).expect("the inbox");
+    let ids = inbox_ids(&later);
+    assert_eq!(&ids[..kept.len()], kept.as_slice(), "{later}");
+    assert_eq!(ids.len(), kept.len() + 1, "{later}");
+    assert!(
+        ids.windows(2).all(|w| number(&w[0]) < number(&w[1])),
+        "in number order: {ids:?}"
+    );
+    assert!(later.to_string().contains("and one more"));
+    // The run ends: its inbox file goes.
+    wait_for("the run's inbox file", || inbox_files(&rig).len() == 1);
+    node.supervisor
+        .lock()
+        .unwrap()
+        .stop(&AgentId::new(id.clone()))
+        .expect("stop");
+    wait_for("the ended run's inbox file to go", || {
+        inbox_files(&rig).is_empty()
+    });
+    drop(node);
+}
+
+/// ADR-0079: an inbox file whose run no agent taken up runs as (its agent ended while no node was there) goes when the node starts,
+/// and a corrupt one does not stop it.
+#[test]
+fn a_node_starts_without_the_inboxes_of_runs_it_does_not_take_up() {
+    if !holder_here() {
+        return;
+    }
+    let _serial = serial();
+    let rig = Rig::new("inbox-sweep");
+    let dir = rig.root.join("data").join("inboxes");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("0123456789abcdef0123456789abcdef"),
+        b"AGINBOX\x01\x00\x00\x00\x05{bad",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("fedcba9876543210fedcba9876543210"),
+        b"not an inbox",
+    )
+    .unwrap();
+    let node = rig.node();
+    assert!(inbox_files(&rig).is_empty(), "{:?}", inbox_files(&rig));
+    drop(node);
+}
+
 /// One MCP conversation on an agent's mesh socket: `initialize`, then `workspace_status`; the tool's answer, or `None` when nothing
 /// serves the socket.
 fn mesh_status(socket: &Path) -> Option<serde_json::Value> {

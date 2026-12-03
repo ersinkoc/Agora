@@ -103,6 +103,11 @@ impl Node {
         if let Err(error) = mesh.open_acceptance_notices(&cfg.data_dir) {
             crate::log_line!("mesh: durable task acceptance notices unavailable: {error}");
         }
+        // ADR-0079: each run's ordinary inbox is kept on disk, so an agent the holder keeps across a restart keeps its unread messages;
+        // opened before the reservation below, which then starts above every kept number.
+        if let Err(e) = mesh.open_inboxes(&cfg.data_dir) {
+            crate::log_line!("mesh: inboxes are not kept across a restart: {e}");
+        }
         // ADR-0039: before agents are taken up, so each gets back the shared-board leases the last run renewed for it.
         if let Err(e) = mesh.open_lease_renewals(&cfg.data_dir) {
             crate::log_line!("mesh: lease renewals are not kept across a restart: {e}");
@@ -260,6 +265,8 @@ impl Node {
         }
         // ADR-0039: every agent the holder kept has joined the mesh again and got its renewed leases back; the rest are not taken up.
         mesh.forget_unadopted_lease_renewals();
+        // ADR-0079: the inboxes of runs no agent taken up runs as (they ended while no node was there) go.
+        mesh.sweep_inboxes();
         let views = sup.list();
         let kept: Vec<_> = taken_up
             .iter()
