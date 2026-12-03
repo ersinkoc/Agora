@@ -415,6 +415,10 @@
   .terminal-float > .terminal-link { @apply pointer-events-none; }
   .terminal-offer { @apply grid w-full gap-2 rounded-m border border-line bg-surface-1 p-3 text-sm text-ink; box-shadow: var(--shadow); }
   .terminal-offer__preview { @apply m-0 max-h-24 overflow-auto whitespace-pre-wrap break-all rounded-xs border border-line bg-surface-0 p-2 font-mono text-xs text-ink; }
+  /* #1263: several lines get a taller preview, still wrapped (pre-wrap, break-all) so nothing of a line is out of sight sideways; it
+     scrolls only down, and its height stays capped so Copy and Ignore stay on screen at any size. */
+  .terminal-offer__preview--lines { @apply max-h-48; }
+  .terminal-offer__warn { @apply m-0 text-xs text-ink; }
   .terminal-jump { @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-line bg-surface-1 px-3 py-1 text-xs text-ink hover:bg-surface-2; box-shadow: var(--shadow); }
   .terminal-link { @apply pointer-events-none m-0 max-w-full self-start truncate rounded-xs border border-line bg-surface-1 px-2 py-0.5 font-mono text-xs text-ink; }
   .terminal-menu { @apply relative; }

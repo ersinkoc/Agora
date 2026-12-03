@@ -1,17 +1,21 @@
 // OSC 52 lets a program put text on the user's clipboard. What a program prints is untrusted (it may be another agent's words or a file
 // it was shown), and clipboard text ends up pasted into a shell: the window therefore never writes it by itself. It shows what the
-// program offered and copies only when the user presses Copy (docs/security/threat-model.md). A request to READ the clipboard is
+// program offered and copies only when the user presses Copy (docs/security/threat-model.md T106). A request to READ the clipboard is
 // never answered.
 
 import { hasHidden } from '../net/hidden';
 
-export const MAX_OFFER = 8192;
+/** The largest offer: its text, decoded, in UTF-8 bytes (and so at most this many characters). #1263: a whole agent reply fits. */
+export const MAX_OFFER = 256 * 1024;
 /** At most one new offer per this many milliseconds; one that is still pending is never replaced. */
 export const OFFER_GAP_MS = 2000;
 
-// Control characters (a newline included: a line break would hide a second command after what is shown), bidirectional controls and
-// invisible format characters (they make a text read differently from what it does) make an offer unshowable: it is dropped.
+// Control characters other than a line break and a tab, bidirectional controls and invisible format characters make an offer
+// unshowable: it is dropped (they make a text read differently from what it does). A line break is shown, and the card says how many
+// lines there are (a pasted line runs as a command in a shell); `\r\n` counts as one, and a lone `\r` (which would let a line hide the
+// one before it in a terminal) is refused.
 const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const LINE_BREAKS_AND_TABS = /[\n\t]/g;
 
 /** The text a `52;Pc;Pd` request offers, or `undefined` for a read request, anything malformed, an empty text or one too large. */
 export function clipboardOffer(data: string): string | undefined {
@@ -22,9 +26,19 @@ export function clipboardOffer(data: string): string | undefined {
   if (payload.length > Math.ceil(MAX_OFFER * 4 / 3) + 4 || !/^[A-Za-z0-9+/]*={0,2}$/.test(payload)) return undefined;
   try {
     const bin = atob(payload);
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-    return text.length > 0 && text.length <= MAX_OFFER && !UNSHOWABLE.test(text) && !hasHidden(text) ? text : undefined;
+    if (bin.length > MAX_OFFER) return undefined;
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))).replace(/\r\n/g, '\n');
+    if (text.length === 0 || /^[\n\t]*$/.test(text)) return undefined;
+    const rest = text.replace(LINE_BREAKS_AND_TABS, '');
+    return !UNSHOWABLE.test(rest) && !hasHidden(rest) ? text : undefined;
   } catch { return undefined; }
+}
+
+/** How many lines an offer spans (a trailing line break ends the last line, it does not start another). */
+export function offerLines(text: string): number {
+  let n = 1;
+  for (let i = 0; i < text.length - 1; i++) if (text.charCodeAt(i) === 10) n++;
+  return n;
 }
 
 /** Lets an offer through only when none is pending and the last one was long enough ago. */

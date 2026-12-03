@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { afterEach, vi } from 'vitest';
-import { clipboardOffer, MAX_OFFER, OFFER_GAP_MS, OfferGate, sanitizePaste } from './clipboard';
+import { clipboardOffer, MAX_OFFER, OFFER_GAP_MS, OfferGate, offerLines, sanitizePaste } from './clipboard';
 import { LINK_FEATURES, openLink, safeLink } from './links';
 
 describe('links a program can put on text', () => {
@@ -15,7 +15,7 @@ describe('links a program can put on text', () => {
 });
 
 describe('OSC 52 clipboard offers', () => {
-  const b64 = (s: string) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  const b64 = (s: string) => { let bin = ''; for (const b of new TextEncoder().encode(s)) bin += String.fromCharCode(b); return btoa(bin); };
   it('decodes what a program offers', () => {
     expect(clipboardOffer(`c;${b64('hello')}`)).toBe('hello');
     expect(clipboardOffer(`;${b64('héllo ✓')}`)).toBe('héllo ✓');
@@ -24,13 +24,34 @@ describe('OSC 52 clipboard offers', () => {
   it('never answers a read request and drops anything malformed', () => {
     for (const bad of ['c;?', 'c;', 'c', 'c;!!!', 'c;%%%%', `c;${btoa('\xff\xfe')}`]) expect(clipboardOffer(bad), bad).toBeUndefined();
   });
-  it('drops an offer with a line break, a control, a bidirectional or an invisible character', () => {
-    for (const bad of ['a\nb', 'a\rb', 'a\tb', 'ok\x1b[0m', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ufeffb', 'a\u0085b', 'a\u2800b', 'a\u3164b', 'a\uffa0b']) expect(clipboardOffer(`c;${b64(bad)}`), JSON.stringify(bad)).toBeUndefined();
+  it('keeps line breaks and tabs (#1263), with \\r\\n as one line break', () => {
+    expect(clipboardOffer(`c;${b64('a\nb')}`)).toBe('a\nb');
+    expect(clipboardOffer(`c;${b64('a\tb')}`)).toBe('a\tb');
+    expect(clipboardOffer(`c;${b64('one\r\ntwo\r\n')}`)).toBe('one\ntwo\n');
+    expect(clipboardOffer(`c;${b64('ls\n')}`)).toBe('ls\n');
   });
-  it('drops an offer that is too large', () => {
-    expect(MAX_OFFER).toBe(8192);
-    expect(clipboardOffer(`c;${b64('a'.repeat(MAX_OFFER + 1))}`)).toBeUndefined();
+  it('drops an offer with a lone carriage return, another control, a bidirectional or an invisible character', () => {
+    for (const bad of ['a\rb', 'a\n\rb', 'ok\x1b[0m', 'a\nok\x1b]52;c;?\x07', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ufeffb', 'a\u0085b', 'a\u2800b', 'a\u3164b', 'a\uffa0b', 'a\x0bb', 'a\x0cb', 'a\x00b', 'line\n\u202ecod']) expect(clipboardOffer(`c;${b64(bad)}`), JSON.stringify(bad)).toBeUndefined();
+  });
+  it('drops an offer of nothing but line breaks and tabs', () => {
+    for (const bad of ['\n', '\n\n\t', '\r\n']) expect(clipboardOffer(`c;${b64(bad)}`), JSON.stringify(bad)).toBeUndefined();
+  });
+  it('takes up to 256 KiB of UTF-8, and drops one byte more', () => {
+    expect(MAX_OFFER).toBe(256 * 1024);
+    const reply = 'a line of an agent reply\n'.repeat(Math.floor(MAX_OFFER / 25));
+    expect(clipboardOffer(`c;${b64(reply)}`)).toBe(reply);
     expect(clipboardOffer(`c;${b64('a'.repeat(MAX_OFFER))}`)?.length).toBe(MAX_OFFER);
+    expect(clipboardOffer(`c;${b64('a'.repeat(MAX_OFFER + 1))}`)).toBeUndefined();
+    // Counted in bytes: two-byte characters reach the cap at half as many characters.
+    expect(clipboardOffer(`c;${b64('é'.repeat(MAX_OFFER / 2))}`)?.length).toBe(MAX_OFFER / 2);
+    expect(clipboardOffer(`c;${b64('é'.repeat(MAX_OFFER / 2) + 'a')}`)).toBeUndefined();
+  });
+  it('counts lines without a trailing line break of its own', () => {
+    expect(offerLines('ls')).toBe(1);
+    expect(offerLines('ls\n')).toBe(1);
+    expect(offerLines('a\nb')).toBe(2);
+    expect(offerLines('a\nb\n')).toBe(2);
+    expect(offerLines('a\n\nb')).toBe(3);
   });
 });
 
