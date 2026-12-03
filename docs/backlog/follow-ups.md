@@ -8,6 +8,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A Codex run with your login, for ADR-0118 decision 9** (**human**, 2026-12-03): a Codex run with your login to see hook events,
+  review dialog and notify (ADR-0118 decision 9): a few tokens; yes or no. What was seen without a login is in
+  [the note](../reviews/2026-12-03-codex-hooks-linux.md); the Codex hook format (M6.2) waits on this.
 - **Desktop: preview in the system browser needs a ticket the browser can redeem without a command line** (t-832 desktop audit,
   2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
   one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
@@ -157,7 +160,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
   `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
   tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
-  agent its hooks file read only (decision 8). Codex waits on its own check.
+  agent its hooks file read only (decision 8). Codex waits on its own check: without a login (2026-12-03,
+  [the note](../reviews/2026-12-03-codex-hooks-linux.md)) 0.172 blocks at its sign-in screen, runs no `-c` hook and no `notify`
+  headless, and keeps hook trust by content (`hooks.state…trusted_hash`, the "Hooks need review" dialog).
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
