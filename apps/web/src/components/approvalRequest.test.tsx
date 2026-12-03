@@ -87,6 +87,16 @@ describe('row: the Home queue', () => {
 });
 
 describe('card: the side panel, above a terminal, above a composer', () => {
+  // K13: the machine cut the agent's words (it ends the cut with "…") and offers a single answer only; the card says so plainly.
+  it('says plainly when the agent\'s request was cut, and only then', () => {
+    act(() => root.render(<ApprovalCard approval={ask({ detail: `${'x'.repeat(4096)}\u2026` })} agent={agent} onResolve={() => {}} />));
+    const card = host.querySelector('[data-density="card"]')!;
+    expect(card.querySelector('[data-request-cut]')?.textContent).toBe("The agent's request was too long, so you see only its start. It can only be allowed this once, never always.");
+    expect(buttons(card).map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
+    act(() => root.render(<ApprovalCard approval={ask()} agent={agent} onResolve={() => {}} />));
+    expect(host.querySelector('[data-request-cut]')).toBeNull();
+  });
+
   it('shows the ask whole (never cut) and the agent\'s full text before Allow', () => {
     const long = JSON.stringify({ command: 'cargo test -p agora-hub session::expiry', description: 'x'.repeat(400) });
     act(() => root.render(<ApprovalCard approval={ask({ detail: long })} agent={agent} onResolve={() => {}} />));

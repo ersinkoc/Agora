@@ -83,11 +83,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   step 3), measured first: (b) take the logon SID out of the restricting list and grant the agent's SID on its own console and
   desktop instead, which closes every outside process; (a) as a fallback, the node and the holder set their own DACL without
   `PROCESS_TERMINATE` for the logon SID, which closes only those two. The test stays red until then.
-- **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
-  past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
-  the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though
-  padding then moves to the middle), or let a cut request only be denied.
-
 - **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
   originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
   correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out

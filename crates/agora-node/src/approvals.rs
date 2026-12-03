@@ -328,6 +328,29 @@ pub fn agent_card_words(redacted: String, max: usize) -> String {
     }
 }
 
+/// K13 (the maintainer, 2026-12-03): whether an agent's request words were cut before the person sees them: by this node
+/// ([`agent_card_words`] ends them with "…") or before it reached the node (the ACP bridge cuts long words the same way). Read from what
+/// the card keeps, so a request whose own words end with "…" counts as cut too: the cautious reading.
+pub fn words_cut(card_words: &str) -> bool {
+    card_words.ends_with('\u{2026}')
+}
+
+/// K13: a request whose words were cut is never offered an answer the agent remembers: the person cannot read all of what such an
+/// answer would allow from now on. A cut request that offers a single answer offers only that; one that offers only "always" has
+/// nothing the person could allow and is answered denied at once (`adapter.permission_unanswerable`), as an unsignable one is.
+pub fn raise_cut(raise: Raise, cut: bool) -> Raise {
+    match raise {
+        Raise::Card(offer) if cut && offer.always.is_some() => {
+            if offer.once {
+                Raise::Card(Offer::once_only())
+            } else {
+                Raise::Unanswerable
+            }
+        }
+        other => other,
+    }
+}
+
 /// t-570: the most requests one agent's adapter may have waiting for a person at once. One more gets no card and is answered "denied",
 /// so an adapter or ACP agent cannot fill the queue, the event store and every window with cards.
 pub const MAX_OPEN_PER_AGENT: usize = 8;
@@ -4946,5 +4969,45 @@ mod tests {
         assert_eq!(read("approvals.signed_detail = required\n"), (true, 0));
         assert_eq!(read("approvals.signed_detail = optional\n"), (false, 0));
         assert_eq!(read("approvals.signed_detail = requird\n"), (true, 1));
+    }
+
+    /// K13: a cut request is offered a single answer only; an always-only one that was cut has nothing to allow; an uncut one keeps
+    /// its offer; and the node's own cut (and one before it) is what marks a request as cut.
+    #[test]
+    fn a_cut_request_offers_only_a_single_answer() {
+        let always = || AlwaysOption {
+            label: "Always".into(),
+            option_id: "aa".into(),
+        };
+        let both = Raise::Card(Offer {
+            once: true,
+            always: Some(always()),
+        });
+        let only = Raise::Card(Offer {
+            once: false,
+            always: Some(always()),
+        });
+        assert_eq!(
+            raise_cut(both.clone(), true),
+            Raise::Card(Offer::once_only())
+        );
+        assert_eq!(raise_cut(only.clone(), true), Raise::Unanswerable);
+        assert_eq!(raise_cut(both.clone(), false), both);
+        assert_eq!(raise_cut(only.clone(), false), only);
+        assert_eq!(
+            raise_cut(Raise::Card(Offer::once_only()), true),
+            Raise::Card(Offer::once_only())
+        );
+        assert_eq!(
+            raise_cut(Raise::AlwaysOnlyForbidden, true),
+            Raise::AlwaysOnlyForbidden
+        );
+        let long = "x".repeat(MAX_AGENT_DETAIL_BYTES + 10);
+        assert!(words_cut(&agent_card_words(long, MAX_AGENT_DETAIL_BYTES)));
+        assert!(!words_cut(&agent_card_words(
+            "git status".into(),
+            MAX_AGENT_DETAIL_BYTES
+        )));
+        assert!(words_cut("cut by the bridge\u{2026}"));
     }
 }

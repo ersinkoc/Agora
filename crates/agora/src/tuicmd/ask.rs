@@ -324,6 +324,10 @@ pub(super) fn request_box_lines(
         )
         .trim(),
     ));
+    // K13: the machine cut the agent's words (it ends the cut with "…") and offers a single answer only: said plainly.
+    if a.detail.ends_with('\u{2026}') || a.action.ends_with('\u{2026}') {
+        lines.push(say.text(key!("tui-request-cut"), &[]));
+    }
     lines.extend(agora_tui::render::always_lines(a, &text));
     lines.push(String::new());
     lines.push(say.text(

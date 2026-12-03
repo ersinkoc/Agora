@@ -226,6 +226,12 @@ require it too; a hub cannot set it, and a hub that drops `signed_detail` on its
 node answers `approval.signature_required` and spends nothing). This protects T1 and T60 for a key the hub's code cannot reach (the
 terminal client's, `agora approve`); a key in a page the hub serves (T55) gains nothing against a compromised hub.
 
+**A cut request is offered a single answer only (K13, 2026-12-03).** An agent's request words past 4 KiB (the ACP bridge's past 300
+bytes) end in "…" on the card, so the person cannot read all of them. The node then never offers "always" for that request (an answer
+the agent would remember for words nobody read): a request that offers a single answer offers only that, and one that offers only
+"always" is answered denied at once (`adapter.permission_unanswerable`). A request whose own words end with "…" counts as cut too, the
+cautious reading. The web window and the terminal client say on the card that the request was cut and can only be allowed this once.
+
 ### Signed grants for routed commands (ADR-0041)
 `agora-node::grants` gates the commands a hub routes to the node (the uplink path only; the node's own control socket is never gated).
 Policy line in `<data>/policy`: `signed_commands = agent.start, terminal.*, files.write` (exact names or a prefix ending in `*`; absent or

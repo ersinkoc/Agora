@@ -965,6 +965,12 @@ impl Node {
                                         always_option_id,
                                         permitted,
                                     );
+                                    // K13: a request whose words were cut offers only a single answer (never "always").
+                                    let raise = crate::approvals::raise_cut(
+                                        raise,
+                                        crate::approvals::words_cut(&agent_words.0)
+                                            || crate::approvals::words_cut(&agent_words.1),
+                                    );
                                     let offer = match raise {
                                         crate::approvals::Raise::Card(offer) => Some(offer),
                                         refused => {

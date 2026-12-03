@@ -16,7 +16,6 @@ ADR's status line says so. ADR-0146 stays deferred ("Ertele", 2026-12-02).
 ## Decided from follow-ups and the roadmap (2026-12-03, K13 to K21)
 
 Recorded here until each is built or closed in its own line:
-- K13 a cut request: only ONCE, with the cut shown plainly.
 - K14 audit retention: input rolled up into one row per terminal and minute, after ADR-0086 B's hash chain.
 - K15 the scripts' hub token: `agora hub token rotate` and a line in the session list.
 - K16 connections: a per-address cap on connections still opening, the owner's loopback and signed-in addresses exempt.

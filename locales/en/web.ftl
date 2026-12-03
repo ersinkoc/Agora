@@ -649,6 +649,7 @@ tool-move = Move
 tool-think = Thinking
 tool-other = Step
 approval-full-request = Full request
+approval-request-cut = The agent's request was too long, so you see only its start. It can only be allowed this once, never always.
 notice-adapter-turn_failed = The agent's turn failed (error { $rpc_code }). Its provider may have refused the request; try again or choose another model. { $stderr_tail }
 notice-adapter-turn_stopped = The agent stopped its turn ({ $stop_reason }).
 notice-adapter-turn_empty = The agent ended its turn without saying anything. Its provider may have refused the request. { $stderr_tail }

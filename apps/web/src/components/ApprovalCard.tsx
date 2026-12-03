@@ -25,6 +25,15 @@ export function FullRequest({ detail }: { detail: string }) {
   );
 }
 
+// K13 (the maintainer, 2026-12-03): the agent's words were cut before the card got them (the machine ends a cut with "…"), so the
+// person sees only their start; the machine then offers a single answer only, never "always". Said plainly on the card.
+export const requestCut = (x: Pick<ApprovalModel, 'action' | 'detail'>): boolean => x.detail.endsWith('\u2026') || x.action.endsWith('\u2026');
+
+export function CutNote({ approval }: { approval: Pick<ApprovalModel, 'action' | 'detail'> }) {
+  if (!requestCut(approval)) return null;
+  return <p className="m-0 text-xs text-ink" data-request-cut="">{t('approval-request-cut')}</p>;
+}
+
 export type RequestAgent = Pick<AgentTileModel, 'accent' | 'kind' | 'name'>;
 
 // A plain request where it can be answered (the side panel, above a terminal, above a chat's composer): the ask whole, as one mono chip
@@ -73,6 +82,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
             ? <AnswerButtons approval={x} size="sm" off={off} onDeny={() => onAnswer?.(false)} onAllow={() => onAnswer?.(true)} />
             : <Button size="sm" variant="primary" aria-expanded={false} aria-label={t('approval-review-for', { name })} onClick={open}>{t('approval-review')}</Button>}>
           {inline && <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>}
+          {inline && <CutNote approval={x} />}
           {inline && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
           {onAnswer && sent && <p role="status" className="m-0 text-xs text-muted">{t('approval-sent')}</p>}
         </ApprovalRequest>
@@ -91,6 +101,7 @@ export function PlainRequest({ approval: x, density, surface, agent, alert, busy
         foot={x.always ? <AlwaysNote approval={x} surface={surface} /> : undefined}>
         <p className="approval-req__what"><span className="approval-req__cmd" dir="auto">{ask}</span></p>
         {x.detail && <FullRequest detail={x.detail} />}
+        <CutNote approval={x} />
         {/* ADR-0101: "Allow always" only when the request offers it; in the place of Allow (the primary) when it offers nothing else. */}
         <AlwaysOnly approval={x} className="mt-1" />
         {onAnswer && guard.stale && <p id={why} className="m-0 text-xs text-muted">{t('fleet-stale-no-answer')}</p>}
