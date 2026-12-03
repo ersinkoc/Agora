@@ -57,6 +57,7 @@ function Legend() {
       <div><dt>{t('office-legend-desk')}</dt><dd>{t('office-legend-desk-means')}</dd></div>
       <div><dt>{t('office-legend-lights')}</dt><dd>{t('office-legend-lights-means')}</dd></div>
       <div><dt>{t('office-legend-garden')}</dt><dd>{t('office-legend-garden-means')}</dd></div>
+      <div><dt>{t('office-legend-board')}</dt><dd>{t('office-legend-board-means')}</dd></div>
       <div><dt>{t('map-hub')}</dt><dd>{t('office-legend-hub-means')}</dd></div>
       <div><dt>GitHub</dt><dd>{t('office-legend-github-means')}</dd></div>
     </dl>
