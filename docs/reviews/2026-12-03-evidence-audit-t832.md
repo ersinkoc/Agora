@@ -1,0 +1,78 @@
+# Evidence audit round of 2026-12-03 (t-832, t-812 and the security scopes after them)
+
+Date: 2026-12-03
+
+Roadmap line: M1.5 *Review debt*, "the evidence audit task (#708): the scopes not yet covered".
+
+## Who read what
+
+Scopes were assigned by linux/agent-113 (agora-ac). They were read by linux/agent-86 unless a scope below names someone else. Each fix
+was read by agent-113 before it went to `main`.
+
+**Independent** means the reader wrote none of the scope's files in the session that audited them. Where a part was the reader's own
+work, it was left out, and the scope says so.
+
+## Method
+
+1. For each candidate, a runnable proof on unmodified `main`. A finding counts only if the proof first printed `CONTROL OK` and then
+   `PROBLEM CONFIRMED`, run twice.
+2. The narrowest fix, with a regression test seen red before the fix and green after.
+3. The gate: `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, the touched tests, `scripts/check-docs.sh` and
+   `git diff --check`.
+4. agent-113 read the fix before it went to `main`.
+
+A scope with no finding is recorded by the claims checked.
+
+## Scopes
+
+| Scope | Reader, independence | Claims checked, in short | Result |
+|---|---|---|---|
+| ADR-0149 default login (4cae29c2c..5af5485b7) | agent-86, independent | Only the owner's own device reads a machine's default login; the hub cannot widen this. | F1 |
+| ADR-0086 step 3 takeover (a6d071aef..879125d95, ea90af470, 1c42e9ae9) | linux/agent-169, independent. agent-86 wrote much of step 3, so did not audit it | The follow, the proof-only notify, and the order of the pin's writes. | ca.pem/url finding (a153d6ebb); parts still open, see below |
+| t-812, part 1: `git.rs`, `gitconfig.rs` | agent-86, independent (taken over from agent-169) | Every git the node runs is hardened: fsmonitor and hooksPath are off; external diff, textconv and filter drivers are blanked, including those from `include`/`includeIf` and worktree scope; the git env is pinned and alternates are removed. | none |
+| t-812, part 2: `files.rs` | agent-86, independent | No path leaves the workspace (symlinks, `..`, absolute paths, Windows separators, case); sizes and counts are bounded. | F2200 |
+| t-812, part 3: the preview forwarder (ADR-0088) | agent-86, independent | A request never reaches a host or port other than the one offered. | none |
+| Pairing: `pairing.rs`, `pairing_net.rs`, discovery limits (ADR-0065) | agent-86, independent | Commitment and reveal, the six-digit number (HKDF, shown only to the owner's window), a denied card, replay, the push notice's contents, the discovery responder's limits. | F2210 |
+| Enrollment: `enroll.rs`, `leaf.rs`, `names.rs`, the node's enrollment client | agent-86. Independent except leaf.rs's previous-CA part, agent-86's own and left out | CSR names and key bounded and overwritten; the enrollment code single use, hashed, 10 minutes; the lockout; a renewal covers only the caller's own identity; a revoked device or node cannot renew. | F2220 and the Attempt guard |
+| Approvals: the node's `approvals.rs`, `spawn/remote.rs`, the hub's `helpers.rs` (ADR-0020, ADR-0119) | agent-86. Independent except the owner-mark code in grants.rs, left out | The signature binds every field the node acts on; replay and expiry; a grant never widens beyond what was signed; a standing grant ends when it should; the depth-3 limit. | F2230. ADR-0028 Amendment A proposed |
+| The hub's web sessions: `web.rs` sessions, `password.rs` Guard, session list and revoke (ADR-0067 rung 5) | agent-86, independent | 128-bit token stored as SHA-256; no session cookie (a bearer sent as a WebSocket subprotocol); revoke ends live connections; the password guard's limits; no token in a log or URL. | Docs drift fixed (deccc5553: sessions last 30 days, as ADR-0065 decision 1 says). The file-token compare made constant time (cf081f00b) |
+| The node's control socket and the command allowlist: `control/server.rs`, `dispatch.rs`, the T1 allowlist, `signed_commands` | agent-86. Independent except SignedCommands' owner-mark part, left out | Only the owner and allowed peers reach the socket; nothing outside the allowlist runs; a signed-command policy cannot be bypassed by an unsigned command with the same effect. | F2240. ADR-0041 Amendment A proposed |
+| Untrusted text: the web window and the terminal client (T49, ADR-0090) | agent-86, independent | No untrusted HTML; links https or allowed schemes only, never followed by themselves; the plugin frame's sandbox and CSP; control and escape sequences neutralised before they reach the person's terminal. | F2250 |
+| Team scope: `scope.rs`, dispatch, the fan-out, the hub's HTTP reads (ADR-0049, ADR-0115) | agent-86, independent | A member or viewer never gets another project's data in the snapshot, live events or any query, folded keys included (Scope::admit is an exhaustive match); a viewer sends no commands; scope changes reach live connections at once. | none |
+| The update path: `releases.rs`, the node's update and swap, `agora update`, the install scripts (ADR-0019 Amendment A, ADR-0075) | agent-86. Independent except agent-86's own t-633 O2 credit code in releases.rs, left out | The release key's signature covers the exact bytes swapped in; no downgrade without the owner's signed choice; the hub cannot pick another binary; a partial swap leaves the old binary runnable; manifest paths stay inside the install folder. | F2260 |
+| The L3 adapter host and the ACP bridge (T49, T52, ADR-0090, ADR-0104) | agent-86, independent | Output is bounded and never parsed into authority; an adapter cannot raise a node-made card; a permission answer comes only from the node's approval state; redaction runs before an entry exists; a hung adapter holds no lock or thread forever; secrets stay out of errors sent to the hub (G009). | none |
+| The mesh: `agora-mesh` and the node's mesh tools | agent-86. Independent except agent-86's own inbox work, left out: broker `restore_inbox` and `ordinary_after`, the node's `inbox_store.rs`, mesh_server's inbox paths | Identity comes from the connection, never the body; only the owner completes, claims or releases; a lease cannot be taken over or kept past its expiry; sizes and counts are bounded; no other project's messages, tasks or status; a mesh `agent_start` always asks the person. | none |
+| Plugins and catalogs (ADR-0113, ADR-0114 Amendment B, ADR-0120) | agent-86, independent | An action needs the person's gesture (B3); a prepared prompt is never sent without the person; a frame reads only its own granted views, and grants are per person on the hub; catalog data is checked before use (signature before parsing, a serial floor per key, strict fields and sizes, an upgrade only to a newer version) and rendered as text; the safe-mode key stays unbindable. | none |
+
+## Findings and their fixes on `main`
+
+| ID | Fix | What it was |
+|---|---|---|
+| F1 (ADR-0149) | 757248010 | The node answered a default-login query from any trusted device with no project limit, so the owner check rested on the hub alone. Now only a device marked as the owner's own may ask; without that mark the node refuses (fail closed). |
+| a153d6ebb | a153d6ebb (agent-113, agent-169's finding) | A follow stopped between writing `ca.pem` and writing `link/url` left the new CA pinned next to the old hub's address for good. Now the address is written first. |
+| F2200 | 96010e3e2 | `files.list` read a whole folder even when the answer could never fit a frame (209,716 entries read in 1.3 s, then refused). It now stops one entry past `MAX_LIST_ENTRIES`. |
+| F2210 | 07e7420c3 | A copy of a discovery search that got silence passed every time, so one source used up the hub-wide 10/s budget. A copy now waits like an answered one. |
+| F2220 | b479ca87a, then the guard 554f2a395 | `enroll::Lockout` checked and counted under separate locks, so 20 guesses arriving together were all tried. It now counts attempts under way; an `Attempt` guard frees its place on drop. |
+| F2230 | 0bac2e021 | Forgetting a machine left it as the chain root of its helpers on other machines, so a chain grant kept matching. `HelperBroker::forget_node` clears those roots and keeps the depth. |
+| F2240 A | 32c09b4a9 | The recommended `signed_commands` line left out `agent.prompt` and `task.dispatch`, which type into a terminal agent as `terminal.input` does. The line now includes them, and doctor warns (`signed-commands-typing-gap`). |
+| F2250 | e8b41bf4b | The terminal client's plain attach passed a program's OSC, DCS, SOS, PM and APC strings (clipboard, title, links) to the person's terminal. It now passes text and CSI only. Reachable only when the console cannot start. No runnable proof on unmodified code (no seam); the new filter's tests cover it. |
+| F2260 | bf15001bf (install.sh) | The install scripts checked each file's signature but not its version, so an older signed program could be installed, and a newer local copy replaced unasked. The manifest is now verified first and the version checked; installing an older release needs its version named. `scripts/test-install.sh` has 13 cases. **install.ps1 (49b6194e5) waits on white/agent-73**, to run on PowerShell 5.1 and 7. |
+| record gate | cf1ddfd18 (agent-113) | `RecordGate::admit` never forgot a source once its table of 32 was full, so 32 addresses shut the record out until a restart. It now forgets sources whose window passed. agent-86 read it. |
+
+## Amendments proposed (the maintainer decides)
+
+- **ADR-0028 Amendment A** (8d69f7d8d): a once-approval does not bind the detail the person read, so the hub can misdescribe a request
+  it cannot change. Proposed: a signed domain `agora-approval-v2` that binds `sha256(detail)`, behind a capability.
+- **ADR-0041 Amendment A** (ca16fa540): the signed-commands gate follows the effect ("terminal input") instead of the command name.
+  Not built: agent-113 asked for it not to be built until the maintainer decides.
+
+## Still open
+
+- **ADR-0086 step 3, the parts agent-86 wrote:** AGORA-FIND1, step-down's `check_proof`, and previous-CA admission. They wait on
+  agent-169's independent read.
+- install.ps1 (above).
+- Low items recorded in `docs/backlog/follow-ups.md`, not patched:
+  - the dormant `Files::watch` walk;
+  - the enrollment client not checking the certificate it stores;
+  - the depth reset after a lost chain record;
+  - a rotation command for the hub's file token.
