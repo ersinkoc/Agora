@@ -77,7 +77,9 @@ export interface AgentTileModel {
   // ADR-0060: it was running when its machine stopped. `resumable`: it can continue its own conversation (Resume); otherwise only Start
   // again (a new session in the same folder).
   // `stillRunning`: its process from before the restart still runs; it must be stopped before it can be resumed.
-  interrupted?: { resumable: boolean; stillRunning?: boolean };
+  // `chatResume`: its kind runs as a chat agent (ACP, or an adapter process), whose Resume continues the conversation only when the
+  // agent can load it; a terminal kind with a resume command always continues it. Unset when this window does not know the kind.
+  interrupted?: { resumable: boolean; stillRunning?: boolean; chatResume?: boolean };
 }
 
 // ADR-0060: what to do with an interrupted agent: continue its conversation, start a new one in its folder, or stop its process that

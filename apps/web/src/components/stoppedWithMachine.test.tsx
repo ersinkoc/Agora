@@ -42,4 +42,17 @@ describe('an agent stopped with its machine', () => {
     act(() => root.render(<ClosedSummary agent={done} now={Date.now()} onDismiss={noop} />));
     expect(host.textContent).toContain('Finished');
   });
+
+  // Real-machine run 2026-12-03 (macOS F10): rm-acp's pane said "Resume continues its conversation", but an ACP agent that cannot load
+  // its session starts a new one. Only a terminal kind (its manifest's resume command) is said to continue it for certain.
+  it('says what Resume does for its kind', () => {
+    const note = (interrupted: AgentTileModel['interrupted']) => {
+      act(() => root.render(<ClosedSummary agent={{ ...stopped, interrupted }} now={Date.now()} onDismiss={noop} onResume={noop} />));
+      return host.textContent ?? '';
+    };
+    expect(note({ resumable: true, chatResume: true })).toContain('asks the agent to load its conversation; an agent that cannot starts a new one');
+    expect(note({ resumable: true })).toContain('asks the agent to load its conversation'); // the kind is not known here
+    expect(note({ resumable: true, chatResume: false })).toContain('Resume continues its conversation in the same folder.');
+    expect(note({ resumable: false })).toContain('Start again opens a new one');
+  });
 });

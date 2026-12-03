@@ -911,6 +911,8 @@ function hash(s: string): number {
   return h;
 }
 
+const chatResumeOf = (runs: 'terminal' | 'chat' | 'adapter' | undefined): { chatResume?: boolean } => (runs ? { chatResume: runs !== 'terminal' } : {});
+
 /** What tells an agent apart from another of the same name: its local id's number ("white/agent-2" → "2"), else its local id. */
 export function twinNumber(id: string): string {
   const local = visible(id.slice(id.indexOf('/') + 1));
@@ -947,7 +949,8 @@ export function providerOf(kindProvider: string | undefined, model: string): str
   return /^[a-z0-9-]{1,32}$/.test(first) ? first : '';
 }
 
-export function tiles(v: View, kindName?: (node: string, kind: string) => string | undefined, kindProvider?: (node: string, kind: string) => string | undefined): AgentTileModel[] {
+// `kindRuns`: how a kind runs on a machine (`runsAs` of its reported level), when the window knows it.
+export function tiles(v: View, kindName?: (node: string, kind: string) => string | undefined, kindProvider?: (node: string, kind: string) => string | undefined, kindRuns?: (node: string, kind: string) => 'terminal' | 'chat' | 'adapter' | undefined): AgentTileModel[] {
   const waiting = new Set([...v.approvals.values()].map((a) => a.agentId));
   const sharingCounts = new Map<string, number>();
   for (const [id, agent] of v.agents) { const workspace = v.agentWorkspaces.get(id); if (agent.running && workspace) sharingCounts.set(workspace, (sharingCounts.get(workspace) ?? 0) + 1); }
@@ -1018,7 +1021,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       endedMs: a.running ? undefined : a.sinceMs || undefined,
       session: a.session,
       parentId: a.parentId,
-      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning } : undefined,
+      interrupted: a.interrupted ? { resumable: a.interrupted.resumable, stillRunning: !!a.interrupted.stillRunning, ...chatResumeOf(kindRuns?.(a.nodeId, a.kind)) } : undefined,
       skipsPermissions: !!a.skipsPermissions,
       ...(a.confinement ? { confinement: a.confinement } : {}),
       ...(a.confinementOnRestart ? { confinementOnRestart: a.confinementOnRestart } : {}),

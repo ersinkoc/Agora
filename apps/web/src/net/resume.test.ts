@@ -46,3 +46,15 @@ it('names why a resume did not happen in words of its own', () => {
   expect(resumeReasonKey('agent.still_running')).toBe('resume-failed-still-running');
   expect(resumeReasonKey('something.new')).toBe('resume-failed');
 });
+
+// Real-machine run 2026-12-03 (macOS F10): the pane says what Resume does for the agent's kind, as its machine reported it.
+it('marks an interrupted agent of a chat kind, as far as the window knows its kind', () => {
+  const v = emptyView();
+  applyEvent(v, 1, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: { agentId: 'agent-1', kind: 'rm-acp', folder: '/w', resumable: true } });
+  applyEvent(v, 2, { producerId: 'n', body: 'agentInterrupted', agentInterrupted: { agentId: 'agent-2', kind: 'claude-code', folder: '/w', resumable: true } });
+  const runs = (_node: string, kind: string) => (kind === 'rm-acp' ? 'chat' as const : kind === 'claude-code' ? 'terminal' as const : undefined);
+  const [a, b] = tiles(v, undefined, undefined, runs);
+  expect(a?.interrupted).toEqual({ resumable: true, stillRunning: false, chatResume: true });
+  expect(b?.interrupted).toEqual({ resumable: true, stillRunning: false, chatResume: false });
+  expect(tiles(v)[0]?.interrupted).toEqual({ resumable: true, stillRunning: false });
+});

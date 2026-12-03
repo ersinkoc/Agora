@@ -58,7 +58,7 @@ import { HubRecordCard } from './components/HubRecordCard';
 import { hubRecordFailureKey, sameRecord, signHubRecord, type HubRecord } from './net/hubRecord';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
-import { plainText, validProvider } from './net/agentKinds';
+import { plainText, runsAs, validProvider } from './net/agentKinds';
 import { loadAudit } from './net/audit';
 import { agentTarget } from './components/sessionChoice';
 import { ChatActionsContext, type ChatActions, type PromptResult } from './components/chatActions';
@@ -688,7 +688,7 @@ export function App() {
     return tiles(live, (node, kind) => {
       const name = kindOf(node, kind)?.name;
       return name ? plainText(name, 40) : undefined;
-    }, (node, kind) => kindOf(node, kind)?.provider);
+    }, (node, kind) => kindOf(node, kind)?.provider, (node, kind) => { const level = kindOf(node, kind)?.level; return level ? runsAs(level) : undefined; });
   }, [hub, live, knownKinds, agentNames]);
   // ADR-0150: "Copy last reply", offered where the agent's machine publishes the capability and said its kind has a reply reader. Every
   // role may read it (it is text the person could already read on screen); the machine answers whoever may watch the agent.

@@ -68,7 +68,7 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
           </div>
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}
-        <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? 'interrupted-note' : 'interrupted-note-new') : 'closed-note')}</p>
+        <p className="muted m-0">{t(agent.interrupted ? (agent.interrupted.stillRunning ? 'interrupted-note-running' : agent.interrupted.resumable ? (agent.interrupted.chatResume === false ? 'interrupted-note' : 'interrupted-note-chat') : 'interrupted-note-new') : 'closed-note')}</p>
         {agent.interrupted?.stillRunning && onResume && <div className="flex flex-wrap gap-2">
           <button type="button" className="button button--primary" disabled={resuming} onClick={() => onResume('stop')}>{t('action-stop-old')}</button>
         </div>}
