@@ -288,8 +288,22 @@ describe('bounded and hostile input', () => {
     }
   });
 
+  // The fuzz is seeded, so a failure replays: it names its seed and case, and AGORA_FUZZ_SEED=N (or a range, AGORA_FUZZ_SEED=1-40)
+  // runs those seeds instead of 42. Its own time limit, not vitest's 5 s: one seed takes under a second alone, but 4.8 s at a load
+  // average of 23 on blackview's 12 cores, and a full web run under other builds' load once failed at 5.4 s (follow-ups, Flaky tests).
+  // A range keeps about 30 MB a seed in this jsdom environment (its DOMParser, which the iTerm2 reader uses, holds what it parsed;
+  // the converter itself stays flat in node), so a range of more than about 60 seeds needs a larger heap.
+  const fuzzSeeds = (() => {
+    const v = (process.env.AGORA_FUZZ_SEED ?? '').trim();
+    const range = /^(\d+)-(\d+)$/.exec(v);
+    if (range) return Array.from({ length: Number(range[2]) - Number(range[1]) + 1 }, (_, i) => Number(range[1]) + i);
+    return /^\d+$/.test(v) ? [Number(v)] : [42];
+  })();
   it('never throws on random or mutated input, and any file it makes is one the theme check reads (fuzz)', () => {
-    let seed = 42;
+    for (const first of fuzzSeeds) fuzzOnce(first);
+  }, 30_000 * fuzzSeeds.length);
+  const fuzzOnce = (first: number) => {
+    let seed = first;
     const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
     const pieces = ['#', '0x', '=', ':', '[', ']', '{', '}', '"', "'", '\n', '  ', ',', '<', '>', '/', '*', '&', 'palette', 'colors', '<key>', '<dict>', '</dict>', '\\', '\u202e', '\u0000', '__proto__', 'ff', '1e309', 'NaN'];
     const mutate = (s: string) => {
@@ -310,18 +324,22 @@ describe('bounded and hostile input', () => {
       const [text, name] = i % 10 === 0
         ? [Array.from({ length: Math.floor(rnd() * 400) }, () => pieces[Math.floor(rnd() * pieces.length)]).join(''), (['x.json', 'x.toml', 'x.yml', 'x.itermcolors', 'g'] as const)[i % 5] as string]
         : [mutate((sources[i % sources.length] as readonly [string, string])[0]), (sources[i % sources.length] as readonly [string, string])[1]];
-      let r: Converted | undefined;
-      expect(() => { r = convertTheme(text, name, 'Imported theme'); }).not.toThrow();
-      if (!r || !r.ok) continue;
+      // What a failure prints: enough to replay it (the seed and the case) and to read it (the file name and the input's start).
+      const where = `seed ${first}, case ${i}, ${name}: ${JSON.stringify(text.slice(0, 300))}`;
+      // Plain checks that throw with `where`: cheaper than an expect() per case, and the message names the seed and the case.
+      const fail = (what: string, e?: unknown): never => { throw new Error(`${what} (${where})${e === undefined ? '' : `: ${String(e)}`}`); };
+      let r: Converted;
+      try { r = convertTheme(text, name, 'Imported theme'); } catch (e) { return fail('convertTheme threw', e); }
+      if (!r.ok) continue;
       made++;
-      expect(IMPORT_FORMATS).toContain(r.format);
-      expect(() => readTheme(JSON.parse(serialise(r?.ok ? r.file : {})))).not.toThrow();
+      if (!IMPORT_FORMATS.includes(r.format)) fail(`unknown format ${r.format}`);
+      try { readTheme(JSON.parse(serialise(r.file))); } catch (e) { fail('its file does not read back', e); }
       // What it makes is the shape of format 2: never a value the theme check calls unsafe or unknown.
       const judged = readTheme(r.file);
-      if (!judged.ok) for (const issue of judged.issues) expect(['contrast', 'terminal-contrast', 'region-contrast', 'more'], JSON.stringify(issue)).toContain(issue.code);
+      if (!judged.ok) for (const issue of judged.issues) if (!['contrast', 'terminal-contrast', 'region-contrast', 'more'].includes(issue.code)) fail(`the theme check calls it ${JSON.stringify(issue)}`);
     }
-    expect(made).toBeGreaterThan(500);
-  });
+    expect(made, `seed ${first}`).toBeGreaterThan(500);
+  };
 });
 
 describe('words', () => {
