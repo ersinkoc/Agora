@@ -136,8 +136,13 @@ pub fn list(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
 pub const CHUNK: usize = 16 * 1024;
 /// How much of the binary is read from disk at a time, at most (and never more than the node's credit allows).
 pub const READ_AHEAD: u64 = 256 * 1024;
-/// A stream the node grants no credit for this long is ended (`PREVIEW_CLOSE_REASON_EXPIRED`).
+/// A stream the node grants no credit for this long, once it granted its first, is ended (`PREVIEW_CLOSE_REASON_EXPIRED`).
 pub const IDLE: Duration = Duration::from_secs(60);
+/// How long the hub waits for a node's first credit on a release stream before it ends it (`EXPIRED`, nothing sent) and gives the node's
+/// place back. Coupled with the node's wait for the hub's answer (`agora_node::updates::ANSWER_WAIT`, 30 s): it must not be longer, or a
+/// node that gave up on its `ReleaseFetch` has no stream to grant on and its place stays taken, so its retry gets `update.busy` (t-633
+/// O2; `crates/agora/tests/release_waits.rs` checks the two).
+pub const FIRST_CREDIT: Duration = Duration::from_secs(30);
 /// One binary is on the link this long at most.
 pub const MAX_STREAM: Duration = Duration::from_secs(30 * 60);
 /// Release streams the hub keeps open at once, every node together (each node one at a time).
@@ -242,7 +247,8 @@ async fn read_some(file: std::fs::File, want: usize) -> Option<(std::fs::File, V
 /// Sends the `size` bytes at `path` on `link` as the node's credit allows: nothing before its first `RELEASE_CREDIT`, then
 /// `RELEASE_DATA` frames of at most [`CHUNK`] on the link's low-priority queue (a full queue makes this wait: back-pressure), and
 /// `RELEASE_END` with the bytes sent (`bytes_from_target`) and why it ended: `CLOSED` when all went, `EXPIRED` when the node granted
-/// nothing for `idle` ([`IDLE`]) or the stream ran [`MAX_STREAM`], `TARGET_GONE` when the file could not be read whole. A node's `RELEASE_END`
+/// nothing for `first_credit` ([`FIRST_CREDIT`]) from the start or for `idle` ([`IDLE`]) after its first credit, or the stream ran
+/// [`MAX_STREAM`], `TARGET_GONE` when the file could not be read whole. A node's `RELEASE_END`
 /// or the stream's close ends it before the next read (at most one read, [`READ_AHEAD`], was on its way); [`MAX_STREAM`] is checked
 /// between reads, so a link that stops taking frames but stays open holds the node's place until it drops. The bytes never pass through the event store.
 pub async fn send_binary(
@@ -250,6 +256,7 @@ pub async fn send_binary(
     path: PathBuf,
     size: u64,
     slot: FetchSlot,
+    first_credit: Duration,
     idle: Duration,
 ) {
     use agora_protocol::frame::kinds::{RELEASE_CREDIT, RELEASE_DATA, RELEASE_END};
@@ -258,6 +265,8 @@ pub async fn send_binary(
     let _slot = slot;
     let started = tokio::time::Instant::now();
     let mut credit: u64 = 0;
+    // The node's first credit: until it comes the wait is `first_credit`, after it `idle`.
+    let mut granted = false;
     let mut sent: u64 = 0;
     let mut why = Why::Closed;
     let mut ended_by_node = false;
@@ -271,7 +280,7 @@ pub async fn send_binary(
     // Nothing goes before the node's first credit, an end included: until then the node may not hold the stream yet (it takes it
     // after the answer), so an early end would be lost. The loop below waits for it; a file that could not be opened waits here.
     if file.is_none() {
-        match tokio::time::timeout(idle, link.recv()).await {
+        match tokio::time::timeout(first_credit, link.recv()).await {
             Ok(Some(f)) if f.kind == RELEASE_END => ended_by_node = true,
             Ok(None) => ended_by_node = true,
             Ok(Some(_)) => {}
@@ -287,6 +296,7 @@ pub async fn send_binary(
                 Ok(Some(f)) if f.kind == RELEASE_CREDIT => {
                     if let Ok(c) = v1::PreviewCredit::decode(f.payload.as_slice()) {
                         credit = credit.saturating_add(u64::from(c.bytes));
+                        granted = true;
                     }
                 }
                 Ok(Some(f)) if f.kind == RELEASE_END => {
@@ -328,7 +338,8 @@ pub async fn send_binary(
             continue;
         }
         file = Some(open);
-        let wait = idle.min(MAX_STREAM.saturating_sub(started.elapsed()));
+        let wait = if granted { idle } else { first_credit }
+            .min(MAX_STREAM.saturating_sub(started.elapsed()));
         match tokio::time::timeout(wait, link.recv()).await {
             Err(_) => {
                 why = Why::Expired;
@@ -341,6 +352,7 @@ pub async fn send_binary(
             Ok(Some(f)) if f.kind == RELEASE_CREDIT => {
                 if let Ok(c) = v1::PreviewCredit::decode(f.payload.as_slice()) {
                     credit = credit.saturating_add(u64::from(c.bytes));
+                    granted = true;
                 }
             }
             Ok(Some(f)) if f.kind == RELEASE_END => {
@@ -381,7 +393,7 @@ pub fn begin_fetch(
         size: t.size,
         sha256: t.sha256,
     };
-    tokio::spawn(send_binary(link, path, t.size, slot, IDLE));
+    tokio::spawn(send_binary(link, path, t.size, slot, FIRST_CREDIT, IDLE));
     Ok(result)
 }
 
@@ -658,7 +670,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A node that grants nothing does not hold the stream: it ends as `EXPIRED` after `idle`, with nothing sent.
+    /// A node that grants nothing does not hold the stream: it ends as `EXPIRED` after the first-credit wait (not the longer idle one:
+    /// a node that gave up on its answer would otherwise keep its place, t-633 O2), with nothing sent, and the place is given back.
     #[tokio::test]
     async fn a_stream_the_node_grants_nothing_for_ends() {
         let dir = temp("releases-idle");
@@ -671,7 +684,21 @@ mod tests {
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
-        send_binary(link, path, t.size, slot, Duration::from_millis(50)).await;
+        let began = std::time::Instant::now();
+        send_binary(
+            link,
+            path,
+            t.size,
+            slot,
+            Duration::from_millis(50),
+            Duration::from_secs(30),
+        )
+        .await;
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "ended by the first-credit wait, not the idle one: {:?}",
+            began.elapsed()
+        );
         let end = next(&mut q).await.unwrap();
         assert_eq!((end.stream, end.kind), (stream, RELEASE_END));
         let end = v1::PreviewEnd::decode(end.payload.as_slice()).unwrap();
@@ -701,7 +728,7 @@ mod tests {
         let slot = hub.release_fetches().begin("n").unwrap();
         let link = hub.router().open_release_stream("n").unwrap();
         let stream = link.stream();
-        let task = tokio::spawn(send_binary(link, path, t.size, slot, IDLE));
+        let task = tokio::spawn(send_binary(link, path, t.size, slot, FIRST_CREDIT, IDLE));
         assert!(
             next(&mut q).await.is_none(),
             "nothing before the first credit"

@@ -2011,7 +2011,8 @@ that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_C
 `RELEASE_END` (25, an encoded `PreviewEnd`), never as events. The hub opens the stream on the node's link and sends nothing on it
 until the node's first `RELEASE_CREDIT`; it never sends more than the credit granted, in `RELEASE_DATA` frames of at most 16 KiB on
 the link's low-priority preview queue (a command to the node goes first), then `RELEASE_END` (`bytes_from_target` the bytes sent;
-`reason` `CLOSED` when the whole binary went, `EXPIRED` when the node granted nothing for 60 s or the stream ran 30 minutes,
+`reason` `CLOSED` when the whole binary went, `EXPIRED` when the node granted no first credit within 30 s (the node's own wait for
+the `ReleaseFetch` answer, so a node that gave up never keeps its place) or nothing for 60 s after one, or the stream ran 30 minutes,
 `TARGET_GONE` when the file could not be read whole) and the stream's close. A node's `RELEASE_END` or close ends it before the hub
 reads the next 256 KiB of the file, whatever credit is left; the 30 minutes are counted between reads, so a link that stops taking
 frames but stays open holds the node's place until the link drops. The hub

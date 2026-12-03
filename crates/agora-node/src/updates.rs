@@ -26,7 +26,9 @@ pub const FRAME_WAIT: Duration = Duration::from_secs(60);
 /// How long one release stream may take on the node, every frame together: the hub's own limit (30 minutes, docs/specs/protocol.md)
 /// and a margin. A hub that keeps sending within the credit but never finishes holds the node's one update no longer than this (t-633).
 pub const STREAM_DEADLINE: Duration = Duration::from_secs(35 * 60);
-/// How long the node waits for the hub's answer to `ReleaseList` or `ReleaseFetch`.
+/// How long the node waits for the hub's answer to `ReleaseList` or `ReleaseFetch`. Coupled with the hub's wait for the first credit on a
+/// release stream (`agora_hub::releases::FIRST_CREDIT`): the hub's must not be longer, or a node that gave up here leaves its place on
+/// the hub taken and its retry gets `update.busy` (t-633 O2; `crates/agora/tests/release_waits.rs` checks the two).
 pub const ANSWER_WAIT: Duration = Duration::from_secs(30);
 
 /// What the hub gives an update: its releases and one binary's stream (the uplink's `MeshOut`; a fake hub in tests).

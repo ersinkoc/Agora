@@ -202,10 +202,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - a release note that says plainly the agents end: at a quiet moment before updating, `agora down --agents` stops them and the old
     holder. After `agora` starts the new holder, they resume from their sessions where the kind can resume. It is not lossless;
   - a `doctor` check that names a running holder older than v3.
-- **A late `ReleaseFetch` answer keeps the node's fetch slot on the hub** (t-633 O2, ADR-0019 Amendment A): when the node's ask times out
-  (30 s, `updates::ANSWER_WAIT`) after the hub opened the stream, the hub's `FetchSlot` for that node stays until its first-credit idle
-  expiry (60 s), so a retry inside that window gets `update.busy`. Needs a congested link and heals itself; a fix would end the stream
-  when no credit comes before the node's own answer wait.
 
 - **The node's git in agent folders, what G019 left** (review of G019, 2026-12-02):
   - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or
