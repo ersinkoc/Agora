@@ -81,9 +81,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out
   command retains its timeout outcome.
 
-- **Legacy SSH install signature coverage** (t-746). Add an SSH install fixture using a real companion signature for a release older
-  than 0.3.50. Updater fixtures cover companion signatures.
-
 - **A focus-stealing plugin once kept the safe-mode key from the window in Google Chrome 158** (mac, 2026-12-01): in
   `scripts/e2e-plugin-sandbox.mjs`'s stealer case (an inert frame calling `window.focus()` every 20 ms), Chrome 158 on macOS takes the
   keyboard only now and then and the window takes it back, so the frame is not stopped (`STEALS_STOPPED` is never reached). In one run
