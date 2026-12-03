@@ -1038,6 +1038,8 @@ interrupted-section-short = Durdu
 interrupted-hint = Bunlar makine durduğunda çalışıyordu.
 interrupted-note = Makinesi durduğunda çalışıyordu. Devam Et, konuşmasını aynı klasörde sürdürür.
 interrupted-note-new = Makinesi durduğunda çalışıyordu. Konuşması sürdürülemiyor; Yeniden Başlat aynı klasörde yeni bir konuşma açar.
+# needs a native read
+interrupted-state = Makinesiyle birlikte durdu
 interrupted-note-running = Makinenin yeniden başlamasından önceki işlemi hâlâ çalışıyor. Önce durdurun; sonra devam ettirilebilir. Ya da çalışmaya bırakın.
 action-stop-old = Durdur
 action-resume = Devam Et

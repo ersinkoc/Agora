@@ -7,6 +7,7 @@ import { endedWithError, shownExitCode, type AgentTileModel, type ResumeAction }
 import { ago, duration } from '../net/time';
 import { Icon } from './Icon';
 import { StateMark } from './StateBadge';
+import { StatusMark } from './kit';
 import { visible } from '../net/hidden';
 
 // What a closed agent leaves behind: how it ended, how long it ran, what it changed and how many tokens it used. Its terminal is gone, so this is shown
@@ -52,16 +53,18 @@ export function ClosedSummary({ agent, now, source, onReview, onHistory, onFiles
   // The node sends exit code 1 when it does not know how the last process ended (#902); its notice then has none, and neither has this.
   const code = gaveUp && gaveUp.params?.exit_code === undefined ? undefined : shownExitCode(agent);
   const failed = endedWithError(agent);
+  const stopped = !!agent.interrupted && !failed;
   const ran = agent.startedMs && agent.endedMs ? duration(agent.endedMs - agent.startedMs) : undefined;
   const changes = agent.filesChanged ?? 0;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto p-6">
       <div className="mx-auto grid max-w-xl gap-4">
         <div className="flex items-start gap-3">
-          <span className={failed ? undefined : 'text-finished'}><StateMark state="finished" failed={failed} /></span>
+          {/* An agent stopped with its machine did not finish: a neutral mark and its own words (real-machine run 2026-12-03, RM-20). */}
+          {stopped ? <StatusMark state="idle" label={t('interrupted-state')} /> : <span className={failed ? undefined : 'text-finished'}><StateMark state="finished" failed={failed} /></span>}
           <div className="min-w-0">
             <h2 className="m-0 text-base normal-case tracking-normal text-ink">{visible(agent.name)}</h2>
-            <p className={`m-0 ${failed ? 'text-ink' : 'text-finished'}`}>{failed ? t(code === undefined ? 'closed-failed-signal' : 'closed-failed', { code: code ?? 0 }) : t('closed-ok')}</p>
+            <p className={`m-0 ${failed ? 'text-ink' : stopped ? 'text-muted' : 'text-finished'}`}>{failed ? t(code === undefined ? 'closed-failed-signal' : 'closed-failed', { code: code ?? 0 }) : stopped ? t('interrupted-state') : t('closed-ok')}</p>
           </div>
         </div>
         {gaveUp && <p className="m-0" data-gave-up>{noticeText(gaveUp, t)}</p>}

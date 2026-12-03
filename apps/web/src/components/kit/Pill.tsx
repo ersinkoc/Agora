@@ -26,11 +26,13 @@ export function StatusPill({ state, failed }: { state: UiState; failed?: boolean
 }
 
 // The state's shape alone, in its kit colour (failed in red), for dense rows and counts; its word stays for screen readers.
-export function StatusMark({ state, failed }: { state: UiState; failed?: boolean }) {
+// `label`: words of its own for the shape (an agent stopped with its machine is drawn idle and says so, not "Idle").
+export function StatusMark({ state, failed, label }: { state: UiState; failed?: boolean; label?: string }) {
+  const words = label ?? t(failed ? 'fleet-failed' : `state-${state}`);
   return (
-    <span className={`kit-mark kit-tone-${failed ? 'danger' : stateTone(state)}`} title={t(failed ? 'fleet-failed' : `state-${state}`)}>
+    <span className={`kit-mark kit-tone-${failed ? 'danger' : stateTone(state)}`} title={words}>
       <Mark state={state} failed={failed} />
-      <span className="sr-only">{t(failed ? 'fleet-failed' : `state-${state}`)}</span>
+      <span className="sr-only">{words}</span>
     </span>
   );
 }

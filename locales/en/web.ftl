@@ -1071,6 +1071,7 @@ interrupted-section-short = Stopped
 interrupted-hint = These were running when the machine stopped.
 interrupted-note = It was running when its machine stopped. Resume continues its conversation in the same folder.
 interrupted-note-new = It was running when its machine stopped. Its conversation cannot be continued; Start again opens a new one in the same folder.
+interrupted-state = Stopped with its machine
 interrupted-note-running = Its process from before the machine's restart is still running. Stop it first; then it can be resumed. Or leave it running.
 action-stop-old = Stop it
 action-resume = Resume

@@ -1,0 +1,45 @@
+// @vitest-environment jsdom
+// Real-machine run 2026-12-03 (RM-20): an agent stopped together with its machine read "Finished" beside its Resume or Start again
+// button. It did not finish: the Agents list and its pane say it stopped with its machine, with a neutral mark, never the green check.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { MachineModel } from '../net/view';
+import { ClosedSummary } from './ClosedSummary';
+import { Explorer } from './Explorer';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+
+let host: HTMLElement;
+let root: Root;
+beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
+afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+const noop = () => {};
+const stopped: AgentTileModel = { id: 'white/agent-2', name: 'shell · rose', kind: 'shell', accent: 'var(--agent-rose)', machine: 'white', machineId: 'white', workspace: '/w', project: 'proj', preview: '',
+  state: 'finished', closed: true, endedMs: Date.now() - 60_000, interrupted: { resumable: true, stillRunning: false } };
+const done: AgentTileModel = { ...stopped, id: 'white/agent-3', name: 'shell · mint', interrupted: undefined, exitCode: 0 };
+const machines = [{ id: 'white', name: 'white', os: 'windows', online: true, agentsRunning: 0, lastSeenMs: Date.now() }] as MachineModel[];
+
+describe('an agent stopped with its machine', () => {
+  it('is not called Finished in the Agents list', () => {
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={[stopped]} machines={machines} open={[]} current=""
+      projects={[]} project="" onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} onResume={noop} />));
+    expect(host.textContent).toContain('Resume');
+    expect(host.textContent).toContain('Stopped with its machine');
+    expect(host.textContent).not.toContain('Finished');
+    expect(host.querySelector('.kit-tone-finished')).toBeNull();
+  });
+
+  it('is not called Finished in its pane, while one that ended is', () => {
+    act(() => root.render(<ClosedSummary agent={stopped} now={Date.now()} onDismiss={noop} onResume={noop} />));
+    expect(host.querySelector('h2')?.nextElementSibling?.textContent).toBe('Stopped with its machine');
+    expect(host.textContent).not.toContain('Finished');
+    expect(host.querySelector('.text-finished')).toBeNull();
+    act(() => root.render(<ClosedSummary agent={done} now={Date.now()} onDismiss={noop} />));
+    expect(host.textContent).toContain('Finished');
+  });
+});
