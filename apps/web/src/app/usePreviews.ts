@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { askEntry, forwardOf, signPreviewOpen, type Forward } from '../net/preview';
 import { ownsMachines, type PersonRole } from '../net/role';
 import type { Live } from '../net/live';
@@ -9,10 +9,14 @@ import type { HubConnection } from '../net/session';
 // ADR-0088: the Preview pane. The forwards each machine had open when this window connected (asked once per machine), joined with
 // what the machines announce since (the hub sends a forward's changes to the person who opened it); open, close and enter.
 // `onlineNodes` as for `useKnownKinds`. Undefined while previews are not allowed here (not an owner, not connected, no hub).
+// The machines are asked only once the Preview pane is shown in this window (`want`): every `PreviewList` is a row in Activity, and a
+// window that never shows the pane has no use for the answer (real-machine run 2026-12-03: the rows crowded out real actions).
 export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string) {
   const viewed = live !== undefined;
   const [listedForwards, setListedForwards] = useState<Forward[]>([]);
   const askedForwards = useRef(new Set<string>());
+  const [wanted, setWanted] = useState(false);
+  const want = useCallback(() => setWanted(true), []);
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
   useEffect(() => {
     if (!mayPreview || !api) {
@@ -20,6 +24,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
       setListedForwards([]);
       return;
     }
+    if (!wanted) return;
     let stop = false;
     // As for the kinds (`useKnownKinds`): what this run asked and was not answered is asked again by the next run.
     const pending = new Set<string>();
@@ -35,7 +40,7 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
       }, () => { pending.delete(node); if (!stop) askedForwards.current.delete(node); });
     }
     return () => { stop = true; for (const node of pending) askedForwards.current.delete(node); };
-  }, [mayPreview, api, onlineNodes]);
+  }, [mayPreview, api, onlineNodes, wanted]);
   // A forward that passes its end without a word from its machine leaves the pane then: one timer to the earliest end.
   const [previewTick, setPreviewTick] = useState(0);
   const previews = useMemo(() => {
@@ -69,9 +74,10 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
           catch (e) { return failure(e).code; }
         },
         enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
+        want,
       },
     };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want]); // eslint-disable-line react-hooks/exhaustive-deps
   const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
   useEffect(() => {
     if (!Number.isFinite(nextPreviewEnd)) return;

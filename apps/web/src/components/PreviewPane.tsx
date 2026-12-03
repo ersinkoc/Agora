@@ -53,6 +53,8 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const currentKey = current ? keyOf(current) : undefined;
   const hostname = state?.hostname;
   const hasActions = !!actions;
+  // Shown: now the machines are asked which forwards they hold (`usePreviews`).
+  useEffect(() => { if (hasActions) actionsRef.current?.want?.(); }, [hasActions]);
   useEffect(() => {
     const f = currentRef.current;
     const act = actionsRef.current;

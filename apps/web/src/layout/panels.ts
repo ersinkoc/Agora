@@ -117,6 +117,8 @@ export interface PreviewActions {
   readonly open: (node: string, port: number, expiresSeconds: number) => Promise<{ ok: true; forward: Forward } | { ok: false; code: string; reason: string }>;
   readonly close: (forward: Forward) => Promise<string | undefined>;
   readonly enter: (forward: Forward) => Promise<EntryResult>;
+  /** The pane is shown: the window asks the machines for the forwards they hold (once), not before. */
+  readonly want?: () => void;
 }
 
 /** Reading what a node holds for an agent, each undefined when this window cannot (no hub, an older one). Reads only. */

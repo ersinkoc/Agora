@@ -57,6 +57,15 @@ describe('the Preview pane', () => {
     expect(a.open).toHaveBeenCalledWith('mac', 5173, 8 * 3600);
   });
 
+  it('asks for the open forwards when it is shown, once', async () => {
+    const want = vi.fn();
+    await render(undefined, undefined);
+    expect(want).not.toHaveBeenCalled();
+    await render(state(), actions({ want }));
+    await render(state({ forwards: [fwd()] }), actions({ want }));
+    expect(want).toHaveBeenCalledTimes(1);
+  });
+
   it("enters a forward this browser opened in a sandboxed frame on the forward's origin", async () => {
     const a = actions();
     await render(state({ forwards: [fwd()] }), a);

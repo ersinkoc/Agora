@@ -112,7 +112,7 @@ The **Preview** panel (`apps/web/src/components/PreviewPane.tsx`): the forwards 
 listed with Close only), entered through `POST /api/preview/enter` into a frame on the forward's own origin, with its address, reload,
 a new tab (a fresh entry), three widths and Close; opening a port signs `PreviewOpen` with this device (`preview-action-v1`);
 `PreviewSuggested` is a card with an Open button. The forwards open before the window connected come from one `PreviewList` per
-machine; `PreviewChanged` keeps them current.
+machine, asked when the pane is first shown in that window (each one is an Activity row); `PreviewChanged` keeps them current.
 
 ## Not decided by the ADR (left open for the next steps)
 - How the per-forward token is minted and presented to the preview origin (an HTTP surface, not a protocol message here).
