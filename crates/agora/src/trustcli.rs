@@ -20,22 +20,78 @@ use agora_protocol::v1::DeviceInfo;
 
 use crate::{home, Opts, Say};
 
-/// t-621: `--data` given the Agora home instead of its `data` folder would write a file the node never reads. A node's data folder
-/// holds no `data` folder of its own, so one that does is refused, naming the folder meant. Says so and returns the exit code.
-pub(crate) fn refuse_home_as_data(say: &Say, o: &Opts) -> Option<ExitCode> {
+/// What a node's data folder can hold before anything else: the lock a node that ran there keeps, and what these commands and
+/// `agora node enroll` write before its first start.
+const NODE_DATA_FILES: [&str; 4] = [
+    agora_node::daemon::HOME_LOCK_FILE,
+    TRUSTED_DEVICES_FILE,
+    device_trust::REVOCATIONS_FILE,
+    agora_node::link_state::FILE,
+];
+
+/// t-621: `--data` must name a node's data folder, or the trust file goes where no node reads it. The Agora home (it holds a `data`
+/// folder, which a data folder never does) is refused naming the folder meant. So is anything else that is there but is no data
+/// folder: a file, or a folder (a link is judged by what it points at, as creating the folder would be) that holds things, none of
+/// them [`NODE_DATA_FILES`]. A folder that is missing (it is made) or empty is taken: a data folder looks so before its node's first
+/// start. Says so and returns the exit code.
+pub(crate) fn refuse_wrong_data_folder(say: &Say, o: &Opts) -> Option<ExitCode> {
     let dir = o.data.as_ref()?;
     let meant = dir.join("data");
-    if !meant.is_dir() {
+    if meant.is_dir() {
+        say.err(
+            key!("cli-trust-not-data-folder"),
+            &[
+                ("dir", dir.display().to_string().into()),
+                ("meant", meant.display().to_string().into()),
+            ],
+        );
+        return Some(ExitCode::from(2));
+    }
+    let taken = match std::fs::metadata(dir) {
+        // Nothing there (a link to nothing is something: making the folder would fail on it).
+        Err(_) => std::fs::symlink_metadata(dir).is_err(),
+        Ok(m) if !m.is_dir() => false,
+        Ok(_) => std::fs::read_dir(dir).is_ok_and(|mut entries| {
+            let names: Vec<_> = entries
+                .by_ref()
+                .filter_map(Result::ok)
+                .map(|e| e.file_name())
+                .collect();
+            names.is_empty() || NODE_DATA_FILES.iter().any(|f| names.iter().any(|n| n == f))
+        }),
+    };
+    if taken {
         return None;
     }
     say.err(
-        key!("cli-trust-not-data-folder"),
-        &[
-            ("dir", dir.display().to_string().into()),
-            ("meant", meant.display().to_string().into()),
-        ],
+        key!("cli-trust-unknown-data-folder"),
+        &[("dir", dir.display().to_string().into())],
     );
     Some(ExitCode::from(2))
+}
+
+/// Whether `--data` names a folder that is not there yet, so the write that follows makes it.
+fn data_folder_missing(o: &Opts) -> bool {
+    o.data
+        .as_ref()
+        .is_some_and(|d| std::fs::symlink_metadata(d).is_err())
+}
+
+/// After a write that made `--data`'s folder: says where the trust file now is, since a mistyped folder looks just like a new data
+/// folder and a node reads it only if it runs with that folder.
+fn say_if_made(say: &Say, o: &Opts, was_missing: bool) {
+    let (true, Some(dir)) = (was_missing, o.data.as_ref()) else {
+        return;
+    };
+    if dir.is_dir() {
+        say.out(
+            key!("cli-trust-made-data-folder"),
+            &[
+                ("dir", dir.display().to_string().into()),
+                ("file", trust_file(o).display().to_string().into()),
+            ],
+        );
+    }
 }
 
 fn trust_file(o: &Opts) -> PathBuf {
@@ -47,7 +103,7 @@ fn trust_file(o: &Opts) -> PathBuf {
 
 /// `agora node trust ...`
 pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
-    if let Some(code) = refuse_home_as_data(say, o) {
+    if let Some(code) = refuse_wrong_data_folder(say, o) {
         return code;
     }
     if o.from_hub {
@@ -67,6 +123,7 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
         return bad(say);
     }
     let file = trust_file(o);
+    let was_missing = data_folder_missing(o);
     let result = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -76,6 +133,7 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
         Ok(overridden) => {
             say.out(key!("cli-trusted"), &[("id", id.clone().into())]);
             say_overridden(say, id, &overridden);
+            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -87,21 +145,24 @@ pub fn node_trust(say: &Say, o: &Opts) -> ExitCode {
 
 /// `agora node untrust DEVICE_ID`
 pub fn node_untrust(say: &Say, o: &Opts) -> ExitCode {
-    if let Some(code) = refuse_home_as_data(say, o) {
+    if let Some(code) = refuse_wrong_data_folder(say, o) {
         return code;
     }
     let (Some(id), None) = (o.positional.first(), o.positional.get(1)) else {
         return bad(say);
     };
     let file = trust_file(o);
+    let was_missing = data_folder_missing(o);
     let _ = file.parent().map(std::fs::create_dir_all);
     match device_trust::untrust(&file, id, agora_node::grants::now_ms()) {
         Ok(true) => {
             say.out(key!("cli-untrusted"), &[("id", id.clone().into())]);
+            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Ok(false) => {
             say.out(key!("cli-untrust-unknown"), &[("id", id.clone().into())]);
+            say_if_made(say, o, was_missing);
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -375,6 +436,7 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
         }
         return ExitCode::SUCCESS;
     };
+    let was_missing = data_folder_missing(o);
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -407,6 +469,7 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
             }
         }
     }
+    say_if_made(say, o, was_missing);
     code
 }
 

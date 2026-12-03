@@ -1135,6 +1135,127 @@ fn the_injected_mcp_config_launches_a_working_mesh_server() {
 }
 
 #[test]
+fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
+    // t-621's rest: `--data` given any other folder that already holds things, none of them a node's, wrote a trust file no node
+    // reads. A folder that is missing or empty (a data folder before its node's first start) or holds a node's files is still taken.
+    let root = std::env::temp_dir().join(format!("agora-trustdata-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let key = format!("04{}", "ab".repeat(64));
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+            .args(args)
+            .env("AGORA_HOME", root.join("home"))
+            .env("AGORA_LANG", "en")
+            .output()
+            .unwrap()
+    };
+    let enroll = |dir: &str| -> Vec<String> {
+        [
+            "node",
+            "enroll",
+            "--hub",
+            "wss://localhost:1",
+            "--ca",
+            "-",
+            "--code",
+            "x",
+            "--id",
+            "laptop",
+            "--data",
+            dir,
+        ]
+        .map(String::from)
+        .to_vec()
+    };
+    // Refused, nothing written: a folder of other things, the same reached through a link, and a file.
+    let other = root.join("photos");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(other.join("cat.jpg"), b"x").unwrap();
+    let file = root.join("notes.txt");
+    std::fs::write(&file, b"x").unwrap();
+    let mut refused = vec![other.clone(), file.clone()];
+    #[cfg(unix)]
+    {
+        let link = root.join("link-to-photos");
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        refused.push(link);
+    }
+    for dir in &refused {
+        let d = dir.to_str().unwrap();
+        for args in [
+            vec!["node", "trust", "phone", key.as_str(), "--data", d],
+            vec!["node", "untrust", "phone", "--data", d],
+            vec!["node", "trust", "--from-hub", "--data", d],
+        ]
+        .into_iter()
+        .map(|a| a.into_iter().map(String::from).collect::<Vec<_>>())
+        .chain([enroll(d)])
+        {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            let out = run(&args);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+            assert!(
+                err.contains("not a node's data folder") && err.contains(d),
+                "{args:?}: {err}"
+            );
+        }
+    }
+    assert_eq!(
+        std::fs::read_dir(&other).unwrap().count(),
+        1,
+        "nothing written beside the photo"
+    );
+    // Taken: a folder that does not exist yet (made, and the trust file's place said), an empty one, one a node ran on.
+    let fresh = root.join("fresh-data");
+    let out = run(&[
+        "node",
+        "trust",
+        "phone",
+        &key,
+        "--data",
+        fresh.to_str().unwrap(),
+    ]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success(),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let trust_file = fresh.join("trusted-devices");
+    assert!(trust_file.exists());
+    assert!(
+        said.contains(&trust_file.display().to_string()),
+        "the new folder's trust file is named: {said}"
+    );
+    let empty = root.join("empty-data");
+    std::fs::create_dir_all(&empty).unwrap();
+    let ran = root.join("ran-data");
+    std::fs::create_dir_all(&ran).unwrap();
+    std::fs::write(ran.join("data.lock"), b"").unwrap();
+    for dir in [&empty, &ran, &fresh] {
+        let out = run(&[
+            "node",
+            "trust",
+            "tablet",
+            &key,
+            "--data",
+            dir.to_str().unwrap(),
+        ]);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{dir:?}: {said}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(dir.join("trusted-devices").exists(), "{dir:?}");
+        assert!(!said.contains("did not exist"), "{dir:?} was there: {said}");
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn trust_given_the_agora_home_as_data_refuses_and_names_the_data_folder() {
     // t-621: `--data` given the Agora home (which holds `data/`) used to write `<home>/trusted-devices`, which the node never reads,
     // and say the device could now answer approvals.

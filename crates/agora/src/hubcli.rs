@@ -2794,8 +2794,8 @@ pub fn node_enroll(say: &Say, o: &Opts) -> ExitCode {
         say.err(key!("cli-usage"), &[]);
         return ExitCode::from(2);
     }
-    // t-673: the devices trusted at enrolment go to `--data`'s trust file; the Agora home given there is refused before anything.
-    if let Some(code) = crate::trustcli::refuse_home_as_data(say, o) {
+    // t-673: the devices trusted at enrolment go to `--data`'s trust file; a folder that is no data folder is refused before anything.
+    if let Some(code) = crate::trustcli::refuse_wrong_data_folder(say, o) {
         return code;
     }
     // `--code -` reads the code from the first line of standard input and `--ca -` the certificate from the rest of it (how `hub ssh

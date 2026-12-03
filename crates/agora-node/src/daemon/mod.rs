@@ -750,7 +750,7 @@ pub struct Node {
 
 /// In the node's data folder: the file a running node holds locked (F2040), so a second node on the same folder fails before it acts.
 /// Not the front door's `run/node.lock`, which names the node's supervisor and is not taken by `agora node run` itself.
-const HOME_LOCK_FILE: &str = "data.lock";
+pub const HOME_LOCK_FILE: &str = "data.lock";
 
 /// F2040: how long a start waits for [`HOME_LOCK_FILE`]. A process forked from one whose node held it keeps that lock until it runs its
 /// own program (a moment), so a node started right after another stopped may find it still held; a running node holds it for good.

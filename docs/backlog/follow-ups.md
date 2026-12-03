@@ -58,9 +58,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of about ten, Control+Alt+Shift+S then did not open safe mode (`at /#/demo`, frame not stopped, `__keys` empty before the key). The
   script now judges "keeps the keyboard" over a second of samples; it passed 5 of 5 in Chrome and 3 of 3 in WebKit after that. If it
   comes back, count a steal on the key itself as well (a key reaching an inert frame).
-- **`--data` given some other wrong folder** (t-621, narrowed by t-673): `agora node trust|untrust|enroll` now refuse the Agora home given
-  as `--data` (it holds `data/`), naming the folder meant. Any other folder, also a mistyped one, is still taken and its trust file
-  written, because a node's data folder before its first start is empty too; telling them apart needs a marker the node writes.
+- **`--data` given a mistyped folder that does not exist yet** (t-621, narrowed by t-673 and 2026-12-03): `agora node
+  trust|untrust|enroll` refuse the Agora home given as `--data`, a file, and a folder that holds things but none of a node's files
+  (`data.lock`, `trusted-devices`, `device-revocations`, `hub-link`), a link judged by its target. A missing folder is still made, as a
+  data folder before its node's first start; the command then names the trust file it wrote there. Telling a mistyped new folder from
+  a real one would need the node's configured data folder, which these commands do not know.
 - **GitHub unconfirmed reviews and comments** (ADR-0143): an unknown review or comment still blocks further writes to the item.
   Find a provider receipt that uniquely attributes the attempt before marking it observed. Close and reopen can use the issue state.
 - **A long first message may end as `typed` with Claude Code** (ADR-0145, t-602, 2026-12-01): Claude Code folds a long paste into a
