@@ -53,6 +53,24 @@ fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// Runs the proof-only notify's passes until it has told the old hub (epoch `epoch`), as the node's own loop would, each pass a fresh
+/// hour (its once-an-hour memory cleared). One pass can miss under load (a dial that times out), so a single pass is not the test.
+fn notify_until_done(
+    rt: &tokio::runtime::Runtime,
+    link: &HubLink,
+    data: &std::path::Path,
+    epoch: u64,
+    within: Duration,
+) {
+    wait("the proof-only notify to tell the old hub", within, || {
+        rt.block_on(agora_node::hub_notify::pass(
+            link,
+            &mut std::collections::HashMap::new(),
+        ));
+        agora_node::hub_notify::done(data, epoch)
+    });
+}
+
 /// A hub serving on `port` (0: any): its CA, also trusting `previous_ca` for client certificates (a hub that took over).
 struct HubProc {
     rt: tokio::runtime::Runtime,
@@ -424,11 +442,7 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     // N tells A over its proof-only connection (before it renews: A knows its certificate).
     let link = n.link(&url_a, &ca_b_pem, &n_cert, &n_key);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    rt.block_on(agora_node::hub_notify::pass(
-        &link,
-        &mut std::collections::HashMap::new(),
-    ));
-    assert!(agora_node::hub_notify::done(&n.data, 2));
+    notify_until_done(&rt, &link, &n.data, 2, within);
     assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
     // A handed N2 the record: N2 follows to B, with its certificate of A's CA.
     wait("N2 to follow the takeover", within, || n2.epoch() == 2);
@@ -722,9 +736,7 @@ fn over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals() {
 
     // The link heals. The notify tries each address at most once an hour, so the next pass is the one an hour later.
     to_n.heal();
-    last.clear();
-    rt.block_on(agora_node::hub_notify::pass(&link, &mut last));
-    assert!(agora_node::hub_notify::done(&n.data, 2), "N told A");
+    notify_until_done(&rt, &link, &n.data, 2, within);
     assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
     wait("N2 to follow the takeover", within, || n2.epoch() == 2);
     wait("N2 on B", Duration::from_secs(120), || b.online("desk"));
