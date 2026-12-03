@@ -1,9 +1,9 @@
 # The terminal client (ADR-0043). UI vocabulary: machines, "Needs you", "Finished" (docs/ux/visual-language.md).
 tui-connecting = Connecting to { $hub }…
 tui-lost = The connection to { $hub } was lost. Trying again…
-tui-signin-failed-local = Could not sign in to this machine's hub. Run `agora` again; `agora status` shows whether it is running and where its log is.
-tui-signin-failed = The hub did not accept the code. Make a new one with "agora hub login".
-tui-need-hub = Tell me where your hub is: run this on the hub's machine, or pass --hub HOST:PORT --ca FILE --code CODE.
+tui-signin-failed-local = Could not sign in to Agora on this machine. Run `agora` again; `agora status` shows whether it is running and where its log is.
+tui-signin-failed = Your Agora did not accept the code. Make a new one with "agora hub login".
+tui-need-hub = Tell me where your Agora is: run this on the machine it runs on, or pass --hub HOST:PORT --ca FILE --code CODE.
 tui-quit-hint = Ctrl-C to quit
 tui-header = Agora · { $online } of { $total } machines online · { $agents } agents running
 tui-attention = Needs you
@@ -121,7 +121,7 @@ tui-start-group-untested = Untested (from the ACP registry, not yet tried in Ago
 tui-start-none = No agent is installed on { $machine }.
 tui-start-signed-only = { $name } downloads its program when it starts, so the machine starts it only when this device signs the start: press f and choose its folder.
 tui-start-missing-item = { $name } (`{ $program }`)
-tui-start-missing = Not found on this machine: { $names }. The machine cannot find their programs in its PATH. Install them there, or start the node from a terminal where they run.
+tui-start-missing = Not found on this machine: { $names }. The machine cannot find their programs in its PATH. Install them there, or start Agora on that machine from a terminal where they run.
 tui-start-nowhere = No machine with a project is online.
 tui-started = Started { $agent }.
 tui-helper-started = Started Helper: { $agent }.
@@ -312,7 +312,7 @@ tui-review-keys = ↑↓ scroll · Space / b a page · g / G top / end · q or E
 tui-review-keys-unread = ↑↓ scroll · n / p pick a file not shown · Enter read it alone · q or Esc back
 tui-review-read-failed = Could not read that file alone ({ $code }).
 tui-review-read-unnamed = This file's name cannot be sent to the machine; open it in the web window.
-tui-review-nowhere = This agent has no folder or worktree to show changes for.
+tui-review-nowhere = This agent has no folder or workspace to show changes for.
 tui-review-failed = Could not read its changes ({ $code }).
 tui-app-cmd-ask = Ask your other devices to approve this terminal (a)
 tui-app-cmd-devices = Approve a device that waits (v)
@@ -771,7 +771,7 @@ tui-ago = { $unit ->
         [h] { $n } h
        *[d] { $n } d
     } ago
-tui-map-hub = Hub · { $machines ->
+tui-map-hub = Your Agora · { $machines ->
         [one] 1 machine
        *[other] { $machines } machines
     } · { $agents ->
@@ -827,7 +827,7 @@ tui-report-keys-read = q back
 tui-report-only = Only a task in Review has a report to read.
 tui-report-read-failed = The report could not be read. Try again.
 tui-report-failed = The board refused this ({ $code }).
-tui-report-forbidden = Only the hub's owner reads and decides reports.
+tui-report-forbidden = Only your Agora's owner reads and decides reports.
 tui-report-accepted = Accepted: the task is done.
 tui-report-returned = Returned: the task is back in Backlog.
 # M8.9: task handoff deliveries on the terminal client's board (ADR-0121).
@@ -878,7 +878,7 @@ tui-settings-paused-shared = Paused: this project is on one machine only.
 tui-settings-paused = Paused for now.
 tui-settings-hint = Mark a task in the Backlog with m to offer it. An agent that acts without asking never takes one.
 tui-settings-keys = ↑↓ choose · Enter or Space change · q back
-tui-settings-forbidden = Only the hub's owner changes a board's settings.
+tui-settings-forbidden = Only your Agora's owner changes a board's settings.
 tui-settings-saved = Saved.
 tui-board-offered = offered to idle agents
 tui-board-offered-now = Offered to idle agents.
@@ -887,7 +887,7 @@ tui-board-unoffered-now = No longer offered to idle agents.
 tui-layout-conversation-terminal = This agent works in a terminal: show it in an agent or terminal pane.
 # M8.9: the Files and File manager panels in the terminal client.
 tui-panel-files-asking = Asking its machine for the folder…
-tui-panel-files-nowhere = This agent has no folder or worktree to list.
+tui-panel-files-nowhere = This agent has no folder or workspace to list.
 tui-panel-files-changed = changed
 tui-panel-files-open = o in the agent list browses the files.
 tui-manager-name = Name

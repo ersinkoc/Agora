@@ -1,9 +1,12 @@
 # Terminal istemcisi (ADR-0043). Arayüz sözlüğü: makine, "Sizi bekliyor", "Bitti" (docs/ux/visual-language.md).
 tui-connecting = { $hub } adresine bağlanılıyor…
 tui-lost = { $hub } ile bağlantı koptu. Yeniden deneniyor…
-tui-signin-failed-local = Bu makinenin hub'ında oturum açılamadı. `agora` komutunu yeniden çalıştırın; `agora status` çalışıp çalışmadığını ve günlüğünün yerini gösterir.
-tui-signin-failed = Hub kodu kabul etmedi. "agora hub login" ile yeni bir kod alın.
-tui-need-hub = Hub'ınızın adresini belirtin: bu komutu hub'ın çalıştığı makinede çalıştırın ya da --hub ADRES:PORT --ca DOSYA --code KOD verin.
+# t-935: changed with the English text; needs a native read.
+tui-signin-failed-local = Bu makinedeki Agora'da oturum açılamadı. `agora` komutunu yeniden çalıştırın; `agora status` çalışıp çalışmadığını ve günlüğünün yerini gösterir.
+# t-935: changed with the English text; needs a native read.
+tui-signin-failed = Agora'nız kodu kabul etmedi. "agora hub login" ile yeni bir kod alın.
+# t-935: changed with the English text; needs a native read.
+tui-need-hub = Agora'nızın nerede olduğunu belirtin: bu komutu onun çalıştığı makinede çalıştırın ya da --hub ADRES:PORT --ca DOSYA --code KOD verin.
 tui-quit-hint = Çıkmak için Ctrl-C
 tui-header = Agora · { $total } makineden { $online } tanesi çevrimiçi · { $agents } ajan çalışıyor
 tui-attention = Sizi bekliyor
@@ -116,7 +119,8 @@ tui-start-group-untested = Denenmedi (ACP kayıt defterinden, henüz Agora'da de
 tui-start-none = { $machine } makinesinde kurulu bir ajan yok.
 tui-start-signed-only = { $name } başlarken programını indirir; bu yüzden makine onu yalnızca bu cihaz başlatmayı imzaladığında başlatır: f tuşuna basın ve klasörünü seçin.
 tui-start-missing-item = { $name } (`{ $program }`)
-tui-start-missing = Bu makinede bulunamadı: { $names }. Makine bu programları PATH içinde bulamıyor. Onları oraya kurun ya da düğümü bu programların çalıştığı bir terminalden başlatın.
+# t-935: changed with the English text; needs a native read.
+tui-start-missing = Bu makinede bulunamadı: { $names }. Makine bu programları PATH içinde bulamıyor. Onları oraya kurun ya da o makinedeki Agora'yı bu programların çalıştığı bir terminalden başlatın.
 tui-start-nowhere = Projesi olan çevrimiçi bir makine yok.
 tui-started = { $agent } başlatıldı.
 tui-helper-started = Yardımcı başlatıldı: { $agent }.
@@ -287,7 +291,8 @@ tui-review-keys = ↑↓ kaydır · Boşluk / b bir sayfa · g / G baş / son ·
 tui-review-keys-unread = ↑↓ kaydır · n / p gösterilmeyen bir dosya seç · Enter yalnız onu oku · q ya da Esc geri
 tui-review-read-failed = Bu dosya tek başına okunamadı ({ $code }).
 tui-review-read-unnamed = Bu dosyanın adı makineye gönderilemiyor; web penceresinde açın.
-tui-review-nowhere = Bu ajanın değişikliklerini gösterecek bir klasörü ya da worktree'si yok.
+# t-935: changed with the English text; needs a native read.
+tui-review-nowhere = Bu ajanın değişikliklerini gösterecek bir klasörü ya da çalışma alanı yok.
 tui-review-failed = Değişiklikleri okunamadı ({ $code }).
 tui-app-cmd-ask = Bu terminalin onayını diğer cihazlarından iste (a)
 tui-app-cmd-devices = Bekleyen bir cihazı onayla (v)
@@ -727,7 +732,8 @@ tui-ago = { $unit ->
         [h] { $n } sa
        *[d] { $n } gün
     } önce
-tui-map-hub = Hub · { $machines } makine · { $agents } ajan
+# t-935: changed with the English text; needs a native read.
+tui-map-hub = Agora'nız · { $machines } makine · { $agents } ajan
 tui-map-traffic = { $count } mesaj
 # M8.9: the Usage panel in the terminal client (no money anywhere; plan limits as the tools reported them, ADR-0091).
 tui-usage-none = Henüz kullanım yok. Ajanlar bildirdiğinde token, bağlam ve plan limitleri burada görünür.
@@ -765,7 +771,8 @@ tui-report-keys-read = q geri
 tui-report-only = Okunacak raporu yalnızca İnceleme'deki bir görev taşır.
 tui-report-read-failed = Rapor yüklenemedi. Tekrar deneyin.
 tui-report-failed = Pano bunu reddetti ({ $code }).
-tui-report-forbidden = Raporları yalnızca hub'ın sahibi okur ve karara bağlar.
+# t-935: changed with the English text; needs a native read.
+tui-report-forbidden = Raporları yalnızca Agora'nızın sahibi okur ve karara bağlar.
 tui-report-accepted = Kabul edildi: görev bitti.
 tui-report-returned = Geri gönderildi: görev yeniden bekleyenlerde.
 # M8.9: task handoff deliveries on the terminal client's board (ADR-0121).
@@ -813,7 +820,8 @@ tui-settings-paused-shared = Duraklatıldı: bu proje yalnızca bir makinede.
 tui-settings-paused = Şimdilik duraklatıldı.
 tui-settings-hint = Sunmak için Bekleyen sütunundaki bir görevi m ile işaretleyin. Sormadan çalışan bir ajan hiçbirini almaz.
 tui-settings-keys = ↑↓ seç · Enter ya da Boşluk değiştir · q geri
-tui-settings-forbidden = Bir panonun ayarlarını yalnızca hub'ın sahibi değiştirir.
+# t-935: changed with the English text; needs a native read.
+tui-settings-forbidden = Bir panonun ayarlarını yalnızca Agora'nızın sahibi değiştirir.
 tui-settings-saved = Kaydedildi.
 tui-board-offered = boştaki ajanlara sunuldu
 tui-board-offered-now = Boştaki ajanlara sunuldu.
@@ -822,7 +830,8 @@ tui-board-unoffered-now = Artık boştaki ajanlara sunulmuyor.
 tui-layout-conversation-terminal = Bu ajan bir terminalde çalışıyor: onu bir ajan ya da terminal bölmesinde gösterin.
 # M8.9: terminal istemcisinde Dosyalar ve Dosya yöneticisi panelleri.
 tui-panel-files-asking = Makinesinden klasör isteniyor…
-tui-panel-files-nowhere = Bu ajanın listelenecek bir klasörü ya da worktree'si yok.
+# t-935: changed with the English text; needs a native read.
+tui-panel-files-nowhere = Bu ajanın listelenecek bir klasörü ya da çalışma alanı yok.
 tui-panel-files-changed = değişti
 tui-panel-files-open = Ajan listesinde o, dosyalara göz atar.
 tui-manager-name = Ad

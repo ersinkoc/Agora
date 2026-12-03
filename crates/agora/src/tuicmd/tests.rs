@@ -3817,7 +3817,7 @@ mod registry_picker_tests {
             UNTESTED,
             "2  Gemini CLI",
             "",
-            "Not found on this machine: Codex (`codex`). The machine cannot find their programs in its PATH. Install them there, or start the node from a terminal where they run.",
+            "Not found on this machine: Codex (`codex`). The machine cannot find their programs in its PATH. Install them there, or start Agora on that machine from a terminal where they run.",
         ];
         assert_eq!(menu, want.map(String::from));
     }
