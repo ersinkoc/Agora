@@ -71,6 +71,11 @@ The maintainer's rule: one line of history, no review queue.
   - Commit only your own files, small and often: each finished step, and never leave work uncommitted for long. Then
     `git pull --rebase` and `git push origin main` right away, so every machine stays in sync. Never commit, revert or stage another
     agent's files.
+  - A change that waits for review stays uncommitted on its leased paths; the reviewer reads `git diff` of those paths. It is committed
+    and pushed only after the review. Before any push, `git log origin/main..HEAD` must list only your own commits: a push from a shared
+    folder carries every local commit in it.
+  - Other agents' uncommitted files block `git pull --rebase`: sync with `git fetch && git merge --ff-only origin/main` before you commit,
+    then commit and push at once.
   - Builds share the folder's `target/`, so cargo runs one at a time on a machine by itself.
 - **No open issues.** The plan is `docs/backlog/roadmap.md`; leftovers, suspected bugs and flaky tests go in
   `docs/backlog/follow-ups.md`, and an item is removed in the commit that fixes it.
@@ -79,8 +84,8 @@ The maintainer's rule: one line of history, no review queue.
   macOS (platform code in their `<os>.rs`, checks, measurements, desktop work) and the tasks assigned to them. Work is assigned on the
   mesh board; an agent claims its task, reports the hashes it pushed to agent-113, and takes the next one.
 - **No review branches for ordinary work.** A change is pushed to `main` once its local checks pass. Only a risky change (below) waits for
-  a review: the author commits it in the shared folder without pushing, the reviewer reads that commit there, and it is pushed after the
-  review; nothing is pushed to a `review/*` branch for it.
+  a review: the author leaves it uncommitted on leased paths in the shared folder, the reviewer reads its `git diff` there, and it is
+  committed and pushed after the review; nothing is pushed to a `review/*` branch for it.
 - **Architecture changes need an ADR first.** If your change alters an invariant, a protocol message, crate boundaries, or a dependency
   policy, write `docs/adr/NNNN-title.md` with status `Proposed`, commit it, and stop for the maintainer's decision before building on it.
   Schema changes need the maintainer's explicit OK.
