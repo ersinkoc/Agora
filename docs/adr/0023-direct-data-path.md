@@ -4,6 +4,16 @@ Date: 2026-11-07
 Accepted: 2026-11-07
 Amends: 0002 (clients never connect to nodes directly)
 
+## Status of the build
+
+Not built (M3.8, 2026-12-03, `docs/design/performance.md`, "Through the hub relay on one machine"). The constraint below holds: the
+relay is working and benchmarked. On one machine a key's echo through the hub is back in the page in 1.1 ms p95 (0.1 ms for the node
+alone); over a LAN, with window and node on one machine and the hub on another, about 3.7 ms (measured 2026-12-01); output is drained
+at about 29 MB/s for one pane and 35 MB/s for four, and the hub spends about 30 ms of CPU per MB it sends. Both meet ADR-0022. For a
+hub farther away the hairpin is **estimated** (not measured) at `2 × RTT + ~1 ms`, inside 16 ms while the round trip to the hub is
+under about 7 ms. So the direct path is left until a hub is used across a WAN with window and node together; that hairpin is measured
+first, and the path is built if the echo passes 16 ms (follow-ups).
+
 ## Context
 With a hub far away (for example a VPS in another region), a client and node on the same laptop or LAN would
 send every keystroke and every byte of terminal output through the hub and back. That hairpin breaks the

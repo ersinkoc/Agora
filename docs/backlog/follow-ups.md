@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
+  one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
+  when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
+  trip, and the direct path is built if the measured echo does.
 - **A Codex run with your login, for ADR-0118 decision 9** (**human**, 2026-12-03): a Codex run with your login to see hook events,
   review dialog and notify (ADR-0118 decision 9): a few tokens; yes or no. What was seen without a login is in
   [the note](../reviews/2026-12-03-codex-hooks-linux.md); the Codex hook format (M6.2) waits on this.

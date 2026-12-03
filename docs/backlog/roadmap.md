@@ -254,7 +254,9 @@ checkpoint and retention decision.
   - [x] the clean-up buttons in the windows (**schema**, approved 2026-11-30): the commands, node and hub done; the web window's
     **Clean up workspaces** and a closed agent's **Remove workspace…** (t-325); the terminal client's "Clean up workspaces on a
     machine…" and "Remove the selected agent's workspace…" in its palette (t-617)
-- [ ] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it
+- [x] **M3.8 Direct client ↔ node terminal path** (ADR-0023): measured against the relay first; built only if the budget needs it.
+  Closed 2026-12-03 as not needed for now: the relay meets the budgets on one machine (echo 1.1 ms p95) and over a LAN (3.7 ms);
+  a hub across a WAN is the case to measure and build for (follow-ups; `docs/design/performance.md`, "Through the hub relay")
 - [ ] **M3.9 Any machine can be the hub** (ADR-0086, staged)
   - [x] export and import (`agora hub export` / `import`, fc346e308, 2026-12-02: the state only, never the keys)
   - [x] the signed hub record (**schema**), 2026-12-02: schema 79b2ae99d, hub e7b7d7fec, node 36b1fb35a and 274559f35, the owner's card

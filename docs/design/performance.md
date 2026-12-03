@@ -184,7 +184,7 @@ and it waits only while a signal to it is being sent). Keystroke to echo, `agora
 ### Data path
 - **Terminal bytes are not events.** They flow on their own streams, are relayed by the hub without decoding
   or storing, and use shared buffers (no copies per client).
-- **Direct path** (ADR-0023, accepted, not built yet: terminal streams still go through the hub relay): when a client can reach a node directly (same machine or LAN), terminal
+- **Direct path** (ADR-0023, accepted, not built: terminal streams go through the hub relay, which meets the budgets on one machine and over a LAN; M3.8, "Through the hub relay on one machine"): when a client can reach a node directly (same machine or LAN), terminal
   streams and file transfers go client ↔ node; the hub keeps control, auth, and state. This removes the
   hairpin when the hub runs far away.
 - **Input beats output.** Keystrokes and approvals ride the highest-priority stream; output is chunked small
@@ -485,6 +485,41 @@ within ~2 ms (one machine, ~1 ms) is drawn in that frame and timed at about 4 ms
 is drawn a frame later and timed with the extra frame, about 36 ms. The real difference between the two is the 2–3 ms of network. The
 same phase lock is the likely reason the Windows rows above read a constant 36 ms on one machine. A measurement that keys at random
 points of the frame, or reads the arrival time as above, gives the transport's own figure.
+
+### Through the hub relay on one machine (M3.8, 2026-12-03, release build of `5029403fd`)
+
+`scripts/perf-relay.mjs` (PW_DIR, `AGORA_PERF_BIN=target/release/agora`, `PERF_KEYS=500`, 20 MB): a hub, a node and headless Chromium on
+blackview (Linux 7.0), three runs. Every byte of the terminal goes browser → TLS WebSocket → hub → node link → node → PTY and back, so
+the gap to the node alone (`agora-bench`, same build) is what the relay and the client add.
+
+| Measure | Through the hub relay (3 runs) | The node alone | Budget |
+| --- | --- | --- | --- |
+| key → echo frame back in the page (wire) | p50 0.8 ms, p95 1.1 ms, p99 1.2–1.6 ms (one run 2.6 ms; max 13–27 ms, one key in 500) | `footprint` keystroke echo 0.03–0.10 ms | same machine ≤ 16 ms; remote: RTT + ≤ 5 ms of Agora |
+| key → screen text grows | p50 1.9 ms, p95 15.6–15.7 ms, p99 18.2–18.8 ms | — | ≤ 16 ms (headless Chromium's software frame pacing is most of it, see "Through a hub on another machine") |
+| one pane flooding 20 MB | 28.6–29.8 MB/s drained at the page | `node-terminal-throughput` 75.8 MB/s | no task > 50 ms at 10 MB/s |
+| four panes flooding 10 MB each | 34.2–36.0 MB/s together | — | — |
+| hub CPU per MB it sends | 23–29 ms (one pane), 28–30 ms (four panes), 35–36 ms (2 or 4 clients of one pane) | — | — |
+| hub resident memory | 36 MB with 4 panes and 1 client; 46–48 MB with 4 clients of one pane (about 3 MB a client) | node 51–52 MB | — |
+
+What the hub sends is far less than the program wrote: 1.7 MB for the 20 MB of `yes` in one pane, 6.0–6.6 MB for 40 MB in four, 2.0
+MB to two clients and 3.3–4.2 MB to four for 10 MB. A client that does not keep up gets coalesced updates (latest frame wins, "Data
+path" below), and headless Chromium drawing xterm.js is that client here; so "MB/s at the page" is how fast the output is drained to a
+correct screen, and the hub's own cost is best read per MB it sent: about 30 ms of CPU per MB (both TLS legs and the framing), so one
+core relays about 30 MB/s to clients. The relay adds about 1 ms to a key's round trip on one machine (1.1 ms p95 against 0.1 ms for
+the node alone), well inside the 5 ms of Agora overhead the remote budget allows.
+
+**Hub on another machine.** The hairpin ADR-0023 is about (window and node together, the hub elsewhere) was measured on 2026-12-01 over
+the LAN (above, "Through a hub on another machine"): the echo is back on the wire about 3.7 ms after the key leaves, for a network round
+trip of about 1.1 ms each way; blackview to gmktec over Tailscale is 1.44 ms p50, 1.56 ms p95, 1.61 ms p99 today (300 pings, direct).
+A key crosses the network twice each way, so the hairpin costs two round trips plus the relay's ~1 ms: **an estimate**, not a
+measurement, for a hub farther away is `2 × RTT + ~1 ms`, which stays within the same-machine budget of 16 ms while the round trip to
+the hub is under about 7 ms (a hub on the same LAN or in the same city), and passes it beyond (a hub across a WAN, a VPS in another
+region: 30 ms of round trip gives about 61 ms).
+
+**M3.8, recommendation: not built for now.** With the hub on the same machine or LAN (blackview today, and the LAN run above) the relay
+meets every budget, so the direct path (ADR-0023) would add a second, encrypted data path and its path switch for no gain. It is the
+answer once a hub is used across a WAN with window and node together: measure that hairpin first (`browser-harness.mjs`'s remote mode)
+and build the direct path if the echo passes 16 ms (follow-ups).
 
 ### The 3D Office while agents change state (t-635, 2026-12-01)
 
