@@ -115,7 +115,8 @@ export function FleetMap({ machines, fleet, messages, boards = [], onOpen }: {
         </g>
         <g className="fleet-map__hub">
           <circle cx={0} cy={0} r={px(20)} />
-          <text x={0} y={px(4)} textAnchor="middle">{t('map-hub')}</text>
+          {/* Beside the circle, not in it: "Your Agora" (and its translations) is wider than the circle (t-935). */}
+          <text x={px(26)} y={px(4)} textAnchor="start">{t('map-hub')}</text>
           <text x={0} y={px(36)} textAnchor="middle" className="fleet-map__note">{t('map-you')}</text>
         </g>
         {map.machines.map((m) => (
