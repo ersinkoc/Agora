@@ -516,7 +516,9 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
     last 4096) or a hub with no record all get the same plain 404 as a path that does not exist.
   - **Limits.** The same per-source rate limit applies.
   - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
-- Windows: the IPv6 socket and the interface index are read on Windows in a step of its own; until then a hub there answers IPv4 only.
+- Windows: the interface index (`GetAdaptersAddresses`) and the IPv6-only socket (`WSASocketW` with `IPV6_V6ONLY`) are built too (32822f12c,
+  9586a7ba6), so the responder joins `ff02::7446` there as on Linux and macOS (a probe on WHITE with that socket received a datagram sent
+  to the group on each of six interfaces; a full `agora join` over IPv6 to a Windows hub is not yet run).
 - **Discovery is never silently trusted.** `agora join` without an address always asks, at a terminal, even for exactly one hub: it shows the hub's name, its
   address and a short fingerprint of the hub's certificate authority (the first 12 bytes of the SHA-256, 24 hex digits in 6 groups of 4, for example
   `566A D067 41A8 B995 CD07 C464`, one shared function) and says "compare it with what `agora pair open` shows on the hub". `agora pair open` and

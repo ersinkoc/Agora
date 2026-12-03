@@ -60,8 +60,9 @@ M7.5 step 2 of 3 (the owner's devices in the same step), 2026-12-02: an approved
 field 4, as `EnrollResponse.devices`), and `agora join` and the front door's join offer them on the machine, fingerprints shown, exactly as
 `agora node enroll` does; a machine ignores devices in a result that is not an approval (`docs/specs/pairing.md` section 13).
 
-M7.5 step 3 of 3 (discovery over IPv6), 2026-12-02: `agora_platform::InterfaceAddr::index` (Unix; Windows next) and
+M7.5 step 3 of 3 (discovery over IPv6), 2026-12-02: `agora_platform::InterfaceAddr::index` (Unix, and Windows in 32822f12c) and
 `bind_udp_v6only`; the finder asks `ff02::7446` on each interface beside the IPv4 search; the responder, while open, joins it per
 interface on an IPv6-only socket (an interface that will not join is skipped); `AGORA-DISCO2` (512-byte requests) gets replies that list
 the hub's dialable certificate addresses (`HubAnnouncement.addresses`, field 6), and the finder offers only one on the link it heard the
-reply on (`docs/specs/pairing.md` section 15). Windows answers IPv4 only until its socket and index are built.
+reply on (`docs/specs/pairing.md` section 15). Windows answers over IPv6 too since 9586a7ba6 (its IPv6-only socket). The three M7.5
+leftovers are built; left from this ADR: the typed number (decision 3b, waits on the PAKE decision).
