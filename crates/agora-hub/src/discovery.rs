@@ -267,7 +267,7 @@ pub fn short_fingerprint(fp: &[u8; 32]) -> String {
 // ---- rate limits (pure: the caller gives the time) ----
 
 /// One search counted for a source: when it was counted, its random bytes (none for a caller that gives none), and when a reply to
-/// it was last sent ([`ReplyLimits::answered`]; none while every try got silence, its address not in the certificate yet).
+/// a copy of it was last let through or a reply to it last sent ([`ReplyLimits::answered`]); none until the first copy.
 struct Counted {
     at: u64,
     nonce: Option<[u8; 16]>,
@@ -344,6 +344,9 @@ impl ReplyLimits {
             {
                 return false;
             }
+            // Marked now, whatever comes of it: a copy that gets silence too (an address the certificate does not name, a query
+            // from off the link) waits its second like an answered one, so one source cannot spend the hub-wide budget (F2210).
+            c.last = Some(now_ms);
             self.global.push_back(now_ms);
             return true;
         }
@@ -1247,6 +1250,37 @@ mod tests {
     use super::*;
 
     const FP: [u8; 32] = [7; 32];
+
+    /// t-832 pairing audit (F2210): copies of a search that got silence (an address the certificate does not name, an IPv6 query
+    /// from off the link, a DISCO1 over IPv6) were let through without any limit, each counted against the hub-wide budget, so one
+    /// source could use that budget up for every other finder. A copy is now let through at most once a second whatever came of
+    /// the last one, and the copies of an answered search still wait a second from the reply.
+    #[test]
+    fn a_copy_of_a_search_that_got_silence_is_let_through_at_most_once_a_second() {
+        let a: IpAddr = "2001:db8::1".parse().unwrap();
+        let b: IpAddr = "192.168.1.9".parse().unwrap();
+        let mut l = ReplyLimits::new();
+        let allowed = (0..20)
+            .filter(|i| l.allow_request(a, Some([2; 16]), i * 10))
+            .count();
+        assert_eq!(allowed, 2, "the search and one copy, then a second's wait");
+        assert!(
+            l.allow_request(b, Some([3; 16]), 300),
+            "another source still gets its share"
+        );
+        assert!(
+            !l.allow_request(a, Some([2; 16]), 900),
+            "still within the second"
+        );
+        assert!(
+            l.allow_request(a, Some([2; 16]), 1_100),
+            "a second later, once more"
+        );
+        // An answered search's copies wait a second from the reply, as before.
+        l.answered(b, [3; 16], 300);
+        assert!(!l.allow_request(b, Some([3; 16]), 1_200));
+        assert!(l.allow_request(b, Some([3; 16]), 1_300));
+    }
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
