@@ -44,6 +44,9 @@ A scope with no finding is recorded by the claims checked.
 | The mesh: `agora-mesh` and the node's mesh tools | agent-86. Independent except agent-86's own inbox work, left out: broker `restore_inbox` and `ordinary_after`, the node's `inbox_store.rs`, mesh_server's inbox paths | Identity comes from the connection, never the body; only the owner completes, claims or releases; a lease cannot be taken over or kept past its expiry; sizes and counts are bounded; no other project's messages, tasks or status; a mesh `agent_start` always asks the person. | none |
 | Plugins and catalogs (ADR-0113, ADR-0114 Amendment B, ADR-0120) | agent-86, independent | An action needs the person's gesture (B3); a prepared prompt is never sent without the person; a frame reads only its own granted views, and grants are per person on the hub; catalog data is checked before use (signature before parsing, a serial floor per key, strict fields and sizes, an upgrade only to a newer version) and rendered as text; the safe-mode key stays unbindable. | none |
 | The hub's HTTP surface and its exports: `web.rs`, the accept path, `agora hub export`/`import` (ADR-0086, ADR-0067) | agent-86, independent (the import's copy came in with M3.9 step 1, not this session; takeovercmd.rs, agent-86's, only calls it) | Response headers (CSP, frame-ancestors, nosniff, Referrer-Policy, no-store on credentials); Host and Origin on the proxy path and the WebSocket upgrade (the real hub is TLS only, auth a bearer); static paths cannot leave the build; head, body and time bounds; the export holds no key or secret; an import refuses a malformed, newer or hostile file. | F2270, F2280; no cap on connections at once (a follow-up, **decision**) |
+| The desktop shell: `apps/desktop` (Tauri), `agora-desktop-tunnel` (ADR-0048, Amendment A) | agent-86, independent | The IPC commands the page may call are an explicit allowlist with checked arguments; navigation and new windows; the page's policy is the hub's own; a frame (preview, plugin) cannot reach the shell's IPC (Tauri's invoke key is in the main frame only); the tunnel dials only the pinned hub; notifications carry no secret. | No security finding; links opened nothing and nothing limited where the window went: the desktop links fix. The preview's "Open in a new tab" kept out of the system browser (its one-time ticket) |
+| The terminal holder and the process tree on Linux: `agora hold`, `unixhold.rs` (ADR-0079, ADR-0093, T47) | agent-86. Independent except agent-86's WriterSlot via HeldShared and its end() (a1c182861, c75a14fc5) and the T80 walk, left out | Only the node is admitted (pid and start time, or the lock holder's direct `agora` child); the holder never decides; its buffers are bounded; no reused pid is signalled; group kills stay in the agent's group; no descriptor leaks into agents. | No finding; the pidfd hardening of `agora down` |
+| The node's file leases and handoff writes: `lease_renewal.rs`, `handoff_store.rs`, the mesh server's delivery (ADR-0039, ADR-0109) | agent-86, independent | A lease does not outlive its holder's run, and a resumed run never adopts the last run's rows; handoff records are bounded, owner-only, and a corrupt one is set aside; a delivery is accepted at most once. | none |
 
 ## Findings and their fixes on `main`
 
@@ -60,6 +63,10 @@ A scope with no finding is recorded by the claims checked.
 | F2260 | bf15001bf (install.sh) | The install scripts checked each file's signature but not its version, so an older signed program could be installed, and a newer local copy replaced unasked. The manifest is now verified first and the version checked; installing an older release needs its version named. `scripts/test-install.sh` has 13 cases. **install.ps1 (49b6194e5) waits on white/agent-73**, to run on PowerShell 5.1 and 7. |
 | F2270 | dba419f4e | `agora hub import` (and takeover) checked a database with its write-ahead log but copied the main file alone, so a `hub.db` from a hub that stopped without closing it was imported without the commits still in the log (in the proof, with no state at all) while the import said it succeeded. It now copies as SQLite reads it and checks the copy. |
 | F2280 | 7a99f7312 | An import took a trigger planted in the file, which would act on every later write and outlive a revocation. It now takes only what the hub's migrations make, the audit triggers word for word. |
+| F2290 | 29bde2138 | A test's "nobody listens" address was a freed ephemeral port another test running at once could be given (panelcmd's HubUntrusted flake), and `quiet_port` gave every call of one process the same port. Quiet ports now start 97 apart; the same shape fixed in hub_dial and the preview tests (which closes a candidate of the preview count flakes). Test-only. |
+| F2300 | 9328115e6 | `agora node enroll` kept the hub's answer unchecked: a certificate for another key or node id, or another CA, was written. It is now checked as pairing checks it (the pinned CA, the chain, validity with ADR-0085 Amendment A's 24 h, the node id, the request's key). |
+| desktop links | 053a45cef | The desktop window had no navigation or new-window rule: links opened nothing, and nothing limited where the window (which shows no address) went. It now stays on the hub's page and its own screen, and a web link opens in the system browser (`agora_platform::open_url`). |
+| pidfd | 5029403fd | `agora down` checked the holder's (and the node lock holder's) start time, then signalled the pid: a few microseconds remained for a reused pid. Linux now signals through a pidfd opened before the check (`terminate_if_started`). Hardening, not a counted finding (no deterministic proof). |
 | record gate | cf1ddfd18 (agent-113) | `RecordGate::admit` never forgot a source once its table of 32 was full, so 32 addresses shut the record out until a restart. It now forgets sources whose window passed. agent-86 read it. |
 
 ## Amendments proposed (the maintainer decides)
@@ -69,6 +76,8 @@ A scope with no finding is recorded by the claims checked.
 - **ADR-0041 Amendment A** (ca16fa540): the signed-commands gate follows the effect ("terminal input") instead of the command name.
   Not built: agent-113 asked for it not to be built until the maintainer decides.
 
+- **ADR-0119 Amendment A** (58f023a0d): after a lost chain record a helper counts as depth 0 again; the asking node gives a floor and the hub writes the greater, so a chain stops at decision 1's depth 3 across a hub restart. Not built until decided.
+
 ## Still open
 
 - **ADR-0086 step 3, the parts agent-86 wrote:** AGORA-FIND1, step-down's `check_proof`, and previous-CA admission. They wait on
@@ -77,5 +86,7 @@ A scope with no finding is recorded by the claims checked.
 - Low items recorded in `docs/backlog/follow-ups.md`, not patched:
   - the dormant `Files::watch` walk;
   - the enrollment client not checking the certificate it stores;
-  - the depth reset after a lost chain record;
+  - the depth reset after a lost chain record (ADR-0119 Amendment A proposes the fix);
   - a rotation command for the hub's file token.
+- Decisions recorded in follow-ups: the hub's cap on connections at once (a per-address cap on connections still opening, a global cap, the owner's loopback exempt); a desktop preview in the system browser needs a ticket the browser can redeem without a command line.
+- For the maintainer (human): a Codex run with their login to see hook events, the review dialog and `notify` (ADR-0118 decision 9); what was seen without a login is in `2026-12-03-codex-hooks-linux.md`.
