@@ -210,7 +210,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {f.tabs ? (
-          <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); return { id: p.id, label: label(p), active: i === f.active, state: pa?.state, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
+          <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); return { id: p.id, label: label(p), active: i === f.active, state: pa ? shownState(pa).state : undefined, word: pa ? shownState(pa).word : undefined, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
             trailing={plusItems && focused ? <Menu label={t('ide-new-tab')} items={plusItems} className="ide-iconbtn m-1 flex-none self-center"><Icon name="plus" /></Menu> : undefined}>
             {f.panes.map((p, i) => {
               const pa = agentFor(p);

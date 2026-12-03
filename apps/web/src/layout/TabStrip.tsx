@@ -6,7 +6,8 @@ import { StateMark } from '../components/StateBadge';
 import type { UiState } from '../model';
 import { hiddenTabs, scrollEdges, tabSignal } from './overflow';
 
-export interface StripTab { id: string; label: string; active: boolean; state?: UiState; failed?: boolean }
+// `word`: the state's own words where they differ from its name (an agent stopped with its machine, `shownState`).
+export interface StripTab { id: string; label: string; active: boolean; state?: UiState; word?: string; failed?: boolean }
 
 // The tab row of a group. When the tabs are wider than the space they scroll sideways, the edge that has more fades, the tab in front is
 // always brought into view, and a "more" menu lists the tabs that are cut off so none is out of reach (also on a touch screen). The tabs
@@ -58,7 +59,7 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
   const hidden = (): MenuItem[] => tabs.filter((x) => hiddenIds.includes(x.id)).map((x) => ({
     label: x.label, checked: x.active, run: () => onPick(x.id),
     lead: x.state ? <StateMark state={x.state} failed={x.failed} /> : undefined,
-    hint: x.state ? t(x.failed ? 'state-failed' : `state-${x.state}`) : undefined,
+    hint: x.state ? (x.failed ? t('state-failed') : x.word ?? t(`state-${x.state}`)) : undefined,
   }));
   const signal = tabSignal(tabs.map((x) => ({ id: x.id, needsYou: x.state === 'needs-you' && !x.failed, failed: x.failed, working: x.state === 'working' && !x.failed })), hiddenIds);
   const signalWord = signal === 'needs-you' ? t('ide-more-tabs-needs') : signal === 'failed' ? t('ide-more-tabs-failed') : signal === 'working' ? t('ide-more-tabs-working') : '';
