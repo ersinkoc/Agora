@@ -1576,6 +1576,41 @@ fn a_project_is_granted_by_the_name_the_window_shows_and_an_unknown_or_ambiguous
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// K15: `agora hub token rotate` replaces the scripts' token with a new one (owner-only file), and refuses anything but `rotate`.
+#[test]
+fn the_scripts_token_is_rotated_by_its_command() {
+    let root = tmp("token-rotate");
+    let run = |args: &[&str]| {
+        let o = agora(&root, args)
+            .arg("--hub-dir")
+            .arg(&root)
+            .output()
+            .unwrap();
+        (
+            o.status.success(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )
+    };
+    let path = root.join("token");
+    std::fs::write(&path, "0123456789abcdef0123456789abcdef").unwrap();
+    let (ok, out) = run(&["hub", "token", "rotate"]);
+    assert!(ok && out.contains("token"), "{out}");
+    let new = std::fs::read_to_string(&path).unwrap();
+    assert!(new.trim().len() >= 32 && new.trim() != "0123456789abcdef0123456789abcdef");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o077,
+            0
+        );
+    }
+    let (ok, _) = run(&["hub", "token", "show"]);
+    assert!(!ok);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 #[test]
 fn the_hub_prints_its_ca_fingerprint_for_the_desktop_apps_first_use() {
     let root = tmp("fingerprint");

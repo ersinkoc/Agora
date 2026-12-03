@@ -25,6 +25,7 @@ cli-usage =
       agora hub run [--listen ADDR] [--hub-dir DIR] [--name HOST]... [--web DIR] [--metrics] [--preview-ports FIRST-LAST]
       agora hub code [--hub-dir DIR]
       agora hub fingerprint [--hub-dir DIR]
+      agora hub token rotate [--hub-dir DIR]
       agora hub user add NAME [--role owner|member|viewer] | list | role ID ROLE | remove ID | login ID [--hub-dir DIR]
       agora hub user projects | grant|revoke ID MACHINE/PROJECT | grant|revoke ID MACHINE FOLDER [--hub-dir DIR]
       agora hub fleet on|off|status [--hub-dir DIR]
@@ -295,6 +296,8 @@ cli-hub-names = Hub'ın sertifikasındaki adlar: { $names }.
 cli-hub-names-unlisted = Bu bilgisayar ağ adreslerini listelemedi, bu yüzden hub'ın sertifikası onları henüz içermiyor. Hâlâ öyleyse `agora pair open` ne yapılacağını söyler.
 cli-hub-notify = Bildirimler { $file } dosyasındaki { $count } hedefe gidiyor.
 cli-hub-notify-skipped = { $file } dosyasının { $count } satırı anlaşılamadı ve yok sayılıyor. Her satır `ntfy URL` ya da `webhook URL` olmalı.
+# needs a native read
+cli-hub-token-rotated = Script'ler için yeni token { $file } dosyasında. Eskisini kullanan pencereler ve script'ler bir dakika içinde kapatılır; script'ler yenisini bu dosyadan okur.
 cli-hub-web = Web uygulaması: https://{ $addr }/ . { $code } koduyla giriş yapın (10 dakika geçerli; yenisi için `agora hub login`). Hub sertifikasını kendi sertifika yetkilisi (CA) imzaladığı için tarayıcı uyarı verir: `agora hub fingerprint` ile karşılaştırdıktan sonra bu adres için kabul edin, ama bu yetkiliyi cihazın güvenilen sertifikalarına eklemeyin (her siteye kefil olur). `agora remote tailscale --serve` tarayıcıların güvendiği bir sertifika verir.
 cli-hub-login = Web uygulaması için giriş kodu: { $code } (10 dakika geçerli). Hub adresini tarayıcıda açıp kodu girin.
 cli-password-prompt = Yeni ekran parolası (yazarken görünmez):

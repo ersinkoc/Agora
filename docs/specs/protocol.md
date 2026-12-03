@@ -315,7 +315,8 @@ a hash, valid 30 days and extended to a full term on use once less than half is 
 everywhere", a password change (every other session) or ending it from the list of where the person is signed in ends it at once,
 and a live connection on it within a second. The token is the bearer credential above (a browser sends it as the WebSocket subprotocol
 `agora.bearer.<token>`, which the hub never echoes). `<hub dir>/token` stays valid for scripts: it is not a session, so none of those
-ends it.
+ends it. `agora hub token rotate` replaces that token (K15): the hub reads the file again when it changes, so a window or script that
+used the old one is ended at its next check, within a minute.
 
 Metrics token (ADR-0076, `agora-hub::metrics_token`; no protocol message, the hub's HTTP surface only): `GET` or `HEAD /api/metrics`
 (only with `agora hub run --metrics`, else answered as an unknown path) accepts `Authorization: Bearer agm_<64 hex digits>` besides the

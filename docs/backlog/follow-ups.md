@@ -58,10 +58,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   own root. Chain grants then narrow as documented (no root matches), but the chain can go past ADR-0119's depth 3. Every start past
   that point still needs a person's signed card. Keeping the depth (or refusing an asker the hub no longer knows that says it is a
   helper) would close it. Proposed: ADR-0119 Amendment A (the asking node gives a floor; **decision**).
-- **The scripts' hub token cannot be rotated and is not listed** (t-832 session audit, 2026-12-03, **decision**, a feature).
-  `<hub dir>/token` is the owner's bearer for scripts: it never expires, sign out everywhere and a password change do not end it, and the
-  list of where the owner is signed in does not show it. Offer a command that replaces it (ending connections that use the old one) and a
-  line for it in that list.
+- **The scripts' hub token is not listed** (t-832 session audit, 2026-12-03; K15). `agora hub token rotate` replaces it now (ending
+  what used the old one); the list of where the owner is signed in still does not show it. Add a line for it there (when it was last
+  replaced, and how to replace it), owner only.
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,

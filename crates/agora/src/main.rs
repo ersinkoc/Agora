@@ -682,13 +682,14 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
         ["hub", "fingerprint" | "audit" | "devices" | "machines" | "fleet" | "remote-helpers"
-        | "task-review" | "themes" | "plugin" | "plugins"]
+        | "task-review" | "themes" | "plugin" | "plugins" | "token"]
             if !hubcli::hub_dir(opts).is_dir() =>
         {
             Box::new(hubcli::not_here)
         }
         ["hub", "code"] => Box::new(hubcli::hub_code),
         ["hub", "fingerprint"] => Box::new(hubcli::hub_fingerprint),
+        ["hub", "token"] => Box::new(hubcli::hub_token),
         ["hub", "login"] => Box::new(hubcli::hub_login),
         ["hub", "user"] => Box::new(hubcli::hub_user),
         ["hub", "fleet"] => Box::new(hubcli::hub_fleet),

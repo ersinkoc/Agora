@@ -1,0 +1,1 @@
+- `agora hub token rotate` replaces the hub's token for scripts; windows and scripts that used the old one are ended within a minute.
