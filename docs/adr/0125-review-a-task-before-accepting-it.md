@@ -113,7 +113,8 @@ carry a review report or decision, a complete subtask tree, or a durable receipt
 7. **Append-only wire proposal.** Phase B introduces `LocalTaskReviewRead` and `LocalTaskReviewDecide` as
    `CommandRequest` 172 and 173, `LocalTaskBoardChanged` as `Event` 117, `local_board_node_id` as
    `TaskSnapshot` 11, and `local_review_boards` as `Snapshot` 17. Phase C proposes `BoardJoinV2` and
-   `BoardJoinCommit` as `CommandRequest` 174 and 175 and `BoardJoinV2Result` as `CommandOk` 76.
+   `BoardJoinCommit` as `CommandRequest` 174 and 175 and `BoardJoinV2Result` as `CommandOk` 77. The draft's
+   76 was assigned to `AgentDefaultLoginResult` (ADR-0149).
    Use the existing subtask call and review report result. Phase A already owns `CommandRequest` 176,
    `Event` 118, `TaskSnapshot` 10 and `BoardCall` 10. Confirm the numbers on main before editing the
    schema. Add golden fixtures for each new message and leave published fixtures intact.

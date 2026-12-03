@@ -627,6 +627,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
+        Body::LocalTaskBoardChanged(_) => return Err("local_task_board_changed"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
         Body::ShareItemRefused(e) => &e.node_id,
@@ -1601,7 +1602,7 @@ impl View {
                     task.anchor.clone_from(&e.anchor);
                 }
             }
-            Body::TaskAnchorChanged(_) => {}
+            Body::TaskAnchorChanged(_) | Body::LocalTaskBoardChanged(_) => {}
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.

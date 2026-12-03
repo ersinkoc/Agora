@@ -440,6 +440,7 @@ impl Scope {
             | Body::TaskReviewEnabled(_)
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
+            | Body::LocalTaskBoardChanged(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)

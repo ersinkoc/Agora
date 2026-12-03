@@ -181,6 +181,14 @@ message TaskSnapshot {
   bool pickup_eligible = 8; // ADR-0131.
   TaskPickedUp picked_up = 9; // ADR-0131: the last pickup of the task by a rule.
   TaskAnchor anchor = 10; // ADR-0095: the last successful assignment's captured context.
+  string local_board_node_id = 11; // ADR-0125 Amendment A. Empty means the shared board.
+}
+
+message LocalReviewBoardSnapshot {
+  string project_id = 1;
+  string node_id = 2;
+  uint64 revision = 3;
+  LocalTaskBoardState state = 4;
 }
 
 message LeaseSnapshot {
@@ -215,6 +223,7 @@ message Snapshot {
   repeated SignInSnapshot sign_ins = 15;
   // ADR-0086 step 2 (M3.9): the hub record now in force; in the owner's full snapshot only.
   HubRecord hub_record = 16;
+  repeated LocalReviewBoardSnapshot local_review_boards = 17; // ADR-0125 Amendment A.
 }
 
 // A pending sign-in as the hub keeps it: the node's announcement, and the terminal a running TERMINAL method uses (empty: none).

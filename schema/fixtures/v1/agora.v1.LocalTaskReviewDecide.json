@@ -1,0 +1,12 @@
+{
+  "projectId": "x",
+  "taskId": "x",
+  "reportRevision": "1",
+  "decision": "TASK_REVIEW_DECISION_ACCEPT",
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  }
+}

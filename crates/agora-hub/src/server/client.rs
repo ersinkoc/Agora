@@ -228,6 +228,7 @@ pub(super) fn fitted_snapshot(
     let shown = view.shown();
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
+        local_review_boards: Vec::new(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
@@ -497,6 +498,7 @@ pub(super) fn fitted_snapshot(
         pickup_eligible: false,
         picked_up: None,
         anchor: None,
+        local_board_node_id: String::new(),
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {

@@ -527,6 +527,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0134 decision 4 (M3.10): answered once the node keeps its accounts' status for a window (step 2).
         Cmd::AgentAccounts(_) => "agent.accounts",
         Cmd::AgentDefaultLogin(_) => "agent.default_login",
+        Cmd::LocalTaskReviewRead(_) => "board.local_review.read",
+        Cmd::LocalTaskReviewDecide(_) => "board.local_review.decide",
         // ADR-0086 step 2 (M3.9): the window's draft and publish are the hub's; the offer is answered once the node keeps a record.
         Cmd::HubRecordDraft(_) => "hub.record_draft",
         Cmd::HubRecordPublish(_) => "hub.record_publish",

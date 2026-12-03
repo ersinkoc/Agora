@@ -101,6 +101,8 @@ message Event {
     GitHubDeliveryObserved github_delivery_observed = 115; // ADR-0144, hub projection only.
     // ADR-0086 step 2 (M3.9): the owner published a hub record (producer `hub`); the owner's full windows only.
     HubRecordPublished hub_record_published = 116;
+    // ADR-0125 Amendment A: the authenticated node is the local board writer.
+    LocalTaskBoardChanged local_task_board_changed = 117;
     TaskAnchorChanged task_anchor_changed = 118; // ADR-0095, hub only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
@@ -683,6 +685,35 @@ message TaskAnchorChanged {
 
 message TaskReviewEnabled {
   string project_id = 1;
+}
+
+enum LocalTaskBoardState {
+  LOCAL_TASK_BOARD_STATE_UNSPECIFIED = 0;
+  LOCAL_TASK_BOARD_STATE_WRITABLE = 1;
+  LOCAL_TASK_BOARD_STATE_FROZEN = 2;
+  LOCAL_TASK_BOARD_STATE_PROMOTED = 3;
+}
+
+// Board cards carry metadata. A report's summary and refs are fetched separately.
+message LocalTaskBoardRow {
+  string task_id = 1;
+  string title = 2;
+  string claimed_by_agent_id = 3;
+  bool done = 4;
+  TaskReview review = 5;
+  optional string parent_task_id = 6;
+  TaskAnchor anchor = 7;
+}
+
+message LocalTaskBoardChanged {
+  string project_id = 1;
+  uint64 revision = 2;
+  // UNSPECIFIED for task-only changes.
+  LocalTaskBoardState state = 3;
+  oneof task {
+    LocalTaskBoardRow upsert = 4;
+    string remove_task_id = 5;
+  }
 }
 
 // ADR-0142: how an agent install the node started (`AgentInstallStarted`) ended. Agents already running keep the old program.

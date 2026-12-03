@@ -129,6 +129,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
     }
     let names_a_node = !req.target_node.is_empty();
     match &req.command {
+        Some(C::LocalTaskReviewRead(_) | C::LocalTaskReviewDecide(_)) => Route::Forbidden {
+            action: command_name(req),
+        },
         Some(C::AgentForget(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::AgentForget(f)) => Route::ForgetAgent {
             agent_id: f.agent_id.clone(),
@@ -485,6 +488,26 @@ mod tests {
                     "{role:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn local_review_wire_commands_are_refused_until_routing_is_enabled() {
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        for command in [
+            C::LocalTaskReviewRead(v1::LocalTaskReviewRead::default()),
+            C::LocalTaskReviewDecide(v1::LocalTaskReviewDecide::default()),
+        ] {
+            let request = CommandRequest {
+                command: Some(command),
+                target_node: "n".into(),
+                ..Default::default()
+            };
+            assert!(matches!(
+                route(&owner, None, &request),
+                Route::Forbidden { .. }
+            ));
         }
     }
 

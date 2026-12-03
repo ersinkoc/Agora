@@ -194,6 +194,9 @@ message CommandRequest {
     HubRecordPublish hub_record_publish = 170;
     // The current record, to a node with the capability `hub.record` (hub -> node), on connecting and on each publish.
     HubRecordOffer hub_record_offer = 171;
+    // ADR-0125 Amendment A: a local Review board, routed to its writer via target_node.
+    LocalTaskReviewRead local_task_review_read = 172;
+    LocalTaskReviewDecide local_task_review_decide = 173;
     // ADR-0095: page the saved conversation identified by a task-time anchor.
     TaskAnchorConversationRead task_anchor_conversation_read = 176;
     // ADR-0149: owner-only default subscription login, capability agent.default_login.v1.
@@ -1396,6 +1399,23 @@ message TaskReviewReport {
   repeated string refs = 2;
 }
 
+
+// ADR-0125 Amendment A: reuse CommandOk.task_review_report for the response.
+message LocalTaskReviewRead {
+  string project_id = 1;
+  string task_id = 2;
+  uint64 report_revision = 3;
+}
+
+message LocalTaskReviewDecide {
+  string project_id = 1;
+  string task_id = 2;
+  uint64 report_revision = 3;
+  TaskReviewDecision decision = 4;
+  // Same authorization envelope as other routed owner actions. The signed message binds
+  // the writer, project, task, report revision and decision under a distinct domain.
+  DirectoryAuthorization authorization = 5;
+}
 
 // ADR-0128, board.task_acceptance_notice.v1: hub to node, no report text is carried.
 message DeliverTaskAcceptanceNotice {
