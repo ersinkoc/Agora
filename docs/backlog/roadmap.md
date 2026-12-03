@@ -143,8 +143,9 @@ checkpoint and retention decision.
   - [x] run it on Linux (blackview), then **mac** and **win** through comms; each run is a dated note in `docs/reviews/`
     ([Linux](../reviews/2026-11-21-real-machine-linux.md), [macOS](../reviews/2026-11-21-real-machine-macos.md),
     [Windows](../reviews/2026-11-21-real-machine-windows.md), all 2026-11-21)
-  - [ ] the "Real machines" column cites the note; each failure becomes an issue and a fix PR
-    - the column cites all three notes; every failure has an issue; #904 and #942 are still open
+  - [x] the "Real machines" column cites the note; each failure becomes an issue and a fix PR
+    - the column cites all three notes; every failure has an issue, and #904 and #942 are closed (checked 2026-12-03). A new run at
+      the newest release, RM-61 to RM-65 included, is on the board (t-937 Linux, t-938 macOS, t-939 Windows)
 - [ ] **M1.2 Real agents** (**human**)
   - [ ] fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...), P2-09 / P4-05
   - [ ] the kanban dispatch tried once with real Claude Code and Codex (terminal and structured)
