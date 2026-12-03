@@ -17,13 +17,15 @@ Choose a folder under **Known folders**, or **Browse folders** to pick another. 
 current branch are kept. **Options** below has **Create an isolated working copy** if you want the agent on a copy of its own
 instead.
 
-**The first time only**, the window then says:
+**The first time only**, the window then says, in red, that the machine "has to trust this browser once before it starts agents
+from it", with the command to run there and a **Copy** button (the reason it gives reads differently in some versions):
 ```
-blackview has to trust this browser once before it starts agents from it, so that the hub alone can never run programs there.
-In a terminal on blackview, run this command, check that the fingerprint it shows matches "This device", and answer y.
-Then press Start again:
+blackview has to trust this browser once before it starts agents from it, ... In a terminal on blackview, run this command,
+check that the fingerprint it shows matches "This device", and answer y. Then press Start again:
 agora node trust --from-hub
 ```
+When Agora on that machine is not on its `PATH`, the command reads `./agora node trust --from-hub`, to run in the folder the window
+names.
 This keeps your Agora safe: a machine runs only what a device you trust has signed. Do it now, on the machine named (here,
 `blackview`), in a terminal:
 ```

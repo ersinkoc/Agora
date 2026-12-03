@@ -16,9 +16,9 @@ irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex
 
 You see:
 ```
-Downloading agora 0.3.51 for x86_64-unknown-linux-gnu
+Downloading agora 0.3.52 for x86_64-unknown-linux-gnu
 Checksum and release signature verified
-Installed /home/you/.local/bin/agora (agora 0.3.51)
+Installed /home/you/.local/bin/agora (agora 0.3.52)
 Added /home/you/.local/bin to PATH in /home/you/.bashrc
 Next: run 'agora' to set this machine up (it asks whether to start agora when you log in).
 Open a new terminal (or run: export PATH="/home/you/.local/bin:$PATH") to use agora.
