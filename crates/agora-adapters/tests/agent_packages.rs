@@ -7,7 +7,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use agora_adapters::agent_packages::{verify_list, Installer, ListError, VersionPolicy};
+use agora_adapters::agent_packages::{
+    assemble_list, verify_list, Installer, ListError, VersionPolicy,
+};
 use agora_adapters::registry::RegistryError;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{json, Value};
@@ -155,4 +157,128 @@ fn converter_output_fits_the_entry_format_after_review() {
     };
     assert_eq!(platforms.len(), 7);
     assert_eq!(platforms["linux-x86_64"].cmd.as_deref(), Some("./goose"));
+}
+
+// ---- M2.9 (ADR-0092 step 4): assembling the reviewed first-party list ----
+
+fn fixture_entries() -> Vec<Value> {
+    serde_json::from_str(&fs::read_to_string(dir().join("fake-list-v1.agents.json")).unwrap())
+        .unwrap()
+}
+
+fn fixture_publishers() -> Vec<Value> {
+    vec![
+        json!({"id": "fake-second", "key": pubhex(&key(12)), "revoked": false}),
+        json!({"id": "fake-official", "key": pubhex(&key(11))}),
+    ]
+}
+
+/// The same reviewed entries give the same bytes on every run and in any order (no time read, everything sorted), and the payload,
+/// once signed, is a list the node opens with every entry.
+#[test]
+fn the_assembled_list_is_the_same_bytes_every_time_and_a_node_opens_it() {
+    let entries = fixture_entries();
+    let first = assemble_list(7, 2_000_000_000_000, &fixture_publishers(), &entries).unwrap();
+    let again = assemble_list(7, 2_000_000_000_000, &fixture_publishers(), &entries).unwrap();
+    let mut reversed = entries.clone();
+    reversed.reverse();
+    let mut publishers = fixture_publishers();
+    publishers.reverse();
+    let shuffled = assemble_list(7, 2_000_000_000_000, &publishers, &reversed).unwrap();
+    assert_eq!(first, again);
+    assert_eq!(first, shuffled, "the order of the files changes nothing");
+    assert!(first.ends_with("}\n"));
+    let list = verify_list(&sign(&key(1), &first), &pubhex(&key(1)), 1_000, 0).unwrap();
+    assert_eq!(list.names().len(), {
+        let mut names: Vec<_> = entries
+            .iter()
+            .map(|e| e["name"].as_str().unwrap().to_string())
+            .collect();
+        names.sort();
+        names.dedup();
+        names.len()
+    });
+}
+
+/// Nothing that is not installable as reviewed reaches the list: every converter draft committed under manifests/agents/registry/ is
+/// refused as it is, and so is an entry with a platform that lost its `sha256`, npm without `integrity`, an unknown publisher, or the same
+/// name and installer twice.
+#[test]
+fn an_entry_that_is_not_installable_as_reviewed_is_refused() {
+    let registry =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents/registry");
+    let mut drafts = 0;
+    for f in fs::read_dir(&registry).unwrap().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".package.json") {
+            continue;
+        }
+        drafts += 1;
+        let draft: Value = serde_json::from_str(&fs::read_to_string(f.path()).unwrap()).unwrap();
+        assert!(
+            assemble_list(1, 2_000_000_000_000, &fixture_publishers(), &[draft]).is_err(),
+            "the unreviewed draft {name} was accepted"
+        );
+    }
+    assert!(drafts > 0, "no drafts found at {}", registry.display());
+    let good = fixture_entries();
+    let binary = good
+        .iter()
+        .find(|e| e["installer"]["kind"] == "binary-download")
+        .unwrap()
+        .clone();
+    let npm = good
+        .iter()
+        .find(|e| e["installer"]["kind"] == "npm-global")
+        .unwrap()
+        .clone();
+    let mut no_hash = binary.clone();
+    let platform = no_hash["installer"]["platforms"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    no_hash["installer"]["platforms"][&platform]
+        .as_object_mut()
+        .unwrap()
+        .remove("sha256");
+    let mut no_integrity = npm.clone();
+    no_integrity["installer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("integrity");
+    let mut stranger = npm.clone();
+    stranger["publisher"] = json!("nobody");
+    for (what, entries) in [
+        ("a platform without its sha256", vec![no_hash]),
+        ("npm without integrity", vec![no_integrity]),
+        ("an unknown publisher", vec![stranger]),
+        ("the same name and installer twice", vec![npm.clone(), npm]),
+    ] {
+        assert!(
+            assemble_list(1, 2_000_000_000_000, &fixture_publishers(), &entries).is_err(),
+            "{what} was accepted"
+        );
+    }
+}
+
+/// The reviewed entries committed under manifests/agents/list/ assemble as they are (what `scripts/build-agent-list.sh` reads), so a
+/// reviewed entry that a node would refuse fails here first.
+#[test]
+fn the_committed_reviewed_entries_assemble() {
+    let reviewed = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents/list");
+    let publishers: Vec<Value> =
+        serde_json::from_str(&fs::read_to_string(reviewed.join("publishers.json")).unwrap())
+            .unwrap();
+    let mut entries = Vec::new();
+    for f in fs::read_dir(&reviewed).unwrap().flatten() {
+        if f.file_name().to_string_lossy().ends_with(".entry.json") {
+            entries.push(
+                serde_json::from_str::<Value>(&fs::read_to_string(f.path()).unwrap()).unwrap(),
+            );
+        }
+    }
+    assemble_list(1, 2_000_000_000_000, &publishers, &entries).unwrap();
 }

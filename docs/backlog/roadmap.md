@@ -78,10 +78,11 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   that agent, never the node, the holder and the others. The hub's signed node builds and the whole-fleet update from the window are
   built (M7.8, 2026-12-02); the rehearsal (`scripts/e2e-node-update.mjs`) showed the agents answering after every swap and put-back on
   Linux, macOS and Windows. The first real update from a published release is in follow-ups.
-- [ ] **M8.6 Everything about every agent is visible**: provider, model and effort per agent in the snapshot (ADR-0123 Accepted 2026-11-27, schema with it); plan limits
-  for Claude Code (ADR-0091 step 4, **decision**) and the other tools; each agent's folder and worktree, and the machine's workspaces,
-  sizes and free disk in the window (M3.7's schema part). Built: ADR-0123 in the window end to end (snapshot, pane, tile,
-  lists, the fleet's and the board picker's filter)
+- [ ] **M8.6 Everything about every agent is visible**. Left: only plan limits for the tools other than Claude Code, which wait on the
+  ADR-0091 per-tool decision (where each tool's limits can be read). Built: provider, model and effort per agent (ADR-0123, in the
+  window end to end: snapshot, pane, tile, lists, the fleet's and the board picker's filter); Claude Code's plan limits per machine
+  (ADR-0091 step 4, edd2810fd); each agent's worktree in the window (its branch in the agents list, its files and changes in the
+  Files and Diff dialogs); the machine's workspaces, their sizes and free disk (M3.7's Clean up workspaces, ADR-0136's machine figures)
 - [ ] **M8.7 Detection that never misses**: verify Shell detection for supported kinds on each OS (ADR-0094; done 2026-11-30 on Linux,
   macOS and Windows: `docs/reviews/2026-11-30-shell-detection-*.md`), then follow the
   accepted build and verification order in ADR-0117 and ADR-0118 (M6.2). 2026-12-01: WrongStack's provider list and first-run setup
@@ -197,7 +198,9 @@ checkpoint and retention decision.
     Both windows and the chained line were verified on Claude Code 2.1.334 on Linux.
   - [ ] Windows support for the status line reporter.
 - [ ] **M2.9 ACP registry** (ADR-0092): the next steps after the conversion (the reviewed list in a release, "Add an agent" reads it).
-  Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents).
+  Done 2026-12-01 (t-591): `scripts/update-acp-registry.sh` and the reviewed update to the registry of 2026-11-30 (40 agents). Done
+  2026-12-03: `scripts/build-agent-list.sh` assembles the reviewed entries (`manifests/agents/list/`) into the list's payload, the
+  same bytes every run. Left: reviewed entries; signing it in the release and how a node gets it (ADR-0142 Amendment B, Proposed).
 - [x] **M2.10 Preview a local web server** (ADR-0088): node forwarder, hub relay (Amendment A, Accepted 2026-11-27), the Preview
   panel, suggestions; end to end in a real browser by `scripts/e2e-preview.mjs` (2026-12-01). Left in follow-ups: a measurement on a
   real remote node before it is turned on in a release

@@ -293,6 +293,12 @@ pub fn verify_list(
     }
     let raw: Raw =
         open_signed(signed, root_key_hex, now_ms, last_seen_version).map_err(ListError::Signed)?;
+    checked(raw)
+}
+
+/// Every check a list's payload passes after its signature, expiry and version (shared by [`verify_list`] and [`assemble_list`], so a
+/// list assembled in the repository is refused exactly where a node would refuse it).
+fn checked(raw: Raw) -> Result<AgentList, ListError> {
     if raw.agents.len() > MAX_ENTRIES || raw.publishers.len() > MAX_ENTRIES {
         return Err(ListError::TooLarge);
     }
@@ -339,6 +345,54 @@ pub fn verify_list(
         publishers: raw.publishers,
         agents,
     })
+}
+
+/// M2.9 (ADR-0092 step 4): the payload of a first-party list made from reviewed entries, ready to be signed by the release step. The
+/// same entries give the same bytes on every run (no time is read, publishers sorted by id, entries by name and installer kind, every
+/// object's keys in order, one trailing newline), so a signature over it can be made again and checked by anyone. Each entry, and the
+/// whole, passes the node's own checks ([`checked`]) or the list is refused, with the entry's index (in the sorted order), name and
+/// reason: a converter draft that was not reviewed (no `publisher`, a platform without its `sha256`, npm without `integrity`) never
+/// reaches a list.
+pub fn assemble_list(
+    version: u64,
+    expires_ms: u64,
+    publishers: &[Value],
+    entries: &[Value],
+) -> Result<String, ListError> {
+    let text = |v: &Value, k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let mut publishers = publishers.to_vec();
+    publishers.sort_by_key(|p| text(p, "id"));
+    let mut agents = entries.to_vec();
+    agents.sort_by_key(|e| {
+        let kind = e
+            .get("installer")
+            .map(|i| text(i, "kind"))
+            .unwrap_or_default();
+        (text(e, "name"), kind)
+    });
+    // serde_json's maps keep their keys sorted (no `preserve_order`), so every object prints in one order.
+    let payload = serde_json::json!({
+        "version": version,
+        "expires_ms": expires_ms,
+        "publishers": publishers,
+        "agents": agents,
+    });
+    let mut out = serde_json::to_string_pretty(&payload)
+        .map_err(|_| ListError::Signed(RegistryError::Malformed))?;
+    out.push('\n');
+    // The envelope adds the signature and escapes the payload; half the limit leaves room for both.
+    if out.len() > MAX_LIST_BYTES / 2 {
+        return Err(ListError::TooLarge);
+    }
+    let raw: Raw =
+        serde_json::from_str(&out).map_err(|_| ListError::Signed(RegistryError::Malformed))?;
+    checked(raw)?;
+    Ok(out)
 }
 
 impl AgentList {
