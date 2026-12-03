@@ -4,7 +4,10 @@
 #   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1))) -Version 0.3.44 -Service
 #
 # - Downloads the program for Windows from the release, with its `.sha256` and `.sig`, and checks both: the checksum, and the
-#   signature against the release key below (`ssh-keygen -Y verify` from Windows' OpenSSH client, the same check `agora update` makes).
+#   signature against the release key below (`ssh-keygen -Y verify` from Windows' OpenSSH client, the same check `agora update` makes);
+#   then that it is the version asked for: from 0.3.50 by the release's signed manifest (its version, and this program's size and
+#   SHA-256), before by what the program says. The newest release older than the copy it replaces is installed only when its version
+#   is named.
 # - Puts it in %LOCALAPPDATA%\Programs\agora (or over the agora.exe already on PATH, when that one is in your profile), without
 #   administrator rights, adds the folder to your user PATH when it is missing, and pins the release key in <AGORA_HOME>\release-key
 #   so `agora update` can check later releases.
@@ -39,6 +42,22 @@ function Install-AgoraRelease {
     $base = "https://github.com/$Repo/releases"
     $target = 'x86_64-pc-windows-msvc'
     function Fail([string]$why) { throw "error: $why" }
+    # Whether version $a is older than $b, comparing each dotted field as a number (0.3.9 is older than 0.3.10); a missing field counts
+    # as 0, and a suffix after the numbers (-preview.2) is ignored.
+    function Test-Older([string]$a, [string]$b) {
+        $x = @(($a -split '-')[0] -split '\.'); $y = @(($b -split '-')[0] -split '\.')
+        $n = [Math]::Max($x.Count, $y.Count)
+        for ($i = 0; $i -lt $n; $i++) {
+            [long]$p = 0; [long]$q = 0
+            if ($i -lt $x.Count) { [void][long]::TryParse($x[$i], [ref]$p) }
+            if ($i -lt $y.Count) { [void][long]::TryParse($y[$i], [ref]$q) }
+            if ($p -lt $q) { return $true }
+            if ($p -gt $q) { return $false }
+        }
+        return $false
+    }
+    # A version named on purpose (-Version, AGORA_VERSION) may be older than the copy it replaces; the newest by itself may not.
+    $named = [bool]$Version
 
     if (-not [Environment]::Is64BitOperatingSystem) { Fail "no release for 32-bit Windows" }
     # Windows on Arm runs the x64 build under emulation.
@@ -95,6 +114,7 @@ function Install-AgoraRelease {
             Fail "the checksum does not match: the download is damaged or not the release (nothing was installed)"
         }
 
+        $signed = $false
         $keygen = Get-Command ssh-keygen.exe -ErrorAction SilentlyContinue
         if ($keygen) {
             # OpenSSH before 8.1 (Windows 10 1809 to 20H2 ship 7.7) cannot check signatures: it says "unknown option -- Y".
@@ -115,6 +135,7 @@ function Install-AgoraRelease {
             if ($p.ExitCode -ne 0) {
                 Fail "the release signature does not verify against the release key (nothing was installed)"
             }
+            $signed = $true
             Write-Host "Checksum and release signature verified"
         }
         elseif ($Unsigned) {
@@ -124,6 +145,40 @@ function Install-AgoraRelease {
             Fail ("ssh-keygen from OpenSSH 8.1 or newer is needed to check the release signature (it is missing or too old). Add " +
                 "Settings > System > Optional features > OpenSSH Client and keep Windows updated, or install a newer " +
                 "Win32-OpenSSH release (github.com/PowerShell/Win32-OpenSSH); or pass -Unsigned to rely on the checksum alone")
+        }
+
+        # A file's signature binds its bytes, not its version: a release host could serve an older signed program under the tag asked
+        # for (t-832 F2260). From 0.3.50 a release's signed manifest names its version and each program's size and SHA-256; it is
+        # verified first, and only those verified bytes are read. An older release, or one checked by its checksum alone, must say it
+        # is the version.
+        if ($signed -and -not (Test-Older $Version '0.3.50')) {
+            $manifestUrl = "$base/download/v$Version/agora-manifest.json"
+            $manifest = Join-Path $tmp 'agora-manifest.json'
+            foreach ($pair in @(@($manifestUrl, $manifest), @("$manifestUrl.sig", "$manifest.sig"))) {
+                try { Invoke-WebRequest -UseBasicParsing -Uri $pair[0] -OutFile $pair[1] }
+                catch { Fail "download failed: $($pair[0]) ($($_.Exception.Message))" }
+            }
+            $p = Start-Process -FilePath $keygen.Source -NoNewWindow -Wait -PassThru `
+                -ArgumentList @('-Y', 'verify', '-f', "`"$signers`"", '-I', 'agora-release', '-n', 'agora-release-manifest', '-s', "`"$manifest.sig`"") `
+                -RedirectStandardInput $manifest -RedirectStandardOutput (Join-Path $tmp 'mout.txt') -RedirectStandardError (Join-Path $tmp 'merr.txt')
+            if ($p.ExitCode -ne 0) {
+                Fail "the release manifest's signature does not verify against the release key (nothing was installed)"
+            }
+            # The verified bytes, read once as UTF-8 text and searched for the exact strings (String.Contains: ordinal, no pattern).
+            $text = [IO.File]::ReadAllText($manifest, (New-Object Text.UTF8Encoding($false)))
+            $size = (Get-Item -LiteralPath $file).Length
+            $entry = '{"target":"' + $target + '","file":"' + $name + '","size":' + $size + ',"sha256":"' + $got + '"}'
+            if (-not $text.Contains('"version":"' + $Version + '"') -or -not $text.Contains($entry)) {
+                Fail "the program is not the one the signed manifest of $Version names (nothing was installed)"
+            }
+        }
+        else {
+            $said = ''
+            try { $said = [string]((& $file --version 2>$null) | Select-Object -First 1) } catch {}
+            $words = @($said.Trim() -split '\s+')
+            if ($words.Count -lt 2 -or $words[0] -ne 'Agora' -or $words[1] -ne $Version) {
+                Fail "the program says it is $(if ($said) { $said } else { 'no version' }), not $Version (nothing was installed)"
+            }
         }
 
         # Where it goes: -Dir; else over the copy already on PATH when it is in this user's profile (a login task runs that path);
@@ -143,14 +198,37 @@ function Install-AgoraRelease {
         if (Test-Path -LiteralPath $dest) {
             try { $oldVersion = ((& $dest --version 2>$null) -split '\s+')[-1] } catch {}
         }
-        # Copies renamed aside by earlier installs, gone once nothing runs them.
+        # The newest release older than the copy it would replace is not installed unless that version was named (as `agora update`).
+        if (-not $named -and $oldVersion -and (Test-Older $Version $oldVersion)) {
+            Fail "$Version is older than the $Bin $oldVersion installed in $Dir`: to install it anyway, pass -Version $Version"
+        }
+        # Copies renamed aside by earlier installs, gone once nothing runs them; and new copies an earlier install that stopped midway
+        # left beside the program.
+        Get-ChildItem -LiteralPath $Dir -Filter "$Bin.exe.new-*" -ErrorAction SilentlyContinue |
+            ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
         Get-ChildItem -LiteralPath $Dir -Filter "$Bin.exe.old-*" -ErrorAction SilentlyContinue |
             ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue }
-        # A running agora.exe cannot be overwritten, but it can be renamed: it keeps running from its new name until it restarts.
+        # The new program is copied beside the old one first (same folder, so the last step is a rename on one disk). A running agora.exe
+        # cannot be overwritten, but it can be renamed: it keeps running from its new name until it restarts. If the new one cannot be
+        # put in its place, the old one is moved back, so the path a login task runs always holds a program.
+        $stamp = [DateTime]::UtcNow.ToString('yyyyMMddHHmmss')
+        $staged = "$dest.new-$stamp"
+        Copy-Item -LiteralPath $file -Destination $staged -Force
+        $aside = ''
         if (Test-Path -LiteralPath $dest) {
-            Move-Item -LiteralPath $dest -Destination "$dest.old-$([DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))" -Force
+            $aside = "$dest.old-$stamp"
+            try { Move-Item -LiteralPath $dest -Destination $aside -Force }
+            catch {
+                Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+                Fail "could not move the running $dest aside ($($_.Exception.Message)); nothing was changed"
+            }
         }
-        Move-Item -LiteralPath $file -Destination $dest -Force
+        try { Move-Item -LiteralPath $staged -Destination $dest -Force }
+        catch {
+            if ($aside) { Move-Item -LiteralPath $aside -Destination $dest -Force -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+            Fail "could not put the new program in place ($($_.Exception.Message)); the old one was left as it was"
+        }
         $shown = (& $dest --version 2>$null)
         if (-not $shown) { $shown = $Version }
         Write-Host "Installed $dest ($shown)"
