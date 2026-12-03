@@ -125,9 +125,14 @@ describe('Copy last reply: the dialog', () => {
     expect(dialog()!.textContent).toContain(t('last-reply-cut'));
   });
 
-  // Pinned on purpose (ADR-0150 as written, a question for the maintainer): a variation selector or a joiner is refused.
-  it('an emoji with a variation selector is refused for now', async () => {
-    await show({ text: 'Done \u2714\ufe0f', cut: false });
+  // agent-113's decision on ADR-0150 with T106: an emoji sequence is offered; a joiner outside one still refuses the reply.
+  it('offers a reply with emoji sequences, and refuses one with a stray joiner', async () => {
+    const reply = 'Done \u2714\ufe0f \u{1f469}\u200d\u{1f4bb}';
+    await show({ text: reply, cut: false });
+    expect(dialog()!.querySelector('pre')?.textContent).toBe(reply);
+    expect(byText(t('last-reply-copy-button'), dialog()!)).toBeDefined();
+    act(() => lastReplyAsk.cancel());
+    await show({ text: 'a\u200db', cut: false });
     expect(dialog()!.textContent).toContain(t('last-reply-refused'));
     expect(byText(t('last-reply-copy-button'), dialog()!)).toBeUndefined();
   });

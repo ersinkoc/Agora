@@ -61,7 +61,8 @@ offered only where it works: a running agent whose machine publishes `agent.last
 titled "Last reply of name" says its size (lines and characters), shows it whole in the clipboard offer's wrapping, scrolling preview
 with the same notes (each pasted line runs as a command in a shell; a last line break runs it at once), says when the machine cut it at
 256 KiB, and copies only on **Copy** (then closes; **Close**, Escape and a click outside copy nothing). A reply that holds a control,
-invisible or direction-changing character is shown with those spelled out and has no **Copy**. No reply yet, a kind without a reader,
+invisible or direction-changing character (outside an emoji sequence such as ✔️, 1️⃣ or 👩‍💻, which is kept) is shown with those
+spelled out and has no **Copy**. No reply yet, a kind without a reader,
 an offline machine and the rest are said in words. Screens: `docs/ux/screens/last-reply-{dark,light}.png`, `last-reply-menu-{dark,light}.png` (`scripts/screenshots-last-reply.mjs`). In the terminal client it is
 Shift+R on the selected agent (`agent.last-reply`): the same text whole-screen, `c` copies it through the terminal (OSC 52).
 

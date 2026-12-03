@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { afterEach, vi } from 'vitest';
-import { clipboardOffer, MAX_OFFER, OFFER_GAP_MS, OfferGate, offerLines, sanitizePaste } from './clipboard';
+import { readFileSync } from 'node:fs';
+import { clipboardOffer, isPictographic, MAX_OFFER, OFFER_GAP_MS, OfferGate, offerLines, PICTOGRAPHIC_RANGES, sanitizePaste, showableText } from './clipboard';
 import { LINK_FEATURES, openLink, safeLink } from './links';
 
 describe('links a program can put on text', () => {
@@ -32,6 +33,26 @@ describe('OSC 52 clipboard offers', () => {
   });
   it('drops an offer with a lone carriage return, another control, a bidirectional or an invisible character', () => {
     for (const bad of ['a\rb', 'a\n\rb', 'ok\x1b[0m', 'a\nok\x1b]52;c;?\x07', 'a\u202eb', 'a\u200bb', 'a\u2028b', 'a\ufeffb', 'a\u0085b', 'a\u2800b', 'a\u3164b', 'a\uffa0b', 'a\x0bb', 'a\x0cb', 'a\x00b', 'line\n\u202ecod']) expect(clipboardOffer(`c;${b64(bad)}`), JSON.stringify(bad)).toBeUndefined();
+  });
+  // agent-113's decision on ADR-0150 with T106 (the TUI's clip::offerable is tested on the same cases).
+  it('offers emoji sequences, and still drops a joiner or selector anywhere else and a direction change inside a sequence', () => {
+    for (const ok of ['Done \u2714\ufe0f', '\u26a0\ufe0f careful', 'step 1\ufe0f\u20e3', '\u{1f469}\u200d\u{1f4bb} at work', '\u{1f44d}\u{1f3fd}',
+      '\u{1f469}\u{1f3fd}\u200d\u{1f4bb}', '\u{1f3f3}\ufe0f\u200d\u{1f308}', '\u2764\ufe0e']) {
+      expect(showableText(ok), JSON.stringify(ok)).toBe(ok);
+      expect(clipboardOffer(`c;${b64(ok)}`), JSON.stringify(ok)).toBe(ok);
+    }
+    for (const bad of ['a\u200db', '\ufe0fx', 'x\ufe0f', '\u{1f469}\u200d', '\u200d\u{1f4bb}', '\u{1f469}\u200d\u202e\u{1f4bb}', '\u{1f469}\u202e\u200d\u{1f4bb}',
+      '1\ufe0f', '\u2714\ufe00', '\u2714\u200b', '\u{1f469}\u200c\u{1f4bb}', '\u{1f469}\n\u200d\u{1f4bb}']) {
+      expect(showableText(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+  });
+  it('knows exactly the shared emoji list the TUI uses', () => {
+    const file = readFileSync(new URL('../../../../crates/agora-core/src/pictographic.txt', import.meta.url), 'utf8')
+      .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+      .map((l) => { const [lo, hi] = l.split('-'); return [parseInt(lo as string, 16), parseInt((hi ?? lo) as string, 16)]; });
+    expect(PICTOGRAPHIC_RANGES.map((r) => [...r])).toEqual(file);
+    for (const [lo, hi] of PICTOGRAPHIC_RANGES) expect(isPictographic(lo) && isPictographic(hi)).toBe(true);
+    expect(isPictographic(0x31) || isPictographic(0x1f3fb) || isPictographic(0x61)).toBe(false);
   });
   it('drops an offer of nothing but line breaks and tabs', () => {
     for (const bad of ['\n', '\n\n\t', '\r\n']) expect(clipboardOffer(`c;${b64(bad)}`), JSON.stringify(bad)).toBeUndefined();

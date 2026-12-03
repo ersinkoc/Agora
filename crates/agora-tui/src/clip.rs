@@ -28,12 +28,20 @@ pub fn bounded(text: &str) -> (&str, bool) {
 
 /// Text the client may offer for copying (ADR-0150, as the web's clipboard offer, T106): `\r\n` made `\n`, or `None` when it is empty
 /// (or only line breaks and tabs) or holds a control character other than a line break or a tab (a lone `\r` among them), or an
-/// invisible or direction-changing character: what is copied must read as what it does.
+/// invisible or direction-changing character outside an emoji sequence (`agora_core::text::in_emoji_sequence`: a variation selector
+/// after an emoji or in a keycap, a joiner between two emoji): what is copied must read as what it does.
 pub fn offerable(raw: &str) -> Option<String> {
+    use agora_core::text::{in_emoji_sequence, is_hidden};
     let text = raw.replace("\r\n", "\n");
-    let refused =
-        |c: char| (c.is_control() && c != '\n' && c != '\t') || agora_core::text::is_hidden(c);
-    (!text.chars().all(|c| c == '\n' || c == '\t') && !text.chars().any(refused)).then_some(text)
+    if text.chars().all(|c| c == '\n' || c == '\t') {
+        return None;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let refused = |(i, &c): (usize, &char)| {
+        (c.is_control() && c != '\n' && c != '\t')
+            || (is_hidden(c) && !in_emoji_sequence(&chars, i))
+    };
+    (!chars.iter().enumerate().any(refused)).then_some(text)
 }
 
 /// How many lines a text spans (a last line break ends the last line, it does not start another), as the web counts them.
@@ -106,13 +114,37 @@ mod tests {
         assert!(was && cut.len() <= MAX_OFFER && cut.chars().all(|c| c == 'é'));
     }
 
-    /// Pinned on purpose (ADR-0150 as written, a question for the maintainer): an emoji with a variation selector or a joiner is
-    /// refused like any invisible character.
+    /// agent-113's decision on ADR-0150 with T106: emoji sequences are offered (a variation selector after an emoji, a keycap, a joiner
+    /// between emoji, a skin tone); a joiner or selector anywhere else, and a direction change inside a sequence, still refuse the text.
     #[test]
-    fn an_emoji_with_a_variation_selector_is_refused_for_now() {
-        assert_eq!(offerable("Done \u{2714}\u{fe0f}"), None);
-        assert_eq!(offerable("team \u{1f468}\u{200d}\u{1f4bb}"), None);
-        assert_eq!(offerable("Done \u{2714}").as_deref(), Some("Done \u{2714}"));
+    fn emoji_sequences_are_offered_and_nothing_else_hidden() {
+        for ok in [
+            "Done \u{2714}\u{fe0f}",
+            "\u{26a0}\u{fe0f} careful",
+            "step 1\u{fe0f}\u{20e3}",
+            "\u{1f469}\u{200d}\u{1f4bb} at work",
+            "\u{1f44d}\u{1f3fd}",
+            "\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}",
+            "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+            "\u{2764}\u{fe0e}",
+        ] {
+            assert_eq!(offerable(ok).as_deref(), Some(ok), "{ok:?}");
+        }
+        for refused in [
+            "a\u{200d}b",
+            "\u{fe0f}x",
+            "x\u{fe0f}",
+            "\u{1f469}\u{200d}",
+            "\u{200d}\u{1f4bb}",
+            "\u{1f469}\u{200d}\u{202e}\u{1f4bb}",
+            "\u{1f469}\u{202e}\u{200d}\u{1f4bb}",
+            "1\u{fe0f}",
+            "\u{2714}\u{fe00}",
+            "\u{2714}\u{200b}",
+            "\u{1f469}\u{200c}\u{1f4bb}",
+        ] {
+            assert_eq!(offerable(refused), None, "{refused:?}");
+        }
     }
 
     #[test]
