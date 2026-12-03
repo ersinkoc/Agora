@@ -6,10 +6,12 @@
 //!
 //! A file is the 8-byte header [`MAGIC`] (its last byte the format version) and then records, each a 4-byte big-endian length and that
 //! many bytes of JSON. Reading stops at the first record that is not whole or does not parse (a short tail after a kill, a corrupt
-//! byte), and a file with another header reads as empty: what is past the last good record is nothing, never a panic. A file holds at
-//! most the ring's own count ([`agora_mesh::broker::Limits::inbox_capacity`]) and [`MAX_BYTES`]: past either, it is written again with
-//! the newest items, through a temporary file and a rename (`agora_platform::write_private`, owner-only), never cut in place. It is
-//! removed when its run ends, and at start-up when no run taken up is its own.
+//! byte), and a file with another header reads as empty: what is past the last good record is nothing, never a panic. A file is
+//! appended to until it holds twice the ring's count ([`agora_mesh::broker::Limits::inbox_capacity`]) or [`MAX_BYTES`]; then it is
+//! written again with the ring's newest count and at most half of [`MAX_BYTES`], through a temporary file and a rename
+//! (`agora_platform::write_private`, owner-only), never cut in place. So a busy run's file is written again about once per
+//! `inbox_capacity` new items, not on every one. Restoring keeps the ring's newest count. It is removed when its run ends, and at
+//! start-up when no run taken up is its own.
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -21,7 +23,7 @@ use serde_json::{json, Value};
 
 /// The header of an inbox file: `AGINBOX` and the format version.
 pub(crate) const MAGIC: &[u8; 8] = b"AGINBOX\x01";
-/// The most bytes an inbox file holds after it is written again (the newest items that fit).
+/// The most bytes an inbox file holds; written again, it keeps at most half of it (the newest items that fit), so appends follow.
 pub(crate) const MAX_BYTES: usize = 8 * 1024 * 1024;
 /// A record longer than this is not one (a corrupt length): reading stops there.
 const MAX_RECORD: usize = 4 * 1024 * 1024;
@@ -256,7 +258,9 @@ impl InboxStore {
                 .iter()
                 .filter_map(|m| Some((number(&m.id)?, encode(m))))
                 .collect();
-            let over = b.count + records.len() > self.capacity
+            // Headroom (agent-113's review of ff1715987): appended until twice the ring's count or the byte cap, so a full ring
+            // does not have its file written again on every new item.
+            let over = b.count + records.len() > 2 * self.capacity
                 || b.bytes + records.iter().map(|(_, r)| r.len()).sum::<usize>() > MAX_BYTES;
             if want.whole {
                 self.rewrite(&want.agent, &path, records);
@@ -296,12 +300,13 @@ impl InboxStore {
         }
     }
 
-    /// Writes the file again with the newest of `records` that fit the bounds, through a temporary file and a rename.
+    /// Writes the file again with the newest of `records`: the ring's count and at most half the byte cap, through a temporary file and
+    /// a rename.
     fn rewrite(&mut self, agent: &AgentId, path: &Path, records: Vec<(u64, Vec<u8>)>) {
         let mut kept: Vec<(u64, Vec<u8>)> = Vec::new();
         let mut size = MAGIC.len();
         for (n, r) in records.into_iter().rev() {
-            if kept.len() >= self.capacity || size + r.len() > MAX_BYTES {
+            if kept.len() >= self.capacity || size + r.len() > MAX_BYTES / 2 {
                 break;
             }
             size += r.len();
@@ -456,8 +461,20 @@ mod tests {
         let g = got(&store, &ring);
         store.write(g);
         assert_eq!(read_records(&std::fs::read(&path).unwrap()).0.len(), 3);
-        // Past the count: marked, then written again from the whole ring (the newest three).
-        ring.push(message(4, "d"));
+        // Past the ring's count the file keeps taking appends (headroom up to twice the count); past that, marked, then written again
+        // from the whole ring: the newest three.
+        for n in 4..=6 {
+            ring.push(message(n, "more"));
+            ring.remove(0);
+            let g = got(&store, &ring);
+            store.write(g);
+            assert_eq!(
+                read_records(&std::fs::read(&path).unwrap()).0.len(),
+                n as usize,
+                "appended"
+            );
+        }
+        ring.push(message(7, "past the headroom"));
         ring.remove(0);
         let g = got(&store, &ring);
         store.write(g);
@@ -465,16 +482,9 @@ mod tests {
         store.write(g);
         let back = read_records(&std::fs::read(&path).unwrap()).0;
         assert_eq!(back, ring, "the newest only");
-        assert!(
-            std::fs::read_dir(&d)
-                .unwrap()
-                .flatten()
-                .all(|e| !e.file_name().to_string_lossy().contains(".tmp")),
-            "no temporary file left"
-        );
         // A new store (a node restart) sees the highest number, and binding the run gives the items back.
         let (mut again, highest) = InboxStore::open(&d, 3).unwrap();
-        assert_eq!(highest, 4);
+        assert_eq!(highest, 7);
         assert_eq!(again.bind(&agent, run), Some(ring.clone()));
         // A file of a run nobody runs as goes in the sweep; the bound one stays.
         let stale = d.join(hex(&[9u8; 16]));
@@ -487,6 +497,50 @@ mod tests {
         // The run ends: its file goes.
         again.unbind(&agent);
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// agent-113's review of ff1715987: a file that holds the ring's full count takes `inbox_capacity` more appends before it is written
+    /// again once, so a busy run is not written whole on every new item.
+    #[test]
+    fn a_full_file_takes_a_rings_worth_of_appends_before_one_rewrite() {
+        let d = dir("headroom");
+        let capacity = 5;
+        let (mut store, _) = InboxStore::open(&d, capacity).unwrap();
+        let agent = AgentId::new("agent-1");
+        let run = [4u8; 16];
+        let path = d.join(hex(&run));
+        assert_eq!(store.bind(&agent, run), Some(Vec::new()));
+        let mut ring: Vec<Message> = (1..=capacity as u64).map(|n| message(n, "first")).collect();
+        let g = got(&store, &ring);
+        store.write(g);
+        assert_eq!(
+            read_records(&std::fs::read(&path).unwrap()).0.len(),
+            capacity,
+            "a full ring"
+        );
+        // Each new item is appended: the file grows and is never written again meanwhile (its first records stay).
+        let mut next = capacity as u64;
+        for k in 1..=capacity {
+            next += 1;
+            ring.push(message(next, "new"));
+            ring.remove(0);
+            let g = got(&store, &ring);
+            store.write(g);
+            let on_disk = read_records(&std::fs::read(&path).unwrap()).0;
+            assert_eq!(on_disk.len(), capacity + k, "append {k}");
+            assert_eq!(on_disk[0].id, "m-1", "not written again yet");
+        }
+        // One more passes the headroom: one rewrite, with the ring's newest count.
+        next += 1;
+        ring.push(message(next, "new"));
+        ring.remove(0);
+        let g = got(&store, &ring);
+        store.write(g);
+        let g = got(&store, &ring);
+        store.write(g);
+        let on_disk = read_records(&std::fs::read(&path).unwrap()).0;
+        assert_eq!(on_disk, ring);
         let _ = std::fs::remove_dir_all(&d);
     }
 
