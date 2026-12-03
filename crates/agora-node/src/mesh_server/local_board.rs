@@ -356,7 +356,7 @@ impl LocalBoards {
         let mut bytes = self.row_bytes;
         for task in changed {
             if let Some(size) = self.row_sizes.get(task.id.as_str()) {
-                bytes -= size;
+                bytes = bytes.saturating_sub(*size);
             } else {
                 count += 1;
             }
@@ -531,6 +531,82 @@ mod tests {
             .task_list(&id, None)
             .unwrap()
             .is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_review_handoff_rejects_one_byte_over_capacity_without_charging() {
+        let dir = std::env::temp_dir().join(format!("lb-hand-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let mut active = Mesh::new(Limits {
+            messages_per_window: 1,
+            ..Limits::default()
+        });
+        let sender = AgentId::new("a");
+        for id in [&sender, &AgentId::new("longer-recipient")] {
+            active.register(AgentInfo {
+                id: id.clone(),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: id.as_str().into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            });
+        }
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let mesh = Mutex::new(active);
+        let id = board
+            .mutate(&mesh, "p", |m| {
+                let id = m.task_create(&sender, "task", "", &[]).unwrap();
+                m.task_claim(&sender, id.as_str()).unwrap();
+                Ok(id)
+            })
+            .unwrap();
+        let handoff = |m: &mut Mesh| {
+            m.handoff(
+                &sender,
+                "longer-recipient",
+                Some(id.as_str()),
+                "summary",
+                &[],
+                10,
+            )
+            .map_err(|error| error.to_error(&m.limits()))
+        };
+        let (next_before, mut staged) = {
+            let active = mesh.lock().unwrap();
+            (active.next_id(), active.stage_project_handoff("p", &sender))
+        };
+        handoff(&mut staged).unwrap();
+        let (next, tasks) = staged.export_tasks();
+        let candidate = Stored {
+            version: VERSION,
+            node: "n".into(),
+            revision: board.revision + 1,
+            next,
+            projects: ["p".into()].into(),
+            tasks: tasks.into_iter().map(Row::from_entry).collect(),
+        };
+        let canonical_bytes = board.row_bytes;
+        // Model already-encoded rows of the rest of the board taking nearly
+        // all the budget. The same handoff is admitted at the exact limit.
+        board.row_bytes += MAX_BYTES as usize - serde_json::to_vec(&candidate).unwrap().len();
+        assert!(board.check_capacity("p", &staged).is_ok());
+        board.row_bytes += 1;
+        assert_eq!(
+            board
+                .mutate_handoff(&mesh, "p", &sender, handoff)
+                .unwrap_err()
+                .code,
+            agora_protocol::ErrorCode::BoardFull
+        );
+        assert_eq!(mesh.lock().unwrap().next_id(), next_before);
+        board.row_bytes = canonical_bytes;
+        board.mutate_handoff(&mesh, "p", &sender, handoff).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
