@@ -733,9 +733,12 @@ impl Mesh {
             },
         );
         self.register(info.clone());
-        // ADR-0147: a fresh start begins at what its inbox holds now (a mark restored with its run stays when higher).
-        let newest = self.inbox_newest(&info.id).unwrap_or(0);
-        self.mark_read_upto(&info.id, newest);
+        // ADR-0147: a fresh start begins at what its inbox holds now. A run taken up again had its mark restored with its inbox before
+        // it joins (the run is bound first), and keeps it.
+        if !self.read_marks.contains_key(&info.id) {
+            let newest = self.inbox_newest(&info.id).unwrap_or(0);
+            self.mark_read_upto(&info.id, newest);
+        }
         self.presence(&info, "joined", None, now_ms);
     }
 

@@ -3718,11 +3718,12 @@ mod server_tests {
             // The node stops with the holder keeping the agent: its run's files stay.
             server.flush_inboxes();
         }
+        // As the node takes a held agent up: its run is bound (inbox and mark restored) before it joins the mesh again.
         let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
         server.open_inboxes(&data).unwrap();
+        server.bind_handoff_run(&a, "p", Some(run));
         server.register(notice_info("a1")).unwrap();
         server.register(notice_info("b1")).unwrap();
-        server.bind_handoff_run(&a, "p", Some(run));
         assert_eq!(
             unread_count(&server, &a),
             1,
