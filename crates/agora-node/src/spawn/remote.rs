@@ -201,6 +201,20 @@ pub(super) struct RemoteState {
     following: HashMap<String, usize>,
 }
 
+/// Whether `folder` is a full path on some machine (t-834): the asker cannot know the target's system, so a POSIX path (`/x`), a
+/// Windows drive path (`D:\x`, `D:/x`) and a UNC or device path (`\\server\share`, `//server/share`) all pass here. The target
+/// checks it again against its own system (`remote_check`: `is_absolute` there and its own canonical path), so nothing is
+/// widened: a relative path is still refused on both sides.
+fn absolute_on_some_system(folder: &str) -> bool {
+    let b = folder.as_bytes();
+    folder.starts_with('/')
+        || folder.starts_with(r"\\")
+        || (b.len() >= 3
+            && b[0].is_ascii_alphabetic()
+            && b[1] == b':'
+            && matches!(b[2], b'\\' | b'/'))
+}
+
 fn policy_off(node: &str) -> Error {
     Error::new(ErrorCode::NodePolicyDenied)
         .with("node_id", node)
@@ -747,7 +761,7 @@ impl Spawner {
         };
         let folder = a.folder.clone().unwrap_or_default();
         if folder.is_empty()
-            || !Path::new(&folder).is_absolute()
+            || !absolute_on_some_system(&folder)
             || folder.chars().any(|c| c.is_control() || invisible(c))
         {
             return Err(
@@ -1549,5 +1563,24 @@ mod tests {
             Some(vec!["alpha".to_string(), "beta".to_string()])
         );
         assert_eq!(replace_run(None, &[2]), None);
+    }
+
+    /// t-834: a helper asked from Linux for a Windows machine names a Windows folder (and the other way round); the asker passes a
+    /// full path of either system and leaves the real check to the target, but still refuses a relative one.
+    #[test]
+    fn the_asker_takes_a_full_path_of_any_system() {
+        for full in [
+            "/home/x/project",
+            r"D:\Codebox\PROJECTS\Agora",
+            "d:/Codebox/Agora",
+            r"\\server\share\Agora",
+            "//server/share/Agora",
+            r"\\?\D:\Agora",
+        ] {
+            assert!(absolute_on_some_system(full), "{full}");
+        }
+        for relative in ["", "project", "./x", r"..\x", "D:", "D:project", r"\x", "C"] {
+            assert!(!absolute_on_some_system(relative), "{relative}");
+        }
     }
 }
