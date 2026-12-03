@@ -1903,11 +1903,62 @@ mod server_tests {
             )["ok"],
             true
         );
+        use agora_protocol::v1::{local_task_board_changed::Task, LocalTaskBoardState};
+        let public = |server: &MeshServer, full| {
+            let mut rows = Vec::new();
+            server.record_local_board_events(full, |events| {
+                rows = events;
+                Ok(())
+            });
+            rows
+        };
+        let rows = public(&server, false);
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|event| matches!(
+            event,
+            Body::LocalTaskBoardChanged(change)
+                if matches!(&change.task, Some(Task::Upsert(row)) if row.task_id == child && row.parent_task_id.as_deref() == Some(root))
+        )));
+        let Some(Body::LocalTaskBoardChanged(completed)) = rows.iter().find(|event| {
+            matches!(
+                event,
+                Body::LocalTaskBoardChanged(change)
+                    if matches!(&change.task, Some(Task::Upsert(row)) if row.task_id == root)
+            )
+        }) else {
+            panic!("missing committed root")
+        };
+        let Some(Task::Upsert(card)) = &completed.task else {
+            panic!("missing public card")
+        };
+        assert_eq!(card.claimed_by_agent_id, "n/a");
+        let review = card.review.as_ref().unwrap();
+        assert_eq!(review.reporting_agent_id, "n/a");
+        assert_eq!(review.state(), agora_protocol::v1::TaskReviewState::Pending);
+        assert!(public(&server, false).is_empty());
+        assert!(server
+            .take_events()
+            .iter()
+            .all(|body| !matches!(body, Body::TaskChanged(_))));
+        server.record_local_board_events(true, |_| Err(io::Error::other("write failed")));
+        assert!(public(&server, false).is_empty());
+        *server.local_board_events.lock().unwrap() = Some(Instant::now());
+        assert_eq!(public(&server, false).len(), 3);
         drop(client);
         drop(server);
 
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
         server.open_local_boards(&dir, "n", &Default::default());
+        let rows = public(&server, true);
+        assert!(matches!(
+            rows.as_slice(),
+            [
+                Body::LocalTaskBoardChanged(metadata),
+                Body::LocalTaskBoardChanged(first),
+                Body::LocalTaskBoardChanged(second),
+            ] if metadata.state() == LocalTaskBoardState::Writable
+                && first.revision == metadata.revision && second.revision == metadata.revision
+        ));
         let mut client = Client::new(&register(&server));
         let report = server
             .local_review_report(&agora_protocol::v1::LocalTaskReviewRead {
@@ -1928,6 +1979,7 @@ mod server_tests {
             client.tool("task_create", json!({"title":"uncommitted"}))["error"]["code"],
             "board.unavailable",
         );
+        assert!(public(&server, false).is_empty());
         assert_eq!(
             client
                 .tool("task_list", json!({}))
@@ -1953,7 +2005,56 @@ mod server_tests {
         assert!(client.tool("task_claim", json!({"task_id": child}))["error"]["code"].is_string());
         std::fs::remove_dir(&file).unwrap();
         std::fs::rename(backup, file).unwrap();
-        server.local_review_decide(&decision, "owner", 61).unwrap();
+        let stale = agora_protocol::v1::LocalTaskReviewDecide {
+            report_revision: 2,
+            ..decision.clone()
+        };
+        assert_eq!(
+            server
+                .local_review_decide(&stale, "owner", 61)
+                .unwrap_err()
+                .code,
+            agora_protocol::ErrorCode::TaskReviewStale
+        );
+        assert!(public(&server, false).is_empty());
+        server
+            .local_review_decide(
+                &agora_protocol::v1::LocalTaskReviewDecide {
+                    decision: agora_protocol::v1::TaskReviewDecision::Return as i32,
+                    ..decision.clone()
+                },
+                "owner",
+                61,
+            )
+            .unwrap();
+        assert!(matches!(
+            public(&server, false).as_slice(),
+            [Body::LocalTaskBoardChanged(change)]
+                if matches!(&change.task, Some(Task::Upsert(row)) if row.task_id == root
+                    && row.claimed_by_agent_id.is_empty() && row.review.as_ref().is_some_and(|r|
+                        r.state() == agora_protocol::v1::TaskReviewState::Returned))
+        ));
+        assert_eq!(
+            client.tool("task_claim", json!({"task_id": root}))["ok"],
+            true
+        );
+        assert_eq!(
+            client.tool(
+                "task_complete",
+                json!({"task_id": root, "summary": "checked again"})
+            )["ok"],
+            true
+        );
+        server
+            .local_review_decide(
+                &agora_protocol::v1::LocalTaskReviewDecide {
+                    report_revision: 2,
+                    ..decision
+                },
+                "owner",
+                62,
+            )
+            .unwrap();
         assert_eq!(
             client.tool("task_claim", json!({"task_id": child}))["ok"],
             true

@@ -1047,9 +1047,11 @@ where
         .await?;
         last_pos = pos;
     }
+    let mut snapshot_pos = last_pos;
     // ADR-0130 Amendment B: hints ride the last position this window saw.
     let mut seen_hint = hub.personal_hint(&current.user);
     let mut refresh_at = None;
+    let mut pending_adoption = false;
     for d in &subscription.backlog {
         if legacy_tasks
             .as_mut()
@@ -1104,13 +1106,31 @@ where
         }
         // Push whatever is waiting. A closed channel means the hub dropped this client for being too slow.
         // A scheduled snapshot takes its turn even if the live queue keeps filling.
-        while refresh_at.is_none_or(|at| tokio::time::Instant::now() < at) {
+        while !pending_adoption && refresh_at.is_none_or(|at| tokio::time::Instant::now() < at) {
             match subscription.live.try_recv() {
                 Ok(d) => {
                     if d.pos <= last_pos {
                         continue;
                     }
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
+                        let adoption = match &d.event.body {
+                            Some(v1::event::Body::LocalTaskBoardChanged(change)) => hub
+                                .local_board_adopted_after(
+                                    &d.event.producer_id,
+                                    &change.project_id,
+                                    snapshot_pos,
+                                ),
+                            _ => false,
+                        };
+                        if adoption {
+                            // Keep the window's cursor before the replacement. It cannot
+                            // see the new card beside the old row, even across a reconnect.
+                            pending_adoption = true;
+                            refresh_at.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + Duration::from_secs(1)
+                            });
+                            break;
+                        }
                         if legacy_tasks
                             .as_mut()
                             .is_some_and(|tasks| tasks.observe(&d.event))
@@ -1148,6 +1168,8 @@ where
             )
             .await?;
             last_pos = pos;
+            snapshot_pos = pos;
+            pending_adoption = false;
             refresh_at = None;
         }
         // ADR-0130 Amendment B: this person's own notices changed: a content-free hint for this window only, never through the log.
@@ -1350,6 +1372,15 @@ mod local_board_snapshot_tests {
         );
         publish(
             3,
+            Body::TaskChanged(v1::TaskChanged {
+                task_id: "t-2".into(),
+                project_id: "p".into(),
+                title: "Old card".into(),
+                ..Default::default()
+            }),
+        );
+        publish(
+            4,
             change(
                 1,
                 v1::LocalTaskBoardState::Writable,
@@ -1362,9 +1393,12 @@ mod local_board_snapshot_tests {
         assert_eq!(frame.kind, kinds::SNAPSHOT);
         let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
         assert!(snapshot.local_review_boards.is_empty());
-        let [task] = snapshot.tasks.as_slice() else {
-            panic!("expected one local card")
-        };
+        assert_eq!(snapshot.tasks.len(), 2);
+        let task = snapshot
+            .tasks
+            .iter()
+            .find(|task| task.title == "Assigned task")
+            .unwrap();
         assert!(task.local_board_node_id.is_empty() && task.review.is_none());
         assert_eq!(task.claimed_by_agent_id, "writer/a");
         assert!(!task.done);
@@ -1379,13 +1413,17 @@ mod local_board_snapshot_tests {
         .await;
         let frame = next_window_frame(&mut modern).await.unwrap();
         let modern_snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
-        assert_eq!(modern_snapshot.tasks[0].task_id, "t-1");
-        assert_eq!(modern_snapshot.tasks[0].local_board_node_id, "writer");
-        assert!(modern_snapshot.tasks[0].review.is_some());
+        let modern_card = modern_snapshot
+            .tasks
+            .iter()
+            .find(|task| task.task_id == "t-1")
+            .unwrap();
+        assert_eq!(modern_card.local_board_node_id, "writer");
+        assert!(modern_card.review.is_some());
         assert_eq!(modern_snapshot.local_review_boards.len(), 1);
         row.title = "Updated task".into();
         publish(
-            4,
+            5,
             change(
                 2,
                 v1::LocalTaskBoardState::Unspecified,
@@ -1406,8 +1444,44 @@ mod local_board_snapshot_tests {
             Some(Body::LocalTaskBoardChanged(change)) if change.revision == 2
         ));
 
+        let before_adoption = modern_update.pos;
         publish(
-            5,
+            6,
+            change(
+                3,
+                v1::LocalTaskBoardState::Unspecified,
+                Some(Task::Upsert(v1::LocalTaskBoardRow {
+                    task_id: "t-2".into(),
+                    title: "Adopted card".into(),
+                    ..Default::default()
+                })),
+            ),
+        );
+        // The first update at the adoption boundary is a replacement snapshot in
+        // both views. The raw row never appears beside the writer-scoped one.
+        for window in [&mut old, &mut modern] {
+            let frame = next_window_frame(window).await.unwrap();
+            assert_eq!(frame.kind, kinds::SNAPSHOT);
+            let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+            assert_eq!(snapshot.tasks.len(), 2);
+            assert!(snapshot.tasks.iter().all(|task| task.title != "Old card"));
+        }
+        let mut modern_resume = connect_window(
+            Arc::clone(&hub),
+            v1::Subscribe {
+                after_pos: Some(before_adoption),
+                local_review_boards: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            next_window_frame(&mut modern_resume).await.unwrap().kind,
+            kinds::SNAPSHOT
+        );
+
+        publish(
+            7,
             Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
                 project_id: "empty".into(),
                 revision: 3,
@@ -1422,7 +1496,7 @@ mod local_board_snapshot_tests {
         );
         let frame = next_window_frame(&mut modern).await.unwrap();
         assert_eq!(frame.kind, kinds::POSITIONED_EVENT);
-        publish(6, change(4, v1::LocalTaskBoardState::Promoted, None));
+        publish(8, change(4, v1::LocalTaskBoardState::Promoted, None));
         let frame = next_window_frame(&mut modern).await.unwrap();
         let retirement = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
         assert!(matches!(

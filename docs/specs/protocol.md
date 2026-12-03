@@ -2279,7 +2279,18 @@ Cards that exceed the snapshot budget follow at the snapshot position. An older 
 three-column task rows with writer-qualified presentation IDs. When a displayed card is removed, the
 hub refreshes the older window from a snapshot on its current connection. It groups removals for one
 second before refreshing. A legacy window reconnecting to a hub with local boards also starts from a
-snapshot. A promoted writer is retired without touching another machine's board for the project.
+snapshot. After a writer starts its scoped board, its legacy events for that project stop changing any
+rows. A scoped update or removal replaces that writer's matching old row through a snapshot. The
+hub keeps the window's cursor before the replacement for up to one second while it groups the new
+updates. Promotion retires that writer's remaining old rows and scoped board. The hub permanently
+ignores that writer's legacy `TaskChanged` for the promoted project. Other writers' rows stay visible.
+
+The node publishes changes only after the local board file commits. Startup and event-log resync
+restate the saved metadata and cards in revision order. If a board-file write has an uncertain
+outcome, the node keeps its last committed projection and refuses writes until it recovers that
+file. The wire `Frozen` state records the durable handover, not a local disk error. Review-enabled
+boards refuse the legacy `BoardJoin` before the broker can call `take_unfinished`. The current local
+tools have no task deletion or archive operation.
 
 ### Shared-board Review (ADR-0125)
 

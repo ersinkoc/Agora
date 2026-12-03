@@ -71,6 +71,7 @@ fn node_announcer(
     approvals: Arc<crate::approvals::NodeApprovals>,
     ledger: Arc<crate::ledger::Ledger>,
     known_checkouts: Vec<(String, PathBuf)>,
+    mesh: Option<std::sync::Weak<crate::mesh_server::MeshServer>>,
     before_record: Box<dyn Fn() + Send>,
 ) -> Announcer {
     Box::new(move |ev, how| {
@@ -98,6 +99,9 @@ fn node_announcer(
         approvals.announce_waiting(|p| ev.approval_requested(p));
         for (e, resumable) in &interrupted {
             ev.agent_interrupted(e, *resumable);
+        }
+        if let Some(mesh) = mesh.as_ref().and_then(std::sync::Weak::upgrade) {
+            mesh.record_local_board_events(true, |events| ev.record_local_board_bodies(events));
         }
     })
 }

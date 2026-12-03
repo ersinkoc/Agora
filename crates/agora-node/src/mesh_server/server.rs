@@ -60,6 +60,7 @@ impl MeshServer {
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
             local_review_available: AtomicBool::new(false),
+            local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
@@ -134,6 +135,52 @@ impl MeshServer {
 
     pub(crate) fn has_local_boards(&self) -> bool {
         self.local_review_available.load(Ordering::Acquire)
+    }
+
+    /// Full restatements and live deltas use the same event-log writer order.
+    /// Release the board lock before touching the buffer.
+    pub(crate) fn record_local_board_events(
+        &self,
+        full: bool,
+        record: impl FnOnce(Vec<Body>) -> io::Result<()>,
+    ) {
+        use std::sync::TryLockError;
+        if !self.has_local_boards() {
+            return;
+        }
+        let mut retry = if full {
+            self.local_board_events
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+        } else {
+            match self.local_board_events.try_lock() {
+                Ok(guard) => guard,
+                Err(TryLockError::Poisoned(err)) => err.into_inner(),
+                Err(TryLockError::WouldBlock) => return,
+            }
+        };
+        if !full && retry.is_some_and(|at| Instant::now() < at) {
+            return;
+        }
+        let events = {
+            let mut boards = if full {
+                self.local_boards.lock().unwrap_or_else(|e| e.into_inner())
+            } else {
+                match self.local_boards.try_lock() {
+                    Ok(guard) => guard,
+                    Err(TryLockError::Poisoned(err)) => err.into_inner(),
+                    Err(TryLockError::WouldBlock) => return,
+                }
+            };
+            boards
+                .as_mut()
+                .map(|boards| boards.take_public_events(full || retry.is_some()))
+        };
+        if let Some(events) = events {
+            *retry = record(events)
+                .is_err()
+                .then(|| Instant::now() + Duration::from_secs(1));
+        }
     }
 
     pub(crate) fn local_review_report(
@@ -1561,6 +1608,7 @@ impl MeshServer {
         // These variants are reserved for the shared writer. Local metadata
         // is exposed through its own projection rather than forging hub events.
         events.retain(|event| match event {
+            Body::TaskChanged(task) => !mesh.review_enabled(&task.project_id),
             Body::TaskReviewChanged(review) => !mesh.review_enabled(&review.project_id),
             Body::TaskParentLinked(link) => !mesh.review_enabled(&link.project_id),
             _ => true,

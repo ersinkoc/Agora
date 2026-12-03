@@ -326,6 +326,7 @@ mod announce_tests {
             Arc::clone(&approvals),
             ledger,
             Vec::new(),
+            None,
             Box::new(move || {
                 let _ = reached_tx.send(());
                 let _ = go_rx.lock().unwrap().recv();
@@ -1610,6 +1611,52 @@ mod event_redaction_tests {
         );
         assert!(text.contains("PreviewSuggested"), "{text}");
         assert!(!text.contains(value), "{text}");
+        drop(sink);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_local_board_card_reaches_the_log_with_a_bounded_redacted_title() {
+        use agora_protocol::v1::{
+            local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
+        };
+        let value = "SK-LOCAL-BOARD-0123456789-ABCDEFGH";
+        let dir = std::env::temp_dir().join(format!("agora-ev-local-task-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::credentials::SecretStore::in_data(&dir)
+            .set(
+                "TASK_TITLE",
+                &crate::credentials::Secret::new(value).unwrap(),
+            )
+            .unwrap();
+        let sink = EventSink::open(&dir.join("events"), "n1").unwrap();
+        sink.set_secrets(Arc::new(crate::transcript::Store::new(
+            &dir,
+            crate::transcript::Limits::default(),
+            Some(crate::credentials::SecretStore::in_data(&dir)),
+        )));
+        sink.record_local_board_bodies(vec![Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+            project_id: "p".into(),
+            revision: 1,
+            task: Some(Task::Upsert(LocalTaskBoardRow {
+                task_id: "t-1".into(),
+                title: format!("{value} {}", "ç".repeat(512)),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })])
+        .unwrap();
+        let events = sink.events_after(0);
+        let Some(Body::LocalTaskBoardChanged(change)) = events[0].body.as_ref() else {
+            panic!("expected local board event");
+        };
+        let Some(Task::Upsert(row)) = &change.task else {
+            panic!("expected local board card");
+        };
+        assert_eq!(row.task_id, "t-1");
+        assert!(row.title.len() <= agora_mesh::broker::Limits::default().max_title_bytes);
+        assert!(!row.title.contains(value));
         drop(sink);
         let _ = std::fs::remove_dir_all(&dir);
     }

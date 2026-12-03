@@ -329,6 +329,7 @@ impl Node {
         for e in ledger.interrupted() {
             events.agent_interrupted(&e, sup.offers_resume(&e));
         }
+        mesh.record_local_board_events(true, |bodies| events.record_local_board_bodies(bodies));
         let known_checkouts: Vec<(String, PathBuf)> = projects
             .iter()
             .map(|p| (p.id.clone(), p.root.clone()))
@@ -423,6 +424,7 @@ impl Node {
             Arc::clone(&approvals),
             Arc::clone(&ledger),
             known_checkouts,
+            Some(Arc::downgrade(&mesh)),
             Box::new(|| {}),
         ));
         // ADR-0089, ADR-0104 C1: the chat history of structured agents on this node's disk; the agents taken up from the holder get
@@ -945,6 +947,9 @@ impl Node {
                             mesh.observe(&v.id, state_word(v.state), v.parent.as_ref());
                         }
                         ev.record_bodies(mesh.take_events());
+                        mesh.record_local_board_events(false, |bodies| {
+                            ev.record_local_board_bodies(bodies)
+                        });
                         // Adapter approval requests enter the queue and are announced; stopped or dead agents leave
                         // nothing waiting; requests that ran out of time are answered as denied.
                         let now = now_ms();

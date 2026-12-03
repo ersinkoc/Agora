@@ -96,6 +96,13 @@ impl EventSink {
         match &mut body {
             Body::MessagePosted(m) => r(&mut m.body),
             Body::TaskChanged(t) => r(&mut t.title),
+            Body::LocalTaskBoardChanged(change) => {
+                if let Some(v1::local_task_board_changed::Task::Upsert(row)) = &mut change.task {
+                    r(&mut row.title);
+                    let max = agora_mesh::broker::Limits::default().max_title_bytes;
+                    row.title.truncate(row.title.floor_char_boundary(max));
+                }
+            }
             // G011 (t-580): the folder an agent asked a refused helper start for, as the start card's folder is replaced.
             Body::AgentStartRefused(a) => r(&mut a.folder),
             // G023 (t-580): the note an agent writes in a preview suggestion, as the start card's folder is replaced.
@@ -530,6 +537,11 @@ impl EventSink {
     }
 
     pub(super) fn write_as(&self, body: Body, learn: bool) {
+        // A full disk must never stop agents.
+        let _ = self.try_write_as(body, learn);
+    }
+
+    fn try_write_as(&self, body: Body, learn: bool) -> io::Result<()> {
         if let Some(ledger) = self.ledger.get().filter(|_| learn) {
             ledger.observe(&body, now_ms());
         }
@@ -548,10 +560,11 @@ impl EventSink {
             at_ms: now_ms(),
             body: Some(body),
         };
-        // A full disk must never stop agents: losing an event is better than losing the node.
-        if let (Ok(appended), true) = (log.append(&ev.encode_to_vec()), online) {
+        let appended = log.append(&ev.encode_to_vec())?;
+        if online {
             self.last_online.store(appended.seq, Ordering::Release);
         }
+        Ok(())
     }
 
     pub fn agent_started(
@@ -886,6 +899,13 @@ impl EventSink {
         for b in bodies {
             self.record(b);
         }
+    }
+
+    pub(super) fn record_local_board_bodies(&self, bodies: Vec<Body>) -> io::Result<()> {
+        for body in bodies {
+            self.try_write_as(self.redact_body(body), false)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn github_state(&self, report: v1::GitHubStateReported) {

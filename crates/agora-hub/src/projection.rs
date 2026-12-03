@@ -305,6 +305,8 @@ pub struct ApprovalView {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskView {
+    /// Origin of the last legacy row. A local projection may retire only its own row.
+    pub(crate) legacy_writer: Option<String>,
     pub(crate) board_revision: Option<u64>,
     pub(crate) board_position: u64,
     pub project_id: String,
@@ -364,6 +366,8 @@ pub struct View {
     /// ADR-0073: the position of the latest event that brought a forgotten machine back. A client that last saw an earlier position
     /// may not hold that machine's records (it joined while they were hidden), so it is given a snapshot, not a replay.
     pub remembered_at: u64,
+    /// A legacy node-origin row was replaced by the corresponding writer-scoped card.
+    pub(crate) local_board_adopted_at: u64,
     /// History stored before the session refused cross-node records holds some (T19). The view reads them safely, but a client that
     /// was connected then may have applied one, and replaying the stored bodies would hand them to a client that did not. So a
     /// client whose position is at or before this one (the end of the log when the hub opened over such a record; 0 when there is none, which a position never is) is
@@ -975,6 +979,13 @@ impl View {
             return false;
         }
         let project = agora_core::fold_project_id(&task.project_id);
+        if !self.local_boards.is_empty()
+            && self
+                .local_boards
+                .contains_key(&(event.producer_id.clone(), project.to_string()))
+        {
+            return true;
+        }
         self.tasks
             .get(&format!("{project}/{}", task.task_id))
             .is_some_and(|t| {
@@ -1625,7 +1636,7 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
-            Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change),
+            Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change, pos),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
@@ -1691,6 +1702,7 @@ impl View {
                 self.tasks.insert(
                     key.clone(),
                     TaskView {
+                        legacy_writer: board_revision.is_none().then(|| producer.to_owned()),
                         board_revision,
                         board_position: if producer == RESERVED_HUB_ID { pos } else {
                             self.tasks.get(&key).map_or(0, |task| task.board_position)

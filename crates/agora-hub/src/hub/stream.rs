@@ -348,6 +348,23 @@ impl Hub {
         !self.lock().view.local_boards.is_empty()
     }
 
+    pub(crate) fn local_board_adopted_after(
+        &self,
+        writer: &str,
+        project: &str,
+        snapshot_pos: u64,
+    ) -> bool {
+        let g = self.lock();
+        if g.view.local_board_adopted_at <= snapshot_pos {
+            return false;
+        }
+        let project = agora_core::fold_project_id(project);
+        g.view
+            .local_boards
+            .get(&(writer.to_owned(), project.into_owned()))
+            .is_some_and(|board| board.adopted_at > snapshot_pos)
+    }
+
     pub(super) fn subscribe_within(
         &self,
         after: Option<u64>,
@@ -362,6 +379,7 @@ impl Hub {
                 if n <= g.pos
                     && g.pos - n <= max_events
                     && n >= g.view.remembered_at
+                    && n >= g.view.local_board_adopted_at
                     && (g.view.distrusted_until == 0 || n > g.view.distrusted_until) =>
             {
                 self.replay(n, max_bytes)?

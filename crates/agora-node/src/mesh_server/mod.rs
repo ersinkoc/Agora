@@ -903,6 +903,8 @@ pub struct MeshServer {
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     local_review_available: AtomicBool,
+    /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.
+    local_board_events: Mutex<Option<Instant>>,
     dir: PathBuf,
     // When both locks are needed, take the broker before the handoff store. This orders
     // a durable write and publication with MCP cursors and with the next run of an agent.

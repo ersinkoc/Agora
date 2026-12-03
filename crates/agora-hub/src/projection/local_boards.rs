@@ -18,6 +18,7 @@ const MAX_ANCHOR_BYTES: usize = 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocalBoardView {
     pub revision: u64,
+    pub(crate) adopted_at: u64,
     pub state: LocalTaskBoardState,
     pub tasks: BTreeMap<String, LocalTaskBoardRow>,
     touched: BTreeSet<String>,
@@ -106,7 +107,7 @@ impl View {
         let project = agora_core::fold_project_id(&change.project_id);
         let board = self
             .local_boards
-            .get(&(writer.to_owned(), project.into_owned()));
+            .get(&(writer.to_owned(), project.to_string()));
         let state = change.state();
         if let Some(board) = board {
             if board.state == Promoted
@@ -120,7 +121,7 @@ impl View {
         }
         match change.task.as_ref() {
             Some(Task::RemoveTaskId(task)) => board.is_some_and(|board| {
-                board.tasks.contains_key(task)
+                (board.tasks.contains_key(task) || legacy_row(self, writer, project.as_ref(), task))
                     && (change.revision > board.revision
                         || (board.state != Frozen && !board.touched.contains(task)))
             }),
@@ -138,7 +139,13 @@ impl View {
     }
 }
 
-pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChanged) {
+fn legacy_row(view: &View, writer: &str, project: &str, task: &str) -> bool {
+    view.tasks
+        .get(&format!("{project}/{task}"))
+        .is_some_and(|row| row.legacy_writer.as_deref() == Some(writer))
+}
+
+pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChanged, pos: u64) {
     use LocalTaskBoardState::{Frozen, Promoted, Unspecified, Writable};
 
     if !valid_local_board_change(writer, change) || !view.accepts_local_board_change(writer, change)
@@ -146,12 +153,13 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
         return;
     }
     let project = agora_core::fold_project_id(&change.project_id);
-    let key = (writer.to_owned(), project.into_owned());
+    let key = (writer.to_owned(), project.to_string());
     let board = Arc::make_mut(&mut view.local_boards)
         .entry(key)
         .or_insert_with(|| {
             Arc::new(LocalBoardView {
                 revision: 0,
+                adopted_at: 0,
                 state: Writable,
                 tasks: BTreeMap::new(),
                 touched: BTreeSet::new(),
@@ -160,6 +168,22 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
     let board = Arc::make_mut(board);
     if change.revision > board.revision {
         board.touched.clear();
+    }
+    let task_id = change.task.as_ref().map(|task| match task {
+        Task::Upsert(row) => &row.task_id,
+        Task::RemoveTaskId(task) => task,
+    });
+    if let Some(task) = task_id {
+        let key = format!("{project}/{task}");
+        if view
+            .tasks
+            .get(&key)
+            .is_some_and(|task| task.legacy_writer.as_deref() == Some(writer))
+        {
+            view.tasks.remove(&key);
+            board.adopted_at = pos;
+            view.local_board_adopted_at = pos;
+        }
     }
     match change.task.as_ref() {
         Some(Task::Upsert(row)) => {
@@ -177,6 +201,14 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
         Unspecified => {}
         Writable | Frozen => board.state = state,
         Promoted => {
+            let before = view.tasks.len();
+            view.tasks.retain(|_, task| {
+                task.project_id != project.as_ref() || task.legacy_writer.as_deref() != Some(writer)
+            });
+            if view.tasks.len() != before {
+                board.adopted_at = pos;
+                view.local_board_adopted_at = pos;
+            }
             board.tasks.clear();
             board.touched.clear();
             board.state = Promoted;

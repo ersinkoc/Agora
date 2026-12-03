@@ -7,7 +7,10 @@ use std::sync::Mutex;
 
 use agora_core::{AgentId, TaskId};
 use agora_mesh::broker::{Limits, Mesh, ReviewReport, TaskEntry, TaskStatus};
-use agora_protocol::v1::{TaskReview, TaskReviewState};
+use agora_protocol::v1::{
+    event::Body, local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
+    LocalTaskBoardState, TaskReview, TaskReviewState,
+};
 use prost::Message;
 use serde::{Deserialize, Serialize};
 
@@ -28,6 +31,7 @@ pub(super) struct LocalBoards {
     committed_rows: Vec<Row>,
     row_sizes: BTreeMap<String, usize>,
     row_bytes: usize,
+    dirty_rows: BTreeSet<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -83,6 +87,31 @@ fn task_number(id: &str) -> Option<u64> {
 }
 
 impl Row {
+    fn public(&self, writer: &str) -> LocalTaskBoardRow {
+        let qualify = |agent: &str| format!("{writer}/{agent}");
+        let title: String = self
+            .title
+            .chars()
+            .map(|ch| if ch.is_control() { ' ' } else { ch })
+            .collect();
+        let title =
+            title[..title.floor_char_boundary(Limits::default().max_title_bytes)].to_owned();
+        let review = self.review.as_ref().and_then(|report| {
+            let mut metadata = TaskReview::decode(report.metadata.as_slice()).ok()?;
+            metadata.reporting_agent_id = qualify(&metadata.reporting_agent_id);
+            Some(metadata)
+        });
+        LocalTaskBoardRow {
+            task_id: self.id.clone(),
+            title,
+            claimed_by_agent_id: self.owner.as_deref().map_or_else(String::new, qualify),
+            done: matches!(self.state, State::Done),
+            review,
+            parent_task_id: self.parents.clone(),
+            anchor: None,
+        }
+    }
+
     fn from_entry(task: TaskEntry) -> Self {
         Self {
             id: task.id.as_str().into(),
@@ -191,6 +220,7 @@ impl LocalBoards {
             committed_rows: Vec::new(),
             row_sizes: BTreeMap::new(),
             row_bytes: 0,
+            dirty_rows: BTreeSet::new(),
         };
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
@@ -391,7 +421,48 @@ impl LocalBoards {
             .cloned()
             .chain(entries.into_iter().map(Row::from_entry))
             .collect();
-        self.commit_rows(next, rows)
+        self.commit_rows(next, rows)?;
+        let (_, changed) = mesh.staged_task_rows();
+        self.dirty_rows
+            .extend(changed.into_iter().map(|row| row.id.as_str().to_owned()));
+        Ok(())
+    }
+
+    pub(super) fn take_public_events(&mut self, full: bool) -> Vec<Body> {
+        if !full && self.dirty_rows.is_empty() {
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        let event = |project: &str, state: LocalTaskBoardState, task| {
+            Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                project_id: project.to_owned(),
+                revision: self.revision,
+                state: state as i32,
+                task,
+            })
+        };
+        if full {
+            // Until the durable handover is implemented, every enabled
+            // project retains its local writer. An uncertain disk write
+            // must not advertise a new, uncommitted board revision.
+            for project in &self.projects {
+                events.push(event(project, LocalTaskBoardState::Writable, None));
+            }
+        }
+        events.extend(
+            self.committed_rows
+                .iter()
+                .filter(|row| full || self.dirty_rows.contains(&row.id))
+                .map(|row| {
+                    event(
+                        &row.project,
+                        LocalTaskBoardState::Unspecified,
+                        Some(Task::Upsert(row.public(&self.node))),
+                    )
+                }),
+        );
+        self.dirty_rows.clear();
+        events
     }
 
     pub(super) fn projects(&self) -> impl Iterator<Item = &str> {

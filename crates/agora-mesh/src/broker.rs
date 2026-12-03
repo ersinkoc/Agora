@@ -1726,6 +1726,7 @@ impl Mesh {
         );
         self.task_changed(&id);
         if let Some(parent) = parent_task_id {
+            self.task_revision = self.task_revision.wrapping_add(1);
             self.events.push(Body::TaskParentLinked(TaskParentLinked {
                 project_id: project,
                 task_id: id.as_str().to_string(),
@@ -1742,6 +1743,8 @@ impl Mesh {
             .iter()
             .filter_map(|event| match event {
                 Body::TaskChanged(task) => Some(task.task_id.as_str()),
+                Body::TaskReviewChanged(review) => Some(review.task_id.as_str()),
+                Body::TaskParentLinked(link) => Some(link.task_id.as_str()),
                 _ => None,
             })
             .collect();
@@ -2241,6 +2244,7 @@ impl Mesh {
             .get(id)
             .and_then(|r| r.review.as_ref().map(|m| (r, m)))
         {
+            self.task_revision = self.task_revision.wrapping_add(1);
             self.events.push(Body::TaskReviewChanged(TaskReviewChanged {
                 project_id: rec.project.clone(),
                 task_id: id.as_str().to_string(),
