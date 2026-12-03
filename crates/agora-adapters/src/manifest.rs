@@ -18,6 +18,19 @@ pub const MAX_KIND_BYTES: usize = 64;
 /// The most install folders a manifest names (`install_dirs`), and the longest one.
 pub const MAX_INSTALL_DIRS: usize = 4;
 pub const MAX_INSTALL_DIR_BYTES: usize = 200;
+/// #1262: home folders that are never install folders: the folders of secrets the node keeps from agents (`SECRET_HOME_FOLDERS` in
+/// agora-node's sandbox; keep the two lists together) and the node's own default folder.
+const NOT_INSTALL_DIRS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
+    ".docker",
+    ".azure",
+    ".config/gcloud",
+    ".config/gh",
+    ".agora",
+];
 
 /// ADR-0066: most `[[launch.setting]]`s one manifest may declare, most allowed values one may list, and most arguments one may add.
 pub const MAX_LAUNCH_SETTINGS: usize = 8;
@@ -1542,12 +1555,21 @@ impl Manifest {
 }
 
 /// An `install_dirs` entry: `~/` then one or more plain components (letters, digits, `.`, `_`, `-`), no `.` or `..` component, at
-/// most [`MAX_INSTALL_DIR_BYTES`]; so it names a folder inside the user's home and nothing else.
+/// most [`MAX_INSTALL_DIR_BYTES`]; so it names a folder inside the user's home and nothing else. Not one of [`NOT_INSTALL_DIRS`], a
+/// folder in one, or a folder that holds one.
 fn install_dir_ok(d: &str) -> bool {
     let Some(rest) = d.strip_prefix("~/") else {
         return false;
     };
+    // agora-86's review of #1262: a program found by its full path opens its whole folder to a confined agent for reading, so a
+    // folder of secrets, or one that holds one, is never an install folder (the node's `SECRET_HOME_FOLDERS`, and its own `~/.agora`).
+    let secret = NOT_INSTALL_DIRS.iter().any(|f| {
+        rest == *f
+            || rest.strip_prefix(f).is_some_and(|r| r.starts_with('/'))
+            || f.strip_prefix(rest).is_some_and(|r| r.starts_with('/'))
+    });
     d.len() <= MAX_INSTALL_DIR_BYTES
+        && !secret
         && !rest.is_empty()
         && rest.split('/').all(|c| {
             !c.is_empty()
@@ -1583,6 +1605,8 @@ mod launch_tests {
             ))
         };
         let m = at(13, r#"["~/.wrongstack/bin", "~/tools/k-1.0/bin"]"#).unwrap();
+        // Only whole names count: `~/.sshx` and `~/.config/ghq` are not secret folders.
+        assert!(at(13, r#"["~/.sshx/bin", "~/.config/ghq/bin"]"#).is_ok());
         let home = std::path::Path::new("/home/u");
         assert_eq!(
             m.install_dirs_in(home),
@@ -1601,6 +1625,12 @@ mod launch_tests {
             r#"["~/a\\b"]"#,
             r#"["$HOME/bin"]"#,
             r#"["~/a", "~/b", "~/c", "~/d", "~/e"]"#,
+            // A folder of secrets, a folder in one, one that holds one, and the node's own.
+            r#"["~/.ssh"]"#,
+            r#"["~/.gnupg/bin"]"#,
+            r#"["~/.config"]"#,
+            r#"["~/.config/gh/bin"]"#,
+            r#"["~/.agora/bin"]"#,
         ] {
             assert!(at(13, bad).is_err(), "{bad}");
         }

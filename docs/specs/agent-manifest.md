@@ -389,7 +389,10 @@ Manifests in this repository: `claude-code` and `codex` (screens captured from t
 
 `install_dirs` (`min_engine = 13`) names at most four folders in the user's home where the tool's own installer puts its program, for
 example WrongStack's `~/.wrongstack/bin`. Each is `~/` followed by plain path components (letters, digits, `.`, `_`, `-`; no `.` or `..`
-component), at most 200 bytes, so it can name nothing outside the home. The node looks for the kind's program (the first word of
+component), at most 200 bytes, so it can name nothing outside the home. It is never a folder of secrets (`~/.ssh`, `~/.gnupg`,
+`~/.aws`, `~/.kube`, `~/.docker`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`), a folder in one or one that holds one, nor the node's
+own `~/.agora`: such a manifest is refused, and a folder whose real path leads to a secret one (a link) is not searched, since a
+confined agent started by a full path may read its program's folder. The node looks for the kind's program (the first word of
 `[process] launch`, `[structured] acp`'s `argv` or `[adapter] command`) first where `agora agent install` put it, then on its own
 `PATH`, and only then in these folders. A program found there is started by its full path, as a terminal agent, through the ACP bridge
 and for a sign-in, and the kind counts as installed. This matters when a tool's installer adds its folder to the `PATH` only in a shell

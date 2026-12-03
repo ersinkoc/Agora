@@ -465,7 +465,8 @@ pub fn common_git_dir(worktree: &Path) -> Option<PathBuf> {
     git_dirs(worktree).map(|(_, common)| common)
 }
 
-/// Folders below the home folder that hold secrets, never opened to an agent through a selected directory.
+/// Folders below the home folder that hold secrets, never opened to an agent through a selected directory. agora-adapters'
+/// `NOT_INSTALL_DIRS` (manifest `install_dirs`, #1262) holds the same list: keep the two together.
 const SECRET_HOME_FOLDERS: &[&str] = &[
     ".ssh",
     ".gnupg",
@@ -498,6 +499,17 @@ pub fn refused_directory(
         })
         || node_home.starts_with(selected)
         || private_folder(selected, home, node_home, worktree_root)
+}
+
+/// #1262: a kind's install folder the node does not search: one whose real path is a secret folder of the home, a folder in one or one
+/// that holds one (a link from `~/.tool/bin` to `~/.ssh`), as [`SandboxPolicy::program_folder_opened`] judges a program's folder.
+/// The manifest's words were checked at load; this checks where they really lead.
+pub fn install_dir_refused(dir: &Path, home: &Path) -> bool {
+    let (real, home) = (canonical(dir), canonical(home));
+    SECRET_HOME_FOLDERS.iter().any(|f| {
+        let secret = f.split('/').fold(home.clone(), |p, c| p.join(c));
+        real.starts_with(&secret) || secret.starts_with(&real)
+    })
 }
 
 /// A folder kept from agents and from folder listings (ADR-0052, ADR-0053): a secret folder below the home folder or a folder below
@@ -1847,5 +1859,21 @@ mod tests {
         let ctrl = p.profile("k", None, &wt, "/usr/local/bin/agent").unwrap();
         assert!(ctrl.read.contains(&PathBuf::from("/usr/local/bin")));
         let _ = std::fs::remove_dir_all(&wt);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_folder_that_leads_to_a_secret_one_is_not_searched() {
+        let home = std::env::temp_dir().join(format!("agora-install-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join(".tool/bin")).unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh"), home.join("link")).unwrap();
+        assert!(!install_dir_refused(&home.join(".tool/bin"), &home));
+        // A link to the secret folder, the secret folder itself, and the home that holds them all.
+        assert!(install_dir_refused(&home.join("link"), &home));
+        assert!(install_dir_refused(&home.join(".ssh"), &home));
+        assert!(install_dir_refused(&home, &home));
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

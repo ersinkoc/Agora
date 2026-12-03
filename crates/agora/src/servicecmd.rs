@@ -373,10 +373,16 @@ pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
             }
         }
     }
-    // #1262: the unit gets this shell's PATH (`spec`). A shell that is not a terminal (an `ssh host agora service install`) skipped
+    // #1262: the unit gets this shell's PATH (`spec`). A shell with no terminal at all (an `ssh host agora service install`) skipped
     // its start file, so a folder only that file adds (`~/.bashrc`) is missing there, and a tool found only through it looks not
-    // installed to the node. Said once, where the PATH is written at all.
-    if registered && service_takes_path() && !std::io::stdin().is_terminal() {
+    // installed to the node. Said once, where the PATH is written at all. Neither input nor output a terminal: `curl … | sh` (the
+    // installer's `--service`) reads a pipe but writes to the person's terminal, whose shell read its start file. A heuristic: an
+    // `ssh -t` has a terminal and no start file, and is not caught.
+    if registered
+        && service_takes_path()
+        && !std::io::stdin().is_terminal()
+        && !std::io::stdout().is_terminal()
+    {
         say.err(key!("service-path-not-interactive"), &[]);
     }
     // A systemd user manager runs only while the user is logged in, unless lingering is turned on: Agora says so and never does it.

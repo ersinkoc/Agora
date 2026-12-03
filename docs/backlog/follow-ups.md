@@ -343,6 +343,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   with the shell's PATH, not the node's. Showing the node's own PATH, or "found in a folder not on it", needs a field in the kinds
   answer (`AgentKinds`): a schema decision.
 
+- **An install folder that links into the node's own folders is still searched** (#1262 review, agent-86, 2026-12-03). The node drops
+  an `install_dirs` folder whose real path leads to a secret home folder (`sandbox::install_dir_refused`), and the literal `~/.agora` is
+  refused at load, but a link such as `~/.tool/bin` → `<AGORA_HOME>/data` passes: unlike `program_folder_opened`, the check does not
+  get the node's protected paths (`protect`, `data_dir`, `control_token`). Linux's `refuse_reachable` still refuses that launch and
+  macOS's deny list closes the paths, and manifests are the owner's, so it is low. Fix: give the check the node's protected paths, or
+  make it from `SandboxPolicy`.
+
 ## Flaky tests (fix with a proof)
 
 - `scripts/e2e-plugin-hub.mjs` (CI web job, ubuntu, run 47065192311 at 9a555a3a3, 2026-12-03): after "Look at it", allowing
