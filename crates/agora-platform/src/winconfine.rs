@@ -65,25 +65,17 @@ const WRITE_MASK: u32 =
 const ANCESTOR_MASK: u32 = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | 0x0010_0000;
 /// `WRITE_OWNER`: needed to set a mandatory label. Granted for a while to the node's logon SID where the user lacks it (Amendment B, 2).
 const WRITE_OWNER: u32 = 0x0008_0000;
-/// The groups whose *write* grant on an allowed folder is refused before start (Amendment B, 4, decision (A)). Adding
-/// `Authenticated Users` (`S-1-5-11`) here is decision (B). [`refused_writers`] adds the logon SID.
-const REFUSED_WRITERS: [&str; 2] = ["S-1-5-32-545", "S-1-1-0"];
-/// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]), and the logon SID of
-/// this process: the restricted token's restricting list holds it too, so a folder or socket it may write would, once labelled Low,
-/// be open to every confined agent of this logon session, not only the one it was given to. Not while the self-grant is on, which
-/// gives the logon SID `WRITE_OWNER` on labelled folders itself; nor where this process has no logon SID (its agents' tokens then
-/// have none either).
+/// The groups whose *write* grant on an allowed folder is refused before start (Amendment B, 4, decision (A)), and `RESTRICTED`
+/// (`S-1-5-12`, Amendment C): every confined agent's restricting list holds all three, so a folder or socket one of them may write
+/// would, once labelled Low, be open to every confined agent, not only the one it was given to. Adding `Authenticated Users`
+/// (`S-1-5-11`) here is decision (B).
+const REFUSED_WRITERS: [&str; 3] = ["S-1-5-32-545", "S-1-1-0", "S-1-5-12"];
+/// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]).
 fn refused_writers() -> io::Result<Vec<Sid>> {
-    let mut sids = REFUSED_WRITERS
+    REFUSED_WRITERS
         .iter()
         .map(|s| Sid::from_string(s))
-        .collect::<io::Result<Vec<_>>>()?;
-    if !self_grant_enabled() {
-        if let Ok(logon) = LogonSid::of_this_process().and_then(|l| l.text()) {
-            sids.push(Sid::from_string(&logon)?);
-        }
-    }
-    Ok(sids)
+        .collect::<io::Result<Vec<_>>>()
 }
 
 /// Access bits that let a group change or add files.
@@ -2013,7 +2005,9 @@ fn set_default_dacl(token: HANDLE, sddl: &str) -> io::Result<()> {
 }
 
 /// The current process's token, restricted: every privilege dropped, and the restricting list is the agent's SID, `Everyone`,
-/// `Users` and the logon SID (without that last one the console and desktop refuse the process).
+/// `Users` and `RESTRICTED` (`S-1-5-12`). Amendment C: not the logon SID, which every normally started process of the user grants
+/// `PROCESS_TERMINATE` (`0x121411`), so an agent holding it could end the node, the holder and the person's shell (T100). The window
+/// station and the desktop grant `RESTRICTED` what they grant the logon SID, so the agent's console and desktop still open.
 fn restricted_token(agent: &Sid) -> io::Result<Token> {
     let mut own: HANDLE = null_mut();
     // SAFETY: the pseudo handle of this process and an out pointer.
@@ -2032,46 +2026,11 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
 
     let everyone = Sid::from_string("S-1-1-0")?;
     let users = Sid::from_string("S-1-5-32-545")?;
-    // The logon SID: the one group of the token flagged as the logon session.
-    let mut needed = 0u32;
-    // SAFETY: the documented size query.
-    unsafe { GetTokenInformation(own.0, TokenLogonSid, null_mut(), 0, &mut needed) };
-    let mut buf = vec![0u8; (needed as usize).max(16)];
-    // SAFETY: `buf` is `needed` bytes.
-    if unsafe {
-        GetTokenInformation(
-            own.0,
-            TokenLogonSid,
-            buf.as_mut_ptr().cast(),
-            buf.len() as u32,
-            &mut needed,
-        )
-    } == 0
-    {
-        return Err(last_error());
-    }
-    // SAFETY: GetTokenInformation(TokenLogonSid) wrote a TOKEN_GROUPS at the start of `buf`.
-    let groups = unsafe { &*(buf.as_ptr().cast::<TOKEN_GROUPS>()) };
-    let mut list = vec![
-        SID_AND_ATTRIBUTES {
-            Sid: agent.0,
-            Attributes: 0,
-        },
-        SID_AND_ATTRIBUTES {
-            Sid: everyone.0,
-            Attributes: 0,
-        },
-        SID_AND_ATTRIBUTES {
-            Sid: users.0,
-            Attributes: 0,
-        },
-    ];
-    if groups.GroupCount > 0 {
-        list.push(SID_AND_ATTRIBUTES {
-            Sid: groups.Groups[0].Sid,
-            Attributes: 0,
-        });
-    }
+    let restricted_code = Sid::from_string("S-1-5-12")?;
+    let list = [agent.0, everyone.0, users.0, restricted_code.0].map(|sid| SID_AND_ATTRIBUTES {
+        Sid: sid,
+        Attributes: 0,
+    });
     let mut restricted: HANDLE = null_mut();
     // SAFETY: `list` and the SIDs it points to outlive the call.
     let ok = unsafe {
@@ -2125,6 +2084,57 @@ fn restricted_token(agent: &Sid) -> io::Result<Token> {
         return Err(last_error());
     }
     Ok(restricted)
+}
+
+/// T100, t-817: whether a confined agent's token may open the process `pid` for ending (`PROCESS_TERMINATE`). The token every confined
+/// agent gets is worn by one thread, which asks the kernel for that process: the same access check the agent's own `OpenProcess` meets.
+/// Since ADR-0050 Amendment C the answer is no for every process the user started the normal way (their DACL grants the logon SID,
+/// which the token no longer holds); the Medium label alone never refused it.
+pub(crate) fn confined_can_end(pid: u32) -> io::Result<bool> {
+    use windows_sys::Win32::Security::{
+        DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+        TOKEN_IMPERSONATE,
+    };
+    use windows_sys::Win32::System::Threading::{SetThreadToken, PROCESS_TERMINATE};
+    let agent = Sid::from_string(&random_sid_string()?)?;
+    let token = restricted_token(&agent)?;
+    let mut imp: HANDLE = null_mut();
+    // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
+    if unsafe {
+        DuplicateTokenEx(
+            token.0,
+            TOKEN_IMPERSONATE | TOKEN_QUERY,
+            null(),
+            SecurityImpersonation,
+            TokenImpersonation,
+            &mut imp,
+        )
+    } == 0
+    {
+        return Err(last_error());
+    }
+    let imp = Token(imp);
+    let raw = imp.0 as usize;
+    let out = std::thread::spawn(move || {
+        // SAFETY: an impersonation token that outlives this thread (joined below), set on this thread only.
+        if unsafe { SetThreadToken(null(), raw as HANDLE) } == 0 {
+            return Err(last_error());
+        }
+        // SAFETY: a plain open; the handle, if any, is closed at once.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+        let opened = !h.is_null();
+        if opened {
+            // SAFETY: opened above, closed once.
+            unsafe { CloseHandle(h) };
+        }
+        // SAFETY: undoes this thread's impersonation.
+        unsafe { RevertToSelf() };
+        Ok(opened)
+    })
+    .join()
+    .map_err(|_| io::Error::other("probe thread"))?;
+    drop(imp);
+    out
 }
 
 /// Removes the entries a crashed node left behind. Call it once when the node starts, before any agent is running.
@@ -2645,16 +2655,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Review of #273, 4: a NULL DACL lets everyone do everything, so it is refused like a `Users`/`Everyone` write grant.
-    /// agent-113's review of ADR-0083 Amendment A: a write entry for this process's logon SID (in every confined agent's restricting
-    /// list) is a broad write grant, on a folder to write and on an owner-listed socket alike; a read entry for it is not.
+    /// agent-113's review of ADR-0083 Amendment A, and ADR-0050 Amendment C: a write entry for `RESTRICTED` (in every confined agent's
+    /// restricting list) is a broad write grant, on a folder to write and on an owner-listed socket alike; a read entry for it is not.
     #[test]
-    fn a_write_entry_for_the_logon_sid_is_a_broad_write_grant() {
-        let root = scratch("logon-writer");
+    fn a_write_entry_for_restricted_is_a_broad_write_grant() {
+        let root = scratch("restricted-writer");
         let (open, read_only) = (root.join("work").join("open"), root.join("read").join("x"));
         std::fs::create_dir_all(&open).unwrap();
         std::fs::create_dir_all(&read_only).unwrap();
-        let logon = format!("*{}", LogonSid::of_this_process().unwrap().text().unwrap());
+        let logon = "*S-1-5-12".to_string();
         icacls(&[
             open.to_str().unwrap(),
             "/grant",
@@ -2691,6 +2700,7 @@ mod tests {
         assert_eq!(after, Some(Some((true, false))));
     }
 
+    /// Review of #273, 4: a NULL DACL lets everyone do everything, so it is refused like a `Users`/`Everyone` write grant.
     #[test]
     fn a_null_dacl_is_a_broad_write_grant() {
         let root = scratch("null-dacl");
@@ -3274,8 +3284,76 @@ mod stop_event_tests {
         out
     }
 
+    /// Gives the process `pid` (a child of this test) the DACL `sddl`.
+    fn set_process_dacl(pid: u32, sddl: &str) {
+        use windows_sys::Win32::Security::Authorization::{SetSecurityInfo, SE_KERNEL_OBJECT};
+        use windows_sys::Win32::Security::GetSecurityDescriptorDacl;
+        use windows_sys::Win32::System::Threading::PROCESS_ALL_ACCESS;
+        let mut sd = null_mut();
+        // SAFETY: a valid NUL-terminated string and an out pointer.
+        assert!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide(sddl.as_ref()).as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut sd,
+                    null_mut(),
+                )
+            } != 0
+        );
+        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, null_mut::<ACL>());
+        // SAFETY: `sd` is valid until freed below.
+        unsafe { GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted) };
+        // SAFETY: our own child, opened for everything; `dacl` lives until `sd` is freed.
+        let h = unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) };
+        assert!(!h.is_null());
+        // SAFETY: a live handle and a DACL valid until `sd` is freed.
+        let rc = unsafe {
+            SetSecurityInfo(
+                h,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                dacl,
+                null(),
+            )
+        };
+        // SAFETY: opened above; allocated by the conversion above.
+        unsafe {
+            CloseHandle(h);
+            LocalFree(sd);
+        }
+        assert_eq!(rc, 0);
+    }
+
+    /// T100, ADR-0050 Amendment C: a confined agent's token cannot open a normally started process of the user for ending. The target
+    /// gets the DACL such a process has (the user and SYSTEM all, the logon SID `0x121411`), whatever this test's own parent gave it.
+    /// The control: the same target with an entry for `RESTRICTED` is opened, so the probe tells the two apart.
     #[test]
-    fn a_confined_agent_cannot_set_a_stop_event_and_one_it_makes_is_never_used() {
+    fn a_confined_token_cannot_end_a_normally_started_process() {
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/c", "ping -n 30 127.0.0.1 > nul"])
+            .spawn()
+            .unwrap();
+        let user = current_user_sid_text().unwrap();
+        let logon = LogonSid::of_this_process().unwrap().text().unwrap();
+        let normal = format!("D:(A;;0x1fffff;;;{user})(A;;0x1fffff;;;SY)(A;;0x121411;;;{logon})");
+        set_process_dacl(child.id(), &normal);
+        let can = confined_can_end(child.id()).unwrap();
+        set_process_dacl(child.id(), &format!("{normal}(A;;0x121411;;;RC)"));
+        let control = confined_can_end(child.id()).unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!can, "a confined token may end a normally started process");
+        assert!(
+            control,
+            "the probe could not open a process that grants RESTRICTED"
+        );
+    }
+
+    #[test]
+    fn a_confined_agent_cannot_set_a_stop_event_nor_take_its_name() {
         // Pids that no process has here (pids are multiples of four).
         let pid = 0x7ff0_0001 | (random_numbers().unwrap()[0] & 0xff00);
         let other = pid + 2;
@@ -3326,40 +3404,35 @@ mod stop_event_tests {
         });
         assert!(!set, "a confined agent set a stop event");
         assert!(!opened, "a confined agent opened a stop event to set it");
-        assert!(
-            hostile.iter().all(|h| *h != 0),
-            "the agent could not take the names"
-        );
-        for p in [mutex_pid, locked_pid] {
-            // The real process cannot make its event then (and starts all the same, catching nothing); the asker ends it outright.
-            assert!(crate::windows::make_stop_event(p).is_err());
-            assert!(!crate::windows::request_stop(p));
-        }
+        // ADR-0050 Amendment C: its token holds `RESTRICTED`, not the logon SID, and the session's `Local\` namespace does not let
+        // `RESTRICTED` make objects in it, so the agent can take no name there: not a mutex, not an event only it may use, not a stop
+        // event under another process's name.
         for h in hostile {
-            // SAFETY: handles the agent's thread made, owned here and closed once.
-            unsafe { CloseHandle(h as HANDLE) };
-        }
-        // It can make one under another process's name (the namespace lets it), but that event is Low and is never used: the asker
-        // ends that process outright instead, and the process itself still starts.
-        let squat = made.expect("the namespace let the agent make the event");
-        // Refused for its Low label, not for a label that could not be read: the owner's own event passes the same check.
-        assert!(kernel_object_labelled_below_medium(squat as HANDLE));
-        {
-            use std::os::windows::io::AsRawHandle;
-            assert!(!kernel_object_labelled_below_medium(
-                event.as_raw_handle().cast()
-            ));
+            if h != 0 {
+                // SAFETY: a handle the agent's thread made, owned here and closed once.
+                unsafe { CloseHandle(h as HANDLE) };
+            }
         }
         assert!(
-            !crate::windows::request_stop(other),
-            "a stop event a confined agent made was used"
+            hostile.iter().all(|h| *h == 0),
+            "the agent took a name in the session namespace"
         );
-        assert_eq!(
-            crate::windows::make_stop_event(other).unwrap_err().kind(),
-            io::ErrorKind::AlreadyExists
-        );
-        // SAFETY: the handle the agent's thread made, owned here and closed once.
-        unsafe { CloseHandle(squat as HANDLE) };
+        if let Ok(h) = made {
+            // SAFETY: the handle the agent's thread made, owned here and closed once.
+            unsafe { CloseHandle(h as HANDLE) };
+            panic!("the agent made a stop event under another process's name");
+        }
+        // So each of those processes makes its own event and is asked to stop through it.
+        for p in [mutex_pid, locked_pid, other] {
+            let own = crate::windows::make_stop_event(p).unwrap();
+            {
+                use std::os::windows::io::AsRawHandle;
+                assert!(!kernel_object_labelled_below_medium(
+                    own.as_raw_handle().cast()
+                ));
+            }
+            assert!(crate::windows::request_stop(p));
+        }
         // This process (the owner) can, and one of that name already there is refused.
         assert!(crate::windows::request_stop(pid));
         assert_eq!(

@@ -3272,6 +3272,22 @@ pub fn firewall_reach(pid: Option<u32>, ports: &[(u8, u16)]) -> Option<(PathBuf,
     }
 }
 
+/// T100, t-817: whether an agent confined here could end the process `pid` of the user that it did not start (the node, the holder
+/// and the agents it keeps, the person's shell), measured with the confined token itself against that process (ADR-0050 Amendment C).
+/// `Some(true)`: it could; `Some(false)`: refused; `None` on other systems (Linux and macOS have their own answer, T100) and when it
+/// could not be measured (no such process).
+pub fn confined_can_end(pid: u32) -> Option<bool> {
+    #[cfg(windows)]
+    {
+        winconfine::confined_can_end(pid).ok()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Whether a send to the local network failed because the system refused it (macOS's Local Network privacy answers `EHOSTUNREACH` to
 /// every multicast and broadcast send of a program it has not allowed; a firewall rule answers `EPERM`), not because the network is
 /// down. Discovery says so instead of finding nothing.

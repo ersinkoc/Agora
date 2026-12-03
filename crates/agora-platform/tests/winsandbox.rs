@@ -1026,15 +1026,91 @@ fn signal_helper() {
     );
 }
 
+/// Gives the process `pid` the DACL a normally started process of the user has (measured on WHITE for the node, the holder and
+/// explorer): the user and SYSTEM all, the logon SID `0x121411` (`PROCESS_TERMINATE` included). A process started from some tool
+/// shells or through WMI gets one without the logon SID, which would let T100's test pass whatever the confined token holds.
+fn give_normal_dacl(pid: u32) {
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetSecurityDescriptorDacl, GetTokenInformation, TokenLogonSid, TokenUser, ACL,
+        DACL_SECURITY_INFORMATION, TOKEN_GROUPS, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_ALL_ACCESS,
+    };
+    // SAFETY (whole block): plain Win32 calls on buffers sized for them, every handle and allocation released once.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        assert!(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) != 0);
+        let text = |sid: *mut core::ffi::c_void| {
+            let mut s: *mut u16 = std::ptr::null_mut();
+            assert!(ConvertSidToStringSidW(sid, &mut s) != 0);
+            let len = (0..).take_while(|&i| *s.add(i) != 0).count();
+            let out = String::from_utf16_lossy(std::slice::from_raw_parts(s, len));
+            LocalFree(s.cast());
+            out
+        };
+        let mut buf = vec![0u8; 512];
+        let mut needed = 0u32;
+        assert!(
+            GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), 512, &mut needed) != 0
+        );
+        let user = text((*buf.as_ptr().cast::<TOKEN_USER>()).User.Sid);
+        assert!(
+            GetTokenInformation(
+                token,
+                TokenLogonSid,
+                buf.as_mut_ptr().cast(),
+                512,
+                &mut needed
+            ) != 0
+        );
+        let logon = text((*buf.as_ptr().cast::<TOKEN_GROUPS>()).Groups[0].Sid);
+        CloseHandle(token);
+        let sddl: Vec<u16> =
+            format!("D:(A;;0x1fffff;;;{user})(A;;0x1fffff;;;SY)(A;;0x121411;;;{logon})")
+                .encode_utf16()
+                .chain(Some(0))
+                .collect();
+        let mut sd = std::ptr::null_mut();
+        assert!(
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut()
+            ) != 0
+        );
+        let (mut present, mut defaulted, mut dacl) = (0i32, 0i32, std::ptr::null_mut::<ACL>());
+        GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted);
+        let h = OpenProcess(PROCESS_ALL_ACCESS, 0, pid);
+        assert!(!h.is_null());
+        let rc = SetSecurityInfo(
+            h,
+            SE_KERNEL_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            dacl,
+            std::ptr::null(),
+        );
+        CloseHandle(h);
+        LocalFree(sd);
+        assert_eq!(rc, 0, "could not set the DACL of {pid}");
+    }
+}
+
 /// G017 on Windows (the threat model's T100): a confined agent (a restricted token at Low integrity) cannot end, suspend or put a handle
 /// into a process of the user it did not start: a process at medium integrity (the node, the holder, the person's shell; here a
-/// process the test starts, an unconfined agent and the test itself) or another confined agent. Ctrl+Break reaches none of them (an
-/// agent has a console of its own). Its own child it ends. The negative control: the same probe from an agent that is not confined
-/// opens the medium process for ending. Every target is alive after both.
-///
-/// Red until t-817 step 3 (`docs/backlog/follow-ups.md`): ending (`TERMINATE`) is still granted on every target started the normal
-/// way, UAC on or off, through the logon SID the confined token keeps. Run from a Claude Code tool on Windows it passes falsely: those
-/// processes' DACL names no logon SID. Start it through `Win32_Process.Create` to see the real result.
+/// process the test starts, an unconfined agent and the test itself, each given the DACL a normally started process has) or another
+/// confined agent. Ctrl+Break reaches none of them (an agent has a console of its own). Its own child it ends. The negative control:
+/// the same probe from an agent that is not confined opens the medium process for ending. Every target is alive after both. Ending
+/// is refused because the token holds `RESTRICTED`, not the logon SID those DACLs grant (ADR-0050 Amendment C); the Medium label
+/// alone does not refuse it.
 #[test]
 fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
     use std::os::windows::process::CommandExt;
@@ -1075,6 +1151,9 @@ fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
         .unwrap();
     let plain = held(&c, false);
     let confined = held(&a, true);
+    for pid in [medium.id(), plain.pid(), std::process::id()] {
+        give_normal_dacl(pid);
+    }
     let targets = format!(
         "medium={},plain={},confined={},node={}",
         medium.id(),
