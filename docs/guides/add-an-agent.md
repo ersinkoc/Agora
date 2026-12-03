@@ -1,0 +1,82 @@
+# Start an agent
+
+You need Agora running and its window open ([Install Agora and open it](install.md)), and the coding agent you want (Claude Code,
+Codex, Gemini CLI, ...) installed and signed in on that machine, the way its own instructions say. Agora starts the agent's own
+program; it does not replace it. To try Agora without one, choose **Shell** below: a plain terminal.
+
+## 1. Open "Start an agent"
+
+On Home, choose **Start an agent** (also the **+** next to **Agents** on the left, or next to a machine's name).
+
+The window **Start an agent** opens, with **Machine** (your computer is chosen) and **Working folder**. Under **Known folders** you
+see the folder you typed `agora` in, as `machine · folder`.
+
+## 2. Choose the folder
+
+Choose a folder under **Known folders**, or **Browse folders** to pick another. The agent works in this folder: its files and its
+current branch are kept. **Options** below has **Create an isolated working copy** if you want the agent on a copy of its own
+instead.
+
+**The first time only**, the window then says:
+```
+blackview has to trust this browser once before it starts agents from it, so that the hub alone can never run programs there.
+In a terminal on blackview, run this command, check that the fingerprint it shows matches "This device", and answer y.
+Then press Start again:
+agora node trust --from-hub
+```
+This keeps your Agora safe: a machine runs only what a device you trust has signed. Do it now, on the machine named (here,
+`blackview`), in a terminal:
+```
+agora node trust --from-hub
+```
+It lists the browsers signed in to your Agora that this machine does not trust yet:
+```
+The hub lists a device this machine does not trust yet. Compare each fingerprint with the one the window shows under "This device":
+Chrome · Linux (web-927d644ffa65f886) · registered 2026-12-03 16:44 UTC
+fingerprint 3056-9be6-7dda-831b-e490-dd0e
+Trust these devices on this machine? [y/N]
+```
+In the window, open **Settings** (the gear at the top right): **This device**, **Name and fingerprint** shows this browser's
+**Fingerprint**, such as `3056-9be6-7dda-831b-e490-dd0e`. If it is the same,
+type `y` and press Enter. You see `Trusted Chrome · Linux (...) on this machine.`
+
+Back in the window, choose the folder again. Each machine asks once per browser. (If another device of yours is already trusted,
+**Ask another device to approve** in the same place lets that device approve this browser instead.) A machine that joins later asks during `agora join`
+(see [Add a machine](add-a-machine.md)).
+
+## 3. Choose the agent and start
+
+Under **Agent** you see the agents this machine can start:
+
+- **Installed**: their program is on this machine. **Terminal** ones run in a terminal as they do on their own; **Chat** ones talk to
+  Agora in a structured way.
+- **Untested**: agents from the public agent list whose program is on this machine but that Agora was not tested with.
+- **Not installed**: agents Agora knows whose program this machine cannot find. Install the program there (its own installer), and
+  it moves to **Installed**.
+
+Choose one. **How it acts** has **Ask before acting** (the agent asks you before it changes things; the safe default) and
+**Don't ask**. Choose **Start**.
+
+The window opens the agent in a tab of its own: its name (such as `shell · amber`), its state (**Idle**, **Working**, **Needs you**),
+the machine, folder and branch, and the agent's terminal or chat. On the left, the agent is listed under its machine.
+
+## While it runs
+
+- When the agent waits for you (a question, an approval), it shows **Needs you** and appears in the **Needs you** panel on the right.
+- **Back to Home** returns to all your agents; the agent keeps running.
+- To end an agent, choose **Close agent** in its menu (`...` beside it on the left). Its conversation stays in the closed list.
+- From a terminal on that machine, the same is possible: `agora agent start KIND --cwd FOLDER`, `agora agent list`, `agora agent
+  stop AGENT_ID` (`agora agent kinds` lists the kinds this machine can start).
+
+## If something goes wrong
+
+| You see | Do |
+| --- | --- |
+| The agent you want is under **Not installed** | Install its program on that machine and sign in to it there. If you installed it and it is still missing, the machine's Agora was started from somewhere that does not have it on its `PATH` (a login service, an SSH session): run `agora doctor` on that machine, which says where it looked; then `agora down` and `agora` from a terminal where the program runs |
+| "... has to trust this browser once ..." again after you trusted it | You trusted a different browser or device. Compare the fingerprint in **Settings** > **This device** and run `agora node trust --from-hub` again |
+| `No device is registered on the hub yet.` | Sign in to the window in this browser first, then run `agora node trust --from-hub` again |
+| `Every device registered on the hub is already trusted on this machine.` | This browser is trusted; choose the folder again. If the window still asks, reload it |
+| `Nothing was trusted: this is not an interactive terminal.` | Run it in a terminal you type in, not from a script or a pipe |
+| "Your role does not let you choose this folder. Ask the owner." | You are signed in as a team member; the owner gives you projects ([Work as a team](team.md)) |
+| The agent starts and says it is not logged in | Sign in to the agent itself on that machine (its own login command), then start it again |
+| Anything else | `agora doctor` on the machine the agent runs on |

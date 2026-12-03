@@ -1,5 +1,7 @@
 # Reach your hub from a phone or another city
 
+Part of the [guides](README.md). Set up Agora first ([Install Agora and open it](install.md)).
+
 ADR-0067 rungs 3 and 4. This guide puts Agora on a server (a VPS with no screen) and opens it from your phone or laptop. Three ways are
 described (the third, a tunnel, is section C). **Use Tailscale if you can**: only the devices of your tailnet (yours, and anyone you shared the machine or tailnet with) can reach
 the hub. A plain public address works too, but then anyone on the internet can reach it and only the screen password and the

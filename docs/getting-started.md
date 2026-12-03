@@ -1,6 +1,7 @@
 # Get started
 
-Three steps on one machine (Linux, macOS or Windows). The details are in ADR-0062.
+Three steps on one machine (Linux, macOS or Windows). The details are in ADR-0062. For a guided walk through each step, with what
+you should see, see the [guides](guides/README.md).
 
 1. **Get the `agora` binary**: `curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh` on Linux and
    macOS, `irm https://raw.githubusercontent.com/ersinkoc/Agora/main/install.ps1 | iex` in Windows PowerShell. Either checks the

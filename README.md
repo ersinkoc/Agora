@@ -13,6 +13,8 @@ for what's implemented and where it has been tested.
 
 ## Get started
 
+New here? The [step-by-step guides](docs/guides/README.md) go from installing to agents on several machines and a team.
+
 1. Install the newest release. The script checks its checksum and release signature, puts `agora` on your PATH
    (no root or administrator rights) and pins the release key for `agora update`:
    ```sh
