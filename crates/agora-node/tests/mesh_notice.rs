@@ -332,6 +332,43 @@ fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
     assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
 }
 
+/// Review F4: while the terminal's input line is held up, a try queues its text, does not see it in time and gives up; that text must
+/// not be written when the line moves on. Once it does, the next try types and enters the notice once.
+#[test]
+fn a_text_the_rule_gave_up_on_is_never_written_later() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("abandon", "");
+    let id = env.ready_terminal("tell");
+    // Something ahead on the line for 4 s (as a write to a program that is not reading would be).
+    env.node()
+        .supervisor
+        .lock()
+        .unwrap()
+        .terminal(&AgentId::new(id.as_str()))
+        .unwrap()
+        .input_handle()
+        .unwrap()
+        .then(0, |_| std::thread::sleep(Duration::from_secs(4)))
+        .unwrap();
+    env.send(&id, &["hello"]);
+    env.wait("a try given up", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 skipped"))
+    });
+    let entered = format!("SUBMITTED:{}", notice(1));
+    env.wait("the notice entered by a later try", || {
+        env.screen(&id).contains(&entered)
+    });
+    let s = env.screen(&id);
+    assert_eq!(
+        s.matches("[Agora]").count(),
+        2,
+        "its echo and its line only: {s}"
+    );
+}
+
 /// A kind without ready and typed rules gets nothing typed, and no try is made.
 #[test]
 fn a_kind_without_the_rules_gets_nothing() {

@@ -266,7 +266,10 @@ pub fn deliver_by_rule(
         None => Seen::Gone,
     };
     let input = || sup().terminal(agent).and_then(|t| t.input_handle().ok());
-    (|| {
+    // Set once the rule gives up: a write it queued that is still waiting on the terminal's input line (behind a program that does not
+    // read, or other writes) then does nothing when its turn comes, so no text or Enter lands after the rule said it was not sent.
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let outcome = (|| {
         let mut agreed = Agreed::default();
         // Ready: waited is zero, so a look that is not ready never waits for a better one (the asker may send it again).
         loop {
@@ -281,9 +284,13 @@ pub fn deliver_by_rule(
         let control = input().ok_or(StartupRefusal::Gone)?;
         let written = Arc::new(AtomicBool::new(false));
         let (line_text, done) = (text.replace(['\n', '\t'], " "), Arc::clone(&written));
+        let given_up = Arc::clone(&abandoned);
         // A full line takes nothing: not typed, so it may be sent again (`NotReady`).
         control
             .then(line_text.len(), move |c| {
+                if given_up.load(Ordering::Acquire) {
+                    return;
+                }
                 if c.write_input(line_text.as_bytes()).is_ok() {
                     done.store(true, Ordering::Release);
                 }
@@ -316,16 +323,23 @@ pub fn deliver_by_rule(
             }
         }
         let control = input().ok_or(StartupRefusal::Gone)?;
+        let given_up = Arc::clone(&abandoned);
         // A full line takes no Enter: the text stays in the box for the person (`Typed`).
         control
-            .then(1, |c| {
-                let _ = c.write_input(b"\r");
+            .then(1, move |c| {
+                if !given_up.load(Ordering::Acquire) {
+                    let _ = c.write_input(b"\r");
+                }
             })
             .map_err(|e| match e {
                 crate::terminal::LineError::Full => StartupRefusal::Typed,
                 crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
             })
-    })()
+    })();
+    if outcome.is_err() {
+        abandoned.store(true, Ordering::Release);
+    }
+    outcome
 }
 
 #[derive(Default)]
