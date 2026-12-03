@@ -38,7 +38,8 @@ its direct parent run.
    window, including holder reattachment of the same run. Use the existing inbox cursor and add kind `task_accepted`
    with project, task, revision and acceptance time as structured data. `inbox_wait` can return it through the ordinary
    inbox path. The entry carries no report text, paths, references, prompt or permission, and wakes no agent outside an
-   active inbox wait. The agent's local tools continue during a hub outage.
+   active inbox wait (one exception since ADR-0147: an idle agent with unread messages, this entry among them, is told by the
+   node's fixed notice that messages wait, with none of their content). The agent's local tools continue during a hub outage.
 6. Bound notices separately from handoffs: up to 1,024 hub deliveries and up to 1,024 node entries with receipts, with a
    32 MiB encoded size cap on each side and a 24-hour deadline. Retain existing handoff capacity and the web notice
    behavior. Notifications to the dispatcher and project channel have their own recipient and visibility decisions.

@@ -11,6 +11,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
   Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
   the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".
+- **ADR-0147's notice is not entered into a narrow Codex or WrongStack pane** (w2, 2026-12-03). The notice is about 140 characters;
+  `codex.toml` and `wrongstack.toml` read their `input_box` from one line only, so where the box wraps the text (a pane narrower than
+  the notice) the startup rule sees a box that does not hold exactly it: typed, no Enter, the text left in the box, and later tries
+  skipped while it stays there (recorded `skipped` in `<data>/mesh-notices.log`). `claude-code.toml` reads a box of several lines. To
+  fix: a multi-line `input_box` for both kinds from captured wrapped screens (fixture screens first). ADR-0145's first message has the
+  same limit for a long text.
+- **The window's count of messages waiting for an agent** (ADR-0147 point 5, 2026-12-03): not built, as the agent's state in the
+  snapshot has no field for it; needs a schema step (the maintainer's OK). The node already counts them (`Mesh::unread`).
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

@@ -1,6 +1,25 @@
 # 0147. An idle agent is told when messages wait for it
 Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5)
 Date: 2026-12-02
+Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as proposed; point 5 only if it fits without a schema change.
+
+Built (2026-12-03): points 1 to 4, 6 and 7 (`agora_mesh::broker::Mesh::unread` and the read marks, `crates/agora-node/src/mesh_notice.rs`,
+`crates/agora-node/tests/mesh_notice.rs`; the rule as built is in `docs/specs/mesh-tools.md`, "Telling an idle agent"). **Point 5 is
+not built:** the agent's state in the snapshot has no field for a count, so showing it needs a schema step; it waits for one. What the
+proposal left open was settled so:
+- An `ask`'s answer counts as read on its own, without moving the mark: an older message the agent was never handed stays unread.
+- Unread counts `message`, `ask`, `reply`, `handoff` and `task_accepted` items; a `presence` or `delivery_failed` notice does not (every
+  agent joining or leaving a project would otherwise prompt every idle agent there).
+- The ids are joined with ", ", the rest is "and K more"; a sender id longer than 64 bytes or holding anything but ASCII letters,
+  digits and `-_./:@` is counted among the more, never written ("K agent(s)" when none is plain).
+- The audit record is the node's own owner-only file `<data>/mesh-notices.log` (a new event would be a schema change), one line per
+  try. A notice typed but not entered (the box did not show exactly it) is `skipped`, as one never typed.
+- The grace after a notice: new messages wait their own 20 s before the next notice; the 5-minute repeat for the same messages needs
+  no grace. At most one try a minute for every agent, not only terminal ones.
+- A structured agent's notice shows in its conversation as a prompt entry, as `AgentPrompt`'s does.
+- `mesh.tell_idle` with a word that is neither `true`/`on` nor `false`/`off` reads as a list of kinds (it never widens: `flase` is a
+  kind no agent has); a value that is not a list of kind names, or an unreadable policy file, is off.
+- No notice either while a dispatched task's prompt is held for the agent or was just pasted (ADR-0095).
 Proposed by agent-113 after the maintainer asked for it (2026-12-02): "worktrees ile çalışan ajanlar ve bunların da mesh içinde görünmesi
 aynı proje olma olayları, proje bazında aynı projede çalışan ajanların daha rahat haberleşmesi gerek". It changes how the mesh reaches an
 agent (an exception to ADR-0128's "wakes no agent"), so it waits for the maintainer's decision. No schema change.

@@ -54,8 +54,8 @@ agent calls again a second later and gets the answer; a fresh recovery never goe
 
 ## Waiting for messages
 
-An agent that is idle does not see a message until it reads its inbox, and nothing is ever typed into its terminal for it (ADR-0031).
-To stay reachable, an agent calls `inbox_wait` (the maintainer's choice of 2026-11-27, instead of a typed nudge). It answers at once
+An agent that is idle does not see a message until it reads its inbox. No message is ever typed into its terminal (ADR-0031); the
+node only tells it, in fixed words of its own, that messages wait (ADR-0147, "Telling an idle agent" below). To stay reachable, an agent calls `inbox_wait` (the maintainer's choice of 2026-11-27, instead of a typed nudge). It answers at once
 with the messages numbered above `since` when there are any; otherwise the node holds the call and answers as soon as one arrives, or
 with `[]` once `timeout_s` passes (default 600 s, at least 5 s: a shorter value, 0 included, is raised; at most 3600 s), so the agent
 simply calls again. Without `since` it waits for what arrives from the moment of the call (messages already in the inbox are not
@@ -76,6 +76,46 @@ otherwise make a model turn while the person types. A pasted text with several l
 submitted: at most one early answer, harmless. A prompt another agent gives it (a dispatched task) does not end it; a wait begun
 after the input waits as before.
 It reads exactly what `inbox` reads and the content is the same untrusted data.
+
+## Telling an idle agent (ADR-0147)
+
+The node keeps a **read mark** for each agent: the highest message number `inbox` or `inbox_wait` handed it (a page hands every
+item up to its last one), and, apart from it, an `ask`'s answer, which the asker got with the `ask` (that reply alone counts as read,
+never an older message the agent was not handed). The mark is kept beside the run's durable inbox (`<data>/inboxes/<run id>.read`):
+it comes back when the holder's agent is taken up again after a node restart, a new run of the same agent (its process restarted)
+keeps it, and an agent that starts fresh begins at what its inbox holds then. A run's inbox kept by a node from before this has no
+mark: what it holds is taken as read.
+
+**Unread** is every inbox item above the mark of these kinds: `message` (direct and `#project` posts), `ask`, `reply`, `handoff` and
+`task_accepted`. A `presence` or `delivery_failed` notice does not count, nor does anything the agent sent itself.
+
+Once a second the node looks at its running agents. One gets a notice when all of these hold:
+
+- it is between turns: idle or finished (not working, not waiting for the person, not in its startup window, ADR-0145), and not in an
+  `inbox_wait` (that call receives the messages itself); no dispatched task's prompt is held for it or was just pasted (ADR-0095);
+- the oldest unread message is at least 20 s old, by its own time and by the node's;
+- no notice went to it in the last 5 minutes, unless messages came since the last one (and they too are 20 s old);
+- it was not tried in the last minute, and no notice to it is under way.
+
+The notice is exactly this text, in English: `[Agora] N new message(s) for you from agents on this project (from: <ids>). Read them
+with the agora-mesh inbox tool.` `<ids>` are the first three senders, as the node or the hub named them, followed by "and K more";
+an id that is longer than 64 bytes or holds anything but ASCII letters, digits and `-_./:@` (another node chooses its agents' ids) is
+counted among the more, never written. No body, subject, reference or path is ever part of it.
+
+- A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
+  queued); its conversation shows it as a prompt, as one a person sent.
+- A **terminal agent** gets it only if its kind has `[[ready]]`, `[[typed]]` and `input_box` rules, by ADR-0145's rule: typed when two
+  looks show the empty input box and an idle screen, entered when two more show exactly the notice in the box. Otherwise nothing is
+  typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again
+  a minute later at the earliest. A kind without those rules gets nothing typed.
+- Neither counts as a person's input: it does not end an `inbox_wait` (an agent in one gets no notice).
+
+The owner switches it with the node policy line `mesh.tell_idle`: `true` (the default), `false`, or a list of kinds
+(`mesh.tell_idle = "codex, claude-code"`). Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
+shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), as
+`<ms> mesh_notice <agent> count=<n> typed|sent|skipped`, never with any text of a message; past 1 MiB it is moved to
+`mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
+schema change (ADR-0147 point 5).
 
 ## Safety rules
 
@@ -535,7 +575,8 @@ machine (ADR-0128). The parent can read a `task_accepted` item in `inbox` or `in
 `task_acceptance` object contains `project_id`, `task_id`, `report_revision` and `accepted_at_ms`. It has
 hub provenance, an empty body, and no references. The ordinary inbox cursor orders it with other entries.
 The node keeps the entry and receipt through the 24-hour delivery deadline. Expired entries are pruned on
-startup or when the next notice arrives. This does not send terminal input, start a turn, or grant access.
+startup or when the next notice arrives. This does not send terminal input, start a turn, or grant access; it is one of the unread
+messages an idle agent may be told about (ADR-0147), like any other.
 
 ## A terminal agent reports its own state (ADR-0118)
 
