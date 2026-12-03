@@ -1,4 +1,5 @@
-// Screenshots of installing an agent from the window (ADR-0142; Settings → Agents, "Install on this machine"), in both themes, from the
+// Screenshots of installing an agent from the window (ADR-0142; Settings → Agents, "Install on this machine", and M2.9's Install on an
+// agent's card under "Add an agent"), in both themes, from the
 // web app's gallery (nothing is sent: the gallery's machine answers with its own list and plan). Needs the dev server or a built app, and
 // playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5199 &
@@ -40,6 +41,17 @@ for (const scheme of ['dark', 'light']) {
   await dialog.getByText('Goes to').waitFor();
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(out, `settings-agent-go-back-kept-${scheme}.png`) });
+  await dialog.getByRole('button', { name: 'Not now' }).click();
+  // M2.9: an ACP registry agent the machine does not have, on its list: its card under "Add an agent" offers Install, the same plan.
+  const goose = page.locator('.set-kind', { has: page.locator('.set-kind__title', { hasText: /^goose$/ }) });
+  await goose.locator('summary').click();
+  await goose.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-card-install-${scheme}.png`) });
+  await goose.getByRole('button', { name: 'Install' }).click();
+  await dialog.getByText('Goes to').waitFor();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(out, `settings-agent-card-install-plan-${scheme}.png`) });
   await dialog.getByRole('button', { name: 'Not now' }).click();
   await ctx.close();
 }

@@ -159,4 +159,34 @@ describe('installing an agent from the window', () => {
     await settle();
     expect(text()).toContain('Something changed on the machine since you looked');
   });
+
+  it('offers Install on the card of an agent that is not installed and is on the machine\'s list (M2.9), with the same plan', async () => {
+    const { AgentsSettings } = await import('./AgentsSettings');
+    const { demoSettingsKinds } = await import('../fixtures');
+    localStorage.clear();
+    const plan = vi.fn(async () => PLAN);
+    const actions: InstallActions = {
+      // goose is on the list and can be installed; Kiro is on it but not for this machine; opencode is not on it at all.
+      list: async () => [pkg('registry-goose', 'missing'), pkg('registry-kiro', 'not-offered')],
+      plan,
+      install: async () => 'install-1',
+    };
+    const machine = { id: 'laptop', name: 'laptop', os: 'linux', online: true, agentsRunning: 0, lastSeenMs: Date.now(), capabilities: ['agents.install'] };
+    act(() => root.render(<AgentsSettings machines={[machine]} loadKinds={async () => demoSettingsKinds} installs={actions} installsFinished={[]} />));
+    await settle();
+    await settle();
+    const card = (title: string) => [...document.querySelectorAll('.set-kind')].find((c) => c.querySelector('.set-kind__title')?.textContent === title)!;
+    expect(card('goose').querySelector('.set-kind__caption')?.textContent).toContain("On this machine's list");
+    const install = [...card('goose').querySelectorAll('button')].find((b) => b.textContent === 'Install') as HTMLButtonElement;
+    expect(install).toBeDefined();
+    for (const other of ['Kiro CLI', 'opencode']) {
+      expect([...card(other).querySelectorAll('button')].some((b) => b.textContent === 'Install'), other).toBe(false);
+      expect(card(other).querySelector('.set-kind__caption')?.textContent).not.toContain("On this machine's list");
+    }
+    act(() => install.click());
+    await settle();
+    expect(plan).toHaveBeenCalledWith('laptop', 'registry-goose', '');
+    await until('Install');
+    expect(document.querySelector('[role=alertdialog]')).not.toBeNull();
+  });
 });

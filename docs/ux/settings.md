@@ -20,7 +20,9 @@
   fields shown, and says how the install ended (`settings-agent-install-*.png`). Where the list names a version below the one installed
   (the publisher withdrew a release), **Go back to X** opens the same plan marked as going back (`settings-agent-go-back-*.png`). Where the
   list's entry allows a range, **Go back to X** also offers the newest version the machine keeps from an earlier install, switched back
-  to with no download (`settings-agent-go-back-kept-*.png`; ADR-0142 Amendment A). Not built yet: saved defaults per agent.
+  to with no download (`settings-agent-go-back-kept-*.png`; ADR-0142 Amendment A). An agent under "Add an agent" whose kind that list
+  offers for this machine says so on its card ("On this machine's list") and, opened, offers **Install** too: the same plan and the same
+  signature as the list's own button (M2.9, `settings-agent-card-install-*.png`). Not built yet: saved defaults per agent.
 - **Shared with agents** (ADR-0122, owner only): MCP servers every agent gets at its start, on every machine that trusts the device
   that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each server (its program or
   address, every project or one) with what each machine refused, in words; **Add a server** and **Change** open a form (a program

@@ -26,7 +26,15 @@ const STATE_TONE: Record<string, 'finished' | 'accent' | 'danger' | 'idle' | 'pl
 // ADR-0142: "Add an agent" on a machine that installs from its own signed list (it offers `agents.install`). The list says what the machine
 // offers and how each stands there; Install or Update opens the machine's own plan for a person to read and sign. Nothing runs or
 // downloads until then, and the machine checks the signed plan again before it does.
-export function InstallList({ machine, actions, finished }: { machine: { id: string; name: string }; actions: InstallActions; finished: readonly InstallFinished[] }) {
+export function InstallList({ machine, actions, finished, onList, reload = 0 }: {
+  machine: { id: string; name: string };
+  actions: InstallActions;
+  finished: readonly InstallFinished[];
+  /** M2.9: the list as loaded, for the machine's agent cards (a card whose kind is on it offers Install too). */
+  onList?: (list: Package[]) => void;
+  /** Asks the list again when it changes (an install from a card ended). */
+  reload?: number;
+}) {
   const [list, setList] = useState<Package[]>();
   const [failure, setFailure] = useState<string>();
   // The entry, and the version to go back to when that is what was asked (the list's own one, or one the machine keeps).
@@ -34,9 +42,9 @@ export function InstallList({ machine, actions, finished }: { machine: { id: str
   const [asked, setAsked] = useState(0);
   useEffect(() => {
     let live = true;
-    actions.list(machine.id).then((l) => { if (live) { setList(l); setFailure(undefined); } }, (e: { code?: string }) => { if (live) setFailure(installErrorKey(e?.code)); });
+    actions.list(machine.id).then((l) => { if (live) { setList(l); setFailure(undefined); onList?.(l); } }, (e: { code?: string }) => { if (live) setFailure(installErrorKey(e?.code)); });
     return () => { live = false; };
-  }, [actions, machine.id, asked]);
+  }, [actions, machine.id, asked, reload, onList]);
   return (
     <section className="set-kinds-add" aria-labelledby={`install-${machine.id}`}>
       <div className="set-kinds-add__head">

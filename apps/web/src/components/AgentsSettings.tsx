@@ -6,9 +6,9 @@ import { groupKinds, isRegistryKind, kindAccent, kindChoices, plainText, readKno
 import { kindIcon } from '../net/kindIcons';
 import { registryInfo, type RegistryInfo } from '../net/registryCatalog';
 import { Icon } from './Icon';
-import { InstallList, type InstallActions } from './AgentInstall';
-import { canInstallAgents, type InstallFinished } from '../net/agentInstall';
-import { AgentAvatar, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
+import { InstallDialog, InstallList, type InstallActions } from './AgentInstall';
+import { canInstallAgents, installable, type InstallFinished, type Package } from '../net/agentInstall';
+import { AgentAvatar, Button, KeyValue, Pill, SegmentedControl, Tag, Tooltip } from './kit';
 import { labelOf } from './launchChoice';
 import { settingName } from './launchSettingsModel';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
@@ -70,10 +70,19 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
   const rank = (k: KindInfo) => { const i = suggested.indexOf(k.kind); return i < 0 ? suggested.length : i; };
   const installed = groups.installed;
   const missing = [...groups.missing].sort((a, b) => rank(a) - rank(b));
+  // M2.9: the machine's signed list as its InstallList loaded it; a card of a kind that is on it, and installable, offers Install, which
+  // opens the same plan and signature as the list's own button.
+  const [listed, setListed] = useState<Package[]>([]);
+  const [opening, setOpening] = useState<Package>();
+  const [reload, setReload] = useState(0);
+  const canInstall = !!installs && canInstallAgents(machine);
+  const entryOf = (kind: string) => (canInstall ? listed.find((p) => p.name === kind && installable(p)) : undefined);
   return (
     <div className="set-kinds-wrap" aria-label={plainText(machine.name)} role="group">
       {/* ADR-0142: a machine that installs from its own signed list offers it first. */}
-      {installs && canInstallAgents(machine) && <InstallList machine={machine} actions={installs} finished={installsFinished} />}
+      {installs && canInstall && <InstallList machine={machine} actions={installs} finished={installsFinished} onList={setListed} reload={reload} />}
+      {installs && opening && <InstallDialog machine={machine} pkg={opening} actions={installs} finished={installsFinished}
+        onClose={() => { setOpening(undefined); setReload((n) => n + 1); }} />}
       {stale && known && <p className="m-0"><Pill tone="idle">{t('agents-stale', { when: ago(known.atMs, now) })}</Pill></p>}
       {!known ? <p className="muted m-0" role="status">{t(stale ? 'agents-none-known' : 'agents-loading')}</p>
         : installed.length + missing.length === 0 ? <p className="muted m-0">{t('agents-empty')}</p>
@@ -84,7 +93,10 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
               <h4 id={`add-${machine.id}`} className="set-kinds-add__title">{t('agents-group-add')} <span className="set-kinds-add__count">{missing.length}</span></h4>
               <p className="muted m-0">{t('agents-group-add-desc')}</p>
             </div>
-            <ul className="set-kinds">{missing.map((k) => <KindCard key={k.kind} k={k} suggested={suggested.includes(k.kind)} />)}</ul>
+            <ul className="set-kinds">{missing.map((k) => {
+              const entry = entryOf(k.kind);
+              return <KindCard key={k.kind} k={k} suggested={suggested.includes(k.kind)} onInstall={entry ? () => setOpening(entry) : undefined} />;
+            })}</ul>
           </section>}
         </>}
     </div>
@@ -107,7 +119,7 @@ function registryFacts(reg: RegistryInfo) {
   ];
 }
 
-function KindCard({ k, suggested }: { k: KindInfo; suggested?: boolean }) {
+function KindCard({ k, suggested, onInstall }: { k: KindInfo; suggested?: boolean; onInstall?: () => void }) {
   const { settings, options } = kindChoices(k);
   const untested = isRegistryKind(k.kind);
   const reg = registryInfo(k.kind);
@@ -120,6 +132,7 @@ function KindCard({ k, suggested }: { k: KindInfo; suggested?: boolean }) {
     // ADR-0092: the mark of an ACP registry kind, on the card's face, in words.
     ...(untested ? [t('agents-untested')] : []),
     ...(suggested ? [t('agents-suggested-helper')] : []),
+    ...(onInstall ? [t('agents-on-list')] : []),
   ].join(' · ');
   const facts = [
     { label: t('agents-kind'), value: plainText(k.kind, 32), mono: true },
@@ -149,6 +162,10 @@ function KindCard({ k, suggested }: { k: KindInfo; suggested?: boolean }) {
         </summary>
         <div className="set-kind__more">
           <KeyValue items={facts} />
+          {onInstall && <p className="m-0 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" onClick={onInstall}>{t('agents-install-from-list')}</Button>
+            <span className="muted text-sm">{t('agents-install-from-list-desc')}</span>
+          </p>}
           {!k.installed && k.program && <p className="muted m-0">{t('agents-program-missing', { program: plainText(k.program, 32) })}</p>}
           {untested && <p className="muted m-0">{t('agents-untested-desc')}</p>}
           {reg && reg.runs !== 'binary' && <p className="muted m-0">{t('agents-runs-fetch', { program: reg.runs })}</p>}
