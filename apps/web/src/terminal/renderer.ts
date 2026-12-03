@@ -11,7 +11,7 @@ import { terminalTheme } from './palette';
 import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer, sanitizePaste } from './clipboard';
-import { enhancedKey, KeyboardProtocols, registerKeyboardProtocols, shortcut } from './keys';
+import { enhancedKey, KeyboardProtocols, macWordKey, registerKeyboardProtocols, shortcut } from './keys';
 import { openLink } from './links';
 import { searchDecorations, toHex } from './searchColours';
 import { followMouseEncoding } from './mouse';
@@ -211,7 +211,7 @@ export class XtermRenderer implements TerminalRenderer {
       return false;
     }
     if (sc === 'find') { e.preventDefault(); this.findCb?.(); return false; }
-    const bytes = enhancedKey(e, this.keys.enhanced);
+    const bytes = enhancedKey(e, this.keys.enhanced) ?? macWordKey(e, MAC, this.keys.enhanced);
     if (bytes !== undefined) { e.preventDefault(); this.term.input(bytes, true); return false; }
     return true;
   }

@@ -94,6 +94,17 @@ export function enhancedKey(e: KeyLike, m: EnhancedKeys): string | undefined {
   return undefined;
 }
 
+// Option+Left and Option+Right move a word in a Mac terminal: Terminal.app and iTerm send `ESC b` and `ESC f`, which zsh, bash and readline
+// bind by default. xterm.js 6 sends xterm's `CSI 1 ; 3 D` / `CSI 1 ; 3 C` instead, which a default zsh has no binding for, so `;3D` landed
+// in the line (t-395 F3). A program that switched on an enhanced keyboard protocol gets xterm's form, which it asked for.
+export function macWordKey(e: KeyLike, mac: boolean, m: EnhancedKeys): string | undefined {
+  if (!mac || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return undefined;
+  if (m.csiU !== 0 || m.modifyOtherKeys > 0) return undefined;
+  if (e.key === 'ArrowLeft') return '\x1bb';
+  if (e.key === 'ArrowRight') return '\x1bf';
+  return undefined;
+}
+
 /** The CSI u keyboard protocol's flag stack: push, pop, set and the query reply (`CSI ? flags u`). */
 export class CsiUFlags {
   private stack: number[] = [];

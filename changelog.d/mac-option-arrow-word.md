@@ -1,0 +1,1 @@
+- On a Mac, Option+Left and Option+Right in a terminal move a word again (they typed `;3D` in a default zsh).

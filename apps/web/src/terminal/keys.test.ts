@@ -54,7 +54,7 @@ describe('key bar bytes (ADR-0067 rung 2)', () => {
   });
 });
 
-import { enhancedKey, CsiUFlags, KeyboardProtocols, registerKeyboardProtocols, shortcut, type KeyParser } from './keys';
+import { enhancedKey, CsiUFlags, KeyboardProtocols, macWordKey, registerKeyboardProtocols, shortcut, type KeyParser } from './keys';
 import { binaryBytes } from './frames';
 import { DEFAULT_PREFS, parsePrefs } from './prefs';
 
@@ -172,5 +172,25 @@ describe('keyboard protocols and a full terminal reset (audit F940)', () => {
     csi.get('<u')?.([2]);
     expect(k.enhanced.csiU).toBe(0);
     expect(enhancedKey(shiftEnter, k.enhanced)).toBeUndefined();
+  });
+});
+
+describe('Option+arrow on a Mac (t-395 F3)', () => {
+  const off = { csiU: 0, modifyOtherKeys: 0 };
+  it('moves a word the way Mac terminals do: ESC b and ESC f', () => {
+    expect(macWordKey(ev('ArrowLeft', { altKey: true }), true, off)).toBe('\x1bb');
+    expect(macWordKey(ev('ArrowRight', { altKey: true }), true, off)).toBe('\x1bf');
+  });
+  it('leaves every other key, other modifiers and other systems to xterm.js', () => {
+    expect(macWordKey(ev('ArrowLeft', { altKey: true }), false, off)).toBeUndefined();
+    expect(macWordKey(ev('ArrowLeft'), true, off)).toBeUndefined();
+    expect(macWordKey(ev('ArrowUp', { altKey: true }), true, off)).toBeUndefined();
+    expect(macWordKey(ev('ArrowLeft', { altKey: true, shiftKey: true }), true, off)).toBeUndefined();
+    expect(macWordKey(ev('ArrowLeft', { altKey: true, ctrlKey: true }), true, off)).toBeUndefined();
+    expect(macWordKey(ev('ArrowLeft', { altKey: true, metaKey: true }), true, off)).toBeUndefined();
+  });
+  it('gives a program that asked for an enhanced keyboard protocol the form it asked for', () => {
+    expect(macWordKey(ev('ArrowLeft', { altKey: true }), true, { csiU: 1, modifyOtherKeys: 0 })).toBeUndefined();
+    expect(macWordKey(ev('ArrowRight', { altKey: true }), true, { csiU: 0, modifyOtherKeys: 2 })).toBeUndefined();
   });
 });
