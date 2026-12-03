@@ -4,6 +4,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../agora-fake-agent/support/mod.rs"]
 mod fake_agent_bin;
+#[path = "private_home/mod.rs"]
+mod private_home;
+#[path = "short_socket/mod.rs"]
+mod short_socket;
 use agora_node::{
     control::Client,
     daemon::{Node, NodeConfig},
@@ -36,6 +40,7 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
         return;
     }
+    private_home::init();
     let root =
         PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("gate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -66,10 +71,12 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
         )
         .unwrap();
     }
+    // The node's sockets in a folder short enough whatever the checkout's depth (its agents' mesh sockets go beside the control one).
+    let sockets = short_socket::SocketDir::new(&root, "gate");
     let node = Node::start(&NodeConfig {
         resume_all: false,
         node_id: "n".into(),
-        socket: root.join("n.sock"),
+        socket: sockets.socket("n.sock"),
         data_dir: root.join("data"),
         worktree_root: root.join("worktrees"),
         manifests_dir: root.join("manifests"),

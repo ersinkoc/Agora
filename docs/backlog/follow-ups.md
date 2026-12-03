@@ -8,9 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **`detection_gate` puts its node's sockets under `CARGO_TARGET_TMPDIR`** (T80 gate, 2026-12-03). In a checkout with a long path
-  (a scratchpad clone) the control socket's path passes `SUN_LEN` and the test fails before it starts (`path must be shorter than
-  SUN_LEN`); the other node tests keep theirs short (`tests/short_socket`). Flaky by location, not by code.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
