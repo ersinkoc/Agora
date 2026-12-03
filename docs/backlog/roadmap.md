@@ -381,6 +381,10 @@ Items already in M2 and M3 are not repeated here.
   update of each OS from a published release is in follow-ups.
 - [ ] **M7.9 Install channels** (G7, **decision**): a signature-checking install script, a Homebrew tap, a preview channel
 - [x] **M7.10 Terminal repaint leftovers** (ADR-0100): origin mode and scroll region restored
-- [ ] **M7.11 QUIC and the direct path** (ADR-0011, ADR-0023): measured first (M3.8)
+- [ ] **M7.11 QUIC and the direct path** (ADR-0011, ADR-0023): **deferred** (2026-12-03). Measured first (M3.8): through the hub relay a
+  key's echo is back in 1.1 ms p95 on one machine and about 3.7 ms over a LAN, output drains at about 29 MB/s a pane, and the hub spends
+  about 30 ms of CPU per MB it sends, all within ADR-0022; so neither a direct path nor QUIC buys a budget today. Reopens when a hub
+  is used across a WAN with window and node together and that hairpin's measured echo passes 16 ms (follow-ups; the estimate
+  `2 × RTT + ~1 ms` does beyond about 7 ms of round trip; `docs/design/performance.md`, "Through the hub relay")
 - [ ] **M7.12 A documentation site** (G14, Q15, **decision**)
 
