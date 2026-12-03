@@ -299,6 +299,13 @@ const GHOSTTY_KEYS: Readonly<Record<string, TerminalKey>> = { background: 'backg
 export function fromGhostty(text: string, fileName = '', fallbackName = ''): Converted {
   const r = readKeyValue(text);
   const src = source();
+  // Cell colours refer to the theme's final foreground or background, regardless of line order.
+  const base = new Map<string, Rgba>();
+  for (const [k, v] of r.pairs) {
+    if (k !== 'foreground' && k !== 'background') continue;
+    const c = parseHex(v, true);
+    if (c) base.set(k, c);
+  }
   for (const [k, v] of r.pairs) {
     if (k === 'palette') {
       const m = /^(\d{1,3})\s*=\s*(.+)$/.exec(v);
@@ -314,7 +321,7 @@ export function fromGhostty(text: string, fileName = '', fallbackName = ''): Con
     if (!key) { src.ignored.push(k); continue; }
     // `cell-foreground` / `cell-background` (newer Ghostty): the nearest is the text or the background.
     const cell = /^cell-(foreground|background)$/i.exec(v);
-    const c = cell ? (src.colours.get((cell[1] as string).toLowerCase() as TerminalKey) ?? undefined) : parseHex(v, true);
+    const c = cell ? base.get(cell[1]?.toLowerCase() ?? '') : parseHex(v, true);
     if (c) src.colours.set(key, c);
     else src.unreadable.push(k);
   }

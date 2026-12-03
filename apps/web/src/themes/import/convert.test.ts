@@ -144,6 +144,20 @@ describe('each app\'s colour file becomes a format-2 theme', () => {
     expect(r.notes).toContainEqual({ code: 'unreadable', keys: ['palette = 300=#000000', 'palette = 3'], more: 0 });
   });
 
+  const ghosttyBase = 'background = #101010\nforeground = #eeeeee';
+  const ghosttyCells = 'cursor-color = cell-foreground\nselection-background = cell-background';
+  it.each([
+    ['after the base colours', `${ghosttyBase}\n${ghosttyCells}`],
+    ['before the base colours', `${ghosttyCells}\n${ghosttyBase}`],
+    ['between repeated base colours', `background = #000000\nforeground = #ffffff\n${ghosttyCells}\n${ghosttyBase}`],
+  ])('imports Ghostty cell colours declared %s', (_order, text) => {
+    const result = convertTheme(text, 'Ghostty Example');
+    expect(result).toMatchObject({ ok: true, format: 'ghostty', file: { dark: { terminal: {
+      background: '#101010', foreground: '#eeeeee', cursor: '#eeeeee', selection: '#101010',
+    } } } });
+    if (result.ok) expect(result.notes).not.toContainEqual(expect.objectContaining({ code: 'unreadable' }));
+  });
+
   it('tells the apps apart by extension, else by content', () => {
     expect(detectFormat('', 'a.itermcolors')).toBe('iterm2');
     expect(detectFormat('', 'a.TOML')).toBe('alacritty');
