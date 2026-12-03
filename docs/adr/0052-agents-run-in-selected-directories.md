@@ -122,7 +122,10 @@ are extended additively; the wire fields and signature format are documented in 
 
 ## Amendment A: one project id per folder (2026-12-03)
 
-Status: **Accepted**, option **B**, and Agora's own `.agent-project.json` is removed (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K1).
+Status: **Accepted, option A** (the maintainer, 2026-12-03). The maintainer first approved B with K1 ("K1-K23 arsındaki her şeyi tek tek
+onaylıyorum"). Building it showed that every Agora agent on all four machines, and the whole shared board, are under the file's id
+(`id:b7cd6c7e…`), so B with the file removed would have moved them all and emptied the board until migrated. Asked again, the maintainer
+chose A ("A'ya geç"): the file's id wins everywhere, a node's own registered project included, and Agora's file stays.
 
 **What happens today** (t-940, found in agent-86's guide run, t-931). Two paths name a project differently:
 - A node's own projects (the folder `agora` was typed in, `node run --project`) are registered by their checkout id

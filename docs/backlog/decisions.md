@@ -8,7 +8,8 @@ or roadmap line) and its line here is removed in the same commit.
 ## Proposed ADRs and amendments
 
 None waiting. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
-ADR-0052 A (option B, and Agora's own `.agent-project.json` removed), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
+ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
+seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
 WrongStack first), ADR-0086 B, ADR-0028 A, ADR-0041 A, ADR-0050 C, ADR-0119 A, ADR-0142 B (release key; release plus hub). Each
 ADR's status line says so. ADR-0146 stays deferred ("Ertele", 2026-12-02).
 
