@@ -198,6 +198,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     if (!node) return;
     let current = true;
     chooseGen.current++; busyRef.current = false; setBusy(false);
+    // The folder chosen for a task is dropped with the rest, so it is chosen again (below) once `info` is empty.
+    autoChosen.current = '';
     setKinds('loading'); setKind(''); setInfo(undefined); setError(undefined);
     loadKinds(node).then(all => {
       if (!current) return;
@@ -264,10 +266,9 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     autoChosen.current = key;
     if (path !== onlyTaskFolder) changePath(onlyTaskFolder);
     void choose(onlyTaskFolder);
-    // Undone with the effect (a development remount drops the answer), so its next run chooses again.
-    return () => { if (autoChosen.current === key) autoChosen.current = ''; };
-    // Only when the machine or its project folder changes.
-  }, [node, onlyTaskFolder]); // eslint-disable-line react-hooks/exhaustive-deps
+    // When the machine or its project folder changes, and when the folder was dropped: the kinds reloading (the effect above) clears the
+    // choice and forgets that it was made, so it is made again; "Change folder" clears it too but leaves it made, so it stays the person's.
+  }, [node, onlyTaskFolder, info]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
     if (!info || !chosenKind?.installed || busyRef.current) return;
     busyRef.current = true;

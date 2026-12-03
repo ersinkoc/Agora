@@ -328,6 +328,22 @@ describe('StartAgent', () => {
   });
 
   // Real-machine run 2026-12-03: "For the task … of proj" opened with no folder chosen.
+  // Review of b003ef07b: reloading the kinds (a new `loadKinds`) dropped the folder chosen by itself and did not choose it again.
+  it('for a task, chooses the project\'s folder again when reloading the kinds dropped it', async () => {
+    const inspect = vi.fn(async (_n: string, path: string) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false }));
+    const draw = (loadKinds: (node: string) => Promise<KindChoice[]>) => act(() => root.render(<StartAgent projects={[{ node: 'n1', projectId: 'p', label: 'shop', path: '/w/shop' }]} machines={machines}
+      forTask={{ projectId: 'p', project: 'shop', title: 'Fix it' }} loadKinds={loadKinds} inspect={inspect} onStart={async () => undefined} onClose={() => {}} />));
+    draw(async () => KINDS);
+    await flush();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    draw(async () => KINDS); // another function: the kinds load again and the folder is dropped
+    await flush();
+    await flush();
+    expect(inspect).toHaveBeenCalledTimes(2);
+    expect(button('Use this folder')).toBeUndefined();
+    expect(win().textContent).toContain('/w/shop');
+  });
+
   it('for a task, chooses the project\'s folder by itself when the machine has exactly one', async () => {
     const inspect = vi.fn(async (_n: string, path: string) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false }));
     act(() => root.render(<StartAgent projects={[{ node: 'n1', projectId: 'p', label: 'shop', path: '/w/shop' }]} machines={machines} forTask={{ projectId: 'p', project: 'shop', title: 'Fix it' }}
