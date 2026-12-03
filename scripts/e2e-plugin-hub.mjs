@@ -54,7 +54,7 @@ try {
   const row = page.locator('[data-plugin-row="sample-agents"]');
   await row.waitFor().catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}; the dialog: ${(await page.locator('[data-plugins-dialog]').innerText()).replace(/\s+/g, ' ')}`); });
   const text = await row.innerText();
-  check(text.includes('installed on this hub') && !text.includes('development') && !(await row.getByRole('button', { name: 'Remove' }).count()),
+  check(text.includes('installed in your Agora') && !text.includes('development') && !(await row.getByRole('button', { name: 'Remove' }).count()),
     `the window lists it as the hub's, without Remove (${text.replace(/\s+/g, ' ')})`);
   await done();
   check((await frames()) === 0, 'none of its panes is drawn before the person shows it');
