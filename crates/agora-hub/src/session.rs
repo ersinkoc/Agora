@@ -130,13 +130,15 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
 
     /// Decode and store one event payload from this node.
     pub fn event(&mut self, payload: &[u8]) -> Result<Ingest, SessionError> {
-        self.event_stored(payload).map(|(outcome, _)| outcome)
+        self.event_stored(payload, |_, _| true)
+            .map(|(outcome, _)| outcome)
     }
 
     /// Decode, clamp, and store one event payload, also returning the rewritten bytes when clamping changed them.
     pub(crate) fn event_stored(
         &mut self,
         payload: &[u8],
+        local_board_member: impl FnOnce(&str, &str) -> bool,
     ) -> Result<(Ingest, Option<Vec<u8>>), SessionError> {
         if self.phase != Phase::Ready {
             return Err(invalid("event"));
@@ -161,6 +163,13 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             Some(Err(field)) => return Err(invalid(field)),
             Some(Ok(Some(node))) if node != self.producer => return Err(invalid("node_id")),
             _ => {}
+        }
+        if let Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change)) = &ev.body {
+            if !crate::projection::valid_local_board_change(&self.producer, change)
+                || !local_board_member(&self.producer, &change.project_id)
+            {
+                return Err(invalid("local_task_board_changed"));
+            }
         }
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.

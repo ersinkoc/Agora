@@ -299,6 +299,12 @@ impl Scope {
                 out.leases.insert(k.clone(), l.clone());
             }
         }
+        std::sync::Arc::make_mut(&mut out.local_boards).extend(
+            view.local_boards
+                .iter()
+                .filter(|((writer, project), _)| self.projects.contains(&pq(writer, project)))
+                .map(|(key, board)| (key.clone(), board.clone())),
+        );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
         out.messages = std::sync::Arc::new(view.messages.cut(|p| self.projects.contains(p)));
@@ -311,6 +317,7 @@ impl Scope {
         let q = |id: &str| qualified(node, id);
         let Some(body) = &ev.body else { return false };
         match body {
+            Body::LocalTaskBoardChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
@@ -440,7 +447,6 @@ impl Scope {
             | Body::TaskReviewEnabled(_)
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
-            | Body::LocalTaskBoardChanged(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)

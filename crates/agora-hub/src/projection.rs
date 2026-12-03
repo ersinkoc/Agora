@@ -22,6 +22,9 @@ use prost::Message;
 use crate::ca::RESERVED_HUB_ID;
 use crate::store::{EventStore, StoreError};
 
+mod local_boards;
+pub(crate) use local_boards::valid_local_board_change;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeView {
     pub hostname: String,
@@ -320,6 +323,8 @@ pub struct TaskView {
 pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
     pub tasks: BTreeMap<String, TaskView>,
+    /// Node-local rows keyed by (authenticated writer, project), then by task ID.
+    pub(crate) local_boards: Arc<BTreeMap<(String, String), Arc<local_boards::LocalBoardView>>>,
     pub(crate) github: Arc<BTreeMap<(String, String), agora_protocol::v1::GitHubStateReported>>,
     pub(crate) github_deliveries:
         Arc<BTreeMap<(String, String), Arc<crate::github::DeliveryHistory>>>,
@@ -385,6 +390,7 @@ fn project_id_of(body: &Body) -> Option<&String> {
         Body::AgentStarted(e) => Some(&e.project_id),
         Body::AgentInterrupted(e) => Some(&e.project_id),
         Body::TaskChanged(e) => Some(&e.project_id),
+        Body::LocalTaskBoardChanged(e) => Some(&e.project_id),
         Body::TaskDispatched(e) => Some(&e.project_id),
         Body::WorkspaceRegistered(e) => Some(&e.project_id),
         _ => None,
@@ -405,6 +411,7 @@ pub fn fold_event(ev: &Event) -> Option<Event> {
         Some(Body::AgentStarted(e)) => e.project_id = folded,
         Some(Body::AgentInterrupted(e)) => e.project_id = folded,
         Some(Body::TaskChanged(e)) => e.project_id = folded,
+        Some(Body::LocalTaskBoardChanged(e)) => e.project_id = folded,
         Some(Body::TaskDispatched(e)) => e.project_id = folded,
         Some(Body::WorkspaceRegistered(e)) => e.project_id = folded,
         _ => return None,
@@ -629,7 +636,6 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
-        Body::LocalTaskBoardChanged(_) => return Err("local_task_board_changed"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
         Body::ShareItemRefused(e) => &e.node_id,
@@ -671,6 +677,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::ApprovalResolved(_)
         | Body::MessagePosted(_)
         | Body::TaskChanged(_)
+        | Body::LocalTaskBoardChanged(_)
         | Body::LeaseGranted(_)
         | Body::LeaseReleased(_)
         | Body::HandoffCreated(_)
@@ -704,6 +711,15 @@ pub(crate) fn is_forged(ev: &Event) -> bool {
 }
 
 impl View {
+    pub(crate) fn local_board_member(&self, writer: &str, project: &str) -> bool {
+        let project = agora_core::fold_project_id(project);
+        self.local_boards
+            .contains_key(&(writer.to_owned(), project.to_string()))
+            || crate::board::project_memberships(self).any(|(node, registered)| {
+                node == writer && agora_core::same_project(registered, &project)
+            })
+    }
+
     /// ADR-0115: keeps the spelling `ev`'s producer gave its project, when it is not the folded one (see [`View::spellings`]).
     fn note_spelling(&mut self, ev: &Event) {
         let Some(body) = &ev.body else { return };
@@ -856,6 +872,8 @@ impl View {
         v.approvals.retain(|k, _| keep(k));
         v.agents.retain(|k, _| keep(k));
         v.sign_ins.retain(|k, _| keep(k));
+        Arc::make_mut(&mut v.local_boards)
+            .retain(|(writer, _), _| !hidden.contains(writer.as_str()));
         v.trusted_devices
             .retain(|id, _| !hidden.contains(id.as_str()));
         v.quota
@@ -1604,7 +1622,8 @@ impl View {
                     task.anchor.clone_from(&e.anchor);
                 }
             }
-            Body::TaskAnchorChanged(_) | Body::LocalTaskBoardChanged(_) => {}
+            Body::TaskAnchorChanged(_) => {}
+            Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.

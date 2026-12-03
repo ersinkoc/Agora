@@ -1,0 +1,219 @@
+//! ADR-0125 Amendment A: a node-local projection has the authenticated node as its writer.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use agora_protocol::v1::local_task_board_changed::Task;
+use agora_protocol::v1::{
+    LocalTaskBoardChanged, LocalTaskBoardRow, LocalTaskBoardState, TaskAnchor,
+};
+use prost::Message;
+
+use super::View;
+
+/// Bound the per-writer projection even when a node sends a succession of valid rows.
+const MAX_LOCAL_BOARD_TASKS: usize = 4096;
+const MAX_ANCHOR_BYTES: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LocalBoardView {
+    pub revision: u64,
+    pub state: LocalTaskBoardState,
+    pub tasks: BTreeMap<String, LocalTaskBoardRow>,
+}
+
+fn bounded_id(id: &str, max: usize) -> bool {
+    !id.is_empty() && id.len() <= max && !id.chars().any(char::is_control)
+}
+
+fn owned_agent(id: &str, writer: &str) -> bool {
+    id.split_once('/').is_some_and(|(node, local)| {
+        node == writer && bounded_id(local, 256) && !local.contains('/')
+    })
+}
+
+fn valid_anchor(anchor: &TaskAnchor, writer: &str) -> bool {
+    if !owned_agent(&anchor.agent_id, writer) || anchor.encoded_len() > MAX_ANCHOR_BYTES {
+        return false;
+    }
+    anchor.context.as_ref().is_some_and(|context| {
+        context.run_id.len() == 16
+            && matches!(context.conversation_id.len(), 0 | 16)
+            && (context.workspace_id.is_empty() || hex(&context.workspace_id, 64))
+            && context.branch.len() <= 256
+            && !context.branch.chars().any(char::is_control)
+            && (context.head.is_empty() || hex(&context.head, 40) || hex(&context.head, 64))
+    })
+}
+
+fn hex(s: &str, len: usize) -> bool {
+    s.len() == len
+        && s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
+    bounded_id(&row.task_id, 128)
+        && row.title.len() <= agora_mesh::broker::Limits::default().max_title_bytes
+        && (row.claimed_by_agent_id.is_empty() || owned_agent(&row.claimed_by_agent_id, writer))
+        && row
+            .parent_task_id
+            .as_ref()
+            .is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
+        && row.review.as_ref().is_none_or(|review| {
+            review.report_revision != 0
+                && owned_agent(&review.reporting_agent_id, writer)
+                && review.reviewer_id.len() <= 256
+                && !review.reviewer_id.chars().any(char::is_control)
+        })
+        && row
+            .anchor
+            .as_ref()
+            .is_none_or(|anchor| valid_anchor(anchor, writer))
+}
+
+pub(crate) fn valid_local_board_change(writer: &str, change: &LocalTaskBoardChanged) -> bool {
+    use LocalTaskBoardState::{Promoted, Unspecified};
+    if writer == crate::ca::RESERVED_HUB_ID
+        || !bounded_id(&change.project_id, 512)
+        || change.revision == 0
+        || LocalTaskBoardState::try_from(change.state).is_err()
+        || (change.state() == Promoted && change.task.is_some())
+    {
+        return false;
+    }
+    match change.task.as_ref() {
+        Some(Task::Upsert(row)) => valid_row(row, writer),
+        Some(Task::RemoveTaskId(task)) => bounded_id(task, 128),
+        None => change.state() != Unspecified,
+    }
+}
+
+pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChanged) {
+    use LocalTaskBoardState::{Frozen, Promoted, Unspecified, Writable};
+
+    if !valid_local_board_change(writer, change) {
+        return;
+    }
+    if !view.local_board_member(writer, &change.project_id) {
+        return;
+    }
+    let project = agora_core::fold_project_id(&change.project_id);
+    let key = (writer.to_owned(), project.into_owned());
+    let board = Arc::make_mut(&mut view.local_boards)
+        .entry(key)
+        .or_insert_with(|| {
+            Arc::new(LocalBoardView {
+                revision: 0,
+                state: Writable,
+                tasks: BTreeMap::new(),
+            })
+        });
+    if change.revision < board.revision || board.state == Promoted {
+        return;
+    }
+    let board = Arc::make_mut(board);
+    match change.task.as_ref() {
+        Some(Task::Upsert(row)) => {
+            if !board.tasks.contains_key(&row.task_id) && board.tasks.len() >= MAX_LOCAL_BOARD_TASKS
+            {
+                return;
+            }
+            board.tasks.insert(row.task_id.clone(), row.clone());
+        }
+        Some(Task::RemoveTaskId(id)) => {
+            board.tasks.remove(id);
+        }
+        None => {}
+    }
+    let state = change.state();
+    match state {
+        Unspecified => {}
+        Writable | Frozen => board.state = state,
+        Promoted => {
+            board.tasks.clear();
+            board.state = Promoted;
+        }
+    }
+    board.revision = change.revision;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agora_protocol::v1::{event::Body, Event};
+
+    fn send(view: &mut View, writer: &str, change: LocalTaskBoardChanged) {
+        view.apply(&Event {
+            producer_id: writer.into(),
+            seq: change.revision,
+            body: Some(Body::LocalTaskBoardChanged(change)),
+            ..Default::default()
+        });
+    }
+
+    fn task(revision: u64, title: &str) -> LocalTaskBoardChanged {
+        LocalTaskBoardChanged {
+            project_id: "p".into(),
+            revision,
+            task: Some(Task::Upsert(LocalTaskBoardRow {
+                task_id: "t-1".into(),
+                title: title.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn local_task_keys_are_writer_scoped_and_promotion_retires_only_that_writer() {
+        let mut view = View::default();
+        for writer in ["a", "b"] {
+            view.checkouts
+                .insert(writer.into(), (writer.into(), "p".into(), "/proj".into()));
+        }
+        send(&mut view, "a", task(2, "first"));
+        send(&mut view, "b", task(1, "second"));
+        send(&mut view, "a", task(1, "stale"));
+        send(&mut view, "c", task(1, "no membership"));
+        assert_eq!(view.local_boards.len(), 2);
+        let a = ("a".into(), "p".into());
+        let b = ("b".into(), "p".into());
+        assert_eq!(view.local_boards[&a].tasks["t-1"].title, "first");
+        assert_eq!(view.local_boards[&b].tasks["t-1"].title, "second");
+        send(
+            &mut view,
+            "a",
+            LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 3,
+                state: LocalTaskBoardState::Promoted as i32,
+                task: None,
+            },
+        );
+        send(&mut view, "a", task(4, "late"));
+        assert!(view.local_boards[&a].tasks.is_empty());
+        assert_eq!(view.local_boards[&b].tasks["t-1"].title, "second");
+    }
+
+    #[test]
+    fn an_unbounded_title_and_a_foreign_anchor_cannot_replace_the_row() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
+        send(&mut view, "a", task(1, "first"));
+        let long = "x".repeat(agora_mesh::broker::Limits::default().max_title_bytes + 1);
+        send(&mut view, "a", task(2, &long));
+        let mut changed = task(3, "foreign");
+        if let Some(Task::Upsert(row)) = &mut changed.task {
+            row.anchor = Some(TaskAnchor {
+                agent_id: "b/o".into(),
+                ..Default::default()
+            });
+        }
+        send(&mut view, "a", changed);
+        let board = &view.local_boards[&("a".into(), "p".into())];
+        assert_eq!(board.revision, 1);
+        assert_eq!(board.tasks["t-1"].title, "first");
+    }
+}

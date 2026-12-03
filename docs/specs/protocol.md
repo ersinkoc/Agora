@@ -2270,6 +2270,13 @@ length and a colon. Revision and expiry are unsigned canonical decimal integers 
 command policy, and checks the same project and report revision against the stored board before
 committing. An older or conflicting revision is refused. Report contents stay outside snapshots.
 
+`LocalTaskBoardChanged` (117) carries public task metadata and a writer revision. The writer is the event's
+certificate-authenticated producer. The hub checks project membership and bounds the task IDs, title and
+anchor before storing or relaying it. Local cards use the project, writer and task ID together. The hub
+includes the writer and revision in `local_review_boards`, scopes each card to that project on that machine,
+and sends any cards that exceed the snapshot budget as position-matched overflow events. A promoted
+writer is retired without touching another machine's board for the project.
+
 ### Shared-board Review (ADR-0125)
 
 A hub operator opts in per shared project with `agora hub task-review enable PROJECT_ID`. The hub confirms the opt-in

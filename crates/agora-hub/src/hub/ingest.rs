@@ -24,7 +24,9 @@ impl Hub {
         session: &mut NodeSession<impl Deref<Target = SqliteStore>>,
         payload: &[u8],
     ) -> Result<Ingest, SessionError> {
-        let (outcome, stored) = session.event_stored(payload)?;
+        let (outcome, stored) = session.event_stored(payload, |writer, project| {
+            g.view.local_board_member(writer, project)
+        })?;
         if let Ingest::Applied { pos, .. } | Ingest::Resynced { pos, .. } = outcome {
             crate::metrics::saturating_add(&self.metrics.events_ingested, 1);
             // The session already decoded it successfully, so this cannot fail; stay defensive anyway.

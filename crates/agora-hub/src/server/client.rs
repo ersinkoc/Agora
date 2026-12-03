@@ -590,11 +590,84 @@ pub(super) fn fitted_snapshot(
             expires_at_ms: l.expires_at_ms,
         })
     }));
-    let events = overflow
+    let mut events: Vec<_> = overflow
         .into_iter()
         .filter_map(|body| fitted_event(pos, body))
         .collect();
+    fit_local_boards(view, pos, &mut remaining, &mut snapshot, &mut events);
     (snapshot, events)
+}
+
+/// Keep the writer distinct from the project and task ID, both in the
+/// snapshot and in overflow updates at the snapshot position.
+fn fit_local_boards(
+    view: &View,
+    pos: u64,
+    remaining: &mut usize,
+    snapshot: &mut v1::Snapshot,
+    overflow: &mut Vec<v1::Event>,
+) {
+    use v1::event::Body;
+    use v1::local_task_board_changed::Task;
+
+    for ((writer, project), board) in view.local_boards.iter() {
+        if board.state == v1::LocalTaskBoardState::Promoted {
+            continue;
+        }
+        let metadata = v1::LocalReviewBoardSnapshot {
+            node_id: writer.clone(),
+            project_id: project.clone(),
+            revision: board.revision,
+            state: board.state as i32,
+        };
+        let emit = |state: i32, task, overflow: &mut Vec<_>| {
+            if let Some(mut event) = fitted_event(
+                pos,
+                Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: project.clone(),
+                    revision: board.revision,
+                    state,
+                    task,
+                }),
+            ) {
+                event.producer_id.clone_from(writer);
+                overflow.push(event);
+            }
+        };
+        let size = element_size(17, metadata.encoded_len());
+        if size <= *remaining {
+            *remaining -= size;
+            snapshot.local_review_boards.push(metadata);
+        } else {
+            // Inline cards would arrive before the overflow board's identity.
+            emit(board.state as i32, None, overflow);
+            for row in board.tasks.values() {
+                emit(0, Some(Task::Upsert(row.clone())), overflow);
+            }
+            continue;
+        }
+        for row in board.tasks.values() {
+            let task = v1::TaskSnapshot {
+                task_id: row.task_id.clone(),
+                project_id: project.clone(),
+                title: row.title.clone(),
+                claimed_by_agent_id: row.claimed_by_agent_id.clone(),
+                done: row.done,
+                review: row.review.clone(),
+                parent_task_id: row.parent_task_id.clone(),
+                anchor: row.anchor.clone(),
+                local_board_node_id: writer.clone(),
+                ..Default::default()
+            };
+            let size = element_size(8, task.encoded_len());
+            if size <= MAX_INLINE_ITEM && size <= *remaining {
+                *remaining -= size;
+                snapshot.tasks.push(task);
+            } else {
+                emit(0, Some(Task::Upsert(row.clone())), overflow);
+            }
+        }
+    }
 }
 
 /// A signed-in client: waits for `Subscribe`, answers with a snapshot or the backlog, then pushes live events until
@@ -967,3 +1040,59 @@ pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(30);
 pub(super) const MAX_INFLIGHT: usize = 256;
 /// Mesh posts one node may have waiting at once (ADR-0031).
 pub(super) const MAX_NODE_POSTS: usize = 64;
+
+#[cfg(test)]
+mod local_board_snapshot_tests {
+    use super::*;
+    use v1::event::Body;
+    use v1::local_task_board_changed::Task;
+
+    #[test]
+    fn local_review_snapshot_and_overflow_keep_the_writer_and_scope() {
+        let mut view = View::default();
+        for writer in ["a", "b"] {
+            view.checkouts.insert(
+                writer.into(),
+                (writer.into(), "p".into(), "/project".into()),
+            );
+            view.apply(&v1::Event {
+                producer_id: writer.into(),
+                seq: 1,
+                body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision: 1,
+                    task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                        task_id: "t-1".into(),
+                        title: writer.into(),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let snapshot = snapshot_of(&view, 9);
+        let keys: Vec<_> = snapshot
+            .tasks
+            .iter()
+            .map(|task| (task.local_board_node_id.as_str(), task.task_id.as_str()))
+            .collect();
+        assert_eq!(keys, [("a", "t-1"), ("b", "t-1")]);
+
+        let mut scope = crate::scope::Scope::from_view(["b/p".into()].into(), &view);
+        let scoped = scope.filter_view(&view);
+        let mut snapshot = v1::Snapshot::default();
+        let mut overflow = Vec::new();
+        fit_local_boards(&scoped, 9, &mut 0, &mut snapshot, &mut overflow);
+        assert!(snapshot.local_review_boards.is_empty() && snapshot.tasks.is_empty());
+        assert_eq!(overflow.len(), 2);
+        assert!(overflow
+            .iter()
+            .all(|event| event.producer_id == "b" && scope.admit(event)));
+        assert!(matches!(
+            overflow[1].body.as_ref(),
+            Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged { task: Some(Task::Upsert(row)), .. }))
+            if row.task_id == "t-1" && row.title == "b"
+        ));
+    }
+}

@@ -480,6 +480,38 @@ mod hub_tests {
     }
 
     #[test]
+    fn local_board_ingest_requires_project_membership_and_rebuilds_its_writer() {
+        let (hub, sup) = (hub(), support());
+        let mut session = open_session(&hub, &sup, "n1");
+        hub.ingest(&mut session, &online("n1", 1)).unwrap();
+        let change = |seq| {
+            Event {
+                producer_id: "n1".into(),
+                seq,
+                body: Some(Body::LocalTaskBoardChanged(
+                    agora_protocol::v1::LocalTaskBoardChanged {
+                        project_id: "p".into(),
+                        revision: 1,
+                        state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,
+                        task: None,
+                    },
+                )),
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        assert!(hub.ingest(&mut session, &change(2)).is_err());
+        assert_eq!(hub.view().1, 1);
+        hub.ingest(&mut session, &agent("n1", 2, "a")).unwrap();
+        hub.ingest(&mut session, &change(3)).unwrap();
+        let (view, pos) = hub.view();
+        let (replayed, replayed_pos) = View::rebuild(hub.store()).unwrap();
+        assert_eq!(pos, replayed_pos);
+        assert!(view.local_boards.contains_key(&("n1".into(), "p".into())));
+        assert_eq!(view.local_boards, replayed.local_boards);
+    }
+
+    #[test]
     fn f372_the_ingested_event_counter_does_not_wrap_after_saturation() {
         let (hub, sup) = (hub(), support());
         hub.metrics
