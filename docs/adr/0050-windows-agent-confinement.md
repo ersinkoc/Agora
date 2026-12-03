@@ -71,6 +71,11 @@ parent), where programs may keep tokens. T100 is open again. The fix being measu
 agent's own SID granted on `WinSta0` and its desktop, and (a) for the node and the holder; it comes back to the maintainer as a
 correction of this amendment.
 
+Correction (2026-12-03, t-817): built in 06a622153, reverted: RESTRICTED opens every HKCU key that grants RESTRICTED read
+(measured: a confined `reg query` of `HKCU\Software` and of a `HKCU\Control Panel` value succeeded with it and was refused with the
+logon SID; `HKCU`, `Software`, `Environment` and `Control Panel` grant `NT AUTHORITY\RESTRICTED` ReadKey); the fix is pending, and T100
+stays open until then.
+
 **What changes.** Decision 1 and Amendment B, 1: the restricting SIDs become the agent's SID, `Everyone`, `Users` and `RESTRICTED`
 (`S-1-5-12`), no longer the logon SID. Amendment B, 4: the refusal before start refuses a write grant to `RESTRICTED` where it refused
 one to the logon SID. Nothing else changes: the Low integrity level, the per-agent entries, the labels and the ledger stay as they are.
