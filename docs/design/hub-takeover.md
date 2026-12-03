@@ -308,6 +308,11 @@ agent that must keep running:
   `hub_find.rs`), follows it, reaches B with its certificate of A's CA, and renews at B (`url` follows).
 - **P2/P3.** A comes back on its address while B serves N (both serve), and N2, away until then, is on A at epoch 1. N's proof-only
   notify makes A step down, A hands N2 the record, and N2 follows to B.
+- **P3 over a literal cut** (`over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals`). A **keeps running**; a relay
+  on N's path to A (A's record names that path) ends N's connections and drops new ones. B takes over and N follows to B. While the
+  cut lasts both hubs serve: N's notify reaches nothing, A has not stepped down, and N2 is on A at epoch 1. When the link heals,
+  N's next notify (an hour later by its schedule) reaches A, A steps down and hands N2 the record, and N2 follows to B. Without the
+  cut the test fails at its first check (the notify reaches A at once).
 - **P4/P5.**
   - A second record of the same epoch is a conflict, and one signed by a stranger is untrusted.
   - A FIND answer pointing at junk takes nothing.

@@ -4,6 +4,8 @@
 //!   B with its certificate of A's CA (a known (serial, key) pair), renews there, and its agent never stopped.
 //! - P2 and P3: A comes back on its address while B serves (both serve: the bounded window); N2, a machine that was away, is on A at
 //!   epoch 1. N tells A over its proof-only connection; A steps down, hands N2 the record, and N2 follows to B.
+//! - P3 over a literal cut: A keeps running while a relay cuts N's link to it; both hubs serve until the link heals and N's notify
+//!   reaches A, which then steps down and hands N2 the record.
 //! - P4 and P5: a second record of the same epoch (a conflict), one signed by a stranger, a FIND answer that points at junk, and a
 //!   certificate minted with A's CA key for a real serial and another key change nothing.
 //! - P6 (`agora node follow` off the LAN) is `node_follow.rs`.
@@ -497,6 +499,239 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     assert!(refused_by(&b, &ca_a_pem, &ca_a_key, &n2_cert, &ca_b_pem));
     assert!(b.online("laptop") && prompt(&n, &agent));
 
+    n.uplink = None;
+    n2.uplink = None;
+    a.stop();
+    b.stop();
+    drop(n);
+    drop(n2);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A TCP relay in front of hub A for one machine's path, which can be cut while A keeps running: cut, it ends every connection it
+/// carries and drops each new one at once (what a pulled cable or a dead switch port does to a machine's link); healed, it carries
+/// again. Not a restart: A never stops.
+struct Cut {
+    addr: SocketAddr,
+    down: Arc<std::sync::atomic::AtomicBool>,
+    generation: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl Cut {
+    fn new(to: SocketAddr) -> Self {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let down = Arc::new(AtomicBool::new(false));
+        let generation = Arc::new(AtomicU64::new(0));
+        let (d, g) = (Arc::clone(&down), Arc::clone(&generation));
+        std::thread::spawn(move || {
+            for inbound in l.incoming() {
+                let Ok(inbound) = inbound else { continue };
+                if d.load(SeqCst) {
+                    drop(inbound);
+                    continue;
+                }
+                let Ok(outbound) = std::net::TcpStream::connect(to) else {
+                    continue;
+                };
+                let at = g.load(SeqCst);
+                for (from, into) in [
+                    (inbound.try_clone().unwrap(), outbound.try_clone().unwrap()),
+                    (outbound, inbound),
+                ] {
+                    let g = Arc::clone(&g);
+                    std::thread::spawn(move || Self::pump(from, into, &g, at));
+                }
+            }
+        });
+        Self {
+            addr,
+            down,
+            generation,
+        }
+    }
+
+    fn pump(
+        mut from: std::net::TcpStream,
+        mut into: std::net::TcpStream,
+        generation: &std::sync::atomic::AtomicU64,
+        at: u64,
+    ) {
+        use std::io::{ErrorKind, Read, Write};
+        use std::sync::atomic::Ordering::SeqCst;
+        from.set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let mut buf = [0u8; 16 * 1024];
+        while generation.load(SeqCst) == at {
+            match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) if into.write_all(&buf[..n]).is_ok() => {}
+                Ok(_) => break,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        let _ = from.shutdown(std::net::Shutdown::Both);
+        let _ = into.shutdown(std::net::Shutdown::Both);
+    }
+
+    fn cut(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        self.down.store(true, SeqCst);
+        self.generation.fetch_add(1, SeqCst);
+    }
+
+    fn heal(&self) {
+        self.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn url(&self) -> String {
+        format!("wss://localhost:{}", self.addr.port())
+    }
+}
+
+/// P3 over a literal cut (the follow-up "P3 with a literal proxy cut"): hub A **keeps running** while the link between A and machine N
+/// is cut by a relay, as a partition is; N2 stays on A through its own path. B takes over from A's export; N follows to B. Both hubs
+/// serve while the cut lasts: N's proof-only notify cannot reach A, so A goes on serving N2 at epoch 1 and has not stepped down. When
+/// the link heals, N's notify reaches A, A steps down and hands N2 the record, and N2 follows to B. N's agent never stops.
+#[test]
+fn over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let root = tmp("cut");
+    let (owner, _) = agora_tui::device::Device::generate().unwrap();
+    let ca_a = Ca::generate("blackview").unwrap();
+    let ca_a_pem = ca_a.cert_pem().to_string();
+    let db_a = root.join("a.db");
+    let store_a = SqliteStore::open(&db_a).unwrap();
+    let (n_cert, n_key) = enroll(&store_a, &ca_a, "laptop");
+    let (n2_cert, n2_key) = enroll(&store_a, &ca_a, "desk");
+    let a = start_hub(store_a, ca_a, None, 0);
+    // Each machine reaches A through a path of its own; A's record names N's path, so everything N knows of A goes through the cut.
+    let to_n = Cut::new(a.addr);
+    let to_n2 = Cut::new(a.addr);
+    {
+        let ca_pem = ca_a_pem.clone();
+        let address = format!("localhost:{}", to_n.addr.port());
+        a.state.hub.set_record_facts(Box::new(move || {
+            Some(agora_hub::hub_record::Facts {
+                name: "blackview".into(),
+                addresses: vec![address.clone()],
+                ca_pem: ca_pem.clone(),
+            })
+        }));
+    }
+    register_owner(&a.state.hub, &owner);
+    let draft = |hub: &Hub, epoch: u64| {
+        let facts = hub.record_facts().unwrap();
+        HubRecord {
+            group_id: hub.group_id().unwrap(),
+            epoch,
+            serial: 1,
+            hub_name: facts.name.clone(),
+            addresses: facts.addresses.clone(),
+            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(&facts.ca_pem).unwrap(),
+            ca_cert_pem: facts.ca_pem,
+            issued_at_ms: server::now_ms(),
+            ..Default::default()
+        }
+    };
+    let first = signed(&owner, draft(&a.state.hub, 1));
+    a.state
+        .hub
+        .publish_hub_record(first.clone(), server::now_ms())
+        .unwrap();
+    let n = Machine::start(
+        "cut-laptop",
+        "laptop",
+        &to_n.url(),
+        &ca_a_pem,
+        &n_cert,
+        &n_key,
+        &owner,
+    );
+    let n2 = Machine::start(
+        "cut-desk",
+        "desk",
+        &to_n2.url(),
+        &ca_a_pem,
+        &n2_cert,
+        &n2_key,
+        &owner,
+    );
+    let within = Duration::from_secs(60);
+    wait("both machines on A", within, || {
+        a.online("laptop") && a.online("desk")
+    });
+    wait("both machines to keep A's record", within, || {
+        n.epoch() == 1 && n2.epoch() == 1
+    });
+    let started = Client::connect(&n.socket)
+        .unwrap()
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "adapted".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    let agent = s.agent_id;
+    assert!(prompt(&n, &agent));
+
+    // The cut: N and A cannot reach each other; A runs on, with N2.
+    to_n.cut();
+    let export = root.join("a.export");
+    a.state.hub.store().export_to(&export).unwrap();
+    let db_b = root.join("b.db");
+    std::fs::copy(&export, &db_b).unwrap();
+    let ca_b = Ca::generate("mac").unwrap();
+    let ca_b_pem = ca_b.cert_pem().to_string();
+    let b = start_hub(SqliteStore::open(&db_b).unwrap(), ca_b, Some(&ca_a_pem), 0);
+    b.facts("mac");
+    let mut takeover = draft(&b.state.hub, 2);
+    takeover.previous_record_hash = agora_hub::hub_record::record_hash(&first);
+    let takeover = signed(&owner, takeover);
+    b.state.hub.take_over(&takeover, server::now_ms()).unwrap();
+    assert!(matches!(
+        agora_node::hub_record::offer(&n.place(), &n.devices, &takeover, server::now_ms()),
+        Ok(agora_node::hub_record::Taken::New { new_ca: true, .. })
+    ));
+    wait("N on B", Duration::from_secs(120), || b.online("laptop"));
+    assert!(
+        prompt(&n, &agent),
+        "the agent kept running through the takeover"
+    );
+
+    // While the cut lasts both hubs serve: N's proof-only notify cannot reach A (its record's address and its link's URL are both the
+    // cut path), so A has not stepped down and N2 is still on A at epoch 1.
+    let link = n.link(&to_n.url(), &ca_b_pem, &n_cert, &n_key);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut last = std::collections::HashMap::new();
+    rt.block_on(agora_node::hub_notify::pass(&link, &mut last));
+    assert!(
+        !agora_node::hub_notify::done(&n.data, 2),
+        "nothing reached A"
+    );
+    assert_eq!(a.state.hub.superseded(), None, "A has not stepped down");
+    assert!(a.online("desk") && n2.epoch() == 1, "N2 is on A at epoch 1");
+    assert!(b.online("laptop"), "both hubs serve while the cut lasts");
+
+    // The link heals. The notify tries each address at most once an hour, so the next pass is the one an hour later.
+    to_n.heal();
+    last.clear();
+    rt.block_on(agora_node::hub_notify::pass(&link, &mut last));
+    assert!(agora_node::hub_notify::done(&n.data, 2), "N told A");
+    assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
+    wait("N2 to follow the takeover", within, || n2.epoch() == 2);
+    wait("N2 on B", Duration::from_secs(120), || b.online("desk"));
+    assert!(prompt(&n, &agent), "the agent kept running throughout");
+
+    drop(to_n2);
+    let (mut n, mut n2) = (n, n2);
     n.uplink = None;
     n2.uplink = None;
     a.stop();
