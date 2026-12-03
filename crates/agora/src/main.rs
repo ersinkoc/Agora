@@ -896,6 +896,7 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("devices-none", _) => key!("doctor-devices-none"),
             ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
             ("skip-permissions", _) => key!("doctor-skip-permissions"),
+            ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
             ("policy-problems", _) => key!("doctor-policy-problems"),
             ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
             ("remote-password-set", _) => key!("doctor-remote-password-set"),

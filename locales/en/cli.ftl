@@ -225,6 +225,11 @@ doctor-skip-permissions = { $detail ->
     [confined_only] Agents may skip their permission questions only while they are confined (policy: skip_permissions = confined_only).
    *[other] No agent may be started in a mode that skips its permission questions (policy: skip_permissions = forbid).
 }
+doctor-mesh-tell-idle = { $detail ->
+    [on] An agent waiting between turns is told when messages from other agents wait for it (policy: mesh.tell_idle; "mesh.tell_idle = false" turns it off).
+    [off] Agents are not told when messages from other agents wait for them; they see them only when they read their inbox (policy: mesh.tell_idle = false).
+   *[other] Only agents of these kinds are told when messages from other agents wait for them: { $detail } (policy: mesh.tell_idle).
+}
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines

@@ -525,6 +525,8 @@ fn now_ms() -> u64 {
 ///   drops `signed_detail` on its way to a signer still gets an older answer taken; the line closes it.
 /// - `devices` (detail: how many devices are trusted now; `$unlimited`: how many of them may act in every project) or `devices-none`.
 /// - `skip-permissions` (detail: `allow`, `forbid` or `confined_only`; ADR-0059).
+/// - `mesh-tell-idle` (detail: `on`, `off`, or the kinds it is limited to; ADR-0147): whether an agent between turns is told when mesh
+///   messages wait for it, which types the node's fixed notice into it.
 /// - `policy-problems` (detail: how many lines the node did not understand; any of them forbids skipping permissions).
 fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Vec<Check> {
     let mut out = Vec::new();
@@ -596,6 +598,12 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         "skip-permissions",
         Status::Ok,
         policy.skip_permissions.name(),
+    ));
+    // ADR-0147: the notice of waiting mesh messages is input the agent did not type.
+    out.push(check(
+        "mesh-tell-idle",
+        Status::Ok,
+        policy.tell_idle.shown(),
     ));
     if policy.show_secret {
         out.push(check("show-secret", Status::Warn, "true"));
@@ -1770,6 +1778,32 @@ mod tests {
             (Status::Warn, "web-860d")
         );
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0147: the doctor says whether idle agents are told of waiting messages: on by default, off, or the kinds; a typo is off.
+    #[test]
+    fn the_notice_of_waiting_messages_is_shown() {
+        for (name, policy, shown) in [
+            ("tell-default", "", "on"),
+            ("tell-off", "mesh.tell_idle = false\n", "off"),
+            (
+                "tell-kinds",
+                "mesh.tell_idle = \"codex, claude-code\"\n",
+                "claude-code, codex",
+            ),
+            ("tell-typo", "mesh.tell_idle = codex claude-code\n", "off"),
+            // A word that is not true or false names a kind: it never widens, and the doctor shows it.
+            ("tell-word", "mesh.tell_idle = flase\n", "flase"),
+        ] {
+            let c = authority_of(name, policy, "");
+            let line = find(&c, "mesh-tell-idle");
+            assert_eq!(line.len(), 1, "{c:?}");
+            assert_eq!(
+                (line[0].status, line[0].detail.as_str()),
+                (Status::Ok, shown),
+                "{policy}"
+            );
+        }
     }
 
     #[test]
