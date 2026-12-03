@@ -1,0 +1,46 @@
+# Windows confinement: the token without the logon SID, measured (t-817, option (b)), 2026-12-03
+
+ADR-0050 Amendment C put `RESTRICTED` (`S-1-5-12`) in place of the logon SID in a confined agent's restricting list, to close T100
+(a confined agent could end the user's normally started processes). It was built in 06a622153 and reverted in 1c1d4914c: `HKCU`
+grants `RESTRICTED` read, so the agent could read the user's whole registry hive. This note measures the candidates side by side, on
+WHITE (Windows 11 Pro 10.0.26300), main at 1c1d4914c with a measurement-only switch that picked the candidate (not pushed).
+
+## How
+
+Every probe ran as a confined agent started by `agora_platform::spawn` (`AGORA_WINDOWS_CONFINEMENT=1`), with a write grant on its
+own work folder only, Low integrity and its own agent SID, from a process outside any agent.
+
+- **cmd:** `cmd /c echo` prints its marker.
+- **PowerShell:** Windows PowerShell 5.1 (`-NoProfile`) prints its marker.
+- **T100:** `OpenProcess(PROCESS_TERMINATE)` on `explorer.exe`, a normally started process whose DACL grants the logon SID
+  `0x121411`. The handle is closed at once; nothing is ended.
+- **HKCU:** `reg query` of `HKCU\Software`, `HKCU\Environment` and one `HKCU\Control Panel\International` value. The output went to
+  nul; only "read" or "refused" was recorded. All three grant `NT AUTHORITY\RESTRICTED` ReadKey, and none grants the logon SID,
+  Everyone or Users.
+- **`Local\`:** `CreateEventW("Local\agora-t817-squat-<pid>")`, the way an agent could take a stop event's name before the node.
+
+## Results
+
+| Candidate | cmd | PowerShell 5.1 | T100 (end explorer) | HKCU reads (3 keys) | `Local\` name |
+|---|---|---|---|---|---|
+| The logon SID in the restricting list (main) | pass | **fail**: "The shell cannot be started. A failure occurred during initialization: Requested registry access is not allowed." | **fail**: `PROCESS_TERMINATE` granted | pass: refused ×3 | **fail**: created |
+| `RESTRICTED` in its place (Amendment C as written; 06a622153, reverted) | pass | pass | pass: refused | **fail**: read ×3 | pass: refused (5) |
+| (b) neither: the agent's own SID granted on `WinSta0` (`0xF037F`) and its `Default` desktop (`0xF01FF`) while it runs | pass | **fail**: the same error as main | pass: refused | pass: refused ×3 | pass: refused (5) |
+| (b2) a private window station and desktop per agent | not buildable: `CreateWindowStationW` from a normal process in the interactive session fails with 5 (`ERROR_ACCESS_DENIED`), with or without a Low label in its descriptor | | | | |
+
+## What follows
+
+- (b) is no worse than main on any probe and better on two: it closes T100 and `Local\` and keeps `HKCU` closed. A private
+  namespace is not needed, since `Local\` is refused already. Amendment C's fallback (a), the node's and holder's DACL without
+  `PROCESS_TERMINATE` for the logon SID, is not needed for T100 under (b): no outside process opens.
+- PowerShell 5.1 does not start confined, on main today nor under (b). It reads `HKCU` at start; `RESTRICTED` let it because it
+  opened every `HKCU` key. Until a decision, a confined Shell uses `cmd` and says why. The person decides whether to grant the agent's
+  SID read on the few keys PowerShell needs (it edits the user's `HKCU` ACLs; follow-ups).
+- What (b) touches: one entry per running confined agent on the user's interactive `WinSta0` and `Default` desktop, taken back when
+  the confinement ends. After the runs both DACLs held no agent SID. After a node crash an entry would stay until logoff, so the
+  build records it in the confinement ledger and takes it back at the next start, as for folder grants. The masks measured here are
+  the logon SID's own; the build uses the narrowest that still lets `cmd` start.
+- Not measured here: real agents under (b) (t-799).
+
+Next: (b) is built with the ledger cleanup, narrowed masks and tests for the three probes plus `cmd` starting, and goes to review
+before main with a correction to ADR-0050 Amendment C.
