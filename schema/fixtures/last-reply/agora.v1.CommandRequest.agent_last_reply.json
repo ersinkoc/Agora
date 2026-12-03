@@ -1,0 +1,7 @@
+{
+  "requestId": "r-1",
+  "targetNode": "laptop",
+  "agentLastReply": {
+    "agentId": "agent-1"
+  }
+}

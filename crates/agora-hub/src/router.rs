@@ -946,6 +946,10 @@ impl Router {
             Some(command_request::Command::AgentDefaultLogin(_)) => {
                 Some(agora_protocol::handshake::DEFAULT_LOGIN_V1)
             }
+            // ADR-0150: a last reply goes only to a node that reads replies.
+            Some(command_request::Command::AgentLastReply(_)) => {
+                Some(agora_protocol::handshake::LAST_REPLY_V1)
+            }
             // ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
             Some(command_request::Command::ChatHistory(_)) => Some("chat.history.v1"),
             Some(command_request::Command::ChatEarlierHistory(_)) => {

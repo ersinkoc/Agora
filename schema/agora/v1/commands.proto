@@ -201,6 +201,9 @@ message CommandRequest {
     TaskAnchorConversationRead task_anchor_conversation_read = 176;
     // ADR-0149: owner-only default subscription login, capability agent.default_login.v1.
     AgentDefaultLogin agent_default_login = 177;
+    // ADR-0150: the text of a terminal agent's last reply, read by its node from the agent's own session file; capability
+    // agent.last_reply.v1. A read: whoever may watch the agent's terminal may ask.
+    AgentLastReply agent_last_reply = 178;
   }
 }
 
@@ -305,6 +308,8 @@ message CommandOk {
     HubRecordDraftResult hub_record_draft = 75;
     // ADR-0149: sent only in the response to the requesting owner.
     AgentDefaultLoginResult agent_default_login = 76;
+    // ADR-0150: the answer to AgentLastReply.
+    AgentLastReplyResult agent_last_reply = 78;
   }
 }
 
@@ -1091,6 +1096,8 @@ message AgentKind {
   // config_dir_env`), so a window may list its accounts (`AgentAccounts`) and choose one (`AgentLaunch.account_id`). Old nodes send
   // false. Says nothing about which accounts exist.
   bool accounts = 9;
+  // ADR-0150: the node can answer `AgentLastReply` for an agent of this kind (its manifest has `[reply]`).
+  bool last_reply = 10;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.
@@ -1280,6 +1287,25 @@ message AgentDefaultLoginResult {
 message AgentDefaultLoginTool {
   string kind = 1;
   string display_name = 2;
+}
+
+// ADR-0150: copy a terminal agent's last reply. The node reads it from the session file its usage reader bound to the agent's run (the
+// kind's manifest `[reply]`), never from the screen. Refused with `agent.reply_unsupported` (`kind`) for a kind without `[reply]`, and
+// `agent.no_reply` (`agent_id`) when there is no reply yet or no file the node can attribute to the run.
+message AgentLastReply {
+  // The node's own id of the agent (the hub routes it by `CommandRequest.target_node`, as every agent command).
+  string agent_id = 1;
+}
+
+message AgentLastReplyResult {
+  // The agent's text after the person's last message (the last message of theirs with text in it), its text parts joined in order:
+  // no thinking, no tool call and no tool output. At most 256 KiB of UTF-8, cut at the end on a character boundary. Untrusted text
+  // written by a model: shown to the person before anything is copied, never typed anywhere.
+  string text = 1;
+  // The text was cut at 256 KiB.
+  bool cut = 2;
+  // When the last of that text was written, by the session file's own clock (milliseconds since the epoch); 0 when it does not say.
+  uint64 at_ms = 3;
 }
 
 message AgentLaunchResult {

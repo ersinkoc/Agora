@@ -88,6 +88,10 @@ pub enum ErrorCode {
     ApprovalAdapterOutdated,
     /// ADR-0028 Amendment A: the node requires a single decision to be signed over `agora-approval-v2` (its `domain`).
     ApprovalSignatureRequired,
+    /// ADR-0150: the agent has no reply yet, or no session file the node can attribute to its run.
+    AgentNoReply,
+    /// ADR-0150: the agent's kind does not say how to read its replies (no `[reply]` in its manifest).
+    AgentReplyUnsupported,
     /// ADR-0061: devices and the trust machines give them.
     DeviceUnknown,
     DeviceKeyMismatch,
@@ -288,6 +292,8 @@ impl ErrorCode {
         ErrorCode::ApprovalAlwaysOnlyForbidden,
         ErrorCode::ApprovalAdapterOutdated,
         ErrorCode::ApprovalSignatureRequired,
+        ErrorCode::AgentNoReply,
+        ErrorCode::AgentReplyUnsupported,
         ErrorCode::DeviceUnknown,
         ErrorCode::DeviceKeyMismatch,
         ErrorCode::DeviceUntrusted,
@@ -460,6 +466,8 @@ impl ErrorCode {
             ErrorCode::ApprovalAlwaysOnlyForbidden => "approval.always_only_forbidden",
             ErrorCode::ApprovalAdapterOutdated => "approval.adapter_outdated",
             ErrorCode::ApprovalSignatureRequired => "approval.signature_required",
+            ErrorCode::AgentNoReply => "agent.no_reply",
+            ErrorCode::AgentReplyUnsupported => "agent.reply_unsupported",
             ErrorCode::DeviceUnknown => "device.unknown",
             ErrorCode::DeviceKeyMismatch => "device.key_mismatch",
             ErrorCode::DeviceUntrusted => "device.untrusted",
@@ -643,6 +651,8 @@ impl ErrorCode {
             ErrorCode::ApprovalAlwaysOnlyForbidden => &["action"],
             ErrorCode::ApprovalAdapterOutdated => &[],
             ErrorCode::ApprovalSignatureRequired => &["domain"],
+            ErrorCode::AgentNoReply => &["agent_id"],
+            ErrorCode::AgentReplyUnsupported => &["kind"],
             ErrorCode::DeviceUnknown => &["device_id"],
             ErrorCode::DeviceKeyMismatch => &["device_id"],
             ErrorCode::DeviceUntrusted => &["device_id", "node_id"],

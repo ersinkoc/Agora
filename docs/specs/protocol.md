@@ -1023,6 +1023,15 @@ kinds and display names without running their status commands. The node checks t
 single-use nonce even on its own control socket. A grant cannot substitute for the
 signature. The hub refuses viewers, members and project-scoped requests.
 
+`AgentLastReply` (`CommandRequest` 178) and `AgentLastReplyResult` (`CommandOk` 78), ADR-0150: the text of a terminal agent's last
+reply. The node reads it from the session file its usage reader bound to the agent's run, as the kind's manifest `[reply]` says (from
+the node step on), never from the screen: the agent's text parts after the person's last message that has text in it, joined in order
+(no thinking, no tool call or output), at most 256 KiB of UTF-8 cut at the end on a character boundary (`cut`), with the session file's
+time of the last of it (`at_ms`, 0 when unknown). `AgentKind.last_reply` (10) says a kind supports it. The hub routes it only to a node
+with the capability `agent.last_reply.v1` (`protocol.capability_missing` otherwise) and allows it to whoever may watch that agent, a
+viewer included (the agent's grant, as `ChatSubscribe`); the text is never stored on the hub, and the audit row names only the agent.
+Refusals: `agent.reply_unsupported` (`kind`), `agent.no_reply` (`agent_id`). The window shows the text before it copies anything.
+
 The response carries an `AccountStatus` and, for the default subscription configured
 on that machine, a validated email of at most 254 bytes when the CLI supplies one.
 The hub relays the response to the requesting session. The response is absent from

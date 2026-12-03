@@ -105,6 +105,10 @@ approval-always_only_forbidden = Ajan “{ $action }” için izin istedi ve yal
 approval-adapter_outdated = Bu ajanı Agora’nın eski bir sürümü başlattı; tek seferlik bir izni hatırlayabilir. Bu makine yalnızca tek seferlik yanıtlara izin veriyor: ajanı yeniden başlat, sonra yanıtla.
 # t-944: needs a native read.
 approval-signature_required = Bu makine yanıtın okuduğunuz şeyi adlandırmasını istiyor; bu cihaz ise eski yolla imzaladı. Bu uygulamayı ya da terminal istemcisini güncelleyin, sonra yeniden yanıtlayın ({ $domain }).
+# t-946: needs a native read.
+agent-no_reply = { $agent_id } için kopyalanacak bir yanıt yok ya da bu makine konuşmasını bulamıyor.
+# t-946: needs a native read.
+agent-reply_unsupported = Bu makine { $kind } ajanlarının yanıtlarını okuyamıyor, bu yüzden birini kopyalayamaz.
 device-unknown = Hub'da sizin { $device_id } adlı bir cihazınız yok.
 device-key_mismatch = { $device_id } cihazı başka bir anahtarla biliniyor.
 device-untrusted = { $device_id } cihazına { $node_id } makinesinde güvenilmiyor.

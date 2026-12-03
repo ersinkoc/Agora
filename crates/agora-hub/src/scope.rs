@@ -533,6 +533,8 @@ impl Scope {
             C::ChatSubscribe(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::ChatEarlierHistory(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            // ADR-0150: whoever may watch the agent may read its last reply.
+            C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
             C::TerminalResize(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
@@ -711,6 +713,30 @@ mod tests {
         assert!(!can_read("n1", "other"));
         assert!(!can_read("n2", "same"));
         assert!(!can_read("n1", "n2/same"));
+    }
+
+    /// ADR-0150: the last reply follows the agent's grant, as watching it does: the person's own project's agent on that machine only.
+    #[test]
+    fn a_last_reply_needs_the_agents_grant() {
+        let mut s = scope(&["n1/mine"]);
+        for (node, id, project) in [
+            ("n1", "same", "mine"),
+            ("n1", "other", "theirs"),
+            ("n2", "same", "mine"),
+        ] {
+            s.admit(&agent(node, id, project));
+        }
+        let can_read = |node: &str, id: &str| {
+            s.command_allowed(
+                node,
+                &C::AgentLastReply(v1::AgentLastReply {
+                    agent_id: id.into(),
+                }),
+            )
+        };
+        assert!(can_read("n1", "same"));
+        assert!(!can_read("n1", "other"));
+        assert!(!can_read("n2", "same"));
     }
 
     #[test]

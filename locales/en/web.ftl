@@ -911,6 +911,7 @@ audit-action-hubrecordpublish = Confirmed your Agora's address
 audit-action-hubrecordoffer = Offered your Agora's address to a machine
 audit-action-taskanchorconversationread = Read a task's conversation
 audit-action-agentdefaultlogin = Looked at a machine's default agent login
+audit-action-agentlastreply = Read an agent's last reply
 audit-action-hub-record-draft = Drafted your Agora's address
 audit-action-hub-record-publish = Confirmed your Agora's address
 audit-action-hub-record-offer = Offered your Agora's address to a machine

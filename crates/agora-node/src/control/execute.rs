@@ -209,6 +209,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 .map(|k| v1::AgentKind {
                     // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
                     accounts: k.accounts,
+                    // ADR-0150: set from step 2 on, when the node reads a kind's replies.
+                    last_reply: false,
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,
@@ -444,6 +446,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::AgentAccounts(q) => Ok(v1::CommandOk {
             result: Some(Ok_::AgentAccounts(agent_accounts(ctx, &q.kind)?)),
         }),
+        // ADR-0150: the schema step; the node reads replies from step 2 on (until then it does not offer `agent.last_reply.v1`).
+        Cmd::AgentLastReply(_) => Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::LAST_REPLY_V1)),
         Cmd::AgentDefaultLogin(q) => {
             let probe = ctx
                 .default_login

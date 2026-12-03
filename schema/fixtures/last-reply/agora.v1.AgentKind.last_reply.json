@@ -1,0 +1,8 @@
+{
+  "kind": "wrongstack",
+  "displayName": "WrongStack",
+  "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+  "installed": true,
+  "program": "wstack",
+  "lastReply": true
+}

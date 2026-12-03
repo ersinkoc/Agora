@@ -871,6 +871,8 @@ audit-action-hubrecordpublish = Agora'nızın adresini onayladı
 audit-action-hubrecordoffer = Agora'nızın adresini bir makineye sundu
 audit-action-taskanchorconversationread = Bir görevin konuşmasını okudu
 audit-action-agentdefaultlogin = Bir makinenin varsayılan ajan girişine baktı
+# t-946: needs a native read.
+audit-action-agentlastreply = Bir ajanın son yanıtını okudu
 audit-action-hub-record-draft = Agora'nızın adresini taslak olarak hazırladı
 audit-action-hub-record-publish = Agora'nızın adresini onayladı
 audit-action-hub-record-offer = Agora'nızın adresini bir makineye sundu

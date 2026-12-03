@@ -344,6 +344,23 @@ mod tests {
         }
     }
 
+    /// ADR-0150: the last reply is what the agent's terminal already shows: a viewer may read it as the owner and a member may.
+    #[test]
+    fn every_role_may_ask_for_an_agents_last_reply() {
+        let read = req(
+            "n1",
+            C::AgentLastReply(v1::AgentLastReply {
+                agent_id: "a1".into(),
+            }),
+        );
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            assert!(!matches!(
+                route(&who(role), None, &read),
+                Route::Forbidden { .. }
+            ));
+        }
+    }
+
     #[test]
     fn only_the_owner_can_acknowledge_a_handoff_without_a_target() {
         let mut request = CommandRequest {
