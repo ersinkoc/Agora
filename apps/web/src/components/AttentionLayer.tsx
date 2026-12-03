@@ -57,10 +57,13 @@ function usePresence(waiting: boolean) {
 }
 const inFront = () => document.visibilityState === 'visible' && document.hasFocus();
 
-export function AttentionLayer({ items, stale = false, phone = false, onResolve, onReview }: {
+export function AttentionLayer({ items, stale = false, phone = false, shownInFull, onResolve, onReview }: {
   items: readonly AttentionItem[];
   stale?: boolean;
   phone?: boolean;
+  // The key of an item the window already shows in full over everything (a request to join floating over a page): no card opens for
+  // it here, so one dialog at a time takes the clicks (real-machine run 2026-12-03, F2). It still counts in the title and the badge.
+  shownInFull?: string;
   onResolve?: Resolve;
   // Goes to the full card of an item (its agent, or the Needs you list). A start or a switch is read in Review here instead (#1070).
   onReview: (it: AttentionItem) => void;
@@ -76,9 +79,9 @@ export function AttentionLayer({ items, stale = false, phone = false, onResolve,
   const holds = useAnswerHolds([]);
   // Gone from the list: forgotten, so the same request asked again later does not open Review by itself.
   useEffect(() => { if (reviewId !== undefined && !reviewing) setReviewId(undefined); }, [reviewId, reviewing]);
-  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key)), [items, later]);
+  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && i.key !== shownInFull), [items, later, shownInFull]);
   const modalOn = mode === 'modal' && !phone;
-  const open = modalOn ? items.find((i) => i.key === openKey && modalKind(i)) : undefined;
+  const open = modalOn ? items.find((i) => i.key === openKey && modalKind(i) && i.key !== shownInFull) : undefined;
   const { read, tick } = usePresence(modalOn && !open && candidates.length > 0);
 
   // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away.
@@ -107,13 +110,13 @@ export function AttentionLayer({ items, stale = false, phone = false, onResolve,
   }, [modalOn, open, reviewing, candidates, tick]);
 
   // Showing what needs the person, on their own act (a click on the banner or on a notification): the card opens whatever they were doing.
-  const latest = useRef({ items, candidates, modalOn, onReview, reviewing });
-  latest.current = { items, candidates, modalOn, onReview, reviewing };
+  const latest = useRef({ items, candidates, modalOn, onReview, reviewing, shownInFull });
+  latest.current = { items, candidates, modalOn, onReview, reviewing, shownInFull };
   const reveal = () => {
     const c = latest.current;
     if (c.reviewing) return; // Review is open over the window already
 
-    const all = c.items.filter((i) => modalKind(i));
+    const all = c.items.filter((i) => modalKind(i) && i.key !== c.shownInFull);
     if (c.modalOn && all[0]) { setLater(new Set()); setOpenKey(all[0].key); return; }
     if (c.items[0]) c.onReview(c.items[0]);
   };
@@ -156,7 +159,7 @@ export function AttentionLayer({ items, stale = false, phone = false, onResolve,
   // mode shows it for what the card is holding back (waiting for focus, or put off).
   // Hidden while a Needs you list is on screen (the side panel on that subject, or a panel of the layout): it would be a third copy.
   const listShown = useSyncExternalStore(needsPanel.subscribe, needsPanel.isShown, () => false);
-  const queued = items.filter((i) => modalKind(i) && i.key !== open?.key).length;
+  const queued = items.filter((i) => modalKind(i) && i.key !== open?.key && i.key !== shownInFull).length;
   const showBanner = !phone && mode !== 'off' && !open && !reviewing && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
   return (
     <>
@@ -217,7 +220,9 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
   const content = useRef<HTMLDivElement>(null);
   // Said to a screen reader when the card opens (the card is an alert dialog; this is the short version of why).
   const [announce, setAnnounce] = useState('');
-  useEffect(() => { setAnnounce(t('notify-body', { count: 1 })); }, []);
+  // A request to join is a machine's (or a browser's), not an agent's: said as its title says it.
+  const pairCard = item.kind === 'pair' ? item.card : undefined;
+  useEffect(() => { setAnnounce(pairCard ? pairTitle(pairCard) : t('notify-body', { count: 1 })); }, [pairCard]);
   const w = whoOf(item);
   const name = shorten(w.name || (x ? approvalName(x) : ''), WHO_MAX);
   const machine = shorten(w.machine, WHO_MAX);

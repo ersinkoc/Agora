@@ -317,6 +317,31 @@ describe('what has to be read has no Allow', () => {
     click('Review');
     expect(onReview).toHaveBeenCalled();
   });
+  it('a machine that asks to join is said to be a machine, not an agent (real-machine run 2026-12-03, F2)', async () => {
+    const card1 = { id: 'p1', kind: 'machine' as const, name: 'build-box', address: '10.0.0.2', number: '123456', expiresMs: 0, pairId: new Uint8Array() };
+    mount(attentionList([], [], [card1]));
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()!.textContent).not.toContain('agent');
+    expect(card()!.querySelector('.attention-announce')!.textContent).toBe('A new machine wants to join');
+  });
+  it('opens no card for a request to join the window already shows in full: one dialog at a time (F2)', async () => {
+    const card1 = { id: 'p1', kind: 'machine' as const, name: 'build-box', address: '10.0.0.2', number: '123456', expiresMs: 0, pairId: new Uint8Array() };
+    const m = mount(attentionList([ask('r1')], [agent], [card1]), { shownInFull: 'pair:p1' });
+    await wait(ATTENTION_DWELL_MS + 100);
+    // The agent's request is first in the list, so its card opens; once it is put off, nothing opens for the request to join.
+    expect(card()!.textContent).toContain('claude · amber');
+    click('Later');
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()).toBeNull();
+    m.rerender(attentionList([], [], [card1]), { shownInFull: 'pair:p1' });
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()).toBeNull();
+    expect(banner()).toBeNull();
+    // Once it no longer floats (on Home, which shows it in a row), its card opens as before.
+    m.rerender(attentionList([], [], [card1]), { shownInFull: undefined });
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()!.textContent).toContain('A new machine wants to join');
+  });
   it('an agent that waits in its terminal has no card; the banner carries it', async () => {
     mount(attentionList([], [agent]));
     await wait(1000);

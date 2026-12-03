@@ -96,9 +96,12 @@ describe('names in a notification', () => {
   it('an unplain machine name is dropped, the agent\'s name stays', () => {
     expect(notifyText([one(ask(), { ...agent, machine: 'host: x!' })], 'named').body).toEqual({ id: 'notify-body-named', params: { name: 'claude · amber', machine: '' } });
   });
-  it('names only one thing; two or more, a request to join, or the generic choice say only the count', () => {
+  it('names only one thing; two or more, or the generic choice say only the count; a request to join says it is one, with no name', () => {
     expect(notifyText([one(), one(ask({ id: 'n1/r2', localId: 'r2' }))], 'named').body).toEqual(generic(2));
-    expect(notifyText([card()], 'named').body).toEqual(generic(1));
+    // Real-machine run 2026-12-03 (F2): not "An agent needs you" for a machine.
+    expect(notifyText([card()], 'named').body).toEqual({ id: 'pair-machine-title', params: {} });
+    expect(notifyText([card()], 'generic').body).toEqual({ id: 'pair-machine-title', params: {} });
+    expect(notifyText([card({ kind: 'browser' })], 'named').body).toEqual({ id: 'pair-browser-title', params: {} });
     expect(notifyText([one()], 'generic').body).toEqual(generic(1));
     expect(notifyText([one()], 'off').body).toEqual(generic(1));
   });

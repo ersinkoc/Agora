@@ -946,6 +946,8 @@ export function App() {
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails;
+  // Away from Home and My machines, the first request to join floats over the window (below).
+  const floatingPair = !showsHome && !isMachinesHash(hash) ? pairing.ui?.cards[0] : undefined;
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
   const pairingFocusTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
@@ -1114,10 +1116,10 @@ export function App() {
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* Away from Home (an agent, a page) a request to join still reaches the owner: the first card floats over the window. My machines
           shows every request in full itself, so nothing floats there. */}
-      {pairing.ui && pairing.ui.cards[0] && !showsHome && !isMachinesHash(hash) && <PairRequest key={pairing.ui.cards[0].id} request={pairing.ui.cards[0]} offline={pairing.ui.offline} onAnswer={(a, r) => pairing.ui!.onAnswer(pairing.ui!.cards[0]!, a, r)} />}
+      {floatingPair && pairing.ui && <PairRequest key={floatingPair.id} request={floatingPair} offline={pairing.ui.offline} onAnswer={(a, r) => pairing.ui!.onAnswer(floatingPair, a, r)} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
-      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} onResolve={answerRequest} onReview={reviewAttention} />
+      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} shownInFull={floatingPair ? `pair:${floatingPair.id}` : undefined} onResolve={answerRequest} onReview={reviewAttention} />
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
@@ -1133,7 +1135,9 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
-      {recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
+      {/* The address card waits while anything else needs the person (a request to join, an agent's request): one at a time, and it never
+          covers an Allow (real-machine run 2026-12-03, F2). */}
+      {recordOwner && changes && !waiting[0] && !shownSignIn && attention.length === 0 && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
         onConfirm={confirmRecord} onLater={() => setRecordLater((l) => new Set(l).add(recordDraftKey))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
