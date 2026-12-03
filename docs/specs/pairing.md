@@ -514,7 +514,8 @@ Tests: unit tests in the first three files, `crates/agora/tests/pair_node.rs` (a
   - **The path.** `<nonce>` is 16 bytes and `<tag>` is `HMAC-SHA256(key, "agora-record" || nonce)`, both in lowercase hex.
   - **What else gets a 404.** Anything else under that prefix, a wrong tag, a nonce this hub process already answered (it keeps the
     last 4096) or a hub with no record all get the same plain 404 as a path that does not exist.
-  - **Limits.** The same per-source rate limit applies.
+  - **Limits.** The same per-source rate limit applies. Like DISCO's, its table of at most 32 sources forgets the ones whose window
+    has passed when a new source finds it full, so addresses that asked long ago never shut the record out (t-832).
   - **Vectors:** `schema/fixtures/signing/hub-find-v1.json`.
 - Windows: the interface index (`GetAdaptersAddresses`) and the IPv6-only socket (`WSASocketW` with `IPV6_V6ONLY`) are built too (32822f12c,
   9586a7ba6), so the responder joins `ff02::7446` there as on Linux and macOS (a probe on WHITE with that socket received a datagram sent

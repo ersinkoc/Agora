@@ -324,8 +324,17 @@ impl RecordGate {
             return false;
         }
         if !g.sources.contains_key(&source) && g.sources.len() >= SOURCES {
-            // A full table drops new sources and never forgets old ones (as DISCO's).
-            return false;
+            // A full table first forgets the sources whose window has passed (t-832), as DISCO's does; then, still full, it drops the
+            // new source instead of forgetting a live one, so a flood from many addresses cannot reset anyone's count; it can only make a
+            // new machine wait while the flood keeps the table full.
+            g.sources.retain(|_, tries| {
+                tries
+                    .back()
+                    .is_some_and(|t| now.duration_since(*t) < SOURCE_WINDOW)
+            });
+            if g.sources.len() >= SOURCES {
+                return false;
+            }
         }
         let tries = g.sources.entry(source).or_default();
         while tries
@@ -428,6 +437,49 @@ fn publish_order(r: &HubRecord, current: Option<&HubRecord>) -> Result<Publish, 
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// t-832 (agent-113's audit of the gated GET): a full table of sources forgets the ones whose window has passed, as DISCO's does,
+    /// so 32 addresses that once asked (machines over weeks, or one host with many IPv6 addresses) do not shut the record out for
+    /// every later machine until the hub restarts. Sources still within their window are kept, and their counts still hold.
+    #[test]
+    fn a_full_source_table_lets_a_new_source_in_once_the_old_ones_window_passed() {
+        let gate = RecordGate::default();
+        let start = std::time::Instant::now();
+        let source = |i: usize| {
+            Some(std::net::IpAddr::from([
+                10,
+                9,
+                (i / 250) as u8,
+                (i % 250) as u8,
+            ]))
+        };
+        // Fill the table, a few a second (never at the hub-wide rate).
+        for i in 0..SOURCES {
+            let at = start + std::time::Duration::from_millis(150 * i as u64);
+            assert!(gate.admit(source(i), at), "{i}");
+        }
+        let filled = start + std::time::Duration::from_millis(150 * SOURCES as u64);
+        // Full, and every source within its window: a new one waits.
+        assert!(
+            !gate.admit(source(1000), filled),
+            "a full table of live sources"
+        );
+        // Once their windows have passed, a new source is let in.
+        let later = filled + SOURCE_WINDOW;
+        assert!(
+            gate.admit(source(1001), later),
+            "the old sources were forgotten"
+        );
+        // A source still within its window keeps its count: three tries, then no more.
+        let busy = source(1002);
+        for k in 0..PER_SOURCE {
+            assert!(gate.admit(
+                busy,
+                later + std::time::Duration::from_millis(200 + 150 * k as u64)
+            ));
+        }
+        assert!(!gate.admit(busy, later + std::time::Duration::from_secs(1)));
+    }
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
     fn key() -> EcdsaKeyPair {
