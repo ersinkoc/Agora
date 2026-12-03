@@ -5,7 +5,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/ersinkoc/Agora/main/install.sh | sh -s -- --version 0.3.44 --service
 #
 # - Downloads the program for this system from the release, with its `.sha256` and `.sig`, and checks both: the checksum, and the
-#   signature against the release key below (`ssh-keygen -Y verify`, the same check `agora update` makes).
+#   signature against the release key below (`ssh-keygen -Y verify`, the same check `agora update` makes); then that it is the version
+#   asked for: from 0.3.50 by the release's signed manifest (its version, and this program's size and SHA-256), before by what the
+#   program says. The newest release older than the copy it replaces is installed only when its version is named.
 # - Puts it in ~/.local/bin (or over the `agora` already on PATH, when that one is yours), never as root, adds the folder to PATH in
 #   your shell's startup file when it is missing, and pins the release key in <AGORA_HOME>/release-key so `agora update` can check
 #   later releases.
@@ -31,10 +33,13 @@ install_main() {
     modify_path=1
     service=ask
     unsigned=0
+    # A version named on purpose (--version, AGORA_VERSION) may be older than the copy it replaces; the newest by itself may not.
+    named=0
+    [ -z "$version" ] || named=1
     while [ $# -gt 0 ]; do
         case "$1" in
-            --version) [ $# -ge 2 ] || die "--version needs a version"; version="$2"; shift 2 ;;
-            --version=*) version="${1#--version=}"; shift ;;
+            --version) [ $# -ge 2 ] || die "--version needs a version"; version="$2"; named=1; shift 2 ;;
+            --version=*) version="${1#--version=}"; named=1; shift ;;
             --dir) [ $# -ge 2 ] || die "--dir needs a folder"; dir="$2"; shift 2 ;;
             --dir=*) dir="${1#--dir=}"; shift ;;
             --no-modify-path) modify_path=0; shift ;;
@@ -78,6 +83,7 @@ install_main() {
         die "the checksum does not match: the download is damaged or not the release (nothing was installed)"
     fi
 
+    signed=0
     if have ssh-keygen && keygen_signs; then
         fetch "$url.sig" "$tmp/$name.sig" || die "download failed: $url.sig"
         printf '%s\n' "$RELEASE_KEY" > "$tmp/allowed_signers"
@@ -85,11 +91,34 @@ install_main() {
             < "$tmp/$name" > /dev/null 2>&1; then
             die "the release signature does not verify against the release key (nothing was installed)"
         fi
+        signed=1
         say "Checksum and release signature verified"
     elif [ "$unsigned" = 1 ]; then
         say "warning: no ssh-keygen that checks signatures (OpenSSH 8.1 or newer): only the checksum was checked (--unsigned)"
     else
         die "ssh-keygen from OpenSSH 8.1 or newer is needed to check the release signature (it is missing or too old); install or update OpenSSH, or pass --unsigned to rely on the checksum alone"
+    fi
+
+    # A file's signature binds its bytes, not its version: a release host could serve an older signed program under the tag asked for
+    # (t-832 F2260). From 0.3.50 a release's signed manifest names its version and each program's size and SHA-256; it is verified
+    # first, and only those verified bytes are read. An older release, or one checked by its checksum alone, must say it is the version.
+    if [ "$signed" = 1 ] && ! older_than "$version" 0.3.50; then
+        manifest="$base/download/v$version/agora-manifest.json"
+        fetch "$manifest" "$tmp/manifest" || die "download failed: $manifest"
+        fetch "$manifest.sig" "$tmp/manifest.sig" || die "download failed: $manifest.sig"
+        if ! ssh-keygen -Y verify -f "$tmp/allowed_signers" -I agora-release -n agora-release-manifest -s "$tmp/manifest.sig" \
+            < "$tmp/manifest" > /dev/null 2>&1; then
+            die "the release manifest's signature does not verify against the release key (nothing was installed)"
+        fi
+        size=$(wc -c < "$tmp/$name" | tr -d ' ')
+        if ! grep -qF -- "\"version\":\"$version\"" "$tmp/manifest" \
+            || ! grep -qF -- "{\"target\":\"$target\",\"file\":\"$name\",\"size\":$size,\"sha256\":\"$got\"}" "$tmp/manifest"; then
+            die "the program is not the one the signed manifest of $version names (nothing was installed)"
+        fi
+    else
+        chmod 755 "$tmp/$name"
+        said=$("$tmp/$name" --version 2>/dev/null | awk 'NR == 1 && $1 == "Agora" { print $2 }' || true)
+        [ "$said" = "$version" ] || die "the program says it is ${said:-no version}, not $version (nothing was installed)"
     fi
 
     # Where it goes: --dir; else over the copy already on PATH when it is this user's (a login service runs that path); else ~/.local/bin.
@@ -108,6 +137,10 @@ install_main() {
     old_version=""
     if [ -x "$dir/$BIN" ]; then
         old_version=$("$dir/$BIN" --version 2>/dev/null | awk '{print $NF; exit}' || true)
+    fi
+    # The newest release older than the copy it would replace is not installed unless that version was named (as `agora update`).
+    if [ "$named" = 0 ] && [ -n "$old_version" ] && older_than "$version" "$old_version"; then
+        die "$version is older than the $BIN $old_version installed in $dir: to install it anyway, pass --version $version"
     fi
     # A new file beside the old one, then a rename: a running Agora keeps its program until it restarts.
     cp "$tmp/$name" "$dir/.$BIN.new.$$"
@@ -244,6 +277,20 @@ latest_version() {
         ''|*[!0-9.]*) return 1 ;;
     esac
     echo "$v"
+}
+
+# Whether version `$1` is older than `$2`, comparing each dotted field as a number (0.3.9 is older than 0.3.10); a field that is
+# missing counts as 0 and a suffix after the numbers (`-preview.2`) is ignored.
+older_than() {
+    awk -v a="$1" -v b="$2" 'BEGIN {
+        n = split(a, x, "."); m = split(b, y, "."); k = (n > m) ? n : m
+        for (i = 1; i <= k; i++) {
+            p = (i <= n) ? x[i] + 0 : 0; q = (i <= m) ? y[i] + 0 : 0
+            if (p < q) exit 0
+            if (p > q) exit 1
+        }
+        exit 1
+    }'
 }
 
 # Whether this ssh-keygen checks signatures (`-Y`, OpenSSH 8.1 and newer); an older one says "illegal option -- Y".

@@ -1,0 +1,1 @@
+- The install script checks that the program it downloads is the version asked for (by the release's signed manifest from 0.3.50), and does not replace a newer installed Agora with an older newest release unless you name that version (t-832).

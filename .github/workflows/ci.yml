@@ -73,7 +73,9 @@ jobs:
       # ADR-0019 Amendment A: the release manifest and its signature namespace (a throw-away key).
       - run: sh scripts/check-release-manifest.sh
       # The install scripts (shellcheck and pwsh are on the runner image).
-      - run: shellcheck -s sh install.sh
+      - run: shellcheck -s sh install.sh scripts/test-install.sh
+      # t-832 F2260: install.sh's version, manifest and downgrade checks against a fake release host.
+      - run: sh scripts/test-install.sh
       - run: pwsh -NoProfile -Command '$e = $null; [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$e); if ($e) { $e; exit 1 }'
 
   schema:
