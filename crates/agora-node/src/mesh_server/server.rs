@@ -787,11 +787,15 @@ impl MeshServer {
                     .with("rule", "mesh.remote"),
             );
         }
-        // Shared first: a board call from now on goes to the hub, so nothing new is made locally after the work is taken.
-        self.shares.set(project, true);
         let now = now_ms();
         let (tasks, leases, any_agent) = {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            // ADR-0125 Amendment A: a Review board needs a durable handover that can carry its reports and links.
+            if mesh.review_enabled(project) {
+                return Err(board_unavailable(project));
+            }
+            // Shared first: a board call from now on goes to the hub.
+            self.shares.set(project, true);
             let (tasks, leases) = mesh.take_unfinished(project, now);
             // The board records a creator for every task; the original one is not kept, so any agent of the project stands in.
             let any_agent = mesh

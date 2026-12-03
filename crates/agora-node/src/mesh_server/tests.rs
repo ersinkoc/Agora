@@ -1853,6 +1853,40 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn legacy_join_cannot_mark_a_review_board_shared_or_remove_its_work() {
+        let dir = std::env::temp_dir().join(format!("agora-bj-review-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let agent = AgentId::new("agent-1");
+        let mesh = server.mesh();
+        let before = {
+            let mut m = mesh.lock().unwrap();
+            m.enable_review("p");
+            m.register(AgentInfo {
+                id: agent.clone(),
+                kind: "shell".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "agent-1".into(),
+                worktree: "/w".into(),
+                state: "idle".into(),
+            });
+            let task = m.task_create(&agent, "Check", "", &[]).unwrap();
+            m.task_claim(&agent, task.as_str()).unwrap();
+            m.task_complete(&agent, task.as_str(), "Checked").unwrap();
+            m.export_tasks()
+        };
+        assert_eq!(
+            server.board_join("p").unwrap_err().code,
+            agora_protocol::ErrorCode::BoardUnavailable
+        );
+        assert!(server.shares.get("p").is_none());
+        assert_eq!(mesh.lock().unwrap().export_tasks(), before);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     /// F250: the line limit holds while bytes keep coming, not only after a pause: an agent that sends without a newline is cut off
     /// near `MAX_LINE` (the connection closes), a complete line one byte over it is refused, and a line exactly at it is answered.
     #[test]

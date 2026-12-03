@@ -1496,7 +1496,7 @@ impl Boards {
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
         if review_enabled {
-            mesh.enable_review();
+            mesh.enable_review(project);
         }
         self.sync(mesh, view, project, now_ms);
         mesh.release_orphans();

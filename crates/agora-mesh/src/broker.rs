@@ -427,7 +427,7 @@ pub struct Mesh {
     asks: BTreeMap<String, Ask>,
     tasks: BTreeMap<TaskId, TaskRec>,
     retained_claims: BTreeMap<TaskId, AgentId>,
-    review_enabled: bool,
+    review_projects: BTreeSet<String>,
     leases: BTreeMap<String, LeaseTable>,
     batches: BTreeMap<String, LeaseBatch>,
     next: u64,
@@ -456,7 +456,7 @@ impl Mesh {
             asks: BTreeMap::new(),
             tasks: BTreeMap::new(),
             retained_claims: BTreeMap::new(),
-            review_enabled: false,
+            review_projects: BTreeSet::new(),
             leases: BTreeMap::new(),
             batches: BTreeMap::new(),
             next: 1,
@@ -1499,7 +1499,7 @@ impl Mesh {
     ) -> Result<TaskId, MeshError> {
         let project = self.caller(by)?.project.clone();
         if let Some(parent) = &parent_task_id {
-            if !self.review_enabled {
+            if !self.review_enabled(&project) {
                 return Err(MeshError::SubtasksUnavailable(project));
             }
             let mut ancestor = Some(parent);
@@ -1876,9 +1876,13 @@ impl Mesh {
         self.task_complete_with_refs(by, id, summary, &[], 0)
     }
 
-    /// ADR-0125: enabled by the shared board's hub. A node-local broker never enables Review.
-    pub fn enable_review(&mut self) {
-        self.review_enabled = true;
+    /// ADR-0125: the board's writer enables Review for one project.
+    pub fn enable_review(&mut self, project: &str) {
+        self.review_projects.insert(project.to_owned());
+    }
+
+    pub fn review_enabled(&self, project: &str) -> bool {
+        self.review_projects.contains(project)
     }
 
     pub fn task_complete_with_refs(
@@ -1891,12 +1895,13 @@ impl Mesh {
     ) -> Result<(), MeshError> {
         let tid = self.visible_task(by, id)?;
         self.limits.check_content(summary, refs)?;
+        let review_enabled = self.review_enabled(&self.caller(by)?.project);
         let rec = self
             .tasks
             .get_mut(&tid)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         let not_owner = |_| MeshError::NotTaskOwner(id.to_string());
-        if self.review_enabled {
+        if review_enabled {
             let next = rec
                 .review
                 .as_ref()
@@ -1919,7 +1924,7 @@ impl Mesh {
         }
         rec.summary = Some(summary.to_string());
         self.task_changed(&tid);
-        if self.review_enabled {
+        if review_enabled {
             self.review_changed(&tid);
         }
         Ok(())
@@ -2291,7 +2296,8 @@ mod tests {
         let b = AgentId::new("other");
         mesh.register(agent(a.as_str(), "p", "n"));
         mesh.register(agent(b.as_str(), "q", "n"));
-        mesh.enable_review();
+        mesh.enable_review("p");
+        mesh.enable_review("q");
         let parent = mesh.task_create(&a, "Parent", "", &[]).unwrap();
         let before = mesh.export_tasks();
         mesh.take_events();
@@ -2301,6 +2307,46 @@ mod tests {
         ));
         assert_eq!(mesh.export_tasks(), before);
         assert!(mesh.take_events().is_empty());
+    }
+
+    #[test]
+    fn opting_one_project_into_review_preserves_other_projects_board_rules() {
+        let mut mesh = mesh();
+        mesh.enable_review("p");
+        let parent = mesh.task_create(&id("a"), "Parent", "", &[]).unwrap();
+        let other = mesh.task_create(&id("c"), "Other", "", &[]).unwrap();
+        let child = mesh
+            .task_create_subtask(
+                &id("a"),
+                "Child",
+                "",
+                &[parent.as_str().to_owned()],
+                parent.as_str(),
+            )
+            .unwrap();
+        assert!(matches!(
+            mesh.task_create_subtask(&id("c"), "Child", "", &[], other.as_str()),
+            Err(MeshError::SubtasksUnavailable(project)) if project == "other"
+        ));
+
+        mesh.task_claim(&id("a"), parent.as_str()).unwrap();
+        mesh.task_claim(&id("c"), other.as_str()).unwrap();
+        mesh.task_complete_with_refs(&id("a"), parent.as_str(), "Checked", &["ref".into()], 10)
+            .unwrap();
+        mesh.task_complete(&id("c"), other.as_str(), "Finished")
+            .unwrap();
+        let (_, tasks) = mesh.export_tasks();
+        let status = |task: &TaskId| tasks.iter().find(|row| row.id == *task).unwrap().status;
+        assert_eq!(status(&parent), TaskStatus::Review);
+        assert_eq!(status(&other), TaskStatus::Done);
+        assert!(mesh.task_claim(&id("b"), child.as_str()).is_err());
+        assert_eq!(
+            mesh.review_report(parent.as_str(), 1).unwrap().refs,
+            ["ref"]
+        );
+        mesh.review_decide(parent.as_str(), 1, "owner", true, 11)
+            .unwrap();
+        mesh.task_claim(&id("b"), child.as_str()).unwrap();
     }
 
     fn agent(id: &str, project: &str, node: &str) -> AgentInfo {
