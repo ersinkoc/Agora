@@ -1460,6 +1460,18 @@ fn flush_inboxes(mesh: &Mutex<Mesh>, store: &Mutex<Option<crate::inbox_store::In
             })
             .unzip()
     };
-    s.write(got);
+    // ADR-0147 (verification 4): the marks first, so a crash between the two never leaves a run's inbox written without its mark (read
+    // after a restart as one from before read marks: every item taken as read). A mark without the newest items is harmless.
     s.write_marks(marks.into_iter().flatten().collect());
+    #[cfg(test)]
+    if CRASH_BETWEEN_MARK_AND_INBOX.with(std::cell::Cell::get) {
+        panic!("a crash between the mark and the inbox");
+    }
+    s.write(got);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test makes the flush stop (panic) between its two writes, as a crash there would.
+    pub(super) static CRASH_BETWEEN_MARK_AND_INBOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

@@ -3748,6 +3748,52 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Verification read, item 4: a flush writes a run's mark before its inbox, so a crash between the two leaves the mark (a mark
+    /// without the newest items is harmless; an inbox without its mark would read as one from before read marks).
+    #[test]
+    fn a_flush_writes_the_mark_before_the_inbox() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-mark-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let inboxes = dir.join("data").join("inboxes");
+        let server = MeshServer::new(&dir.join("m"), Limits::default()).unwrap();
+        // The store without its writer thread: only this test's flush writes.
+        let (store, _) = crate::inbox_store::InboxStore::open(&inboxes, 100).unwrap();
+        *server.inbox_store.lock().unwrap() = Some(store);
+        let (a, b) = (AgentId::new("a1"), AgentId::new("b1"));
+        server.register(notice_info("a1")).unwrap();
+        server.register(notice_info("b1")).unwrap();
+        let run = [6u8; 16];
+        server.bind_handoff_run(&a, "p", Some(run));
+        server
+            .mesh
+            .lock()
+            .unwrap()
+            .send_message(&b, "a1", "one", &[], None, now_ms())
+            .unwrap();
+        super::server::CRASH_BETWEEN_MARK_AND_INBOX.with(|c| c.set(true));
+        let crashed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| server.flush_inboxes()));
+        super::server::CRASH_BETWEEN_MARK_AND_INBOX.with(|c| c.set(false));
+        assert!(crashed.is_err());
+        let hex: String = run.iter().map(|x| format!("{x:02x}")).collect();
+        assert_eq!(
+            std::fs::read_to_string(inboxes.join(format!("{hex}.read"))).ok(),
+            Some("0".to_string()),
+            "the mark is there"
+        );
+        assert!(
+            !inboxes.join(&hex).exists(),
+            "the inbox was not written yet"
+        );
+        server.unregister(&a);
+        server.unregister(&b);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// Review F1: an agent that read nothing has a mark of 0, and that is kept too: after a node restart its messages are still
     /// unread (no mark file would mean an inbox from before read marks, taken as read).
     #[test]
