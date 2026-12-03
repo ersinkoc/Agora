@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
+  2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
+  by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a
+  node restart; the device-trust log reads "revoke … remembered" then "endorse … device.revoked". The hub's own re-approval stays
+  refused; the node honouring the owner's explicit hand trust is by design. But B's window says "its key can never be approved again
+  … what they ask is refused", which is then untrue. Options: `agora node trust` warns, and asks again, when the key is one the owner
+  removed (the node remembers the revocation); and/or the hint says "unless you trust it again by hand on a machine". To decide with
+  the trust work; low (it needs the owner at the machine).
 - **One folder, two projects: a repository carrying `.agent-project.json` that is also a node's own project** (t-931, t-940,
   2026-12-03). Cause, confirmed with agent-86: the node registers its own projects (the folder `agora` was typed in, `--project`) by
   their checkout id and never reads `.agent-project.json`, while a folder chosen in the window takes that file's portable id
