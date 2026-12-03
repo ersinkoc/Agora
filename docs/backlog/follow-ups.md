@@ -359,6 +359,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `apps/web/src/themes/import/convert.test.ts` "never throws on random or mutated input … (fuzz)" failed once in a full web run on
+  blackview (2026-12-03, at a1beef96e's parent plus the resumed-mark change, which does not touch themes), then passed 3 whole-file
+  runs and 12 runs of the test alone. The failing input was not printed, so it cannot be replayed: the fuzz should log its seed (or
+  the input) on failure first, then the failure can be fixed with a proof.
 - `hub_takeover_partition` "over a cut with the old hub running" fails on Windows only (CI run 47157426251 at ca9393546, v0.3.52,
   2026-12-03): after `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). The test passes in about 12 s on
   ubuntu and macos. Not known yet whether it is the test (a `localhost` relay URL resolving to `::1` first?) or the node's notify
