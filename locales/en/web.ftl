@@ -2102,6 +2102,13 @@ usage-agents = { $count ->
 usage-by-machine = By machine
 usage-by-project = By project
 usage-context = Context { $percent }%
+usage-default-logins-title = Subscription accounts
+usage-default-login-offline = Machine offline
+usage-default-login-unavailable = Account info unavailable
+usage-default-login-checking = Checking sign-in…
+usage-default-login-signed-out = Signed out
+usage-default-login-ready = Signed in
+usage-default-login-unknown = Sign-in status unknown
 usage-limits-title = Plan limits
 usage-limits-empty = Plan limits appear here when the agent reports them.
 

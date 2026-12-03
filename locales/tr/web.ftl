@@ -2010,6 +2010,13 @@ usage-agents = { $count } ajan
 usage-by-machine = Makineye göre
 usage-by-project = Projeye göre
 usage-context = Bağlam %{ $percent }
+usage-default-logins-title = Abonelik hesapları
+usage-default-login-offline = Makine çevrimdışı
+usage-default-login-unavailable = Hesap bilgisi alınamıyor
+usage-default-login-checking = Oturum denetleniyor…
+usage-default-login-signed-out = Oturum kapalı
+usage-default-login-ready = Oturum açık
+usage-default-login-unknown = Oturum durumu bilinmiyor
 usage-limits-title = Plan limitleri
 usage-limits-empty = Ajan bildirdiğinde plan limitleri burada görünür.
 

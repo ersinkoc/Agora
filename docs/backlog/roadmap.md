@@ -255,7 +255,7 @@ checkpoint and retention decision.
   - [ ] continuous replication with a drill (design proposed: `docs/design/hub-replication.md`, t-815)
   - [ ] automatic takeover (3+ machines)
 - [ ] **M3.10 Agent login and accounts**. [ADR-0134](../adr/0134-agent-accounts-are-configured-on-the-node.md)
-  - [ ] Show the default Claude Code subscription login per machine to the owner ([ADR-0149](../adr/0149-show-the-default-subscription-account-on-its-machine.md), proposed).
+  - [x] Show the default Claude Code subscription login per machine to the owner ([ADR-0149](../adr/0149-show-the-default-subscription-account-on-its-machine.md)).
   (Accepted) starts with node-local account management (built 2026-11-30: `agora node account`). Built since: a confined agent's own
   account folder (Amendment A), and choosing the account from the window (decision 4: schema f5620d92c, node and hub 3797c66d1, web
   06c5bb71a, 2026-12-02). Left: `config_dir_env` in shipped manifests after a **human** check per kind.

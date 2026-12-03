@@ -9,6 +9,7 @@ import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
 import { demoAccounts, demoAgents, demoApprovals, demoList, demoMachines, demoPreviewActions, demoPreviewState, demoProjects, demoQuota } from './fixtures';
 import { QuotaProvider } from './components/Quota';
+import { DefaultLoginAccess, type LoginMachine } from './components/DefaultLogins';
 import { demoDiff, demoFiles } from './demoWorkspace';
 import { chooseLanguage, getLanguage, subscribeLanguage, t } from './i18n';
 import { nextNeedingMe, type AgentTileModel, type ResumeAction } from './model';
@@ -650,6 +651,29 @@ export function App() {
   // ADR-0091: plan limits as the machines reported them (the demo data when there is no hub).
   const quotaList = useMemo(() => (hub ? (live ? quotaObs(live) : []) : demoQuota), [hub, live]);
   const quotaMachines = useMemo(() => new Map((live ? machines(live) : hub ? [] : demoMachines).map((m) => [m.id, m.name] as const)), [hub, live]);
+  const readDefaultLogin = useMemo(() => api && device && role === 'owner' && link === 'live' ? async (node: string) => {
+    const authorization = await signDirectory(device, node, 'default_login_kinds', '');
+    const found = (await api.command(node, { agentDefaultLogin: { authorization } })).agentDefaultLogin;
+    const accounts = [];
+    const seen = new Set<string>();
+    for (const tool of found?.tools?.slice(0, 64) ?? []) {
+      const kind = tool.kind ?? '';
+      if (!usableId(kind) || seen.has(kind)) continue;
+      seen.add(kind);
+      const name = tool.displayName || kind;
+      try {
+        const signed = await signDirectory(device, node, 'default_login', '', kind);
+        const ok = await api.command(node, { agentDefaultLogin: { kind, authorization: signed } });
+        accounts.push({ kind, name, login: ok.agentDefaultLogin ?? undefined });
+      } catch {
+        accounts.push({ kind, name, login: undefined });
+      }
+    }
+    return accounts;
+  } : undefined, [api, device, role, link]);
+  const loginInventory = useMemo(() => JSON.stringify(live ? machines(live).map((m): LoginMachine => ({
+    id: m.id, name: m.name, online: m.online, supported: m.capabilities?.includes('agent.default_login.v1') ?? false,
+  })) : []), [live]);
   // The names the person gave agents in this window: a new one rebuilds everything named from `tiles()`.
   const agentNames = useAgentNamesVersion();
   const agents = useMemo(() => {
@@ -997,6 +1021,7 @@ export function App() {
 
   return (
     <AnswerHoldsProvider listed={heldIds}>
+    <DefaultLoginAccess.Provider value={readDefaultLogin ? { read: readDefaultLogin, inventory: loginInventory } : undefined}>
     <QuotaProvider obs={quotaList} machines={quotaMachines}>
     <CloseAgentContext.Provider value={hub && api && changes ? closeAgent : undefined}>
     <ChatActionsContext.Provider value={chatActions}>
@@ -1096,6 +1121,7 @@ export function App() {
     </ChatActionsContext.Provider>
     </CloseAgentContext.Provider>
     </QuotaProvider>
+    </DefaultLoginAccess.Provider>
     </AnswerHoldsProvider>
   );
 }

@@ -5,6 +5,7 @@ import { duration } from '../net/time';
 import { usageView, type UsageAgent } from '../net/usageView';
 import { shortCount } from './sessionChoice';
 import { QuotaSection } from './Quota';
+import { DefaultLoginsSection } from './DefaultLogins';
 import { AgentAvatar, StatTile } from './kit';
 import { EmptyState } from './EmptyState';
 import { visible } from '../net/hidden';
@@ -35,6 +36,7 @@ export function UsagePanel({ fleet, now }: { fleet: readonly AgentTileModel[]; n
   if (fleet.length === 0 || (v.totalTokens === 0 && v.totalActiveMs === 0 && v.byProject.every((g) => g.agents.every((a) => a.contextPct === undefined)))) {
     return <div className="grid gap-4">
       <EmptyState icon="gauge" title={t('empty-usage-title')} hint={t('empty-usage-hint')} />
+      <DefaultLoginsSection />
       <QuotaSection fleet={fleet} hideEmpty />
     </div>;
   }
@@ -59,6 +61,7 @@ export function UsagePanel({ fleet, now }: { fleet: readonly AgentTileModel[]; n
         <ul className="m-0 grid list-none divide-y divide-line p-0">{g.agents.map((a) => <AgentRow key={a.id} a={a} />)}</ul>
       </div>)}
     </section>
+    <DefaultLoginsSection />
     <QuotaSection fleet={fleet} />
   </div>;
 }

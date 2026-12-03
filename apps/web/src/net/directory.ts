@@ -25,7 +25,7 @@ export function launchMessageV5(node: string, path: string, kind: string, projec
   return new TextEncoder().encode(['directory-action-v5', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), account, nonce, String(expires)].join('\0'));
 }
 /** `operation` `accounts` (ADR-0134 decision 4): the list of a node's accounts for `kind`, with an empty path and project. */
-export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces' | 'accounts', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = [], account = '') {
+export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces' | 'accounts' | 'default_login' | 'default_login_kinds', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = [], account = '') {
   const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
   const expiresAtMs = Date.now() + 120_000;
   const message = operation === 'launch' && account !== ''
