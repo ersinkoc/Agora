@@ -173,6 +173,43 @@ impl Env {
             .unwrap();
     }
 
+    /// `Ok(())`, or the refusal's code and `reason`.
+    fn try_prompt(&self, agent: &str, text: &str) -> Result<(), (String, String)> {
+        match self
+            .client()
+            .call(Cmd::AgentPrompt(v1::AgentPrompt {
+                agent_id: agent.into(),
+                text: text.into(),
+            }))
+            .unwrap()
+        {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let reason = e
+                    .params
+                    .get("reason")
+                    .and_then(|p| p.value.as_ref())
+                    .map(|v| format!("{v:?}"))
+                    .unwrap_or_default();
+                Err((e.code, reason))
+            }
+        }
+    }
+
+    /// Holds the agent's terminal input line for `hold` (as a write to a program that is not reading would).
+    fn hold_line(&self, agent: &str, hold: Duration) {
+        self.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(agent))
+            .unwrap()
+            .input_handle()
+            .unwrap()
+            .then(0, move |_| std::thread::sleep(hold))
+            .unwrap();
+    }
+
     /// The live screen with every blank taken out, so a line the terminal wrapped reads as one.
     fn screen(&self, agent: &str) -> String {
         self.node()
@@ -429,6 +466,46 @@ fn a_one_line_box_too_narrow_for_the_notice_gets_nothing_typed() {
     std::thread::sleep(Duration::from_secs(1));
     let s = env.screen(&id);
     assert!(s.ends_with("BOOT-FOOTER>") && !s.contains("[Agora]"), "{s}");
+}
+
+/// Verification read, item 1 (ADR-0145's answers kept): a first prompt whose text was still waiting on the input line when the rule
+/// gave up is never written, and is answered `not_ready` (it may be sent again); one that was written but not seen exactly in the box
+/// is answered `typed` and really is in the box.
+#[test]
+fn a_first_prompt_given_up_before_its_write_is_not_ready_and_never_typed() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("first-held", "");
+    let id = env.launch("tell");
+    env.wait("the ready box", || {
+        env.screen(&id).ends_with("BOOT-FOOTER>")
+    });
+    env.hold_line(&id, Duration::from_secs(4));
+    let r = env.try_prompt(&id, "first");
+    assert!(
+        matches!(&r, Err((code, reason)) if code == "agent.blocked" && reason.contains("not_ready")),
+        "{r:?}"
+    );
+    std::thread::sleep(Duration::from_secs(5));
+    let s = env.screen(&id);
+    assert!(s.ends_with("BOOT-FOOTER>") && !s.contains("first"), "{s}");
+
+    // Written, but the box never shows it as typed (this kind's rule wants `first`): `typed`, and it is there.
+    let other = env.launch("tell-foreign");
+    env.wait("the ready box", || {
+        env.screen(&other).ends_with("BOOT-FOOTER>")
+    });
+    let r = env.try_prompt(&other, "hello");
+    assert!(
+        matches!(&r, Err((code, reason)) if code == "agent.blocked" && reason.contains("typed")),
+        "{r:?}"
+    );
+    assert!(
+        env.screen(&other).ends_with(">hello"),
+        "{}",
+        env.screen(&other)
+    );
 }
 
 /// A kind without ready and typed rules gets nothing typed, and no try is made.

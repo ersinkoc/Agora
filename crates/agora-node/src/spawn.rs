@@ -27,7 +27,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -192,6 +192,11 @@ fn prompt_step(seen: Seen, typed: Option<Duration>, waited: Duration, agreed: &m
     }
 }
 
+/// The states of the text [`deliver_by_rule`] queued on the terminal's input line.
+const TEXT_PENDING: u8 = 0;
+const TEXT_WRITING: u8 = 1;
+const TEXT_ABANDONED: u8 = 2;
+
 /// ADR-0145: how far apart the startup rule's looks are (the supervision tick, as for a helper's first prompt).
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
@@ -233,9 +238,10 @@ impl StartupRefusal {
 /// state, entered only when [`LOOKS`] more show exactly the text in the box and nothing else. `Ok(())` once Enter was sent. A look that
 /// is not ready ends it at once (nothing typed, `NotReady`); typed text that does not show within the rule's settle time gets no Enter
 /// (`Typed`). Takes about half a second; the supervisor's lock is held only for each look. The text and its Enter are written on the
-/// terminal's input line, so a program that shows its box but does not read never holds the caller: text not written within the settle
-/// time is `Typed` too. `typing` is called just before the text is typed (never for a prompt refused before that). Calls
-/// [`Supervisor::startup_done`] whatever the outcome.
+/// terminal's input line, so a program that shows its box but does not read never holds the caller: a text whose write had not begun
+/// within the settle time is never written (`NotReady`, it may be sent again); one being written is `Typed`. `typing` is called once
+/// the text's write began, when the rule is over (never for a prompt nothing of which was typed). Calls [`Supervisor::startup_done`]
+/// whatever the outcome.
 pub fn deliver_at_startup(
     supervisor: &Mutex<Supervisor>,
     agent: &AgentId,
@@ -272,9 +278,11 @@ pub fn deliver_by_rule(
         None => Seen::Gone,
     };
     let input = || sup().terminal(agent).and_then(|t| t.input_handle().ok());
-    // Set once the rule gives up: a write it queued that is still waiting on the terminal's input line (behind a program that does not
-    // read, or other writes) then does nothing when its turn comes, so no text or Enter lands after the rule said it was not sent.
-    let abandoned = Arc::new(AtomicBool::new(false));
+    // The queued text's one state, moved once by compare-exchange: the write takes it from PENDING to WRITING before it writes (and
+    // otherwise writes nothing); a rule that gives up takes it from PENDING to ABANDONED. So a text still waiting on the terminal's input
+    // line when the rule gives up (behind a program that does not read, or other writes) is never written later, and the rule knows
+    // whether what it gave up on is in the box (`Typed`) or not (`NotReady`).
+    let state = Arc::new(AtomicU8::new(TEXT_PENDING));
     let outcome = (|| {
         let mut agreed = Agreed::default();
         // Ready: waited is zero, so a look that is not ready never waits for a better one (the asker may send it again).
@@ -298,11 +306,19 @@ pub fn deliver_by_rule(
         let control = input().ok_or(StartupRefusal::Gone)?;
         let written = Arc::new(AtomicBool::new(false));
         let (line_text, done) = (text.replace(['\n', '\t'], " "), Arc::clone(&written));
-        let given_up = Arc::clone(&abandoned);
+        let turn = Arc::clone(&state);
         // A full line takes nothing: not typed, so it may be sent again (`NotReady`).
         control
             .then(line_text.len(), move |c| {
-                if given_up.load(Ordering::Acquire) {
+                if turn
+                    .compare_exchange(
+                        TEXT_PENDING,
+                        TEXT_WRITING,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    )
+                    .is_err()
+                {
                     return;
                 }
                 if c.write_input(line_text.as_bytes()).is_ok() {
@@ -313,7 +329,6 @@ pub fn deliver_by_rule(
                 crate::terminal::LineError::Full => StartupRefusal::NotReady,
                 crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
             })?;
-        typing();
         let typed = Instant::now();
         loop {
             std::thread::sleep(LOOK_EVERY);
@@ -337,21 +352,44 @@ pub fn deliver_by_rule(
             }
         }
         let control = input().ok_or(StartupRefusal::Gone)?;
-        let given_up = Arc::clone(&abandoned);
         // A full line takes no Enter: the text stays in the box for the person (`Typed`).
         control
-            .then(1, move |c| {
-                if !given_up.load(Ordering::Acquire) {
-                    let _ = c.write_input(b"\r");
-                }
+            .then(1, |c| {
+                let _ = c.write_input(b"\r");
             })
             .map_err(|e| match e {
                 crate::terminal::LineError::Full => StartupRefusal::Typed,
                 crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
             })
     })();
-    if outcome.is_err() {
-        abandoned.store(true, Ordering::Release);
+    // Given up while the text was still waiting on the line: it is never written, so nothing was typed. Otherwise (it is being written,
+    // or was) what the rule says stands, and the text is in the box.
+    let outcome = match outcome {
+        Err(StartupRefusal::Typed)
+            if state
+                .compare_exchange(
+                    TEXT_PENDING,
+                    TEXT_ABANDONED,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_ok() =>
+        {
+            Err(StartupRefusal::NotReady)
+        }
+        other => {
+            let _ = state.compare_exchange(
+                TEXT_PENDING,
+                TEXT_ABANDONED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            other
+        }
+    };
+    // `typing` only for a text that was really typed (it is said once its write began).
+    if state.load(Ordering::Acquire) == TEXT_WRITING {
+        typing();
     }
     outcome
 }
