@@ -407,17 +407,7 @@ pub fn deliver(
             let attempt = attempt.clone();
             move || {
                 let outcome = match attempt.route {
-                    Route::Terminal => {
-                        match crate::spawn::deliver_by_rule(
-                            &sup,
-                            &attempt.agent,
-                            &attempt.text,
-                            || {},
-                        ) {
-                            Ok(()) => Outcome::Typed,
-                            Err(_) => Outcome::Skipped,
-                        }
-                    }
+                    Route::Terminal => terminal(&sup, &attempt),
                     Route::Structured => structured(&sup, &chat, &attempt),
                 };
                 done.finished(&attempt, outcome, Instant::now());
@@ -425,6 +415,21 @@ pub fn deliver(
         });
     if spawned.is_err() {
         notices.finished(&attempt, Outcome::Skipped, Instant::now());
+    }
+}
+
+/// The terminal path: the startup rule, with the agent marked as having a notice typed into it from the first look until the Enter
+/// (review F3: a person's `AgentPrompt` waits for it and a held dispatch prompt is not pasted, so neither lands in the box with it).
+fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
+    let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
+    if !lock().notice_begin(&attempt.agent) {
+        return Outcome::Skipped;
+    }
+    let delivered = crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, || {});
+    lock().notice_end(&attempt.agent);
+    match delivered {
+        Ok(()) => Outcome::Typed,
+        Err(_) => Outcome::Skipped,
     }
 }
 

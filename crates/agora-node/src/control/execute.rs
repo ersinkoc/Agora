@@ -733,6 +733,24 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 let (queued, queue_len) = submit_to_adapter(ctx, ctx.sup(), &id, &a.text, |_| {})?;
                 return Ok(prompt_result(queued, queue_len));
             }
+            // ADR-0147 (review F3): while the node types a notice of waiting messages into it (half a second or so, from its first look
+            // to its Enter), the prompt waits for that to end, so the two never share the input box; still under way after
+            // `NOTICE_WAIT`, it is refused as one in the startup window is (`agent.blocked`, `reason = not_ready`), nothing typed.
+            if sup.notice_typing(&id) {
+                drop(sup);
+                let until = std::time::Instant::now() + NOTICE_WAIT;
+                loop {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    let typing = ctx.sup().notice_typing(&id);
+                    if !typing {
+                        break;
+                    }
+                    if std::time::Instant::now() >= until {
+                        return Err(crate::spawn::StartupRefusal::NotReady.error(&id));
+                    }
+                }
+                sup = ctx.sup();
+            }
             // ADR-0145: in a terminal agent's startup window the prompt waits for its ready screen: typed and entered by the startup
             // rule now, or refused (`agent.blocked`, `reason`) with nothing entered. `person_input` only for a prompt that is typed.
             match sup.startup_gate(&id) {
@@ -1230,6 +1248,10 @@ fn read_git_log(
         result: Some(v1::command_ok::Result::GitLog(v1::GitLogResult { commits })),
     })
 }
+
+/// ADR-0147 (review F3): the longest a person's prompt waits for a notice being typed into the agent (the startup rule's looks and its
+/// settle time take a second or two at most). Well under the hub's deadline for a routed command.
+pub(super) const NOTICE_WAIT: Duration = Duration::from_secs(3);
 
 /// ADR-0108: the longest a forget waits for the transcript writer to remove the files (it is woken at once; it may be writing a
 /// batch). Well under the uplink's own deadline for a routed command (`ROUTED_DEADLINE`, 25 s).

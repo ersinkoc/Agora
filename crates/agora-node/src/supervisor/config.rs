@@ -788,6 +788,30 @@ impl Supervisor {
         }
     }
 
+    /// ADR-0147 (review F3): the node begins typing a notice into terminal agent `id`. `false` (nothing begins) when it has no terminal,
+    /// a prompt is being delivered by the startup rule, or another notice is being typed.
+    pub fn notice_begin(&mut self, id: &AgentId) -> bool {
+        match self.agents.get_mut(id) {
+            Some(e) if e.terminal.is_some() && !e.startup_prompt && !e.notice_typing => {
+                e.notice_typing = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// ADR-0147 (review F3): the notice [`Self::notice_begin`] began is over, entered or not.
+    pub fn notice_end(&mut self, id: &AgentId) {
+        if let Some(e) = self.agents.get_mut(id) {
+            e.notice_typing = false;
+        }
+    }
+
+    /// ADR-0147 (review F3): a notice is being typed into `id` now.
+    pub fn notice_typing(&self, id: &AgentId) -> bool {
+        self.agents.get(id).is_some_and(|e| e.notice_typing)
+    }
+
     /// ADR-0057: whether a scoped grant ("up to N more without asking") may cover `kind`: only a kind with an agent integration (a
     /// mesh section, an adapter or a structured mode) whose program (`process.launch`, else `structured.acp.argv`, else
     /// `adapter.command`) is not a shell, a wrapper or an interpreter, however many screen rules it has: a grant there would mean "run

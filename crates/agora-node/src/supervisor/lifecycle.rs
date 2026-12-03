@@ -869,6 +869,7 @@ impl Supervisor {
                 // Restored without a process: a take-up from the holder (`adopt_held`) is long past its start; a resume opens it.
                 startup: None,
                 startup_prompt: false,
+                notice_typing: false,
                 native_since: None,
                 fresh_next: false,
                 // ADR-0060: no launch option comes back with a resume.

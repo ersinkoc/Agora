@@ -908,10 +908,13 @@ impl Node {
                                 // detection, so a held prompt adds no screen reads beyond it.
                                 |a| {
                                     let s = sup.lock().unwrap_or_else(|e| e.into_inner());
-                                    let ready =
-                                        s.terminal_readiness(a).is_some_and(|(state, detects)| {
-                                            crate::task_dispatch::between_turns(state, detects)
-                                        });
+                                    // ADR-0147 (review F3): not while a notice is being typed into it.
+                                    let ready = !s.notice_typing(a)
+                                        && s.terminal_readiness(a).is_some_and(
+                                            |(state, detects)| {
+                                                crate::task_dispatch::between_turns(state, detects)
+                                            },
+                                        );
                                     (ready, s.detection_interval(a).unwrap_or(Duration::ZERO))
                                 },
                                 |h| deliver_held(&sup, &mesh, h),

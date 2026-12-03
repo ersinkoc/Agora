@@ -63,6 +63,8 @@ impl Env {
         };
         // The box reads a first prompt, then is drawn again and reads one more line (the notice); a dialog instead of the second box.
         let boxes = script("boxes.toml", format!("{BOX}{BOX}{HOLD}"));
+        // One more box after the notice's, for a person's prompt.
+        let three = script("three.toml", format!("{BOX}{BOX}{BOX}{HOLD}"));
         let dialog = script(
             "dialog.toml",
             format!("{BOX}[[frame]]\ntext = \"TRUST THIS FOLDER? (y/n)\"\ninput = true\n{HOLD}"),
@@ -77,6 +79,7 @@ impl Env {
             .unwrap();
         };
         kind("tell", &rules("^>[^\\S\\n]+\\S"), &boxes, MESH);
+        kind("tell-three", &rules("^>[^\\S\\n]+\\S"), &three, MESH);
         kind("tell-dialog", &rules("^>[^\\S\\n]+\\S"), &dialog, MESH);
         // The box shows only a first prompt as typed: anything else in it stands for keys someone else typed.
         kind("tell-foreign", &rules("^>[^\\S\\n]+first"), &boxes, MESH);
@@ -367,6 +370,39 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
         2,
         "its echo and its line only: {s}"
     );
+}
+
+/// Review F3: a person's prompt sent while the notice is in the box waits until the notice was entered, so the two are never sent as
+/// one line.
+#[test]
+fn a_persons_prompt_waits_for_the_notice_being_typed() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("person", "");
+    let id = env.ready_terminal("tell-three");
+    env.send(&id, &["hello"]);
+    // The notice typed into the box, not entered yet: the person prompts now.
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let s = env.screen(&id);
+        if s.contains(">[Agora]") && !s.contains("SUBMITTED:[Agora]") {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the notice never showed in the box: {s}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    env.prompt(&id, "person");
+    env.wait("the person's prompt entered on its own", || {
+        env.screen(&id).contains("SUBMITTED:person")
+    });
+    env.wait("the notice recorded as typed", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 typed"))
+    });
 }
 
 /// A kind without ready and typed rules gets nothing typed, and no try is made.

@@ -155,7 +155,17 @@ pub(super) fn task_dispatch(
     let (delivered, sent) = if let Some(token) = token {
         // Decided now, after the claim (which may have waited for the hub), from its live screen read now (never the paced
         // detection's last result): a turn that began meanwhile, or a screen no rule names, gets the prompt held, not pasted over it.
-        let fresh = ctx.sup().terminal_readiness(&id);
+        // ADR-0147 (review F3): a notice being typed into it counts as a turn: the prompt is held, never pasted into its box.
+        let fresh = {
+            let sup = ctx.sup();
+            sup.terminal_readiness(&id).map(|(state, detects)| {
+                if sup.notice_typing(&id) {
+                    (agora_core::AgentState::Working, detects)
+                } else {
+                    (state, detects)
+                }
+            })
+        };
         let slot = match fresh {
             Some((state, detects)) => dispatches.decide(&id, token, state, detects, Instant::now()),
             None => {

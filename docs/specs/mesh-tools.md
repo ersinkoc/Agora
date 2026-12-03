@@ -109,6 +109,9 @@ shape (another node chooses its agents' ids), is counted among the more, never w
   looks show the empty input box and an idle screen, entered when two more show exactly the notice in the box. Otherwise nothing is
   typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again
   a minute later at the earliest. A kind without those rules gets nothing typed.
+- While a notice is being typed into a terminal agent (from the rule's first look to its Enter), a person's `AgentPrompt` waits for it
+  (at most 3 s, then `agent.blocked` with `reason = not_ready`, nothing typed) and a held dispatch prompt is not pasted, so neither
+  shares the input box with it; a write the rule queued and then gave up on is never made later.
 - Neither counts as a person's input: it does not end an `inbox_wait` (an agent in one gets no notice).
 
 The owner switches it with the node policy line `mesh.tell_idle`: `true` (the default), `false`, or a list of kinds
