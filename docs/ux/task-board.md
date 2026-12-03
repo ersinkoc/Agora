@@ -39,8 +39,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   main action when no agent of the project can take the task), so the card and the palette offer "Give to an agent" for such a task too. It is offered only when the task's project has a folder on a connected machine
   that is not known to lack `task.dispatch`, and the start window offers only such machines, so an agent started from here can be given
   the task; if its machine still turns out unable, the dialog says so (not that the agent stopped). It opens the ordinary "Start an agent" window, naming the task as plain
-  text, with only the task's project folders under "Known folders"; the machine and folder are prefilled as an ordinary start prefills
-  them and the person still chooses the folder, the agent, its settings and how it acts (the skip-permissions confirmation included). It
+  text, with only the task's project folders under "Known folders"; the machine is prefilled as an ordinary start prefills
+  it, and when the project has exactly one folder on that machine that folder is chosen by itself (inspected at once; "Change folder"
+  undoes it); with several the person chooses one. The person still chooses the agent, its settings and how it acts (the skip-permissions confirmation included). It
   offers agents only (a plain terminal cannot take a task), does not offer "Create a shared project identity" (a new identity would make
   the folder another project; the folder is inspected without one), and does not start in a folder of another project. Escape closes
   only the topmost dialog: the board never closes under the picker or the start window. Starting is the ordinary

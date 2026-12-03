@@ -35,6 +35,8 @@ const render = (node: React.ReactNode) => act(() => root.render(node));
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 const dialog = () => document.querySelector('[data-give-dialog]') as HTMLElement;
 const button = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+// For a task the project's only folder on the machine is chosen by itself; where it is not (a typed folder), the person chooses it.
+const useFolder = (scope: ParentNode) => { const b = button('Use this folder', scope); if (b) click(b); };
 const click = (el: Element | null | undefined) => { if (!el) throw new Error('missing element'); act(() => { (el as HTMLElement).click(); }); };
 
 describe('Give to an agent on the board', () => {
@@ -403,7 +405,7 @@ describe('start a new agent for the task', () => {
     await flush();
     const win = startWindow();
     expect(win).not.toBeNull();
-    click(button('Use this folder', win!));
+    useFolder(win!);
     await flush();
     return startWindow()!;
   };
@@ -454,12 +456,11 @@ describe('start a new agent for the task', () => {
     const named = win.querySelector('[data-start-for-task]')!;
     expect(named.textContent).toBe('For the task “<b>bold</b> \\u{202e}evil” of shop');
     expect(named.querySelector('b')).toBeNull();
-    // Prefilled as an ordinary start prefills: the machine with the project's folder, and that folder; the person still chooses it.
-    expect((win.querySelector('input:not([type])') as HTMLInputElement).value).toBe('/w/shop');
-    expect(win.textContent).not.toContain('/w/other');
-    expect(button('Start', win)).toBeUndefined();
-    click(button('Use this folder', win));
+    // The machine with the project's folder, and that folder, chosen by itself (real-machine run 2026-12-03: it had to be picked again).
     await flush();
+    expect(button('Use this folder', startWindow()!)).toBeUndefined();
+    expect(startWindow()!.querySelector('.kit-card .font-mono')?.textContent).toBe('/w/shop');
+    expect(startWindow()!.textContent).not.toContain('/w/other');
     // An agent card is named by the kind's name alone (its letter and its Terminal or Chat tag are not part of the name).
     const radios = [...startWindow()!.querySelectorAll('[role=radiogroup] [role=radio]')].map((r) => r.getAttribute('aria-label') ?? r.textContent);
     expect(radios).toContain('Claude Code');
@@ -532,10 +533,10 @@ describe('start a new agent for the task', () => {
     click(dialog().querySelector('[data-give-start]'));
     await flush();
     expect(startWindow()!.textContent).not.toContain(t('start-portable'));
-    expect(startWindow()!.querySelector('input[type=checkbox]')).toBeNull();
-    click(button('Use this folder', startWindow()!));
+    expect([...startWindow()!.querySelectorAll('label')].some((l) => l.textContent?.includes(t('start-portable')))).toBe(false);
     await flush();
     expect(inspect).toHaveBeenCalledWith('n1', '/w/shop', false);
+    expect(inspect).toHaveBeenCalledTimes(1);
     // The ordinary start keeps it.
     act(() => root.unmount());
     root = createRoot(host);
@@ -550,8 +551,10 @@ describe('start a new agent for the task', () => {
     render(<GiveDialog task={theTask} give={withStart([], launch)} onClose={() => {}} />);
     click(dialog().querySelector('[data-give-start]'));
     await flush();
+    await flush();
+    click(button(t('ide-folder-change'), startWindow()!)); // the project's folder was chosen by itself
     typeInto(startWindow()!.querySelector('input:not([type])') as HTMLInputElement, '/w/other');
-    click(button('Use this folder', startWindow()!));
+    useFolder(startWindow()!);
     await flush();
     const win = startWindow()!;
     expect(win.querySelector('[role=alert]')?.textContent).toBe('This folder is not part of shop. The task can only be given to an agent working in its project: choose one of its folders.');
@@ -605,7 +608,8 @@ describe('start a new agent for the task', () => {
     await flush();
     const machinesShown = [...startWindow()!.querySelectorAll('[role=radiogroup][aria-label="Machine"] [role=radio]')].map((r) => r.textContent);
     expect(machinesShown).toEqual(['server']);
-    expect((startWindow()!.querySelector('input:not([type])') as HTMLInputElement).value).toBe('/s/shop');
+    await flush();
+    expect(startWindow()!.querySelector('.kit-card .font-mono')?.textContent).toBe('/s/shop'); // its only folder there, chosen by itself
   });
 
   it('says truthfully that a new agent\'s machine cannot take tasks', async () => {

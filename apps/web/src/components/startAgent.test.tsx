@@ -48,7 +48,8 @@ async function open(over: Partial<Parameters<typeof StartAgent>[0]> = {}) {
     loadKinds={async () => KINDS} inspect={async (_n, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })}
     onStart={onStart} onClose={() => {}} {...over} />));
   await flush();
-  click(button('Use this folder'));
+  // A start for a task chooses its project's folder by itself.
+  if (button('Use this folder')) click(button('Use this folder'));
   await flush();
   return onStart;
 }
@@ -324,6 +325,32 @@ describe('StartAgent', () => {
     const note = win().querySelector('[data-start-for-task]') as HTMLElement;
     for (const shown of ['Pr\\u{2800}oject\\u{2066}', 'Ta\\u{3164}sk\\u{34f}']) expect(note.textContent).toContain(shown);
     expect([...note.textContent].filter((c) => ['\u2800', '\u2066', '\u3164', '\u034f'].includes(c))).toEqual([]);
+  });
+
+  // Real-machine run 2026-12-03: "For the task … of proj" opened with no folder chosen.
+  it('for a task, chooses the project\'s folder by itself when the machine has exactly one', async () => {
+    const inspect = vi.fn(async (_n: string, path: string) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false }));
+    act(() => root.render(<StartAgent projects={[{ node: 'n1', projectId: 'p', label: 'shop', path: '/w/shop' }]} machines={machines} forTask={{ projectId: 'p', project: 'shop', title: 'Fix it' }}
+      loadKinds={async () => KINDS} inspect={inspect} onStart={async () => undefined} onClose={() => {}} />));
+    await flush();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(inspect).toHaveBeenCalledWith('n1', '/w/shop', false);
+    expect(button('Use this folder')).toBeUndefined();
+    expect(win().textContent).toContain('/w/shop');
+    // Changed away from, it stays the person's choice.
+    click(button('Change folder'));
+    await flush();
+    expect(button('Use this folder')).not.toBeUndefined();
+    expect(inspect).toHaveBeenCalledTimes(1);
+    // Two folders of the project on the machine: the person chooses.
+    act(() => root.unmount());
+    root = createRoot(host);
+    inspect.mockClear();
+    act(() => root.render(<StartAgent projects={[{ node: 'n1', projectId: 'p', label: 'shop', path: '/w/shop' }, { node: 'n1', projectId: 'p', label: 'shop2', path: '/w/shop2' }]} machines={machines}
+      forTask={{ projectId: 'p', project: 'shop', title: 'Fix it' }} loadKinds={async () => KINDS} inspect={inspect} onStart={async () => undefined} onClose={() => {}} />));
+    await flush();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(button('Use this folder')).not.toBeUndefined();
   });
 
   it('verifies visible board task text in the other-project warning', async () => {

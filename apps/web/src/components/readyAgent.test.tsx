@@ -26,6 +26,8 @@ const render = (node: React.ReactNode) => act(() => root.render(node));
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); });
 const click = (el: Element | null | undefined) => { if (!el) throw new Error('missing element'); act(() => { (el as HTMLElement).click(); }); };
 const button = (text: string, scope: ParentNode = document) => [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+// For a task the project's only folder on the machine is chosen by itself; otherwise the person chooses it.
+const useFolder = (scope: ParentNode) => { const b = button('Use this folder', scope); if (b) click(b); };
 const typeInto = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!.set!.call(el, value);
   el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -50,7 +52,7 @@ describe('starting Helper', () => {
     render(<StartAgent projects={projects} machines={machines} ready={bundledPreset()} loadKinds={async () => KINDS}
       inspect={async (_n, path) => ({ path, projectId: 'p', gitRoot: path, branch: 'main', portable: false })} onStart={onStart} onClose={() => {}} {...over} />);
     await flush();
-    click(button('Use this folder', startWindow()!));
+    useFolder(startWindow()!);
     await flush();
     return onStart;
   }
@@ -128,7 +130,7 @@ describe('Helper in "Give to an agent"', () => {
     click(helper);
     await flush();
     expect(startWindow()!.querySelector('[data-start-for-task]')?.textContent).toBe('For the task “Write the release notes” of shop');
-    click(button('Use this folder', startWindow()!));
+    useFolder(startWindow()!);
     await flush();
     click(button('Start', startWindow()!));
     await flush();
@@ -159,7 +161,7 @@ describe('Helper in "Give to an agent"', () => {
     await flush();
     click(dialog().querySelector('[data-give-helper]') as HTMLButtonElement);
     await flush();
-    click(button('Use this folder', startWindow()!));
+    useFolder(startWindow()!);
     await flush();
     click(button('Start', startWindow()!));
     await flush();

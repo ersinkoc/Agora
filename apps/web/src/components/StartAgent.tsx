@@ -251,6 +251,23 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
       if (chooseGen.current === gen) { busyRef.current = false; setBusy(false); }
     }
   };
+  // For a task, the project's folder on the machine is chosen by itself when the machine has exactly one (real-machine run 2026-12-03:
+  // the window opened with no folder chosen, and the project's folder had to be picked again). Once per machine and folder; a folder the
+  // person typed, or one they changed away from, is theirs.
+  const autoChosen = useRef('');
+  const taskFolders = forTask ? projects.filter((p) => p.node === node && p.path) : [];
+  const onlyTaskFolder = taskFolders.length === 1 ? taskFolders[0]?.path ?? '' : '';
+  useEffect(() => {
+    if (!forTask || !node || !onlyTaskFolder || info || typed.current || busyRef.current) return;
+    const key = `${node}\n${onlyTaskFolder}`;
+    if (autoChosen.current === key) return;
+    autoChosen.current = key;
+    if (path !== onlyTaskFolder) changePath(onlyTaskFolder);
+    void choose(onlyTaskFolder);
+    // Undone with the effect (a development remount drops the answer), so its next run chooses again.
+    return () => { if (autoChosen.current === key) autoChosen.current = ''; };
+    // Only when the machine or its project folder changes.
+  }, [node, onlyTaskFolder]); // eslint-disable-line react-hooks/exhaustive-deps
   const go = async () => {
     if (!info || !chosenKind?.installed || busyRef.current) return;
     busyRef.current = true;
