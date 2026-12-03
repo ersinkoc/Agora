@@ -83,7 +83,7 @@ again and can start agents in the project you gave them.
 | You see | Do |
 | --- | --- |
 | `More than one project fits demo-app. Choose one by its machine and folder ...` | Several projects have that name: give the machine and the folder as the line suggests, `agora hub user grant ayla blackview /home/you/code/demo-app` |
-| Both lines of "More than one project fits" name the same folder | A known problem when the folder is the one you typed `agora` in and you also started an agent there from the window ([follow-ups](../backlog/follow-ups.md), "One folder, two projects"). Until it is fixed, give the person a project in another folder |
+| One folder is listed twice, as `MACHINE/<id>` | The repository carries a `.agent-project.json` and is also the folder you typed `agora` in, so it is reported as two projects. A person given either one cannot start an agent there yet ([follow-ups](../backlog/follow-ups.md), "One folder, two projects"). Until it is decided, give the person a project in another folder |
 | `This hub knows no project called ... on blackview.` | Use a name `agora hub user projects` lists. A folder becomes a project once its machine reports it (start an agent there, or start Agora in it) |
 | The person sees "Your role does not let you choose this folder. Ask the owner." | The folder is not in a project you gave them: grant it (step 2), or they chose another folder |
 | The person's code does not work | It was used or is older than 10 minutes: `agora hub user login ayla` |

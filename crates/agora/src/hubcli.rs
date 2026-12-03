@@ -1288,8 +1288,8 @@ pub fn hub_user(say: &Say, o: &Opts) -> ExitCode {
             if list.is_empty() {
                 say.out(key!("cli-hub-user-projects-none"), &[]);
             }
-            for f in list {
-                project_line(say, &f, false);
+            for f in &list {
+                project_line(say, f, &list, false);
             }
             ExitCode::SUCCESS
         }
@@ -1355,11 +1355,30 @@ fn node_text(s: &str) -> String {
         .replace('\t', "\\u{9}")
 }
 
+/// What the owner types for `f` among `all`: `machine/name`, or `machine/<project id>` when another project was reported for the same
+/// folder of the same machine (t-940: a folder with its checkout id and with the id its `.agent-project.json` gives), where the name
+/// and the folder fit both and only the id tells them apart.
+fn typed(f: &agora_hub::project_names::Folder, all: &[agora_hub::project_names::Folder]) -> String {
+    let twin = all
+        .iter()
+        .any(|o| o.machine == f.machine && o.path == f.path && o.project != f.project);
+    if twin {
+        format!("{}/{}", f.machine, f.project)
+    } else {
+        f.shown()
+    }
+}
+
 /// One line of `agora hub user projects` (or of the choice a name that fits several projects gives): what to type, the folder, and the
 /// machine's host name where what to type is its id.
-fn project_line(say: &Say, f: &agora_hub::project_names::Folder, err: bool) {
+fn project_line(
+    say: &Say,
+    f: &agora_hub::project_names::Folder,
+    all: &[agora_hub::project_names::Folder],
+    err: bool,
+) {
     let args = [
-        ("name", node_text(&f.shown()).into()),
+        ("name", node_text(&typed(f, all)).into()),
         ("path", node_text(&f.path).into()),
         ("host", node_text(&f.host).into()),
     ];
@@ -1420,9 +1439,18 @@ fn grant_by_name(
 }
 
 fn ambiguous(say: &Say, id: &str, project: &str, candidates: &[agora_hub::project_names::Folder]) {
+    // The example names the first candidate by its folder, or by its project id where another candidate has that folder too.
     let (machine, path) = candidates
         .first()
-        .map(|f| (node_text(&f.machine), node_text(&f.path)))
+        .map(|f| {
+            let twin = candidates
+                .iter()
+                .any(|o| o.machine == f.machine && o.path == f.path && o.project != f.project);
+            (
+                node_text(&f.machine),
+                node_text(if twin { &f.project } else { &f.path }),
+            )
+        })
         .unwrap_or_default();
     say.err(
         key!("cli-hub-user-ambiguous-project"),
@@ -1434,7 +1462,7 @@ fn ambiguous(say: &Say, id: &str, project: &str, candidates: &[agora_hub::projec
         ],
     );
     for f in candidates {
-        project_line(say, f, true);
+        project_line(say, f, candidates, true);
     }
 }
 

@@ -8,19 +8,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **One folder, two projects: the folder `agora` started in, then an agent started there from the window** (t-931, 2026-12-03, seen
-  on 0.3.51 / main with a scratch `AGORA_HOME`): `agora` typed in a git checkout makes it a node project, reported as a checkout
-  with the id `github.com/<owner>/<repo>#<root commit>`. Starting an agent in that same folder from the window binds the folder to a
-  new `id:<uuid>` (`worktrees/.directory-bindings.json`), reported as a workspace. `agora hub user projects` then lists the folder
-  twice with the same name and path, `agora hub user grant ayla blackview/main` and the folder form both answer "More than one
-  project fits" with two identical lines, and only `grant ... blackview/id:<uuid>` (an id no command shows) works. Even then the
-  member's start window refuses the folder ("Your role does not let you choose this folder"): ADR-0049 Amendment A gives a folder
-  reported for two projects to neither. A fresh repository with no remote, started from the CLI and not the node's start folder, was
-  one project and a member could be given it and start there (not a controlled comparison: it differs in all three ways). This is
-  the newcomer path of `docs/guides/install.md` and `team.md`. Expected: one folder is one project (the binding reuses the id the
-  folder is already reported with). Which of the three differences causes it is not isolated yet. Repro: `AGORA_HOME=<scratch> agora
-  --listen 127.0.0.1:<port>` in a clone, start a Shell there from the window, `agora hub user add A --role member`, `agora hub user
-  projects`.
+- **One folder, two projects: a repository carrying `.agent-project.json` that is also a node's own project** (t-931, t-940,
+  2026-12-03). Cause, confirmed with agent-86: the node registers its own projects (the folder `agora` was typed in, `--project`) by
+  their checkout id and never reads `.agent-project.json`, while a folder chosen in the window takes that file's portable id
+  (`directory.inspect`). Agora's own repository carries the file (#1027), so an Agora clone is two projects. Effects: the folder
+  is listed twice, and ADR-0049 Amendment A gives it to neither, so a member granted either id cannot start there. A repository
+  without the file is one project. Fixed: the hub's CLI names such a folder by each project's id, and that id grants. Waiting:
+  which id wins, ADR-0052 Amendment A (Proposed; [decisions](decisions.md)).
 - **The direct terminal path, once a hub is used across a WAN** (M3.8, ADR-0023, 2026-12-03): measure the hairpin (window and node on
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round

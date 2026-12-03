@@ -119,3 +119,39 @@ are extended additively; the wire fields and signature format are documented in 
 - Keep creating worktrees and only expose their parent directory: this does not launch in the user's selected working copy.
 - Reinterpret an empty `AgentStart.worktree_id`: this breaks the published request's meaning.
 - Automatically attach arbitrary existing terminal processes: a separate feature with process/PTY ownership requirements.
+
+## Amendment A: one project id per folder (Proposed, 2026-12-03)
+
+Status: Proposed. Not built on until the maintainer decides.
+
+**What happens today** (t-940, found in agent-86's guide run, t-931). Two paths name a project differently:
+- A node's own projects (the folder `agora` was typed in, `node run --project`) are registered by their checkout id
+  (`github.com/<owner>/<repo>#<root commit>`, `daemon/node.rs`). `.agent-project.json` is never read there.
+- A folder chosen in the window (`directory.inspect`) takes the portable id from that file first.
+
+So a repository that carries the file is two projects on one machine when it is also a node's own project. Agora's own repository
+does: its file came in with #1027 (2026-11-23), not by a deliberate choice. Effects:
+- `agora hub user projects` lists the folder twice.
+- ADR-0049 Amendment A gives the folder to neither project, so a member granted either one cannot start an agent there.
+- Grants, the board and history are split between the two ids.
+
+What is already fixed without a decision: `agora hub user projects`, `hub user list` and the "More than one project fits" choice
+name such a folder by each project's id, and that id grants.
+
+**Options.**
+- **A. The file wins everywhere.** Registration reads `.agent-project.json` as `directory.inspect` does. Cross-machine grouping works
+  for registered projects. But the registered project's id changes: grants, board tasks and history recorded under the checkout id
+  need an owner-confirmed migration (this ADR: "existing bindings need explicit association/migration"), and a repository-supplied id
+  becomes what grants are keyed on.
+- **B. A registered project keeps its id.** Inside a registered project's root, `directory.inspect` answers the registered checkout id.
+  The portable id applies only to folders that are not a node's own project. No published id is rewritten ("do not rewrite published
+  IDs in place"). A folder bound to the portable id before shows "identity changed" once and the owner confirms. Cost: a registered
+  project is not grouped across machines by its file.
+- **C. Both ids stay; the node lets either grant work.** `known_project` treats a folder reported for two ids by the same node as
+  belonging to both. Nothing is migrated, but the split of board and history stays.
+
+**Also to decide:** whether Agora's own `.agent-project.json` is removed. It was not chosen on purpose. Removing it moves directory
+launches in Agora clones from `id:b7cd6c7e…` back to the checkout id, with one "identity changed" confirmation per machine.
+
+**Recommendation:** B, and remove Agora's file. B is the smallest change, rewrites no published id and keeps grants keyed on what the
+node itself discovered. A can follow later as an explicit, owner-confirmed "group this project across machines" step.

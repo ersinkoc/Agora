@@ -7,6 +7,11 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+- **ADR-0052 Amendment A** (t-940): one project id per folder. A node's own project is registered by its checkout id, but a folder
+  chosen in the window takes `.agent-project.json`'s id, so a repository carrying that file (Agora's own does) is two projects and
+  a member can start in neither. Options: A, the file wins everywhere (migration of grants, board, history); B, a registered project
+  keeps its id; C, both ids stay and either grant works. Also: remove Agora's accidental `.agent-project.json`. Recommendation:
+  **B, and remove the file**. Unblocks: members working in a repository that carries the file; one board per project.
 - **ADR-0028 Amendment A**: a single (ONCE) approval signs the words the person read (`agora-approval-v2` binds the action and
   `sha256(detail)`, behind a node policy line). Options: accept, or leave single decisions as they are. Recommendation: **accept**.
   Unblocks: a hub that rewrites a card's words can no longer have a key it cannot reach (terminal client, CLI) approve something else.

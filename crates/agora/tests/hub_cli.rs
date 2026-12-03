@@ -1345,6 +1345,18 @@ fn seed_projects(hub_dir: &Path) {
     put("n2", checkout("n2", "c1", "#ops2", "/opt/ops"));
     put("n3", online("n3", "box"));
     put("n3", checkout("n3", "c1", "#ops3", "/opt/ops"));
+    // t-940: one folder reported twice, by its checkout id and by the id its `.agent-project.json` gives.
+    put("n1", checkout("n1", "c4", "#shop", "/home/a/shop"));
+    put(
+        "n1",
+        Body::WorkspaceRegistered(WorkspaceRegistered {
+            workspace_id: "w2".into(),
+            node_id: "n1".into(),
+            project_id: "id:shop".into(),
+            path: "/home/a/shop".into(),
+            ..Default::default()
+        }),
+    );
 }
 
 /// ADR-0115: a grant an older hub stored in a GitHub repository's own case is taken back by the folded id the machines now report
@@ -1450,6 +1462,11 @@ fn a_project_is_granted_by_the_name_the_window_shows_and_an_unknown_or_ambiguous
         assert!(out.contains(line), "{line}: {out}");
     }
     assert!(!out.contains("#web") && !out.contains("id:notes"), "{out}");
+    // t-940: a folder reported for two projects is listed by each project's id, the only thing that tells them apart.
+    assert!(
+        out.contains("laptop/#shop") && out.contains("laptop/id:shop"),
+        "{out}"
+    );
     // By the machine and folder name the window shows: the hub stores the project's id.
     let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "laptop/web"]);
     assert!(ok, "{err}");
@@ -1475,6 +1492,27 @@ fn a_project_is_granted_by_the_name_the_window_shows_and_an_unknown_or_ambiguous
     let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "laptop", "/srv/api"]);
     assert!(ok, "{err}");
     assert!(grants().contains(&"n1/#api2".to_string()));
+    // t-940: the folder's name and its path both fit two projects; the choice names each by its id, and the id grants.
+    for name in [vec!["laptop/shop"], vec!["laptop", "/home/a/shop"]] {
+        let mut args = vec!["hub", "user", "grant", "ayse"];
+        args.extend(name);
+        let (ok, _, err) = run(&args);
+        assert!(
+            !ok && err.contains("laptop/#shop") && err.contains("laptop/id:shop"),
+            "{err}"
+        );
+        assert!(err.contains("grant ayse laptop #shop`"), "{err}");
+    }
+    let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "laptop/id:shop"]);
+    assert!(ok, "{err}");
+    assert!(grants().contains(&"n1/id:shop".to_string()));
+    let (ok, out, _) = run(&["hub", "user", "list"]);
+    assert!(
+        ok && out.contains("works in laptop/id:shop (/home/a/shop)"),
+        "{out}"
+    );
+    let (ok, _, err) = run(&["hub", "user", "revoke", "ayse", "laptop/id:shop"]);
+    assert!(ok, "{err}");
     // Two machines called `box`: refused, and the machine is named by its id.
     let (ok, _, err) = run(&["hub", "user", "grant", "ayse", "box/ops"]);
     assert!(!ok && err.contains("n2") && err.contains("n3"), "{err}");

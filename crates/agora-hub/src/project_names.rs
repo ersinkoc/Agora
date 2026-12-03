@@ -247,9 +247,20 @@ pub fn shown_grant(folders: &[Folder], node: &str, project: &str) -> (String, Op
     else {
         return (format!("{node}/{project}"), None);
     };
-    let shared = folders.iter().any(|o| {
-        o.machine == f.machine && o.name == f.name && (o.node != f.node || o.project != f.project)
-    });
+    let other = |o: &&Folder| o.node != f.node || o.project != f.project;
+    // t-940: the same folder reported for another project too (its checkout id and its `.agent-project.json` id): only the id tells
+    // them apart, so it is what is shown, as `agora hub user projects` lists it.
+    if folders
+        .iter()
+        .filter(other)
+        .any(|o| o.machine == f.machine && o.path == f.path)
+    {
+        return (format!("{}/{}", f.machine, f.project), Some(f.path.clone()));
+    }
+    let shared = folders
+        .iter()
+        .filter(other)
+        .any(|o| o.machine == f.machine && o.name == f.name);
     (f.shown(), shared.then(|| f.path.clone()))
 }
 
