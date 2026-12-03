@@ -1,11 +1,11 @@
 //! ADR-0125 Amendment A: a node-local projection has the authenticated node as its writer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use agora_protocol::v1::local_task_board_changed::Task;
 use agora_protocol::v1::{
-    LocalTaskBoardChanged, LocalTaskBoardRow, LocalTaskBoardState, TaskAnchor,
+    LocalTaskBoardChanged, LocalTaskBoardRow, LocalTaskBoardState, TaskAnchor, TaskReviewState,
 };
 use prost::Message;
 
@@ -20,6 +20,7 @@ pub(crate) struct LocalBoardView {
     pub revision: u64,
     pub state: LocalTaskBoardState,
     pub tasks: BTreeMap<String, LocalTaskBoardRow>,
+    touched: BTreeSet<String>,
 }
 
 fn bounded_id(id: &str, max: usize) -> bool {
@@ -55,6 +56,7 @@ fn hex(s: &str, len: usize) -> bool {
 fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
     bounded_id(&row.task_id, 128)
         && row.title.len() <= agora_mesh::broker::Limits::default().max_title_bytes
+        && !row.title.chars().any(char::is_control)
         && (row.claimed_by_agent_id.is_empty() || owned_agent(&row.claimed_by_agent_id, writer))
         && row
             .parent_task_id
@@ -62,6 +64,7 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
             .is_none_or(|id| bounded_id(id, 128) && id != &row.task_id)
         && row.review.as_ref().is_none_or(|review| {
             review.report_revision != 0
+                && matches!(TaskReviewState::try_from(review.state), Ok(state) if state != TaskReviewState::Unspecified)
                 && owned_agent(&review.reporting_agent_id, writer)
                 && review.reviewer_id.len() <= 256
                 && !review.reviewer_id.chars().any(char::is_control)
@@ -89,13 +92,57 @@ pub(crate) fn valid_local_board_change(writer: &str, change: &LocalTaskBoardChan
     }
 }
 
+impl View {
+    pub(crate) fn accepts_local_board_change(
+        &self,
+        writer: &str,
+        change: &LocalTaskBoardChanged,
+    ) -> bool {
+        use LocalTaskBoardState::{Frozen, Promoted, Unspecified};
+
+        if !self.local_board_member(writer, &change.project_id) {
+            return false;
+        }
+        let project = agora_core::fold_project_id(&change.project_id);
+        let board = self
+            .local_boards
+            .get(&(writer.to_owned(), project.into_owned()));
+        let state = change.state();
+        if let Some(board) = board {
+            if board.state == Promoted
+                || change.revision < board.revision
+                || (change.revision == board.revision
+                    && state != Unspecified
+                    && state != board.state)
+            {
+                return false;
+            }
+        }
+        match change.task.as_ref() {
+            Some(Task::RemoveTaskId(task)) => board.is_some_and(|board| {
+                board.tasks.contains_key(task)
+                    && (change.revision > board.revision
+                        || (board.state != Frozen && !board.touched.contains(task)))
+            }),
+            Some(Task::Upsert(row)) => board.is_none_or(|board| {
+                let before = board.tasks.get(&row.task_id);
+                if change.revision == board.revision
+                    && (board.touched.contains(&row.task_id) || board.state == Frozen)
+                {
+                    return before == Some(row);
+                }
+                board.tasks.len() < MAX_LOCAL_BOARD_TASKS || before.is_some()
+            }),
+            None => true,
+        }
+    }
+}
+
 pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChanged) {
     use LocalTaskBoardState::{Frozen, Promoted, Unspecified, Writable};
 
-    if !valid_local_board_change(writer, change) {
-        return;
-    }
-    if !view.local_board_member(writer, &change.project_id) {
+    if !valid_local_board_change(writer, change) || !view.accepts_local_board_change(writer, change)
+    {
         return;
     }
     let project = agora_core::fold_project_id(&change.project_id);
@@ -107,21 +154,20 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
                 revision: 0,
                 state: Writable,
                 tasks: BTreeMap::new(),
+                touched: BTreeSet::new(),
             })
         });
-    if change.revision < board.revision || board.state == Promoted {
-        return;
-    }
     let board = Arc::make_mut(board);
+    if change.revision > board.revision {
+        board.touched.clear();
+    }
     match change.task.as_ref() {
         Some(Task::Upsert(row)) => {
-            if !board.tasks.contains_key(&row.task_id) && board.tasks.len() >= MAX_LOCAL_BOARD_TASKS
-            {
-                return;
-            }
+            board.touched.insert(row.task_id.clone());
             board.tasks.insert(row.task_id.clone(), row.clone());
         }
         Some(Task::RemoveTaskId(id)) => {
+            board.touched.insert(id.clone());
             board.tasks.remove(id);
         }
         None => {}
@@ -132,6 +178,7 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
         Writable | Frozen => board.state = state,
         Promoted => {
             board.tasks.clear();
+            board.touched.clear();
             board.state = Promoted;
         }
     }
@@ -204,6 +251,7 @@ mod tests {
         send(&mut view, "a", task(1, "first"));
         let long = "x".repeat(agora_mesh::broker::Limits::default().max_title_bytes + 1);
         send(&mut view, "a", task(2, &long));
+        send(&mut view, "a", task(2, "unexpected\nline"));
         let mut changed = task(3, "foreign");
         if let Some(Task::Upsert(row)) = &mut changed.task {
             row.anchor = Some(TaskAnchor {
@@ -215,5 +263,38 @@ mod tests {
         let board = &view.local_boards[&("a".into(), "p".into())];
         assert_eq!(board.revision, 1);
         assert_eq!(board.tasks["t-1"].title, "first");
+    }
+
+    #[test]
+    fn a_frozen_board_needs_a_new_revision_to_reopen() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/proj".into()));
+        send(&mut view, "a", task(1, "first"));
+        let state = |revision, state: LocalTaskBoardState| LocalTaskBoardChanged {
+            project_id: "p".into(),
+            revision,
+            state: state as i32,
+            task: None,
+        };
+        send(&mut view, "a", state(2, LocalTaskBoardState::Frozen));
+        send(&mut view, "a", task(2, "frozen change"));
+        let mut new = task(2, "new task");
+        if let Some(Task::Upsert(row)) = &mut new.task {
+            row.task_id = "t-2".into();
+        }
+        send(&mut view, "a", new);
+        send(&mut view, "a", state(2, LocalTaskBoardState::Writable));
+        send(&mut view, "a", state(2, LocalTaskBoardState::Promoted));
+        let key = ("a".into(), "p".into());
+        assert_eq!(view.local_boards[&key].state, LocalTaskBoardState::Frozen);
+        assert_eq!(view.local_boards[&key].tasks["t-1"].title, "first");
+        assert!(!view.local_boards[&key].tasks.contains_key("t-2"));
+
+        send(&mut view, "a", state(3, LocalTaskBoardState::Writable));
+        assert_eq!(view.local_boards[&key].state, LocalTaskBoardState::Writable);
+        send(&mut view, "a", task(3, "new"));
+        send(&mut view, "a", task(3, "conflict"));
+        assert_eq!(view.local_boards[&key].tasks["t-1"].title, "new");
     }
 }

@@ -167,6 +167,34 @@ fn no_orphan_fixtures() {
 }
 
 #[test]
+fn local_review_subscription_is_an_additive_opt_in() {
+    use agora_protocol::v1::Subscribe;
+
+    let legacy = std::fs::read(dir().join("agora.v1.Subscribe.bin")).expect("legacy Subscribe");
+    assert!(
+        !Subscribe::decode(legacy.as_slice())
+            .expect("decode legacy Subscribe")
+            .local_review_boards
+    );
+
+    let bytes =
+        include_bytes!("../../../schema/fixtures/local-review/agora.v1.Subscribe.local-review.bin");
+    let json =
+        include_str!("../../../schema/fixtures/local-review/agora.v1.Subscribe.local-review.json");
+    let modern = Subscribe::decode(bytes.as_slice()).expect("decode local Review Subscribe");
+    assert!(modern.local_review_boards);
+    assert_eq!(modern.encode_to_vec(), bytes);
+
+    let desc = pool()
+        .get_message_by_name("agora.v1.Subscribe")
+        .expect("Subscribe");
+    let mut de = serde_json::Deserializer::from_str(json);
+    let dynamic = DynamicMessage::deserialize(desc, &mut de).expect("parse local Review Subscribe");
+    assert_eq!(dynamic.encode_to_vec(), bytes);
+    assert_eq!(to_json(&dynamic), json);
+}
+
+#[test]
 fn node_startup_with_retained_agent_run_matches_fixture() {
     let fixture = dir().join("../retained-agent-run/agora.v1.Event.retained-agent-run");
     let json =

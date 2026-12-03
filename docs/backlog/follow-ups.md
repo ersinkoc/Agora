@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). Repeated local task upserts and removals can
+  cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
+  or a longer interval may be needed when many older windows are open.
+
 - **Scoped IPv6 listener URLs need an encoded zone delimiter** (t-966). A local listener such as `[fe80::1%2]:7443` keeps the
   raw `%` when it becomes the node's URL. Encode the delimiter as `%25` for the URL.
 - **Listener moves after a takeover can require a node restart** (t-966). A node that has been running since before a hub takeover

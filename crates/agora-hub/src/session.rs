@@ -75,6 +75,7 @@ pub struct NodeSession<S> {
     phase: Phase,
     /// When the node said it cannot replay (ADR-0054) and no event above the hub's ack has come since.
     resync_at_ms: Option<u64>,
+    last_ignored_board_log: Option<std::time::Instant>,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -86,6 +87,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             support: support.clone(),
             phase: Phase::New,
             resync_at_ms: None,
+            last_ignored_board_log: None,
         }
     }
 
@@ -138,12 +140,12 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
     pub(crate) fn event_stored(
         &mut self,
         payload: &[u8],
-        local_board_member: impl FnOnce(&str, &str) -> bool,
+        accepts_local_board: impl FnOnce(&str, &agora_protocol::v1::LocalTaskBoardChanged) -> bool,
     ) -> Result<(Ingest, Option<Vec<u8>>), SessionError> {
         if self.phase != Phase::Ready {
             return Err(invalid("event"));
         }
-        let ev = Event::decode(payload).map_err(|_| invalid("event"))?;
+        let mut ev = Event::decode(payload).map_err(|_| invalid("event"))?;
         // Its own name or nothing: a node's buffer from before enrollment (`local`) or under another name is refused with a code
         // that says so, which the transport sends as its close reason.
         if ev.producer_id != self.producer {
@@ -164,17 +166,23 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             Some(Ok(Some(node))) if node != self.producer => return Err(invalid("node_id")),
             _ => {}
         }
-        if let Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change)) = &ev.body {
-            if !crate::projection::valid_local_board_change(&self.producer, change)
-                || !local_board_member(&self.producer, &change.project_id)
-            {
-                return Err(invalid("local_task_board_changed"));
-            }
-        }
+        let ignored = matches!(
+            &ev.body,
+            Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change))
+                if !crate::projection::valid_local_board_change(&self.producer, change)
+                    || !accepts_local_board(&self.producer, change)
+        );
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.
-        let bounded = bound_quota_time(&ev, now_ms());
-        let payload = bounded.as_deref().unwrap_or(payload);
+        let rewritten = if ignored {
+            // A rejected board row still consumes its sequence. Its content must
+            // never become visible later, even if the writer subsequently joins.
+            ev.body = None;
+            Some(ev.encode_to_vec())
+        } else {
+            bound_quota_time(&ev, now_ms())
+        };
+        let payload = rewritten.as_deref().unwrap_or(payload);
         let appended = match self.resync_at_ms {
             Some(at) => self
                 .store
@@ -210,7 +218,20 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             },
             Append::Gap { expected } => Ingest::Gap { expected },
         };
-        Ok((ingest, bounded))
+        if ignored
+            && matches!(ingest, Ingest::Applied { .. } | Ingest::Resynced { .. })
+            && self
+                .last_ignored_board_log
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(60))
+        {
+            self.last_ignored_board_log = Some(std::time::Instant::now());
+            crate::log_line!(
+                "local_board.event_ignored[node={} seq={}]",
+                self.producer,
+                ev.seq
+            );
+        }
+        Ok((ingest, rewritten))
     }
 }
 

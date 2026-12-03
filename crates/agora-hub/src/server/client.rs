@@ -180,11 +180,15 @@ fn fit_core(snapshot: &mut v1::Snapshot) {
 /// G020: `body` as the hub's event at `pos`, its title or path cut (ending in [`CUT_MARK`]) when the event is over one frame; `None`
 /// when even that does not fit (a log line says so).
 pub(super) fn fitted_event(pos: u64, body: v1::event::Body) -> Option<v1::Event> {
+    fitted_producer_event(pos, crate::ca::RESERVED_HUB_ID, body)
+}
+
+fn fitted_producer_event(pos: u64, producer: &str, body: v1::event::Body) -> Option<v1::Event> {
     use v1::event::Body;
     let mut p = v1::PositionedEvent {
         pos,
         event: Some(v1::Event {
-            producer_id: crate::ca::RESERVED_HUB_ID.to_string(),
+            producer_id: producer.to_owned(),
             body: Some(body),
             ..Default::default()
         }),
@@ -221,6 +225,16 @@ pub(super) fn fitted_snapshot(
     pos: u64,
     owner: bool,
     hub_local: Option<&str>,
+) -> (v1::Snapshot, Vec<v1::Event>) {
+    fitted_window_snapshot(view, pos, owner, hub_local, true)
+}
+
+fn fitted_window_snapshot(
+    view: &View,
+    pos: u64,
+    owner: bool,
+    hub_local: Option<&str>,
+    local_review_boards: bool,
 ) -> (v1::Snapshot, Vec<v1::Event>) {
     // ADR-0103: keep the original view for the history filter, which needs to see forgotten machines and agents.
     let recent_messages = view.recent_messages();
@@ -594,8 +608,217 @@ pub(super) fn fitted_snapshot(
         .into_iter()
         .filter_map(|body| fitted_event(pos, body))
         .collect();
-    fit_local_boards(view, pos, &mut remaining, &mut snapshot, &mut events);
+    if local_review_boards {
+        fit_local_boards(view, pos, &mut remaining, &mut snapshot, &mut events);
+    } else {
+        fit_legacy_local_tasks(view, pos, &mut remaining, &mut snapshot, &mut events);
+    }
     (snapshot, events)
+}
+
+fn legacy_local_task(writer: &str, project: &str, row: &v1::LocalTaskBoardRow) -> v1::TaskChanged {
+    v1::TaskChanged {
+        // Shared and legacy node task IDs are allocated by the broker. Keep this
+        // presentation ID in a separate namespace and distinguish each writer.
+        task_id: format!("local:{}:{writer}:{}", writer.len(), row.task_id),
+        project_id: agora_core::fold_project_id(project).into_owned(),
+        title: row.title.clone(),
+        claimed_by_agent_id: row.claimed_by_agent_id.clone(),
+        done: row.done,
+    }
+}
+
+fn fit_legacy_local_tasks(
+    view: &View,
+    pos: u64,
+    remaining: &mut usize,
+    snapshot: &mut v1::Snapshot,
+    overflow: &mut Vec<v1::Event>,
+) {
+    for ((writer, project), board) in view.local_boards.iter() {
+        for row in board.tasks.values() {
+            let change = legacy_local_task(writer, project, row);
+            let task = v1::TaskSnapshot {
+                task_id: change.task_id.clone(),
+                project_id: change.project_id.clone(),
+                title: change.title.clone(),
+                claimed_by_agent_id: change.claimed_by_agent_id.clone(),
+                done: change.done,
+                ..Default::default()
+            };
+            let size = element_size(8, task.encoded_len());
+            if size <= MAX_INLINE_ITEM && size <= *remaining {
+                *remaining -= size;
+                snapshot.tasks.push(task);
+            } else if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
+                overflow.push(event);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct LegacyTasks(std::collections::BTreeSet<(String, String, String)>);
+
+impl LegacyTasks {
+    fn reset(&mut self, view: &View) {
+        self.0 = view
+            .shown()
+            .local_boards
+            .iter()
+            .flat_map(|((writer, project), board)| {
+                board
+                    .tasks
+                    .keys()
+                    .map(move |task| (writer.clone(), project.clone(), task.clone()))
+            })
+            .collect();
+    }
+
+    /// True when a card that was shown to this window just disappeared.
+    fn observe(&mut self, event: &v1::Event) -> bool {
+        use v1::local_task_board_changed::Task;
+        let Some(v1::event::Body::LocalTaskBoardChanged(change)) = &event.body else {
+            return false;
+        };
+        let writer = &event.producer_id;
+        let project = agora_core::fold_project_id(&change.project_id);
+        if change.state() == v1::LocalTaskBoardState::Promoted {
+            let before = self.0.len();
+            self.0
+                .retain(|(node, p, _)| node != writer || p != project.as_ref());
+            return self.0.len() != before;
+        }
+        match &change.task {
+            Some(Task::Upsert(row)) => {
+                self.0
+                    .insert((writer.clone(), project.into_owned(), row.task_id.clone()));
+                false
+            }
+            Some(Task::RemoveTaskId(task)) => {
+                self.0
+                    .remove(&(writer.clone(), project.into_owned(), task.clone()))
+            }
+            None => false,
+        }
+    }
+}
+
+async fn send_window_snapshot<S>(
+    conn: &mut Conn<S>,
+    current: &crate::users::Access,
+    view: &View,
+    pos: u64,
+    hub_local: Option<&str>,
+    legacy_tasks: Option<&mut LegacyTasks>,
+) -> Result<Option<crate::scope::Scope>, ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let scope = current
+        .projects
+        .as_ref()
+        .map(|projects| crate::scope::Scope::from_view(projects.clone(), view));
+    let cut = scope.as_ref().map(|scope| scope.filter_view(view));
+    let owner = current.role == crate::users::Role::Owner;
+    let local_review_boards = legacy_tasks.is_none();
+    let scoped_view = cut.as_ref().unwrap_or(view);
+    if let Some(tasks) = legacy_tasks {
+        tasks.reset(scoped_view);
+    }
+    let (body, overflow) = fitted_window_snapshot(
+        scoped_view,
+        pos,
+        owner || scope.is_some(),
+        hub_local,
+        local_review_boards,
+    );
+    conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
+        .await?;
+    // G020: what did not fit follows at the snapshot's position, from the same view.
+    for event in overflow {
+        send_positioned(conn, &crate::hub::Delivered { pos, event }).await?;
+    }
+    if owner && scope.is_none() && !view.handoff_deliveries.is_empty() {
+        // Active reservations must stay reachable even when the base snapshot fills the frame.
+        let included: std::collections::BTreeSet<_> = body
+            .task_handoff_deliveries
+            .iter()
+            .map(|status| status.delivery_id.as_str())
+            .collect();
+        let mut overflow: Vec<_> = view
+            .handoff_deliveries
+            .values()
+            .filter(|(_, status)| {
+                !crate::handoff::is_settled(status)
+                    && !included.contains(status.delivery_id.as_str())
+            })
+            .collect();
+        overflow.sort_unstable_by_key(|(seq, _)| *seq);
+        for (seq, status) in overflow {
+            send_positioned(
+                conn,
+                &crate::hub::Delivered {
+                    pos,
+                    event: v1::Event {
+                        producer_id: crate::ca::RESERVED_HUB_ID.into(),
+                        seq: *seq,
+                        at_ms: status.changed_at_ms,
+                        body: Some(v1::event::Body::TaskHandoffDeliveryChanged(status.clone())),
+                    },
+                },
+            )
+            .await?;
+        }
+    }
+    // ADR-0090: snapshots are followed by the last replacement-style session events in scope.
+    for event in scoped_view.session_replay() {
+        send_positioned(conn, &crate::hub::Delivered { pos, event }).await?;
+    }
+    Ok(scope)
+}
+
+async fn send_window_event<S>(
+    conn: &mut Conn<S>,
+    hub: &Hub,
+    delivered: &crate::hub::Delivered,
+    access: &crate::users::Access,
+    local_review_boards: bool,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    if !local_review_boards {
+        if let Some(v1::event::Body::LocalTaskBoardChanged(change)) = &delivered.event.body {
+            if let Some(v1::local_task_board_changed::Task::Upsert(row)) = &change.task {
+                let change =
+                    legacy_local_task(&delivered.event.producer_id, &change.project_id, row);
+                if let Some(event) =
+                    fitted_event(delivered.pos, v1::event::Body::TaskChanged(change))
+                {
+                    send_positioned(
+                        conn,
+                        &crate::hub::Delivered {
+                            pos: delivered.pos,
+                            event,
+                        },
+                    )
+                    .await?;
+                }
+            }
+            return Ok(());
+        }
+    }
+    let owner = access.role == crate::users::Role::Owner;
+    send_shown(
+        conn,
+        hub,
+        delivered,
+        owner,
+        owner && access.projects.is_none(),
+        &access.user,
+    )
+    .await
 }
 
 /// Keep the writer distinct from the project and task ID, both in the
@@ -621,8 +844,9 @@ fn fit_local_boards(
             state: board.state as i32,
         };
         let emit = |state: i32, task, overflow: &mut Vec<_>| {
-            if let Some(mut event) = fitted_event(
+            if let Some(event) = fitted_producer_event(
                 pos,
+                writer,
                 Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
                     project_id: project.clone(),
                     revision: board.revision,
@@ -630,7 +854,6 @@ fn fit_local_boards(
                     task,
                 }),
             ) {
-                event.producer_id.clone_from(writer);
                 overflow.push(event);
             }
         };
@@ -800,91 +1023,41 @@ where
     } else {
         (None, sub.after_pos)
     };
-    let mut subscription = hub.subscribe(if restricted { None } else { after_pos })?;
+    // A legacy cursor cannot say which local presentation IDs the window knows.
+    // Once this hub has projected a local board, a legacy reconnect starts afresh.
+    let fresh = restricted
+        || (!sub.local_review_boards && after_pos.is_some() && hub.has_local_review_projection());
+    let mut subscription = hub.subscribe(if fresh { None } else { after_pos })?;
     // Taken out of the subscription, which lives as long as the connection, and dropped once it is sent: the view it holds shares the
     // hub's message rings (ADR-0103), and a window that kept it would keep messages the hub has since let go, and make the hub copy the
     // rings at its next message.
     let snapshot = subscription.snapshot.take();
+    let mut legacy_tasks = (!sub.local_review_boards).then(LegacyTasks::default);
     let mut scope = None;
-    if let Some((view, pos)) = &snapshot {
-        let (body, overflow) = match &current.projects {
-            Some(projects) => {
-                let s = crate::scope::Scope::from_view(projects.clone(), view);
-                let cut = s.filter_view(view);
-                scope = Some(s);
-                fitted_snapshot(&cut, *pos, true, None)
-            }
-            // ADR-0019 Amendment A decision 9: the owner's window learns which machine runs from the hub's own home.
-            None => fitted_snapshot(view, *pos, owner, hub_local.as_deref()),
-        };
-        conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
-            .await?;
-        // G020: what did not fit follows at the snapshot's position, from the same view.
-        for event in overflow {
-            send_positioned(&mut conn, &crate::hub::Delivered { pos: *pos, event }).await?;
-        }
-        if owner && scope.is_none() && !view.handoff_deliveries.is_empty() {
-            // Active reservations must stay reachable even when the base snapshot fills the frame.
-            let included: std::collections::BTreeSet<_> = body
-                .task_handoff_deliveries
-                .iter()
-                .map(|status| status.delivery_id.as_str())
-                .collect();
-            let mut overflow: Vec<_> = view
-                .handoff_deliveries
-                .values()
-                .filter(|(_, status)| {
-                    !crate::handoff::is_settled(status)
-                        && !included.contains(status.delivery_id.as_str())
-                })
-                .collect();
-            overflow.sort_unstable_by_key(|(seq, _)| *seq);
-            for (seq, status) in overflow {
-                send_positioned(
-                    &mut conn,
-                    &crate::hub::Delivered {
-                        pos: *pos,
-                        event: v1::Event {
-                            producer_id: crate::ca::RESERVED_HUB_ID.into(),
-                            seq: *seq,
-                            at_ms: status.changed_at_ms,
-                            body: Some(v1::event::Body::TaskHandoffDeliveryChanged(status.clone())),
-                        },
-                    },
-                )
-                .await?;
-            }
-        }
-    }
-    // ADR-0090: the snapshot has no field for an agent's config options and slash commands; the last report of each follows it as
-    // the event the node sent, at the snapshot's position (a window applies these two, which replace, at its own position). Only
-    // what the window may see: the cut view of a member, the shown view of the owner.
-    if let Some((view, pos)) = &snapshot {
-        let replay = match &scope {
-            Some(s) => s.filter_view(view).session_replay(),
-            None => view.session_replay(),
-        };
-        for event in replay {
-            send_positioned(&mut conn, &crate::hub::Delivered { pos: *pos, event }).await?;
-        }
-    }
-    // ADR-0130 Amendment B: the last log position this window was sent, at which a person's own notice hint goes (a window takes it at
-    // the position it is at), and the person's hint counter as this connection last saw it (the window reads its page as it connects).
-    let mut last_pos = snapshot
-        .as_ref()
-        .map_or(sub.after_pos.unwrap_or(0), |(_, pos)| *pos);
-    let mut seen_hint = hub.personal_hint(&current.user);
-    drop(snapshot);
-    for d in &subscription.backlog {
-        send_shown(
+    let mut last_pos = sub.after_pos.unwrap_or(0);
+    if let Some((view, pos)) = snapshot {
+        scope = send_window_snapshot(
             &mut conn,
-            hub,
-            d,
-            owner,
-            owner && !restricted,
-            &current.user,
+            &current,
+            &view,
+            pos,
+            hub_local.as_deref(),
+            legacy_tasks.as_mut(),
         )
         .await?;
+        last_pos = pos;
+    }
+    // ADR-0130 Amendment B: hints ride the last position this window saw.
+    let mut seen_hint = hub.personal_hint(&current.user);
+    let mut refresh_at = None;
+    for d in &subscription.backlog {
+        if legacy_tasks
+            .as_mut()
+            .is_some_and(|tasks| tasks.observe(&d.event))
+        {
+            refresh_at.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(1));
+        }
+        send_window_event(&mut conn, hub, d, &current, sub.local_review_boards).await?;
         last_pos = last_pos.max(d.pos);
     }
     let mut checked = tokio::time::Instant::now();
@@ -929,26 +1102,53 @@ where
                 return Err(ServeError::Refused);
             }
         }
-        // Push whatever is waiting; a closed channel means the hub dropped this client for being too slow.
-        loop {
+        // Push whatever is waiting. A closed channel means the hub dropped this client for being too slow.
+        // A scheduled snapshot takes its turn even if the live queue keeps filling.
+        while refresh_at.is_none_or(|at| tokio::time::Instant::now() < at) {
             match subscription.live.try_recv() {
                 Ok(d) => {
+                    if d.pos <= last_pos {
+                        continue;
+                    }
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
-                        send_shown(
-                            &mut conn,
-                            hub,
-                            &d,
-                            owner,
-                            owner && !restricted,
-                            &current.user,
-                        )
-                        .await?;
+                        if legacy_tasks
+                            .as_mut()
+                            .is_some_and(|tasks| tasks.observe(&d.event))
+                        {
+                            refresh_at.get_or_insert_with(|| {
+                                tokio::time::Instant::now() + Duration::from_secs(1)
+                            });
+                        }
+                        send_window_event(&mut conn, hub, &d, &current, sub.local_review_boards)
+                            .await?;
                         last_pos = last_pos.max(d.pos);
                     }
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
             }
+        }
+        // A legacy stream has no removal event. Refresh the board without
+        // dropping terminal relays, at most once per second across a batch.
+        if refresh_at.is_some_and(|at| tokio::time::Instant::now() >= at) {
+            if access().as_ref() != Some(&current) {
+                return Err(ServeError::Refused);
+            }
+            let (view, pos) = hub.view();
+            let hub_local = (owner && !restricted)
+                .then(|| hub.local_mark_for(None).0)
+                .flatten();
+            scope = send_window_snapshot(
+                &mut conn,
+                &current,
+                &view,
+                pos,
+                hub_local.as_deref(),
+                legacy_tasks.as_mut(),
+            )
+            .await?;
+            last_pos = pos;
+            refresh_at = None;
         }
         // ADR-0130 Amendment B: this person's own notices changed: a content-free hint for this window only, never through the log.
         let hint = hub.personal_hint(&current.user);
@@ -1042,10 +1242,212 @@ pub(super) const MAX_INFLIGHT: usize = 256;
 pub(super) const MAX_NODE_POSTS: usize = 64;
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod local_board_snapshot_tests {
     use super::*;
     use v1::event::Body;
     use v1::local_task_board_changed::Task;
+
+    async fn connect_window(
+        hub: std::sync::Arc<Hub>,
+        sub: v1::Subscribe,
+    ) -> Conn<tokio::io::DuplexStream> {
+        let (client, server) = tokio::io::duplex(8192);
+        tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            serve_client(conn, &hub, first).await.unwrap();
+        });
+        let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        conn.send(&frame(STREAM_EVENTS, kinds::SUBSCRIBE, sub.encode_to_vec()))
+            .await
+            .unwrap();
+        assert_eq!(
+            next_window_frame(&mut conn).await.unwrap().kind,
+            kinds::WELCOME
+        );
+        conn
+    }
+
+    async fn next_window_frame(conn: &mut Conn<tokio::io::DuplexStream>) -> Option<Frame> {
+        tokio::time::timeout(Duration::from_secs(2), conn.recv())
+            .await
+            .expect("window frame timed out")
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn legacy_window_refreshes_only_for_a_previously_shown_retirement() {
+        use crate::session::NodeSession;
+        use crate::store::SqliteStore;
+        use std::sync::Arc;
+
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let support = Support {
+            generations: vec![1],
+            capabilities: Vec::new(),
+            required: Vec::new(),
+        };
+        let mut node = NodeSession::new(hub.store(), "writer", &support);
+        node.hello(
+            &v1::Hello {
+                role: v1::Role::Node as i32,
+                protocol_generations: vec![1],
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        node.resume(&v1::Resume::default()).unwrap();
+        let mut publish = |seq, body| {
+            let event = v1::Event {
+                producer_id: "writer".into(),
+                seq,
+                body: Some(body),
+                ..Default::default()
+            };
+            hub.ingest(&mut node, &event.encode_to_vec()).unwrap();
+        };
+        publish(
+            1,
+            Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                node_id: "writer".into(),
+                checkout_id: "repo".into(),
+                project_id: "p".into(),
+                path: "/project".into(),
+            }),
+        );
+        let change = |revision, state: v1::LocalTaskBoardState, task| {
+            Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision,
+                state: state as i32,
+                task,
+            })
+        };
+        let mut row = v1::LocalTaskBoardRow {
+            task_id: "t-1".into(),
+            title: "Assigned task".into(),
+            claimed_by_agent_id: "writer/a".into(),
+            review: Some(v1::TaskReview {
+                state: v1::TaskReviewState::Pending as i32,
+                report_revision: 1,
+                reporting_agent_id: "writer/a".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        publish(
+            2,
+            Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+                node_id: "writer".into(),
+                checkout_id: "empty".into(),
+                project_id: "empty".into(),
+                path: "/empty".into(),
+            }),
+        );
+        publish(
+            3,
+            change(
+                1,
+                v1::LocalTaskBoardState::Writable,
+                Some(Task::Upsert(row.clone())),
+            ),
+        );
+
+        let mut old = connect_window(Arc::clone(&hub), v1::Subscribe::default()).await;
+        let frame = next_window_frame(&mut old).await.unwrap();
+        assert_eq!(frame.kind, kinds::SNAPSHOT);
+        let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+        assert!(snapshot.local_review_boards.is_empty());
+        let [task] = snapshot.tasks.as_slice() else {
+            panic!("expected one local card")
+        };
+        assert!(task.local_board_node_id.is_empty() && task.review.is_none());
+        assert_eq!(task.claimed_by_agent_id, "writer/a");
+        assert!(!task.done);
+
+        let mut modern = connect_window(
+            Arc::clone(&hub),
+            v1::Subscribe {
+                local_review_boards: true,
+                ..Default::default()
+            },
+        )
+        .await;
+        let frame = next_window_frame(&mut modern).await.unwrap();
+        let modern_snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+        assert_eq!(modern_snapshot.tasks[0].task_id, "t-1");
+        assert_eq!(modern_snapshot.tasks[0].local_board_node_id, "writer");
+        assert!(modern_snapshot.tasks[0].review.is_some());
+        assert_eq!(modern_snapshot.local_review_boards.len(), 1);
+        row.title = "Updated task".into();
+        publish(
+            4,
+            change(
+                2,
+                v1::LocalTaskBoardState::Unspecified,
+                Some(Task::Upsert(row)),
+            ),
+        );
+        let frame = next_window_frame(&mut old).await.unwrap();
+        let old_update = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+        assert!(matches!(
+            old_update.event.unwrap().body,
+            Some(Body::TaskChanged(change)) if change.task_id == task.task_id
+                && change.title == "Updated task"
+        ));
+        let frame = next_window_frame(&mut modern).await.unwrap();
+        let modern_update = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+        assert!(matches!(
+            modern_update.event.unwrap().body,
+            Some(Body::LocalTaskBoardChanged(change)) if change.revision == 2
+        ));
+
+        publish(
+            5,
+            Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: "empty".into(),
+                revision: 3,
+                state: v1::LocalTaskBoardState::Promoted as i32,
+                task: None,
+            }),
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1100), old.recv())
+                .await
+                .is_err()
+        );
+        let frame = next_window_frame(&mut modern).await.unwrap();
+        assert_eq!(frame.kind, kinds::POSITIONED_EVENT);
+        publish(6, change(4, v1::LocalTaskBoardState::Promoted, None));
+        let frame = next_window_frame(&mut modern).await.unwrap();
+        let retirement = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+        assert!(matches!(
+            retirement.event.unwrap().body,
+            Some(Body::LocalTaskBoardChanged(change)) if change.state() == v1::LocalTaskBoardState::Promoted
+        ));
+        let frame = next_window_frame(&mut old).await.unwrap();
+        assert_eq!(frame.kind, kinds::SNAPSHOT);
+        let refreshed = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+        assert!(refreshed.tasks.is_empty() && refreshed.local_review_boards.is_empty());
+        assert_eq!(refreshed.pos, retirement.pos);
+        let mut reconnected = connect_window(
+            Arc::clone(&hub),
+            v1::Subscribe {
+                after_pos: Some(old_update.pos),
+                ..Default::default()
+            },
+        )
+        .await;
+        let frame = next_window_frame(&mut reconnected).await.unwrap();
+        assert_eq!(frame.kind, kinds::SNAPSHOT);
+        let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+        assert!(snapshot.tasks.is_empty() && snapshot.local_review_boards.is_empty());
+        assert_eq!(snapshot.pos, retirement.pos);
+    }
 
     #[test]
     fn local_review_snapshot_and_overflow_keep_the_writer_and_scope() {
@@ -1078,6 +1480,9 @@ mod local_board_snapshot_tests {
             .map(|task| (task.local_board_node_id.as_str(), task.task_id.as_str()))
             .collect();
         assert_eq!(keys, [("a", "t-1"), ("b", "t-1")]);
+        let (legacy, _) = fitted_window_snapshot(&view, 9, true, None, false);
+        assert_eq!(legacy.tasks.len(), 2);
+        assert_ne!(legacy.tasks[0].task_id, legacy.tasks[1].task_id);
 
         let mut scope = crate::scope::Scope::from_view(["b/p".into()].into(), &view);
         let scoped = scope.filter_view(&view);
@@ -1093,6 +1498,14 @@ mod local_board_snapshot_tests {
             overflow[1].body.as_ref(),
             Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged { task: Some(Task::Upsert(row)), .. }))
             if row.task_id == "t-1" && row.title == "b"
+        ));
+        overflow.clear();
+        fit_legacy_local_tasks(&scoped, 9, &mut 0, &mut snapshot, &mut overflow);
+        assert!(snapshot.local_review_boards.is_empty() && snapshot.tasks.is_empty());
+        assert!(matches!(
+            overflow.as_slice(),
+            [v1::Event { producer_id, body: Some(Body::TaskChanged(row)), .. }]
+            if producer_id == crate::ca::RESERVED_HUB_ID && row.task_id == legacy.tasks[1].task_id
         ));
     }
 }

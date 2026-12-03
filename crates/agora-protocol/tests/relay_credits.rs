@@ -72,6 +72,7 @@ fn an_older_subscribe_is_not_paced_and_the_credit_kind_follows_pong() {
     let old = v1::Subscribe {
         after_pos: Some(7),
         relay_credits: false,
+        ..Default::default()
     }
     .encode_to_vec();
     assert!(

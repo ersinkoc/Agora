@@ -500,15 +500,69 @@ mod hub_tests {
             }
             .encode_to_vec()
         };
-        assert!(hub.ingest(&mut session, &change(2)).is_err());
-        assert_eq!(hub.view().1, 1);
-        hub.ingest(&mut session, &agent("n1", 2, "a")).unwrap();
-        hub.ingest(&mut session, &change(3)).unwrap();
+        let live = hub.subscribe(None).unwrap();
+        assert_eq!(
+            hub.ingest(&mut session, &change(2)).unwrap(),
+            Ingest::Applied { acked: 2, pos: 2 }
+        );
+        assert!(live.live.try_recv().unwrap().event.body.is_none());
+        assert!(hub.view().0.local_boards.is_empty());
+        hub.ingest(&mut session, &agent("n1", 3, "a")).unwrap();
+        let before_valid_board = View::rebuild(hub.store()).unwrap().0;
+        assert!(before_valid_board.local_boards.is_empty());
+        let replay = hub.subscribe(Some(1)).unwrap();
+        assert!(replay.backlog[0].event.body.is_none());
+        hub.ingest(&mut session, &change(4)).unwrap();
         let (view, pos) = hub.view();
         let (replayed, replayed_pos) = View::rebuild(hub.store()).unwrap();
         assert_eq!(pos, replayed_pos);
         assert!(view.local_boards.contains_key(&("n1".into(), "p".into())));
         assert_eq!(view.local_boards, replayed.local_boards);
+    }
+
+    #[test]
+    fn one_nodes_checkout_cannot_authorize_another_nodes_local_board() {
+        let (hub, support) = (hub(), support());
+        let mut a = open_session(&hub, &support, "a");
+        let mut b = open_session(&hub, &support, "b");
+        let checkout = |node: &str| {
+            Event {
+                producer_id: "a".into(),
+                seq: 1,
+                body: Some(Body::CheckoutDiscovered(
+                    agora_protocol::v1::CheckoutDiscovered {
+                        checkout_id: "repo".into(),
+                        project_id: "p".into(),
+                        node_id: node.into(),
+                        path: "/project".into(),
+                    },
+                )),
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        assert!(hub.ingest(&mut a, &checkout("b")).is_err());
+        hub.ingest(&mut a, &checkout("a")).unwrap();
+        assert!(hub.view().0.local_board_member("a", "p"));
+        assert!(!hub.view().0.local_board_member("b", "p"));
+        let event = Event {
+            producer_id: "b".into(),
+            seq: 1,
+            body: Some(Body::LocalTaskBoardChanged(
+                agora_protocol::v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision: 1,
+                    state: agora_protocol::v1::LocalTaskBoardState::Writable as i32,
+                    task: None,
+                },
+            )),
+            ..Default::default()
+        };
+        assert_eq!(
+            hub.ingest(&mut b, &event.encode_to_vec()).unwrap(),
+            Ingest::Applied { acked: 1, pos: 2 }
+        );
+        assert!(hub.view().0.local_boards.is_empty());
     }
 
     #[test]

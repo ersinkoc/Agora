@@ -712,6 +712,8 @@ pub(crate) fn is_forged(ev: &Event) -> bool {
 
 impl View {
     pub(crate) fn local_board_member(&self, writer: &str, project: &str) -> bool {
+        // The session binds checkout and workspace facts to their authenticated
+        // producer, and project_memberships reads the producer key for agents.
         let project = agora_core::fold_project_id(project);
         self.local_boards
             .contains_key(&(writer.to_owned(), project.to_string()))

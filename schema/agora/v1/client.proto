@@ -17,6 +17,8 @@ message Subscribe {
   // ADR-0139: the window pays for relayed frames with `RelayCredit`: the hub keeps at most a budget of relayed payload bytes the window
   // has not credited yet in flight to it, and holds the rest in its fair per-stream queue. False (an older window): not paced.
   bool relay_credits = 2;
+  // ADR-0125 Amendment A: the window understands writer-scoped local Review snapshots and events.
+  bool local_review_boards = 3;
 }
 
 // ADR-0139: control stream 0, frame kind 7 (`RELAY_CREDIT`), window to hub: the window has read `bytes` more payload bytes of the

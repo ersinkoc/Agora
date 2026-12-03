@@ -2273,9 +2273,13 @@ committing. An older or conflicting revision is refused. Report contents stay ou
 `LocalTaskBoardChanged` (117) carries public task metadata and a writer revision. The writer is the event's
 certificate-authenticated producer. The hub checks project membership and bounds the task IDs, title and
 anchor before storing or relaying it. Local cards use the project, writer and task ID together. The hub
-includes the writer and revision in `local_review_boards`, scopes each card to that project on that machine,
-and sends any cards that exceed the snapshot budget as position-matched overflow events. A promoted
-writer is retired without touching another machine's board for the project.
+scopes each card to that project on that machine. Windows set `Subscribe.local_review_boards` (3) to
+receive the writer and revision in `Snapshot.local_review_boards` and writer-scoped local board events.
+Cards that exceed the snapshot budget follow at the snapshot position. An older window receives
+three-column task rows with writer-qualified presentation IDs. When a displayed card is removed, the
+hub refreshes the older window from a snapshot on its current connection. It groups removals for one
+second before refreshing. A legacy window reconnecting to a hub with local boards also starts from a
+snapshot. A promoted writer is retired without touching another machine's board for the project.
 
 ### Shared-board Review (ADR-0125)
 

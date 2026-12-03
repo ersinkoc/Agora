@@ -344,6 +344,10 @@ impl Hub {
         self.subscribe_within(after, MAX_REPLAY_EVENTS, MAX_REPLAY_BYTES)
     }
 
+    pub(crate) fn has_local_review_projection(&self) -> bool {
+        !self.lock().view.local_boards.is_empty()
+    }
+
     pub(super) fn subscribe_within(
         &self,
         after: Option<u64>,
