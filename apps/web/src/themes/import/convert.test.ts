@@ -263,30 +263,62 @@ describe('bounded and hostile input', () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
-  it('reads deep nesting, alias bombs and long lines in bounded time without throwing', () => {
-    const cases: [string, string][] = [
-      ['x.json', '['.repeat(200_000)],
-      ['x.json', `${'{"a":'.repeat(40_000)}1${'}'.repeat(40_000)}`],
-      ['x.itermcolors', `<plist>${'<dict><key>a</key>'.repeat(10_000)}</plist>`],
-      ['x.itermcolors', `<plist><dict>${'<key>a</key><real>1</real>'.repeat(9_000)}</dict></plist>`],
-      ['x.toml', `[colors.primary]\n${'a.'.repeat(100_000)}b = "#000000"`],
-      ['x.toml', `x = [${'['.repeat(100_000)}`],
-      ['x.toml', `x = """${'\n'.repeat(50_000)}`],
-      ['x.yml', `a: &a\n  b: c\n${Array.from({ length: 2000 }, (_, i) => `k${i}: *a`).join('\n')}`],
-      ['x.yml', `${'  '.repeat(50_000)}a: b`],
-      ['g', `palette = ${'9'.repeat(200_000)}=#000000`],
-      ['g', `${'#'.repeat(200_000)}`],
-      ['x.json', `"${'\\'.repeat(200_001)}`],
-      ['x.json', `{${',  '.repeat(80_000)}}`],
-      ['x', `<!DOCTYPE${'<!DOCTYPE'.repeat(25_000)}`],
+  // Hostile input is read in time that grows with its size, not faster. A wall-clock bound of 2 s per input flaked under other builds'
+  // load (the fuzz below did at 5 s), so two checks replace it, neither of which load can break:
+  // - A growth ratio, where it can be measured. Each input is made at n and 4n and timed in interleaved samples; a sample repeats the
+  //   run for about 15 ms, n runs 4 times as often as 4n (so both read as many characters and warm up alike), and the smallest sample
+  //   of each size is kept (load only ever adds time). Linear work takes about 4 times as long at 4n, quadratic about 16. An input
+  //   whose n takes under 5 ms is not judged by it: at a millisecond the engine's own steps (JSON.parse of deep brackets is several
+  //   times faster per character below about 120,000 of them) say more than the reader does.
+  // - A backstop: no input may take 10 s. Every input is cut at MAX_FILE_BYTES (256 KiB), where quadratic work costs minutes, while the
+  //   slowest case takes about 0.1 s alone and well under 1 s at a load average of 23 on 12 cores.
+  const GROWTH_LIMIT = 9;
+  const growth = (run: (n: number) => void, n: number) => {
+    const sample = (k: number, reps: number) => {
+      const t0 = performance.now();
+      for (let i = 0; i < reps; i++) run(k);
+      return (performance.now() - t0) / reps;
+    };
+    run(n); run(4 * n); // warm up
+    const reps = Math.max(1, Math.ceil(15 / Math.max(sample(4 * n, 1), 0.01)));
+    let small = Infinity; let large = Infinity;
+    for (let i = 0; i < 5; i++) { small = Math.min(small, sample(n, 4 * reps)); large = Math.min(large, sample(4 * n, reps)); }
+    return { ratio: large / small, small, large };
+  };
+  it('tells linear from quadratic work, whatever the load (the check below)', () => {
+    const linear = (n: number) => { let a = 0; for (let i = 0; i < n * 2000; i++) a = (a + i) | 0; return a; };
+    const quadratic = (n: number) => { let a = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) a = (a + j) | 0; return a; };
+    expect(growth(linear, 2000).ratio).toBeLessThan(GROWTH_LIMIT);
+    expect(growth(quadratic, 2000).ratio).toBeGreaterThan(GROWTH_LIMIT);
+  }, 30_000); // 0.35 s alone, 4.2 s at a load average of 23: never vitest's 5 s
+  it('reads deep nesting, alias bombs and long lines in time that grows with the input, without throwing', () => {
+    // Each case at size n; the 4n size is the size this test used with its old 2000 ms bound.
+    const cases: [string, (n: number) => string, number][] = [
+      ['x.json', (n) => '['.repeat(n), 50_000],
+      ['x.json', (n) => `${'{"a":'.repeat(n)}1${'}'.repeat(n)}`, 10_000],
+      ['x.itermcolors', (n) => `<plist>${'<dict><key>a</key>'.repeat(n)}</plist>`, 2_500],
+      ['x.itermcolors', (n) => `<plist><dict>${'<key>a</key><real>1</real>'.repeat(n)}</dict></plist>`, 2_250],
+      ['x.toml', (n) => `[colors.primary]\n${'a.'.repeat(n)}b = "#000000"`, 25_000],
+      ['x.toml', (n) => `x = [${'['.repeat(n)}`, 25_000],
+      ['x.toml', (n) => `x = """${'\n'.repeat(n)}`, 12_500],
+      ['x.yml', (n) => `a: &a\n  b: c\n${Array.from({ length: n }, (_, i) => `k${i}: *a`).join('\n')}`, 500],
+      ['x.yml', (n) => `${'  '.repeat(n)}a: b`, 12_500],
+      ['g', (n) => `palette = ${'9'.repeat(n)}=#000000`, 50_000],
+      ['g', (n) => '#'.repeat(n), 50_000],
+      ['x.json', (n) => `"${'\\'.repeat(n + 1)}`, 50_000],
+      ['x.json', (n) => `{${',  '.repeat(n)}}`, 20_000],
+      ['x', (n) => `<!DOCTYPE${'<!DOCTYPE'.repeat(n)}`, 6_250],
     ];
-    for (const [name, text] of cases) {
-      const start = performance.now();
-      const r = convertTheme(text, name);
-      expect(performance.now() - start, name + text.slice(0, 30)).toBeLessThan(2000);
-      if (r.ok) expect(() => readTheme(r.file)).not.toThrow();
+    for (const [name, make, n] of cases) {
+      const label = `${name} ${JSON.stringify(make(1).slice(0, 30))}`;
+      let r: Converted | undefined;
+      const { ratio, small, large } = growth((k) => { r = convertTheme(make(k), name); }, n);
+      if (small >= 5) expect(ratio, `${label}: ${small.toFixed(1)} ms at n, ${large.toFixed(1)} ms at 4n`).toBeLessThan(GROWTH_LIMIT);
+      expect(large, label).toBeLessThan(10_000);
+      const made = r;
+      if (made?.ok) expect(() => readTheme(made.file)).not.toThrow();
     }
-  });
+  }, 120_000);
 
   // The fuzz is seeded, so a failure replays: it names its seed and case, and AGORA_FUZZ_SEED=N (or a range, AGORA_FUZZ_SEED=1-40)
   // runs those seeds instead of 42. Its own time limit, not vitest's 5 s: one seed takes under a second alone, but 4.8 s at a load
