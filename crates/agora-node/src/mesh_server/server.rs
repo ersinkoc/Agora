@@ -59,6 +59,7 @@ impl MeshServer {
             renewals,
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
+            local_review_available: AtomicBool::new(false),
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
             acceptance_notices: Mutex::new(None),
@@ -78,6 +79,8 @@ impl MeshServer {
         })
     }
 
+    /// Startup only: called before the daemon registers any agent or opens
+    /// its MCP endpoints. The ticker has no leases or messages yet.
     pub(crate) fn open_local_boards(
         &self,
         data: &Path,
@@ -88,8 +91,11 @@ impl MeshServer {
         let mut candidate = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match local_board::LocalBoards::open(data, node, projects, &mut candidate) {
             Ok(opened) => {
+                let available = opened.is_some();
                 *boards = opened;
                 *self.mesh.lock().unwrap_or_else(|e| e.into_inner()) = candidate;
+                self.local_review_available
+                    .store(available, Ordering::Release);
             }
             Err(error) => {
                 crate::log_line!("local board: unavailable at startup: {error}");
@@ -127,10 +133,7 @@ impl MeshServer {
     }
 
     pub(crate) fn has_local_boards(&self) -> bool {
-        self.local_boards
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
+        self.local_review_available.load(Ordering::Acquire)
     }
 
     pub(crate) fn local_review_report(

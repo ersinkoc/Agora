@@ -115,6 +115,7 @@ device-not_in_scope = The approval of the device { $device_id } is not for the m
 device-revoked = The device { $device_id } was removed after it was approved.
 lease-held = { $path } is in use by agent { $holder_agent_id } until { $expires_at }.
 board-unavailable = The shared board for { $project_id } is not reachable right now. Your work continues locally.
+board-full = The local board for { $project_id } is full.
 board-not_allowed = This hub does not show every machine and agent to agents, because other people use it. The hub's owner can turn this on.
 mesh-recipient_unknown = No agent or channel named { $to }.
 mesh-recipient_remote = { $to } is not an agent on this machine; questions reach only agents here. To reach another machine, send a message.

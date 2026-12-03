@@ -1735,6 +1735,26 @@ impl Mesh {
         Ok(id)
     }
 
+    /// The rows changed by a staged edit, once per ID, with its next ID.
+    pub fn staged_task_rows(&self) -> (u64, Vec<TaskEntry>) {
+        let ids: BTreeSet<_> = self
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Body::TaskChanged(task) => Some(task.task_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let rows = ids
+            .into_iter()
+            .filter_map(|id| {
+                let id = TaskId::new(id);
+                self.tasks.get(&id).map(|row| self.entry(&id, row))
+            })
+            .collect();
+        (self.next, rows)
+    }
+
     /// The revision of the task rows, separate from ordinary mesh state.
     pub fn task_revision(&self) -> u64 {
         self.task_revision

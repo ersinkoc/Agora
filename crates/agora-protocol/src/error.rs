@@ -102,6 +102,7 @@ pub enum ErrorCode {
     DeviceRevoked,
     LeaseHeld,
     BoardUnavailable,
+    BoardFull,
     BoardSubtasksUnavailable,
     /// ADR-0112: the hub does not answer `fleet_status` for this hub (it has people besides the owner and the owner's switch is off).
     BoardNotAllowed,
@@ -303,6 +304,7 @@ impl ErrorCode {
         ErrorCode::DeviceRevoked,
         ErrorCode::LeaseHeld,
         ErrorCode::BoardUnavailable,
+        ErrorCode::BoardFull,
         ErrorCode::BoardSubtasksUnavailable,
         ErrorCode::BoardNotAllowed,
         ErrorCode::MeshRecipientUnknown,
@@ -477,6 +479,7 @@ impl ErrorCode {
             ErrorCode::DeviceRevoked => "device.revoked",
             ErrorCode::LeaseHeld => "lease.held",
             ErrorCode::BoardUnavailable => "board.unavailable",
+            ErrorCode::BoardFull => "board.full",
             ErrorCode::BoardNotAllowed => "board.not_allowed",
             ErrorCode::MeshRecipientUnknown => "mesh.recipient_unknown",
             ErrorCode::MeshRecipientRemote => "mesh.recipient_remote",
@@ -661,7 +664,9 @@ impl ErrorCode {
             ErrorCode::DeviceNotInScope => &["device_id", "node_id"],
             ErrorCode::DeviceRevoked => &["device_id"],
             ErrorCode::LeaseHeld => &["path", "holder_agent_id", "expires_at"],
-            ErrorCode::BoardUnavailable | ErrorCode::BoardSubtasksUnavailable => &["project_id"],
+            ErrorCode::BoardUnavailable
+            | ErrorCode::BoardFull
+            | ErrorCode::BoardSubtasksUnavailable => &["project_id"],
             ErrorCode::BoardNotAllowed => &[],
             ErrorCode::MeshRecipientUnknown => &["to"],
             ErrorCode::MeshRecipientRemote => &["to"],

@@ -902,6 +902,7 @@ pub struct MeshServer {
     /// Serializes local writers. Take it before the broker lock when both are needed.
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
+    local_review_available: AtomicBool,
     dir: PathBuf,
     // When both locks are needed, take the broker before the handoff store. This orders
     // a durable write and publication with MCP cursors and with the next run of an agent.

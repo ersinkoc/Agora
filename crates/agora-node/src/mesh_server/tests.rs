@@ -1964,6 +1964,126 @@ mod server_tests {
     }
 
     #[test]
+    fn local_review_handoff_releases_the_deferred_message_on_failed_commit() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-hand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".into(), "q".into()].into());
+        let mesh = server.mesh();
+        mesh.lock().unwrap().reserve_ids(1, 1000);
+        let register = |name: &str, project: &str| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new(name),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: project.into(),
+                    label: name.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let mut owner = Client::new(&register("a", "p"));
+        let mut recipient = Client::new(&register("b", "p"));
+        let _other = Client::new(&register("c", "q"));
+        let task = owner.tool("task_create", json!({"title": "test"}));
+        let id = task["task_id"].as_str().unwrap();
+        assert_eq!(owner.tool("task_claim", json!({"task_id": id}))["ok"], true);
+        let handoff = |owner: &mut Client, to| {
+            owner.tool("handoff", json!({"to":to,"task_id":id,"summary":"test"}))
+        };
+        let other = handoff(&mut owner, "c");
+        assert!(other["error"]["code"].is_string());
+        assert_eq!(
+            mesh.lock()
+                .unwrap()
+                .task_list(&AgentId::new("a"), None)
+                .unwrap()[0]
+                .owner
+                .as_ref(),
+            Some(&AgentId::new("a"))
+        );
+
+        let path = dir.join("local-task-boards.json");
+        let old = dir.join("old");
+        std::fs::rename(&path, &old).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(
+            handoff(&mut owner, "b")["error"]["code"],
+            "board.unavailable"
+        );
+        {
+            let mesh = mesh.lock().unwrap();
+            assert_eq!(mesh.message_ids_left(), Some(1000 - mesh.next_id()));
+            assert!(!mesh
+                .ordinary_after(&AgentId::new("b"), 0)
+                .iter()
+                .any(|message| message.kind == "handoff"));
+        }
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(old, path).unwrap();
+        assert!(handoff(&mut owner, "b")["handoff_id"].is_string());
+        let rows = recipient.tool("task_list", json!({}));
+        assert_eq!(rows[0]["owner"], "b");
+        drop(_other);
+        drop(recipient);
+        drop(owner);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn local_review_concurrent_creates_keep_both_tasks_after_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-duo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".into()].into());
+        let agent = server
+            .register(AgentInfo {
+                id: AgentId::new("a"),
+                kind: "fixture".into(),
+                node: "n".into(),
+                project: "p".into(),
+                label: "a".into(),
+                worktree: String::new(),
+                state: "idle".into(),
+            })
+            .unwrap();
+        let start = std::sync::Barrier::new(2);
+        let create = |title| {
+            let mut client = Client::new(&agent);
+            start.wait();
+            client.tool("task_create", json!({"title": title}))["task_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let (one, two) = std::thread::scope(|s| {
+            let one = s.spawn(|| create("one"));
+            let two = create("two");
+            (one.join().unwrap(), two)
+        });
+        assert_ne!(one, two);
+        drop(server);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        let mesh = server.mesh();
+        let (_, rows) = mesh.lock().unwrap().export_tasks();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().any(|row| row.id.as_str() == one));
+        assert!(rows.iter().any(|row| row.id.as_str() == two));
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn local_review_quarantines_an_invalid_store_without_disabling_the_mesh() {
         let dir = std::env::temp_dir().join(format!("lb-corrupt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

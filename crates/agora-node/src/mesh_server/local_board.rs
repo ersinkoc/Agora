@@ -26,6 +26,8 @@ pub(super) struct LocalBoards {
     failed: bool,
     committed: Option<ring::digest::Digest>,
     committed_rows: Vec<Row>,
+    row_sizes: BTreeMap<String, usize>,
+    row_bytes: usize,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -187,6 +189,8 @@ impl LocalBoards {
             failed: false,
             committed: None,
             committed_rows: Vec::new(),
+            row_sizes: BTreeMap::new(),
+            row_bytes: 0,
         };
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
@@ -294,6 +298,7 @@ impl LocalBoards {
             if candidate.task_revision() == before {
                 return Ok(answer);
             }
+            self.check_capacity(project, &candidate)?;
             active.reserve_staged_task_ids(&candidate);
             (candidate, answer)
         };
@@ -322,6 +327,7 @@ impl LocalBoards {
             if candidate.task_revision() == before {
                 return Ok(answer);
             }
+            self.check_capacity(project, &candidate)?;
             active
                 .reserve_staged_handoff(&candidate, sender)
                 .map_err(|error| error.to_error(&active.limits()))?;
@@ -335,6 +341,45 @@ impl LocalBoards {
         }
         active.publish_project_handoff(project, candidate);
         Ok(answer)
+    }
+
+    /// Compute the encoded size from the existing rows and the few rows
+    /// edited by this command, before claiming any ID or rate-window slot.
+    fn check_capacity(&self, project: &str, candidate: &Mesh) -> Result<(), agora_protocol::Error> {
+        let (next, changed) = candidate.staged_task_rows();
+        let full = || {
+            agora_protocol::Error::new(agora_protocol::ErrorCode::BoardFull)
+                .with("project_id", project)
+        };
+        let unavailable = |_| super::board_unavailable(project);
+        let mut count = self.row_sizes.len();
+        let mut bytes = self.row_bytes;
+        for task in changed {
+            if let Some(size) = self.row_sizes.get(task.id.as_str()) {
+                bytes -= size;
+            } else {
+                count += 1;
+            }
+            bytes += serde_json::to_vec(&Row::from_entry(task))
+                .map_err(unavailable)?
+                .len();
+        }
+        let header = Stored {
+            version: VERSION,
+            node: self.node.clone(),
+            revision: self.revision.saturating_add(1),
+            next,
+            projects: self.projects.clone(),
+            tasks: Vec::new(),
+        };
+        let empty = serde_json::to_vec(&header).map_err(unavailable)?.len();
+        // The header includes the two brackets delimiting the empty rows.
+        let total = empty + bytes + count.saturating_sub(1);
+        if count > MAX_TASKS || total as u64 > MAX_BYTES {
+            Err(full())
+        } else {
+            Ok(())
+        }
     }
 
     fn commit_project(&mut self, project: &str, mesh: &Mesh) -> io::Result<()> {
@@ -415,12 +460,20 @@ impl LocalBoards {
         if bytes.len() as u64 > MAX_BYTES {
             return Err(io::Error::other("local board is full"));
         }
+        let row_sizes: BTreeMap<_, _> = stored
+            .tasks
+            .iter()
+            .map(|row| serde_json::to_vec(row).map(|bytes| (row.id.clone(), bytes.len())))
+            .collect::<Result<_, _>>()
+            .map_err(io::Error::other)?;
         if let Err(e) = agora_platform::write_private_durable(&self.path, &bytes) {
             self.keep_previous_on_error();
             return Err(e);
         }
         self.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
         self.revision = revision;
+        self.row_bytes = row_sizes.values().sum();
+        self.row_sizes = row_sizes;
         self.committed_rows = stored.tasks;
         Ok(())
     }
@@ -431,6 +484,55 @@ impl LocalBoards {
 mod tests {
     use super::*;
     use agora_mesh::broker::AgentInfo;
+
+    #[test]
+    fn local_review_capacity_refuses_without_allocating_a_task_id() {
+        let dir = std::env::temp_dir().join(format!("lb-cap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let id = AgentId::new("agent");
+        let mut active = Mesh::new(Limits::default());
+        active.register(AgentInfo {
+            id: id.clone(),
+            kind: "fixture".into(),
+            node: "n".into(),
+            project: "p".into(),
+            label: "a".into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let next = active.next_id();
+        let mesh = Mutex::new(active);
+        let create = |m: &mut Mesh| {
+            m.task_create(&id, "task", "", &[])
+                .map_err(|e| e.to_error(&m.limits()))
+        };
+        board.row_sizes = (1..=MAX_TASKS)
+            .map(|id| (format!("existing-{id}"), 1))
+            .collect();
+        assert_eq!(
+            board.mutate(&mesh, "p", create).unwrap_err().code,
+            agora_protocol::ErrorCode::BoardFull
+        );
+        assert_eq!(mesh.lock().unwrap().next_id(), next);
+        board.row_sizes.clear();
+        board.row_bytes = MAX_BYTES as usize;
+        assert_eq!(
+            board.mutate(&mesh, "p", create).unwrap_err().code,
+            agora_protocol::ErrorCode::BoardFull
+        );
+        assert_eq!(mesh.lock().unwrap().next_id(), next);
+        assert!(mesh
+            .lock()
+            .unwrap()
+            .task_list(&id, None)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn local_review_commit_does_not_hold_the_mesh_lock_or_overwrite_other_projects() {
