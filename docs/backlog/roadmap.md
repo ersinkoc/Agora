@@ -163,7 +163,7 @@ checkpoint and retention decision.
   - [x] Codex reviews still owed on merged PRs: list them, review, follow-up PRs for findings (2026-12-01: the lines on main from 761
     merged PRs with no recorded review, 79 files, read by area; findings fixed with tests, the rest recorded:
     [the review note](../reviews/2026-12-01-review-debt.md), t-581 and t-582)
-  - [ ] the evidence audit task (#708): the scopes not yet covered (2026-12-03: sixteen security scopes read, ten fixes on main, two
+  - [ ] the evidence audit task (#708): the scopes not yet covered (2026-12-03: seventeen security scopes read, twelve fixes on main, two
     amendments proposed: [the round's record](../reviews/2026-12-03-evidence-audit-t832.md), t-832 and t-812)
 
 ## M2. Finish what is half built (all ADRs Accepted)

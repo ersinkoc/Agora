@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The hub takes any number of connections at once** (t-832 HTTP audit, 2026-12-03, **decision**). The accept loop has no cap,
+  overall or per address, and a connection that has not proven anything is held up to about 75 s (25 s each for the TLS handshake,
+  the request head and the WebSocket upgrade, F880), so many sources (IPv6 addresses) or a hub under a low descriptor limit (a
+  1024 soft limit when started by hand) can be held off its port while the flood lasts; F2061 keeps the loop alive, nobody gets in.
+  The shape to decide: a per-address cap on connections still opening (TLS, head, upgrade), a global cap, with the owner's own
+  loopback and addresses already signed in exempt, so a flood cannot lock the owner out.
 - **`Files::watch` counts only files toward its bound** (t-812, 2026-12-03). Its walk stops at `MAX_ENTRIES` files, but folders do
   not count, so a workspace of many empty folders is walked whole on every poll. Dormant: nothing calls it today. Count every entry
   (as `disk_usage` does) before it is wired up.
