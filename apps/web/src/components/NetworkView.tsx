@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { shownState } from './StateBadge';
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
@@ -199,7 +200,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       {agents.length > 0 && <ul className="m-0 grid list-none grid-cols-1 gap-0.5 p-0">
         {agents.map((a) => <li key={a.id}><ListRow href={`#/agent/${encodeURIComponent(a.id)}`} label={visible(a.name)}
           leading={<AgentAvatar accent={a.accent} kind={a.kind ?? a.name} size="s" />}
-          meta={<>{!a.closed && <NoAskBadge agent={a} nested />}<StatusPill state={a.state} failed={endedWithError(a)} /></>} /></li>)}
+          meta={<>{!a.closed && <NoAskBadge agent={a} nested />}<StatusPill state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} /></>} /></li>)}
       </ul>}
       {/* ADR-0119: what other machines' agents may start here without asking, where that authority lives, with Revoke. */}
       {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} /></div>}

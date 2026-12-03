@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { MachineModel } from '../net/view';
+import { AgentTile } from './AgentTile';
 import { ClosedSummary } from './ClosedSummary';
+import { shownState } from './StateBadge';
 import { Explorer } from './Explorer';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,6 +43,15 @@ describe('an agent stopped with its machine', () => {
     expect(host.querySelector('.text-finished')).toBeNull();
     act(() => root.render(<ClosedSummary agent={done} now={Date.now()} onDismiss={noop} />));
     expect(host.textContent).toContain('Finished');
+  });
+
+  it('is drawn idle with its own words wherever its state is shown (tabs, pane bars, tiles)', () => {
+    expect(shownState(stopped)).toEqual({ state: 'idle', word: 'Stopped with its machine' });
+    expect(shownState(done)).toEqual({ state: 'finished' });
+    expect(shownState({ ...stopped, closed: false })).toEqual({ state: 'finished' });
+    act(() => root.render(<AgentTile agent={stopped} onOpen={noop} />));
+    expect(host.textContent).toContain('Stopped with its machine');
+    expect(host.textContent).not.toContain('Finished');
   });
 
   // Real-machine run 2026-12-03 (macOS F10): rm-acp's pane said "Resume continues its conversation", but an ACP agent that cannot load

@@ -1,5 +1,5 @@
 import { t } from '../i18n';
-import type { UiState } from '../model';
+import { endedWithError, type UiState } from '../model';
 
 // Shape per state (visual-language.md): filled dot, ring with notch, check, hollow dot, dashed ring.
 export function Mark({ state, failed }: { state: UiState; failed?: boolean }) {
@@ -23,6 +23,12 @@ export function Mark({ state, failed }: { state: UiState; failed?: boolean }) {
     default:
       return <svg {...common}><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeDasharray="2.5 2" /></svg>;
   }
+}
+
+/** How an agent's state is drawn: an agent stopped with its machine did not finish, so it is the neutral idle shape with its own words
+ *  ("Stopped with its machine"), never the Finished check (real-machine run 2026-12-03, RM-20). `word` is undefined otherwise. */
+export function shownState(a: { state: UiState; closed?: boolean; interrupted?: unknown; exitCode?: number }): { state: UiState; word?: string } {
+  return a.closed && a.interrupted && !endedWithError(a) ? { state: 'idle', word: t('interrupted-state') } : { state: a.state };
 }
 
 const stateClass = (state: UiState, failed?: boolean) => `state state--${failed ? 'failed' : state}`;

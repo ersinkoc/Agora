@@ -17,10 +17,10 @@ const STATE_TONE: Record<UiState, Tone> = { working: 'working', 'needs-you': 'ne
 export const stateTone = (state: UiState): Tone => STATE_TONE[state];
 
 // An agent's state as a pill: tint, colour, shape and word, never colour alone. Failed is red with a cross in a ring (ADR-0102).
-export function StatusPill({ state, failed }: { state: UiState; failed?: boolean }) {
+export function StatusPill({ state, failed, label }: { state: UiState; failed?: boolean; label?: string }) {
   return (
     <Pill tone={failed ? 'danger' : stateTone(state)} icon={<Mark state={state} failed={failed} />}>
-      {t(failed ? 'fleet-failed' : `state-${state}`)}
+      {label ?? t(failed ? 'fleet-failed' : `state-${state}`)}
     </Pill>
   );
 }

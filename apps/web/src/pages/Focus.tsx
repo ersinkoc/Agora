@@ -12,7 +12,7 @@ import { Icon } from '../components/Icon';
 import { Callout } from '../components/kit/Callout';
 import { CloseAgentMenu, CloseConfirm } from '../components/CloseAgent';
 import { when } from '../net/time';
-import { StateBadge } from '../components/StateBadge';
+import { shownState, StateBadge } from '../components/StateBadge';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { AsksLessChip } from '../components/AllowAlways';
 import { RunsInsideChip } from '../components/RunsInside';
@@ -69,8 +69,8 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
         <h1 className="m-0 truncate text-[0.8125rem] font-semibold tracking-normal">{visible(agent.name)}</h1>
         {/* A live chat agent's state and tokens are said once, in its session bar (`PromptBox`); a terminal or a closed agent keeps them here. */}
         {/* An agent whose program failed says so here, with its exit code, as Home and its tab do (RM-13, RM-65): never "Finished". */}
-        {!(agent.terminal === false && !agent.closed) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={agent.state} failed={failed}
-          word={failed && code !== undefined ? t('closed-failed', { code }) : undefined} /></span>}
+        {!(agent.terminal === false && !agent.closed) && <span title={`${t('focus-why')} ${why}`}><StateBadge state={shownState(agent).state} failed={failed}
+          word={failed && code !== undefined ? t('closed-failed', { code }) : shownState(agent).word} /></span>}
         <RunsInsideChip agent={agent} />
         <NoAskBadge agent={agent} />
         <AsksLessChip agent={agent} />

@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { shownState } from './StateBadge';
 import { t } from '../i18n';
 import { type AgentTileModel, endedWithError, shownExitCode } from '../model';
 import { lastLine, span, type GroupBy, type ProjectSpread } from '../net/fleet';
@@ -47,7 +48,7 @@ function Head({ agent, failed }: { agent: AgentTileModel; failed: boolean }) {
       <AgentAvatar accent={agent.accent} kind={kindOf(agent)} />
       <span className="tile__name">{visible(agent.name)}</span>
       <FinishedMark agentId={agent.id} />
-      <StatusPill state={agent.state} failed={failed} />
+      <StatusPill state={shownState(agent).state} label={shownState(agent).word} failed={failed} />
     </span>
   );
 }
@@ -55,7 +56,7 @@ function Head({ agent, failed }: { agent: AgentTileModel; failed: boolean }) {
 function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id: string) => void; context?: TileContext }) {
   const failed = endedWithError(agent);
   // The same word as the pill, so the tile's name holds what it shows, and the finished mark's words while it has one.
-  const stateWord = t(failed ? 'fleet-failed' : `state-${agent.state}`);
+  const stateWord = failed ? t('fleet-failed') : shownState(agent).word ?? t(`state-${agent.state}`);
   const unseen = useFinishedUnseen(agent.id);
   const said = unseen ? `${stateWord}, ${t('finished-unseen')}` : stateWord;
   if (!context) {

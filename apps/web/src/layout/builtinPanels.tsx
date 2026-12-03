@@ -28,7 +28,7 @@ import { Details, type DetailsTab } from '../components/Inspector';
 import { LiveSummary } from '../components/LiveSummary';
 import { NoAskBadge } from '../components/NoAskBadge';
 import { PromptBox } from '../components/PromptBox';
-import { StateBadge } from '../components/StateBadge';
+import { shownState, StateBadge } from '../components/StateBadge';
 import { ChangesPane, FilesPane, ManagerPane, TerminalPane, ToolChooser } from '../components/ToolPanes';
 import { MAX_SIZE, MIN_SIZE, setTerminalSize, terminalSize } from '../terminal/prefs';
 import { TerminalSettings } from '../terminal/TerminalSettings';
@@ -108,7 +108,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           {(a.filesChanged ?? 0) > 0 && (loadDiff
             ? <button type="button" className="ide-chip hover:text-ink" onClick={() => openTool('changes', a.id)} title={t('pane-open-changes')}>{t('changes-files', { count: a.filesChanged ?? 0 })}</button>
             : <span className="ide-chip">{t('changes-files', { count: a.filesChanged ?? 0 })}</span>)}
-          {!(a.terminal === false && !a.closed) && <StateBadge state={a.state} failed={endedWithError(a)} />}
+          {!(a.terminal === false && !a.closed) && <StateBadge {...shownState(a)} failed={endedWithError(a)} />}
           <CloseAgentMenu agent={a} />
           {a.terminal !== false && !a.closed && <span className="flex items-center" role="group" aria-label={t('terminal-size')}>
             <button type="button" className="ide-iconbtn w-6 text-xs font-semibold" onClick={() => setTerminalSize(terminalSize() - 1)} disabled={terminalSize() <= MIN_SIZE} aria-label={t('terminal-smaller')} title={t('terminal-smaller')}>A−</button>
