@@ -8,6 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Run the desktop app's links on each system** (t-832 desktop audit, 2026-12-03, **mac**, **win**, release checklist). The
+  navigation and new-window rules (`apps/desktop/src-tauri/src/nav.rs`) are tested as a decision only; the mock runtime cannot
+  drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
+  https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
+  page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one.
 - **The hub takes any number of connections at once** (t-832 HTTP audit, 2026-12-03, **decision**). The accept loop has no cap,
   overall or per address, and a connection that has not proven anything is held up to about 75 s (25 s each for the TLS handshake,
   the request head and the WebSocket upgrade, F880), so many sources (IPv6 addresses) or a hub under a low descriptor limit (a

@@ -21,6 +21,14 @@ identity, so the permission the user grants never applies to it.
 
 The window's title follows the page's, so the number of approvals waiting that the hub's page puts in its title shows in the taskbar.
 
+**Where the window goes** (`src/nav.rs`): only to the hub's page through the current tunnel (`http://127.0.0.1:<port>`) and to the
+shell's own screen; any other navigation is refused (on macOS and Linux a frame's navigation is asked about too). A link the page
+opens in a new window (`target="_blank"`, `window.open`) never makes a window: an `http` or `https` address that
+`agora_platform::is_openable_url` takes goes to the system's opener (`open_url`: `open`, `rundll32`, `xdg-open`, exec'd with no
+shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. The preview's "Open in a new tab"
+opens `about:blank` first and puts the entry address, with its one-time ticket, in it only afterwards, so in the app it opens
+nothing: the ticket is never put on another program's command line. Nothing here logs an address.
+
 Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's;
 on Windows and Linux a menu bar of the window's own with that one menu, no shortcuts), and `--safe` at start (`cargo run -- --safe`;
 on a Mac `open -a Agora --args --safe`). Both are the shell's, not the page's, so they work when a plugin has frozen the page: in WebKit

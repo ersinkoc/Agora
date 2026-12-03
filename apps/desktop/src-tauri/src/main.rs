@@ -4,6 +4,7 @@
 //! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod nav;
 mod notify;
 
 use std::path::PathBuf;
@@ -173,18 +174,43 @@ fn away<R: Runtime>(window: &tauri::WebviewWindow<R>) -> bool {
         || !window.is_focused().unwrap_or(true)
 }
 
-/// The address is the hub's page through the current tunnel: `http://127.0.0.1:<the tunnel's port>/…`.
-fn on_hub_page<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> bool {
-    let port = app
-        .state::<Tunnels>()
+/// The current tunnel's loopback port, while one is open.
+fn tunnel_port<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<u16> {
+    app.state::<Tunnels>()
         .0
         .lock()
         .ok()
-        .and_then(|t| t.as_ref().map(|t| t.local.port()));
+        .and_then(|t| t.as_ref().map(|t| t.local.port()))
+}
+
+/// The address is the hub's page through the current tunnel: `http://127.0.0.1:<the tunnel's port>/…`.
+fn on_hub_page<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> bool {
+    let port = tunnel_port(app);
     url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && port.is_some()
         && url.port() == port
+}
+
+/// The shell's own screen's address, as the window reported it when it was made (`nav::decide`'s app origin).
+#[derive(Default)]
+struct AppOrigin(Mutex<Option<Url>>);
+
+/// What `url` is for the window now (`nav::decide`): the tunnel as it is open now, and the shell's own origin; before the window has
+/// reported that origin, only Tauri's own forms of it count as the shell's screen (its first load).
+fn place<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> nav::Nav {
+    let origin = app
+        .state::<AppOrigin>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|o| o.clone());
+    match nav::decide(url, tunnel_port(app), origin.as_ref()) {
+        nav::Nav::Drop | nav::Nav::Open if origin.is_none() && nav::app_protocol(url) => {
+            nav::Nav::Allow
+        }
+        other => other,
+    }
 }
 
 /// Safe mode for this run (`--safe`, the menu) or for the page (`?safe` in its address, as the page reads it): no notification the
@@ -439,6 +465,7 @@ fn main() {
     tauri::Builder::default()
         .manage(Tunnels::default())
         .manage(Notices::default())
+        .manage(AppOrigin::default())
         // The app's notifications, from Rust only: the page is granted none of the plugin's commands (`capabilities/`).
         .plugin(tauri_plugin_notification::init())
         .manage(Locale(Mutex::new(agora_i18n::catalog::locale_from_env())))
@@ -469,7 +496,22 @@ fn main() {
                 .first()
                 .cloned()
                 .ok_or("tauri.conf.json has no window")?;
-            tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+            // t-832: the window goes only to the hub's page through the tunnel and to the shell's own screen; a link opened in a new
+            // window goes to the person's browser when it is a web address, and no window is ever made (`nav`). Nothing here logs an
+            // address.
+            let navigating = app.handle().clone();
+            let opening = app.handle().clone();
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
+                .on_new_window(move |url, _features| {
+                    if place(&opening, &url) == nav::Nav::Open {
+                        // The opener may take a few seconds to answer; the window never waits for it.
+                        std::thread::spawn(move || {
+                            let _ = agora_platform::open_url(url.as_str());
+                        });
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
                 .on_document_title_changed({
                     let last = Arc::new(AtomicU32::new(0));
                     move |window, title| {
@@ -482,6 +524,10 @@ fn main() {
                     }
                 })
                 .build()?;
+            // The shell's own screen is the first page the window loads, so its address now is the app's origin.
+            if let (Ok(url), Ok(mut origin)) = (window.url(), app.state::<AppOrigin>().0.lock()) {
+                *origin = Some(url);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -821,6 +867,32 @@ mod tests {
             local.as_str(),
             events
         )));
+    }
+
+    /// The window's places as the app keeps them (`place`): before the window reported its origin, only Tauri's own forms of the
+    /// shell's screen (its first load); after, that origin only, and with no tunnel open no loopback page.
+    #[test]
+    fn the_window_learns_its_own_origin_once_and_no_page_without_a_tunnel() {
+        use super::nav::Nav;
+        use tauri::Manager;
+        let app = tauri::test::mock_builder()
+            .manage(super::Tunnels::default())
+            .manage(super::AppOrigin::default())
+            .build(tauri::generate_context!(test = true))
+            .unwrap();
+        let h = app.handle();
+        let place = |s: &str| super::place(h, &url(s));
+        assert_eq!(place("tauri://localhost/index.html"), Nav::Allow);
+        assert_eq!(place("http://tauri.localhost/"), Nav::Allow);
+        assert_eq!(place("http://127.0.0.1:4100/"), Nav::Open);
+        assert_eq!(place("javascript:alert(1)"), Nav::Drop);
+        *app.state::<super::AppOrigin>().0.lock().unwrap() =
+            Some(url("tauri://localhost/index.html"));
+        assert_eq!(place("tauri://localhost/"), Nav::Allow);
+        assert_eq!(place("http://tauri.localhost/"), Nav::Open);
+        assert_eq!(place("https://tauri.localhost/"), Nav::Open);
+        assert_eq!(place("http://127.0.0.1:4100/"), Nav::Open);
+        assert_eq!(place("data:text/html,x"), Nav::Drop);
     }
 
     #[test]
