@@ -197,15 +197,19 @@ fn the_signed_commands_line_lists_commands_and_an_absent_or_empty_one_lists_none
     .unwrap();
     let p = read_policy(&file);
     assert!(!p.mesh_remote, "other lines still read");
+    // ADR-0041 Amendment A: `terminal.*` matches `terminal.input`, so it gates the whole class that types into a terminal agent,
+    // `agent.prompt` and `task.dispatch` included.
     for yes in [
         "agent.start",
         "terminal.input",
         "terminal.open",
         "files.write",
+        "agent.prompt",
+        "task.dispatch",
     ] {
         assert!(p.signed_commands.requires(yes), "{yes}");
     }
-    for no in ["agent.prompt", "files.read", "git.diff"] {
+    for no in ["files.read", "git.diff"] {
         assert!(!p.signed_commands.requires(no), "{no}");
     }
     std::fs::write(&file, "signed_commands =\n").unwrap();
