@@ -62,6 +62,35 @@ protected ACLs; and needs an administrator to grant `ALL APPLICATION PACKAGES` r
 agent's folder refused for writes, and an allowed folder that grants `Users` write refused before start; user-private files unreadable; `cmd`, `git` (with commit, under the profile and on a data volume), `node`, `python`, `sh` start; ConPTY
 output, input and resize work at Low integrity; the Low label and every ledger entry are gone after a normal stop, a killed agent and a node crash; the grant time of a large `sandbox.read` folder is reported.
 
+## Amendment C (Proposed, 2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
+
+**What changes.** Decision 1 and Amendment B, 1: the restricting SIDs become the agent's SID, `Everyone`, `Users` and `RESTRICTED`
+(`S-1-5-12`), no longer the logon SID. Amendment B, 4: the refusal before start refuses a write grant to `RESTRICTED` where it refused
+one to the logon SID. Nothing else changes: the Low integrity level, the per-agent entries, the labels and the ledger stay as they are.
+
+**Why.** T100 (`docs/security/threat-model.md`), measured 2026-12-03 on WHITE with User Account Control on: a confined agent can end
+the user's normally started processes (the node, the holder, the person's shell, explorer). Their default DACL grants the logon SID
+`0x121411`, `PROCESS_TERMINATE` included; the restricting list holds the logon SID; and the Medium label (no-write-up, no-read-up) does
+not refuse `PROCESS_TERMINATE`. The logon SID was in the list because the window station and the desktop refuse a process without it.
+They grant `RESTRICTED`, the SID Windows provides for restricted tokens, the same access (`WinSta0` `0xf037f`, the `Default` desktop
+every desktop right), so the agent starts with no session object changed and no grant added.
+
+**Measured on WHITE, 2026-12-03, today's token, then this amendment's:**
+- A confined process (ConPTY, the node's own `spawn`) opens the live node, the holder and explorer for `PROCESS_TERMINATE` (opened and
+  closed, nothing ended): granted for all three today; refused for all three under this amendment.
+- `cmd`, `git` and `npm` start and work under both. PowerShell fails today ("Requested registry access is not allowed") and starts
+  under this amendment. Node's `child_process.execSync` fails with `EPERM` under both (not changed here).
+- The `agora-platform` tests pass under both, except the stop-event test: under this amendment the agent cannot create named objects in
+  the session's `Local\` namespace, so it can no longer take the name of another process's stop event. That is stricter; the test
+  states it.
+- Not measured separately, but it follows from the check: a pipe or other object that grants only the logon SID is no longer reachable
+  to an agent (stricter).
+
+**Caveats.** A process whose DACL grants `Everyone` or `Users` `PROCESS_TERMINATE` stays endable (rare; the same for any restricting
+list that holds those two). Real agents (Claude Code, Codex, a shell, PowerShell) under this amendment are not measured yet: t-799,
+white/agent-74. The T100 test gives its targets the normal desktop DACL itself: a process started from a Claude Code tool shell or
+through WMI gets a DACL without the logon SID, so the test passed falsely there before this was known.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision
