@@ -24,6 +24,9 @@ pub enum FilesError {
     },
     /// `..`, an absolute path, a symlink leading out of the worktree, or git's own directory by whatever name led there.
     OutsideRoot(String),
+    /// A folder with more entries than any answer can carry ([`MAX_LIST_ENTRIES`]): refused as the answer itself would be, without
+    /// reading the rest (t-812).
+    TooManyEntries(String),
     /// ADR-0080: the file is secret by its name (the requested path or the one it resolves to) and secret files are hidden.
     Secret(String),
     LeaseHeld {
@@ -46,6 +49,13 @@ impl FilesError {
             Self::OutsideRoot(p) => {
                 Error::new(ErrorCode::FilesOutsideRoot).with("path", p.as_str())
             }
+            // The refusal an answer above the frame gets (F1680), which this listing would have been.
+            Self::TooManyEntries(_) => Error::new(ErrorCode::NodeResourceLimit)
+                .with("resource", "response")
+                .with(
+                    "limit",
+                    i64::try_from(agora_protocol::frame::DEFAULT_MAX_PAYLOAD).unwrap_or(i64::MAX),
+                ),
             Self::Secret(p) => Error::new(ErrorCode::FilesSecret).with("path", p.as_str()),
             Self::LeaseHeld {
                 path,
@@ -138,6 +148,13 @@ pub fn disk_usage(root: &Path) -> std::io::Result<DiskUsage> {
     Ok(usage)
 }
 
+/// The most entries one listing reads (t-812). An entry of a `files.list` answer takes at least 5 bytes (its field and length, and
+/// a name's field, length and one byte), so a folder with more cannot be answered within the frame ([`DEFAULT_MAX_PAYLOAD`]) and is
+/// refused as soon as one more is seen, instead of after reading and encoding all of it.
+///
+/// [`DEFAULT_MAX_PAYLOAD`]: agora_protocol::frame::DEFAULT_MAX_PAYLOAD
+pub const MAX_LIST_ENTRIES: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD / 5;
+
 /// One directory entry. Names only: contents are listed lazily, one directory at a time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -155,6 +172,8 @@ pub struct Files {
     max_read: u64,
     /// ADR-0080: the owner's `files.show_secret`. Off by default: a secret file is refused.
     show_secret: bool,
+    /// [`MAX_LIST_ENTRIES`], smaller in tests.
+    max_entries: usize,
 }
 
 /// The points inside [`Files::write`] where a test makes the disk change under it.
@@ -241,6 +260,7 @@ impl Files {
             root,
             max_read,
             show_secret: false,
+            max_entries: MAX_LIST_ENTRIES,
         })
     }
 
@@ -330,14 +350,20 @@ impl Files {
         Ok(out)
     }
 
-    /// Entries of one directory, directories first, then by name.
+    /// Entries of one directory, directories first, then by name; [`FilesError::TooManyEntries`] once more than
+    /// [`MAX_LIST_ENTRIES`] are seen, without reading on.
     ///
     /// Listed through the folder's own handle after checking where that handle is, as [`Self::read`] does for a file: a folder
     /// swapped for a link after [`Self::resolve`]'s check would otherwise be listed wherever the link leads.
     pub fn list(&self, rel: &str) -> Result<Vec<Entry>, FilesError> {
         let dir = self.resolve(rel)?;
         let mut out = Vec::new();
+        let mut too_many = false;
         visit_inside(&self.root, &dir, |real, i| {
+            if out.len() >= self.max_entries {
+                too_many = true;
+                return ControlFlow::Break(());
+            }
             let name = i.name.to_string_lossy().into_owned();
             out.push(Entry {
                 // By the path asked for and by where a link leads (a folder `.ssh` makes what is in it secret).
@@ -352,6 +378,9 @@ impl Files {
             Inside::Outside => FilesError::OutsideRoot(rel.to_string()),
             Inside::Io(e) => io_err(rel, &e),
         })?;
+        if too_many {
+            return Err(FilesError::TooManyEntries(rel.to_string()));
+        }
         out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
         Ok(out)
     }
@@ -695,6 +724,31 @@ mod tests {
         fs::write(d.join("secret.txt"), "top secret").unwrap();
         let files = Files::open(&root, 1024).unwrap();
         (d, files)
+    }
+
+    #[test]
+    fn a_folder_with_more_entries_than_an_answer_carries_is_refused_without_reading_on() {
+        let (d, files) = setup();
+        let files = Files {
+            max_entries: 2,
+            ..files
+        };
+        let root = d.join("wt");
+        fs::create_dir_all(root.join("two")).unwrap();
+        fs::create_dir_all(root.join("three")).unwrap();
+        for n in ["a", "b"] {
+            fs::write(root.join("two").join(n), "").unwrap();
+            fs::write(root.join("three").join(n), "").unwrap();
+        }
+        fs::write(root.join("three/c"), "").unwrap();
+        assert_eq!(files.list("two").unwrap().len(), 2, "at the bound: listed");
+        let e = files.list("three").unwrap_err();
+        assert_eq!(e, FilesError::TooManyEntries("three".into()));
+        let p = e.to_protocol();
+        assert_eq!(p.code, ErrorCode::NodeResourceLimit);
+        let _ = fs::remove_dir_all(&d);
+        // The bound is below what any answer within the frame can hold: every entry encodes at least 5 bytes.
+        const { assert!(MAX_LIST_ENTRIES * 5 <= agora_protocol::frame::DEFAULT_MAX_PAYLOAD) };
     }
 
     #[test]

@@ -413,7 +413,7 @@ same scope, the text's or not: what git's raw output says for tracked files (ren
 and never waiting on a FIFO, the rest count as text; a secret file's bytes give only that one bit and are never sent). At most
 5,000; `paths_truncated` (4) says more were left out. `diff_truncated` (5) says the text was cut at 512 KiB. An older node sends
 neither: no names, and a cut judged from the text's length. When the names cannot be read the text is still answered, with none.
-`files.list` hides `.git`; `files.read` refuses
+`files.list` hides `.git`, and refuses a folder with more than 209,715 entries (`node.resource_limit`, `resource = response`, as an answer above the 1 MiB frame is: none that big could fit) without reading the rest; `files.read` refuses
 files above 512 KiB (`files.too_large`) and paths that leave the workspace, symlinks included, and links that never resolve (a missing target, a link to itself, a ring of links) (`files.outside_root`), checked again on the opened file so a link swapped in after the check is still refused.
 
 UTF-16 text (#940). A file that is UTF-16 with a byte-order mark (`FF FE` or `FE FF`; Windows PowerShell 5.1's `>` writes the
