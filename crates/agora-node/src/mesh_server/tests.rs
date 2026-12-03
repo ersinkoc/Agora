@@ -29,7 +29,7 @@ mod server_tests {
                 }
             }
         }
-        struct Link(AtomicBool);
+        struct Link(AtomicBool, AtomicU64);
         impl RemoteLink for Link {
             fn post(
                 &self,
@@ -49,6 +49,7 @@ mod server_tests {
                 run: [u8; 16],
                 done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
             ) {
+                self.1.fetch_add(1, Ordering::Relaxed);
                 assert_eq!((from, project, run), ("a1", "p", [7; 16]));
                 assert_eq!(
                     serde_json::from_str::<Value>(arguments).unwrap()["task_id"],
@@ -79,7 +80,7 @@ mod server_tests {
                 client.tool(agora_mesh::mcp::GITHUB_REPORT_TOOL,
             json!({"task_id": "t-1", "summary": "Investigated.", "operation": "issue_close"}))
             };
-        let link = Arc::new(Link(AtomicBool::new(true)));
+        let link = Arc::new(Link(AtomicBool::new(true), AtomicU64::new(0)));
         server.set_remote(link.clone());
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
         let run = Arc::new(Run {
@@ -110,6 +111,13 @@ mod server_tests {
         link.0.store(true, Ordering::Release);
         *run.id.lock().unwrap() = [8; 16];
         assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+
+        // A live run and a shared hub cannot send a report from this project's local Review board.
+        *run.id.lock().unwrap() = [7; 16];
+        server.mesh().lock().unwrap().enable_review("p");
+        let before = link.1.load(Ordering::Relaxed);
+        assert_eq!(report(&mut client)["error"]["code"], "board.unavailable");
+        assert_eq!(link.1.load(Ordering::Relaxed), before);
         drop(client);
         drop(server);
         std::fs::remove_dir_all(dir).unwrap();
@@ -1855,15 +1863,15 @@ mod server_tests {
 
     #[test]
     fn legacy_join_cannot_mark_a_review_board_shared_or_remove_its_work() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
         let dir = std::env::temp_dir().join(format!("agora-bj-review-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let server = MeshServer::new(&dir, Limits::default()).unwrap();
         let agent = AgentId::new("agent-1");
-        let mesh = server.mesh();
-        let before = {
-            let mut m = mesh.lock().unwrap();
-            m.enable_review("p");
-            m.register(AgentInfo {
+        let sock = server
+            .register(AgentInfo {
                 id: agent.clone(),
                 kind: "shell".into(),
                 node: "n".into(),
@@ -1871,18 +1879,44 @@ mod server_tests {
                 label: "agent-1".into(),
                 worktree: "/w".into(),
                 state: "idle".into(),
-            });
+            })
+            .unwrap();
+        let mesh = server.mesh();
+        let (task, before) = {
+            let mut m = mesh.lock().unwrap();
+            m.enable_review("p");
             let task = m.task_create(&agent, "Check", "", &[]).unwrap();
             m.task_claim(&agent, task.as_str()).unwrap();
             m.task_complete(&agent, task.as_str(), "Checked").unwrap();
-            m.export_tasks()
+            (task, m.export_tasks())
         };
+        let link = Arc::new(RecordingLink::default());
+        server.set_remote(link.clone());
         assert_eq!(
             server.board_join("p").unwrap_err().code,
             agora_protocol::ErrorCode::BoardUnavailable
         );
+
+        let mut client = Client::new(&sock);
+        let rows = client.tool("task_list", json!({}));
+        assert_eq!(rows[0]["task_id"], task.as_str());
+        assert_eq!(client.tool("workspace_status", json!({}))["partial"], false);
+        assert!(matches!(
+            server.board_call(&agent, "p", "task_list", &json!({})),
+            BoardRoute::Local
+        ));
         assert!(server.shares.get("p").is_none());
+        assert!(link.0.lock().unwrap().is_empty());
         assert_eq!(mesh.lock().unwrap().export_tasks(), before);
+
+        server.set_remote_allowed(false);
+        assert!(client.names().iter().any(|name| name == SUBTASK_TOOL));
+        let child = client.tool(
+            SUBTASK_TOOL,
+            json!({"title": "child", "parent_task_id": task.as_str()}),
+        );
+        assert!(child["task_id"].is_string(), "{child}");
+        drop(client);
         drop(server);
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3325,6 +3359,15 @@ mod server_tests {
         // A hub that says the project is not shared: never the node's own board.
         hub.shared.store(false, Ordering::Release);
         assert_eq!(take(&mut c)["error"]["params"]["reason"], "not_shared");
+
+        hub.shared.store(true, Ordering::Release);
+        server.mesh().lock().unwrap().enable_review("p");
+        let before = hub.asked.lock().unwrap().len();
+        assert!(!listed(&mut c));
+        let result = take(&mut c);
+        assert_eq!(result["error"]["code"], "task.pickup_off");
+        assert_eq!(result["error"]["params"]["reason"], "not_shared");
+        assert_eq!(hub.asked.lock().unwrap().len(), before);
         server.set_take_next_allowed(false);
         assert!(!listed(&mut c));
         drop(c);

@@ -1881,6 +1881,7 @@ impl Mesh {
         self.review_projects.insert(project.to_owned());
     }
 
+    /// Whether this broker is the Review writer for the project.
     pub fn review_enabled(&self, project: &str) -> bool {
         self.review_projects.contains(project)
     }
@@ -1965,10 +1966,16 @@ impl Mesh {
         }
     }
 
-    pub fn review_report(&self, id: &str, revision: u64) -> Result<TaskReviewReport, MeshError> {
+    pub fn review_report(
+        &self,
+        project: &str,
+        id: &str,
+        revision: u64,
+    ) -> Result<TaskReviewReport, MeshError> {
         let rec = self
             .tasks
             .get(&TaskId::new(id))
+            .filter(|rec| rec.project == project)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         let report = rec
             .review
@@ -1981,9 +1988,10 @@ impl Mesh {
         })
     }
 
-    /// This entry point is for the board's authenticated hub command only.
+    /// Decides a report after the board writer authenticates the reviewer.
     pub fn review_decide(
         &mut self,
+        project: &str,
         id: &str,
         revision: u64,
         reviewer: &str,
@@ -1994,6 +2002,7 @@ impl Mesh {
         let rec = self
             .tasks
             .get_mut(&tid)
+            .filter(|rec| rec.project == project)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         let stale = || MeshError::TaskReviewStale(id.into());
         let review = rec
@@ -2341,10 +2350,19 @@ mod tests {
         assert_eq!(status(&other), TaskStatus::Done);
         assert!(mesh.task_claim(&id("b"), child.as_str()).is_err());
         assert_eq!(
-            mesh.review_report(parent.as_str(), 1).unwrap().refs,
+            mesh.review_report("p", parent.as_str(), 1).unwrap().refs,
             ["ref"]
         );
-        mesh.review_decide(parent.as_str(), 1, "owner", true, 11)
+        assert!(matches!(
+            mesh.review_report("other", parent.as_str(), 1),
+            Err(MeshError::TaskUnknown(_))
+        ));
+        assert!(matches!(
+            mesh.review_decide("other", parent.as_str(), 1, "owner", true, 11),
+            Err(MeshError::TaskUnknown(_))
+        ));
+        assert!(mesh.task_claim(&id("b"), child.as_str()).is_err());
+        mesh.review_decide("p", parent.as_str(), 1, "owner", true, 11)
             .unwrap();
         mesh.task_claim(&id("b"), child.as_str()).unwrap();
     }

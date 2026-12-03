@@ -774,6 +774,7 @@ impl MeshServer {
 
     /// ADR-0039 amendment B: the hub says `project` became shared. Hands over this node's unfinished work for it (it is no longer
     /// kept here) and from now on asks the hub for the project's board calls instead of trusting an older "not shared".
+    /// A local Review board requires a durable transfer and refuses this legacy call.
     pub fn board_join(
         &self,
         project: &str,
@@ -893,6 +894,14 @@ impl MeshServer {
         project: &str,
         ask: impl FnOnce(&Arc<dyn RemoteLink>, Box<dyn FnOnce(Result<BoardReply, String>) + Send>),
     ) -> BoardRoute {
+        if self
+            .mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .review_enabled(project)
+        {
+            return BoardRoute::Local;
+        }
         let known = self.shares.get(project);
         let Some(link) = self
             .remote

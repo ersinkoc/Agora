@@ -1413,7 +1413,7 @@ impl Boards {
         let mesh = boards
             .get(project)
             .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
-        mesh.review_report(task, revision)
+        mesh.review_report(project, task, revision)
             .map_err(|e| e.to_error(&mesh.limits()))
     }
 
@@ -1430,7 +1430,7 @@ impl Boards {
         let mesh = boards
             .get_mut(project)
             .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
-        mesh.review_decide(task, revision, reviewer, accept, now_ms)
+        mesh.review_decide(project, task, revision, reviewer, accept, now_ms)
             .map_err(|e| e.to_error(&mesh.limits()))?;
         Ok(mesh.take_events())
     }
@@ -1495,7 +1495,7 @@ impl Boards {
         let mesh = guard
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
-        if review_enabled {
+        if review_enabled && !mesh.review_enabled(project) {
             mesh.enable_review(project);
         }
         self.sync(mesh, view, project, now_ms);

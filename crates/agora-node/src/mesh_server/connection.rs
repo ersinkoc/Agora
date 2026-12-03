@@ -578,8 +578,15 @@ pub(super) fn route(
     // ADR-0112: what the node offers now (the hub may have reconnected since the last line).
     let fleet = links.fleet.offered(allowed);
     s.conn.set_fleet(fleet);
-    s.conn.set_subtasks(links.subtasks_offered());
-    s.conn.set_take_next(links.take_next.offered(allowed));
+    let local_review = {
+        let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        mesh.agent_info(s.conn.agent())
+            .is_some_and(|agent| mesh.review_enabled(&agent.project))
+    };
+    s.conn
+        .set_subtasks(local_review || links.subtasks_offered());
+    s.conn
+        .set_take_next(!local_review && links.take_next.offered(allowed));
     if let Some(msg) = take_next_reply(&s.conn, text, mesh, links) {
         return Step::Reply(msg);
     }

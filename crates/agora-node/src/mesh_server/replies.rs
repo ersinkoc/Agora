@@ -23,12 +23,11 @@ pub(super) fn github_report_reply(
     {
         return None;
     }
-    let project = mesh
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .agent_info(conn.agent())?
-        .project
-        .clone();
+    let (project, local_review) = {
+        let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let project = &mesh.agent_info(conn.agent())?.project;
+        (project.clone(), mesh.review_enabled(project))
+    };
     let unavailable = || {
         tool_reply(
             &id,
@@ -38,6 +37,9 @@ pub(super) fn github_report_reply(
             ),
         )
     };
+    if local_review {
+        return Some(unavailable());
+    }
     let remote = remote.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (Some(run), Some(link)) = (connection_run, remote) else {
         return Some(unavailable());
@@ -95,7 +97,11 @@ pub(super) fn board_reply(
     }
     let (project, limits) = {
         let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
-        (m.agent_info(conn.agent())?.project.clone(), m.limits())
+        let project = &m.agent_info(conn.agent())?.project;
+        if m.review_enabled(project) {
+            return None;
+        }
+        (project.clone(), m.limits())
     };
     let known = shares.get(&project);
     let subtask = name == SUBTASK_TOOL;
@@ -263,13 +269,15 @@ pub(super) fn take_next_reply(
         return Some(off("node_policy"));
     }
     let agent = conn.agent().clone();
-    let Some(project) = mesh
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .agent_info(&agent)
-        .map(|a| a.project.clone())
-    else {
-        return Some(off("unknown_run"));
+    let project = {
+        let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(info) = mesh.agent_info(&agent) else {
+            return Some(off("unknown_run"));
+        };
+        if mesh.review_enabled(&info.project) {
+            return Some(off("not_shared"));
+        }
+        info.project.clone()
     };
     let gate = tn.gate.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let run = match gate.map(|g| g.run(&agent)) {
@@ -431,9 +439,15 @@ pub(super) fn status_reply(
         let info = m.agent_info(conn.agent())?;
         (status, info.project.clone(), info.node.clone())
     };
-    let hub = hub_status(conn.agent(), std::slice::from_ref(&project), remote, shares)
-        .pop()
-        .flatten();
+    let hub = hub_status(
+        conn.agent(),
+        std::slice::from_ref(&project),
+        mesh,
+        remote,
+        shares,
+    )
+    .pop()
+    .flatten();
     match hub {
         Some(Some(h)) => agora_mesh::awareness::merge_shared(&mut status, &h, &node),
         Some(None) => {
@@ -455,10 +469,17 @@ pub(super) fn status_reply(
 pub(super) fn hub_status(
     agent: &AgentId,
     projects: &[String],
+    mesh: &Mutex<Mesh>,
     remote: &RemoteSlot,
     shares: &Shares,
 ) -> Vec<Option<Option<Value>>> {
-    let mut out: Vec<Option<Option<Value>>> = vec![None; projects.len()];
+    let mut out: Vec<Option<Option<Value>>> = {
+        let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        projects
+            .iter()
+            .map(|project| mesh.review_enabled(project).then_some(None))
+            .collect()
+    };
     let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
         return out;
     };
@@ -466,7 +487,9 @@ pub(super) fn hub_status(
     let asked = Instant::now();
     let mut waiting = 0usize;
     for (i, project) in projects.iter().enumerate() {
-        if matches!(shares.get(project), Some((false, at)) if at.elapsed() < LOCAL_FOR) {
+        if out[i].is_some()
+            || matches!(shares.get(project), Some((false, at)) if at.elapsed() < LOCAL_FOR)
+        {
             out[i] = Some(None);
             continue;
         }
@@ -564,9 +587,10 @@ pub(super) fn list_reply(
     projects.sort();
     projects.dedup();
     projects.truncate(LIST_PROJECTS);
-    for (project, hub) in projects
-        .iter()
-        .zip(hub_status(conn.agent(), &projects, remote, shares))
+    for (project, hub) in
+        projects
+            .iter()
+            .zip(hub_status(conn.agent(), &projects, mesh, remote, shares))
     {
         match hub {
             Some(Some(h)) => {
