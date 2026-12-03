@@ -1174,6 +1174,8 @@ fn trust_refuses_a_data_folder_that_holds_none_of_a_nodes_files() {
     std::fs::write(other.join("cat.jpg"), b"x").unwrap();
     let file = root.join("notes.txt");
     std::fs::write(&file, b"x").unwrap();
+    // Only Unix adds the link below, so elsewhere it is never pushed to (Windows CI's unused-mut).
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut refused = vec![other.clone(), file.clone()];
     #[cfg(unix)]
     {
