@@ -22,6 +22,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   own root. Chain grants then narrow as documented (no root matches), but the chain can go past ADR-0119's depth 3. Every start past
   that point still needs a person's signed card. Keeping the depth (or refusing an asker the hub no longer knows that says it is a
   helper) would close it.
+- **The scripts' hub token cannot be rotated and is not listed** (t-832 session audit, 2026-12-03, **decision**, a feature).
+  `<hub dir>/token` is the owner's bearer for scripts: it never expires, sign out everywhere and a password change do not end it, and the
+  list of where the owner is signed in does not show it. Offer a command that replaces it (ending connections that use the old one) and a
+  line for it in that list.
 - **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
   query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
   returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login

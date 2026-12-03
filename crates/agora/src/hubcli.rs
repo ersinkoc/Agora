@@ -203,14 +203,24 @@ struct ClientTokens {
     sessions: Arc<HubSessions>,
 }
 
+/// Whether `token` is the file token, compared in time that does not depend on where the two differ (t-832 session audit): an
+/// early-exit compare would tell a guesser how many leading characters it has right.
+fn is_file_token(file_token: &str, token: &str) -> bool {
+    file_token.len() == token.len()
+        && file_token
+            .bytes()
+            .zip(token.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
 impl ClientAuth for ClientTokens {
     fn check(&self, token: &str) -> bool {
-        // Not constant time, but the token is 128 random bits compared once per connection; nothing to learn from timing.
-        token == self.file_token || self.sessions.check(token)
+        is_file_token(&self.file_token, token) || self.sessions.check(token)
     }
 
     fn access(&self, token: &str) -> Option<agora_hub::users::Access> {
-        if token == self.file_token {
+        if is_file_token(&self.file_token, token) {
             return Some(agora_hub::users::Access {
                 role: agora_hub::users::Role::Owner,
                 user: "owner".into(),
@@ -4017,6 +4027,23 @@ fn create_token(token_path: &Path) -> Result<String, String> {
 #[allow(clippy::unwrap_used)]
 mod notify_tests {
     use super::*;
+
+    #[test]
+    fn the_file_token_matches_only_itself_whatever_the_length_or_where_it_differs() {
+        let t = "0123456789abcdef0123456789abcdef";
+        assert!(is_file_token(t, t));
+        assert!(
+            !is_file_token(t, "1123456789abcdef0123456789abcdef"),
+            "first byte"
+        );
+        assert!(
+            !is_file_token(t, "0123456789abcdef0123456789abcdee"),
+            "last byte"
+        );
+        assert!(!is_file_token(t, &t[..31]), "a prefix");
+        assert!(!is_file_token(t, &format!("{t}0")), "longer");
+        assert!(!is_file_token(t, ""));
+    }
 
     #[test]
     fn hub_notify_rejects_newline_injection_and_preserves_unreadable_file() {
