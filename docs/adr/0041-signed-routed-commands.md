@@ -28,7 +28,7 @@ a stretch of use.
    *Annotation (t-832 F2240, 2026-12-03):* the recommended line is now `agent.start, agent.prompt, task.dispatch, terminal.input, files.write`. With the line above, a
    routed `agent.prompt` or `task.dispatch` needed no grant, yet for a terminal agent each types its text and Enter into the agent's
    terminal just as `terminal.input` does, so a compromised hub could still type into every terminal agent unsigned. The matching rule is
-   unchanged (a command is gated by its own name); ADR-0041 Amendment B (Proposed) asks whether the gate should follow the effect instead.
+   unchanged (a command is gated by its own name); Amendment A below (Proposed) asks whether the gate should follow the effect instead.
    `agora doctor` warns about a line that gates `terminal.input` but not those two (`signed-commands-typing-gap`).
 4. **Protocol (new messages and numbers only, ADR-0006).** `GrantCreate { grant_id, scope, commands[], expires_at_ms, signer_device_id,
    signature }` as a new routed command, answered with `Empty` or the error; `CommandRequest` is unchanged. A grant created through the
@@ -69,3 +69,46 @@ a stretch of use.
   speaks for the user, and gives the node nothing it can check for a routed command.
 - **Make the line default to the recommendation**: safer by default, but it would break every existing install on upgrade; a later ADR can flip
   the default once the console flow exists.
+
+## Amendment A. The gate follows the effect: typing into a terminal, whatever command carries it
+
+Status: Proposed
+Date: 2026-12-03
+
+Proposed by agent-86 with agent-113's recommendation, from t-832 F2240. The maintainer decides; nothing is built before.
+
+**The gap.** Decision 2 gates a routed command by its own name. Three commands have the same effect on a terminal agent:
+`terminal.input` writes bytes to its terminal; `agent.prompt` types its text and Enter into the same terminal (`control::execute`,
+`task_dispatch::type_prompt`); `task.dispatch` claims a task and pastes its prompt there. An owner who gates `terminal.input` means
+"nobody types into my terminals unsigned", but a line that names only `terminal.input` (the recommended line until 2026-12-03) leaves
+the other two free, so a compromised hub types through them. The recommended line now lists all three and `agora doctor` warns about a
+line that does not (decision 3's annotation), but the rule itself still follows names.
+
+**What changes.**
+1. An **effect class** "terminal input": `terminal.input`, `agent.prompt` sent to a terminal agent, and `task.dispatch` (its prompt is
+   typed into a terminal agent the same way). A `signed_commands` line that names any member of the class (or a pattern that matches
+   one: `terminal.*`, `agent.*`, `*`) gates every member.
+2. A grant covers the class the same way: a live grant whose commands name any member covers each member for its scope, so the one
+   grant the window asks for ("Allow typing into this agent for 1 hour", annotation #810) covers a prompt to that agent too. The signed
+   bytes (`agora-grant-v1`) are unchanged; only what a grant's command list is matched against widens to the class, and only on a node
+   that has this amendment.
+3. `agent.prompt` to an **adapter** agent (its prompt goes through its adapter's protocol, not a terminal) is not in the class: it is
+   gated by its own name as today.
+4. `GrantList` and `agora doctor` show the class as the commands it stands for, so the owner sees what a line or a grant really covers.
+
+**Compatibility.** A line that names only `terminal.input` now also refuses unsigned `agent.prompt` (to a terminal agent) and
+`task.dispatch`: a tightening. A window that sent prompts freely to such a node gets `approval.grant_required` (`command =
+agent.prompt`) and asks for a grant, as it already does for typing; nothing is widened anywhere. A line that names only `agent.prompt`
+now also gates `terminal.input` and `task.dispatch`, the same tightening the other way. A node without a `signed_commands` line, and
+one with `*`, behave as before.
+
+**The team default** (ADR-0049) already lists all three, so a node in team mode changes only in what one grant covers (2): a limited
+device's grant for typing into an agent of its project then also covers prompts and dispatches to that agent, which today need it to
+list each. Its project limits are unchanged.
+
+**Threat-model effect.** T1: "a compromised hub can still start and drive agents" holds only for what the owner left unlisted; with
+this amendment, gating any form of typing gates them all, so a hub cannot type into a terminal agent unsigned through another command.
+The F2240 note in the signed-commands section is replaced by a sentence naming the class.
+
+**Cost.** One mapping on the node (name to class), used by the gate and by grant matching; the doctor warning becomes unneeded and
+goes; tests for each member against a line and a grant naming each other member.
