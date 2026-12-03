@@ -1116,7 +1116,14 @@ fn the_account_list_is_signed_for_its_kind_and_refused_to_a_limited_device() {
                 .to_vec(),
         }),
     };
-    let g = grants(&key);
+    // K17: only one of the owner's own devices reads the account list; a trusted device without the mark is refused.
+    let unmarked = grants(&key)
+        .accounts_action(&ask("codex", "codex", "accounts", &n(9)), 100_000)
+        .unwrap_err();
+    assert_eq!(unmarked.code, agora_protocol::ErrorCode::AuthForbidden);
+    assert_eq!(unmarked.params.get("action"), Some(&"accounts".into()));
+    let trust = owners_file("accounts", &[("browser", &key, true)]);
+    let g = grants(&key).with_owner_file(trust.clone());
     assert!(g
         .accounts_action(&ask("codex", "codex", "accounts", &n(1)), 100_000)
         .is_ok());
@@ -1152,6 +1159,7 @@ fn the_account_list_is_signed_for_its_kind_and_refused_to_a_limited_device() {
         .unwrap_err();
     assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
     assert_eq!(e.params.get("action"), Some(&"accounts".into()));
+    let _ = std::fs::remove_dir_all(trust.parent().unwrap());
 }
 
 #[test]

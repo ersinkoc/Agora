@@ -537,8 +537,8 @@ impl Grants {
 
     /// ADR-0134 decision 4 (M3.10): checks an `AgentAccounts` the hub routed here: a device this node trusts signed exactly it (over
     /// `directory-action-v1` with the operation `accounts` and the kind), unexpired and at most 5 minutes ahead, with a new nonce. The
-    /// accounts are the owner's, so a device the owner limited to some projects is refused (`auth.forbidden`, `action: accounts`). A grant
-    /// never stands in for the signature.
+    /// accounts are the owner's, so a device the owner limited to some projects, or one not marked as the owner's own (K17), is refused
+    /// (`auth.forbidden`, `action: accounts`). A grant never stands in for the signature.
     pub fn accounts_action(&self, q: &v1::AgentAccounts, now: u64) -> Result<(), Error> {
         self.account_query("accounts", &q.kind, q.authorization.as_ref(), now)
     }
@@ -598,9 +598,14 @@ impl Grants {
         // ADR-0149 decision 3 (t-832 F1): the default login is the owner's to read, and the node checks that itself rather than leave it
         // to the hub ("the hub cannot widen node policy"): only a device marked as the owner's own. Another person's device trusted with
         // `--include-others`, or an endorsed one, is refused even without a project limit, and so is a co-owner's (the open
-        // "Co-owners and the hub record" decision covers both).
-        if operation != "accounts" && !self.is_owner_device(&a.device_id) {
-            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "default_login"));
+        // "Co-owners and the hub record" decision covers both). K17 (the maintainer, 2026-12-03): the account list follows the same rule.
+        if !self.is_owner_device(&a.device_id) {
+            let action = if operation == "accounts" {
+                "accounts"
+            } else {
+                "default_login"
+            };
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", action));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|NonceSpent| bad())

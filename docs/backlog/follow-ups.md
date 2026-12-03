@@ -52,10 +52,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `<hub dir>/token` is the owner's bearer for scripts: it never expires, sign out everywhere and a password change do not end it, and the
   list of where the owner is signed in does not show it. Offer a command that replaces it (ending connections that use the old one) and a
   line for it in that list.
-- **The account list has the owner-check shape the default login had** (t-832, from F1, 2026-12-03). The ADR-0134 `AgentAccounts`
-  query is answered to any trusted device with no project limit, not only the owner's own: the owner check rests on the hub. It
-  returns account labels and statuses only (no provider email or other personal data), so it was left as it is; the default login
-  (ADR-0149) now checks the owner mark on the node. Decide whether the account list should too (same `Grants::account_query`).
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
