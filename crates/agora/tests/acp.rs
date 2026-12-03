@@ -1671,6 +1671,129 @@ fn a_paste_into_a_program_that_does_not_read_never_holds_the_dispatch_call() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The t-814 follow-up: a program that ends while a write into its terminal is blocked (it never read its input) does not leave the
+/// terminal's input line waiting forever (on Linux the kernel never wakes such a write): the line goes on, and a dispatch paste queued
+/// behind the blocked write gives its task back. A 200 KB prompt in lines blocks the line (past every system's input buffer, and in
+/// lines so a terminal in line mode keeps them); the dispatch is pasted after it; the program ends after 4 s. Where the system lists a
+/// process's threads, the line's thread is shown to end too (the task alone could be given back by the agent's end).
+#[test]
+fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
+    let Some((home, node)) = node_with_acp("dies-blocked") else {
+        return;
+    };
+    // Takes a paste, has no detection rules, never reads its input, and ends after 4 s.
+    let script = home.join("term-dies.script.toml");
+    std::fs::write(
+        &script,
+        "[[frame]]\ntext = \"\\u001b[?2004hready\"\ndelay_ms = 4000\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("manifests/term-dies.toml"),
+        format!(
+            "kind = \"term-dies\"\ndisplay_name = \"T\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{:?}, \"--script\", {:?}]\n",
+            fake_agent(),
+            script.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let author = started_agent(&home);
+    let task = created(&answer(
+        &home,
+        &author,
+        r#"mcp task_create {"title":"after the block","detail":"small"}"#,
+        |t| t.contains("task_id"),
+    ));
+    let mut c = Client::connect(&home.join("node.sock")).unwrap();
+    let project = match c
+        .call(Cmd::ProjectList(v1::ProjectList {}))
+        .unwrap()
+        .unwrap()
+        .result
+    {
+        Some(v1::command_ok::Result::ProjectList(p)) => p.projects[0].project_id.clone(),
+        other => panic!("{other:?}"),
+    };
+    let dying = started_terminal(&home, "term-dies", "");
+    let started = Instant::now();
+    // The line blocks on this write: the program never reads.
+    let prompted = c
+        .call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: dying.clone(),
+            text: format!("{}\n", "x".repeat(99)).repeat(2000),
+        }))
+        .unwrap();
+    assert!(prompted.is_ok(), "{prompted:?}");
+    let end = Instant::now() + Duration::from_secs(3);
+    let answer = loop {
+        let r = c
+            .call(Cmd::TaskDispatch(v1::TaskDispatch {
+                project_id: project.clone(),
+                task_id: task.clone(),
+                agent_id: dying.clone(),
+                by_user: String::new(),
+                dispatch_ref: Vec::new(),
+            }))
+            .unwrap();
+        match r {
+            // Retried while the program's first frame (which turns bracketed paste on) is still on its way.
+            Err(e) if e.code == "protocol.capability_missing" && Instant::now() < end => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            r => break r,
+        }
+    };
+    assert!(answer.is_ok(), "{answer:?}");
+    assert!(
+        started.elapsed() < Duration::from_secs(4),
+        "dispatched before the program ended"
+    );
+    assert_eq!(
+        task_state(&home, &author, &task),
+        ("claimed".to_string(), Some(dying.clone()))
+    );
+    // The program ends; the blocked write ends with it, the paste behind it fails, and the task is given back.
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (state, _) = task_state(&home, &author, &task);
+        if state == "open" {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the task was never given back (the line is still blocked?): {state}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    // And the terminal's input line itself ended: no thread of the node is left writing into the ended terminal (read from the node's
+    // thread names where the system lists them; the only terminal here is this one).
+    let tasks = format!("/proc/{}/task", node.0.id());
+    if std::path::Path::new(&tasks).exists() {
+        let lines = || {
+            std::fs::read_dir(&tasks)
+                .map(|d| {
+                    d.flatten()
+                        .filter(|t| {
+                            std::fs::read_to_string(t.path().join("comm"))
+                                .is_ok_and(|n| n.trim() == "agora-input-lin")
+                        })
+                        .count()
+                })
+                .unwrap_or(0)
+        };
+        let end = Instant::now() + Duration::from_secs(10);
+        while lines() > 0 {
+            assert!(
+                Instant::now() < end,
+                "the input line's thread outlived its terminal"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    drop(node);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// ADR-0111: the value the fake ACP agent's `cut-secret` tool output holds (`agora_fake_agent::acp::CUT_SECRET`).
 const CUT_SECRET: &str = "violet otter juniper maple quartz";
 

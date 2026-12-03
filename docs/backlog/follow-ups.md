@@ -39,12 +39,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   step 3), measured first: (b) take the logon SID out of the restricting list and grant the agent's SID on its own console and
   desktop instead, which closes every outside process; (a) as a fallback, the node and the holder set their own DACL without
   `PROCESS_TERMINATE` for the logon SID, which closes only those two. The test stays red until then.
-- **A write blocked on a full terminal may outlive its program** (t-814, 2026-12-03). On Linux a write into a PTY master that blocks
-  because the program does not read was seen never to return after the program ended (no process held the slave; the writer stayed
-  in `wait_woken`), likely the kernel's woken writer finding the slave not yet closed and sleeping again. So a terminal's input line
-  (`terminal::InputLine`), or the person's keys written then, can keep one thread past its terminal. The tick and the calls no longer
-  wait for it (t-814). Options: write with `poll` and a deadline in `agora-platform`'s `write_input`, or end the line's write when
-  the terminal ends (close the master after the actor ends). Measure on macOS too.
 - **A cut request can be approved unread** (4f8e32577 review, 2026-12-02). An agent's request detail past 4 KiB (the ACP bridge's
   past 300 bytes) ends in "…" on the card, so an agent could pad harmless text and put what matters after it. A cut is visible, but
   the person cannot read what they approve. Decide: offer only ONCE on a cut request, keep head and tail (`cap_middle`, though

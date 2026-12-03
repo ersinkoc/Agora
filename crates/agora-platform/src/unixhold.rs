@@ -760,6 +760,9 @@ struct HeldPty {
 struct HeldShared {
     /// The node is stopping and leaves the agent running: nothing ends it from here on.
     detached: std::sync::atomic::AtomicBool,
+    /// The input writer the agent's end (or the node letting go) interrupts, as for an agent the node started
+    /// ([`crate::unix::WriterSlot`]).
+    slot: Arc<crate::unix::WriterSlot>,
     /// Ends the reader's wait (the write end of a pipe the reader polls with the master).
     wake: File,
 }
@@ -794,10 +797,13 @@ pub fn held_pty(
     pid: u32,
     control: Arc<dyn HeldControl>,
 ) -> io::Result<Box<dyn crate::Pty>> {
+    crate::unix::install_interrupt_handler();
     let master = master.into_file()?;
     let (wake_r, wake_w) = wake_pipe()?;
     let mut read_side = master.try_clone()?;
     let (tx, output) = std::sync::mpsc::sync_channel::<Vec<u8>>(HELD_QUEUE);
+    let slot = Arc::new(crate::unix::WriterSlot::default());
+    let ends = Arc::clone(&slot);
     let reader = std::thread::Builder::new()
         .name("agora-held-pty-reader".into())
         .spawn(move || {
@@ -819,6 +825,8 @@ pub fn held_pty(
                     Ok(None) | Err(_) => break,
                 }
             }
+            // The agent's terminal ended, or the node lets go of it: a write blocked on it never ends by itself.
+            ends.end();
         })?;
     Ok(Box::new(HeldPty {
         master,
@@ -827,6 +835,7 @@ pub fn held_pty(
         output,
         shared: Arc::new(HeldShared {
             detached: std::sync::atomic::AtomicBool::new(false),
+            slot,
             wake: File::from(wake_w),
         }),
         reader: Some(reader),
@@ -847,7 +856,7 @@ impl crate::Pty for HeldPty {
     }
 
     fn write_input(&mut self, bytes: &[u8]) -> io::Result<()> {
-        io::Write::write_all(&mut self.master, bytes)
+        self.shared.slot.write(&mut self.master, bytes)
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
@@ -878,6 +887,9 @@ impl crate::Pty for HeldPty {
                 // The holder is gone: the agent's own end cannot be known.
                 Err(_) => Some(LOST),
             };
+            if self.status.is_some() {
+                self.shared.slot.end();
+            }
         }
         Ok(self.status)
     }
@@ -935,7 +947,7 @@ struct HeldControlOps {
 impl crate::PtyControlOps for HeldControlOps {
     fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
         let mut f = self.input.lock().unwrap_or_else(|e| e.into_inner());
-        io::Write::write_all(&mut *f, bytes)
+        self.shared.slot.write(&mut f, bytes)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
@@ -1241,6 +1253,46 @@ mod tests {
         {
             assert!(std::time::Instant::now() < end);
         }
+    }
+
+    /// The t-814 follow-up, held mode: a write blocked on a held terminal whose program never reads ends when the program does (the
+    /// node's reader sees the end), though the holder still has its own copy of the master.
+    #[test]
+    fn a_write_blocked_on_a_held_terminal_ends_when_its_program_ends() {
+        let mut line = vec![b'x'; 99];
+        line.push(b'\n');
+        let lines = line.repeat(2700);
+        let mut t = HeldTerminal::start(&sh_config("exec sleep 600")).unwrap();
+        let pty = held_pty(t.handle().unwrap(), t.pid(), Arc::new(Quiet)).unwrap();
+        let control = pty.control().unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = done_tx.send(control.write_input(&lines));
+        });
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "the write is blocked while the program does not read"
+        );
+        // SAFETY: a plain kill of this test's own child's group.
+        unsafe { libc::kill(-(t.pid() as libc::pid_t), libc::SIGKILL) };
+        // The output is taken as the node's terminal actor takes it, until the terminal's end closes it.
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        let mut closed = false;
+        while std::time::Instant::now() < end {
+            if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) =
+                pty.output().recv_timeout(Duration::from_millis(50))
+            {
+                closed = true;
+                break;
+            }
+        }
+        assert!(closed, "the held terminal's output ended");
+        let result = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the blocked write ended with its program");
+        assert!(result.is_err(), "{result:?}");
+        let _ = t.try_wait();
+        drop(pty);
     }
 
     /// Letting go of a held terminal ends its read and closes the node's copy of the master (a copy that kept reading would take output

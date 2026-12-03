@@ -153,6 +153,32 @@ are tracked on #1150.
 Not measured yet: binary size with web assets and process start (exec) in the cold-start figure. Real-browser frame times with
 many panes (M1.3) are in "Many panes in a real browser" below.
 
+### A write into a terminal whose program ended (t-814 follow-up, 2026-12-03, Linux 7.0)
+
+A prompt, a paste or a person's keys are written to the terminal's master on the terminal's input line (or the caller's thread for
+keys). When the program does not read, the write blocks; measured with a 270 KB write of lines into `sleep`, the blocked writer is
+**not** woken when the program ends: not by its end (reaped or not), a `SIGHUP` to its session, closing the master from another thread,
+or `tcflush`. Afterwards `poll` reports `POLLHUP` and a non-blocking write gets `EAGAIN`, but a blocking write sleeps on forever (one
+thread per terminal that hung). Polling before each chunk does not close it (`POLLOUT` was reported once while the next write still
+could not go), and `O_NONBLOCK` on the master is shared with its reader (and the holder's copy). A signal does end it: with a handler
+installed without `SA_RESTART`, `write(2)` returns the count written (15,872 bytes in the probe). On macOS (27.2.1, arm64, measured by
+mac/agent-40 with the same probe, twice) the blocked write returns `EIO` by itself when the program ends (after 1,022 bytes, the size
+of its input queue), so the signal is needed on Linux and harmless on macOS.
+
+So `agora-platform`'s `WriterSlot` (unix.rs, used by `unixhold.rs` too) records the writing thread, and the terminal's end (the reader
+sees it, or the child is reaped, or the node lets a held one go) makes later writes fail at once and sends `SIGURG` with
+`pthread_kill` to that thread only, every 20 ms up to 5 s, until it has left the write. Why `SIGURG`: its default action is to ignore,
+and nothing in Agora or its dependencies uses it (no out-of-band socket data, no `F_SETOWN`, no `O_ASYNC`; `signal-hook` only names it);
+the no-op handler is installed once, by the first terminal the node starts, only in the node's process. Why no `SA_RESTART`: a
+restarted write would block again. A `SIGURG` sent to the whole node from outside costs at most an `EINTR` in one thread: std's
+`read_exact`, `write_all`, `read_to_end`, `read_line`, `accept`, `connect`, `waitpid`, `sleep` and its locks retry it, tokio's
+reactor does, and the node's own loops on sockets retry it (the PTY readers, the control server and client, the preview relay, the
+record fetch); reads of regular files are not interrupted.
+
+Hot path: the writer stores and loads atomics around its `write(2)` (no lock, no allocation; the thread id is cleared before it leaves
+and it waits only while a signal to it is being sent). Keystroke to echo, `agora-bench footprint` p95 on blackview, three runs each:
+0.040 / 0.048 / 0.040 ms before, 0.039 / 0.040 / 0.040 ms after.
+
 ## 2. Tactics
 
 ### Data path

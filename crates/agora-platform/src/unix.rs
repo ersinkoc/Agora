@@ -59,6 +59,8 @@ struct UnixPty {
     exited: bool,
     /// Set once the child is reaped; shared with [`UnixControl`] so a late `kill` cannot hit a recycled pid.
     reaped: Arc<AtomicBool>,
+    /// The input writer the program's end interrupts ([`WriterSlot`]); shared with every [`UnixControl`] and the reader.
+    slot: Arc<WriterSlot>,
 }
 
 /// [`crate::PtyControl`] over duplicated master descriptors.
@@ -68,12 +70,125 @@ struct UnixControl {
     master: File,
     pid: u32,
     reaped: Arc<AtomicBool>,
+    slot: Arc<WriterSlot>,
+}
+
+/// The signal that ends an input write blocked on a terminal whose program is gone: `SIGURG`, whose default action is to ignore it,
+/// which nothing in Agora or its dependencies uses (no out-of-band socket data, no `F_SETOWN`, no `O_ASYNC`), with a handler that does
+/// nothing, installed **without `SA_RESTART`** so the blocked `write(2)` returns (with the count written, or `EINTR`) instead of being
+/// restarted. It is only ever sent with `pthread_kill` to the thread recorded in a [`WriterSlot`]. One sent to the whole process
+/// (`kill -URG`) reaches some thread, whose interrupted system call returns `EINTR`: std's `read_exact`/`write_all` and Agora's own loops
+/// retry it, and `poll` callers here treat it as a wakeup with nothing ready.
+pub(crate) const INTERRUPT_SIGNAL: libc::c_int = libc::SIGURG;
+
+extern "C" fn on_interrupt(_: libc::c_int) {}
+
+/// Installs the no-op [`INTERRUPT_SIGNAL`] handler once (on the first terminal started).
+pub(crate) fn install_interrupt_handler() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a zeroed sigaction is valid to fill; the handler is an `extern "C"` function that touches nothing (async-signal-safe);
+        // no SA_RESTART on purpose (see INTERRUPT_SIGNAL).
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = on_interrupt as extern "C" fn(libc::c_int) as *const () as usize;
+            libc::sigemptyset(&mut sa.sa_mask);
+            sa.sa_flags = 0;
+            libc::sigaction(INTERRUPT_SIGNAL, &sa, std::ptr::null_mut());
+        }
+    });
+}
+
+/// The input writer of one terminal, which the end of its program interrupts (the t-814 follow-up, measured on Linux 7.0): a write
+/// blocked on a full PTY master is **not** woken when the program ends (nor by closing the master, a `SIGHUP` to the session or a
+/// flush): the kernel wakes it before the slave's count drops, it sees the slave still open and sleeps again, forever. Only a signal
+/// to the writing thread ends it. (macOS ends such a write with `EIO` by itself, measured; the signal is harmless there.) So a write records its thread here; when the program ends ([`Self::end`]: the reader saw the end,
+/// or the child was reaped) a later write fails at once and a write in progress is interrupted until it has left.
+///
+/// Hot path (every keystroke): two atomic stores and one atomic load around the write, one load per `write(2)`; no lock, no
+/// allocation. The thread id is cleared before the writer leaves and the writer then waits for a signal being sent to it to be done
+/// (`sending`), so a signal never targets a thread that may have ended (`SeqCst` on both sides: a store then a load each).
+#[derive(Default)]
+pub(crate) struct WriterSlot {
+    /// `pthread_self()` of the thread inside [`Self::write`], or 0.
+    thread: std::sync::atomic::AtomicUsize,
+    /// A signal is being sent to the recorded thread.
+    sending: AtomicBool,
+    /// The program ended: no write goes through any more.
+    ended: AtomicBool,
+}
+
+impl WriterSlot {
+    /// Writes all of `bytes` to `f`, unless the program ends first: then `BrokenPipe`. Call with the terminal's input lock held, so one
+    /// thread at a time is inside.
+    pub(crate) fn write(&self, f: &mut File, mut bytes: &[u8]) -> io::Result<()> {
+        // SAFETY: pthread_self has no preconditions.
+        let me = unsafe { libc::pthread_self() } as usize;
+        self.thread.store(me, Ordering::SeqCst);
+        let result = loop {
+            if bytes.is_empty() {
+                break Ok(());
+            }
+            if self.ended.load(Ordering::SeqCst) {
+                break Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "the terminal's program ended",
+                ));
+            }
+            match f.write(bytes) {
+                Ok(0) => break Err(io::ErrorKind::WriteZero.into()),
+                Ok(n) => bytes = &bytes[n..],
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => break Err(e),
+            }
+        };
+        self.thread.store(0, Ordering::SeqCst);
+        while self.sending.load(Ordering::SeqCst) {
+            std::hint::spin_loop();
+        }
+        result
+    }
+
+    /// The program ended: later writes fail at once, and a write in progress is interrupted (every 20 ms, from a thread of its own, up to
+    /// 5 s) until it has left. Idempotent.
+    pub(crate) fn end(self: &Arc<Self>) {
+        if self.ended.swap(true, Ordering::SeqCst) || self.thread.load(Ordering::SeqCst) == 0 {
+            return;
+        }
+        let slot = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("agora-pty-unstick".into())
+            .spawn(move || {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                while std::time::Instant::now() < until {
+                    if !slot.interrupt() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+            });
+    }
+
+    /// Sends [`INTERRUPT_SIGNAL`] to the thread inside [`Self::write`]; false when there is none.
+    fn interrupt(&self) -> bool {
+        self.sending.store(true, Ordering::SeqCst);
+        let t = self.thread.load(Ordering::SeqCst);
+        if t != 0 {
+            // SAFETY: `t` is a live thread: it clears `thread` and then waits while `sending` is set before it leaves `write`, and
+            // `sending` was set before `t` was read.
+            unsafe {
+                libc::pthread_kill(t as libc::pthread_t, INTERRUPT_SIGNAL);
+            }
+        }
+        self.sending.store(false, Ordering::SeqCst);
+        t != 0
+    }
 }
 
 impl crate::PtyControlOps for UnixControl {
     fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
         let mut f = self.input.lock().unwrap_or_else(|e| e.into_inner());
-        f.write_all(bytes)
+        self.slot.write(&mut f, bytes)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> io::Result<()> {
@@ -654,19 +769,29 @@ pub(crate) fn start_child(
 
 /// The consumer-side reader thread of an ordinary [`UnixPty`].
 fn start_reader(child: Child, writer: File) -> io::Result<Box<dyn Pty>> {
+    install_interrupt_handler();
     let mut read_side = writer.try_clone()?;
     let (tx, output) = sync_channel::<Vec<u8>>(QUEUE);
     let mut child = child;
+    let slot = Arc::new(WriterSlot::default());
+    let ends = Arc::clone(&slot);
     let reader = std::thread::Builder::new()
         .name("agora-pty-reader".into())
         .spawn(move || {
             let mut buf = vec![0u8; CHUNK];
             // EIO (Linux) or 0 (macOS) means the slave side closed: the process is gone.
-            while let Ok(n) = read_side.read(&mut buf) {
-                if n == 0 || tx.send(buf[..n].to_vec()).is_err() {
-                    break;
+            loop {
+                match read_side.read(&mut buf) {
+                    Ok(n) if n > 0 && tx.send(buf[..n].to_vec()).is_ok() => {}
+                    // A signal (ours, or one sent to the whole process) is not the end.
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Ok(0) | Err(_) => break,
+                    // Nobody takes the output any more (the terminal was dropped): not the program's end.
+                    Ok(_) => return,
                 }
             }
+            // Nothing can read the terminal's input any more: a write blocked on it never ends by itself.
+            ends.end();
         })
         .inspect_err(|_| {
             // The child is already running: do not leave it behind (or as a zombie) when the reader cannot start.
@@ -680,6 +805,7 @@ fn start_reader(child: Child, writer: File) -> io::Result<Box<dyn Pty>> {
         reader: Some(reader),
         exited: false,
         reaped: Arc::new(AtomicBool::new(false)),
+        slot,
     }))
 }
 
@@ -689,7 +815,7 @@ impl Pty for UnixPty {
     }
 
     fn write_input(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.writer.write_all(bytes)
+        self.slot.write(&mut self.writer, bytes)
     }
 
     fn resize(&mut self, cols: u16, rows: u16) -> io::Result<()> {
@@ -714,6 +840,7 @@ impl Pty for UnixPty {
         if s.is_some() {
             self.exited = true;
             self.reaped.store(true, Ordering::Release);
+            self.slot.end();
         }
         Ok(s)
     }
@@ -722,6 +849,7 @@ impl Pty for UnixPty {
         let s = status(self.child.wait()?);
         self.exited = true;
         self.reaped.store(true, Ordering::Release);
+        self.slot.end();
         Ok(s)
     }
 
@@ -732,6 +860,7 @@ impl Pty for UnixPty {
                 master: self.writer.try_clone()?,
                 pid: self.child.id(),
                 reaped: Arc::clone(&self.reaped),
+                slot: Arc::clone(&self.slot),
             }),
         })
     }
@@ -755,6 +884,7 @@ impl Drop for UnixPty {
         }
         let _ = self.child.wait();
         self.reaped.store(true, Ordering::Release);
+        self.slot.end();
         // Do not join the reader: a descendant that outlived the group could keep the PTY open.
         drop(self.reader.take());
     }
@@ -2239,5 +2369,81 @@ mod refused_tests {
         for other in [libc::ECONNREFUSED, libc::ETIMEDOUT, libc::ENETUNREACH] {
             assert!(!crate::connect_refused_by_system(&raw(other)), "{other}");
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod writer_slot_tests {
+    use std::sync::mpsc::channel;
+    use std::time::{Duration, Instant};
+
+    use crate::PtyConfig;
+
+    /// 270 KB of 100-byte lines: past every system's terminal input buffer, in lines so even a terminal in line mode keeps them.
+    fn lines() -> Vec<u8> {
+        let mut line = vec![b'x'; 99];
+        line.push(b'\n');
+        line.repeat(2700)
+    }
+
+    fn sleeper() -> PtyConfig {
+        PtyConfig {
+            argv: vec!["sh".into(), "-c".into(), "exec sleep 600".into()],
+            cwd: None,
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            cols: 80,
+            rows: 24,
+            limits: crate::ProcessLimits::default(),
+            sandbox: None,
+            identity: None,
+            env_remove: Vec::new(),
+        }
+    }
+
+    /// The t-814 follow-up: a write blocked on a terminal whose program never reads is not woken by the kernel when the program ends.
+    /// The terminal's end interrupts it: the write returns an error, within a bound, and a later write fails at once. Before that, a
+    /// signal that is not the end (one sent to the whole process lands on the writer, say) is retried and changes nothing.
+    #[test]
+    fn a_write_blocked_on_a_terminal_ends_when_its_program_ends() {
+        let mut pty = super::spawn(&sleeper()).unwrap();
+        let control = pty.control().unwrap();
+        let (tid_tx, tid_rx) = channel();
+        let (done_tx, done_rx) = channel();
+        let writer = control.clone();
+        std::thread::spawn(move || {
+            // SAFETY: pthread_self has no preconditions.
+            let _ = tid_tx.send(unsafe { libc::pthread_self() } as usize);
+            let _ = done_tx.send(writer.write_input(&lines()));
+        });
+        let tid = tid_rx.recv().unwrap();
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "the write is blocked while the program does not read"
+        );
+        // A stray signal on the writer while the program lives: retried, still blocked.
+        // SAFETY: the writer thread is alive (it has not sent its result).
+        unsafe { libc::pthread_kill(tid as libc::pthread_t, super::INTERRUPT_SIGNAL) };
+        assert!(
+            done_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "a signal that is not the end is retried"
+        );
+        // The program ends: the write returns, an error.
+        let started = Instant::now();
+        pty.kill().unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        while pty.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < end, "never reaped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let result = done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the blocked write ended with its program");
+        assert!(result.is_err(), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // A later write fails at once.
+        let t = Instant::now();
+        assert!(control.write_input(b"after").is_err());
+        assert!(t.elapsed() < Duration::from_millis(500));
     }
 }

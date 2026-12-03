@@ -422,7 +422,9 @@ fn from_target(c: &Conn, mut tcp: TcpStream) {
             Err(e)
                 if matches!(
                     e.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                        | std::io::ErrorKind::Interrupted
                 ) => {}
             Err(_) => return c.end(Some(Reason::TargetGone)),
         }

@@ -133,6 +133,7 @@ pub fn fetch_record(host_port: &str, group_id: &str, wait: Duration) -> Option<H
             }
             // The hub closes after its answer; a TLS end without close_notify is read as the end too.
             Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => return None,
         }
     }
