@@ -342,6 +342,17 @@ describe('what has to be read has no Allow', () => {
     await wait(ATTENTION_DWELL_MS + 100);
     expect(card()!.textContent).toContain('A new machine wants to join');
   });
+  it('says when its card is on screen, and not for a request put off with Later (the address card waits only meanwhile)', async () => {
+    const onCardShown = vi.fn();
+    mount(list(ask('r1')), { onCardShown });
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()).not.toBeNull();
+    expect(onCardShown).toHaveBeenLastCalledWith(true);
+    click('Later');
+    await wait(ATTENTION_DWELL_MS + 100);
+    expect(card()).toBeNull();
+    expect(onCardShown).toHaveBeenLastCalledWith(false);
+  });
   it('an agent that waits in its terminal has no card; the banner carries it', async () => {
     mount(attentionList([], [agent]));
     await wait(1000);

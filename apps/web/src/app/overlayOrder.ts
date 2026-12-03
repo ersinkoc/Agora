@@ -10,6 +10,7 @@ export function floatingPairOf<T>(cards: readonly T[] | undefined, showsHome: bo
 /** The key of the "needs you" item the floating card already shows in full, so the attention layer opens no card for it. */
 export const shownInFullKey = (floating: { id: string } | undefined): string | undefined => (floating ? `pair:${floating.id}` : undefined);
 
-/** The address card waits while a machine asks to join or an agent's request waits for an answer: it comes after them, and never
- *  covers an Allow. An agent that only waits in its terminal does not hold it back. */
-export const addressCardWaits = (pairRequests: number, approvals: number): boolean => pairRequests > 0 || approvals > 0;
+/** The address card waits only while a request is on screen as a dialog: a request to join floating over the window, or the "needs
+ *  you" card (or its Review) open. A request put off with Later, or one that only waits in a list, does not hold it back, so a forgotten
+ *  request cannot keep it away for good. */
+export const addressCardWaits = (floating: boolean, attentionCardOpen: boolean): boolean => floating || attentionCardOpen;

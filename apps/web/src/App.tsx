@@ -187,6 +187,8 @@ export function App() {
   const [signInLater, setSignInLater] = useState<Set<string>>(new Set());
   // ADR-0086 step 2: the hub record the hub would publish next, for the owner to confirm, and the drafts put off for now.
   const [recordDraft, setRecordDraft] = useState<HubRecord>();
+  // Whether the attention layer has its card (or a Review from it) open: the address card waits only for that (app/overlayOrder.ts).
+  const [attentionCardOpen, setAttentionCardOpen] = useState(false);
   const [recordLater, setRecordLater] = useState<Set<string>>(new Set());
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
@@ -1120,7 +1122,7 @@ export function App() {
       {floatingPair && pairing.ui && <PairRequest key={floatingPair.id} request={floatingPair} offline={pairing.ui.offline} onAnswer={(a, r) => pairing.ui!.onAnswer(floatingPair, a, r)} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
-      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} shownInFull={shownInFullKey(floatingPair)} onResolve={answerRequest} onReview={reviewAttention} />
+      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} shownInFull={shownInFullKey(floatingPair)} onCardShown={setAttentionCardOpen} onResolve={answerRequest} onReview={reviewAttention} />
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
@@ -1138,7 +1140,7 @@ export function App() {
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
       {/* The address card waits while a machine asks to join or a request waits for an answer: one at a time, and it never covers an
           Allow (real-machine run 2026-12-03, F2; app/overlayOrder.ts). */}
-      {recordOwner && changes && !waiting[0] && !shownSignIn && !addressCardWaits(pairing.ui?.cards.length ?? 0, approvalsNow.length) && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
+      {recordOwner && changes && !waiting[0] && !shownSignIn && !addressCardWaits(!!floatingPair, attentionCardOpen) && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
         onConfirm={confirmRecord} onLater={() => setRecordLater((l) => new Set(l).add(recordDraftKey))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>

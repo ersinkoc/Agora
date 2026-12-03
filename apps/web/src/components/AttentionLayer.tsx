@@ -57,13 +57,15 @@ function usePresence(waiting: boolean) {
 }
 const inFront = () => document.visibilityState === 'visible' && document.hasFocus();
 
-export function AttentionLayer({ items, stale = false, phone = false, shownInFull, onResolve, onReview }: {
+export function AttentionLayer({ items, stale = false, phone = false, shownInFull, onCardShown, onResolve, onReview }: {
   items: readonly AttentionItem[];
   stale?: boolean;
   phone?: boolean;
   // The key of an item the window already shows in full over everything (a request to join floating over a page): no card opens for
   // it here, so one dialog at a time takes the clicks (real-machine run 2026-12-03, F2). It still counts in the title and the badge.
   shownInFull?: string;
+  // Told whether this layer has a card (or a Review opened from one) on screen, so the window holds other cards back only meanwhile.
+  onCardShown?: (shown: boolean) => void;
   onResolve?: Resolve;
   // Goes to the full card of an item (its agent, or the Needs you list). A start or a switch is read in Review here instead (#1070).
   onReview: (it: AttentionItem) => void;
@@ -83,6 +85,11 @@ export function AttentionLayer({ items, stale = false, phone = false, shownInFul
   const modalOn = mode === 'modal' && !phone;
   const open = modalOn ? items.find((i) => i.key === openKey && modalKind(i) && i.key !== shownInFull) : undefined;
   const { read, tick } = usePresence(modalOn && !open && candidates.length > 0);
+  const cardShown = !!open || !!reviewing;
+  const tellShown = useRef(onCardShown);
+  tellShown.current = onCardShown;
+  useEffect(() => { tellShown.current?.(cardShown); }, [cardShown]);
+  useEffect(() => () => tellShown.current?.(false), []);
 
   // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away.
   const baseTitle = useRef(document.title);

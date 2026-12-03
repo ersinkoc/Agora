@@ -17,8 +17,8 @@ it('names the floating request for the attention layer, which then opens no card
   expect(shownInFullKey(undefined)).toBeUndefined();
 });
 
-it('holds the address card back while a machine asks to join or a request waits, not for an agent that only waits', () => {
-  expect(addressCardWaits(1, 0)).toBe(true);
-  expect(addressCardWaits(0, 2)).toBe(true);
-  expect(addressCardWaits(0, 0)).toBe(false);
+it('holds the address card back only while a request is on screen as a dialog, not for one put off or waiting in a list', () => {
+  expect(addressCardWaits(true, false)).toBe(true);
+  expect(addressCardWaits(false, true)).toBe(true);
+  expect(addressCardWaits(false, false)).toBe(false);
 });
