@@ -246,6 +246,9 @@ doctor-registry-denied = ACP kayıt defterinden { $detail ->
     } bu makinede `agents.registry.deny` politika satırıyla kapalı.
 doctor-manifest-older = Manifestler klasöründe { $detail } için daha eski bir tanım var (sürüm { $from }; bu programda { $shipped } yerleşik) ve yerleşik olanın yerine geçiyor; bu yüzden bu türden ajanlar yeniden başlatmadan sonra geri gelmeyebilir. { $file } dosyasını manifestler klasöründen kaldırın: gönderilen tanımlar zaten yerleşik.
 doctor-manifest-invalid = { $detail } ajan tanımı okunamadı.
+doctor-manifest-parse = { $detail } ajan tanımı kullanılmıyor: geçerli bir TOML değil ya da içindeki bir alanın adı veya türü yanlış.
+doctor-manifest-field = { $detail } ajan tanımı kullanılmıyor: { $field } alanı geçerli değil.
+doctor-manifest-engine = { $detail } ajan tanımı daha yeni bir Agora gerektiriyor (motor { $required }; bu sürümde motor { $supported }). Agora'yı güncelleyin ya da bu sürüm için yazılmış bir tanım kullanın.
 doctor-cert-node = Bu makinenin hub sertifikası { $detail ->
     [one] bir gün daha
    *[other] { $detail } gün daha

@@ -1,0 +1,1 @@
+- `agora doctor` says why an agent description in the manifests folder is not used: not valid TOML, a field that is not valid, or one made for a newer Agora ("needs a newer Agora (engine N)") (t-946).

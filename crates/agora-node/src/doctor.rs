@@ -757,8 +757,10 @@ fn writable(dir: &Path) -> bool {
 
 /// Every agent kind the node offers (the built-in ones and the folder's, `crate::manifests`): where it came from (`$from`: `built-in`
 /// or `folder`), the program looked for (`$program`) and whether it is found (`agent-installed`), not found (`agent-missing`) or found
-/// without the right to run it (`agent-broken`). The agent's own version is not shown: no manifest has a version command yet. A folder file that cannot be read is named; its
-/// built-in kind, if any, stays. A missing folder is fine: the built-in kinds still load. The ACP registry's kinds (ADR-0092) are one
+/// without the right to run it (`agent-broken`). The agent's own version is not shown: no manifest has a version command yet. A folder file that cannot be used is named,
+/// with why: it could not be read (`manifest-invalid`), it is not an agent description in TOML (`manifest-parse`), a field of it is not
+/// valid (`manifest-field`, `$field`), or it needs a newer engine than this program has (`manifest-engine`, `$required`, `$supported`);
+/// its built-in kind, if any, stays. A missing folder is fine: the built-in kinds still load. The ACP registry's kinds (ADR-0092) are one
 /// line, `registry-kinds` (`$detail`: how many, `$ready`: how many find their program), not one per kind: there are dozens, most are
 /// not installed, and a missing one is not a problem. A registry kind whose program is broken or unsafe still gets its own line.
 /// #1133: the owner's `agents.registry` policy is said too: `registry-off` (all switched off) or `registry-denied` (`$detail`: how many
@@ -768,7 +770,7 @@ fn manifests(
     home: &Path,
     registry_policy: &crate::manifests::RegistryPolicy,
 ) -> Vec<Check> {
-    let (loaded, problems) = crate::manifests::load(dir);
+    let (loaded, problems) = crate::manifests::load_problems(dir);
     let mut out = vec![check("manifests", Status::Ok, loaded.len().to_string())];
     let (mut registry, mut registry_ready, mut denied) = (0usize, 0usize, 0usize);
     for l in loaded {
@@ -841,12 +843,34 @@ fn manifests(
     } else if denied > 0 {
         out.push(check("registry-denied", Status::Ok, denied.to_string()));
     }
-    for (p, _) in problems {
+    for (p, why) in problems {
+        use agora_adapters::manifest::ManifestError;
         let name = p
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        out.push(check("manifest-invalid", Status::Warn, name));
+        out.push(match why {
+            crate::manifests::Problem::Read(_) => check("manifest-invalid", Status::Warn, name),
+            crate::manifests::Problem::Manifest(ManifestError::Parse(_)) => {
+                check("manifest-parse", Status::Warn, name)
+            }
+            crate::manifests::Problem::Manifest(ManifestError::Invalid { field }) => {
+                let mut c = check("manifest-field", Status::Warn, name);
+                c.args = vec![("field", field)];
+                c
+            }
+            crate::manifests::Problem::Manifest(ManifestError::EngineTooOld {
+                required,
+                supported,
+            }) => {
+                let mut c = check("manifest-engine", Status::Warn, name);
+                c.args = vec![
+                    ("required", required.to_string()),
+                    ("supported", supported.to_string()),
+                ];
+                c
+            }
+        });
     }
     out.extend(older_than_built_in(dir));
     out
@@ -1387,6 +1411,22 @@ mod tests {
         )
         .unwrap();
         std::fs::write(m.join("c.toml"), "not = [valid").unwrap();
+        // Each reason a file is not used is said apart: a field that is not valid, a newer engine, a file that cannot be read.
+        std::fs::write(
+            m.join("d.toml"),
+            MANIFEST
+                .replace("\"demo\"", "\"Bad Kind\"")
+                .replace("LAUNCH", present),
+        )
+        .unwrap();
+        std::fs::write(
+            m.join("e.toml"),
+            MANIFEST
+                .replace("demo", "late")
+                .replace("min_engine = 1", "min_engine = 999"),
+        )
+        .unwrap();
+        std::fs::create_dir_all(m.join("f.toml")).unwrap();
         let checks = manifests(&m, &none_home(), &Default::default());
         assert_eq!(checks[0].id, "manifests");
         assert_eq!(
@@ -1408,7 +1448,25 @@ mod tests {
         assert_eq!(of("ghost").args[0].1, "definitely-not-installed-xyz");
         assert_eq!(of("codex").args[1].1, "built-in");
         assert_eq!(of("codex").args[0].1, "codex");
-        assert_eq!(find(&checks, "manifest-invalid")[0].detail, "c.toml");
+        assert_eq!(find(&checks, "manifest-parse")[0].detail, "c.toml");
+        let field = find(&checks, "manifest-field");
+        assert_eq!(
+            (field[0].detail.as_str(), field[0].args.as_slice()),
+            ("d.toml", [("field", "kind".to_string())].as_slice())
+        );
+        let engine = find(&checks, "manifest-engine");
+        assert_eq!(engine[0].detail, "e.toml");
+        assert_eq!(
+            engine[0].args,
+            [
+                ("required", "999".to_string()),
+                (
+                    "supported",
+                    agora_adapters::manifest::ENGINE_VERSION.to_string()
+                )
+            ]
+        );
+        assert_eq!(find(&checks, "manifest-invalid")[0].detail, "f.toml");
         let _ = std::fs::remove_dir_all(&d);
     }
 

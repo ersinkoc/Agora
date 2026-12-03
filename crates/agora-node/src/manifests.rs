@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use agora_adapters::manifest::Manifest;
+use agora_adapters::manifest::{Manifest, ManifestError};
 
 /// The shipped manifests, compiled in: `(file name, text)`. The test `built_in_list_matches_the_shipped_folder` fails when a file
 /// in `manifests/agents/` is missing here, so a new shipped manifest cannot be forgotten.
@@ -227,13 +227,17 @@ pub const SHELL_KIND: &str = "shell";
 
 /// The built-in `shell` manifest for this machine.
 pub fn shell_manifest() -> Result<Manifest, String> {
+    parsed_shell_manifest().map_err(|e| e.to_string())
+}
+
+fn parsed_shell_manifest() -> Result<Manifest, ManifestError> {
     let program = agora_platform::default_shell()
         .replace('\\', "\\\\")
         .replace('"', "\\\"");
     let text = format!(
         "kind = \"{SHELL_KIND}\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"{program}\"]\n"
     );
-    Manifest::parse(&text).map_err(|e| e.to_string())
+    Manifest::parse(&text)
 }
 
 /// Where a loaded kind came from.
@@ -270,6 +274,34 @@ pub struct Loaded {
 /// out too. The second value lists each folder file (or, never in a tested build, a built-in one) that could not be read or parsed,
 /// with the reason.
 pub fn load(dir: &Path) -> (Vec<Loaded>, Vec<(PathBuf, String)>) {
+    let (loaded, problems) = load_problems(dir);
+    (
+        loaded,
+        problems
+            .into_iter()
+            .map(|(p, why)| (p, why.to_string()))
+            .collect(),
+    )
+}
+
+/// Why a manifest was not loaded: its file could not be read, or the manifest is not usable (which way: [`ManifestError`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    Read(String),
+    Manifest(ManifestError),
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Read(e) => f.write_str(e),
+            Self::Manifest(e) => e.fmt(f),
+        }
+    }
+}
+
+/// [`load`] with each problem typed, for a report that says why in the person's words (`agora doctor`).
+pub fn load_problems(dir: &Path) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
     load_from(REGISTRY, BUILT_IN, dir)
 }
 
@@ -278,7 +310,7 @@ fn load_from(
     registry: &[(&str, &str)],
     built_in: &[(&str, &str)],
     dir: &Path,
-) -> (Vec<Loaded>, Vec<(PathBuf, String)>) {
+) -> (Vec<Loaded>, Vec<(PathBuf, Problem)>) {
     let mut by_kind: BTreeMap<String, Loaded> = BTreeMap::new();
     let mut problems = Vec::new();
     for (name, text) in registry {
@@ -292,7 +324,7 @@ fn load_from(
                     },
                 );
             }
-            Err(e) => problems.push((PathBuf::from(name), e.to_string())),
+            Err(e) => problems.push((PathBuf::from(name), Problem::Manifest(e))),
         }
     }
     for (name, text) in built_in {
@@ -306,10 +338,10 @@ fn load_from(
                     },
                 );
             }
-            Err(e) => problems.push((PathBuf::from(name), e.to_string())),
+            Err(e) => problems.push((PathBuf::from(name), Problem::Manifest(e))),
         }
     }
-    match shell_manifest() {
+    match parsed_shell_manifest() {
         Ok(m) => {
             by_kind.insert(
                 m.kind.clone(),
@@ -319,7 +351,7 @@ fn load_from(
                 },
             );
         }
-        Err(e) => problems.push((PathBuf::from("shell"), e)),
+        Err(e) => problems.push((PathBuf::from("shell"), Problem::Manifest(e))),
     }
     if let Ok(rd) = std::fs::read_dir(dir) {
         let mut paths: Vec<PathBuf> = rd
@@ -330,8 +362,8 @@ fn load_from(
         paths.sort();
         for p in paths {
             match std::fs::read_to_string(&p)
-                .map_err(|e| e.to_string())
-                .and_then(|s| Manifest::parse(&s).map_err(|e| e.to_string()))
+                .map_err(|e| Problem::Read(e.to_string()))
+                .and_then(|s| Manifest::parse(&s).map_err(Problem::Manifest))
             {
                 Ok(m) => {
                     by_kind.insert(

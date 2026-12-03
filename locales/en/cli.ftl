@@ -256,6 +256,9 @@ doctor-holder-old = Chat agents on this machine are resumed after a node restart
    *[other] { $detail } agents now
 }), and a new one then starts.
 doctor-manifest-invalid = The agent description { $detail } could not be read.
+doctor-manifest-parse = The agent description { $detail } is not used: it is not valid TOML, or a field in it has the wrong name or type.
+doctor-manifest-field = The agent description { $detail } is not used: its field { $field } is not valid.
+doctor-manifest-engine = The agent description { $detail } needs a newer Agora (engine { $required }; this one has engine { $supported }). Update Agora, or use a description made for this version.
 doctor-cert-node = This machine's hub certificate is valid for { $detail ->
     [one] one more day
    *[other] { $detail } more days

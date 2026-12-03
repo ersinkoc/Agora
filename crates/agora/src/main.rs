@@ -920,6 +920,9 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
             ("credential-refused", _) => key!("doctor-credential-refused"),
             ("credential-malformed", _) => key!("doctor-credential-malformed"),
+            ("manifest-parse", _) => key!("doctor-manifest-parse"),
+            ("manifest-field", _) => key!("doctor-manifest-field"),
+            ("manifest-engine", _) => key!("doctor-manifest-engine"),
             _ => key!("doctor-manifest-invalid"),
         };
         let detail: Arg = match (c.id, c.detail.parse::<i64>()) {
