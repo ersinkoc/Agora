@@ -299,8 +299,10 @@ impl<'a> Audit<'a> {
         outcome: &str,
         target: &Target<'_>,
     ) -> Result<i64, StoreError> {
-        let conn = self.store.lock()?;
-        conn.execute(
+        // The row and its link in one write transaction (ADR-0086 Amendment B): the lock first, as the chain's head is read.
+        let mut conn = self.store.lock()?;
+        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        tx.execute(
             "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
                                 forward_id, port)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -309,7 +311,10 @@ impl<'a> Audit<'a> {
                     target.forward_id, target.port],
         )
         .map_err(db)?;
-        Ok(conn.last_insert_rowid())
+        let id = tx.last_insert_rowid();
+        crate::audit_chain::link_new_row(&tx, id).map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(id)
     }
 
     /// Says how a `sent` command ended: `ok` or the error code. A row that is no longer `sent` is left as it is.
@@ -336,9 +341,18 @@ impl<'a> Audit<'a> {
     }
 
     fn settle(&self, id: i64, outcome: &str, accepted: bool) -> Result<(), StoreError> {
-        let conn = self.store.lock()?;
-        Self::settle_on(&conn, id, outcome, accepted)?;
-        Ok(())
+        let mut conn = self.store.lock()?;
+        // A row no longer `sent` (answered already) is left as it is, without taking the write lock.
+        let open: Option<String> = conn
+            .prepare_cached("SELECT outcome FROM audit WHERE id = ?1")
+            .and_then(|mut st| st.query_row([id], |r| r.get(0)).optional())
+            .map_err(db)?;
+        if open.as_deref() != Some("sent") {
+            return Ok(());
+        }
+        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        Self::settle_on(&tx, id, outcome, accepted)?;
+        tx.commit().map_err(db)
     }
 
     fn settle_on(
@@ -347,12 +361,18 @@ impl<'a> Audit<'a> {
         outcome: &str,
         accepted: bool,
     ) -> Result<usize, StoreError> {
-        conn.execute(
-            "UPDATE audit SET outcome = ?2, signer_verified = (?3 AND requested_device_id != '')
-             WHERE id = ?1 AND outcome = 'sent'",
-            params![id, outcome, accepted],
-        )
-        .map_err(db)
+        let changed = conn
+            .execute(
+                "UPDATE audit SET outcome = ?2, signer_verified = (?3 AND requested_device_id != '')
+                 WHERE id = ?1 AND outcome = 'sent'",
+                params![id, outcome, accepted],
+            )
+            .map_err(db)?;
+        // The one change a row may have is a link of the chain too, in the same transaction (ADR-0086 Amendment B).
+        if changed == 1 {
+            crate::audit_chain::link_outcome(conn, id).map_err(db)?;
+        }
+        Ok(changed)
     }
 
     fn settle_approval(
@@ -362,9 +382,9 @@ impl<'a> Audit<'a> {
         at_ms: u64,
     ) -> Result<(), StoreError> {
         let mut conn = self.store.lock()?;
-        let tx = conn.transaction().map_err(db)?;
+        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
         if Self::settle_on(&tx, id, "ok", true)? == 1 {
-            tx.execute(
+            let added = tx.execute(
                 "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id,
                                     requested_device_id, signer_verified)
                  SELECT ?2, who, session, ?3, node, ?4, project_id, agent_id, requested_device_id,
@@ -373,6 +393,9 @@ impl<'a> Audit<'a> {
                 params![id, to_i64(at_ms), decision.action, decision.outcome],
             )
             .map_err(db)?;
+            if added == 1 {
+                crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid()).map_err(db)?;
+            }
         }
         tx.commit().map_err(db)
     }

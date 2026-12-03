@@ -326,6 +326,8 @@ pub(crate) struct Opts {
     test: bool,
     yes: bool,
     unsigned: bool,
+    /// `agora hub audit verify --allow-unlinked`: rows an older Agora wrote without links do not fail the check (during an update).
+    allow_unlinked: bool,
     release_url: Option<String>,
     release_key: Option<PathBuf>,
     /// `agora hub releases add VERSION --channel C`: the channel the version must belong to.
@@ -465,6 +467,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--agents" => o.agents = true,
             "--refuse-return" => o.refuse_return = true,
             "--unsigned" => o.unsigned = true,
+            "--allow-unlinked" => o.allow_unlinked = true,
             "--release-url" => o.release_url = Some(it.next()?.clone()),
             "--release-key" => o.release_key = Some(it.next()?.into()),
             "--channel" => o.channel = Some(it.next()?.clone()),

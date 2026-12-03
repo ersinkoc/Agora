@@ -440,6 +440,8 @@ impl Hub {
     /// `last_heard_ms` the last time the log heard of the node (not now), so "last seen" stays true. Nothing is recorded for a node
     /// already offline, so opening again adds nothing.
     pub fn open_at(store: SqliteStore, now_ms: u64) -> Result<Self, StoreError> {
+        // ADR-0086 Amendment B: what a program without the audit chain wrote meanwhile (an older Agora during an update) is linked first.
+        store.link_late_audit()?;
         let (view, pos) = View::rebuild(&store)?;
         let hub_seq = store.acked(RESERVED_HUB_ID)?;
         let handoffs = crate::handoff::load(&store)?;

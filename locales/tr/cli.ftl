@@ -34,6 +34,7 @@ cli-usage =
       agora hub task-review notify-parent PROJECT_ID [--hub-dir DIR]
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
+      agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install AD [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DİZİN]
@@ -374,6 +375,26 @@ cli-hub-import-too-large = { $path }, bir aktarmanın aldığından büyük ({ $
 cli-hub-import-invalid = { $path } bir Agora hub veritabanı değil ya da bozuk; hiçbir şey değişmedi.
 cli-hub-import-newer = { $path } daha yeni bir Agora'dan geliyor (veritabanı sürümü { $version }, bu programın bildiğinden yeni). Önce bu makinenin Agora'sını güncelleyin; hiçbir şey değişmedi.
 cli-hub-failed = Hub komutu başarısız oldu: { $reason }
+# ADR-0086 Ek B: `agora hub audit verify`, denetim karma zinciri.
+cli-audit-chain-whole = Denetim zinciri bütün: { $links } halka, sonuncusu { $head }. Bu satırı başka bir yerde saklayın: daha sonra onunla yapılan bir denetim, ondan öncesinin yeniden yazılıp yazılmadığını söyler.
+cli-audit-chain-empty = Denetim kaydında henüz satır yok, bu yüzden zinciri boş.
+cli-audit-chain-late = Zincire sonradan, bir güncelleme sırasında eski bir Agora'nın yazdığı satırlar olarak { $count } satır katıldı: { $ids }. O sırada bu hub'da eski bir Agora çalışmadıysa bu satırlara bakın: biri sahte olabilir.
+cli-audit-chain-unlinked = Sondaki { $count } satırın halkası yok: { $ids }. Eski bir Agora bir güncelleme sırasında böyle satırlar yazar (hub bir sonraki başlangıcında onları bağlar); değilse bunlar sonradan eklenmiştir.
+cli-audit-chain-settled-unlinked = { $count } satırın sonucu halkasız yazıldı: { $ids }. Eski bir Agora bunu bir güncelleme sırasında yapar (hub bir sonraki başlangıcında onları bağlar); değilse sonuç sonradan değiştirilmiştir.
+cli-audit-chain-holds = Zincir { $head } halkasını hâlâ içeriyor.
+cli-audit-chain-not-held = Zincir { $head } halkasını içermiyor: o halkaya kadar olan her şey yeniden yazılmış ya da bu halka başka bir hub'ın zincirinden.
+cli-audit-chain-none = Bu hub'ın veritabanında henüz denetim zinciri yok: bu Agora'dan eski. Hub zinciri bir sonraki başlangıcında oluşturur.
+cli-audit-chain-head-invalid = Halkayı SIRA:HEX biçiminde, tam olarak `agora hub audit verify` komutunun yazdığı gibi verin.
+cli-audit-chain-break-order = Denetim zinciri { $seq }. halkada kopuk: orada bir halka eksik ya da tekrarlanmış.
+cli-audit-chain-break-hash = Denetim zinciri { $seq }. halkada kopuk ({ $row } numaralı denetim satırı): o halka, satırı ya da ondan önceki bir halka değiştirilmiş.
+cli-audit-chain-break-missing = Denetim zinciri { $seq }. halkada kopuk: adını verdiği { $row } numaralı denetim satırı yok.
+cli-audit-chain-break-sequence = Denetim zinciri { $seq }. halkada kopuk ({ $row } numaralı denetim satırı): halka sırasız ya da satırını ikinci kez bağlıyor.
+cli-audit-chain-break-changed = { $row } numaralı denetim satırı bağlandıktan sonra değiştirilmiş.
+cli-audit-chain-break-unlinked = { $row } numaralı denetim satırının halkası yok: sonradan eklenmiş ya da halkası silinmiş.
+cli-audit-chain-unlinked-fails = Böyle satırlar varken denetim başarısız olur. Eski bir Agora ile yapılan bir güncelleme sırasında --allow-unlinked ile çalıştırın.
+cli-audit-chain-io = Hub'ın veritabanı okunamadı (yok, kilitli ya da bozuk), bu yüzden hiçbir şey denetlenmedi.
+cli-audit-chain-break-table = Denetim zinciri bu hub'ın veritabanından silinmiş: şeması zinciri içeriyor ama tablo yok.
+cli-audit-chain-break-malformed = Denetim zinciri { $seq }. halkada kopuk: halka okunamıyor (yanlış türde bir değer).
 cli-hub-not-here = Bu makine hub çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu hub'ı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Hub sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }
 # ADR-0086 adım 2: `agora hub record`, bu hub'da yürürlükteki hub kaydı.

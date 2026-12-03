@@ -13,6 +13,7 @@ macro_rules! log_line {
 }
 
 pub mod audit;
+pub mod audit_chain;
 pub mod board;
 pub mod ca;
 pub mod deliver;

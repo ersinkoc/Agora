@@ -1919,3 +1919,86 @@ fn workspaces_are_listed_and_cleaned_once_their_agent_ended() {
     let (code, _, _) = cli(&s, &["workspaces", "clean", "--older-than", "soon"]);
     assert_eq!(code, 2);
 }
+
+/// ADR-0086 Amendment B: `agora hub audit verify` says the audit chain is whole and its last link; with a link seen before, whether it is
+/// still on the chain; and finds an edit made without the chain (exit 1). Read only: the file is not brought up to date by it.
+#[test]
+fn hub_audit_verify_checks_the_chain_and_a_head_seen_before() {
+    let root = std::env::temp_dir().join(format!("agora-auditchain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let hub = root.join("hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    let run = |args: &[&str]| {
+        let mut all = vec!["hub", "audit", "verify"];
+        all.extend_from_slice(args);
+        all.extend_from_slice(&["--hub-dir", hub.to_str().unwrap()]);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
+            .args(&all)
+            .env("AGORA_HOME", root.join("home"))
+            .env("AGORA_LANG", "en")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    assert_eq!(run(&[]).0, Some(3), "no database: nothing could be read");
+    {
+        let store = agora_hub::store::SqliteStore::open(&hub.join("hub.db")).unwrap();
+        let a = agora_hub::audit::Audit::new(&store);
+        let id = a.record(1, "owner", "AgentStop", "n1", "sent").unwrap();
+        a.finish(id, "ok").unwrap();
+    }
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("The audit chain is whole: 2 links"), "{text}");
+    let head = text
+        .split_whitespace()
+        .find(|w| w.starts_with("2:") && w.len() > 60)
+        .unwrap()
+        .trim_end_matches('.')
+        .to_string();
+    let (code, text) = run(&[&head]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("still holds"), "{text}");
+    assert_eq!(run(&[&format!("2:{}", "0".repeat(64))]).0, Some(1));
+    assert_eq!(run(&["2:zz"]).0, Some(2));
+    // A row written without a link (an older Agora, or a forgery) fails the check with its id, unless allowed during an update; once
+    // the hub adopts it, it is listed as adopted every time.
+    {
+        let conn = rusqlite::Connection::open(hub.join("hub.db")).unwrap();
+        conn.execute_batch("INSERT INTO audit (at_ms, who, session, action, node, outcome) VALUES (5, 'owner', '', 'AgentList', 'n1', 'ok');")
+            .unwrap();
+    }
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("1 rows at the end have no link: 2."),
+        "{text}"
+    );
+    assert_eq!(run(&["--allow-unlinked"]).0, Some(0));
+    {
+        let store = agora_hub::store::SqliteStore::open(&hub.join("hub.db")).unwrap();
+        assert_eq!(store.link_late_audit().unwrap(), 1);
+    }
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(
+        text.contains("adopted into the chain late") && text.contains(": 2."),
+        "{text}"
+    );
+    // An edit made without the chain: the guard taken off, a row changed.
+    {
+        let conn = rusqlite::Connection::open(hub.join("hub.db")).unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER audit_only_the_outcome; UPDATE audit SET who = 'mallory' WHERE id = 1;",
+        )
+        .unwrap();
+    }
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("broken at link 1"), "{text}");
+    let _ = std::fs::remove_dir_all(&root);
+}

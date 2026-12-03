@@ -84,7 +84,7 @@ pub trait EventStore {
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
 }
 
-const SCHEMA_VERSION: i64 = 25;
+const SCHEMA_VERSION: i64 = 26;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -646,9 +646,56 @@ impl SqliteStore {
                 }
             }
         }
+        if version < 26 {
+            // ADR-0086 Amendment B: the audit hash chain (`crate::audit_chain`), with every row there is linked in order. The write lock
+            // first and the version read under it, as for version 25. Only where the audit table is (every hub's is; a test database
+            // made by hand may have none).
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let step = || -> rusqlite::Result<()> {
+                let now: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                if now >= 26 {
+                    return Ok(());
+                }
+                let (audit, chain): (i64, i64) = conn.query_row(
+                    "SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit'),
+                            (SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_chain')",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                if audit == 1 {
+                    if chain == 0 {
+                        conn.execute_batch(crate::audit_chain::CREATE)?;
+                    }
+                    crate::audit_chain::link_all(&conn)?;
+                }
+                conn.pragma_update(None, "user_version", 26)
+            };
+            match step() {
+                Ok(()) => conn.execute_batch("COMMIT;")?,
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(e.into());
+                }
+            }
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
+    }
+
+    /// ADR-0086 Amendment B: links, as late, the audit rows and outcome changes a program without the audit chain wrote to this file (an
+    /// older Agora during an update). The hub does it when it starts. Returns how many links it added.
+    pub fn link_late_audit(&self) -> Result<usize, StoreError> {
+        let mut conn = self.lock()?;
+        let has: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'audit_chain'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has == 0 {
+            return Ok(0);
+        }
+        Ok(crate::audit_chain::link_late(&mut conn)?)
     }
 
     /// How many lost ranges resyncs recorded (counted by the database, no rows read).
@@ -937,6 +984,7 @@ pub const EXPORTED_TABLES: &[&str] = &[
     "passkeys",
     "sessions",
     "audit",
+    "audit_chain",
     "resyncs",
     "metrics_tokens",
     "plugins",
@@ -994,9 +1042,9 @@ pub enum ImportRefusal {
     Newer(i64),
 }
 
-/// The triggers the hub's migrations make, each on the `audit` table, as `sqlite_master` keeps their text with its white space folded
-/// ([`folded`]): `audit_no_delete`, and `audit_only_the_outcome` as schema versions 6, 10, 14 and 24 made it (an older hub's file
-/// keeps an older one until its migration makes it again). [`check_import`] takes no other trigger (t-832 F2280); a test holds this
+/// The triggers the hub's migrations make, each on the `audit` or `audit_chain` table, as `sqlite_master` keeps their text with its white
+/// space folded ([`folded`]): `audit_no_delete`, `audit_only_the_outcome` as schema versions 6, 10, 14 and 24 made it (an older hub's
+/// file keeps an older one until its migration makes it again), and the chain's two of version 26. [`check_import`] takes no other trigger (t-832 F2280); a test holds this
 /// list equal to every `CREATE TRIGGER` of the migrations.
 const HUB_TRIGGERS: &[(&str, &str)] = &[
     (
@@ -1032,6 +1080,16 @@ const HUB_TRIGGERS: &[(&str, &str)] = &[
          OLD.signer_verified AND (NEW.signer_verified != 1 OR NEW.outcome != 'ok' OR OLD.requested_device_id = '')) BEGIN \
          SELECT RAISE(ABORT, 'the audit trail is append-only'); END",
     ),
+    (
+        "audit_chain_no_delete",
+        "CREATE TRIGGER audit_chain_no_delete BEFORE DELETE ON audit_chain BEGIN SELECT RAISE(ABORT, 'the audit chain is \
+         append-only'); END",
+    ),
+    (
+        "audit_chain_no_update",
+        "CREATE TRIGGER audit_chain_no_update BEFORE UPDATE ON audit_chain BEGIN SELECT RAISE(ABORT, 'the audit chain is \
+         append-only'); END",
+    ),
 ];
 
 /// `sql` with every run of white space made one space, and none at either end.
@@ -1058,7 +1116,7 @@ fn hub_object(kind: &str, name: &str, table: &str, sql: Option<&str>) -> bool {
         }
         "index" => sql.is_none() && name.starts_with("sqlite_autoindex_") && hub_table(table),
         "trigger" => {
-            table == "audit"
+            (table == "audit" || table == "audit_chain")
                 && sql.is_some_and(|s| {
                     let s = folded(s);
                     HUB_TRIGGERS.iter().any(|(n, t)| *n == name && *t == s)
@@ -1112,6 +1170,12 @@ pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
     }
     if version > SCHEMA_VERSION {
         return Err(ImportRefusal::Newer(version));
+    }
+    // ADR-0086 Amendment B: a file of version 26 or newer brings its audit chain, which must hold (a file edited without it, or with its
+    // table removed, is taken as damaged). Rows a program without the chain wrote are allowed: the hub's start adopts them as late, and
+    // `agora hub audit verify` lists them for good.
+    if version >= 26 && crate::audit_chain::verify(&conn).is_err() {
+        return Err(ImportRefusal::Invalid);
     }
     Ok(())
 }
@@ -1936,7 +2000,8 @@ mod tests {
         let version: i64 = first
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        // Version 25 found done, and the later ones made after it.
+        assert_eq!(version, SCHEMA_VERSION);
         drop(first);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -2257,12 +2322,15 @@ mod tests {
         // The migrations come before the list itself.
         let migrations = &source[..source.find("const HUB_TRIGGERS").unwrap()];
         let mut made: Vec<String> = Vec::new();
-        let mut rest = migrations;
-        while let Some(at) = rest.find("CREATE TRIGGER ") {
-            let tail = &rest[at..];
-            let end = tail.find("END;").unwrap() + "END".len();
-            made.push(folded(&tail[..end]));
-            rest = &tail[end..];
+        // Version 26 makes the audit chain's table and triggers from `crate::audit_chain::CREATE`.
+        for text in [migrations, crate::audit_chain::CREATE] {
+            let mut rest = text;
+            while let Some(at) = rest.find("CREATE TRIGGER ") {
+                let tail = &rest[at..];
+                let end = tail.find("END;").unwrap() + "END".len();
+                made.push(folded(&tail[..end]));
+                rest = &tail[end..];
+            }
         }
         let listed: Vec<String> = HUB_TRIGGERS.iter().map(|(_, t)| folded(t)).collect();
         assert_eq!(made, listed);
@@ -2292,7 +2360,12 @@ mod tests {
         };
         assert_eq!(
             got,
-            vec![newest("audit_no_delete"), newest("audit_only_the_outcome")]
+            vec![
+                newest("audit_chain_no_delete"),
+                newest("audit_chain_no_update"),
+                newest("audit_no_delete"),
+                newest("audit_only_the_outcome")
+            ]
         );
     }
 }

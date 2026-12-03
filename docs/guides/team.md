@@ -68,6 +68,11 @@ again and can start agents in the project you gave them.
 
 ## See who did what
 
+`agora hub audit verify` checks that no audit row was changed, removed or slipped in since it was written, and prints the last link
+(`SEQ:HEX`); keep that line, and a later `agora hub audit verify SEQ:HEX` says whether anything before it was written again. It ends
+with 0 when the chain holds, 1 when it does not (it names where), 2 for a malformed `SEQ:HEX` or wrong arguments, and 3 when the hub's
+database cannot be read. Rows an older Agora wrote during an update make it end with 1 too, with their ids; `--allow-unlinked` accepts
+them until the hub's next start links them.
 `agora hub audit export` writes every command, approval, sign-in and role change as JSON lines (one object per line, with `who`,
 `action`, `node` and the outcome). `--who ayla` keeps one person's lines, `--since MS` the ones after a time.
 

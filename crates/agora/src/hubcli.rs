@@ -1838,7 +1838,11 @@ pub fn hub_devices(say: &Say, o: &Opts) -> ExitCode {
 
 /// `agora hub audit export [--since MS] [--who ID]`: the audit trail (ADR-0049) as JSON lines on standard output, oldest first.
 pub fn hub_audit(say: &Say, o: &Opts) -> ExitCode {
-    if o.positional.iter().map(String::as_str).collect::<Vec<_>>() != ["export"] {
+    let args: Vec<&str> = o.positional.iter().map(String::as_str).collect();
+    if let ["verify", rest @ ..] = args.as_slice() {
+        return hub_audit_verify(say, o, rest);
+    }
+    if args != ["export"] {
         say.err(key!("cli-bad-arguments"), &[]);
         return ExitCode::from(2);
     }
@@ -1861,6 +1865,155 @@ pub fn hub_audit(say: &Say, o: &Opts) -> ExitCode {
         }
         Err(e) => {
             say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `agora hub audit verify [SEQ:HEX] [--allow-unlinked]`: ADR-0086 Amendment B. Checks the audit hash chain of this hub's database, read
+/// only, link by link, and says its last link (`SEQ:HEX`, to keep elsewhere); with a head seen before, whether it is still on the chain.
+/// Rows adopted late are listed every time. Rows or outcomes written without a link (an older Agora during an update, or a forgery) fail
+/// the check with their ids unless `--allow-unlinked`. Exit codes: 0 the chain holds (and the head is on it); 1 it does not (a break, rows
+/// without a link, or the head not on it); 2 a malformed head or wrong arguments; 3 the file cannot be read (missing, locked, damaged).
+fn hub_audit_verify(say: &Say, o: &Opts, rest: &[&str]) -> ExitCode {
+    use agora_hub::audit_chain::{self as chain, Break};
+    use agora_i18n::Arg;
+    let head = match rest {
+        [] => None,
+        [text] => match chain::parse_head(text) {
+            Some(h) => Some(h),
+            None => {
+                say.err(key!("cli-audit-chain-head-invalid"), &[]);
+                return ExitCode::from(2);
+            }
+        },
+        _ => {
+            say.err(key!("cli-bad-arguments"), &[]);
+            return ExitCode::from(2);
+        }
+    };
+    let path = hub_dir(o).join("hub.db");
+    if !path.exists() {
+        say.err(key!("cli-audit-chain-io"), &[]);
+        return ExitCode::from(3);
+    }
+    // At most this many row ids in one line; the count says the rest.
+    const SHOWN_IDS: usize = 50;
+    let ids = |list: &[i64]| -> Arg {
+        let mut text = list
+            .iter()
+            .take(SHOWN_IDS)
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if list.len() > SHOWN_IDS {
+            text.push_str(", …");
+        }
+        text.into()
+    };
+    let count = |n: usize| Arg::Num(i64::try_from(n).unwrap_or(i64::MAX));
+    match chain::verify_file(&path, head) {
+        Ok((report, held)) => {
+            match report.head {
+                Some((seq, hash)) => say.out(
+                    key!("cli-audit-chain-whole"),
+                    &[
+                        ("links", Arg::Num(report.links)),
+                        ("head", chain::head_text(seq, &hash).into()),
+                    ],
+                ),
+                None => say.out(key!("cli-audit-chain-empty"), &[]),
+            }
+            if !report.late_rows.is_empty() {
+                say.out(
+                    key!("cli-audit-chain-late"),
+                    &[
+                        ("count", count(report.late_rows.len())),
+                        ("ids", ids(&report.late_rows)),
+                    ],
+                );
+            }
+            let mut ok = true;
+            for (list, id) in [
+                (&report.unlinked, key!("cli-audit-chain-unlinked")),
+                (
+                    &report.settled_unlinked,
+                    key!("cli-audit-chain-settled-unlinked"),
+                ),
+            ] {
+                if !list.is_empty() {
+                    let args = [("count", count(list.len())), ("ids", ids(list))];
+                    if o.allow_unlinked {
+                        say.out(id, &args);
+                    } else {
+                        say.err(id, &args);
+                        ok = false;
+                    }
+                }
+            }
+            if !ok {
+                say.err(key!("cli-audit-chain-unlinked-fails"), &[]);
+            }
+            match (head, held) {
+                (Some((seq, hash)), Some(true)) => {
+                    say.out(
+                        key!("cli-audit-chain-holds"),
+                        &[("head", chain::head_text(seq, &hash).into())],
+                    );
+                }
+                (Some((seq, hash)), _) => {
+                    say.err(
+                        key!("cli-audit-chain-not-held"),
+                        &[("head", chain::head_text(seq, &hash).into())],
+                    );
+                    ok = false;
+                }
+                (None, _) => {}
+            }
+            if ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            }
+        }
+        Err(Break::Io) => {
+            say.err(key!("cli-audit-chain-io"), &[]);
+            ExitCode::from(3)
+        }
+        Err(b) => {
+            let (id, args): (&str, Vec<(&str, Arg)>) = match b {
+                Break::Io | Break::NoChain => (key!("cli-audit-chain-none"), vec![]),
+                Break::ChainMissing => (key!("cli-audit-chain-break-table"), vec![]),
+                Break::Malformed { seq } => (
+                    key!("cli-audit-chain-break-malformed"),
+                    vec![("seq", Arg::Num(seq))],
+                ),
+                Break::Order { seq } => (
+                    key!("cli-audit-chain-break-order"),
+                    vec![("seq", Arg::Num(seq))],
+                ),
+                Break::Hash { seq, audit_id } => (
+                    key!("cli-audit-chain-break-hash"),
+                    vec![("seq", Arg::Num(seq)), ("row", Arg::Num(audit_id))],
+                ),
+                Break::MissingRow { seq, audit_id } => (
+                    key!("cli-audit-chain-break-missing"),
+                    vec![("seq", Arg::Num(seq)), ("row", Arg::Num(audit_id))],
+                ),
+                Break::Sequence { seq, audit_id } => (
+                    key!("cli-audit-chain-break-sequence"),
+                    vec![("seq", Arg::Num(seq)), ("row", Arg::Num(audit_id))],
+                ),
+                Break::Changed { audit_id } => (
+                    key!("cli-audit-chain-break-changed"),
+                    vec![("row", Arg::Num(audit_id))],
+                ),
+                Break::Unlinked { audit_id } => (
+                    key!("cli-audit-chain-break-unlinked"),
+                    vec![("row", Arg::Num(audit_id))],
+                ),
+            };
+            say.err(id, &args);
             ExitCode::from(1)
         }
     }

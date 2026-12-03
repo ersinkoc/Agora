@@ -34,6 +34,7 @@ cli-usage =
       agora hub task-review notify-parent PROJECT_ID [--hub-dir DIR]
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
+      agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install NAME [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DIR]
@@ -382,6 +383,26 @@ cli-hub-import-too-large = { $path } is larger than an import takes ({ $max } Gi
 cli-hub-import-invalid = { $path } is not an Agora hub database, or it is damaged; nothing was changed.
 cli-hub-import-newer = { $path } comes from a newer Agora (its database version { $version } is newer than this program knows). Update this machine's Agora first; nothing was changed.
 cli-hub-failed = The hub command failed: { $reason }
+# ADR-0086 Amendment B: `agora hub audit verify`, the audit hash chain.
+cli-audit-chain-whole = The audit chain is whole: { $links } links, the last one { $head }. Keep that line somewhere else: a later check with it says whether anything before it was written again.
+cli-audit-chain-empty = The audit trail has no rows yet, so its chain is empty.
+cli-audit-chain-late = { $count } rows were adopted into the chain late, as rows an older Agora wrote during an update: { $ids }. If no older Agora ran on this hub then, look at those rows: one could be forged.
+cli-audit-chain-unlinked = { $count } rows at the end have no link: { $ids }. An older Agora writes such rows during an update (the hub links them when it next starts); otherwise they were put in after the fact.
+cli-audit-chain-settled-unlinked = { $count } rows had their outcome set without a link: { $ids }. An older Agora does that during an update (the hub links them when it next starts); otherwise the outcome was changed after the fact.
+cli-audit-chain-holds = The chain still holds { $head }.
+cli-audit-chain-not-held = The chain does not hold { $head }: everything up to that link was written again, or it is from another hub's chain.
+cli-audit-chain-none = This hub's database has no audit chain yet: it is older than this Agora. The hub makes the chain when it next starts.
+cli-audit-chain-head-invalid = Give the link as SEQ:HEX, exactly as `agora hub audit verify` printed it.
+cli-audit-chain-break-order = The audit chain is broken at link { $seq }: a link is missing or repeated there.
+cli-audit-chain-break-hash = The audit chain is broken at link { $seq } (audit row { $row }): that link, its row or a link before it was changed.
+cli-audit-chain-break-missing = The audit chain is broken at link { $seq }: audit row { $row }, which it names, is gone.
+cli-audit-chain-break-sequence = The audit chain is broken at link { $seq } (audit row { $row }): the link is out of order or links its row a second time.
+cli-audit-chain-break-changed = Audit row { $row } was changed after it was linked.
+cli-audit-chain-break-unlinked = Audit row { $row } has no link: it was put in after the fact, or its link was removed.
+cli-audit-chain-unlinked-fails = The check fails while such rows are there. During an update with an older Agora, run it with --allow-unlinked.
+cli-audit-chain-io = The hub's database could not be read (it is missing, locked or damaged), so nothing was checked.
+cli-audit-chain-break-table = The audit chain was removed from this hub's database: its schema has the chain, but the table is gone.
+cli-audit-chain-break-malformed = The audit chain is broken at link { $seq }: the link cannot be read (a value of the wrong kind).
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }
 # ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.

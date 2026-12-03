@@ -31,8 +31,10 @@ listed never leaves; `enrollment_codes` and `signin_codes` die with a takeover, 
 - **The events log is never trimmed today** (no retention in `store.rs`); a standby copies all of it once, then the tail.
 - **Other processes write to `hub.db`** (the front door, `agora hub enroll`, the terminal client's sign-in codes; `store.rs`
   `write_tx`): the hub process does not see every change, so the feed cannot rely on in-process hooks alone.
-- **`audit` is append-only by trigger but not a hash chain** (ADR-0086 open question 7 answered "yes, before step 4"; not built).
-  Amendment B (decision 4) has it built first, as its own change.
+- **`audit` is append-only by trigger and, from schema 26, a hash chain** (ADR-0086 open question 7, Amendment B decision 4, built
+  first as its own change): the table `audit_chain`, exported with `audit`; its format is in `crates/agora-hub/src/audit_chain.rs` and
+  T108. The drill of step 4 checks with `agora hub audit verify` that the chain links across the takeover (the takeover's row follows the
+  last link of the hub before).
 
 **No bearer value is copied** (checked for agent-113 against `store.rs` and the code that writes each table; the export of step 1 and
 the takeover of step 3 carry the same set today). `sessions` holds `token_hash`, the SHA-256 of a 128-bit random token

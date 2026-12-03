@@ -451,6 +451,7 @@ impl<'a> Enrollment<'a> {
                         format!("presented={} serial={}", from.serial_hex, again.serial_hex)
                     ],
                 )?;
+                crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid())?;
                 tx.commit()?;
                 Ok(again)
             }
@@ -475,6 +476,7 @@ impl<'a> Enrollment<'a> {
                         format!("ok serial={} presented={}", issued.serial_hex, from.serial_hex)
                     ],
                 )?;
+                crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid())?;
                 tx.commit()?;
                 Ok(issued)
             }
@@ -602,6 +604,7 @@ impl<'a> Enrollment<'a> {
                     format!("{prefix}presented={}", from.serial_hex)
                 ],
             )?;
+            crate::audit_chain::link_new_row(tx, tx.last_insert_rowid())?;
         }
         Ok(())
     }

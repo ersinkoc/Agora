@@ -340,6 +340,9 @@ The maintainer decides; until then step 4 builds nothing that depends on it (its
 2. Section 9, open question 7 (an audit hash chain, answered "yes, before step 4"): it is built **first**, as its own change, before
    any replication code, so a takeover row links the chain across the epoch and step 4's drill checks it. Its exact shape (the fields
    covered, and how the one allowed change of a row's outcome from `sent` is covered) is decided in that change, reviewed before main.
+   **Built** (schema 26, t-947 slice 1): every row and its one outcome change are links of one chain in the append-only table
+   `audit_chain` (a row link covers every column, with the outcome and signer it was linked with; an outcome link covers the new ones),
+   format and limits in `crates/agora-hub/src/audit_chain.rs` and threat-model T108; `agora hub audit verify [SEQ:HEX]` checks it.
 3. Section 2's numbers, from step 4's measurements (`docs/design/hub-replication.md` section 10: blackview's live hub read only, 46 MB
    after 21.5 days, peak 30 events a second; a standby applies 12,000 a second; a feed round costs under 1 ms once `audit` goes by its
    tail): RPO for node-produced events **0**, and for revocations, device removals and approval decisions **0** while a standby is
