@@ -1756,6 +1756,11 @@ pub fn down(say: &Say, agents: bool) -> ExitCode {
     for role in [Role::Node, Role::Hub] {
         stopped_any |= stop_role(say, &h, machine.as_ref(), role, &mut code);
     }
+    // mac/agent-40 (RM-08): the hub just stopped may have left its SSH tunnels running, holding the far port; end them now rather than
+    // at its next start (agent-86's review).
+    if let Some(m) = machine.as_ref().filter(|m| m.has("hub")) {
+        crate::hubcli::end_left_tunnels(&m.hub_dir.join(crate::hubcli::SSH_CHILDREN), true);
+    }
     stopped_any |= stop_holder(say, &h, agents, &mut code);
     if !stopped_any && code == ExitCode::SUCCESS {
         say.out(key!("down-nothing"), &[]);

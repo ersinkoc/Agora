@@ -2023,7 +2023,7 @@ fn start_tunnels(
     dir: &Path,
     listen: std::net::SocketAddr,
 ) -> Option<agora_hub::ssh::Dialer> {
-    use agora_hub::ssh::{parse_machines, Backoff, Dialer, State};
+    use agora_hub::ssh::{parse_machines, Backoff, Dialer};
     let file = dir.join("ssh-machines");
     let text = std::fs::read_to_string(&file).ok()?;
     let (machines, skipped) = parse_machines(&text);
@@ -2057,11 +2057,96 @@ fn start_tunnels(
     let status = dir.join("ssh-status");
     let states: std::sync::Mutex<std::collections::BTreeMap<String, String>> = Default::default();
     let program = std::env::var("AGORA_SSH").unwrap_or_else(|_| "ssh".into());
-    Some(Dialer::start(
+    // mac/agent-40 (RM-08): a hub ended by a signal never drops its tunnels, so their `ssh` processes outlive it and keep the far port.
+    // Each one is recorded (`ssh-children`: machine, process id and start time) and what a hub before this one left is ended first,
+    // only a process whose start time is still the recorded one (never another that took its id).
+    let children = dir.join(SSH_CHILDREN);
+    end_left_tunnels(&children, false);
+    // The file's first line names the hub that records it, so a second hub started on this folder by mistake does not end this one's
+    // tunnels (agent-86's review): `hub <pid> <start>`.
+    let owner = format!(
+        "hub {} {}\n",
+        std::process::id(),
+        agora_platform::process_start_time(std::process::id()).unwrap_or(0)
+    );
+    let live: Arc<std::sync::Mutex<std::collections::BTreeMap<String, (u32, u64)>>> =
+        Default::default();
+    let on_child = {
+        let (live, children) = (Arc::clone(&live), children.clone());
+        Arc::new(move |name: &str, pid: Option<u32>| {
+            let mut m = live.lock().unwrap_or_else(|e| e.into_inner());
+            match pid.and_then(|p| agora_platform::process_start_time(p).map(|t| (p, t))) {
+                Some(entry) => {
+                    m.insert(name.to_string(), entry);
+                }
+                None => {
+                    m.remove(name);
+                }
+            }
+            let all: String = m
+                .values()
+                .map(|(pid, start)| format!("{pid} {start}\n"))
+                .collect();
+            let _ = agora_platform::write_private(&children, format!("{owner}{all}").as_bytes());
+        })
+    };
+    Some(Dialer::start_watched(
         machines,
         &hub,
         &program,
         Backoff::default(),
+        on_child_state(status, states),
+        on_child,
+    ))
+}
+
+/// The tunnels' `ssh` processes this hub runs: a first line `hub <pid> <start>` naming the hub, then one `pid start` line each (see
+/// [`start_tunnels`]).
+pub(crate) const SSH_CHILDREN: &str = "ssh-children";
+
+/// Ends the tunnel processes a hub before this one recorded in `file` and left running, then forgets them. While the hub that
+/// recorded them still runs (another hub on the same folder), nothing is ended, unless `stopping` says the caller has just stopped
+/// that hub (`agora down`). Each process is ended only while its start time is the recorded one.
+pub(crate) fn end_left_tunnels(file: &Path, stopping: bool) {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return;
+    };
+    let pair = |line: &str| {
+        let mut w = line.split_whitespace();
+        match (
+            w.next().map(str::parse::<u32>),
+            w.next().map(str::parse::<u64>),
+        ) {
+            (Some(Ok(pid)), Some(Ok(start))) => Some((pid, start)),
+            _ => None,
+        }
+    };
+    let mut lines = text.lines().take(65).peekable();
+    if let Some(hub) = lines
+        .peek()
+        .and_then(|l| l.strip_prefix("hub "))
+        .and_then(pair)
+    {
+        lines.next();
+        let running =
+            hub.0 != std::process::id() && agora_platform::process_start_time(hub.0) == Some(hub.1);
+        if running && !stopping {
+            return;
+        }
+    }
+    for (pid, start) in lines.filter_map(pair) {
+        let _ = agora_platform::terminate_if_started(pid, start);
+    }
+    let _ = std::fs::remove_file(file);
+}
+
+/// What the tunnels' states are written as (`ssh-status`).
+fn on_child_state(
+    status: std::path::PathBuf,
+    states: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+) -> agora_hub::ssh::OnState {
+    use agora_hub::ssh::State;
+    {
         Arc::new(move |name, st| {
             let text = match st {
                 State::Connecting => "connecting".to_string(),
@@ -2075,8 +2160,8 @@ fn start_tunnels(
                 let all: String = m.iter().map(|(k, v)| format!("{k} {v}\n")).collect();
                 let _ = std::fs::write(&status, all);
             }
-        }),
-    ))
+        })
+    }
 }
 
 /// `agora hub ssh` lists the machines the hub keeps a tunnel to, with the last state it wrote; `agora hub ssh add NAME
@@ -3002,6 +3087,69 @@ pub(crate) fn enroll_and_save_with_devices(
 /// The writes of [`HeldLink::store`] into `dir`, writing every file with `write` (the private-file helper: a temporary file made new and
 /// renamed over the target, so a link planted at the target is replaced, never followed, and a stop never leaves half a file), waiting
 /// at most `wait` for the folder's guard. For the tests of the order of the writes.
+/// mac/agent-40 (RM-08): a tunnel process a hub before left running is ended at the next start, only while its start time is the
+/// recorded one, and the record is forgotten.
+#[cfg(all(test, unix))]
+#[test]
+fn a_tunnel_process_a_hub_before_left_running_is_ended() {
+    #![allow(clippy::unwrap_used)]
+    let dir = std::env::temp_dir().join(format!("agora-ssh-children-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut left = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let mut other = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let start = agora_platform::process_start_time(left.id()).unwrap();
+    let file = dir.join(SSH_CHILDREN);
+    // The left one as recorded, and the other under a start time that is not its own (an id another process took).
+    std::fs::write(&file, format!("{} {start}\n{} 1\n", left.id(), other.id())).unwrap();
+    // Recorded by a hub that still runs (this test's parent stands in for it): nothing is ended.
+    let parent = std::os::unix::process::parent_id();
+    let parent_start = agora_platform::process_start_time(parent).unwrap();
+    let (left_id, left_start, other_id) = (
+        left.id(),
+        agora_platform::process_start_time(left.id()).unwrap(),
+        other.id(),
+    );
+    let owned = |start: u64| {
+        format!(
+            "hub {parent} {start}\n{} {}\n{} 1\n",
+            left_id, left_start, other_id
+        )
+    };
+    std::fs::write(&file, owned(parent_start)).unwrap();
+    end_left_tunnels(&file, false);
+    assert!(
+        left.try_wait().unwrap().is_none(),
+        "a running hub's tunnel was ended"
+    );
+    assert!(file.exists());
+    // Recorded by a hub that is gone (another start time): ended.
+    std::fs::write(&file, owned(parent_start + 1)).unwrap();
+    end_left_tunnels(&file, false);
+    let t0 = std::time::Instant::now();
+    while left.try_wait().unwrap().is_none() {
+        assert!(
+            t0.elapsed() < std::time::Duration::from_secs(10),
+            "left running"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        other.try_wait().unwrap().is_none(),
+        "another process was ended"
+    );
+    assert!(!file.exists());
+    let _ = other.kill();
+    let _ = other.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[cfg(test)]
 fn store_into(
     dir: &Path,

@@ -139,6 +139,10 @@ impl Default for Backoff {
 /// Hears every state change of every tunnel (machine name, state).
 pub type OnState = Arc<dyn Fn(&str, &State) + Send + Sync>;
 
+/// Hears each tunnel's `ssh` process: its id when it was started, `None` once it ended or was ended (mac/agent-40, RM-08: a hub ended
+/// by a signal never drops its [`Dialer`], so the caller records the ids and ends what a hub before it left running).
+pub type OnChild = Arc<dyn Fn(&str, Option<u32>) + Send + Sync>;
+
 /// Runs one supervised tunnel per machine until dropped.
 pub struct Dialer {
     stop: Arc<AtomicBool>,
@@ -159,11 +163,36 @@ impl Dialer {
         backoff: Backoff,
         on_state: OnState,
     ) -> Self {
+        Self::start_watched(
+            machines,
+            hub,
+            program,
+            backoff,
+            on_state,
+            Arc::new(|_, _| {}),
+        )
+    }
+
+    /// [`Self::start`], with `on_child` told of each `ssh` process started and ended.
+    pub fn start_watched(
+        machines: Vec<Machine>,
+        hub: &str,
+        program: &str,
+        backoff: Backoff,
+        on_state: OnState,
+        on_child: OnChild,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         for m in machines {
-            let (stop, on_state) = (Arc::clone(&stop), Arc::clone(&on_state));
+            let (stop, on_state, on_child) = (
+                Arc::clone(&stop),
+                Arc::clone(&on_state),
+                Arc::clone(&on_child),
+            );
             let (args, program) = (ssh_args(&m, hub), program.to_string());
-            std::thread::spawn(move || supervise(&m, &program, &args, backoff, &stop, &*on_state));
+            std::thread::spawn(move || {
+                supervise(&m, &program, &args, backoff, &stop, &*on_state, &*on_child)
+            });
         }
         Self { stop }
     }
@@ -184,6 +213,7 @@ fn supervise(
     b: Backoff,
     stop: &AtomicBool,
     on_state: &(dyn Fn(&str, &State) + Send + Sync),
+    on_child: &(dyn Fn(&str, Option<u32>) + Send + Sync),
 ) {
     let mut wait = b.initial;
     while !stop.load(Ordering::SeqCst) {
@@ -198,16 +228,26 @@ fn supervise(
         {
             Err(e) => e.to_string(),
             Ok(mut child) => {
+                on_child(&m.name, Some(child.id()));
                 let mut up = false;
                 loop {
                     if stop.load(Ordering::SeqCst) {
                         let _ = child.kill();
                         let _ = child.wait();
+                        on_child(&m.name, None);
                         return;
                     }
                     match child.try_wait() {
-                        Ok(Some(status)) => break format!("ssh ended ({status})"),
-                        Err(e) => break e.to_string(),
+                        Ok(Some(status)) => {
+                            on_child(&m.name, None);
+                            break format!("ssh ended ({status})");
+                        }
+                        Err(e) => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            on_child(&m.name, None);
+                            break e.to_string();
+                        }
                         Ok(None) => {}
                     }
                     if !up && started.elapsed() >= b.settle {
@@ -345,6 +385,35 @@ mod tests {
                 waits.len() >= 2 && waits[0] == 20 && waits[1] == 40,
                 "{waits:?}"
             );
+        }
+
+        /// mac/agent-40 (RM-08): the caller hears each ssh process's id when it starts and `None` once it was ended.
+        #[test]
+        fn the_ssh_process_is_announced_when_started_and_when_ended() {
+            let dir = tmp("child");
+            let program = fake(&dir, "exec sleep 30");
+            let heard: Arc<Mutex<Vec<Option<u32>>>> = Arc::default();
+            let h = Arc::clone(&heard);
+            let d = Dialer::start_watched(
+                vec![Machine::new("box", "h", 17443).unwrap()],
+                "127.0.0.1:7443",
+                &program,
+                quick(),
+                Arc::new(|_, _| {}),
+                Arc::new(move |_, pid| h.lock().unwrap().push(pid)),
+            );
+            let t0 = Instant::now();
+            while heard.lock().unwrap().is_empty() {
+                assert!(t0.elapsed() < Duration::from_secs(10), "never started");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(heard.lock().unwrap()[0].is_some());
+            drop(d);
+            let t0 = Instant::now();
+            while heard.lock().unwrap().last() != Some(&None) {
+                assert!(t0.elapsed() < Duration::from_secs(10), "end not heard");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
 
         #[test]
