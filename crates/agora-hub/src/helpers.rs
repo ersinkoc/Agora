@@ -280,6 +280,26 @@ impl HelperBroker {
         })
     }
 
+    /// ADR-0119 decision 12 (t-832 F2230): the owner forgot `node`. A standing grant ends when its machine is forgotten, and a chain
+    /// grant on a target matches the root this hub writes, so no chain names `node` as its root any more: every helper of a chain it
+    /// rooted, and every helper on it, keeps its depth (so the depth limit still counts it) and gets no root, which no chain grant
+    /// matches (a narrowing). Its carried starts that wait for a result are dropped: their helpers would have joined that chain.
+    pub fn forget_node(&mut self, node: &str) {
+        for ((on, _), chain) in &mut self.lineage {
+            if chain.root_node == node || on == node {
+                chain.root_node.clear();
+                chain.root_agent.clear();
+                chain.root_run.clear();
+            }
+        }
+        self.pending.retain(|(target, origin, _), p| {
+            target != node && origin != node && p.chain.root_node != node
+        });
+        self.expected.retain(|(target, _), e| {
+            target != node && e.origin != node && e.chain.root_node != node
+        });
+    }
+
     /// Whether a start from `origin` to `target` with `start_id` is one this hub carried and still waits for (a result for anything
     /// else is not forwarded).
     pub fn awaits(&self, target: &str, origin: &str, start_id: &[u8]) -> bool {

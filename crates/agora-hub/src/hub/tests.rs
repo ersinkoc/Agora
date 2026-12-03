@@ -824,6 +824,59 @@ mod hub_tests {
         assert_eq!(agents, ["n1/running"]);
     }
 
+    /// t-832 F2230: ADR-0119 decision 12, a standing grant ends "when its machine is forgotten". A chain grant on a target matches
+    /// the chain's root as the hub writes it, and the hub kept writing the forgotten machine as the root of its chain's helpers on
+    /// other machines, so the grant kept covering their starts. Now they keep their depth and lose the root.
+    #[test]
+    fn a_forgotten_machine_roots_no_chain_and_its_helpers_keep_their_depth() {
+        let (hub, sup) = (hub(), support());
+        // A helper `agent-9` on `x`, started for `mac`'s person-started agent `agent-3` (run [1; 16]); one `x` asked another of `y`.
+        let chain = hub.helpers().chain_of("mac", "agent-3", &[1; 16]);
+        hub.helpers()
+            .carry("mac", "agent-3", "x", &[7; 16], (chain, None), 1)
+            .unwrap();
+        hub.helpers().result("x", "mac", &[7; 16], "agent-9", 2);
+        hub.helpers()
+            .agent_started("x", "agent-9", "mac", "agent-3", (true, &[2; 16], "p"), 3);
+        let chain = hub.helpers().chain_of("x", "agent-9", &[2; 16]);
+        assert_eq!((chain.root_node.as_str(), chain.depth), ("mac", 1));
+        // A start `mac` asked of `y` that still waits for its result.
+        let chain = hub.helpers().chain_of("mac", "agent-3", &[1; 16]);
+        hub.helpers()
+            .carry("mac", "agent-3", "y", &[8; 16], (chain, None), 3)
+            .unwrap();
+        // `mac` was online, goes offline, and the owner forgets it.
+        let mut s = open_session(&hub, &sup, "mac");
+        let (reg, _cmds, generation) = hub.node_link_opened("mac", Vec::new(), 4).unwrap();
+        hub.ingest(&mut s, &online("mac", 1)).unwrap();
+        hub.node_link_closed(reg, generation, false, 5, 5);
+        hub.forget_node("mac", false, 6).unwrap();
+        let chain = hub.helpers().chain_of("x", "agent-9", &[2; 16]);
+        assert_eq!(
+            (
+                chain.root_node.as_str(),
+                chain.root_agent.as_str(),
+                chain.root_run.len(),
+                chain.depth
+            ),
+            ("", "", 0, 1),
+            "no root, the same depth"
+        );
+        assert!(
+            !hub.helpers().awaits("y", "mac", &[8; 16]),
+            "its waiting start is dropped"
+        );
+        // A helper it starts in turn stays out of any chain grant and one level deeper.
+        hub.helpers()
+            .carry("x", "agent-9", "z", &[9; 16], (chain, None), 7)
+            .unwrap();
+        hub.helpers().result("z", "x", &[9; 16], "agent-1", 8);
+        hub.helpers()
+            .agent_started("z", "agent-1", "x", "agent-9", (true, &[3; 16], "p"), 9);
+        let next = hub.helpers().chain_of("z", "agent-1", &[3; 16]);
+        assert_eq!((next.root_node.as_str(), next.depth), ("", 2));
+    }
+
     #[test]
     fn a_client_that_joined_while_a_machine_was_forgotten_gets_its_records_when_it_comes_back() {
         // #535 review (Codex): a client that subscribed while the machine was hidden holds none of its folders or agents, and the

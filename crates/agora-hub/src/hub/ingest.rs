@@ -316,6 +316,8 @@ impl Hub {
         }
         drop(g);
         self.previews.end_node(node);
+        // ADR-0119 decision 12: its standing grants end; no chain is rooted at it any more (t-832 F2230).
+        self.helpers().forget_node(node);
         let prefix = format!("{node}/");
         self.forget_starters(|key| key.starts_with(&prefix));
         // ADR-0108: nothing is owed to a machine the owner forgot (its files go by retention, as before).
