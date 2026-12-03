@@ -6,7 +6,7 @@ import { visible } from '../net/hidden';
 import type { UsageSummary } from '../net/usage';
 import { hasUsage } from '../net/usageView';
 import { UsagePanel } from './UsagePanel';
-import type { ApprovalModel, BoardModel, MessageModel, ProjectCost } from '../net/view';
+import type { ApprovalModel, BoardModel, MachineModel, MessageModel, ProjectCost } from '../net/view';
 import { ApprovalCard } from './ApprovalCard';
 import { requestShown, useAnswerGuard, type AnswerResult } from './useAnswerGuard';
 import type { StartChoice } from './StartApproval';
@@ -27,8 +27,10 @@ type Tab = RailTab;
 // The right panel: an icon rail that is always there (it stays visible at every width) and the subject it opens beside it, one at a
 // time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; on a narrow one it
 // is a drawer over the content, so the rail never clips and nothing is pushed out of view.
-export function Inspector({ fleet = [], now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing }: {
+export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing }: {
   fleet?: readonly AgentTileModel[];
+  // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.
+  machines?: readonly MachineModel[];
   now?: number;
   attention: readonly AgentTileModel[];
   approvals: readonly ApprovalModel[];
@@ -56,7 +58,8 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
   pairing?: PairingUi;
 }) {
   const needs = attention.length + approvals.filter((x) => !attention.some((a) => a.id === x.agentId)).length + (pairing?.cards.length ?? 0);
-  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) });
+  // Usage is offered once there is something to measure or any machine is known: its glance at each machine is always at hand.
+  const items = railItems({ needs, changed: changed.length, messages: messages.length, hasUsage: hasUsage(fleet) || (machines?.length ?? 0) > 0 });
   const active = resolveTab(tab, items);
   const label = t(items.find((x) => x.id === active)?.labelKey ?? 'attention-title');
   // Closing returns focus to the rail icon (the drawer is where focus went when it opened); opening by the person puts focus in the panel.
@@ -93,7 +96,7 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
         <button type="button" className="ide-iconbtn" onClick={close} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="close" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <Details tab={active} fleet={fleet} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} />
+        <Details tab={active} fleet={fleet} machines={machines} now={now} pairing={pairing} attention={attention} approvals={approvals} notice={notice} changed={changed} boards={boards} messages={messages} usage={usage} projects={projects} onOpen={onOpen} onResolve={onResolve} stale={stale} onReview={onReview} onPane={onPane} />
       </div>
     </section>}
     <nav ref={rail} className="rail" role="tablist" aria-orientation="vertical" aria-label={t('ide-details')} onKeyDown={railKey}>
@@ -120,9 +123,10 @@ export function Inspector({ fleet = [], now = Date.now(), attention, approvals, 
 
 // One subject of the details, on its own: the Inspector's tabs and the layout's panels (ADR-0068) draw the same thing.
 export type DetailsTab = Tab;
-export function Details({ tab, fleet = [], now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, pairing }: {
+export function Details({ tab, fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, pairing }: {
   tab: Tab;
   fleet?: readonly AgentTileModel[];
+  machines?: readonly MachineModel[];
   now?: number;
   attention: readonly AgentTileModel[];
   approvals: readonly ApprovalModel[];
@@ -174,7 +178,7 @@ export function Details({ tab, fleet = [], now = Date.now(), attention, approval
       </ul>)}
     {tab === 'board' && boards.length > 0 && <SharedBoards boards={boards} />}
     {tab === 'messages' && (messages.length === 0 && notices.length === 0 ? <EmptyState icon="chat" title={t('empty-messages-title')} hint={t('empty-messages-hint')} /> : <TeamChat messages={messages} notices={notices} fleet={fleet} now={now} />)}
-    {tab === 'usage' && <UsagePanel fleet={fleet} now={now} />}
+    {tab === 'usage' && <UsagePanel fleet={fleet} now={now} machines={machines} />}
     {tab === 'board' && boards.length === 0 && <EmptyState icon="folder" title={t('empty-board-title')} hint={t('empty-board-hint')} />}
   </>;
 }

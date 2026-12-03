@@ -476,9 +476,11 @@ const moreItems = (): MenuItem[] => (Object.keys(PHONE_DETAILS) as PhoneDetailsT
 }));
 
 // One of them on a phone: a screen with Back, as the theme editor. It draws what the side panel draws for that subject.
-export function PhoneDetails({ tab, agents, boards, messages, onOpen, onBack, conversationAvailable }: {
+export function PhoneDetails({ tab, agents, machines, boards, messages, onOpen, onBack, conversationAvailable }: {
   tab: PhoneDetailsTab;
   agents: readonly AgentTileModel[];
+  // For Usage's glance at each machine's CPU, memory and disk.
+  machines?: readonly MachineModel[];
   boards: readonly BoardModel[];
   messages: readonly MessageModel[];
   onOpen: (id: string) => void;
@@ -502,7 +504,7 @@ export function PhoneDetails({ tab, agents, boards, messages, onOpen, onBack, co
         <h1 className="phone-title">{title}</h1>
       </>}>
       <BoardTaskNavigation.Provider value={taskNavigation}>
-      <div className="phone-details"><Details tab={tab} fleet={agents} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>
+      <div className="phone-details"><Details tab={tab} fleet={agents} machines={machines} attention={[]} approvals={[]} changed={[]} boards={boards} messages={messages} onOpen={onOpen} /></div>
       </BoardTaskNavigation.Provider>
     </PhoneShell>
   );

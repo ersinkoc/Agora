@@ -34,7 +34,7 @@ const ALLOWED: Record<string, { uses: number; why: string }> = {
   'phone/phone.css': { uses: 6, why: 'the needs tint and hairline of an agent that waits, the hairline of the start and switch frames, and a request folded to one line on an agent (its tint, hairline and icon)' },
   'pages/DevicePage.tsx': { uses: 1, why: 'Settings: another device of yours waiting for your approval (redesign PR 8)' },
   'components/NetworkView.tsx': { uses: 1, why: 'My machines: the Needs you count in the hub strip, when an agent waits (redesign PR 9)' },
-  'components/MachineGauges.tsx': { uses: 3, why: 'a disk running low needs you (ADR-0136): its words on the machine card, its line and the callout tone in Home\'s Needs you' },
+  'components/MachineGauges.tsx': { uses: 4, why: 'a disk running low needs you (ADR-0136): its words on the machine card and in Usage\'s glance at each machine, its line and the callout tone in Home\'s Needs you' },
   'components/PairRequest.tsx': { uses: 1, why: 'a request to join that waits on the owner: the needs tone of its card (redesign PR 9)' },
   'components/Quota.tsx': { uses: 11, why: 'the quota warning sign (triangle and percentage)' },
   'components/UsagePanel.tsx': { uses: 1, why: 'a usage meter at 80 % or more: the quota warning sign family (the audit lists it under quota)' },

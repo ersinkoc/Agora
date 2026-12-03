@@ -2137,6 +2137,24 @@ ide-tab-usage = Kullanım
 usage-stat-tokens = Kullanılan token
 usage-stat-agents = Ajan
 usage-agents = { $count } ajan
+# needs a native read.
+usage-machines = Makineler
+# needs a native read.
+usage-machine-percent = %{ $percent }
+# needs a native read.
+usage-machine-ram = Bellek
+# needs a native read.
+usage-machine-disk = Disk
+# needs a native read.
+usage-machine-disk-free = { $free } boş
+# needs a native read.
+usage-machine-disk-low = az kaldı
+# needs a native read.
+usage-machine-disk-critical = neredeyse dolu
+# needs a native read.
+usage-machine-offline-as-of = Çevrimdışı · son ölçüm { $when }
+# needs a native read.
+usage-machine-none = Henüz ölçüm yok
 usage-by-machine = Makineye göre
 usage-by-project = Projeye göre
 usage-context = Bağlam %{ $percent }

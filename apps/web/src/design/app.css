@@ -856,6 +856,19 @@
   .machine-gauges__none, .machine-gauges__when { @apply m-0 text-muted; font-size: var(--text-caption); }
   .machine-meter__bar--low > span { @apply bg-needs-you; }
   .machine-meter__bar--critical > span { background: var(--danger); }
+  /* The Usage panel's glance at each machine: its name, then CPU, memory and one disk side by side; a row opens the machine's card. An
+     offline machine's last figures are muted. */
+  .machine-glance { @apply grid gap-1.5 rounded-xs px-2 py-2 text-ink no-underline transition-colors duration-150 hover:bg-surface-2; }
+  .machine-glance:focus-visible { outline-offset: -2px; }
+  .machine-glance__head { @apply flex min-w-0 items-center gap-2; }
+  .machine-glance__when, .machine-glance__none { @apply whitespace-nowrap text-muted; font-size: var(--text-caption); }
+  .machine-glance__none { @apply ps-3.5; }
+  /* Each figure's words wrap above its bar when the panel is narrow; the bars stay on one line at the bottom of the row. */
+  .machine-glance__meters { @apply grid gap-x-3 ps-3.5; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.8fr); }
+  .machine-glance__meter { @apply grid min-w-0 gap-1; grid-template-rows: 1fr auto; }
+  .machine-glance__value { @apply min-w-0 self-end text-ink tabular-nums; font-size: var(--text-caption); overflow-wrap: anywhere; }
+  .machine-glance[data-online="false"] .machine-glance__value { @apply text-muted; }
+  .machine-glance[data-online="false"] .machine-meter__bar > span { background: var(--color-idle); }
   .machines-old { @apply gap-3; }
   /* The forget dialog: the machine as a bordered row, and the choice to refuse it as a bordered row with a box. */
   .forget-row { @apply flex min-w-0 items-center gap-3 rounded-s border border-line px-3 py-2.5; }

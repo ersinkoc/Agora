@@ -57,7 +57,7 @@ export function homeView(state: PanelState, actions: HostActions): ReactNode {
 // Needs you, shared tasks, team chat and usage: the side panel's views, as a pane.
 const details = (tab: DetailsTab): PanelRender => ({ state, sources, actions }) => (
   <div className="min-h-0 flex-1 overflow-y-auto p-3">
-    <Details tab={tab} fleet={state.fleet} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals} notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
+    <Details tab={tab} fleet={state.fleet} machines={state.machines} now={state.now} pairing={actions.pairing} attention={state.attention} approvals={state.approvals} notice={state.notice} changed={state.changed} boards={state.boards} messages={state.messages} usage={state.usage} projects={state.projects} onOpen={actions.openAgent}
       onResolve={actions.resolve} stale={state.link !== 'live'} onReview={sources.loadDiff ? actions.review : undefined} />
   </div>
 );

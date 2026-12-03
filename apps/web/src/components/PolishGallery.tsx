@@ -4,7 +4,7 @@ import { drafts } from '../plugins/drafts';
 import type { AgentTileModel, SessionModel } from '../model';
 import type { ChatLine, ChatSource } from '../net/chat';
 import type { QuotaObs } from '../net/quota';
-import type { ApprovalModel, BoardModel } from '../net/view';
+import type { ApprovalModel, BoardModel, MachineModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { PromptBox } from './PromptBox';
@@ -52,6 +52,17 @@ const board: BoardModel = {
 };
 const give: GiveApi = { agents: [chatAgent({ id: 'laptop/a1' })], online: new Set(['laptop']), machines: [{ id: 'laptop', name: 'laptop' }], send: async () => ({ ok: true, queued: false }) };
 
+// Usage's glance at each machine: room to spare, a disk running low, one almost full, an offline machine's last figures and a machine
+// that reports none.
+const GIB = 1024 ** 3;
+const glanceMachine = (id: string, name: string, online: boolean, machine?: MachineModel['machine']): MachineModel => ({ id, name, os: 'linux', online, agentsRunning: 0, lastSeenMs: AT, machine });
+const usageMachines: MachineModel[] = [
+  glanceMachine('laptop', 'laptop', true, { cpuCount: 16, cpuBusy: 372, memTotal: 32 * GIB, memAvailable: 19 * GIB, workspaces: 12 * GIB, atMs: AT, disks: [{ mount: '/', total: 512 * GIB, free: 140 * GIB, data: true, workspaces: true }] }),
+  glanceMachine('build', 'build', true, { cpuCount: 4, cpuBusy: 910, memTotal: 8 * GIB, memAvailable: 1.2 * GIB, workspaces: 31 * GIB, atMs: AT, disks: [{ mount: '/', total: 80 * GIB, free: 2.4 * GIB, data: true, workspaces: true }] }),
+  glanceMachine('studio', 'studio', true, { cpuCount: 8, cpuBusy: 120, memTotal: 16 * GIB, memAvailable: 9 * GIB, workspaces: 0, atMs: AT, disks: [{ mount: '/', total: 256 * GIB, free: 20 * GIB, data: true, workspaces: true }] }),
+  glanceMachine('mac', 'mac', false, { cpuCount: 10, cpuBusy: 80, memTotal: 16 * GIB, memAvailable: 11 * GIB, workspaces: 0, atMs: AT - 2 * 3_600_000, disks: [{ mount: '/', total: 460 * GIB, free: 210 * GIB, data: true, workspaces: true }] }),
+  glanceMachine('winpc', 'winpc', false),
+];
 const usageFleet: AgentTileModel[] = [
   chatAgent({ id: 'laptop/a1', tokens: 48_200, startedMs: AT - 55 * 60_000, session: { ...session('default'), contextTokens: 61_000, contextWindow: 200_000 } }),
   chatAgent({ id: 'laptop/a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', tokens: 21_000, startedMs: AT - 34 * 60_000, session: { ...session('default'), contextTokens: 172_000, contextWindow: 200_000 } }),
@@ -130,7 +141,7 @@ export function PolishGallery() {
         <BoardPickupContext.Provider value={pickupApi}><BoardColumns board={pickupBoard} /></BoardPickupContext.Provider>
       </div>
       <div data-polish-usage className="max-w-sm rounded-l border border-line bg-surface-1 p-4">
-        <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} /></QuotaProvider>
+        <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
       </div>
     </div>
   );

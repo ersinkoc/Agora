@@ -2211,6 +2211,15 @@ usage-agents = { $count ->
     [one] { $count } agent
    *[other] { $count } agents
 }
+usage-machines = Machines
+usage-machine-percent = { $percent } %
+usage-machine-ram = RAM
+usage-machine-disk = Disk
+usage-machine-disk-free = { $free } free
+usage-machine-disk-low = low
+usage-machine-disk-critical = almost full
+usage-machine-offline-as-of = Offline · as of { $when }
+usage-machine-none = No figures yet
 usage-by-machine = By machine
 usage-by-project = By project
 usage-context = Context { $percent }%

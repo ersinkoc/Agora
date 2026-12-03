@@ -9,8 +9,10 @@ import { DefaultLoginsSection } from './DefaultLogins';
 import { AgentAvatar, StatTile } from './kit';
 import { EmptyState } from './EmptyState';
 import { visible } from '../net/hidden';
+import type { MachineModel } from '../net/view';
+import { MachinesGlance } from './MachineGauges';
 
-// The Usage panel of the rail: tokens, context and time per machine, project and agent. No money: most people pay a subscription, so a
+// The Usage panel of the rail: each machine's CPU, memory and disk at a glance first, then tokens, context and time per machine, project and agent. No money: most people pay a subscription, so a
 // dollar figure says little, so no amount is ever shown here. Plan limits (ADR-0091) are what the tools themselves reported: fresh,
 // stale, reset or unknown, never worked out.
 const time = (ms?: number) => (ms === undefined ? '—' : duration(ms));
@@ -31,10 +33,11 @@ function AgentRow({ a }: { a: UsageAgent }) {
   </li>;
 }
 
-export function UsagePanel({ fleet, now }: { fleet: readonly AgentTileModel[]; now: number }) {
+export function UsagePanel({ fleet, now, machines = [] }: { fleet: readonly AgentTileModel[]; now: number; machines?: readonly MachineModel[] }) {
   const v = useMemo(() => usageView(fleet, now), [fleet, now]);
   if (fleet.length === 0 || (v.totalTokens === 0 && v.totalActiveMs === 0 && v.byProject.every((g) => g.agents.every((a) => a.contextPct === undefined)))) {
     return <div className="grid gap-4">
+      <MachinesGlance machines={machines} now={now} />
       <EmptyState icon="gauge" title={t('empty-usage-title')} hint={t('empty-usage-hint')} />
       <DefaultLoginsSection />
       <QuotaSection fleet={fleet} hideEmpty />
@@ -43,6 +46,7 @@ export function UsagePanel({ fleet, now }: { fleet: readonly AgentTileModel[]; n
   // The totals as the kit's stat tiles (none is tinted: nothing here asks for you), in one row that wraps when the panel is narrow; a number
   // never breaks over two lines.
   return <div className="grid gap-5">
+    <MachinesGlance machines={machines} now={now} />
     <div className="flex flex-wrap gap-2 [&>.kit-stat]:min-w-0 [&>.kit-stat]:flex-auto [&_.kit-stat\_\_n]:whitespace-nowrap" data-usage-totals>
       <StatTile value={shortCount(v.totalTokens)} label={t('usage-stat-tokens', { count: v.totalTokens })} />
       <StatTile value={time(v.totalActiveMs)} label={t('usage-since-start')} />
