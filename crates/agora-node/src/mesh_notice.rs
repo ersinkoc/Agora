@@ -410,15 +410,31 @@ pub fn deliver(
         .spawn({
             let attempt = attempt.clone();
             move || {
-                let outcome = match attempt.route {
-                    Route::Terminal => terminal(&sup, &attempt),
-                    Route::Structured => structured(&sup, &chat, &attempt),
-                };
+                // A panic on the way is a skipped try: the run is never left with a notice in flight for good.
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        match attempt.route {
+                            Route::Terminal => terminal(&sup, &attempt),
+                            Route::Structured => structured(&sup, &chat, &attempt),
+                        }
+                    }))
+                    .unwrap_or(Outcome::Skipped);
                 done.finished(&attempt, outcome, Instant::now());
             }
         });
     if spawned.is_err() {
         notices.finished(&attempt, Outcome::Skipped, Instant::now());
+    }
+}
+
+/// Runs its closure when dropped: at the end of its scope, or while a panic unwinds through it.
+struct OnDrop<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for OnDrop<F> {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
     }
 }
 
@@ -429,8 +445,11 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
     if !lock().notice_begin(&attempt.agent) {
         return Outcome::Skipped;
     }
-    let delivered = crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, true, || {});
-    lock().notice_end(&attempt.agent);
+    // Ended however the rule ends, a panic included, so the agent is never left marked as having a notice typed into it.
+    let delivered = {
+        let _typing = OnDrop(Some(|| lock().notice_end(&attempt.agent)));
+        crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, true, || {})
+    };
     match delivered {
         Ok(()) => Outcome::Typed,
         Err(crate::spawn::StartupRefusal::Narrow) => Outcome::Narrow,
@@ -555,6 +574,22 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    /// Verification read, item 2: the end of a notice being typed runs when the rule ends and when it panics.
+    #[test]
+    fn the_end_of_a_notice_runs_on_a_panic_too() {
+        let ended = std::cell::Cell::new(0);
+        {
+            let _g = OnDrop(Some(|| ended.set(ended.get() + 1)));
+        }
+        assert_eq!(ended.get(), 1);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _g = OnDrop(Some(|| ended.set(ended.get() + 1)));
+            panic!("the rule failed");
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(ended.get(), 2);
     }
 
     #[test]
