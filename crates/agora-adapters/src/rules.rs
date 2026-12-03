@@ -230,6 +230,48 @@ pub const REGEX_SIZE_LIMIT: usize = 256 * 1024;
 /// to a slower search for that match rather than growing. Measured on the shipped screens: no change to a detection tick.
 pub const REGEX_CACHE_LIMIT: usize = 256 * 1024;
 
+/// The text of a pattern's first capturing group (`( ... )`, not `(?...)`), skipping escapes and character classes; `None` when it has
+/// none or it is not closed.
+fn first_capture(pattern: &str) -> Option<&str> {
+    let b = pattern.as_bytes();
+    let (mut i, mut depth, mut start) = (0, 0usize, None::<(usize, usize)>);
+    let mut class = false;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'[' if !class => class = true,
+            b']' if class => class = false,
+            b'(' if !class => {
+                depth += 1;
+                if start.is_none() && b.get(i + 1) != Some(&b'?') {
+                    start = Some((i + 1, depth));
+                }
+            }
+            b')' if !class => {
+                if let Some((from, d)) = start {
+                    if d == depth {
+                        return pattern.get(from..i);
+                    }
+                }
+                depth = depth.saturating_sub(1);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A pattern's leading flag group (`(?s)`, `(?ms)`), which applies to the capture too.
+fn leading_flags(pattern: &str) -> Option<&str> {
+    let rest = pattern.strip_prefix("(?")?;
+    let end = rest.find(')')?;
+    rest[..end]
+        .bytes()
+        .all(|c| c.is_ascii_alphabetic() || c == b'-')
+        .then(|| &pattern[..end + 3])
+}
+
 /// Patterns match per line (`^`/`$` are line anchors); size-limited so a manifest cannot make the node
 /// allocate without bound (with the manifest's own limits, `manifest::MAX_REGEXES`).
 pub(crate) fn compile(pattern: &str) -> Result<Regex, regex::Error> {
@@ -489,6 +531,21 @@ impl Detector {
         term.bottom_non_empty_lines(12).join("\n")
     }
 
+    /// ADR-0147: whether an `input_box` pattern reads a box of several lines: its first capture group (with the pattern's leading flags,
+    /// such as `(?s)`) matches a text that holds a line break, asked of the compiled regex. False for a capture that cannot cross a line
+    /// (`[^\n]*?`, `.*` without `s`) and for a pattern whose capture cannot be found or compiled: one line, the stricter reading.
+    pub fn input_box_spans_lines(pattern: &str) -> bool {
+        let Some(inner) = first_capture(pattern) else {
+            return false;
+        };
+        let flags = leading_flags(pattern).unwrap_or("");
+        RegexBuilder::new(&format!("{flags}\\A(?:{inner})\\z"))
+            .size_limit(REGEX_SIZE_LIMIT)
+            .dfa_size_limit(REGEX_CACHE_LIMIT)
+            .build()
+            .is_ok_and(|re| re.is_match("a\nb"))
+    }
+
     /// [`Self::input_box`] on text read before ([`Self::input_box_text`]).
     pub fn input_box_in(pattern: &str, text: &str) -> Option<String> {
         let re = compile(pattern).ok()?;
@@ -616,4 +673,59 @@ fn compile_rule(r: &Rule, anchors: &[Anchor]) -> Option<CompiledRule> {
         any: list(&r.any)?,
         not: list(&r.not)?,
     })
+}
+
+#[cfg(test)]
+mod input_box_lines_tests {
+    use super::*;
+
+    /// ADR-0147 (verification 5): the compiled regex says whether a box reads several lines, whatever the spelling: the shipped kinds,
+    /// a leading or combined `s` flag, `[\s\S]`; and a capture that cannot cross a line, or none, is one line.
+    #[test]
+    fn a_box_of_several_lines_is_told_by_the_regex_itself() {
+        let manifest_box = |file: &str| {
+            let text = std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../manifests/agents")
+                    .join(file),
+            )
+            .unwrap_or_default();
+            let line = text
+                .lines()
+                .find(|l| l.starts_with("input_box"))
+                .unwrap_or_default()
+                .to_string();
+            let start = line.find('\'').map_or(0, |i| i + 1);
+            let end = line.rfind('\'').unwrap_or(line.len());
+            line.get(start..end).unwrap_or_default().to_string()
+        };
+        assert!(Detector::input_box_spans_lines(&manifest_box(
+            "claude-code.toml"
+        )));
+        assert!(!Detector::input_box_spans_lines(&manifest_box(
+            "codex.toml"
+        )));
+        assert!(!Detector::input_box_spans_lines(&manifest_box(
+            "wrongstack.toml"
+        )));
+        for multi in [
+            r"^>\s*((?s:.*))$",
+            r"(?s)^>\s*(.*)$",
+            r"(?ms)^>\s*(.*)$",
+            r"(?sm)^>\s*(.*)$",
+            r"^>\s*([\s\S]*?)\s*$",
+            r"^\[x\(\)\]>\s*((?s:.*))$",
+        ] {
+            assert!(Detector::input_box_spans_lines(multi), "{multi}");
+        }
+        for one in [
+            r"^>[^\S\n]*([^\n]*?)[^\S\n]*$",
+            r"^>\s*(.*)$",
+            r"^>\s*(?:x)$",
+            r"^>\s*(",
+            "",
+        ] {
+            assert!(!Detector::input_box_spans_lines(one), "{one}");
+        }
+    }
 }

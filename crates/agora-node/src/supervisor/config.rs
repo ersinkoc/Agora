@@ -697,7 +697,7 @@ impl Supervisor {
     /// ADR-0147 (review F2): how many characters a kind whose `input_box` reads one line only can show in its box now, measured from
     /// the screen: the columns from the cursor (at the start of the empty box when it is ready) to the right edge, less the box's right
     /// border (the characters drawn up to the edge) and one column for the cursor. `None` when there is no such limit: the kind's
-    /// `input_box` reads several lines (`(?s`), or it has none, or the agent has no terminal. A text longer than this would wrap, the
+    /// `input_box` reads several lines ([`Detector::input_box_spans_lines`]), or it has none, or the agent has no terminal. A text longer than this would wrap, the
     /// rule would never see exactly it in the box, and it would stay there unsent.
     pub fn box_room(&self, id: &AgentId) -> Option<usize> {
         let e = self.agents.get(id)?;
@@ -708,7 +708,7 @@ impl Supervisor {
             .manifest
             .input_box
             .as_deref()?;
-        if pattern.contains("(?s") {
+        if Detector::input_box_spans_lines(pattern) {
             return None;
         }
         Some(term.inspect(|t| {
