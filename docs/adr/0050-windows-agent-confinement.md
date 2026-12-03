@@ -65,15 +65,15 @@ output, input and resize work at Low integrity; the Low label and every ledger e
 ## Amendment C (2026-12-03, t-817): `RESTRICTED` in place of the logon SID in the restricting list
 
 Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K10). **Built in 06a622153 and reverted the same day**
-(the first correction below); **built as (b), `RESTRICTED` not used** (the second correction, put to the maintainer by agent-113; it
-replaces "What changes" below once accepted).
+(the first correction below); **built as (b), `RESTRICTED` not used** (the second correction, accepted by the maintainer on 2026-12-04;
+it replaces "What changes" below).
 
 Correction (2026-12-03, t-817): built in 06a622153, reverted: RESTRICTED opens every HKCU key that grants RESTRICTED read
 (measured: a confined `reg query` of `HKCU\Software` and of a `HKCU\Control Panel` value succeeded with it and was refused with the
 logon SID; `HKCU`, `Software`, `Environment` and `Control Panel` grant `NT AUTHORITY\RESTRICTED` ReadKey); the fix is pending, and T100
 stays open until then.
 
-Correction (2026-12-03, t-817, awaiting the maintainer's decision): **built as (b), `RESTRICTED` not used.** The restricting SIDs are
+Correction (2026-12-03, t-817; Accepted (the maintainer, 2026-12-04: "ikisini de onaylıyorum, devam et")): **built as (b), `RESTRICTED` not used.** The restricting SIDs are
 the agent's SID, `Everyone` and `Users`: neither the logon SID nor `RESTRICTED`. The window station and desktop the agent starts on
 grant the logon SID (and `RESTRICTED`) what a program that loads user32 needs, so the agent's own SID is given the least of it for as
 long as it runs: `0x20060` on the station (`READ_CONTROL`, `WINSTA_ACCESSGLOBALATOMS`, `WINSTA_EXITWINDOWS`) and `0x83` on the desktop
