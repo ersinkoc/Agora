@@ -1847,7 +1847,12 @@ mod tests {
             if let Some(p) = st.prompts.first() {
                 if let Some(w) = &p.written {
                     typed = true;
-                    assert!(!w.load(Ordering::Acquire), "written into a full queue");
+                    // Written only once the filler's write returned: where the queue never fills (Windows' console host takes
+                    // input the program does not read), the filler ends and the prompt follows it, as it should.
+                    assert!(
+                        !w.load(Ordering::Acquire) || filler.is_finished(),
+                        "written into a full queue"
+                    );
                 }
             } else {
                 break;
@@ -1857,7 +1862,7 @@ mod tests {
         }
         let left = s.st().prompts.len();
         stop(&sup);
-        // Not joined: on Linux a write blocked on a full queue may never return after the program ends (follow-ups).
+        // Not joined: the write ends with the program since c75a14fc5, but a test that fails earlier must not wait on it either.
         drop(filler);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(typed, "the prompt was never typed");

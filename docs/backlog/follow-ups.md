@@ -339,6 +339,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-plugin-hub.mjs` (CI web job, ubuntu, run 47065192311 at 9a555a3a3, 2026-12-03): after "Look at it", allowing
+  `agents.read` and saving, `iframe[data-plugin-frame="sample-agents"]` was not on the page within 15 s (`locator.getAttribute:
+  Timeout 15000ms exceeded`, the fourth check). Green in run 47061520027 an hour earlier on 074435dce and in blackview's local CI;
+  nothing between them touches plugins. Read the run's log at the next red one: whether the grant reached the hub (the row said "It
+  sees one thing you allowed" first) and whether the pane was placed but the frame not yet mounted.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
