@@ -314,7 +314,7 @@ fn version_said(program: &str, timeout: std::time::Duration) -> Result<String, M
 /// Why [`output_within`] (or [`version_said`]) has no answer.
 #[derive(Debug)]
 #[allow(dead_code)] // its fields are read only through `Debug`, by a test that says why
-enum Missed {
+pub(crate) enum Missed {
     /// The program could not be started.
     Spawn(std::io::ErrorKind),
     /// Its output did not end in time.
@@ -330,7 +330,7 @@ enum Missed {
 /// that does not end in time (or a process it started that keeps its output open) is killed and `None` is returned, so the doctor
 /// always returns: on Unix with its process group, on Windows the direct child is killed and reaped (`kill_process_tree`); the
 /// caller's time limit holds either way.
-fn output_within(
+pub(crate) fn output_within(
     mut cmd: Command,
     timeout: std::time::Duration,
     max: usize,

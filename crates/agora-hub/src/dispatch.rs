@@ -107,7 +107,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && !matches!(c, C::ShareItemGet(_))
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
-            && (!matches!(c, C::AgentSignIn(_)) || (who.role == Role::Owner && who.projects.is_none()))
+            && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
@@ -483,6 +484,33 @@ mod tests {
                     matches!(route(&other, None, &request), Route::Forbidden { .. }),
                     "{role:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn default_logins_are_only_forwarded_for_an_unscoped_owner() {
+        let request = CommandRequest {
+            command: Some(C::AgentDefaultLogin(v1::AgentDefaultLogin::default())),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert_eq!(route(&owner, None, &request), Route::Forward);
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            for projects in [None, Some(["n/p".to_string()].into())] {
+                if role == Role::Owner && projects.is_none() {
+                    continue;
+                }
+                let access = Access {
+                    projects,
+                    ..who(role)
+                };
+                assert!(matches!(
+                    route(&access, None, &request),
+                    Route::Forbidden { .. }
+                ));
             }
         }
     }

@@ -1153,3 +1153,50 @@ fn the_account_list_is_signed_for_its_kind_and_refused_to_a_limited_device() {
     assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
     assert_eq!(e.params.get("action"), Some(&"accounts".into()));
 }
+
+#[test]
+fn default_login_signatures_bind_the_kind_node_and_operation_and_are_single_use() {
+    let signer = key();
+    let g = grants(&signer);
+    let request = |node: &str, operation: &str, kind: &str| {
+        let nonce = "00112233445566778899aabbccddeeff";
+        let expires_at_ms = 101_000;
+        let message = signed_message(
+            node,
+            operation,
+            "",
+            kind,
+            "",
+            false,
+            false,
+            nonce,
+            expires_at_ms,
+        );
+        let signature = signer.sign(&SystemRandom::new(), &message).unwrap();
+        v1::AgentDefaultLogin {
+            kind: "claude-code".into(),
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "browser".into(),
+                nonce: nonce.into(),
+                expires_at_ms,
+                signature: signature.as_ref().to_vec(),
+            }),
+        }
+    };
+    for (node, operation, kind) in [
+        ("other", "default_login", "claude-code"),
+        ("node-a", "accounts", "claude-code"),
+        ("node-a", "default_login", "other"),
+    ] {
+        assert!(g
+            .default_login_action(&request(node, operation, kind), 100_000)
+            .is_err());
+    }
+    let signed = request("node-a", "default_login", "claude-code");
+    let limited = grants(&signer).with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+        BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+    )));
+    assert!(limited.default_login_action(&signed, 100_000).is_err());
+    assert!(g.default_login_action(&signed, 100_000).is_ok());
+    assert!(g.default_login_action(&signed, 100_000).is_err());
+}

@@ -441,6 +441,39 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::AgentAccounts(q) => Ok(v1::CommandOk {
             result: Some(Ok_::AgentAccounts(agent_accounts(ctx, &q.kind)?)),
         }),
+        Cmd::AgentDefaultLogin(q) => {
+            let probe = ctx
+                .default_login
+                .as_ref()
+                .ok_or_else(|| capability_missing(agora_protocol::handshake::DEFAULT_LOGIN_V1))?;
+            probe.authorize(q)?;
+            ctx.reload_manifests();
+            if q.kind.is_empty() {
+                return Ok(v1::CommandOk {
+                    result: Some(Ok_::AgentDefaultLogin(v1::AgentDefaultLoginResult {
+                        tools: ctx.sup().default_login_tools(),
+                        ..Default::default()
+                    })),
+                });
+            }
+            let (spec, generation) = {
+                let sup = ctx.sup();
+                (
+                    sup.default_login_spec(&q.kind),
+                    sup.account_store()
+                        .map(|s| s.generation())
+                        .unwrap_or_default(),
+                )
+            };
+            let login = probe.read(&q.kind, spec, generation);
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentDefaultLogin(v1::AgentDefaultLoginResult {
+                    status: wire_account_status(login.status) as i32,
+                    email: login.email.unwrap_or_default(),
+                    tools: Vec::new(),
+                })),
+            })
+        }
         Cmd::AgentLaunch(a) => {
             let mut needs = None;
             match launch_in_folder(ctx, a, None, &mut needs) {
@@ -1793,18 +1826,23 @@ fn agent_accounts(ctx: &ControlContext, kind: &str) -> Result<v1::AgentAccountsR
             .zip(statuses)
             .map(|(a, s)| v1::AgentAccount {
                 chosen: chosen.as_deref() == Some(a.id.as_str()),
-                status: match s {
-                    Status::Ready => v1::AccountStatus::Ready,
-                    Status::NeedsLogin => v1::AccountStatus::NeedsLogin,
-                    Status::Unknown => v1::AccountStatus::Unknown,
-                    Status::Unavailable => v1::AccountStatus::Unavailable,
-                } as i32,
+                status: wire_account_status(s) as i32,
                 id: a.id,
                 kind: a.kind,
                 label: a.label,
             })
             .collect(),
     })
+}
+
+fn wire_account_status(status: crate::accounts::Status) -> v1::AccountStatus {
+    use crate::accounts::Status;
+    match status {
+        Status::Ready => v1::AccountStatus::Ready,
+        Status::NeedsLogin => v1::AccountStatus::NeedsLogin,
+        Status::Unknown => v1::AccountStatus::Unknown,
+        Status::Unavailable => v1::AccountStatus::Unavailable,
+    }
 }
 
 pub(super) fn launch_in_folder(

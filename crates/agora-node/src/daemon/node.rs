@@ -569,6 +569,7 @@ impl Node {
             Arc::clone(&chat),
         )
         .with_manifests_dir(cfg.manifests_dir.clone())
+        .with_default_login(cfg.data_dir.clone(), Arc::clone(&grants))
         .with_git_wake(Arc::clone(&git_wake))
         .with_spawner(Arc::clone(&spawner))
         .with_ledger(Arc::clone(&ledger))

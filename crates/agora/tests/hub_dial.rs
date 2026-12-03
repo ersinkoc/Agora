@@ -90,6 +90,7 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 "agent.launch_settings".into(),
                 // ADR-0134 decision 4 (M3.10)
                 "agent.accounts".into(),
+                agora_protocol::handshake::DEFAULT_LOGIN_V1.into(),
                 // ADR-0086 step 2 (M3.9)
                 agora_hub::server::HUB_RECORD_CAPABILITY.into(),
                 // ADR-0090: Stop turn and an agent's settings from the terminal console.
@@ -7231,4 +7232,153 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         "the owner's window was told that their notices changed"
     );
     drop(node);
+}
+
+/// ADR-0149: an owner window can read the local Claude login without starting an agent. The reply never becomes a snapshot or event.
+#[test]
+fn the_default_login_is_a_signed_ephemeral_response() {
+    use agora_protocol::v1::{
+        self, command_ok::Result as Ok_, command_request::Command as Cmd,
+        command_response::Result as Response,
+    };
+    use agora_tui::client::{Hub as ConsoleHub, Session};
+
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || std::env::consts::FAMILY != "unix" {
+        return;
+    }
+    let dir = tmp("default-login");
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let data = dir.join("data");
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::create_dir_all(&manifests).unwrap();
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &device.id,
+        &device.public_key_hex(),
+    )
+    .unwrap();
+    std::fs::write(manifests.join("probe.toml"), r#"kind = "probe"
+display_name = "Probe"
+version = "1"
+min_engine = 12
+[process]
+launch = ['/bin/sh']
+[accounts]
+default_login = "claude_auth_status"
+config_dir_env = "PROBE_ACCOUNT_CONFIG_DIR"
+status = ['/bin/sh', '-c', '''printf '%s' '{"loggedIn":true,"authMethod":"claude.ai","email":"only-in-reply@example.test","orgId":"private-org","accessToken":"private-token"}' ''']
+"#).unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data,
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let hub = hubside("laptop");
+    let addr = hub.listen("127.0.0.1:0");
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.grants = Some(Arc::clone(&node.grants));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    wait("default login capability", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .nodes
+            .get("laptop")
+            .is_some_and(|n| n.online)
+    });
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let mut session = Session::connect(&console, "client-token").unwrap();
+    let ask = |target: &str| {
+        Cmd::AgentDefaultLogin(v1::AgentDefaultLogin {
+            kind: "probe".into(),
+            authorization: device.authorize(
+                target,
+                "default_login",
+                "",
+                "probe",
+                "",
+                false,
+                false,
+                agora_node::grants::now_ms(),
+            ),
+        })
+    };
+    let duration = Duration::from_secs(30);
+    let list = Cmd::AgentDefaultLogin(v1::AgentDefaultLogin {
+        kind: String::new(),
+        authorization: device.authorize(
+            "laptop",
+            "default_login_kinds",
+            "",
+            "",
+            "",
+            false,
+            false,
+            agora_node::grants::now_ms(),
+        ),
+    });
+    let discovered = session.command_ok("laptop", list, duration).unwrap();
+    let Some(Ok_::AgentDefaultLogin(discovered)) = discovered.result else {
+        panic!("no default login tool list");
+    };
+    assert!(discovered.email.is_empty());
+    assert!(discovered
+        .tools
+        .iter()
+        .any(|tool| tool.kind == "probe" && tool.display_name == "Probe"));
+    let signed = ask("laptop");
+    assert!(session
+        .command_ok("laptop", ask("elsewhere"), duration)
+        .is_err());
+    let reply = session
+        .command_ok("laptop", signed.clone(), duration)
+        .unwrap();
+    let Some(Ok_::AgentDefaultLogin(login)) = reply.result else {
+        panic!("no default login");
+    };
+    assert_eq!(login.email, "only-in-reply@example.test");
+    assert_eq!(login.status, v1::AccountStatus::Ready as i32);
+    assert!(session.command_ok("laptop", signed, duration).is_err());
+
+    let mut local = agora_node::control::Client::connect(&cfg.socket).unwrap();
+    let mut request = v1::CommandRequest {
+        request_id: "signed".into(),
+        idempotency_key: "same-key".into(),
+        command: Some(ask("laptop")),
+        ..Default::default()
+    };
+    assert!(matches!(
+        local.request(&request, duration).unwrap().result,
+        Some(Response::Ok(_))
+    ));
+    request.request_id = "unsigned".into();
+    request.command = Some(Cmd::AgentDefaultLogin(v1::AgentDefaultLogin {
+        kind: "probe".into(),
+        authorization: None,
+    }));
+    assert!(matches!(
+        local.request(&request, duration).unwrap().result,
+        Some(Response::Err(_))
+    ));
+
+    let stored = format!(
+        "{:?} {:?}",
+        hub.state.hub.view().0,
+        node.events.events_after(0)
+    );
+    for value in ["only-in-reply@example.test", "private-org", "private-token"] {
+        assert!(!stored.contains(value));
+    }
 }

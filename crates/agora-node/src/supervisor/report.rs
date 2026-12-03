@@ -534,6 +534,25 @@ impl Supervisor {
             .collect()
     }
 
+    /// ADR-0149: discover the node's opted-in kinds without probing their logins.
+    pub(crate) fn default_login_tools(&self) -> Vec<agora_protocol::v1::AgentDefaultLoginTool> {
+        self.kinds
+            .values()
+            .map(|entry| &entry.manifest)
+            .filter(|m| {
+                m.accounts
+                    .as_ref()
+                    .is_some_and(|a| a.default_login.is_some())
+                    && self.registry_refusal(&m.kind).is_none()
+            })
+            .take(crate::accounts::MAX_ACCOUNTS)
+            .map(|m| agora_protocol::v1::AgentDefaultLoginTool {
+                kind: m.kind.clone(),
+                display_name: m.display_name.clone(),
+            })
+            .collect()
+    }
+
     /// ADR-0134 decision 4 (M3.10): the kind's `[accounts]` section, for a window's list of accounts.
     pub fn account_spec(&self, kind: &str) -> Option<agora_adapters::manifest::Accounts> {
         self.kinds.get(kind)?.manifest.accounts.clone()

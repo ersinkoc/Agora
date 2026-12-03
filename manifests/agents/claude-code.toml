@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.03.1"
-min_engine = 10
+version = "2026.12.03.2"
+min_engine = 12
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 
@@ -36,7 +36,8 @@ values = ["low", "medium", "high", "xhigh", "max"]
 
 [accounts]
 login = ["claude", "auth", "login"]
-status = ["claude", "auth", "status"]
+status = ["claude", "auth", "status", "--json"]
+default_login = "claude_auth_status"
 # ADR-0084: what the agent reads for its login (checked against the installed version, see the ADR); the owner stores one with
 # `agora node secret set NAME` and lists it in the node policy as `credentials.claude-code = NAME`.
 credential_env = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]

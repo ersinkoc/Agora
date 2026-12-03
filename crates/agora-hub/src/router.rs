@@ -943,6 +943,9 @@ impl Router {
             ) => Some("agents.install"),
             // t-606: a sign-in goes only to a node that keeps pending sign-ins.
             Some(command_request::Command::AgentSignIn(_)) => Some("agent.sign_in.v1"),
+            Some(command_request::Command::AgentDefaultLogin(_)) => {
+                Some(agora_protocol::handshake::DEFAULT_LOGIN_V1)
+            }
             // ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
             Some(command_request::Command::ChatHistory(_)) => Some("chat.history.v1"),
             Some(command_request::Command::ChatEarlierHistory(_)) => {

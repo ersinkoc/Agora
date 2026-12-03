@@ -79,6 +79,7 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.launch_settings",
     // ADR-0134 decision 4 (M3.10): answers `AgentAccounts` and verifies a launch's account under `directory-action-v5`.
     "agent.accounts",
+    agora_protocol::handshake::DEFAULT_LOGIN_V1,
     // ADR-0061: verifies the endorsements and revocations the hub carries, and reports `NodeTrustedDevices`.
     "device.trust",
     // ADR-0069: `AgentKind.program` and `NodeOnline.binary` are filled.
@@ -2499,8 +2500,11 @@ fn run_local_on(
             }
             // ADR-0019 Amendment A decision 4: an update only at a person's signature over this node and this release, never a grant:
             // checked where it runs (`updates::Updates::start`, so the local socket is held to the same signature); no grant is asked
-            // for or used here.
-            Some(command_request::Command::NodeUpdate(_)) => {}
+            // for or used here. ADR-0149 likewise verifies the default login query in the control handler itself.
+            Some(
+                command_request::Command::NodeUpdate(_)
+                | command_request::Command::AgentDefaultLogin(_),
+            ) => {}
             // ADR-0088: only a person's signature opens a forward, never a grant (the hub acting for a while). The control socket
             // takes the verified device as the forward's creator.
             Some(command_request::Command::PreviewOpen(o)) => {
@@ -2570,6 +2574,7 @@ fn run_local_on(
             command_request::Command::GithubActionExecute(_)
                 | command_request::Command::AgentInstall(_)
                 | command_request::Command::AgentSignIn(_)
+                | command_request::Command::AgentDefaultLogin(_)
         )
     );
     let (attempts, deadline) = match req.command {

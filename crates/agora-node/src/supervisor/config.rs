@@ -1036,6 +1036,42 @@ impl Supervisor {
         self.account_status.clone()
     }
 
+    /// ADR-0149: the ordinary configuration for a read-only login check. If node policy supplies a credential for this tool,
+    /// its effective login cannot be verified without giving that credential to the probe.
+    pub(crate) fn default_login_spec(
+        &self,
+        kind: &str,
+    ) -> Option<crate::accounts::DefaultLoginSpec> {
+        let manifest = &self.kinds.get(kind)?.manifest;
+        let accounts = manifest.accounts.clone()?;
+        accounts.default_login?;
+        let config_env = manifest.default_login_config_env()?;
+        if accounts.credential_env.iter().any(|name| {
+            manifest.process.env.contains_key(name)
+                || (self.credentials.listed(kind).contains(name)
+                    && (std::env::var_os(name).is_some()
+                        || self.credentials.store().is_some_and(|s| s.has(name))))
+        }) {
+            return None;
+        }
+        let config_dir = manifest
+            .process
+            .env
+            .get(config_env)
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os(config_env));
+        Some(crate::accounts::DefaultLoginSpec {
+            accounts,
+            config_env: config_env.into(),
+            config_dir,
+            scrub: self
+                .declared_credentials()
+                .into_values()
+                .flatten()
+                .collect(),
+        })
+    }
+
     pub(super) fn note_account(&self, id: &AgentId, account: Option<&str>) {
         self.launched_accounts
             .lock()

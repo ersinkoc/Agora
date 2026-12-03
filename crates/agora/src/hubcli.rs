@@ -84,6 +84,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     "agent.launch_settings",
     // ADR-0134 decision 4 (M3.10)
     "agent.accounts",
+    agora_protocol::handshake::DEFAULT_LOGIN_V1,
     // ADR-0086 step 2 (M3.9): the hub offers its record to nodes that keep one.
     agora_hub::server::HUB_RECORD_CAPABILITY,
     // ADR-0061: the hub carries endorsements and revocations to nodes that verify them (`device.trust`), and answers a node's

@@ -226,6 +226,12 @@ pub(super) fn handle_request(
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
         return true;
     }
+    // ADR-0149: verify every request, including a retry with a supplied idempotency key. The login reply never enters this cache.
+    if let Some(cmd @ Cmd::AgentDefaultLogin(_)) = &req.command {
+        let resp = response(&req.request_id, execute(ctx, cmd));
+        let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
+        return true;
+    }
     // F1360: held until this attempt's answer is stored, so a retry with the same key waits for it instead of running again.
     let _claim = if req.idempotency_key.is_empty() {
         None

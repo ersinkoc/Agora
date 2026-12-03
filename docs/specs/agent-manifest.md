@@ -384,6 +384,18 @@ agent, with that version in a comment; a flag that was not checked is not declar
 
 Manifests in this repository: `claude-code` and `codex` (screens captured from the real agents, `manifests/agents/fixtures/`); `wrongstack` and `wrongstack-acp` ship too (`manifests/agents/`). `crates/agora-adapters/tests/shipped_manifests.rs` checks every shipped manifest against its captured screens.
 
+## Default login (`[accounts].default_login`, ADR-0149)
+
+`default_login = "claude_auth_status"` (`min_engine = 12`) enables a signed owner
+query of the default configuration's login. The node runs `[accounts].status` from
+its own data directory with the same configured Claude directory and executable as
+the ordinary launch. The status command names the launch executable as its first
+argument. The manifest declares its configuration variable in `[accounts].config_dir_env`
+or `[status_line].config_dir_env`. The probe receives no input or declared API credentials and takes only
+bounded JSON output. A relative configuration override or a launch that supplies a
+credential outside the default login cannot identify a subscription through the
+probe. The shipped Claude Code manifest uses `claude auth status --json`.
+
 ## Plan limits (`[quota]`, ADR-0091)
 `[quota]` (`min_engine = 5`, only with `[usage.file]`) says where a selected usage line (the `select` of `[usage.file]` decides which) reports
 how much of a plan window is used. Each `[[quota.window]]` (at most 4) has three dotted JSON paths, each at most 128 characters:

@@ -455,15 +455,34 @@ impl Grants {
     /// accounts are the owner's, so a device the owner limited to some projects is refused (`auth.forbidden`, `action: accounts`). A grant
     /// never stands in for the signature.
     pub fn accounts_action(&self, q: &v1::AgentAccounts, now: u64) -> Result<(), Error> {
-        let bad =
-            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "accounts");
-        let a = q.authorization.as_ref().ok_or_else(bad)?;
+        self.account_query("accounts", &q.kind, q.authorization.as_ref(), now)
+    }
+
+    /// ADR-0149: the default login has its own signing operation and can never use a grant.
+    pub fn default_login_action(&self, q: &v1::AgentDefaultLogin, now: u64) -> Result<(), Error> {
+        let operation = if q.kind.is_empty() {
+            "default_login_kinds"
+        } else {
+            "default_login"
+        };
+        self.account_query(operation, &q.kind, q.authorization.as_ref(), now)
+    }
+
+    fn account_query(
+        &self,
+        operation: &'static str,
+        kind: &str,
+        authorization: Option<&v1::DirectoryAuthorization>,
+        now: u64,
+    ) -> Result<(), Error> {
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", operation);
+        let a = authorization.ok_or_else(bad)?;
         if a.device_id.is_empty()
             || a.device_id.len() > 4096
             || a.device_id.contains('\0')
-            || q.kind.is_empty()
-            || q.kind.len() > 64
-            || q.kind.contains('\0')
+            || kind.is_empty() != (operation == "default_login_kinds")
+            || kind.len() > 64
+            || kind.contains('\0')
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || a.expires_at_ms <= now
@@ -473,9 +492,9 @@ impl Grants {
         }
         let msg = crate::directory::signed_message(
             &self.node_id,
-            "accounts",
+            operation,
             "",
-            &q.kind,
+            kind,
             "",
             false,
             false,
@@ -489,7 +508,7 @@ impl Grants {
             return Err(bad());
         }
         if self.limits.is_limited(&a.device_id) {
-            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "accounts"));
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", operation));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
             .map_err(|NonceSpent| bad())

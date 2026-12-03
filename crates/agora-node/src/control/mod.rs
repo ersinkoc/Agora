@@ -92,6 +92,7 @@ pub struct ControlContext {
     pub events: Option<Arc<EventSink>>,
     pub mesh: Option<Arc<crate::mesh_server::MeshServer>>,
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
+    default_login: Option<crate::accounts::DefaultLoginProbe>,
     github_actions: Option<crate::github::actions::Preparer>,
     /// ADR-0142: installing agent programs from the node's own signed list. `None`: the three commands are a missing capability.
     installs: Option<Arc<crate::agent_installs::Installs>>,
@@ -185,6 +186,7 @@ impl ControlContext {
             events,
             mesh,
             approvals,
+            default_login: None,
             chat,
             names: AtomicU64::new(0),
             manifests_dir: None,
@@ -204,6 +206,17 @@ impl ControlContext {
             updates: None,
             me: std::sync::OnceLock::new(),
         }
+    }
+
+    /// ADR-0149: enables signed default-login queries for this node.
+    #[must_use]
+    pub(crate) fn with_default_login(
+        mut self,
+        data: PathBuf,
+        grants: Arc<crate::grants::Grants>,
+    ) -> Self {
+        self.default_login = Some(crate::accounts::DefaultLoginProbe::new(data, grants));
+        self
     }
 
     /// t-606: keeps the starts of ACP agents nobody signed in as pending sign-ins ([`crate::sign_ins`]).
@@ -513,6 +526,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::NodeUpdate(_) => "node.update",
         // ADR-0134 decision 4 (M3.10): answered once the node keeps its accounts' status for a window (step 2).
         Cmd::AgentAccounts(_) => "agent.accounts",
+        Cmd::AgentDefaultLogin(_) => "agent.default_login",
         // ADR-0086 step 2 (M3.9): the window's draft and publish are the hub's; the offer is answered once the node keeps a record.
         Cmd::HubRecordDraft(_) => "hub.record_draft",
         Cmd::HubRecordPublish(_) => "hub.record_publish",

@@ -8,7 +8,8 @@ use serde::Deserialize;
 /// 6: `[structured] allow_always` (ADR-0101). 7: `[mcp] shared_flag` (ADR-0122). 8: `state = "hold"` rules (ADR-0117).
 /// 9: `[[anchor]]` and the anchored regions `below`, `above`, `between` (ADR-0117 decision 3). 10: `[status_line]` (ADR-0091 step 4).
 /// 11: `[mcp] server_flag` and `server_url_flag` (ADR-0122 decision 5).
-pub const ENGINE_VERSION: u32 = 11;
+/// 12: `[accounts] default_login` (ADR-0149).
+pub const ENGINE_VERSION: u32 = 12;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -459,6 +460,15 @@ pub struct Accounts {
     /// ADR-0134: the program and arguments that say whether it is signed in (exit status 0: yes), run with a time limit.
     #[serde(default)]
     pub status: Vec<String>,
+    /// ADR-0149: allow the owner to read the default login from the bounded status command's JSON.
+    #[serde(default)]
+    pub default_login: Option<DefaultLoginFormat>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultLoginFormat {
+    ClaudeAuthStatus,
 }
 
 /// Names a manifest may not claim as a credential: scrubbing or filling one of them would break every agent (ADR-0084).
@@ -858,6 +868,18 @@ impl Manifest {
             .unwrap_or_default()
     }
 
+    /// ADR-0149: the configuration variable the opted-in CLI uses for its ordinary login.
+    pub fn default_login_config_env(&self) -> Option<&str> {
+        self.accounts
+            .as_ref()
+            .and_then(|a| a.config_dir_env.as_deref())
+            .or_else(|| {
+                self.status_line
+                    .as_ref()
+                    .and_then(|line| line.config_dir_env.as_deref())
+            })
+    }
+
     /// ADR-0059: the declared option with this id.
     pub fn launch_option(&self, id: &str) -> Option<&LaunchOption> {
         self.launch.option.iter().find(|o| o.id == id)
@@ -982,6 +1004,23 @@ impl Manifest {
                 || (!a.status.is_empty() && !spawnable_argv(&a.status))
             {
                 return Err(invalid("accounts.login"));
+            }
+            if a.default_login.is_some()
+                && (self.min_engine < 12
+                    || !self.default_login_config_env().is_some_and(|name| {
+                        credential_name_ok(name)
+                            && !a
+                                .credential_env
+                                .iter()
+                                .any(|c| c.eq_ignore_ascii_case(name))
+                    })
+                    || !self
+                        .process
+                        .launch
+                        .first()
+                        .is_some_and(|p| a.status.first() == Some(p)))
+            {
+                return Err(invalid("accounts.default_login"));
             }
         }
         if self

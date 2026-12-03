@@ -564,40 +564,49 @@ pub const STATUS_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_
 pub const STATUS_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// A status check of one account id (it runs the kind's command with [`status`]).
-pub type StatusCheck = std::sync::Arc<dyn Fn(&str) -> Status + Send + Sync>;
+pub type StatusCheck<T = Status> = std::sync::Arc<dyn Fn(&str) -> T + Send + Sync>;
 
-#[derive(Default)]
-struct CacheState {
+struct CacheState<T> {
     generation: Option<Generation>,
-    known: std::collections::HashMap<String, (Status, std::time::Instant)>,
+    known: std::collections::HashMap<String, (T, std::time::Instant)>,
     running: std::collections::HashSet<String>,
+}
+
+impl<T> Default for CacheState<T> {
+    fn default() -> Self {
+        Self {
+            generation: None,
+            known: std::collections::HashMap::new(),
+            running: std::collections::HashSet::new(),
+        }
+    }
 }
 
 /// ADR-0134 decision 3 (M3.10): the accounts' last statuses, so a window's list neither runs every check each time nor waits on a
 /// slow one. Dropped whole when the accounts change ([`AccountStore::generation`]).
 #[derive(Default)]
-pub struct StatusCache {
-    state: std::sync::Mutex<CacheState>,
+pub struct StatusCache<T = Status> {
+    state: std::sync::Mutex<CacheState<T>>,
     done: std::sync::Condvar,
 }
 
-impl StatusCache {
+impl<T: Clone + Default + Send + 'static> StatusCache<T> {
     /// The statuses of `ids`, in order: a fresh one from the cache; the others checked by `check`, at most `parallel` at once, waited
     /// for at most `within` (one still running then says [`Status::Unknown`]; its result is kept when it ends).
     pub fn statuses(
         self: &std::sync::Arc<Self>,
         generation: Generation,
         ids: &[String],
-        check: StatusCheck,
+        check: StatusCheck<T>,
         parallel: usize,
         within: std::time::Duration,
-    ) -> Vec<Status> {
+    ) -> Vec<T> {
         let started = std::time::Instant::now();
-        let fresh = |st: &CacheState, id: &str| {
+        let fresh = |st: &CacheState<T>, id: &str| {
             st.known
                 .get(id)
                 .filter(|(_, at)| at.elapsed() < STATUS_FRESH)
-                .map(|(s, _)| *s)
+                .map(|(s, _)| s.clone())
         };
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.generation != Some(generation) {
@@ -644,19 +653,20 @@ impl StatusCache {
                 .unwrap_or_else(|e| e.into_inner().0);
         }
         ids.iter()
-            .map(|id| fresh(&st, id).unwrap_or(Status::Unknown))
+            .map(|id| fresh(&st, id).unwrap_or_default())
             .collect()
     }
 }
 
 /// What a kind's `status` command says about an account ([`status`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Status {
     /// It exited with 0.
     Ready,
     /// It exited with another status.
     NeedsLogin,
     /// It did not end within the limit, or could not start.
+    #[default]
     Unknown,
     /// The kind declares no `status` command or no `config_dir_env`.
     Unavailable,
@@ -671,6 +681,162 @@ impl Status {
             Self::Unavailable => "unavailable",
         }
     }
+}
+
+/// Only the coarse state and, for a subscription sign-in, its email leave the probe.
+#[derive(Clone, Default)]
+pub(crate) struct DefaultLogin {
+    pub status: Status,
+    pub email: Option<String>,
+}
+
+pub(crate) struct DefaultLoginSpec {
+    pub accounts: agora_adapters::manifest::Accounts,
+    pub config_env: String,
+    pub config_dir: Option<std::ffi::OsString>,
+    pub scrub: Vec<String>,
+}
+
+pub(crate) struct DefaultLoginProbe {
+    data: PathBuf,
+    grants: std::sync::Arc<crate::grants::Grants>,
+    cache: std::sync::Arc<StatusCache<DefaultLogin>>,
+}
+
+impl DefaultLoginProbe {
+    pub fn new(data: PathBuf, grants: std::sync::Arc<crate::grants::Grants>) -> Self {
+        Self {
+            data,
+            grants,
+            cache: std::sync::Arc::default(),
+        }
+    }
+
+    pub fn authorize(
+        &self,
+        request: &agora_protocol::v1::AgentDefaultLogin,
+    ) -> Result<(), agora_protocol::Error> {
+        self.grants
+            .default_login_action(request, crate::grants::now_ms())
+    }
+
+    pub fn read(
+        &self,
+        kind: &str,
+        spec: Option<DefaultLoginSpec>,
+        generation: Generation,
+    ) -> DefaultLogin {
+        let Some(spec) = spec else {
+            return DefaultLogin {
+                status: Status::Unavailable,
+                email: None,
+            };
+        };
+        let dir = self.data.clone();
+        let check: StatusCheck<DefaultLogin> =
+            std::sync::Arc::new(move |_| probe_default_login(&dir, &spec, STATUS_LIMIT));
+        self.cache
+            .statuses(
+                generation,
+                &[kind.to_string()],
+                check,
+                STATUS_PARALLEL,
+                STATUS_ANSWER_WITHIN,
+            )
+            .into_iter()
+            .next()
+            .unwrap_or_default()
+    }
+}
+
+fn probe_default_login(
+    cwd: &Path,
+    spec: &DefaultLoginSpec,
+    limit: std::time::Duration,
+) -> DefaultLogin {
+    use agora_adapters::manifest::DefaultLoginFormat;
+    const MAX_JSON: usize = 16 * 1024;
+    let (Some((program, args)), Some(format)) = (
+        spec.accounts.status.split_first(),
+        spec.accounts.default_login,
+    ) else {
+        return DefaultLogin {
+            status: Status::Unavailable,
+            email: None,
+        };
+    };
+    let Some(found) = crate::doctor::locate_in(&agora_adapters::package::agora_home(), program)
+    else {
+        return DefaultLogin {
+            status: Status::Unavailable,
+            email: None,
+        };
+    };
+    // A relative override would name a different configuration directory when the CLI runs in a workspace.
+    if spec
+        .config_dir
+        .as_deref()
+        .is_some_and(|p| !p.is_empty() && !Path::new(p).is_absolute())
+    {
+        return DefaultLogin::default();
+    }
+    let Ok(path) = std::path::absolute(found.path()) else {
+        return DefaultLogin::default();
+    };
+    let mut command = std::process::Command::new(path);
+    command.args(args).current_dir(cwd);
+    for name in &spec.scrub {
+        command.env_remove(name);
+    }
+    if let Some(dir) = &spec.config_dir {
+        command.env(&spec.config_env, dir);
+    }
+    agora_platform::no_console_window(&mut command);
+    let Ok((exit, bytes)) = crate::doctor::output_within(command, limit, MAX_JSON + 1) else {
+        return DefaultLogin::default();
+    };
+    if bytes.len() > MAX_JSON {
+        return DefaultLogin::default();
+    }
+    match format {
+        DefaultLoginFormat::ClaudeAuthStatus => claude_default_login(exit.code(), &bytes),
+    }
+}
+
+fn claude_default_login(exit: Option<i32>, json: &[u8]) -> DefaultLogin {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct AuthStatus {
+        logged_in: bool,
+        auth_method: String,
+        email: Option<String>,
+    }
+    let Ok(auth) = serde_json::from_slice::<AuthStatus>(json) else {
+        return DefaultLogin::default();
+    };
+    match (exit, auth.logged_in, auth.auth_method.as_str()) {
+        (Some(1), false, "none") => DefaultLogin {
+            status: Status::NeedsLogin,
+            email: None,
+        },
+        (Some(0), true, method) if method != "none" && !method.is_empty() => DefaultLogin {
+            status: Status::Ready,
+            email: auth
+                .email
+                .filter(|email| method == "claude.ai" && subscription_email(email)),
+        },
+        _ => DefaultLogin::default(),
+    }
+}
+
+fn subscription_email(email: &str) -> bool {
+    email.len() <= 254
+        && !email
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || agora_core::text::is_hidden(c))
+        && email.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.is_empty() && !domain.contains('@')
+        })
 }
 
 /// Runs `argv` with `env_name` set to `root`, no input, its output discarded (it may name the provider's account), for at most
@@ -720,6 +886,107 @@ pub fn status(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_successful_subscription_login_discloses_an_email() {
+        let subscription = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"owner@example.test","orgId":"discard-me","token":"discard-me"}"#;
+        let auth = claude_default_login(Some(0), subscription);
+        assert_eq!(auth.status, Status::Ready);
+        assert_eq!(auth.email.as_deref(), Some("owner@example.test"));
+        assert_eq!(
+            claude_default_login(Some(1), subscription).status,
+            Status::Unknown
+        );
+
+        let signed_out = br#"{"loggedIn":false,"authMethod":"none","email":"old@example.test"}"#;
+        let auth = claude_default_login(Some(1), signed_out);
+        assert_eq!(auth.status, Status::NeedsLogin);
+        assert!(auth.email.is_none());
+        for method in ["api_key", "oauth_token", "third_party", "api_key_helper"] {
+            let json = serde_json::json!({"loggedIn": true, "authMethod": method, "email": "old@example.test"});
+            let auth = claude_default_login(Some(0), json.to_string().as_bytes());
+            assert_eq!(auth.status, Status::Ready);
+            assert!(auth.email.is_none());
+        }
+        for input in [
+            &b"not supported"[..],
+            &br#"{"loggedIn":true,"loggedIn":false}"#[..],
+            &br#"{"loggedIn":true,"email":"x@y"}"#[..],
+        ] {
+            assert_eq!(claude_default_login(Some(0), input).status, Status::Unknown);
+        }
+        assert!(!subscription_email("one@example.test\ntwo@example.test"));
+        assert!(!subscription_email("one\u{202e}@example.test"));
+        assert!(!subscription_email("one\u{200b}@example.test"));
+        assert!(!subscription_email(&format!(
+            "{}@example.test",
+            "x".repeat(255)
+        )));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn ordinary_configuration_overrides_keep_two_profiles_apart() {
+        use agora_adapters::manifest::{Accounts, DefaultLoginFormat};
+        let root = tmp("default-login-profiles");
+        let probe = |name: &str| {
+            let config = root.join(format!("{name} machine"));
+            std::fs::create_dir(&config).unwrap();
+            let email = format!("{name}@example.test");
+            let reply =
+                serde_json::json!({"loggedIn": true, "authMethod": "claude.ai", "email": email});
+            std::fs::write(config.join("status.json"), reply.to_string()).unwrap();
+            let spec = DefaultLoginSpec {
+                accounts: Accounts {
+                    status: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        "cat \"$PROBE_ACCOUNT_CONFIG_DIR/status.json\"".into(),
+                    ],
+                    default_login: Some(DefaultLoginFormat::ClaudeAuthStatus),
+                    ..Accounts::default()
+                },
+                config_env: "PROBE_ACCOUNT_CONFIG_DIR".into(),
+                config_dir: Some(config.into_os_string()),
+                scrub: vec![],
+            };
+            let answer = probe_default_login(&root, &spec, std::time::Duration::from_secs(2));
+            assert_eq!(answer.email.as_deref(), Some(email.as_str()));
+        };
+        probe("first");
+        probe("second");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_probe_refuses_oversized_and_timed_out_output() {
+        use agora_adapters::manifest::{Accounts, DefaultLoginFormat};
+        let spec = |script: &str| DefaultLoginSpec {
+            accounts: Accounts {
+                status: vec!["/bin/sh".into(), "-c".into(), script.into()],
+                default_login: Some(DefaultLoginFormat::ClaudeAuthStatus),
+                ..Accounts::default()
+            },
+            config_env: "PROBE_ACCOUNT_CONFIG_DIR".into(),
+            config_dir: None,
+            scrub: vec![],
+        };
+        let dir = std::env::temp_dir();
+        let limit = std::time::Duration::from_secs(2);
+        let oversized = spec(
+            r#"printf '{"loggedIn":true,"authMethod":"claude.ai","email":"old@example.test"}%17000s' ''"#,
+        );
+        assert_eq!(
+            probe_default_login(&dir, &oversized, limit).status,
+            Status::Unknown
+        );
+        let timeout = std::time::Duration::from_millis(100);
+        assert_eq!(
+            probe_default_login(&dir, &spec("sleep 30"), timeout).status,
+            Status::Unknown
+        );
+    }
 
     /// ADR-0134 decision 4 (M3.10): a window's `account_id`: empty, `none` or an id; anything else is refused (`invalid`).
     #[test]
