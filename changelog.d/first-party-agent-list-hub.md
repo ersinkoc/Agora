@@ -1,1 +1,0 @@
-- A machine now also gets Agora's signed list of agents to install from its hub, once a day, when the hub keeps a release that carries one (`agora hub releases add`); the machine checks it under its own pinned release key exactly as a list from `agora update`, so a hub can delay a newer list but never forge or roll one back (ADR-0142 Amendment B).

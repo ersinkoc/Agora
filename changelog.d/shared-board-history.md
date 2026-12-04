@@ -1,1 +1,0 @@
-- The shared board can return a card's detail and recent history. Owners can take back or reassign a specific claim, and a failed dispatch can release the assignment it made.

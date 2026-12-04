@@ -6,6 +6,36 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.54
+
+- Machines skip 0.3.53: 0.3.54 carries a security fix for hubs after a takeover, where a client certificate chain through an intermediate could pass for one of the hub's own authority (t-1143).
+- The depth limit for helpers started on another machine still counts the asking helper's depth after a hub restart.
+- Agents can add priority and labels when creating tasks. Open tasks follow board rank and priority, workspace status shows the agent’s own claims first, and agents can give back tasks on local Review boards.
+  Task and subtask titles are limited to 512 bytes on both local and shared boards.
+- The shared board can return a card's detail and recent history. Owners can take back or reassign a specific claim, and a failed dispatch can release the assignment it made.
+- The Preview pane no longer says "Opening the preview…" under the reason a preview cannot be opened.
+- Safe mode's note no longer covers the composer: in the main window it sits at the end of the status line, and on a phone at the top of the screen.
+- When a Mac does not come back after restarting into an update, its card (and the update dialog) says macOS may be keeping it off the local network, and where to allow Agora there.
+- The shared board supports owner edits and archiving through the hub. Agents can give back a claim with a reason, and cards show when an archived task still blocks them.
+- `agora hub takeover --from-standby` makes the machine that keeps a standby copy the hub when the hub's machine is lost. It refuses a
+  copy that is not shown to be the hub's: removed, withdrawn, diverged, of another group, someone took over already, or a state it does
+  not know. It says how far behind the copy was and warns when the old hub still answers. With `--yes` it refuses a copy whose lag
+  cannot be told or that lacked any position (`--max-behind-positions N` allows N), and an old hub that answers or cannot be asked
+  (ADR-0086 step 4).
+- On macOS, a click on the desktop app's notification now brings the window forward and opens the agent it is about; before, the notification library stopped waiting for the click right after showing it. Only the app's newest notification stays in Notification Center.
+- `agora hub standby enable` makes a machine keep its standby copy of the hub as a role of the machine: started with Agora and at
+  login, stopped by `agora down`, and shown by `agora status` and `agora doctor`. `agora hub standby disable` stops it and keeps the
+  copy unless `--delete-copy` (ADR-0086 step 4).
+- `agora hub standby run` keeps a standby copy of the hub on a machine the owner allowed (`agora hub standby allow`): it follows the hub
+  its node follows, seconds behind, listens on nothing, and deletes the copy only when the owner withdraws the permission with a
+  signature this machine checks; otherwise it keeps the copy and asks again (ADR-0086 step 4).
+- A machine now also gets Agora's signed list of agents to install from its hub, once a day, when the hub keeps a release that carries one (`agora hub releases add`); the machine checks it under its own pinned release key exactly as a list from `agora update`, so a hub can delay a newer list but never forge or roll one back (ADR-0142 Amendment B).
+- A release now carries Agora's own signed list of agents to install, signed with the release key for that use only. `agora update` keeps it and `agora hub releases add` keeps it beside the release; a machine whose owner added no list of their own offers installs from it, a list that does not check out never replaces the kept one, and `agora doctor` warns 30 days before it runs out (ADR-0142 Amendment B).
+- The hub names a machine only from a client certificate sent alone. A chain through an intermediate certificate, which no Agora
+  authority issues, no longer passes for a certificate of the hub's own authority after a takeover (t-1143).
+- A shared board whose saved data cannot be restored refuses changes and keeps its saved copy for recovery (ADR-0148).
+- The audit trail keeps terminal input as one row per terminal and minute ("Typed in a terminal 12 times") instead of a row for every keystroke batch, about a quarter of the rows a day; refusals, signed input and everything that waits for an answer stay their own rows, and `agora hub run` now stops cleanly on a stop request, writing the open minutes and ending its SSH tunnels (K14).
+
 ## 0.3.53
 
 - Pasting text with a line break into a terminal now asks first when the program treats each line as Enter, with Cancel focused by default.

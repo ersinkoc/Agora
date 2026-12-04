@@ -1,1 +1,0 @@
-- A shared board whose saved data cannot be restored refuses changes and keeps its saved copy for recovery (ADR-0148).
