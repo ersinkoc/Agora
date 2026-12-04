@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "feedSeq": "1",
+  "name": "x",
+  "digest": "AQID",
+  "columns": [
+    "x"
+  ],
+  "rows": [
+    {
+      "cells": [
+        {
+          "null": true
+        }
+      ]
+    }
+  ],
+  "append": true,
+  "last": true
+}

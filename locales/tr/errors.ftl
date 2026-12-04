@@ -228,6 +228,9 @@ hub-standby_untrusted = O devralma izni, sahibin hâlâ güvenilen cihazlarında
 hub-standby_stale = O devralma izni eskimiş: o zamandan beri başka bir izin verildi ya da geri alındı (sıradaki { $serial } numaralı). Yeniden hazırlayın.
 hub-standby_unknown_machine = { $node_id } makinesi bu Agora'nın bir makinesi değil (ya da kaldırılmış), bu yüzden devralmasına izin verilemez.
 hub-standby_other_group = O devralma izni başka bir Agora için. Hiçbir şey değiştirilmedi.
+hub-standby_not_allowed = { $node_id } makinesinin bu Agora'nın bir kopyasını tutmasına izin verilmiyor (sahip devralmasına izin vermedi ya da izni geri aldı), bu yüzden kopyalama durdu.
+hub-standby_schema = Bu makinedeki Agora kopyası ({ $standby_version }), kopyaladığı Agora'dan ({ $hub_version }) farklı bir biçimde. Kopyanın yetişebilmesi için bu makinedeki Agora'yı güncelleyin.
+hub-standby_behind = Bu makinedeki kopya { $behind_s } saniye geride, izin verilen { $max_s } saniyeden fazla; bu yüzden devralmadı. Hiçbir şey değiştirilmedi.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

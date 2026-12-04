@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "hub.standby_not_allowed"
+  },
+  "withdrawal": {
+    "groupId": "0123456789abcdef0123456789abcdef",
+    "nodeId": "laptop",
+    "serial": "2",
+    "issuedAtMs": "1764800000000",
+    "signerDeviceId": "web-3fa9c1",
+    "signature": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw=="
+  }
+}

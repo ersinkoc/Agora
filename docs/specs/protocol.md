@@ -1360,10 +1360,45 @@ says, and the new fields are absent or ignored.
   removing or revoking the signing device ends its grants, and so does revoking the machine (enrolled again under the same name it needs
   a new grant; a certificate renewal, ADR-0085, overlaps the old one and leaves no gap). The owner allows the machine again from a device
   they hold. The replication server (step 4) checks this each time it serves the standby and stops
-  serving one whose grant is no longer in force; the standby then deletes its copy, as on a withdrawal.
+  serving one whose grant is no longer in force. The standby deletes its copy only on the owner-signed withdrawal (which it checks
+  against its machine's owner devices) and on its own machine's revocation; any other refusal only stops it, and it keeps its copy,
+  marked (section "Replication").
 - **`agora hub standby allow|withdraw MACHINE | list`.** On the hub's machine: asks the running hub as its owner (the hub folder's
   token), signs with this machine's terminal key (`tui-device.p8`, which must be one of the owner's devices); `list` reads the kept
   grants and says whether each is in force.
+
+### Replication (ADR-0086 step 4, t-947)
+
+A standby machine keeps a copy of the hub seconds behind (docs/design/hub-replication.md). Wire types in `replica.proto`; what each
+side does with them is built in t-947 slices 4b and later, and described here as it lands.
+
+- **The connection.** The standby dials the hub as its machine's node does (the same address, the machine's own node certificate,
+  the pinned CA) on a connection of its own and sends `Hello` with `role` `ROLE_STANDBY` (4) on stream 0; the hub answers `Welcome`.
+  Everything after it is on **stream 2 of that connection only**, each frame an encoded message with its own kind
+  (`agora_protocol::frame::kinds`): `REPLICA_HELLO` 10 (`ReplicaHello`, standby to hub, first), `REPLICA_WELCOME` 11, `REPLICA_REFUSED`
+  12, `REPLICA_EVENTS` 13, `REPLICA_SNAPSHOT_CHUNK` 14, `REPLICA_TABLE` 15 (hub to standby), `REPLICA_ACK` 16 (standby to hub). No new
+  stream id: the connection's role gives stream 2 this meaning, and the kinds sit above stream 2's others (0 to 6) so a frame is never
+  read as both. A node's link or a window's connection that receives a frame of kind 10 to 16 on stream 2 ends with
+  `protocol.invalid_message`. A hub that does not know `ROLE_STANDBY` refuses the `Hello`.
+- **Who is served.** Only a machine whose standby grant is in force (section "The standby grant"), checked when the conversation
+  starts and while it runs; otherwise `ReplicaRefused { error: hub.standby_not_allowed, withdrawal }` and the connection ends.
+  `withdrawal` is the owner-signed grant with `allowed` false when the machine's latest grant is one: the standby deletes its copy only
+  after checking that signature against its machine's owner devices. Without it the standby stops and keeps its copy, marked "not
+  allowed by the hub since …" (a hub restored from an older export, or one that lies, cannot make a standby throw its copy away).
+- **Events.** `ReplicaEvents` carries stored events after the standby's position as `PositionedEvent`s, in order, `pos`,
+  `producer_id` and `seq` exactly as stored; the standby appends each at that position and treats a gap as a resync, never a hole.
+- **Snapshot.** When the standby's copy cannot be continued (`ReplicaWelcome.snapshot`: none, another group, a position the hub does
+  not know or is ahead of it), the hub sends an export of itself (the exported tables only, made by SQLite's online backup, never a copy
+  of its files) as `ReplicaSnapshotChunk`s in order, the last one with the SHA-256 of the whole file; then the events after its last
+  position.
+- **Tables.** `ReplicaTable` carries one exported table (its name is checked against the export's list) as typed rows
+  (`ReplicaCell`: null, integer, real, text, blob) with its columns: whole when its digest (SHA-256 over its rows in primary-key order)
+  changed since the standby's last round, replaced in one transaction once its `last` part arrived; `audit` and `audit_chain` by their
+  tail (`append`: rows after the standby's `audit_after_id` / `chain_after_seq`). `schema_version` is the hub store's: a standby in
+  another one stops applying (`hub.standby_schema`).
+- **Acknowledgements.** `ReplicaAck { pos, feed_seq, audit_id, chain_seq }` after each commit: what the standby's copy holds.
+- **Nothing secret.** No message carries the hub's CA key, its token, its server key or any private key (ADR-0086 section 2): they
+  are not tables of the export, and the snapshot is assembled from named tables only.
 
 ### Pairing (ADR-0065)
 

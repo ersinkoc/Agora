@@ -12,6 +12,9 @@ enum Role {
   ROLE_NODE = 1;
   ROLE_CLIENT = 2;
   ROLE_ADAPTER = 3;
+  // ADR-0086 step 4 (Amendment B): a standby machine's replication connection, with its machine's own node certificate; then only the
+  // replication messages (`replica.proto`) on stream 2. A hub that does not know it refuses the connection.
+  ROLE_STANDBY = 4;
 }
 
 // ADR-0049: the role of the person a client connection signed in as (ADR-0106). Not `Role`, which is the connection kind.

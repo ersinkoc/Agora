@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package agora.v1;
+
+import "agora/v1/client.proto";
+import "agora/v1/common.proto";
+import "agora/v1/devices.proto";
+
+// ADR-0086 step 4 and Amendment B: a standby machine keeps a copy of the hub that is seconds behind, so a takeover from it loses at
+// most ADR-0086 section 2's numbers (docs/design/hub-replication.md, docs/specs/protocol.md "Replication").
+//
+// Only on a replication connection: a machine's own node certificate, a `Hello` with `role` `ROLE_STANDBY` and the hub's `Welcome`
+// on stream 0, then these messages on stream 2 with the kinds `REPLICA_*` (agora_protocol::frame::kinds). Never on a node's link or a
+// window's. The hub serves it only to a machine whose owner-signed standby grant is in force, checked when it serves and while it
+// does; nothing secret of the hub (its CA key, its token, its server key) is in any of them.
+
+// standby -> hub, first: what the standby holds.
+message ReplicaHello {
+  // The group of the copy it holds (32 lowercase hex), empty when it holds none.
+  string group_id = 1;
+  // The epoch of the hub record it follows (ADR-0086 section 3).
+  uint64 epoch = 2;
+  // The last event position its copy holds (0: none).
+  uint64 after_pos = 3;
+  // The last table feed round it applied (0: none).
+  uint64 feed_seq = 4;
+  // The hub store's schema version its copy is in (`PRAGMA user_version`).
+  uint32 schema_version = 5;
+  // The last `audit` row id and `audit_chain` link its copy holds (0: none): those tables come by their tail.
+  uint64 audit_after_id = 6;
+  uint64 chain_after_seq = 7;
+}
+
+// hub -> standby, the answer to `ReplicaHello` when the hub serves it.
+message ReplicaWelcome {
+  string group_id = 1;
+  uint64 epoch = 2;
+  // The hub's last event position now.
+  uint64 last_pos = 3;
+  // true: the standby's copy cannot be continued (none, another group, a position the hub does not know or is ahead of it); a
+  // snapshot (`ReplicaSnapshotChunk`) comes first, then the stream from its last position.
+  bool snapshot = 4;
+  // The hub store's schema version: a standby on an older one refuses the feed (`hub.standby_schema`).
+  uint32 schema_version = 5;
+}
+
+// hub -> standby: the hub does not serve it (now, or any more), and the connection ends.
+message ReplicaRefused {
+  // `hub.standby_not_allowed` (no grant in force), `hub.standby_schema`, `hub.superseded`, `auth.device_revoked`, or another code.
+  ErrorInfo error = 1;
+  // The owner-signed withdrawal (`allowed` false) when the machine's latest grant is one: the standby checks its signature against its
+  // machine's owner devices and only then deletes its copy. Absent otherwise (a refusal without it only stops the standby).
+  StandbyGrant withdrawal = 2;
+}
+
+// hub -> standby: stored events after the standby's position, in order, as many as fit one frame; `pos`, `producer_id` and `seq`
+// exactly as the hub stored them. The standby appends each at that position and refuses a gap.
+message ReplicaEvents {
+  repeated PositionedEvent events = 1;
+}
+
+// hub -> standby: one part of a snapshot, an export of the hub (only the exported tables, ADR-0086 section 2) made for it, in order.
+message ReplicaSnapshotChunk {
+  // Where `bytes` starts in the snapshot file.
+  uint64 offset = 1;
+  bytes bytes = 2;
+  // The snapshot's whole size in bytes (in every chunk).
+  uint64 size = 3;
+  // true on the last chunk, which also carries the SHA-256 of the whole file.
+  bool last = 4;
+  bytes sha256 = 5;
+}
+
+// One SQLite value.
+message ReplicaCell {
+  oneof value {
+    // SQL NULL (the value is ignored).
+    bool null = 1;
+    sint64 integer = 2;
+    double real = 3;
+    string text = 4;
+    bytes blob = 5;
+  }
+}
+
+message ReplicaRow {
+  repeated ReplicaCell cells = 1;
+}
+
+// hub -> standby: one table of the feed, or a part of it. A table whose digest changed comes whole (the standby replaces its rows,
+// in one transaction once the part with `last` arrived); `audit` and `audit_chain` come by their tail (`append`: the rows after the
+// standby's last ones, added in order).
+message ReplicaTable {
+  // The hub store's schema version these rows are in.
+  uint32 schema_version = 1;
+  // The feed round this table belongs to.
+  uint64 feed_seq = 2;
+  // One of the exported tables (ADR-0086 section 2); any other name is refused.
+  string name = 3;
+  // SHA-256 over the table's rows in primary-key order (docs/specs/protocol.md "Replication"), on the part with `last`.
+  bytes digest = 4;
+  // The columns, in the order of each row's cells.
+  repeated string columns = 5;
+  repeated ReplicaRow rows = 6;
+  // true: these rows follow the standby's last ones (`audit`, `audit_chain`); false: the table's rows, whole, across its parts.
+  bool append = 7;
+  // true on the table's last part in this round.
+  bool last = 8;
+}
+
+// standby -> hub, after each commit: what its copy now holds.
+message ReplicaAck {
+  uint64 pos = 1;
+  uint64 feed_seq = 2;
+  uint64 audit_id = 3;
+  uint64 chain_seq = 4;
+}

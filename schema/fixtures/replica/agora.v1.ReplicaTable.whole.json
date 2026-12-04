@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 26,
+  "feedSeq": "813",
+  "name": "users",
+  "digest": "fftM9ndCywZgMF5W74FsU/zsiSyuf27jm3XzTmWdZyw=",
+  "columns": ["name", "role", "created_ms", "weight", "photo", "note"],
+  "rows": [
+    {
+      "cells": [
+        {"text": "ayse"},
+        {"text": "member"},
+        {"integer": "1764800000000"},
+        {"real": 0.5},
+        {"blob": "AAEC"},
+        {"null": true}
+      ]
+    }
+  ],
+  "last": true
+}

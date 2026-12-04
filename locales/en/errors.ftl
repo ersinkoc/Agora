@@ -224,6 +224,9 @@ hub-standby_untrusted = That permission to take over is not signed by one of the
 hub-standby_stale = That permission to take over is out of date: another one was given or taken back since (the next is number { $serial }). Prepare it again.
 hub-standby_unknown_machine = Machine { $node_id } is not a machine of this Agora (or it was removed), so it cannot be allowed to take over.
 hub-standby_other_group = That permission to take over is for another Agora. Nothing was changed.
+hub-standby_not_allowed = Machine { $node_id } is not allowed to keep a copy of this Agora (the owner has not let it take over, or took that back), so the copy stopped.
+hub-standby_schema = This machine's copy of Agora is in another format ({ $standby_version }) than the Agora it copies ({ $hub_version }). Update Agora on this machine so the copy can keep up.
+hub-standby_behind = The copy on this machine is { $behind_s } seconds behind, more than the { $max_s } seconds allowed, so it did not take over. Nothing was changed.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.

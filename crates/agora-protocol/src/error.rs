@@ -224,6 +224,9 @@ pub enum ErrorCode {
     HubStandbyStale,
     HubStandbyUnknownMachine,
     HubStandbyOtherGroup,
+    HubStandbyNotAllowed,
+    HubStandbySchema,
+    HubStandbyBehind,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -407,6 +410,9 @@ impl ErrorCode {
         ErrorCode::HubStandbyStale,
         ErrorCode::HubStandbyUnknownMachine,
         ErrorCode::HubStandbyOtherGroup,
+        ErrorCode::HubStandbyNotAllowed,
+        ErrorCode::HubStandbySchema,
+        ErrorCode::HubStandbyBehind,
         ErrorCode::Internal,
     ];
 
@@ -587,6 +593,9 @@ impl ErrorCode {
             ErrorCode::HubStandbyStale => "hub.standby_stale",
             ErrorCode::HubStandbyUnknownMachine => "hub.standby_unknown_machine",
             ErrorCode::HubStandbyOtherGroup => "hub.standby_other_group",
+            ErrorCode::HubStandbyNotAllowed => "hub.standby_not_allowed",
+            ErrorCode::HubStandbySchema => "hub.standby_schema",
+            ErrorCode::HubStandbyBehind => "hub.standby_behind",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -781,6 +790,9 @@ impl ErrorCode {
             ErrorCode::HubStandbyStale => &["serial"],
             ErrorCode::HubStandbyUnknownMachine => &["node_id"],
             ErrorCode::HubStandbyOtherGroup => &[],
+            ErrorCode::HubStandbyNotAllowed => &["node_id"],
+            ErrorCode::HubStandbySchema => &["hub_version", "standby_version"],
+            ErrorCode::HubStandbyBehind => &["behind_s", "max_s"],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

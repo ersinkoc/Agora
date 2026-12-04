@@ -1,0 +1,9 @@
+{
+  "groupId": "0123456789abcdef0123456789abcdef",
+  "epoch": "3",
+  "afterPos": "146350",
+  "feedSeq": "812",
+  "schemaVersion": 26,
+  "auditAfterId": "325681",
+  "chainAfterSeq": "331090"
+}

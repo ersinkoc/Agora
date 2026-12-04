@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "pos": "146351",
+      "event": {
+        "producerId": "laptop",
+        "seq": "9001",
+        "atMs": "1764800000100",
+        "agentStateChanged": {
+          "agentId": "a-1",
+          "state": "AGENT_STATE_WORKING",
+          "reported": true
+        }
+      }
+    },
+    {
+      "pos": "146352",
+      "event": {
+        "producerId": "hub",
+        "seq": "40211",
+        "atMs": "1764800000150",
+        "nodeOnline": {
+          "nodeId": "laptop",
+          "hostname": "laptop"
+        }
+      }
+    }
+  ]
+}

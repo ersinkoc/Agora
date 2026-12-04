@@ -1,0 +1,29 @@
+{
+  "events": [
+    {
+      "pos": "1",
+      "event": {
+        "producerId": "x",
+        "seq": "1",
+        "atMs": "1",
+        "nodeOnline": {
+          "nodeId": "x",
+          "hostname": "x",
+          "os": "x",
+          "build": "x",
+          "binary": "x",
+          "retainedAgentRuns": [
+            {
+              "agentId": "x",
+              "runId": "AQID"
+            }
+          ],
+          "releaseTarget": "x",
+          "updateChannel": "x",
+          "updateAuto": "x",
+          "updateAutoOff": "x"
+        }
+      }
+    }
+  ]
+}

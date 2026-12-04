@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "hub.standby_not_allowed",
+    "params": {
+      "node_id": {
+        "str": "laptop"
+      }
+    }
+  }
+}

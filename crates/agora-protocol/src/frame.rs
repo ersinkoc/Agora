@@ -206,6 +206,21 @@ pub mod kinds {
     pub const RELEASE_DATA: u8 = 23;
     pub const RELEASE_CREDIT: u8 = 24;
     pub const RELEASE_END: u8 = 25;
+    // ADR-0086 step 4 (t-947): stream 2 of a standby's replication connection only (`Hello` with `ROLE_STANDBY`), each an encoded message
+    // of `replica.proto` (docs/specs/protocol.md "Replication"). Above stream 2's other kinds, so a frame is never read as both; any other
+    // connection that receives one ends (`protocol.invalid_message`).
+    pub const REPLICA_HELLO: u8 = 10;
+    pub const REPLICA_WELCOME: u8 = 11;
+    pub const REPLICA_REFUSED: u8 = 12;
+    pub const REPLICA_EVENTS: u8 = 13;
+    pub const REPLICA_SNAPSHOT_CHUNK: u8 = 14;
+    pub const REPLICA_TABLE: u8 = 15;
+    pub const REPLICA_ACK: u8 = 16;
+
+    /// Whether `kind` on stream 2 is one of a replication connection's ([`REPLICA_HELLO`]..=[`REPLICA_ACK`]).
+    pub const fn is_replica(kind: u8) -> bool {
+        kind >= REPLICA_HELLO && kind <= REPLICA_ACK
+    }
 }
 
 #[cfg(test)]

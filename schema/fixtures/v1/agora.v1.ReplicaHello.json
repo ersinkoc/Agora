@@ -1,0 +1,9 @@
+{
+  "groupId": "x",
+  "epoch": "1",
+  "afterPos": "1",
+  "feedSeq": "1",
+  "schemaVersion": 1,
+  "auditAfterId": "1",
+  "chainAfterSeq": "1"
+}
