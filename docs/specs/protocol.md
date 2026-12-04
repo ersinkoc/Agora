@@ -2167,7 +2167,7 @@ Capability `agent.sign_in.v1` (offered by a node once its handlers are built). A
 `agent.sign_in_required` is kept by such a node, in memory only, as a **pending sign-in** under the id that start would have had: the
 start's answer is still that error, unchanged, and the event `AgentSignInRequired` (112: `agent_id`, `kind`, `project_id`,
 `methods`, `expires_at_ms`) announces the methods the node can run (`SignInMethod`: `id`, `name`, `description`, `kind` AGENT or
-TERMINAL, a terminal method's `args` and `env_names`; env values never leave the node). It is not an agent: no `AgentStarted`, no
+TERMINAL, a terminal method's `args` and `env_names`; env values never leave the node). A confined agent that offers no method it could run there (macOS: only agent methods, which open a browser) is refused as `agent.sign_in_confined` instead, and nothing is kept (F2460). It is not an agent: no `AgentStarted`, no
 terminal, no ledger entry; it ends with `AgentSignInEnded` (113: `outcome` STARTED, FAILED, EXPIRED or STILL_REQUIRED), after
 `expires_at_ms`, or with the node process (the hub drops a node's pending sign-ins at its next `NodeOnline`); `Snapshot.sign_ins` (15,
 `SignInSnapshot`: `node_id`, `required`, `terminal_id`) carries the pending ones to a window that reloads. `AgentSignIn` (162:
