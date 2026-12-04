@@ -240,11 +240,13 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
     let allow = |verb: &str| allow(&s, verb);
 
     // The standby: follows, and listens on nothing.
+    // The standby's own words are kept, so a wait that times out (on a CI runner) says which way the standby went.
+    let standby_log = s.root.join("standby.log");
     let standby = Proc(
         agora(&laptop, &["hub", "standby", "run"])
             .env("AGORA_STANDBY_RETRY_MS", "300")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::fs::File::create(&standby_log).unwrap())
+            .stderr(std::fs::File::create(s.root.join("standby.err")).unwrap())
             .spawn()
             .unwrap(),
     );
@@ -285,7 +287,30 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
     };
     set_signer(5);
     let state = || std::fs::read_to_string(dir.join("state")).unwrap_or_default();
-    wait("refused", Duration::from_secs(30), || {
+    // A wait that says, when it times out, what the standby last wrote and said (its state, its acknowledgement, its output).
+    let wait_said = |what: &str, within: Duration, ok: &mut dyn FnMut() -> bool| {
+        let end = Instant::now() + within;
+        while !ok() {
+            if Instant::now() >= end {
+                let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+                let tail = |path: &Path| {
+                    let text = std::fs::read_to_string(path).unwrap_or_default();
+                    let lines: Vec<&str> = text.lines().collect();
+                    lines[lines.len().saturating_sub(40)..].join("\n")
+                };
+                panic!(
+                    "{what} did not happen\nstate: {}\nacked: {}\ndeleted: {}\nstandby out:\n{}\nstandby err:\n{}",
+                    read("state").trim(),
+                    read("acked").trim(),
+                    read("deleted").trim(),
+                    tail(&standby_log),
+                    tail(&s.root.join("standby.err")),
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait_said("refused", Duration::from_secs(30), &mut || {
         state().starts_with("refused")
     });
     assert!(
@@ -293,13 +318,27 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
         "kept on a refusal without a signed withdrawal"
     );
     set_signer(0);
-    wait("served again", Duration::from_secs(30), || {
+    // Served again, proven by an acknowledgement after this moment (`following` is written as soon as the connection opens, before
+    // the hub serves or refuses anything); a new audit row gives the hub something to send.
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    run(
+        &hub_home,
+        &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+    );
+    wait_said("served again", Duration::from_secs(30), &mut || {
         state().starts_with("following")
+            && std::fs::read_to_string(dir.join("acked"))
+                .ok()
+                .and_then(|a| a.split_whitespace().nth(2)?.parse::<u64>().ok())
+                .is_some_and(|at| at >= since)
     });
 
     // The owner's signed withdrawal: the copy is deleted, and why is kept.
     allow("withdraw");
-    wait("the copy deleted", Duration::from_secs(30), || {
+    wait_said("the copy deleted", Duration::from_secs(30), &mut || {
         !copy.exists() && dir.join("deleted").exists()
     });
     let deleted = std::fs::read_to_string(dir.join("deleted")).unwrap();
