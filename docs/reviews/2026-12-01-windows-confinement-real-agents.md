@@ -126,6 +126,7 @@ configuration were left alone.
 | Staged native Claude Code `2.1.336` and Codex CLI `0.172.0`, `--version` | Both exited `0`. Codex warned that its PATH aliases could not be created (`os error 183`). The test used the native executable, separate from the installed Bun launcher. |
 | Node.js `26.13.0`, `spawnSync` | Piped stdio returned `EPERM`. Inherited stdio started the child and returned `0`. See ADR-0105. |
 | Node.js TCP to a disposable IPv4 loopback listener | The confined process sent the expected payload, the listener received it, and the client exited `0`. |
+| PowerShell 7.7 from the Store (`pwsh`), from `cmd` in a confined terminal | Does not start: "'pwsh' is not recognized" through its alias, "Access is denied" through the package's `pwsh.exe`. So the Store package's own job, which an unconfined terminal's `pwsh` escapes into, never holds a confined agent's process (probe `store_pwsh_job_probe`, white/agent-73). |
 
 The earlier scratch `RESTRICTED` candidate (`2fa45d811`) allowed PowerShell 5.1 to start. That result applies to that candidate;
 the published option (b) leaves the registry restriction in place. The version probes did not exercise the normal launcher,

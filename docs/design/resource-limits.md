@@ -19,7 +19,7 @@
   messages kept per inbox; t-568: 30 tasks created a minute per agent through its own calls, 64 paths per `lease_acquire`, 256
   paths held per agent, 32 dependencies per task, deduplicated).
 - **Not yet:** cgroups v2 memory/CPU caps on Linux (needs a delegated cgroup, so it is best-effort and will be
-  added with the platform's service integration), Job Objects (Windows: each terminal runs in a job that ends its whole tree and carries the memory and CPU limits, ADR-0045), worktree cleanup offers,
+  added with the platform's service integration), Job Objects (Windows: each terminal runs in a job that ends its whole tree and carries the memory and CPU limits, ADR-0045; programs installed from the Microsoft Store run in their own job, outside these limits), worktree cleanup offers,
   idle-agent timeouts, the kill switch, hub-side start queue.
 
 ## Hub queues (architecture review R5)
@@ -35,5 +35,5 @@
 ## Known gaps (Codex review of 2026-11-09, `docs/reviews/2026-11-09-codex-platform-cli-workflows.md`)
 - **Stalled terminal input** (fixed 2026-11-09). A program that never reads its input blocks `terminal.input`; the write now happens after the supervisor lock is let go, so ticks, stop and shutdown keep going (the blocked call ends when the process does). A bounded per-terminal queue would also bound the memory of waiting calls; not done.
 - **Descendants that leave the process group.** Stop and node exit kill the agent's process group; a child that calls `setsid` is outside it and
-  survives. On Windows the job object already contains the whole tree (a process can leave a job only if the job allows it, which this one does not). Containment by cgroup on Linux is Phase 7; until then an agent that does this is not fully stopped.
+  survives. On Windows the job object already contains the whole tree (a process can leave a job only if the job allows it, which this one does not), except a program installed from the Microsoft Store (such as Store PowerShell): Windows starts it in its package's own job and what it starts in no job, so ending the terminal's job leaves them running; closing the pseudo-console still ends those attached to it (follow-ups "Store PowerShell leaves the terminal's job"). Containment by cgroup on Linux is Phase 7; until then an agent that does this is not fully stopped.
 

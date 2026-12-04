@@ -1454,6 +1454,170 @@ mod tests {
         spawn(&PtyConfig::new(argv)).expect("spawn")
     }
 
+    /// Follow-ups "Store PowerShell leaves the terminal's job", a probe in a terminal of its own (its own job, a scratch folder, never a
+    /// node's): `cmd` starts `pwsh`, which starts `ping`. For each process under the shell it prints whether it is in the terminal's
+    /// job and in any job, then ends the terminal's job and prints who outlived it (and ends those). By default `pwsh` is the Store
+    /// alias on `PATH`; `PROBE_PWSH_DIR` (the package's folder) starts the real `pwsh.exe` there instead; `PROBE_CONFINED` confines the
+    /// terminal. Needs PowerShell installed from the Microsoft Store. On WHITE (2026-12-04, PowerShell 7.7.0.0): unconfined, `pwsh` is
+    /// in its package's job and `ping` in none, both outlive the terminal's job, by the alias and by the real path alike (package
+    /// activation, not a flag of ours); confined, neither starts ("not recognized" by the alias, "Access is denied" by the path).
+    #[test]
+    #[ignore = "a probe (Store pwsh job escape): cargo test -p agora-platform --lib -- --ignored store_pwsh_job_probe --nocapture"]
+    fn store_pwsh_job_probe() {
+        use windows_sys::Win32::System::JobObjects::IsProcessInJob;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        // `PROBE_PWSH_DIR`: the package's folder; `cmd` then starts `.\pwsh.exe` there (the real file, no alias, nothing to quote).
+        let dir = std::env::var_os("PROBE_PWSH_DIR").map(std::path::PathBuf::from);
+        let program = if dir.is_some() { r".\pwsh.exe" } else { "pwsh" };
+        let scratch = std::env::temp_dir().join(format!("agora-pwsh-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let argv = [
+            "cmd.exe",
+            "/d",
+            "/c",
+            program,
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "ping",
+            "-n",
+            "60",
+            "127.0.0.1",
+        ];
+        let mut cfg = PtyConfig::new(argv.iter().map(|s| (*s).to_string()).collect());
+        cfg.cwd = Some(dir.unwrap_or_else(|| scratch.clone()));
+        // `PROBE_CONFINED`: the terminal is confined (ADR-0050), so the escaped processes' tokens say whether they kept it.
+        if std::env::var_os("PROBE_CONFINED").is_some() {
+            std::env::set_var("AGORA_WINDOWS_CONFINEMENT", "1");
+            cfg.sandbox = Some(crate::Sandbox {
+                write: vec![scratch.clone()],
+                ..Default::default()
+            });
+        }
+        // Restricted (has restricting SIDs) and the integrity RID of `pid`'s token.
+        let token_of = |pid: u32| -> Option<(bool, u32)> {
+            use windows_sys::Win32::Security::{
+                GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+                IsTokenRestricted, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+            };
+            use windows_sys::Win32::System::Threading::OpenProcessToken;
+            // SAFETY: plain call; closed by `Handle`.
+            let p = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+            let mut t = null_mut();
+            // SAFETY: a process handle and an out pointer.
+            if p.0.is_null() || unsafe { OpenProcessToken(p.0, TOKEN_QUERY, &mut t) } == 0 {
+                return None;
+            }
+            let t = Handle(t);
+            let mut buf = vec![0usize; 16];
+            let mut n = 0u32;
+            // SAFETY: `buf` is pointer-aligned and 128 bytes, more than a label with its SID needs.
+            if unsafe {
+                GetTokenInformation(
+                    t.0,
+                    TokenIntegrityLevel,
+                    buf.as_mut_ptr().cast(),
+                    128,
+                    &mut n,
+                )
+            } == 0
+            {
+                return None;
+            }
+            // SAFETY: filled above as a TOKEN_MANDATORY_LABEL whose SID points into `buf`.
+            let rid = unsafe {
+                let label = &*(buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>());
+                let count = *GetSidSubAuthorityCount(label.Label.Sid);
+                *GetSidSubAuthority(label.Label.Sid, u32::from(count) - 1)
+            };
+            // SAFETY: a token handle with query access.
+            Some((unsafe { IsTokenRestricted(t.0) } != 0, rid))
+        };
+        let (inner, out) = start_terminal(&cfg, false).unwrap();
+        let job = inner.job.as_ref().expect("the terminal's job").0;
+        let seen = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let kept = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            // The whole handle (which is `Send`), not just its raw pointer field.
+            let out = out;
+            let mut buf = vec![0u8; CHUNK];
+            loop {
+                let mut n = 0u32;
+                // SAFETY: `buf` is valid for CHUNK bytes; drains the console so it never blocks.
+                if unsafe {
+                    ReadFile(
+                        out.0,
+                        buf.as_mut_ptr().cast(),
+                        CHUNK as u32,
+                        &mut n,
+                        null_mut(),
+                    )
+                } == 0
+                    || n == 0
+                {
+                    break;
+                }
+                kept.lock().unwrap().extend_from_slice(&buf[..n as usize]);
+            }
+        });
+        std::thread::sleep(Duration::from_secs(5));
+        let mut tree = Vec::new();
+        let mut next = vec![inner.pid];
+        while let Some(p) = next.pop() {
+            for c in crate::winproc::children(p).unwrap_or_default() {
+                tree.push(c);
+                next.push(c);
+            }
+        }
+        println!(
+            "PROBE {} processes under the shell {}",
+            tree.len(),
+            inner.pid
+        );
+        if tree.is_empty() {
+            let text = String::from_utf8_lossy(&seen.lock().unwrap()).into_owned();
+            let plain: String = text
+                .chars()
+                .filter(|c| !c.is_control() || *c == '\n')
+                .collect();
+            println!("PROBE the terminal said: {}", plain.trim());
+        }
+        for &pid in &tree {
+            // SAFETY: plain call; the handle is closed by `Handle`.
+            let h = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
+            let (mut ours, mut any) = (0, 0);
+            // SAFETY: a process handle (or null, which fails) and out pointers.
+            unsafe {
+                IsProcessInJob(h.0, job, &mut ours);
+                IsProcessInJob(h.0, null_mut(), &mut any);
+            }
+            println!(
+                "PROBE {pid} {}: in the terminal's job {}, in any job {}, token (restricted, integrity) {:?}, image {}",
+                crate::winproc::name(pid).unwrap_or_default(),
+                ours != 0,
+                any != 0,
+                token_of(pid).map(|(r, i)| (r, format!("{i:#x}"))),
+                crate::winproc::image_path(pid).map(|p| p.display().to_string()).unwrap_or_default()
+            );
+        }
+        inner.kill().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        for &pid in &tree {
+            if crate::winproc::exists(pid) {
+                println!(
+                    "PROBE outlived the job's end: {pid} {}",
+                    crate::winproc::name(pid).unwrap_or_default()
+                );
+                let _ = crate::winproc::terminate(pid);
+            }
+        }
+        drop(inner);
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
     /// ADR-0022 on Windows 11 (follow-ups "Performance budgets missed"): keystroke -> echo through the pseudo-console alone, no node,
     /// no web. `cmd` waits at its prompt; `x` and a backspace are typed in turn (the line never grows), each timed from the write to
     /// the first chunk read back, with an uneven pause between them so writes do not lock to a timer phase. `ECHO_TIMER=1` asks for a
