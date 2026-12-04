@@ -775,18 +775,16 @@ impl Spawner {
             .find(|v| v.id == *caller && v.running)
             .ok_or_else(|| not_found(caller.as_str()))?
             .clone();
-        {
+        let depth = {
             let st = self.st();
-            // A helper asks only if the decision that started it allowed it (the hub then places it in its chain).
-            match st.lineage.get(caller) {
-                Some(l) if !l.may_start => {
-                    return Err(helper_limit("depth", MAX_REMOTE_DEPTH as usize))
+            // A helper still needs permission to ask. Its recorded depth also gives the hub a floor (ADR-0119 Amendment A).
+            let depth = match st.lineage.get(caller) {
+                Some(l) if l.may_start => u32::from(l.depth),
+                None if me.parent.is_none() => 0,
+                _ => {
+                    return Err(helper_limit("depth", MAX_REMOTE_DEPTH as usize));
                 }
-                None if me.parent.is_some() => {
-                    return Err(helper_limit("depth", MAX_REMOTE_DEPTH as usize))
-                }
-                _ => {}
-            }
+            };
             // Starts still on their way count here; helpers running on other machines are counted by those machines, which hold each
             // asking run to its own limit (review of step 4: this node cannot see when one ends there).
             let pending = st
@@ -798,7 +796,8 @@ impl Spawner {
             if Self::running_children(&st, &views, caller) + pending >= MAX_HELPERS {
                 return Err(helper_limit("helpers", MAX_HELPERS));
             }
-        }
+            depth
+        };
         if let Err((e, _)) = self.reserve(caller) {
             return Err(e);
         }
@@ -875,6 +874,7 @@ impl Spawner {
                 from_agent: caller.as_str().to_string(),
                 from_run_id: me.run_id.map(Vec::from).unwrap_or_default(),
                 from_agent_kind: me.kind.clone(),
+                depth,
                 ..Default::default()
             }),
             "",

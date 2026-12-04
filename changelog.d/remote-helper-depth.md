@@ -1,0 +1,1 @@
+- The depth limit for helpers started on another machine still counts the asking helper's depth after a hub restart.

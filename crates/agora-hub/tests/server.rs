@@ -4722,7 +4722,7 @@ async fn helper_node(st: &Arc<ServerState>, name: &'static str) -> Conn<TcpStrea
     c
 }
 
-fn helper_start(id: &str, target: &str, claimed_origin: &str) -> Frame {
+fn helper_start(id: &str, target: &str, claimed_origin: &str, depth: u32) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),
         command: Some(command_request::Command::HelperStart(v1::HelperStart {
@@ -4733,8 +4733,7 @@ fn helper_start(id: &str, target: &str, claimed_origin: &str) -> Frame {
             from_agent: "agent-3".into(),
             from_run_id: vec![1; 16],
             origin: claimed_origin.into(),
-            // A node's claim of a deep place in someone's chain: the hub writes its own record instead.
-            depth: 2,
+            depth,
             root_node: "n9".into(),
             root_agent: "agent-99".into(),
             root_run_id: vec![9; 16],
@@ -4745,15 +4744,14 @@ fn helper_start(id: &str, target: &str, claimed_origin: &str) -> Frame {
     f(STREAM_COMMANDS, 0, req.encode_to_vec())
 }
 
-/// ADR-0119 decision 2: the hub carries a start to its target with the origin and the chain it vouches for (never the node's word),
-/// relays the first answer, carries the result back only for a start it carried, and the helper's own starts then sit one level
-/// deeper in the asker's chain.
+/// ADR-0119 decision 2 and Amendment A: the hub writes the origin and root, carries the depth floor, and remembers the effective
+/// depth for the helper's own starts. The hub relays the first answer and carries the result back only for a start it carried.
 #[tokio::test]
 async fn a_helper_start_is_carried_with_the_origin_and_chain_the_hub_vouches_for() {
     let st = helpers_state();
     let mut n1 = helper_node(&st, "n1").await;
     let mut n2 = helper_node(&st, "n2").await;
-    n1.send(&helper_start("s1", "n2", "n9")).await.unwrap();
+    n1.send(&helper_start("s1", "n2", "n9", 2)).await.unwrap();
     let got = command_to_node(&mut n2, Duration::from_secs(5))
         .await
         .unwrap();
@@ -4768,7 +4766,7 @@ async fn a_helper_start_is_carried_with_the_origin_and_chain_the_hub_vouches_for
             h.root_agent.as_str(),
             h.root_run_id.clone()
         ),
-        ("n1", 0, "n1", "agent-3", vec![1; 16])
+        ("n1", 2, "n1", "agent-3", vec![1; 16])
     );
     let accepted = v1::CommandResponse {
         request_id: got.request_id,
@@ -4849,37 +4847,40 @@ async fn a_helper_start_is_carried_with_the_origin_and_chain_the_hub_vouches_for
     .await
     .unwrap();
     next_ack(&mut n2).await;
-    // The helper on n2 asks in turn: one level deeper in n1's chain.
-    let mut deeper = helper_start("s2", "n1", "");
-    if let Ok(mut req) = v1::CommandRequest::decode(deeper.payload.as_slice()) {
-        if let Some(command_request::Command::HelperStart(h)) = &mut req.command {
-            h.from_agent = "agent-7".into();
-            h.start_id = vec![8; 16];
-        }
-        deeper = f(STREAM_COMMANDS, 0, req.encode_to_vec());
+    // Both an older node (zero) and a lower nonzero floor keep the recorded depth of the helper.
+    for (id, floor, start) in [("s2", 0, 8), ("s5", 1, 9)] {
+        let deeper = helper_start(id, "n1", "", floor);
+        let mut req = v1::CommandRequest::decode(deeper.payload.as_slice()).unwrap();
+        let Some(command_request::Command::HelperStart(h)) = &mut req.command else {
+            panic!("not a helper start");
+        };
+        h.from_agent = "agent-7".into();
+        h.start_id = vec![start; 16];
+        n2.send(&f(STREAM_COMMANDS, 0, req.encode_to_vec()))
+            .await
+            .unwrap();
+        let got = command_to_node(&mut n1, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let Some(command_request::Command::HelperStart(h)) = got.command else {
+            panic!("not a helper start");
+        };
+        assert_eq!(
+            (
+                h.origin.as_str(),
+                h.depth,
+                h.root_node.as_str(),
+                h.root_agent.as_str()
+            ),
+            ("n2", 3, "n1", "agent-3")
+        );
     }
-    n2.send(&deeper).await.unwrap();
-    let got = command_to_node(&mut n1, Duration::from_secs(5))
-        .await
-        .unwrap();
-    let Some(command_request::Command::HelperStart(h)) = got.command else {
-        panic!("not a helper start");
-    };
-    assert_eq!(
-        (
-            h.origin.as_str(),
-            h.depth,
-            h.root_node.as_str(),
-            h.root_agent.as_str()
-        ),
-        ("n2", 1, "n1", "agent-3")
-    );
     // Refusals: itself and an unknown machine.
     for (id, target, code) in [
         ("s3", "n1", "protocol.invalid_message"),
         ("s4", "nowhere", "node.unknown"),
     ] {
-        n1.send(&helper_start(id, target, "")).await.unwrap();
+        n1.send(&helper_start(id, target, "", 0)).await.unwrap();
         let r = response(&mut n1).await;
         assert_eq!((r.request_id.as_str(), err_code(&r)), (id, code));
     }

@@ -369,6 +369,7 @@ Items already in M2 and M3 are not repeated here.
 
 - [x] **M7.1 A helper on another machine** (ADR-0057, ADR-0119 Accepted 2026-11-27): schema, target node, hub, asking node and
   window built. The physical Blackview-to-Mac run is recorded in M8.1.
+  - [x] ADR-0119 Amendment A (K11): the asking node's recorded depth still counts after the hub loses its chain record.
 - [x] **M7.2 Leases across a node restart** (ADR-0039): #1243, in 0.3.40
 - [x] **M7.3 A node with a clock behind** (ADR-0085 Amendment A): keeps its request, accepts a certificate up to 24 h ahead, and
   `agora doctor` says the clock may be wrong. Left: the "needs to join again" card in the window (**schema** for the card)

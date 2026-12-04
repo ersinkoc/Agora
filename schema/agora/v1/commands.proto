@@ -598,10 +598,10 @@ message HelperStart {
   bytes from_run_id = 10;
   // The asking machine, written by the hub from the connection's certificate (whatever the node sent).
   string origin = 11;
-  // How deep the asker is in its chain (0: a person started it; at most 3 may ask) and the chain's root. Written by the hub, like
-  // `origin`, from its own record of the cross-machine starts it carried: an asker the hub did not carry a start for is depth 0 and
-  // its own root, whatever the node sent (a local helper's depth below that is the asking node's own limit).
+  // How deep the asker is in its chain (0: a person started it). The asking node sends its recorded depth. The hub carries the
+  // greater of that and its own recorded depth (ADR-0119 Amendment A).
   uint32 depth = 12;
+  // The hub writes the root from its own record: an asker the hub did not carry a start for is its own root.
   string root_node = 13;
   string root_agent = 14;
   bytes root_run_id = 15;

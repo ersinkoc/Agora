@@ -6242,7 +6242,13 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
     });
     let p = card.unwrap();
     assert_eq!(p.remote.as_ref().unwrap().origin_node, "alpha");
-    let grant = v1::RemoteGrant::default();
+    let detail: Value = serde_json::from_str(&p.detail).unwrap();
+    assert_eq!(detail["depth"], 0);
+    let grant = v1::RemoteGrant {
+        max_running: 1,
+        chain: true,
+        ..Default::default()
+    };
     let msg = agora_node::approvals::start_signed_message_v4(
         "beta",
         p.remote.as_ref().unwrap(),
@@ -6481,6 +6487,56 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         all.iter().filter(|row| row.kind == "task_accepted").count(),
         1
     );
+
+    // ADR-0119 Amendment A: a helper can ask at its recorded depth when the hub's in-memory broker starts empty.
+    *hub.state.hub.helpers() = Default::default();
+    let nested = std::thread::spawn(move || {
+        mcp(
+            &mut worker,
+            21,
+            "tools/call",
+            json!({"name": "agent_start", "arguments": {"kind": "probe", "node": "alpha", "folder": info.path}}),
+        )
+    });
+    let mut card = None;
+    wait("alpha's card for the helper's request", || {
+        assert!(
+            !nested.is_finished(),
+            "the helper's call ended before any card"
+        );
+        card = alpha
+            .approvals
+            .waiting()
+            .into_iter()
+            .find(|p| p.action == agora_node::approvals::REMOTE_START_ACTION);
+        card.is_some()
+    });
+    let p = card.unwrap();
+    let detail: Value = serde_json::from_str(&p.detail).unwrap();
+    assert_eq!(detail["depth"], 1);
+    assert_eq!(detail["root_node"], "beta");
+    assert_eq!(detail["root_agent"], local);
+    let grant = v1::RemoteGrant::default();
+    let msg = agora_node::approvals::start_signed_message_v4(
+        "alpha",
+        p.remote.as_ref().unwrap(),
+        &p.id,
+        false,
+        &[],
+        &[],
+        &grant,
+        &p.detail,
+    );
+    c.call(Cmd::ApprovalResolve(v1::ApprovalResolve {
+        approval_id: p.id,
+        signer_device_id: device.id.clone(),
+        signature: device.sign(&msg).unwrap(),
+        ..Default::default()
+    }))
+    .unwrap()
+    .unwrap();
+    let result = nested.join().unwrap();
+    assert_eq!(result["isError"], true, "{result}");
 }
 
 /// ADR-0133 decision 2 end to end: a shared MCP server that needs a secret, published by a device this machine trusts, runs for an

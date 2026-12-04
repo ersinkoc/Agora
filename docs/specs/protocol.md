@@ -2252,10 +2252,10 @@ four requests below with `protocol.capability_missing` (`capability = mesh.spawn
 - **Requests** (`CommandRequest` arms, each only from a node's connection; the hub writes `origin`, and `from_node` on a result, from the
   connection's certificate whatever the node sent): `HelperStart` (122: `start_id` 16 random bytes, `target_node`, `kind`, `folder` a
   full path on the target, `prompt`, `worktree`, `settings`, `launch_options`, the asking `from_agent`, `from_run_id` and `from_agent_kind`, `origin`, and
-  the chain's `depth`, `root_node`, `root_agent`, `root_run_id`, which the hub writes like `origin`, from its own record of the
-  cross-machine starts it carried: an asker it carried no start for is depth 0 and its own root whatever the node sent, so no machine
-  can claim a place in another's chain; a hub that restarted has no record and every asker is its own root, so chain grants stop
-  applying, never widen), `HelperStartResult` (123: `start_id`, `to_node`, the helper's
+  the asker's `depth` and the chain's `root_node`, `root_agent`, `root_run_id`. The asking node sends its recorded depth. The hub
+  carries the greater of that floor and its own recorded depth (0 if it has no record). The hub alone writes the root from its own
+  record of the cross-machine starts it carried. After a hub restart every asker is its own root, so previous chain grants stop
+  matching their helpers), `HelperStartResult` (123: `start_id`, `to_node`, the helper's
   `agent_id` and `terminal_id`, or `error`; `from_node`), `HelperFollow` (124: `agent_id`, `from_agent`, `from_run_id`, `origin`,
   `wait_state`, `wait_ms` at most 20000, `lines` at most 200) and `HelperRelease` (125: `from_agent`, `from_run_id`, `start_id` (empty:
   the asker is gone), `stop_helpers`, `origin`).

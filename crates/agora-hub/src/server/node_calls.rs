@@ -197,9 +197,9 @@ pub(super) fn post_for_node(
     });
 }
 
-/// ADR-0119 decision 2: carries a node's helper request to another machine and its answer back. The hub writes what it vouches for,
-/// whatever the node sent: `origin` on every request, the chain's depth and root on a start (from its own record of the starts it
-/// carried), `from_node` on a result. It approves nothing and widens nothing: the target decides from its own policy.
+/// ADR-0119 decision 2 and Amendment A: carries a node's helper request to another machine and its answer back. The hub writes
+/// `origin`, the chain's root and `from_node` from its own records, and takes the greater of its recorded depth and the asking
+/// node's floor. The target decides from its own policy.
 pub(super) fn helper_for_node(
     hub: &Arc<Hub>,
     node_id: &str,
@@ -242,9 +242,10 @@ pub(super) fn helper_for_node(
             }
             h.origin = node_id.to_string();
             let parent = hub.helper_notice_parent(node_id, &h.from_agent, &h.from_run_id);
-            let chain = hub
+            let mut chain = hub
                 .helpers()
                 .chain_of(node_id, &h.from_agent, &h.from_run_id);
+            chain.depth = chain.depth.max(h.depth);
             h.depth = chain.depth;
             h.root_node.clone_from(&chain.root_node);
             h.root_agent.clone_from(&chain.root_agent);

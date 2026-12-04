@@ -1,6 +1,7 @@
 //! ADR-0119 decision 2: what the hub keeps to carry helpers started on another machine. The hub vouches for the asking machine
-//! (`origin`, from the connection's certificate) and for a chain's depth and root: it writes them from its own record of the starts it
-//! carried, so no machine can claim a place in another machine's chain. An asker it carried no start for is depth 0 and its own root.
+//! (`origin`, from the connection's certificate) and for a chain's root, which it writes from its own record of the starts it
+//! carried. An asker it carried no start for is its own root, with a recorded depth of 0. Amendment A also lets the asking node
+//! give a floor for the depth the hub carries.
 //! Everything here lives in memory: after a hub restart every asker is its own root again, so chain grants stop applying (they
 //! narrow, never widen). Pure data, tested without sockets.
 

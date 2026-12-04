@@ -107,11 +107,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (as `disk_usage` does) before it is wired up.
 - **A single approval's words are not signed** (t-832 approvals audit, 2026-12-03, **decision**): ADR-0028 Amendment A (Proposed)
   binds the action and detail of a ONCE decision in `agora-approval-v2`, behind a node policy line. Waits for the maintainer.
-- **A chain's depth starts again when its record goes** (t-832 approvals audit, 2026-12-03, low). The hub's record of a helper's chain
-  lives in memory and holds at most 16,384 helpers; after a hub restart, or once an entry is evicted, the helper asks as depth 0 and its
-  own root. Chain grants then narrow as documented (no root matches), but the chain can go past ADR-0119's depth 3. Every start past
-  that point still needs a person's signed card. Keeping the depth (or refusing an asker the hub no longer knows that says it is a
-  helper) would close it. Proposed: ADR-0119 Amendment A (the asking node gives a floor; **decision**).
 - **The scripts' hub token is not listed** (t-832 session audit, 2026-12-03; K15). `agora hub token rotate` replaces it now (ending
   what used the old one); the list of where the owner is signed in still does not show it. Add a line for it there (when it was last
   replaced, and how to replace it), owner only.

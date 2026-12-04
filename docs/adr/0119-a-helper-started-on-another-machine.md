@@ -22,8 +22,7 @@ widen node policy), ADR-0029 (the hub forwards commands), ADR-0031 (mesh content
 Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K11)
 Date: 2026-12-03
 
-Proposed by agent-86 with agent-113's agreement (agent-113 recommends it), from the t-832 approvals audit (follow-ups, "A chain's depth
-starts again when its record goes"). The maintainer decides; nothing is built before.
+Proposed by agent-86 with agent-113's agreement, from the t-832 approvals audit ("A chain's depth starts again when its record goes").
 
 **The gap.** Decision 1 says a chain goes "down to depth 3 counted from the person's agent. Deeper is refused". The hub writes
 `HelperStart.depth` from its own record of the cross-machine starts it carried, which lives in memory and holds at most 16,384 helpers:
@@ -46,8 +45,8 @@ sends a lower depth (or 0) gets the hub's record, as today. No machine can claim
 node, and a deeper place grants nothing (chain grants match on the root, decision 12).
 
 **Compatibility.** No schema change: the field exists and keeps its meaning, the asker's depth in its chain. A node from before sends 0,
-which is today's behaviour exactly. A hub from before ignores the node's value, also as today. What changes is the contract of who
-writes the field (decision 1 and the protocol spec say the hub alone), hence this amendment.
+which gives the hub's recorded depth. A hub from before ignores the node's value. Before this amendment, only the hub supplied
+the depth used by the target.
 
 **Test plan.**
 - Hub, HelperBroker: with the record lost (a broker started empty, as after a restart, and an evicted entry), a start whose node sends a
@@ -105,10 +104,9 @@ it this task" is the next request agents make, and today it needs the person.
    The node then sends a new node → hub request **`HelperStart`** (a new `CommandRequest` arm):
    `{ start_id, target_node, kind, folder, prompt, worktree, settings[], launch_options[], from_agent, from_run_id, origin,
    depth, root_node, root_agent, root_run_id, from_agent_kind }`. `start_id` is 16 random bytes the asking node chooses. `from_run_id` is the asking
-   agent's run (ADR-0109). `origin` is empty; the hub writes it. `depth` and `root_*` name the person-started agent the chain began
-   with (the asker itself at depth 0). The hub writes them, like `origin` (review of the schema step): from its own record of the
-   cross-machine starts it carried, so a machine cannot claim a place in another's chain; an asker it carried no start for is depth 0
-   and its own root, and after a hub restart every asker is (chain grants then stop applying; they never widen).
+   agent's run (ADR-0109). The hub writes `origin` and the chain's `root_*` from its own records. An asker it carried no start for
+   is its own root, so a hub restart narrows chain grants. The node sends its recorded asker `depth`, and the hub carries the greater
+   of that floor and its own recorded depth (Amendment A).
 
 2. **The hub carries it and widens nothing.**
    - It accepts `HelperStart` only on a node's connection. From a window it is `protocol.invalid_message`.
@@ -365,10 +363,11 @@ New threat-model rows (numbers are the next free ones when built):
 3. The hub: built (`crates/agora-hub/src/helpers.rs`, `server.rs` `helper_for_node`). It carries the four requests only between
    machines that both agreed on `mesh.spawn.remote` (it lists the capability; a node offers it once step 4 is built), on a solo hub or
    with the owner's `agora hub remote-helpers on` (else `mesh.remote_helpers_off`). It writes `origin` on every request, the chain's
-   `depth` and root on a start from its own record of the starts it carried (an asker it carried none for is depth 0 and its own
-   root), and `from_node` on a result; it forwards a result only for a start it carried to that machine, and only to the machine that
-   asked (anything else is dropped and audited); the new helper joins the asker's chain one level deeper only once the hub sees its
-   own `AgentStarted` start it new on the target under exactly that parent (review of step 3), so a target cannot bring its other
+   root on a start from its own record (an asker it carried no start for is its own root), and `from_node` on a result. Its recorded
+   depth and the asking node's floor determine the depth it carries (Amendment A). It forwards a result only for a start it carried
+   to that target and only to the machine that asked (anything else is dropped and audited). The new helper joins the asker's chain
+   one level deeper only once the hub sees its own `AgentStarted` start it new on the target under exactly that parent (review of
+   step 3), so a target cannot bring its other
    agents into someone's chain. Per asking machine: 12 starts a minute and 8 waiting
    for their first answer (`mesh.rate_limited`), within the node's 64 open forwards. Audit rows `agent.start.remote.asked`,
    `agent.start.remote.result` and `agent.start.remote.released`. The record is in memory: after a hub restart every asker is its own
