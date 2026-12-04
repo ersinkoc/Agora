@@ -385,16 +385,18 @@ impl Boards {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS;
+    use agora_protocol::v1::{board_edit::Edit, BoardTaskArchive};
 
     #[test]
-    fn promotion_cannot_overfill_the_shared_board() {
+    fn archiving_a_done_task_makes_room_for_one_more_promoted_task() {
         let boards = Boards::new();
         let view = View::default();
         let mut snapshot = BoardJoinV2Result {
             source_node_id: "one".into(),
             project_id: "p".into(),
             board_revision: 1,
-            tasks: (1..=MAX_JOIN_TASKS)
+            tasks: (1..=MAX_JOIN_TASKS + 1)
                 .map(|id| BoardJoinTaskV2 {
                     fields: None,
                     task_id: format!("t-{id}"),
@@ -404,19 +406,64 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
+        assert!(boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .is_none());
+        snapshot.tasks.pop();
+        snapshot.tasks[0].state = BoardJoinTaskState::Done as i32;
+        snapshot.tasks[0].owner_agent_id = "worker".into();
         let moved = boards
             .stage_promotion(&view, "one", "p", &snapshot, 1)
             .unwrap();
         assert_eq!(moved.task_ids.len(), MAX_JOIN_TASKS);
+        let done_id = &moved.task_ids[0].shared_task_id;
         snapshot.source_node_id = "two".into();
         assert!(boards
             .stage_promotion(&view, "two", "p", &snapshot, 1)
             .is_some());
+        let active_count = || boards.by_project.lock().unwrap()["p"].active_task_count("p");
+        assert_eq!(active_count(), MAX_SHARED_ACTIVE_TASKS);
         let before = boards.snapshot("p", 1).unwrap();
         snapshot.source_node_id = "three".into();
+        snapshot.tasks.truncate(1);
+        snapshot.tasks[0].state = BoardJoinTaskState::Open as i32;
+        snapshot.tasks[0].owner_agent_id.clear();
         assert!(boards
             .stage_promotion(&view, "three", "p", &snapshot, 1)
             .is_none());
         assert_eq!(boards.snapshot("p", 1).unwrap(), before);
+
+        assert_eq!(
+            boards.board_task("p", done_id).unwrap().status,
+            TaskStatus::Done
+        );
+        boards
+            .edit_board(
+                &view,
+                "p",
+                "owner",
+                Edit::Archive(BoardTaskArchive {
+                    task_id: done_id.clone(),
+                    archived: true,
+                }),
+                2,
+            )
+            .unwrap();
+        assert_eq!(active_count(), MAX_SHARED_ACTIVE_TASKS - 1);
+
+        let moved = boards
+            .stage_promotion(&view, "three", "p", &snapshot, 3)
+            .unwrap();
+        assert_eq!(moved.task_ids.len(), 1);
+        let new_id = &moved.task_ids[0].shared_task_id;
+        assert_ne!(new_id, done_id);
+        assert_eq!(active_count(), MAX_SHARED_ACTIVE_TASKS);
+        assert_eq!(
+            boards.board_task("p", new_id).unwrap().status,
+            TaskStatus::Open
+        );
+        let archived = boards.board_task("p", done_id).unwrap();
+        assert_eq!(archived.status, TaskStatus::Done);
+        assert!(archived.fields.unwrap().archived);
     }
 }
