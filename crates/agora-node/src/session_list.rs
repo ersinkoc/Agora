@@ -51,10 +51,11 @@ fn millis(t: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// The title as shown: control characters and runs of white space become one space, cut to [`TITLE_CHARS`] with an ellipsis.
+/// The title as shown: control characters, hidden characters (direction overrides, zero-width spaces: F2456) and runs of white space
+/// become one space, cut to [`TITLE_CHARS`] with an ellipsis.
 pub fn clean_title(text: &str) -> String {
     let words: Vec<&str> = text
-        .split(|c: char| c.is_whitespace() || c.is_control())
+        .split(|c: char| c.is_whitespace() || c.is_control() || agora_core::text::is_hidden(c))
         .filter(|w| !w.is_empty())
         .collect();
     let joined = words.join(" ");
@@ -66,10 +67,11 @@ pub fn clean_title(text: &str) -> String {
     cut
 }
 
-/// Whether the folder a session names is `folder` (`canon` is `folder` resolved once).
+/// Whether the folder a session names is `folder` (`canon` is `folder` resolved once). The session's folder is compared as written and
+/// never looked up: it comes from the file, and a lookup of an automounted or network path could block past [`MAX_TIME`].
 fn same_folder(cwd: &str, folder: &Path, canon: &Path) -> bool {
-    let cwd = Path::new(cwd);
-    cwd == folder || cwd == canon || std::fs::canonicalize(cwd).is_ok_and(|c| c == canon)
+    let cwd = Path::new(cwd.trim_end_matches(['/', '\\']));
+    !cwd.as_os_str().is_empty() && (cwd == folder || cwd == canon)
 }
 
 /// The session `file` holds when it ran in `folder`: its id, start time and, with `[sessions] title`, its title.
@@ -79,7 +81,11 @@ fn read_head(
     folder: &Path,
     canon: &Path,
 ) -> Option<(String, u64, String)> {
-    let f = std::fs::File::open(file).ok()?;
+    // F2455: a link put in place of the file is refused, never followed out of the store, and a FIFO or device is never waited on.
+    let f = agora_platform::open_read_no_follow(file).ok()?;
+    if !f.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut lines = BufReader::new(f.take(HEAD_BYTES));
     let mut named: Option<(String, u64)> = None;
     let mut title = String::new();
@@ -145,12 +151,101 @@ fn read_head(
     named.map(|(id, started)| (id, started, title))
 }
 
+/// Entries read from one folder while expanding a glob, and files kept from one expansion (the newest).
+const MAX_ENTRIES: usize = 5000;
+const MAX_FILES: usize = 5000;
+
+/// The files a glob matches (`*` within one path component). The fixed folder before the first `*` is taken as the owner set it up (it
+/// may be a link, such as a tool folder kept elsewhere); below it, only real folders and regular files count, so a link in the store
+/// never leads out of it (F2455). Unlike [`crate::usage_files::expand`], no link is followed there.
+fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
+    let comps: Vec<String> = glob
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    let Some(first_wild) = comps.iter().position(|c| c.contains('*')) else {
+        // No wildcard: the one file, if it is a regular file itself.
+        return if std::fs::symlink_metadata(glob).is_ok_and(|m| m.file_type().is_file()) {
+            vec![glob.to_path_buf()]
+        } else {
+            Vec::new()
+        };
+    };
+    let root: PathBuf = comps[..first_wild].iter().collect();
+    let mut level = vec![root];
+    let last = comps.len() - 1;
+    for (i, name) in comps.iter().enumerate().skip(first_wild) {
+        let mut next = Vec::new();
+        for base in &level {
+            if !name.contains('*') {
+                let p = base.join(name);
+                let kind = std::fs::symlink_metadata(&p).map(|m| m.file_type());
+                if kind.is_ok_and(|t| if i == last { t.is_file() } else { t.is_dir() }) {
+                    next.push(p);
+                }
+                continue;
+            }
+            let Ok(rd) = std::fs::read_dir(base) else {
+                continue;
+            };
+            for e in rd.flatten().take(MAX_ENTRIES) {
+                // `file_type` does not follow a link: a link is neither a folder nor a file here.
+                let Ok(t) = e.file_type() else { continue };
+                let fits = if i == last { t.is_file() } else { t.is_dir() };
+                if fits && wild(name, &e.file_name().to_string_lossy()) {
+                    next.push(e.path());
+                }
+            }
+        }
+        if next.len() > MAX_FILES {
+            // More than are followed: keep the most recently changed, where the sessions people come back to are.
+            let mut timed: Vec<_> = next
+                .into_iter()
+                .map(|p| {
+                    (
+                        std::fs::symlink_metadata(&p)
+                            .and_then(|m| m.modified())
+                            .ok(),
+                        p,
+                    )
+                })
+                .collect();
+            timed.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+            next = timed.into_iter().take(MAX_FILES).map(|(_, p)| p).collect();
+        }
+        level = next;
+    }
+    level
+}
+
+/// `*` matches any run of characters (including none) within a name; nothing else is special.
+fn wild(pattern: &str, name: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+        return false;
+    };
+    if parts.len() == 1 {
+        return pattern == name;
+    }
+    if !name.starts_with(first) || !name.ends_with(last) || name.len() < first.len() + last.len() {
+        return false;
+    }
+    let mut rest = &name[first.len()..name.len() - last.len()];
+    for mid in &parts[1..parts.len() - 1] {
+        match rest.find(mid) {
+            Some(i) => rest = &rest[i + mid.len()..],
+            None => return false,
+        }
+    }
+    true
+}
+
 /// The files the glob matches, newest first, with their modification time and size.
 fn files(glob: &str) -> Vec<(PathBuf, u64, u64)> {
-    let mut found: Vec<(PathBuf, u64, u64)> = crate::usage_files::expand(Path::new(glob))
+    let mut found: Vec<(PathBuf, u64, u64)> = expand_no_follow(Path::new(glob))
         .into_iter()
         .filter_map(|p| {
-            let m = std::fs::metadata(&p).ok()?;
+            let m = std::fs::symlink_metadata(&p).ok()?;
             Some((p, m.modified().map(millis).unwrap_or(0), m.len()))
         })
         .collect();
@@ -190,6 +285,50 @@ fn list_until(src: &Source, folder: &Path, only: Option<&str>, deadline: Instant
         }
     }
     out
+}
+
+/// A file written to this recently by no agent of the node may be open in a terminal outside Agora (ADR-0154 decision 5).
+pub const RECENT_MS: u64 = 120_000;
+
+/// How an agent of the node holds a session (ADR-0154 decision 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// The agent runs it: a start of it is refused.
+    Running,
+    /// A restart interrupted the agent: its own Resume brings it back, and a new start of it is refused.
+    Interrupted,
+    /// An interrupted agent's process outlived the node and still runs it: a start of it is refused.
+    StillRunning,
+}
+
+/// What a listed session is to the start window: held by one of the node's agents (and which), written to a moment ago by none of
+/// them, or neither.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Open {
+    None,
+    Recent,
+    Held(Held, String),
+}
+
+/// The open state of a session last written at `updated_at_ms`, from the node's agents that hold a session (`held`: session id to how
+/// and which agent). A running holder wins over an interrupted one of the same session.
+pub fn open_state(
+    session: &str,
+    updated_at_ms: u64,
+    held: &std::collections::HashMap<String, (Held, String)>,
+    now_ms: u64,
+) -> Open {
+    match held.get(session) {
+        Some((how, agent)) => Open::Held(*how, agent.clone()),
+        None if now_ms.saturating_sub(updated_at_ms) < RECENT_MS => Open::Recent,
+        None => Open::None,
+    }
+}
+
+/// Whether a picked session may be started: not one an agent of the node holds. An interrupted holder is brought back by its own Resume,
+/// so one conversation never has two agents (that would run two processes on it once both are started).
+pub fn may_start(open: &Open) -> bool {
+    !matches!(open, Open::Held(..))
 }
 
 #[cfg(test)]
@@ -372,6 +511,89 @@ title_skip = ["<"]
             glob: &glob,
         };
         assert!(list(&src, work.path(), None).is_empty());
+    }
+
+    /// F2455 and F2456 (agora-86's audit of bbd1fdc0d): no link in the store leads out of it, neither a linked file nor a linked folder;
+    /// a FIFO put in a file's place is skipped, never waited on; a title carries no hidden characters. The store's own files are listed.
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_the_store_fifos_and_hidden_characters_are_kept_out() {
+        let home = tmp();
+        let work = tmp();
+        let outside = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let store = home.path().join(".k/projects/x");
+        let a = "11111111-1111-4111-8111-111111111111";
+        let b = "22222222-2222-4222-8222-222222222222";
+        let c = "33333333-3333-4333-8333-333333333333";
+        let d = "44444444-4444-4444-8444-444444444444";
+        write(&store, "a.jsonl", &[user(&w, a, "plain title", false)]);
+        let far = write(
+            outside.path(),
+            "secret.jsonl",
+            &[user(&w, b, "read from outside the store", false)],
+        );
+        std::os::unix::fs::symlink(&far, store.join("link.jsonl")).unwrap();
+        write(
+            &outside.path().join("dir"),
+            "c.jsonl",
+            &[user(&w, c, "a linked folder", false)],
+        );
+        std::os::unix::fs::symlink(
+            outside.path().join("dir"),
+            home.path().join(".k/projects/y"),
+        )
+        .unwrap();
+        write(
+            &store,
+            "d.jsonl",
+            &[user(&w, d, "invoice\u{202E}fdp.exe\u{200B}", false)],
+        );
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(store.join("f.jsonl"))
+            .status();
+        assert!(fifo.is_ok_and(|s| s.success()), "mkfifo");
+        let m = manifest();
+        let spec = m.sessions.as_ref().unwrap();
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .unwrap();
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let got = list(&src, work.path(), None);
+        let ids: std::collections::HashSet<&str> = got.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, [a, d].into_iter().collect(), "{got:?}");
+        let title = &got.iter().find(|l| l.id == d).unwrap().title;
+        assert!(!title.chars().any(agora_core::text::is_hidden), "{title:?}");
+        assert_eq!(title, "invoice fdp.exe");
+    }
+
+    #[test]
+    fn a_session_held_by_an_agent_or_written_a_moment_ago_says_so() {
+        let mut held = std::collections::HashMap::new();
+        held.insert("s-run".to_string(), (Held::Running, "agent-7".to_string()));
+        held.insert(
+            "s-int".to_string(),
+            (Held::Interrupted, "agent-8".to_string()),
+        );
+        held.insert(
+            "s-out".to_string(),
+            (Held::StillRunning, "agent-9".to_string()),
+        );
+        let now = 10_000_000;
+        assert_eq!(
+            open_state("s-run", 0, &held, now),
+            Open::Held(Held::Running, "agent-7".into())
+        );
+        assert_eq!(open_state("s-new", now - 1_000, &held, now), Open::Recent);
+        assert_eq!(open_state("s-old", now - RECENT_MS, &held, now), Open::None);
+        assert!(!may_start(&open_state("s-run", 0, &held, now)));
+        assert!(!may_start(&open_state("s-out", 0, &held, now)));
+        assert!(!may_start(&open_state("s-int", 0, &held, now)));
+        assert!(may_start(&Open::Recent) && may_start(&Open::None));
     }
 
     #[test]
