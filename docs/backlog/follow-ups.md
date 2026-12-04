@@ -53,11 +53,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
   Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
   the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".
-- **ADR-0147's notice does not reach a narrow Codex or WrongStack pane** (w2, 2026-12-03). The count-only notice is 93 characters
-  for a one-digit count. `codex.toml` and `wrongstack.toml` read their `input_box` from one line only. The node types the notice when
-  it fits on the box's line (review F2). Otherwise it records `skipped reason=narrow` and tries again later. An agent in a pane narrower than the notice
-  is never told. `claude-code.toml` reads a box of several lines. To fix: a multi-line `input_box` for both kinds from captured wrapped
-  screens (fixture screens first). ADR-0145's first message has the same limit for a long text (there it is typed and left unsent).
+- **ADR-0147 notices still skip narrow Codex and framed WrongStack panes** (w2, 2026-12-03).
+  Codex 0.174 confirms a full single line in the framed composer at 100 and 120 columns (`2b3cbb2a6`). At 80 columns, the
+  [wrapped capture](../../manifests/agents/fixtures/codex/wrapped_framed@80x24.screen) shows the 93-character notice needs a second
+  row. The one-row reader still skips it before typing. WrongStack 1.7.35 leaves the terminal cursor at the far edge when its input
+  box is empty, so the one-row preflight sees no space even in wider panes. Replays at 80, 100 and 120 columns also show each
+  continuation carries box borders and sidebar characters (scratch evidence in `.temp_files/narrow-0147/wrongstack-{before-input,typed}@{80,100,120}x24.screen`).
+  Supporting the framed box needs an engine design for reading the whole input across rows and measuring the input area independently
+  of the terminal cursor before pasting. Keep the existing skip until that path can confirm the whole notice.
 - **The window's count of messages waiting for an agent** (ADR-0147 point 5, 2026-12-03): not built, as the agent's state in the
   snapshot has no field for it; needs a schema step (the maintainer's OK). The node already counts them (`Mesh::unread`).
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
@@ -96,11 +99,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
   a quick second click on a plugin's button can do nothing. The window may need to swallow or replay it (for example, keep the frame
   in use from the pointer's press, or tell the plugin of the click it missed). No fix now.
-- **More of the browser e2e scripts in WebKit** (optional, 2026-12-04, [WebKit pass](../reviews/2026-12-04-webkit-e2e-macos.md)). 11
-  scripts launch Chromium only (`agent-rename`, `chat-follow-resize`, `chat-touch`, `explorer-no-bars`, `fleet-rows`, `helper-rows`,
-  `home-no-stripes`, `midwidth`, `node-update`, `request-cards`, `terminal-paste`), and `phone` and `shared-size` stop in WebKit at
-  their CDP step. Letting the 11 take `E2E_ENGINE=webkit` and keeping the CDP steps for Chromium would run the rest of their checks in
-  the desktop app's engine too.
 - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
