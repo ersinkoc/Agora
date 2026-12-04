@@ -87,6 +87,36 @@ describe('naming an agent in the list', () => {
     expect(agentNameOf('laptop/a1')).toBeUndefined();
     expect(JSON.parse(localStorage.getItem('agora.agentNames.v1') as string).names['laptop/a1'].name).toBe('');
   });
+
+  it('an agent that needs you is listed twice, and only the card whose pencil was pressed turns into the field', () => {
+    // The "Needs you" section lists the agent again above its group. Both cards once turned into a field together: the second took the
+    // focus, the first one's blur ended the naming at once, and the unchanged automatic name was kept as the person's own.
+    const waiting = fleet.map((a) => a.id === 'laptop/a1' ? { ...a, state: 'needs-you' as const } : a);
+    act(() => root.render(<Explorer by="machine" onBy={noop} spread={new Map()} fleet={waiting} machines={machines} open={[]} projects={[]} project=""
+      onProject={noop} onToggle={noop} onCollapse={noop} onDismiss={noop} />));
+    const pencils = host.querySelectorAll<HTMLButtonElement>('[data-agent-rename="laptop/a1"]');
+    expect(pencils.length).toBe(2);
+    for (const [i, pencil] of [...pencils].entries()) {
+      act(() => pencil.click());
+      const fields = host.querySelectorAll<HTMLInputElement>('[data-agent-naming="laptop/a1"] input');
+      expect(fields.length).toBe(1);
+      const input = fields[0] as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      // The field is where the pressed pencil was: in the Needs you section for the first, in the group for the second.
+      expect(!!input.closest('[data-needs-you]')).toBe(i === 0);
+      key(input, 'Escape');
+    }
+    expect(localStorage.getItem('agora.agentNames.v1')).toBeNull();
+  });
+
+  it('leaving the field with the name unchanged keeps the automatic name automatic', () => {
+    render();
+    act(() => (host.querySelector('[data-agent-rename="laptop/a1"]') as HTMLButtonElement).click());
+    act(() => (field() as HTMLInputElement).blur());
+    expect(field()).toBeNull();
+    expect(agentNameOf('laptop/a1')).toBeUndefined();
+    expect(localStorage.getItem('agora.agentNames.v1')).toBeNull();
+  });
 });
 
 describe('the kept names', () => {

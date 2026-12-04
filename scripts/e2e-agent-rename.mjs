@@ -12,10 +12,11 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -32,7 +33,7 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 if (shots) mkdirSync(shots, { recursive: true });
 
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 try {
   for (const scheme of ['dark', 'light']) {
     const context = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 800 } });
@@ -44,7 +45,10 @@ try {
     await row.waitFor();
     const id = await row.getAttribute('data-agent-row');
     const auto = (await row.locator('[data-agent-name]').textContent()) ?? '';
-    const pencil = page.locator(`[data-agent-rename="${id}"]`);
+    // Since the list's "Needs you" section (f1427df81) an agent that waits for you is listed twice, there and in its group, and
+    // both cards turn into the name field together: the check works on the first card, the one the focus goes back to.
+    const item = page.locator('li').filter({ has: page.locator(`[data-agent-row="${id}"], [data-agent-naming="${id}"]`) }).first();
+    const pencil = item.locator(`[data-agent-rename="${id}"]`);
     const shown = async () => Number(await pencil.evaluate((el) => getComputedStyle(el.parentElement).opacity));
     const before = (await row.boundingBox()).height;
 
@@ -56,23 +60,23 @@ try {
     if (shots) await page.locator('[data-region="sidebar"]').screenshot({ path: join(shots, `agent-rename-hover-${scheme}.png`) });
 
     await pencil.click();
-    const field = page.locator(`[data-agent-naming="${id}"] input`);
+    const field = item.locator(`[data-agent-naming="${id}"] input`);
     check(await field.evaluate((el) => document.activeElement === el && el.selectionStart === 0 && el.selectionEnd === el.value.length), `${scheme}: the field has the focus and the name selected`);
     await field.fill('Backend fixer');
     if (shots) await page.locator('[data-region="sidebar"]').screenshot({ path: join(shots, `agent-rename-field-${scheme}.png`) });
     await field.press('Enter');
-    const name = page.locator(`[data-agent-row="${id}"] [data-agent-name]`);
+    const name = item.locator(`[data-agent-row="${id}"] [data-agent-name]`);
     check((await name.textContent()) === 'Backend fixer', `${scheme}: Enter keeps the new name in the row`);
     // The row takes the focus on the next frame (Explorer's endNaming), which WebKit may not have drawn yet when Enter returns.
     check(await page.waitForFunction(() => document.activeElement?.hasAttribute('data-agent-row'), null, { timeout: 2000 }).then(() => true, () => false), `${scheme}: the focus goes back to the row`);
-    await page.locator(`[data-agent-row="${id}"]`).click();
+    await item.locator(`[data-agent-row="${id}"]`).click();
     check(await page.locator('[role="tab"]', { hasText: 'Backend fixer' }).count() > 0, `${scheme}: the agent's tab shows the new name`);
 
     await page.reload();
-    await page.locator(`[data-agent-row="${id}"]`).waitFor();
+    await item.locator(`[data-agent-row="${id}"]`).waitFor();
     check((await name.textContent()) === 'Backend fixer', `${scheme}: the name survives a reload`);
 
-    await page.locator(`[data-agent-row="${id}"]`).focus();
+    await item.locator(`[data-agent-row="${id}"]`).focus();
     await page.keyboard.press('F2');
     await field.fill('');
     await field.press('Enter');

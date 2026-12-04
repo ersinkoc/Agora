@@ -16,11 +16,13 @@ import { ExplorerRows } from './ExplorerRows';
 import { ProjectChip, ProjectColourMenu, ProjectFolder, ProjectHint } from './ProjectMark';
 import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
-import { MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
+import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
 import { groupFleet, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
 
 const LARGE_FLEET = 120;
 const agentId = (agent: AgentTileModel) => agent.id;
+/** Where an agent's card is in the list: the Needs you section, or its group. */
+type CardPlace = 'waiting' | 'list';
 
 // The left panel: machine → folder → agent, like a file explorer. Opening an agent puts it in a tab.
 export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, current, projects, project, onProject, onToggle, onStart, onCollapse, onDismiss, everyone, forgetError, onResume, resuming, resumeError, watching }: {
@@ -58,19 +60,24 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
   // t-571: a project's colour, the same function for the folder rows, the Project headings and an agent's header.
   const projectColour = useProjectColourOf(fleet);
-  // Naming an agent (net/agentNames.ts): the row being named, kept here by id so a fleet update or a windowed row does not lose it.
-  const [naming, setNaming] = useState<string | undefined>();
+  // Naming an agent (net/agentNames.ts): the card being named, kept here by id so a fleet update or a windowed row does not lose it,
+  // and by its place, since an agent that needs you is listed twice (in Needs you and in its group) and only the card whose pencil
+  // was pressed becomes the field.
+  const [naming, setNaming] = useState<{ id: string; place: CardPlace } | undefined>();
   const namingDone = useRef(false);
   useEffect(() => {
-    if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming)) setNaming(undefined);
+    if (naming !== undefined && !fleet.some((a) => !a.closed && a.id === naming.id)) setNaming(undefined);
   }, [fleet, naming]);
-  const startNaming = (id: string) => { namingDone.current = false; setNaming(id); };
-  const endNaming = (a: AgentTileModel, value: string | undefined) => {
+  const startNaming = (id: string, place: CardPlace) => { namingDone.current = false; setNaming({ id, place }); };
+  const isNaming = (id: string, place: CardPlace) => naming?.id === id && naming.place === place;
+  const endNaming = (a: AgentTileModel, place: CardPlace, value: string | undefined) => {
     if (namingDone.current) return; // Enter or Escape already ended it; the blur that follows does nothing
     namingDone.current = true;
-    if (value !== undefined) setAgentName(a.id, value);
+    // A name left as it was is not the person's own: the automatic name stays automatic.
+    if (value !== undefined && cleanAgentName(value) !== a.name) setAgentName(a.id, value);
     setNaming(undefined);
-    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-row]')].find((el) => el.dataset.agentRow === a.id)?.focus());
+    requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>('[data-agent-row]')]
+      .find((el) => el.dataset.agentRow === a.id && !!el.closest('[data-needs-you]') === (place === 'waiting'))?.focus());
   };
   const fold = (key: string) => setFolded(cur => { const next = new Set(cur); if (!next.delete(key)) next.add(key); return next; });
   const tree = useMemo(() => {
@@ -136,21 +143,21 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // line and is cut at its end; the card's title has every fact in words. The card in front is an accent tint and ring, never a bar on its edge.
   // Naming: the pencil beside the card (on hover or focus, always on a touch screen) or F2 on the card turns its name into a field. Enter
   // or leaving the field keeps the name, Escape keeps the old one, an empty field gives back the automatic name.
-  const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean) => { const doing = doingOf?.(a); const asks = a.state === 'needs-you' && !!doing; return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
+  const agentRow = (a: AgentTileModel, depth: number, withMachine: boolean, place: CardPlace = 'list') => { const doing = doingOf?.(a); const asks = a.state === 'needs-you' && !!doing; return <li key={a.id} className={depth === 0 ? undefined : depth === 1 ? 'ms-3' : 'ms-6'}>
     <div className="group relative flex items-center">
-    {naming === a.id ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
+    {isNaming(a.id, place) ? <div className="ide-row ide-card flex-1" data-agent-naming={a.id}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <input type="text" autoFocus defaultValue={a.name} maxLength={MAX_AGENT_NAME * 2} placeholder={visible(a.autoName ?? a.name)}
         aria-label={t('agent-rename-field', { name: visible(a.autoName ?? a.name) })} title={t('agent-rename-hint')}
         className="min-w-0 flex-1 rounded-xs px-1 py-0 text-[0.8125rem]"
         onFocus={(e) => e.currentTarget.select()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); endNaming(a, e.currentTarget.value); }
-          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endNaming(a, undefined); }
+          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); endNaming(a, place, e.currentTarget.value); }
+          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endNaming(a, place, undefined); }
         }}
-        onBlur={(e) => endNaming(a, e.currentTarget.value)} />
+        onBlur={(e) => endNaming(a, place, e.currentTarget.value)} />
     </div>
-    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id); } }} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
+    : <button type="button" data-agent-row={a.id} data-state={a.state} className="ide-row ide-card @container flex-1 flex-nowrap overflow-hidden whitespace-nowrap" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} onKeyDown={(e) => { if (e.key === 'F2') { e.preventDefault(); startNaming(a.id, place); } }} title={`${visible(a.name)}${a.autoName ? ` (${visible(a.autoName)})` : ''} · ${t(`state-${a.state}`)}${a.since ? ` · ${agoShort(a.since, now)}` : ''} · ${visible(a.machine)} · ${visible(a.workspace)}${a.branch ? ` · ${visible(a.branch)}` : ''}${a.parentName ? ` · ${t('helper-started-by', { name: visible(a.parentName) })}` : ''}${a.shared ? ` · ${t('ide-shared')}` : ''}${a.skipsPermissions ? ` · ${t('agent-does-not-ask')}` : ''}${modelWords(a) ? ` · ${modelWords(a)?.full}` : ''}`}>
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
@@ -184,8 +191,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </button>}
     {/* Rename and Close agent: the target is this card's agent. Shown on hover or focus; always on a touch screen. Where they show only
         on hover or focus they take no room of the card (they lie over its end as a chip); on a touch screen they have room of their own. */}
-    {naming !== a.id && <span className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
-      <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
+    {!isNaming(a.id, place) && <span className="absolute inset-y-0 end-0 my-auto me-1 flex h-fit flex-none items-center rounded-xs bg-surface-2 opacity-0 focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:static [@media(hover:none)]:bg-transparent [@media(hover:none)]:opacity-100">
+      <button type="button" className="ide-iconbtn size-6" data-agent-rename={a.id} onClick={() => startNaming(a.id, place)} aria-label={t('agent-rename', { name: visible(a.name) })} title={t('agent-rename-short')}><Icon name="pencil" className="size-3.5" /></button>
       <CloseAgentMenu agent={a} where="row" />
     </span>}
     </div>
@@ -230,7 +237,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
       {waiting.length > 0 && <section data-needs-you className="mb-1.5 rounded-s border border-line bg-surface-1 p-1" aria-label={t('state-needs-you')}>
         <div className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-0.5 text-xs font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-muted">{waiting.length}</span></div>
-        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+        <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, true, 'waiting')} />
       </section>}
       {by !== 'machine' && flat.map((g) => {
         const key = `~${by}:${g.key}`;

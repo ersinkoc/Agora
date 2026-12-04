@@ -128,18 +128,18 @@ as the harness). The CDP steps stay Chromium's, and WebKit does the same thing a
 Builds from main at `6959b09b4`, the same engines and machine as above, one script at a time. `node-update` also needs a build of
 the same code with the version raised to 0.3.56, made from a `git archive` export in a scratch folder with a target folder of its own.
 
-**Result: no failure is WebKit's.**
-- 12 of the 13 scripts pass in both engines.
-- Three of them pass only after a fix in the script: `helper-rows` and `node-update` had fallen behind the window, the same in both
-  engines (notes 8 and 9). `phone` failed in WebKit only, because of how the script first set up WebKit's touch screen (note 10).
-- `agent-rename` fails in both engines, at a bug in the window (note 7).
+**Result: no failure is WebKit's.** All 13 scripts pass in both engines, three of them after a fix in the script and one after a fix
+in the window.
+- `helper-rows` and `node-update` had fallen behind the window, the same in both engines (notes 8 and 9).
+- `phone` failed in WebKit only, because of how the script first set up WebKit's touch screen (note 10).
+- `agent-rename` found a bug in the window, the same in both engines, now fixed (note 7).
 
-The table gives each script's result after those script fixes. Before them, `helper-rows` failed 2 checks in both engines,
-`node-update` stopped at its first dialog in both, and `phone` failed 2 checks in WebKit.
+The table gives each script's result after those fixes. Before them, `agent-rename` stopped after 3 checks in both engines,
+`helper-rows` failed 2 checks in both, `node-update` stopped at its first dialog in both, and `phone` failed 2 checks in WebKit.
 
 | Script | Chromium | WebKit | Note |
 |---|---|---|---|
-| `agent-rename` | **fail** (3 ok, stopped, 31 s) | **fail** (3 ok, stopped, 31 s) | 7 |
+| `agent-rename` | pass (18 ok, 3 s) | pass (18 ok, 2 s) | 7 |
 | `chat-follow-resize` | pass (35 ok, 11 s) | pass (35 ok, 9 s) |  |
 | `chat-touch` | pass (228 ok, 7 s) | pass (228 ok, 10 s) |  |
 | `explorer-no-bars` | pass (42 ok, 38 s) | pass (42 ok, 37 s) |  |
@@ -159,7 +159,12 @@ The table gives each script's result after those script fixes. Before them, `hel
    focus, the first blurs, and its blur ends the naming. The field closes at once, and the agent's automatic name is stored as the
    user's own (`agora.agentNames.v1` went from empty to `{"a1":{"name":"claude · amber"}}`). The script first stopped at a strict
    locator that found both cards. It now works on the first card, the one the focus goes back to, and fails where the bug is: "the
-   field has the focus". The fix is in the window, so it went to agent-113 first.
+   field has the focus".
+
+   The fix, reviewed by agent-113 first: the naming state is keyed by the card's place (Needs you, or its group), so only the
+   pressed card becomes the field, and the focus goes back to that card. A name left as it was no longer stores anything, so the
+   automatic name stays automatic. `agentRename.test.tsx` failed on the old code (no field stayed open; the automatic name was
+   stored) and passes on the new. `agent-rename` passes in both engines (18 ok).
 8. **`helper-rows`: the two-line card moved the facts.** The t-680 check expected the parent note to give way at 234 px, because the
    model and change count left it no room. Since the two-line card (`f1427df81`) those are on line two, so at 234 px the note has room
    (60 px). The card also has a border now, so its `clientWidth` is 2 px short of the width the script set. The script now measures
@@ -176,7 +181,9 @@ The table gives each script's result after those script fixes. Before them, `hel
 
 ### Follow-ups of the second pass
 
-- Note 7 goes to follow-ups as "Renaming an agent that needs you closes the field at once and keeps its automatic name" (window).
-  The fix suggested to agent-113: key the naming state by the card's place in the list (Needs you or its group), so only the clicked
-  card turns into a field. Once it is fixed, `agent-rename` passes in both engines as it is.
+- Note 7 is fixed with this pass.
 - The follow-up "More of the browser e2e scripts in WebKit" is done by this pass and leaves follow-ups.
+- Seen on rerunning `explorer-no-bars` in Chromium after the pass, with the code before the fix as well: the bar-width sweep's
+  first sample (1240 px, 100 ms after the jump from 1100 px) found a 293 px pane bar without its avatar, in 1 to 4 of its 4 sweeps
+  per run, in each of 7 runs. In the pass itself the sweep passed in Chromium, and it passed in WebKit each time. This is a fixed
+  wait in the script, not a state wait; the sweep now waits for the state instead (below).

@@ -1,0 +1,1 @@
+- Renaming an agent that needs you works again: its pencil opens the name field only on the card you pressed, and leaving the field unchanged no longer keeps the automatic name as your own.
