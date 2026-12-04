@@ -464,6 +464,35 @@ describe('StartAgent', () => {
     expect(await shown(new CommandError('auth.forbidden', { action: 'directory' }))).toBe(t('start-directory-forbidden'));
     expect(await shown(new CommandError('node.offline', { node_id: 'n1' }))).toBe(t('start-browse-failed'));
   });
+
+  it('gives Browse the machine-trust notice a choice gives, when the machine does not trust this browser yet (RM-26)', async () => {
+    const machines: MachineModel[] = [{ id: 'n1', name: 'Node 1', online: true, os: 'linux', binary: '', agentsRunning: 0, terminalsOpen: 0, memoryBytes: 0, lastSeenMs: 0 }];
+    const ask = vi.fn(async () => false);
+    let trusted = false;
+    await act(async () => {
+      root.render(
+        <StartAgent projects={[]} machines={machines} initialNode="n1" loadKinds={() => Promise.resolve([])} trust={{ id: 'd', key: 'k' }}
+          askApproval={{ can: () => true, ask }} inspect={() => Promise.reject(new Error('unused'))}
+          list={() => trusted ? Promise.resolve({ path: '/trusted-now', parent: '/', entries: [], truncated: false }) : Promise.reject(new CommandError('approval.signature_invalid', {}))} onStart={() => Promise.resolve(undefined)} onClose={() => {}} />,
+      );
+    });
+    const browseBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes(t('start-browse')));
+    await act(async () => { browseBtn!.click(); });
+    const alerts = [...document.body.querySelectorAll('[role="alert"]')].map((a) => a.textContent);
+    expect(alerts).toContain(t('trust-hint', { machine: 'Node 1' }));
+    expect(alerts).not.toContain(t('start-browse-failed'));
+    // The browse panel is closed, and the command that fixes it is shown as for a choice.
+    expect(document.body.querySelector(`[aria-label="${t('start-browse-close')}"]`)).toBeNull();
+    expect(document.body.textContent).toContain('agora node trust --from-hub');
+    // Nothing is asked by itself: the person still clicks to ask for an approval.
+    expect(ask).not.toHaveBeenCalled();
+    // Once the machine trusts the browser, Browse lists and the notice is gone.
+    trusted = true;
+    const again = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes(t('start-browse')));
+    await act(async () => { again!.click(); });
+    expect([...document.body.querySelectorAll('[role="alert"]')].map((a) => a.textContent)).not.toContain(t('trust-hint', { machine: 'Node 1' }));
+    expect(document.body.textContent).toContain('trusted-now');
+  });
 });
 
 describe('the start window, the account (ADR-0134 decision 4, M3.10)', () => {

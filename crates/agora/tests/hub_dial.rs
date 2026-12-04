@@ -7585,3 +7585,242 @@ status = ['/bin/sh', '-c', '''printf '%s' '{"loggedIn":true,"authMethod":"claude
         assert!(!stored.contains(value));
     }
 }
+
+/// RM-26 (t-936): a member granted one project on a machine sees that project's folders, including the separate worktrees agents were
+/// started in there (each registered as a workspace of the same project, so the same folded project), and may list and choose them. A
+/// separate worktree of another project reaches the member neither in its snapshot nor live, and choosing it is refused with the same
+/// answer as a folder no project holds.
+#[test]
+fn a_member_sees_its_projects_worktrees_and_nothing_of_another_projects() {
+    use agora_hub::store::EventStore;
+    use agora_hub::users::{Access, Role};
+    use agora_node::control::Client;
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use agora_tui::client::{Hub as ConsoleHub, Session, Update};
+    use prost::Message;
+    use std::collections::BTreeSet;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    struct Member(Arc<Mutex<BTreeSet<String>>>);
+    impl ClientAuth for Member {
+        fn check(&self, token: &str) -> bool {
+            token == "client-token"
+        }
+        fn access(&self, token: &str) -> Option<Access> {
+            self.check(token).then(|| Access {
+                role: Role::Member,
+                user: "rm".into(),
+                projects: Some(self.0.lock().unwrap().clone()),
+                session: String::new(),
+            })
+        }
+    }
+    let granted = Arc::new(Mutex::new(BTreeSet::new()));
+    let mut hub = hubside("laptop");
+    Arc::get_mut(&mut hub.state).unwrap().auth = Box::new(Member(Arc::clone(&granted)));
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("member-worktrees");
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    std::fs::write(
+        manifests.join("shell.toml"),
+        "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
+    )
+    .unwrap();
+    let pick = agora_platform::canonicalize_plain(&{
+        let p = tmp("member-worktrees-pick");
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    })
+    .unwrap();
+    for name in ["app", "other"] {
+        let repo = pick.join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", name]);
+    }
+    let (device, _) = agora_tui::device::Device::generate().unwrap();
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    agora_node::approvals::trust_device(
+        &data.join(agora_node::approvals::TRUSTED_DEVICES_FILE),
+        &device.id,
+        &device.public_key_hex(),
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: data,
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![pick.join("app"), pick.join("other")],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.grants = Some(Arc::clone(&node.grants));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    let project_of = |name: &str| {
+        let folder = pick.join(name).to_string_lossy().into_owned();
+        hub.state
+            .hub
+            .view()
+            .0
+            .checkouts
+            .values()
+            .find(|(_, _, path)| *path == folder)
+            .map(|(_, project, _)| project.clone())
+    };
+    wait("both projects in the hub", || {
+        project_of("app").is_some() && project_of("other").is_some()
+    });
+    let (app_project, other_project) = (project_of("app").unwrap(), project_of("other").unwrap());
+    // The owner, on the machine itself, starts an agent in a separate worktree of each project.
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let separate = |local: &mut Client, name: &str, project: &str| {
+        let started = local
+            .call(Cmd::AgentLaunch(v1::AgentLaunch {
+                path: pick.join(name).to_string_lossy().into_owned(),
+                project_id: project.into(),
+                kind: "shell".into(),
+                separate_worktree: true,
+                ..Default::default()
+            }))
+            .unwrap()
+            .unwrap();
+        let Some(v1::command_ok::Result::AgentLaunch(s)) = started.result else {
+            panic!("not started in {name}");
+        };
+        s.path
+    };
+    let app_worktree = separate(&mut local, "app", &app_project);
+    let other_worktree = separate(&mut local, "other", &other_project);
+    wait("both worktrees in the hub", || {
+        let v = hub.state.hub.view().0;
+        [&app_worktree, &other_worktree]
+            .iter()
+            .all(|w| v.workspaces.values().any(|s| &&s.path == w))
+    });
+    granted
+        .lock()
+        .unwrap()
+        .insert(format!("laptop/{app_project}"));
+    let console = ConsoleHub {
+        addr: addr.to_string(),
+        ca_pem: hub.ca_pem.clone(),
+    };
+    let snapshot_of = |session: &mut Session| {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            match session.next(Duration::from_millis(200)) {
+                Update::Snapshot(s) => break *s,
+                Update::Closed => panic!("the hub closed the member's connection"),
+                _ => assert!(Instant::now() < end, "no snapshot"),
+            }
+        }
+    };
+    let mut session = Session::connect(&console, "client-token").unwrap();
+    let snapshot = snapshot_of(&mut session);
+    let app = pick.join("app").to_string_lossy().into_owned();
+    // The Known folders of the start window: the project and its own worktree, nothing of `other`.
+    assert_eq!(
+        agora_tui::picker::project_roots(&snapshot, "laptop"),
+        [app.clone(), app_worktree.clone()]
+    );
+    assert!(snapshot
+        .checkouts
+        .iter()
+        .all(|c| c.project_id == app_project));
+    assert!(snapshot
+        .workspaces
+        .iter()
+        .all(|w| w.project_id == app_project));
+    let now = || {
+        u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap()
+    };
+    let sign = |op: &str, path: &str| {
+        device
+            .authorize("laptop", op, path, "", "", false, false, now())
+            .unwrap()
+    };
+    // The project's own worktree is the member's to list and choose: the machine names the same project for it.
+    assert_eq!(
+        session
+            .list_folder("laptop", &app_worktree, sign("list", &app_worktree))
+            .unwrap()
+            .path,
+        app_worktree
+    );
+    let info = session
+        .inspect_folder("laptop", &app_worktree, sign("inspect", &app_worktree))
+        .unwrap();
+    assert_eq!(
+        (info.path.as_str(), info.project_id.as_str()),
+        (app_worktree.as_str(), app_project.as_str())
+    );
+    // Another project's worktree is refused as a folder no project holds is: the answer does not say which.
+    let refused = |r: Result<v1::DirectoryEntries, v1::ErrorInfo>| {
+        let e = r.unwrap_err();
+        (e.code, e.params.get("action").map(|p| p.value.clone()))
+    };
+    let nowhere = pick.join("nowhere").to_string_lossy().into_owned();
+    assert_eq!(
+        refused(session.list_folder("laptop", &other_worktree, sign("list", &other_worktree))),
+        refused(session.list_folder("laptop", &nowhere, sign("list", &nowhere)))
+    );
+    assert_eq!(
+        refused(session.list_folder("laptop", &other_worktree, sign("list", &other_worktree))).0,
+        "auth.forbidden"
+    );
+    // Live: while the member watches, the owner starts another agent in a separate worktree of `other`. Every event that came of it
+    // is refused by the member's scope, except what belongs to `app`.
+    let (before, pos) = hub.state.hub.view();
+    let mut scope =
+        agora_hub::scope::Scope::from_view([format!("laptop/{app_project}")].into(), &before);
+    let live_worktree = separate(&mut local, "other", &other_project);
+    wait("the live worktree in the hub", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .workspaces
+            .values()
+            .any(|w| w.path == live_worktree)
+    });
+    let events = hub.state.hub.store().events_after(pos, 1000).unwrap();
+    assert!(!events.is_empty());
+    let other_head = other_project.trim_start_matches('#');
+    for e in events {
+        let ev = v1::Event::decode(e.payload.as_slice()).unwrap();
+        let seen = format!("{:?}", ev.body);
+        if scope.admit(&ev) {
+            assert!(
+                !seen.contains(&other_project)
+                    && !seen.contains(other_head)
+                    && !seen.contains(&live_worktree)
+                    && !seen.contains(&other_worktree),
+                "the member was given {seen}"
+            );
+        }
+    }
+    // And a fresh connection's snapshot still holds `app` alone.
+    let mut again = Session::connect(&console, "client-token").unwrap();
+    let snapshot = snapshot_of(&mut again);
+    assert_eq!(
+        agora_tui::picker::project_roots(&snapshot, "laptop"),
+        [app, app_worktree]
+    );
+    drop(node);
+    let _ = std::fs::remove_dir_all(&pick);
+    let _ = std::fs::remove_dir_all(&dir);
+}

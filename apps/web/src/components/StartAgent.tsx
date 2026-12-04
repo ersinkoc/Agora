@@ -178,6 +178,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     if (!list) return;
     const gen = ++lookGen.current;
     setBrowse((b) => ({ listing: b?.listing, busy: true }));
+    // Looking again (the machine may trust this browser by now) clears that notice; it comes back if it still holds.
+    setError((e) => e === 'approval-not-trusted' ? undefined : e);
     try {
       const listing = await list(node, at);
       if (lookGen.current === gen) setBrowse({ listing, busy: false });
@@ -186,6 +188,9 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
       if (lookGen.current !== gen) return;
       // A machine without the command: keep the typed path, and do not offer the picker again.
       if ((e as { code?: string }).code === 'protocol.capability_missing') { setCanBrowse(false); setBrowse(undefined); }
+      // RM-26: a machine that does not trust this browser yet says so as it does for a chosen folder (the notice and the command that
+      // fixes it, below); nothing is asked by itself.
+      else if (directoryReasonKey((e as { code?: string }).code) === 'approval-not-trusted') { setBrowse(undefined); setError('approval-not-trusted'); }
       else {
         // A lasting refusal (this device limited to other projects, or this person's role, #1044) says so; anything else says it failed.
         const why = refusalCode(e, 'DirectoryList');
