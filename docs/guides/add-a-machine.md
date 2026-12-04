@@ -82,9 +82,11 @@ On the new machine:
 ```
 agora
 ```
-It asks `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes) and starts the node. Then it opens your Agora's window
-in the browser through this machine and keeps running until you press Ctrl+C there; Agora itself keeps running after that. On a
-machine with no screen, `agora --ui none` starts it without opening anything and says `Agora is running on this machine.`
+It asks `Bring agents back by themselves after a restart? [Y/n]` (Enter is yes) and starts the node using that choice. Then it opens
+your Agora's window in the browser through this machine. To sign in there, run `agora hub login` on the **hub's machine** and enter
+the code it prints in the window on the new machine. Keep this terminal open while using that window; Ctrl+C closes its connection,
+while Agora itself keeps running. On a machine with no screen, `agora --ui none` starts it without opening anything and says
+`Agora is running on this machine.`
 
 It does not ask about starting at login on a joined machine: run `agora service install` for that.
 

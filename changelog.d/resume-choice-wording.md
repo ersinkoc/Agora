@@ -1,0 +1,1 @@
+- On a newly joined machine, saving the resume choice explains that it applies when Agora starts, including its first start. The guide explains how to sign in to that machine’s window.
