@@ -28,6 +28,7 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
   const field = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [includeText, setIncludeText] = useState(true);
+  const [hasDelivery, setHasDelivery] = useState(false);
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   const reviewedText = review && formatFeedback(review, instruction, includeText, machineName);
   const currentText = useRef(reviewedText);
@@ -48,7 +49,7 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
     }
   };
 
-  return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden} aria-labelledby={title} onKeyDown={(event) => {
+  return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden || !review && !instruction && !hasDelivery} aria-labelledby={title} onKeyDown={(event) => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel(); }
   }}>
     <h2 id={title}>{t('preview-review-title')}</h2>
@@ -68,7 +69,7 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
       <textarea id={`${field}-context`} className="preview-review-context" readOnly rows={6} value={reviewedText} />
     </>}
     <PreviewFeedbackDelivery agents={agents} machines={machines} feedback={feedback} source={source} text={reviewedText}
-      instruction={instruction} stillReviewed={() => !!target && isCurrent(target)} />
+      instruction={instruction} onActivity={setHasDelivery} stillReviewed={() => !!target && isCurrent(target)} />
     <div className="preview-review-actions">
       <Button size="sm" onClick={cancel}>{t('preview-review-cancel')}</Button>
       <Button size="sm" variant="primary" disabled={!reviewedText} onClick={() => void copyText()}>{t('preview-review-copy')}</Button>

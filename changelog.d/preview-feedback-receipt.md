@@ -1,0 +1,1 @@
+- Keep Preview feedback delivery status available when switching apps on the same device.

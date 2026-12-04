@@ -138,7 +138,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
 
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
   const agentName = (key: string) => visible(fleet.find((a) => a.id === key)?.name ?? '');
-  const feedbackReview = (inline = false) => (review || instruction) && <PreviewReview
+  const feedbackReview = (inline: boolean) => device && <PreviewReview key={device}
     review={review} hidden={selecting} inline={inline} instruction={instruction}
     changeInstruction={(instruction) => { if (device) setDraft({ device, instruction }); }}
     machineName={current ? machineName(current.node) : ''}
@@ -279,34 +279,28 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     </ul>
   );
 
-  if (!current) {
-    return (
-      <div className="preview-pane preview-pane--empty">
-        {error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
-        {mine.length > 0 && <section>
-          <h2 className="preview-section-title">{t('preview-open-list')}</h2>
-          <ul className="preview-suggestions">
-            {mine.map((f) => <li className="preview-suggestion" key={keyOf(f)}>
-              <span className="preview-suggestion__text">{t('preview-forward', { machine: machineName(f.node), port: String(f.port) })}</span>
-              <Button size="sm" disabled={busy} onClick={() => choose(keyOf(f))}>{t('preview-view')}</Button>
-            </li>)}
-          </ul>
-        </section>}
-        {suggestions && <section><h2 className="preview-section-title">{t('preview-suggestions')}</h2>{suggestions}</section>}
-        {!mine.length && !suggestions && <p className="muted m-0">{t('preview-none')}</p>}
-        {online.length > 0 ? <details className="preview-manual">
-          <summary>{t('preview-open-title')}</summary>
-          {form}
-        </details> : <p className="muted m-0">{t(chosenOffline ? 'preview-error-offline' : 'machines-empty')}</p>}
-        {elsewhere}
-        {feedbackReview(true)}
-      </div>
-    );
-  }
+  const chooser = (<>
+    {mine.length > 0 && <section>
+      <h2 className="preview-section-title">{t('preview-open-list')}</h2>
+      <ul className="preview-suggestions">
+        {mine.map((f) => <li className="preview-suggestion" key={keyOf(f)}>
+          <span className="preview-suggestion__text">{t('preview-forward', { machine: machineName(f.node), port: String(f.port) })}</span>
+          <Button size="sm" disabled={busy} onClick={() => choose(keyOf(f))}>{t('preview-view')}</Button>
+        </li>)}
+      </ul>
+    </section>}
+    {suggestions && <section><h2 className="preview-section-title">{t('preview-suggestions')}</h2>{suggestions}</section>}
+    {!mine.length && !suggestions && <p className="muted m-0">{t('preview-none')}</p>}
+    {online.length > 0 ? <details className="preview-manual">
+      <summary>{t('preview-open-title')}</summary>
+      {form}
+    </details> : <p className="muted m-0">{t(chosenOffline ? 'preview-error-offline' : 'machines-empty')}</p>}
+    {elsewhere}
+  </>);
 
   return (
     <div className="preview-pane">
-      <div className="preview-bar" role="toolbar" aria-label={t('preview-panel')}>
+      {current && <div className="preview-bar" role="toolbar" aria-label={t('preview-panel')}>
         <Button size="sm" disabled={busy} onClick={() => choose()}>{t('preview-switch')}</Button>
         <span className="preview-bar__name">{t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}</span>
         <form className="preview-address" onSubmit={(e) => { e.preventDefault(); go(); }}>
@@ -322,22 +316,24 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         </Button>
         {current.endsMs > 0 && <span className="preview-bar__until muted">{t('preview-until', { time: clock(current.endsMs) })}</span>}
         <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
-      </div>
+      </div>}
       {error && <p role="alert" className="preview-error m-0 text-danger">{t(error)}</p>}
-      <div className="preview-stage">
-        {src && src.key === keyOf(current) ? (
-          <iframe ref={frame} key={frameKey} onLoad={() => bridge.invalidate()} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
-            title={t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}
-            sandbox="allow-scripts allow-forms allow-same-origin allow-popups" referrerPolicy="no-referrer" />
-        ) : refused === keyOf(current) ? (
-          <Button size="sm" onClick={() => { setRefused(undefined); setError(undefined); setEntryAttempt((a) => a + 1); }}>{t('link-retry')}</Button>
-        ) : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
-        {inspectionMessage && (selecting || !instruction) && (
-          <p className="preview-inspect-status" role="status">
-            {t(`preview-inspect-${inspectionMessage}`)}
-          </p>
-        )}
-        {feedbackReview()}
+      <div className={current ? 'preview-stage' : 'preview-pane--empty preview-chooser'}>
+        {current ? <>
+          {src && src.key === keyOf(current) ? (
+            <iframe ref={frame} key={frameKey} onLoad={() => bridge.invalidate()} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
+              title={t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}
+              sandbox="allow-scripts allow-forms allow-same-origin allow-popups" referrerPolicy="no-referrer" />
+          ) : refused === keyOf(current) ? (
+            <Button size="sm" onClick={() => { setRefused(undefined); setError(undefined); setEntryAttempt((a) => a + 1); }}>{t('link-retry')}</Button>
+          ) : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
+          {inspectionMessage && (selecting || !instruction) && (
+            <p className="preview-inspect-status" role="status">
+              {t(`preview-inspect-${inspectionMessage}`)}
+            </p>
+          )}
+        </> : chooser}
+        {feedbackReview(!current)}
       </div>
     </div>
   );

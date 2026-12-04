@@ -33,7 +33,7 @@ const failureKey = (code: string | undefined) => {
   }
 };
 
-export function PreviewFeedbackDelivery({ agents, machines, feedback, source, text, instruction, stillReviewed }: {
+export function PreviewFeedbackDelivery({ agents, machines, feedback, source, text, instruction, stillReviewed, onActivity }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   feedback?: PreviewFeedback;
@@ -41,6 +41,7 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
   text?: string;
   instruction: string;
   stillReviewed: () => boolean;
+  onActivity?: (active: boolean) => void;
 }) {
   const id = useId();
   const draft = useMemo(() => Symbol(), [source, text]);
@@ -50,6 +51,7 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
   const [busy, setBusy] = useState<'send' | 'status'>();
   const inFlight = useRef(false);
   useEffect(() => { setPicked(undefined); }, [source]);
+  useEffect(() => { onActivity?.(!!busy || !!delivery); }, [busy, delivery, onActivity]);
   const choices: Choice[] = [];
   if (feedback && source) {
     const nodes = new Set(machines.filter((node) => node.online && node.capabilities?.includes(BOUND_PREVIEW_FEEDBACK)).map((node) => node.id));
@@ -109,13 +111,13 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
       <div className="preview-review-actions">
         {(outcome.state === 'queued' || outcome.state === 'unconfirmed') &&
           <Button size="sm" disabled={!feedback || !!busy} onClick={() => void status()}>{t('preview-send-status')}</Button>}
-        {source && <Button size="sm" disabled={!!busy} onClick={() => { setDelivery(undefined); setStatusError(false); setPicked(undefined); }}>
-          {t('preview-send-another')}
-        </Button>}
+        <Button size="sm" disabled={!!busy} onClick={() => { setDelivery(undefined); setStatusError(false); setPicked(undefined); }}>
+          {t(source ? 'preview-send-another' : 'skip-approval-dismiss')}
+        </Button>
       </div>
     </div>;
   }
-  if (!source && !busy) return null;
+  if (!source) return busy === 'send' ? <p role="status">{t('preview-send-sending')}</p> : null;
   if (!choices.length && !busy && !picked) return <p className="muted">{t('preview-review-copy-only')}</p>;
   return <div className="preview-delivery">
     <label htmlFor={id}>{t('preview-send-destination')}</label>
