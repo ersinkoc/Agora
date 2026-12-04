@@ -94,6 +94,7 @@ waits for the person: a second gap, with the same cause as the hook details scre
 - The person reviews Agora's hooks once in Codex's own dialog (Agora never writes `hooks.state` for them). Until then a new agent
   waits at "Hooks need review", read as blocked. Whether that one-time question is acceptable is the open question of ADR-0118
   ("Keep Codex hooks disabled while their startup waits at the review dialog").
-- Screen rules to add with captured fixtures: the hook details screen and the update menu, both waiting for the person.
+- Screen rules for the hook details screen and the update menu, both waiting for the person: added the same day
+  (`hook_review_detail` and `update_prompt` in `codex.toml`, with the captured `hook_review_detail.screen` and `update_menu.screen`).
 - Not checked: macOS and Windows, `PostToolUse` (no tool ran to completion), `PreCompact`/`PostCompact`, subagents, and a confined
   agent reading its hooks.

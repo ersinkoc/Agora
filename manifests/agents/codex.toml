@@ -2,7 +2,7 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.11.30.1"
+version = "2026.12.04.1"
 min_engine = 11
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
@@ -141,6 +141,24 @@ state = "blocked"
 priority = 950
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Hooks need review" }, { contains = "enter confirm" }]
+
+# One hook's details, opened from that review (codex-cli 0.172.0, "1 hook needs review before it can run", `t trust · esc back`),
+# still waits for the person's trust; its `›` row would read as the idle prompt (K23, fixtures/codex/hook_review_detail.screen).
+[[rules]]
+id = "hook_review_detail"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "review before" }, { contains = "esc back" }]
+
+# Codex's own update offer at start (codex-cli 0.172.0, "Update available · 0.172.0 → 0.174.0", `› 1. Update now`) waits for the
+# person; its `›` row would read as the idle prompt (K23, fixtures/codex/update_menu.screen).
+[[rules]]
+id = "update_prompt"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Update available" }, { contains = "Skip until next version" }]
 
 # In a folder Codex has not seen, it first asks whether to trust it ("Trust this folder?", `› 1. Trust and continue`) and waits;
 # the `›` row would otherwise read as the idle prompt. Captured on codex-cli 0.167.1 (fixtures/codex/trust.screen).
