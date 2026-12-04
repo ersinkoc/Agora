@@ -1,0 +1,99 @@
+diff --git a/apps/web/src/net/desktopDrop.test.ts b/apps/web/src/net/desktopDrop.test.ts
+index 761ef8d6b..f616f2670 100644
+--- a/apps/web/src/net/desktopDrop.test.ts
++++ b/apps/web/src/net/desktopDrop.test.ts
+@@ -33,6 +33,15 @@ describe('quoting for a POSIX shell', () => {
+   it("ends the quotes around a single quote in the name and escapes it", () => {
+     expect(quotePath("/tmp/it's", false)).toBe(`'/tmp/it'\\''s'`);
+   });
++  it('refuses any name with a backslash, which fish reads as an escape inside single quotes (F2424)', () => {
++    for (const p of ["/tmp/a\\';echo PWNED #", '/tmp/a\\', '/tmp/a\\\\b', '/tmp/a\\nb', '/tmp/plain\\name']) expect(quotePath(p, false)).toBeUndefined();
++    expect(dropText(['/tmp/a\\', '/tmp/;echo PWNED #'], false)).toBeUndefined();
++    expect(dropText(['/ok', "/tmp/x\\';echo PWNED #"], false)).toBeUndefined();
++  });
++  it('still quotes a typographic apostrophe, which no POSIX shell treats as a quote', () => {
++    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`'/Users/p/John’s file.txt'`);
++    expect(quotePath('/tmp/“quoted” ‘name’', false)).toBe(`'/tmp/“quoted” ‘name’'`);
++  });
+   it('refuses a name with a line break or any other control character', () => {
+     for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
+   });
+@@ -53,6 +62,13 @@ describe('quoting on Windows', () => {
+     expect(quotePath('C:\\Users\\p\\My Files & More (1)\\a;b^c\'d.txt', true)).toBe(`"C:\\Users\\p\\My Files & More (1)\\a;b^c'd.txt"`);
+     expect(quotePath('D:\\New folder\\', true)).toBe(`"D:\\New folder\\\\"`);
+   });
++  it('refuses the typographic quotes PowerShell honours, which would close the double quotes (F2424)', () => {
++    expect(quotePath('C:\\a” ; echo PWNED ; “b', true)).toBeUndefined();
++    expect(quotePath('C:\\a„ ; echo PWNED', true)).toBeUndefined();
++    for (const q of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) expect(quotePath(`C:\\My ${q}file`, true)).toBeUndefined();
++    expect(dropText(['C:\\ok', 'C:\\a” & calc & “b'], true)).toBeUndefined();
++    expect(quotePath('C:\\My Files\\it\'s ok', true)).toBe(`"C:\\My Files\\it's ok"`);
++  });
+   it('refuses what cmd or PowerShell would still expand inside double quotes', () => {
+     for (const p of ['C:\\a %PATH% b', 'C:\\Hi!', 'C:\\$env:USERPROFILE', 'C:\\a`b', 'C:\\a"b', 'C:\\a\nb']) expect(quotePath(p, true)).toBeUndefined();
+   });
+diff --git a/apps/web/src/net/desktopDrop.ts b/apps/web/src/net/desktopDrop.ts
+index 4b22976b9..c323b1bce 100644
+--- a/apps/web/src/net/desktopDrop.ts
++++ b/apps/web/src/net/desktopDrop.ts
+@@ -56,15 +56,17 @@ export function parseDrop(raw: unknown): DropEvent | undefined {
+ // runs once the person presses Enter.
+ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/u;
+ // POSIX shells (sh, bash, zsh): a name of only these characters needs no quotes; anything else goes in single quotes, where nothing
+-// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. fish reads it the same, except that it
+-// takes `\\` inside single quotes as one backslash.
++// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. A name with a backslash is refused:
++// fish takes `\'` and `\\` inside single quotes as escapes, so `a\';cmd #` would end the quotes there and run `cmd` (F2424). Without
++// a backslash, sh, bash, zsh and fish read the quoted name alike.
+ const POSIX_PLAIN = /^[A-Za-z0-9_+:,./-]+$/;
+ // Windows: double quotes, which both cmd and PowerShell read as one word with spaces, `&`, `^`, `(`, `)`, `'` and `;` inside. What
+ // either still expands there is refused rather than escaped, since the pane's shell may be either: `%` (cmd's variables, which no
+ // escape stops on a command line), `!` (cmd's delayed expansion), `$` and the backtick (PowerShell's variables and escapes). `"` is
+-// not allowed in a Windows name anyway.
++// not allowed in a Windows name anyway. PowerShell also takes the typographic quotes U+2018 to U+201E as quotes: `”` would close
++// our `"` (F2424), so those are refused too.
+ const WINDOWS_PLAIN = /^[A-Za-z0-9_.:\\/-]+$/;
+-const WINDOWS_REFUSED = /["%!$`]/;
++const WINDOWS_REFUSED = /["%!$`\u2018-\u201e]/;
+ 
+ // One path quoted for the pane's shell, or undefined when it cannot be pasted safely.
+ export function quotePath(path: string, windows: boolean): string | undefined {
+@@ -75,6 +77,7 @@ export function quotePath(path: string, windows: boolean): string | undefined {
+     // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
+     return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
+   }
++  if (path.includes('\\')) return undefined;
+   if (POSIX_PLAIN.test(path)) return path;
+   return `'${path.replace(/'/g, `'\\''`)}'`;
+ }
+diff --git a/docs/design/file-drop.md b/docs/design/file-drop.md
+index 431038cac..316013282 100644
+--- a/docs/design/file-drop.md
++++ b/docs/design/file-drop.md
+@@ -81,6 +81,18 @@ and the same node-side storage question as (b). Cost: large, and it leaves the t
+ people ask to drop files on agents on other machines; then as an ADR with `files.drop` as above. (c) with a later ADR for rich chat
+ prompts, if ACP attachments are wanted for their own sake.
+ 
++## Quoting, as built (F2424)
++
++The page cannot know a pane's shell, so it uses one form per system that no shell it may be reads as more than the dropped names.
++- **POSIX** (sh, bash, zsh, fish): single quotes, a `'` in the name as `'\''`. A name with a backslash is not pasted: fish reads `\'` and
++  `\\` inside single quotes as escapes, so a name like `a\';cmd #` ran `cmd` in fish once the person pressed Enter (found in CI run
++  47424308369 on real shells). A typographic apostrophe (`John’s file`) is pasted: no POSIX shell treats it as a quote.
++- **Windows** (cmd, PowerShell 5.1, pwsh): double quotes. A name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to
++  U+201E, which PowerShell reads as quotes, so `”` closed ours) is not pasted.
++- **Residual, open:** pwsh as the pane's shell on macOS or Linux gets the POSIX form, which it does not read as one word (it takes
++  `''` inside single quotes as a quote, and U+2018 to U+201B as closing quotes). Whether a name with `'` or a typographic single quote
++  can then run a command in pwsh is not settled; until it is, do not use pwsh as a pane's shell there with dropped files.
++
+ ## Not measured
+ 
+ A real drop needs an unlocked screen (the review runs behind a locked one), so what the native handler reports on a Mac with
+diff --git a/changelog.d/desktop-drop-shell-quotes.md b/changelog.d/desktop-drop-shell-quotes.md
+new file mode 100644
+index 000000000..c742f8104
+--- /dev/null
++++ b/changelog.d/desktop-drop-shell-quotes.md
+@@ -0,0 +1,2 @@
++- Desktop app: a dropped file whose name has a backslash (on macOS and Linux) or a typographic quote (on Windows) is no longer pasted
++  into a terminal. Such a name could run a command in fish or PowerShell once you pressed Enter (F2424).
