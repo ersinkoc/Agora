@@ -581,7 +581,11 @@ fn save_frame<R: Runtime>(window: &tauri::WebviewWindow<R>) {
     let (Some(path), false) = (window_file(window.app_handle()), out_of_sight) else {
         return;
     };
-    let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+    let (Ok(at), Ok(size), Ok(outer)) = (
+        window.outer_position(),
+        window.inner_size(),
+        window.outer_size(),
+    ) else {
         return;
     };
     let now = place::Frame {
@@ -590,6 +594,8 @@ fn save_frame<R: Runtime>(window: &tauri::WebviewWindow<R>) {
         width: size.width,
         height: size.height,
         maximized: false,
+        outer_width: outer.width,
+        outer_height: outer.height,
     };
     let before = std::fs::read_to_string(&path)
         .ok()
@@ -628,13 +634,20 @@ fn restore_frame<R: Runtime>(window: &tauri::WebviewWindow<R>, saved: Option<pla
                 y: a.position.y,
                 width: a.size.width,
                 height: a.size.height,
+                scale: m.scale_factor(),
             }
         })
         .collect();
-    if let Some(f) = saved.and_then(|f| place::fit(f, &displays)) {
-        // The place first, so the size is taken on the display the window ends up on.
+    if let Some(place::Place { frame: f, scale }) = saved.and_then(|f| place::fit(f, &displays)) {
+        // The place first, then the size in the target display's logical units. The window is made on the main display; when the
+        // place is on a display of another scale, Windows rescales it by the ratio of the two (WM_DPICHANGED), during the move or
+        // after it. A logical size comes out right either way: taken at the old scale and rescaled, or taken at the new one. A
+        // physical size would be off by that ratio when the rescale comes after it.
         let _ = window.set_position(tauri::PhysicalPosition::new(f.x, f.y));
-        let _ = window.set_size(tauri::PhysicalSize::new(f.width, f.height));
+        let _ = window.set_size(tauri::LogicalSize::new(
+            f64::from(f.width) / scale,
+            f64::from(f.height) / scale,
+        ));
         if f.maximized {
             let _ = window.maximize();
         }
