@@ -51,6 +51,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **A Codex run with your login, for ADR-0118 decision 9** (**human**, 2026-12-03): a Codex run with your login to see hook events,
   review dialog and notify (ADR-0118 decision 9): a few tokens; yes or no. What was seen without a login is in
   [the note](../reviews/2026-12-03-codex-hooks-linux.md); the Codex hook format (M6.2) waits on this.
+- **Desktop zoom shortcuts** (t-967, 2026-12-04, **decision**). Windows/Linux need a shortcut that leaves terminal keys alone;
+  the page would have to tell the shell whether a terminal has focus, under [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
+  (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
+  one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items.
 - **Desktop: preview in the system browser needs a ticket the browser can redeem without a command line** (t-832 desktop audit,
   2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
   one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
