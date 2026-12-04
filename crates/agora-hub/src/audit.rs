@@ -336,11 +336,15 @@ impl RollupKey {
 #[derive(Debug, Default)]
 pub(crate) struct Rollup {
     groups: std::collections::BTreeMap<RollupKey, u64>,
+    /// The start of the first minute the last [`Self::take`] left open. A count for an older minute (an answer whose clock was read
+    /// just before a tick took that minute) goes into this one, never into a second row of a minute already written (F2450).
+    open_from: u64,
 }
 
 impl Rollup {
     /// Counts one input; returns the groups written early because the cap was passed (the oldest).
-    pub(crate) fn add(&mut self, key: RollupKey) -> Vec<(RollupKey, u64)> {
+    pub(crate) fn add(&mut self, mut key: RollupKey) -> Vec<(RollupKey, u64)> {
+        key.minute_ms = key.minute_ms.max(self.open_from);
         *self.groups.entry(key).or_insert(0) += 1;
         let mut early = Vec::new();
         while self.groups.len() > ROLLUP_CAP {
@@ -354,9 +358,13 @@ impl Rollup {
 
     /// The groups whose minute has closed by `now_ms` (or all of them), taken out.
     pub(crate) fn take(&mut self, now_ms: u64, all: bool) -> Vec<(RollupKey, u64)> {
+        let minute = now_ms - now_ms % MINUTE_MS;
         if all {
+            // The current minute is written too: a count that comes later goes into the next one.
+            self.open_from = self.open_from.max(minute + MINUTE_MS);
             return std::mem::take(&mut self.groups).into_iter().collect();
         }
+        self.open_from = self.open_from.max(minute);
         let open = self.groups.split_off(&RollupKey {
             minute_ms: (now_ms - now_ms % MINUTE_MS),
             who: String::new(),
@@ -1730,6 +1738,93 @@ mod rollup_tests {
         let (copied, _) = crate::audit_chain::verify_file(&export, None).unwrap();
         assert_eq!(copied.links, 6);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F2450 (K14 audit): one row per terminal and minute (protocol.md). An input sent in a minute and answered after the 5 s tick
+    /// already wrote that minute (any tick that falls between a send and its answer across a minute's end) must not make a second row
+    /// for the same terminal and minute.
+    #[test]
+    fn an_input_answered_after_its_minute_was_written_makes_no_second_row_for_it() {
+        let f = Fixture::new(SqliteStore::open_in_memory().unwrap());
+        let hub = &f.hub;
+        // Control: two inputs of minute 5, both answered in it, are one row.
+        hub.audit_rollup_answered(cand(&f, 5), Ok(&ok()), 5 * MIN + 10);
+        hub.audit_rollup_answered(cand(&f, 5), Ok(&ok()), 5 * MIN + 20);
+        // Sent at the end of minute 5, still on its way when the tick writes minute 5 at 6:00.1.
+        let late = cand(&f, 5);
+        assert_eq!(hub.flush_audit_rollup(6 * MIN + 100, false), 1);
+        // Answered at 6:00.2.
+        hub.audit_rollup_answered(late, Ok(&ok()), 6 * MIN + 200);
+        hub.flush_audit_rollup(7 * MIN + 100, false);
+        let rows = Audit::new(hub.store()).list(0, None, 20).unwrap();
+        let mut by_minute = std::collections::BTreeMap::<u64, Vec<&str>>::new();
+        for r in &rows {
+            by_minute
+                .entry(r.at_ms)
+                .or_default()
+                .push(r.action.as_str());
+        }
+        let minute_5 = by_minute.get(&(5 * MIN)).cloned().unwrap_or_default();
+        println!("rows by at_ms: {by_minute:?}");
+        assert_eq!(
+            minute_5,
+            vec!["TerminalInput[count=2]"],
+            "the rows of minute 5 and terminal t-1"
+        );
+        let counted: u64 = rows.iter().filter_map(|r| rollup_count(&r.action)).sum();
+        assert_eq!(counted, 3, "every input counted once");
+        // It counts in the first minute still open when it was answered.
+        assert_eq!(
+            by_minute.get(&(6 * MIN)).cloned().unwrap_or_default(),
+            vec!["TerminalInput[count=1]"]
+        );
+    }
+
+    /// F2450 (agent-113's review): a flush of everything (a stop, a step down) at 6:30 writes the open minute 6 too, so an answer of
+    /// minute 6 that comes after it counts in minute 7, never in a second row of minute 6.
+    #[test]
+    fn an_answer_after_a_flush_of_everything_counts_in_the_next_minute() {
+        let f = Fixture::new(SqliteStore::open_in_memory().unwrap());
+        let hub = &f.hub;
+        hub.audit_rollup_answered(cand(&f, 6), Ok(&ok()), 6 * MIN + 10_000);
+        let late = cand(&f, 6);
+        assert_eq!(hub.flush_audit_rollup(6 * MIN + 30_000, true), 1);
+        hub.audit_rollup_answered(late, Ok(&ok()), 6 * MIN + 40_000);
+        assert_eq!(hub.flush_audit_rollup(8 * MIN, false), 1);
+        let rows = Audit::new(hub.store()).list(0, None, 20).unwrap();
+        let seen: Vec<(&str, u64)> = rows.iter().map(|r| (r.action.as_str(), r.at_ms)).collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("TerminalInput[count=1]", 6 * MIN),
+                ("TerminalInput[count=1]", 7 * MIN)
+            ]
+        );
+    }
+
+    /// F2450: a count for a minute a take already wrote (its answer's clock was read just before the tick took that minute) goes into
+    /// the first open minute; minutes still open are counted as they are; an all-flush, which writes the current minute too, moves the
+    /// first open minute to the next one.
+    #[test]
+    fn a_count_for_a_written_minute_goes_into_the_first_open_one() {
+        let mut r = Rollup::default();
+        assert!(r.add(key(5, "owner")).is_empty());
+        assert_eq!(r.take(6 * MIN + 100, false), vec![(key(5, "owner"), 1)]);
+        assert!(r.add(key(5, "owner")).is_empty());
+        assert!(r.add(key(6, "owner")).is_empty());
+        assert!(r.add(key(7, "owner")).is_empty());
+        assert_eq!(
+            r.take(8 * MIN, false),
+            vec![(key(6, "owner"), 2), (key(7, "owner"), 1)]
+        );
+        // An all-flush (a stop, a step down) at 9:30 writes minute 9 as well: a late answer of minute 9, or of an older one, counts in
+        // minute 10, never in a second row of minute 9.
+        assert!(r.add(key(9, "owner")).is_empty());
+        assert_eq!(r.take(9 * MIN + 30_000, true), vec![(key(9, "owner"), 1)]);
+        assert!(r.add(key(9, "owner")).is_empty());
+        assert!(r.add(key(8, "owner")).is_empty());
+        assert!(r.take(10 * MIN - 1, false).is_empty());
+        assert_eq!(r.take(11 * MIN, false), vec![(key(10, "owner"), 2)]);
     }
 
     /// Only input to an agent with nothing waiting for an answer, in a state the hub has known for 5 s, rolls up: not right after its
