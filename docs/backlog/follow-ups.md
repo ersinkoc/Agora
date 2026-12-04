@@ -395,10 +395,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `logs/node.log` (the wait at `:766` passes once `agent list` answers, before "Node is running" is in the log), once together with
   `the_local_node_follows_the_hubs_listener_after_a_restart` (`:362`). Each passes alone (5 of 5) and the file passes with
   `--test-threads=1`. Likely the test reading the log before the supervisor's `--log` writer flushed it under load: wait for the line.
-- `hub_takeover_partition` "over a cut with the old hub running" fails on Windows only (CI run 47157426251 at ca9393546, v0.3.52,
-  2026-12-03): after `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). The test passes in about 12 s on
-  ubuntu and macos. Not known yet whether it is the test (a `localhost` relay URL resolving to `::1` first?) or the node's notify
-  dialing slowly on Windows. Board t-941 (WHITE).
+- `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
+  [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
+  `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a
+  timeout. Both partition tests later passed on Windows in 22.61 s in
+  [run 47220870028, job 144662449848](https://github.com/ersinkoc/Agora/actions/runs/47220870028/job/144662449848).
+  The earlier failure is intermittent; its cause remains unconfirmed. Board t-941 (WHITE).
 - `apps/web` full `vitest run` on WHITE (Windows 11, white/agent-73, 2026-12-04, at 032a7851b): 23 to 26 tests fail by their 5 s
   limit (`TestTimeoutError: Test timed out in 5000ms`), a different count each run, in `src/appViewerGates.test.tsx`,
   `src/keys/palette.test.tsx`, `src/components/reviewFixes.test.tsx`, `src/net/skipApproval.test.ts`,
