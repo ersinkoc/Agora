@@ -401,6 +401,12 @@ struct TaskRec {
     fields: Option<TaskFields>,
 }
 
+impl TaskRec {
+    fn is_archived(&self) -> bool {
+        self.fields.as_ref().is_some_and(|fields| fields.archived)
+    }
+}
+
 /// At most this many tasks and leases of one project go to the shared board when it becomes shared (ADR-0039 amendment B); the hub
 /// takes no more from one node, so the rest stays on the node's broker instead of being lost.
 pub const MAX_HANDOVER_TASKS: usize = 500;
@@ -2045,10 +2051,9 @@ impl Mesh {
         }
     }
 
-    /// ADR-0039 amendment B: the unfinished work of `project` on this broker, for the hub's board when the project becomes shared, and
-    /// no longer kept here: at most [`MAX_HANDOVER_TASKS`] tasks that are open or claimed (done ones stay as history) and at most
-    /// [`MAX_HANDOVER_LEASES`] leases that have not ended. Leases go by whole grant, so one granted together is never split; what does
-    /// not fit stays here, still released by its own lease id.
+    /// ADR-0039 amendment B: moves up to [`MAX_HANDOVER_TASKS`] open or claimed tasks to the hub when the project becomes shared.
+    /// Done and archived tasks stay as history. Up to [`MAX_HANDOVER_LEASES`] live leases move in whole grants. Work beyond either
+    /// limit stays here, where a lease can still be released by its own ID.
     pub fn take_unfinished(
         &mut self,
         project: &str,
@@ -2057,7 +2062,7 @@ impl Mesh {
         let tasks: Vec<TaskEntry> = self
             .tasks
             .iter()
-            .filter(|(_, t)| t.project == project)
+            .filter(|(_, t)| t.project == project && !t.is_archived())
             .map(|(id, t)| self.entry(id, t))
             .filter(|e| e.status != TaskStatus::Done)
             .take(MAX_HANDOVER_TASKS)
@@ -2120,7 +2125,7 @@ impl Mesh {
     pub fn reassign_task(&mut self, id: &str, from: &AgentId, to: &AgentId) -> bool {
         let tid = TaskId::new(id);
         let (project, deps_done) = {
-            let Some(rec) = self.tasks.get(&tid) else {
+            let Some(rec) = self.tasks.get(&tid).filter(|rec| !rec.is_archived()) else {
                 return false;
             };
             (rec.project.clone(), self.deps_done(id, rec).is_ok())
@@ -2178,7 +2183,7 @@ impl Mesh {
         Ok(self
             .tasks
             .iter()
-            .filter(|(_, t)| &t.project == project)
+            .filter(|(_, t)| &t.project == project && !t.is_archived())
             .map(|(id, t)| self.entry(id, t))
             .filter(|e| status.is_none_or(|s| e.status == s))
             .collect())
@@ -2204,7 +2209,7 @@ impl Mesh {
         let project = &self.caller(by)?.project;
         let tid = TaskId::new(id);
         match self.tasks.get(&tid) {
-            Some(t) if &t.project == project => Ok(tid),
+            Some(t) if &t.project == project && !t.is_archived() => Ok(tid),
             _ => Err(MeshError::TaskUnknown(id.to_string())),
         }
     }
@@ -3612,6 +3617,69 @@ mod tests {
             m.task_claim(&id("c"), t1.as_str()),
             Err(MeshError::TaskUnknown(_))
         ));
+    }
+
+    #[test]
+    fn archived_tasks_stay_as_dependencies_but_are_not_active_work() {
+        let mut original = mesh();
+        let owner = id("a");
+        let target = id("b");
+        let open = original
+            .task_create(&owner, "archived open", "", &[])
+            .unwrap();
+        let done = original
+            .task_create(&owner, "archived done", "", &[])
+            .unwrap();
+        original.task_claim(&owner, done.as_str()).unwrap();
+        original
+            .task_complete(&owner, done.as_str(), "done")
+            .unwrap();
+        let blocked = original
+            .task_create(&owner, "still blocked", "", &[open.as_str().into()])
+            .unwrap();
+        let ready = original
+            .task_create(&owner, "ready", "", &[done.as_str().into()])
+            .unwrap();
+        let (next, mut rows) = original.export_tasks();
+        for row in &mut rows {
+            if row.id == open || row.id == done {
+                row.fields = Some(TaskFields {
+                    archived: true,
+                    ..Default::default()
+                });
+            }
+        }
+        let mut restored = mesh();
+        restored.import_tasks(next, &rows);
+
+        let visible: Vec<_> = restored
+            .task_list(&owner, None)
+            .unwrap()
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(visible, [blocked.clone(), ready.clone()]);
+        assert_eq!(
+            restored.task_claim(&owner, open.as_str()),
+            Err(MeshError::TaskUnknown(open.as_str().into()))
+        );
+        assert_eq!(
+            restored.dispatch("p", &target, open.as_str()),
+            Err(MeshError::TaskUnknown(open.as_str().into()))
+        );
+        assert!(!restored.reassign_task(open.as_str(), &owner, &target));
+        assert!(matches!(
+            restored.task_claim(&owner, blocked.as_str()),
+            Err(MeshError::TaskBlocked { depends_on, .. }) if depends_on == open.as_str()
+        ));
+        assert_eq!(restored.task_claim(&owner, ready.as_str()), Ok(()));
+
+        let (at_join, _) = restored.take_unfinished("p", 0);
+        let moved: Vec<_> = at_join.into_iter().map(|row| row.id).collect();
+        assert_eq!(moved, [blocked, ready]);
+        let (_, retained) = restored.export_tasks();
+        let retained: Vec<_> = retained.into_iter().map(|row| row.id).collect();
+        assert_eq!(retained, [open, done]);
     }
 
     #[test]
