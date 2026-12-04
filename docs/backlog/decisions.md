@@ -14,6 +14,14 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   can reuse local IDs. Keep fences when the run is unknown (recommended), or keep the legacy reset rule and its same-process
   resync bug for older nodes. Approval unblocks the hub projection change and its regression test.
 
+- **Shared skills for WrongStack: ask upstream for a skills folder flag? (M8.4, 2026-12-04, agent-86 and agent-113.)** WrongStack 1.7.35
+  reads skills only from its own folders (`~/.wrongstack/skills`, `~/.claude/skills`, `~/.agents/skills` and the project's
+  `.wrongstack/skills`, `.claude/skills`, `.agents/skills`; checked in a scratch home). It has no flag for a folder per run, and
+  `WRONGSTACK_HOME` moves its whole home (configuration and sign-in) with it. So the node cannot give it the owner's shared skills without
+  writing into the person's or the project's files, which ADR-0122 decision 5 forbids. Options: (a) ask WrongStack for a `--skills-dir
+  <path>` (or `--plugin-dir`) flag that adds a folder for one run (recommended; small, and it fits how the node gives Claude Code its
+  skills); (b) leave WrongStack without shared skills. Unblocks WrongStack in M8.4 "skills for other kinds".
+
 - **[ADR-0039 Amendment E](../adr/0039-shared-project-board.md#amendment-e-proposed-2026-12-04--the-owner-recovers-one-damaged-shared-board) (Proposed 2026-12-04, t-942).**
   A saved shared board the hub cannot read stays unavailable, and today the only way out is restoring the whole hub. Proposal: an
   owner-only window command `BoardRecover` (`CommandRequest` 185, `CommandOk` 83, capability `board.recover.v1`) that, only for a
