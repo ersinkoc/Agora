@@ -97,9 +97,13 @@ Checked by agent-182 on a clean export of `main` at the fix's commit.
 | Finding | Fix | Green | Red without the fix |
 |---|---|---|---|
 | F2411 | 9333de024, agent-169 | The proof no longer reproduces it (3 runs): keep A waits at the lock before it writes, is then refused as older than the record, and the kept list stays v12 with its record at 12, so v12 is offered. The fix's test `overlapping_first_party_keeps_preserve_the_newest_signed_list` (1) and `agora-adapters` `--test agent_install` (71) pass | With `keep_first_party`'s body put back to the code before the fix (write, then lock to move the record), the proof reproduces it (2 runs) and the fix's test fails (`Err("rollback")` where v12 must open) |
-| F2412 | waits for agent-169's fix | | |
+| F2412 | 95a41e8a2, agent-169 | The proof no longer reproduces it (3 runs): with one 503 on the list, `releases add` fails and keeps nothing, and a second add with a healthy mirror keeps the release with its list. `agora` `--test update` (5) passes, with the fix's `releases_add_retries_a_transient_list_error_and_accepts_a_missing_list` | With `update.rs` put back to the code before the fix, the proof reproduces it (2 runs). Two of the fix's checks fail: a 503 must refuse the release, and `agora update` must report the list as not kept (`fetch_failed`) |
 
-The proof's wait for keep A was changed for the fix: the fix takes the lock before writing, so keep A's file never shows before the
+One observation on F2412's fix, sent to agent-113: `releases add` reports a failed fetch of the list with the same code as a list
+whose signature does not verify (`update.signature`, `what` = `agent_list`; "it did not check out"). A failed fetch of the manifest
+says "could not be added" with the address instead. A person may read a mirror's passing error as a bad signature rather than retry.
+
+The proof's wait for keep A was changed for F2411's fix: the fix takes the lock before writing, so keep A's file never shows before the
 lock. The proof now waits at most 300 ms (well under the lock's 1 s wait) and prints which order it saw; the outcome is decided by the
 lock, as before. The changed proof still reproduces F2411 on `main` at 4e36b824b (2 runs).
 
