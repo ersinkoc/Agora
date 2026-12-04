@@ -158,4 +158,9 @@ machine to its cut (no legacy row), each with its owner, anchor, give-back agent
 agent, and `owner_redacted` set for a hidden owner, in the snapshot and its overflow; `Scope::project_board_event` does the same to the
 live `TaskChanged`, `TaskAnchorChanged`, `TaskFieldsChanged`, `TaskReviewChanged`, `TaskParentLinked` and `TaskReviewEnabled`, and drops any
 other shared-board body. A scoped window still gets a fresh snapshot and no replay. `created_by` is a person (the hub's user id), kept;
-the reviewer is a person, kept. Threat model T112. The window and TUI opting in is the next step.
+the reviewer is a person, kept. Threat model T112.
+
+**Built (window and TUI, t-945, 2026-12-04).** The window and the TUI set `scoped_shared_boards` on every subscription. A task with
+`owner_redacted` stays held (Doing in the TUI, `claimed` in the window's board model, never open or offered to idle agents) and shows
+"An agent on another machine" (`board-owner-elsewhere`, `tui-board-owner-elsewhere`); when an update hides the owner, the window drops
+the anchor it kept for the task (the TUI reads every change from a fresh snapshot). A node's own row is never taken as hidden.

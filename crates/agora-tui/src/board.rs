@@ -585,6 +585,7 @@ pub fn board_for_writer(
     }
     let open = |task: &agora_protocol::v1::TaskSnapshot, owner: &str| {
         owner.is_empty()
+            && !task.owner_redacted
             && !task.done
             && task
                 .review
@@ -631,6 +632,8 @@ pub fn board_for_writer(
     } else {
         Vec::new()
     };
+    // ADR-0049 Amendment B addendum: the words for an owner out of this person's sight.
+    let elsewhere = t(key!("tui-board-owner-elsewhere"), &[]);
     let mut grouped = BTreeMap::new();
     for (task, owner_id, agent, machine_id) in rows {
         let pending = task
@@ -641,12 +644,17 @@ pub fn board_for_writer(
             Column::Review
         } else if task.done {
             Column::Done
-        } else if owner_id.is_empty() && !pending {
+        } else if owner_id.is_empty() && !task.owner_redacted && !pending {
+            // ADR-0049 Amendment B addendum: a task held by an agent out of this person's sight stays held.
             Column::Backlog
         } else {
             Column::Doing
         };
-        let owner = agent_choices.get(owner_id).map_or("", String::as_str);
+        let owner = if owner_id.is_empty() && task.owner_redacted {
+            elsewhere.as_str()
+        } else {
+            agent_choices.get(owner_id).map_or("", String::as_str)
+        };
         let machine = machine_choices.get(machine_id).map_or("", String::as_str);
         let lane = if group == Group::Column {
             let Some(lane) = columns.iter_mut().find(|c| c.lane == Lane::Column(column)) else {
@@ -1911,6 +1919,44 @@ mod tests {
                 Column::Done
             ]
         );
+    }
+
+    /// ADR-0049 Amendment B addendum (t-945): a task the hub says is held by an agent out of this person's sight (`owner_redacted`)
+    /// stays held (Doing, not Backlog), says so in words, and is never offered to idle agents; an open task stays in Backlog.
+    #[test]
+    fn a_task_held_out_of_sight_stays_held_and_says_so() {
+        let mut s = snapshot();
+        s.tasks = vec![
+            TaskSnapshot {
+                owner_redacted: true,
+                pickup_eligible: true,
+                ..task("t1", "Held elsewhere", "", false)
+            },
+            task("t2", "Open work", "", false),
+        ];
+        let b = board(&s, "p1", &[], &text);
+        let cards = b.cards();
+        assert_eq!(
+            cards
+                .iter()
+                .map(|(c, card)| (*c, card.title.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                (Column::Backlog, "Open work"),
+                (Column::Doing, "Held elsewhere")
+            ]
+        );
+        let held = cards
+            .iter()
+            .find(|(_, c)| c.title == "Held elsewhere")
+            .unwrap()
+            .1;
+        assert_eq!(held.owner, "tui-board-owner-elsewhere");
+        assert!(held.held_by.is_empty() && held.owner_state.is_empty() && !held.pickup);
+        let lines = board_lines(&b, &text);
+        assert!(lines
+            .iter()
+            .any(|(_, l)| l.starts_with("  Held elsewhere · tui-board-owner-elsewhere")));
     }
 
     #[test]

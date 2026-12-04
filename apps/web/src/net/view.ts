@@ -267,7 +267,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface TaskV { /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
 export interface LocalBoardV {
   writer: string;
   projectId: string;
@@ -447,7 +447,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     }
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
     v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
-      ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
+      ...(t.ownerRedacted && !t.claimedByAgentId ? { ownerHidden: true } : {}), ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
     if (t.review) recordReview(v, key, t.review);
   }
   for (const l of s.leases ?? []) {
@@ -1009,8 +1009,11 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const before = v.tasks.get(key);
       const ownerId = b.claimedByAgentId ? qb(b.claimedByAgentId) : '';
       const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
-      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
-        ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
+      // ADR-0049 Amendment B addendum: held by an agent out of this person's sight. The card stays held, and what was known of the
+      // earlier owner's context (its anchor) goes.
+      const hidden = producer === 'hub' && !!b.ownerRedacted && !ownerId;
+      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(hidden ? { ownerHidden: true } : {}), ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
+        ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && !hidden && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
       break;
     }
     case 'leaseGranted': {
@@ -1444,6 +1447,8 @@ export interface BoardTaskModel {
   historyPos?: number;
   owner: string;
   ownerId?: string;
+  /** Held by an agent on a machine this person does not hold the project on: no owner, and the card shows it as held. */
+  ownerHidden?: boolean;
   ownerAvatar?: { kind: string; accent: string };
   ownerState?: UiState;
   ownerSince?: number;
@@ -1607,7 +1612,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     if (t.shared || t.anchor || review || t.fields || (projectNodes.get(t.projectId)?.size ?? 0) >= 2) projectBoard.shared = true;
     const ownerAgent = v.agents.get(t.ownerId);
     projectBoard.tasks.push({ fields: t.fields, historyPos: t.historyPos, ownerSince: owner?.since, claimAt: t.anchor ? num(t.anchor.capturedAtMs) : undefined,
-      ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
+      ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId || t.ownerHidden ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ...(t.ownerHidden && !t.ownerId ? { ownerHidden: true } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
   }
   // A lease belongs to its holder's project.

@@ -53,6 +53,11 @@ function TaskChips({ task, colours }: { task: BoardTaskModel; colours: ReadonlyM
       <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
       {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
     </span>}
+    {/* ADR-0049 Amendment B addendum: held by an agent on a machine this person does not hold the project on. */}
+    {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
+      <Icon name="terminal" className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate">{t('board-owner-elsewhere')}</span>
+    </span>}
     {task.machine && <span title={visible(task.machine.name)} className="kit-tag max-w-36 gap-1">
       <MachineDot id={task.machine.id} colours={colours} />
       <span className="min-w-0 truncate" dir="auto">{plain(task.machine.name, OWNER_MAX)}</span>

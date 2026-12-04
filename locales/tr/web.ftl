@@ -3390,6 +3390,8 @@ board-task-reassign = Başka bir ajana ver
 board-task-reassign-confirm = Görevi seçilen ajana vermek mevcut atamayı değiştirir.
 board-task-stale = Atama ilgi bekliyor
 board-task-created-by = Oluşturan { $name }
+# t-945: needs a native read.
+board-owner-elsewhere = Başka bir makinedeki bir ajan
 board-task-release-reason = Geri bırakıldı · { $text }
 board-task-history = Görev geçmişi
 board-task-history-empty = Henüz geçmiş kaydedilmedi.

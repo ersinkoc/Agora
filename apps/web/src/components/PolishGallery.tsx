@@ -50,6 +50,9 @@ const board: BoardModel = {
       fields: { rank: 1, priority: 3, labels: ['Authentication', 'Release'], createdBy: 'Ada' } },
     { id: 't2', taskId: 't2', title: 'Investigate why tokens from the build server are refused on the laptop', status: 'open', owner: '',
       fields: { priority: 2, labels: ['Investigation'], releaseReason: 'The build server was offline.' } },
+    // ADR-0049 Amendment B addendum (t-945): held by an agent on a machine this person does not hold the project on.
+    { id: 't5', taskId: 't5', title: 'Rotate the signing key on the build server', status: 'claimed', owner: '', ownerHidden: true,
+      fields: { labels: ['Release'] } },
     { id: 't3', taskId: 't3', title: 'Pass the clock into Token::is_expired', status: 'claimed', owner: 'codex · teal',
       ownerId: 'laptop/a2', ownerState: 'finished', ownerEnded: true, fields: { priority: 4, labels: ['Authentication'] } },
     { id: 't4', taskId: 't4', title: 'Update the README for short-lived tokens', status: 'done', owner: 'claude · violet' },

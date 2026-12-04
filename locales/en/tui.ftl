@@ -396,6 +396,8 @@ tui-board-col-done = Done ({ $count })
 tui-board-col-backlog-empty = Nothing waiting.
 tui-board-col-doing-empty = Nothing in progress.
 tui-board-col-done-empty = Nothing finished yet.
+# t-945: a task held by an agent on a machine where this person does not hold the project.
+tui-board-owner-elsewhere = An agent on another machine
 tui-board-untitled = Untitled task
 tui-board-more = and { $count } more
 tui-board-group-column = Column

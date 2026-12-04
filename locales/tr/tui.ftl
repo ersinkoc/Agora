@@ -367,6 +367,8 @@ tui-board-col-done = Bitti ({ $count })
 tui-board-col-backlog-empty = Bekleyen yok.
 tui-board-col-doing-empty = Devam eden yok.
 tui-board-col-done-empty = Henüz biten yok.
+# t-945: needs a native read.
+tui-board-owner-elsewhere = Başka bir makinedeki bir ajan
 tui-board-untitled = Adsız görev
 tui-board-more = ve { $count } tane daha
 tui-board-group-column = Sütun

@@ -3507,6 +3507,8 @@ board-task-reassign = Give to another agent
 board-task-reassign-confirm = Giving this task to the selected agent replaces its current assignment.
 board-task-stale = Assignment needs attention
 board-task-created-by = Created by { $name }
+# t-945: a task held by an agent on a machine where this person does not hold the project.
+board-owner-elsewhere = An agent on another machine
 board-task-release-reason = Returned · { $text }
 board-task-history = Task history
 board-task-history-empty = No history recorded yet.

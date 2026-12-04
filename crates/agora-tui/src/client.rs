@@ -503,6 +503,7 @@ impl Seen {
                             title: t.title.clone(),
                             claimed_by_agent_id: t.claimed_by_agent_id.clone(),
                             done: t.done,
+                            owner_redacted: t.owner_redacted,
                             ..Default::default()
                         },
                     );
@@ -799,6 +800,9 @@ impl Session {
             let sub = agora_protocol::v1::Subscribe {
                 relay_credits: true,
                 local_review_boards: true,
+                // ADR-0049 Amendment B addendum: a member's or viewer's console shows its projects' shared boards, an owner out of
+                // sight shown as such (`owner_redacted`).
+                scoped_shared_boards: true,
                 ..Default::default()
             }
             .encode_to_vec();
