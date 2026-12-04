@@ -317,6 +317,20 @@ Items 1, 3 and 6 change the protocol or a recorded decision, so each needs an AD
   there, flip the default.
 - Ligatures in the graphics-card renderer need another addon; not added.
 
+## Pasting into a program without bracketed paste (t-1125)
+
+When the program has not enabled bracketed paste (DECSET 2004), any pasted CR or LF first asks **Paste N lines?** and explains
+that the program treats line breaks as Enter, so commands can run one by one. This includes a single command with a final line
+break, a lone CR, and CRLF. Cancel is focused first; Paste waits 600 ms, again after the window regains focus. Escape and closing
+the question cancel. One question holds its original text; another paste cannot replace it, and changing the terminal or its touch
+layout cancels it. Nothing is sent before Paste, and an answer applies once, only to the terminal that asked.
+
+The keyboard, native menu, outer terminal element and touch key bar all use the same gate after `sanitizePaste`. A single line
+without a break and a paste while bracketed paste is on keep their existing behavior; ordinary typing is unchanged. The decision
+uses xterm.js's current program mode, on every system. `scripts/e2e-terminal-paste.mjs` drives the real renderer and `TerminalView`
+on a fake source, checks both paste event targets and the key bar, and captures both themes. Unit tests cover the gate, safe default,
+fresh dwell and terminal replacement; the older fidelity runner also checks Cancel and the outer element.
+
 ## The terminal's own replies and the typing grant (t-679)
 
 A program can ask the terminal things it answers by itself: the focus (DECSET 1004), the cursor position, the device attributes,

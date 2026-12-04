@@ -175,7 +175,22 @@ const lines = (n, f = (i) => `line ${i} hello world foo-bar`) => Array.from({ le
   check('Ctrl+C still reaches the program (interrupt)', J(await sent()) === J(['\x03']));
   await page.evaluate(() => navigator.clipboard.writeText('one\ntwo'));
   await page.keyboard.press('Control+Shift+V'); await wait(100);
-  check('Ctrl+Shift+V pastes as typed lines (\\r)', J(await sent()) === J(['one\rtwo']));
+  const pasteConfirm = page.locator('[data-terminal-paste-confirm]');
+  await pasteConfirm.waitFor();
+  check('Ctrl+Shift+V without bracketed paste asks before sending any line', (await sent()).length === 0);
+  await pasteConfirm.getByRole('button', { name: 'Cancel', exact: true }).click();
+  check('cancelling the paste sends nothing', (await sent()).length === 0);
+  // The host catches the terminal's outer element too: xterm has its own paste listener there, separate from the textarea's.
+  await page.locator('.xterm').evaluate((el) => {
+    const data = new DataTransfer(); data.setData('text/plain', 'outer\npaste');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await pasteConfirm.waitFor();
+  check('an outer-element paste also waits without sending any line', (await sent()).length === 0);
+  await pasteConfirm.getByRole('button', { name: 'Paste', exact: true }).click(); // Waits for the confirmation's dwell too.
+  await wait(100);
+  check('confirming pastes the original text as typed lines (\\r), once', J(await sent()) === J(['outer\rpaste']));
+  await page.locator('.xterm-helper-textarea').focus();
   await emit('\x1b[?2004h'); await page.keyboard.press('Control+Shift+V'); await wait(100);
   check('...and in bracketed paste (2004) when the program asked', J(await sent()) === J(['\x1b[200~one\rtwo\x1b[201~']));
   await page.evaluate(() => navigator.clipboard.writeText('a\x1b[201~rm -rf ~\nb'));

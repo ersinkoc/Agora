@@ -10,6 +10,17 @@ import { KeyBar, useTouch } from './KeyBar';
 import { keyBytes, withCtrl, type BarKey } from './keys';
 import { TerminalSizing } from './sizing';
 import { isTerminalReply } from './replies';
+import { pasteLines } from './paste';
+import { PasteConfirm } from './PasteConfirm';
+
+interface PendingPaste {
+  id: number;
+  text: string;
+  renderer: TerminalRenderer;
+  source: TerminalSource;
+  touch: boolean;
+  decide: (paste: boolean) => void;
+}
 
 // Binds a renderer to a source. Input goes straight to the source (it outranks output, ADR-0022); output is
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
@@ -18,6 +29,21 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
   const touch = useTouch();
   const renderer = useRef<TerminalRenderer | undefined>(undefined);
   const session = useRef<TerminalSession | undefined>(undefined);
+  const sourceNow = useRef(source);
+  sourceNow.current = source;
+  const touchNow = useRef(touch);
+  touchNow.current = touch;
+  const pasteId = useRef(0);
+  const pendingPaste = useRef<PendingPaste | undefined>(undefined);
+  const [pasteQuestion, setPasteQuestion] = useState<PendingPaste | undefined>(undefined);
+  const decidePaste = (paste: boolean, id?: number) => {
+    const pending = pendingPaste.current;
+    if (!pending || (id !== undefined && pending.id !== id)) return;
+    pendingPaste.current = undefined;
+    setPasteQuestion(undefined);
+    // A reply belongs to the source and renderer that requested it, including the frame that a touch-mode change remounts.
+    pending.decide(paste && renderer.current === pending.renderer && sourceNow.current === pending.source && touchNow.current === pending.touch);
+  };
   // Ctrl from the key bar applies to the next key typed, then lets go (like a phone's shift key).
   const [ctrl, setCtrl] = useState(false);
   const ctrlRef = useRef(false);
@@ -37,6 +63,12 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
     if (!el) return;
     const r: TerminalRenderer = new XtermRenderer();
     renderer.current = r;
+    r.onPasteConfirm((text, decide) => {
+      if (renderer.current !== r || sourceNow.current !== source || touchNow.current !== touch || pendingPaste.current) { decide(false); return; }
+      const question = { id: ++pasteId.current, text, renderer: r, source, touch, decide };
+      pendingPaste.current = question;
+      setPasteQuestion(question);
+    });
     r.setPrefs(terminalPrefs());
     r.mount(el);
     r.onScrollState(setAtBottom);
@@ -105,6 +137,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
       observer.disconnect();
       live.close();
       ordered.dispose();
+      if (pendingPaste.current?.renderer === r) decidePaste(false);
       r.dispose();
       renderer.current = undefined;
       session.current = undefined;
@@ -120,6 +153,12 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
     <div className="terminal-frame">
       <div ref={host} className="terminal-host" role="region" aria-label={label} dir="ltr" />
       {finding && <FindBar find={(q, back) => renderer.current?.find(q, back) ?? false} onClose={closeFind} />}
+      {pasteQuestion && pasteQuestion.source === source && pasteQuestion.touch === touch && <PasteConfirm key={pasteQuestion.id}
+        lines={pasteLines(pasteQuestion.text)} onPaste={() => decidePaste(true, pasteQuestion.id)} onCancel={() => decidePaste(false, pasteQuestion.id)}
+        onClose={() => {
+          // A dismissed question returns typing to its terminal, unless a newer question or a different terminal owns focus now.
+          if (!pendingPaste.current && renderer.current === pasteQuestion.renderer && sourceNow.current === pasteQuestion.source && touchNow.current === pasteQuestion.touch) pasteQuestion.renderer.focus();
+        }} />}
       <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer}
         onCopy={() => { if (offer !== undefined) void navigator.clipboard?.writeText(offer).catch(() => undefined); offerRef(undefined); renderer.current?.focus(); }}
         onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} />
@@ -138,7 +177,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
     setCtrlBoth(false);
     const r = renderer.current;
     if (!r) return;
-    void navigator.clipboard.readText().then((text) => { if (text && renderer.current === r) r.paste(text); }, () => undefined);
+    void navigator.clipboard.readText().then((text) => { if (text && renderer.current === r && sourceNow.current === source && touchNow.current === touch) r.paste(text); }, () => undefined);
   };
   return (
     <div className="terminal-touch">

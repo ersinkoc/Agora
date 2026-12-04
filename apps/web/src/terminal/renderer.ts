@@ -10,7 +10,8 @@ import '@xterm/xterm/css/xterm.css';
 import { terminalTheme } from './palette';
 import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
-import { clipboardOffer, sanitizePaste } from './clipboard';
+import { clipboardOffer } from './clipboard';
+import { PasteGate, type PasteConfirm } from './paste';
 import { enhancedKey, KeyboardProtocols, macWordKey, registerKeyboardProtocols, shortcut } from './keys';
 import { openLink } from './links';
 import { searchDecorations, toHex } from './searchColours';
@@ -32,6 +33,8 @@ export interface TerminalRenderer {
   onInput(cb: (data: string, binary?: boolean) => void): void;
   /** Pastes text as the program expects it (bracketed when it asked for that); it arrives through `onInput`. */
   paste(text: string): void;
+  /** A paste with a line break, without bracketed paste: nothing is sent until the person confirms it. */
+  onPasteConfirm(cb: (text: string, decide: (paste: boolean) => void) => void): void;
   /** Whether the program asked for application cursor keys (DECCKM), which changes the bytes an arrow sends. */
   applicationCursor(): boolean;
   focus(): void;
@@ -100,6 +103,8 @@ export class XtermRenderer implements TerminalRenderer {
   private listeners = new AbortController();
   private copyOnSelect = false;
   private clipboardCb: ((text: string) => void) | undefined;
+  private pasteGate = new PasteGate();
+  private pasteCb: PasteConfirm | undefined;
   private findCb: (() => void) | undefined;
   private findText: string | undefined;
   private scrollCb: ((atBottom: boolean) => void) | undefined;
@@ -248,15 +253,16 @@ export class XtermRenderer implements TerminalRenderer {
   mount(el: HTMLElement): void {
     this.term.open(el);
     this.useGpu(this.gpu);
-    // A paste from the keyboard or the menu is cleaned like the paste button's (clipboard.ts).
-    this.term.textarea?.addEventListener('paste', (e) => {
+    const signal = this.listeners.signal;
+    // xterm handles paste on both its textarea and its outer element (including the native menu and Linux middle click). Capture
+    // them at the host before either handler runs, through the same cleaning and confirmation as the touch key bar.
+    el.addEventListener('paste', (e) => {
       const text = e.clipboardData?.getData('text/plain');
-      if (text === undefined) return;
+      // Missing text (an image paste, for example) is blocked too, so no alternate xterm handler can bypass the gate.
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (text) this.term.paste(sanitizePaste(text));
-    }, true);
-    const signal = this.listeners.signal;
+      if (text !== undefined) this.paste(text);
+    }, { capture: true, signal });
     el.addEventListener('wheel', (e) => this.onWheel(e), { capture: true, passive: false, signal });
     // A finger drags the history (the terminal's own handling does not on a touch screen).
     el.addEventListener('touchstart', (e) => { if (e.touches.length === 1) this.touch.start(e.touches[0]?.clientY ?? 0); else this.touch.end(); }, { passive: true, signal });
@@ -338,8 +344,10 @@ export class XtermRenderer implements TerminalRenderer {
   }
 
   paste(text: string): void {
-    this.term.paste(sanitizePaste(text));
+    this.pasteGate.paste(text, this.term.modes.bracketedPasteMode, (clean) => this.term.paste(clean), this.pasteCb);
   }
+
+  onPasteConfirm(cb: PasteConfirm): void { this.pasteCb = cb; }
 
   applicationCursor(): boolean {
     return this.term.modes.applicationCursorKeysMode;
@@ -370,6 +378,7 @@ export class XtermRenderer implements TerminalRenderer {
   }
 
   dispose(): void {
+    this.pasteGate.dispose();
     window.removeEventListener('agora-theme', this.repaint);
     this.listeners.abort();
     this.term.dispose();

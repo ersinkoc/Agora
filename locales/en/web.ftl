@@ -1052,6 +1052,13 @@ terminal-copy-offer-lines-warning = It has { $lines } lines. Pasted into a shell
 terminal-copy-offer-ends-with-break = It ends with a line break: pasted into a shell, it runs at once.
 terminal-copy-offer-copy = Copy
 terminal-copy-offer-ignore = Ignore
+terminal-paste-title = { $lines ->
+    [one] Paste 1 line?
+   *[other] Paste { $lines } lines?
+}
+terminal-paste-body = The program treats line breaks as Enter. Commands can run one by one.
+terminal-paste-confirm = Paste
+terminal-paste-cancel = Cancel
 closed-section = Closed
 closed-clear = Clear closed
 closed-clear-short = Clear
