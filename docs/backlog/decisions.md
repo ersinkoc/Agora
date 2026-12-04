@@ -46,6 +46,10 @@ Recorded here until each is built or closed in its own line:
 
 ## Needs a person, a real account or a real device (human)
 
+- **Two clicks on a macOS notification** (t-395 F6, fixed in 1569472e4): in the desktop app rebuilt at main, with the app hidden, let
+  an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
+  should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up
+  "A click on the desktop app's notification is still to be seen working on macOS".
 - **A Codex run with your login** (ADR-0118 decision 9): a few tokens, to see hook events, the review dialog and `notify` (what was
   seen without a login: [the note](../reviews/2026-12-03-codex-hooks-linux.md)). Yes or no. Unblocks: Codex's hooks (M6.2).
 - **M2.12 Code signing**: SignPath for Windows and an Apple Developer ID for macOS (accounts in the maintainer's name). Unblocks:
