@@ -1,6 +1,6 @@
 import { Matrix4, type InstancedMesh } from 'three';
-import { DESK_MAT_TOP, FLOOR_D, FLOOR_W } from './floorPlan';
-import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_Y, GARDEN_Z } from './garden';
+import { DESK_MAT_TOP, FLOOR_D, FLOOR_W, type WalkObstacle } from './floorPlan';
+import { GARDEN_Y, gardenLayout } from './garden';
 
 interface Receiver {
   minX: number;
@@ -23,10 +23,12 @@ function receiver(x: number, z: number, w: number, d: number, routeY: number, sh
 }
 
 /** The exposed office floor and the raised garden deck receive shadows from their own path. */
-export function contactSurfaces(floor: { x: number; y: number; z: number }, lot: { x: number; z: number }): ContactSurfaces {
+export function contactSurfaces(
+  floor: { x: number; y: number; z: number }, lot: { x: number; z: number }, deck: WalkObstacle = gardenLayout(0).deck,
+): ContactSurfaces {
   return {
     floor: receiver(floor.x, floor.z, FLOOR_W - 0.19, FLOOR_D - 0.18, floor.y, floor.y + DESK_MAT_TOP + 0.004),
-    garden: receiver(lot.x + GARDEN_DECK_X, lot.z + GARDEN_Z, GARDEN_DECK_W, GARDEN_DECK_D, GARDEN_Y, GARDEN_Y),
+    garden: receiver(lot.x + deck.x, lot.z + deck.z, deck.width, deck.depth, GARDEN_Y, GARDEN_Y),
   };
 }
 

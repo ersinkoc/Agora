@@ -8,7 +8,10 @@ export const PAVILION_LANTERNS = [-3.8, 3.8].map((x) => ({ x, z: 1.31, width: 0.
 export const pavilionFurniture = [PAVILION_BASE, ...PAVILION_BENCHES, ...PAVILION_POSTS, ...PAVILION_LANTERNS];
 export const pavilionFront = PAVILION_DECK.z + PAVILION_DECK.depth / 2;
 
-export function campusGrid(count: number, active: boolean, floor: boolean) {
+export const POST_SETBACK = 3.2;
+const GARDEN_TO_MAIL_CLEARANCE = 0.75;
+
+export function campusGrid(count: number, active: boolean, floor: boolean, gardenFront = 0) {
   const columns = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(count))));
   const rows = Math.max(1, Math.ceil(count / columns));
   const lots = Array.from({ length: count }, (_, i) => {
@@ -16,12 +19,13 @@ export function campusGrid(count: number, active: boolean, floor: boolean) {
     const length = Math.min(columns, count - row * columns);
     return new Vector3((i % columns - (length - 1) / 2) * 18, 0, (row - (rows - 1) / 2) * 17);
   });
+  const extension = Math.max(0, gardenFront + POST_SETBACK + GARDEN_TO_MAIL_CLEARANCE - 12.7);
   return {
     lots,
     width: floor ? 21 : active ? 29 : Math.max(32, columns * 18 + 2),
-    depth: floor ? 18 : rows * 17 + (active ? 14 : 22),
-    centerZ: floor ? 1.1 : 3.6,
-    courtZ: (rows - 1) * 8.5 + 12.7,
+    depth: (floor ? 18 : rows * 17 + (active ? 14 : 22)) + extension,
+    centerZ: (floor ? 1.1 : 3.6) + extension / 2,
+    courtZ: (rows - 1) * 8.5 + 12.7 + extension,
   };
 }
 
@@ -32,7 +36,7 @@ export const PARK_D = 4.92;
 /** Reserve lots, the square and the arrival tracks before planting the perimeter. */
 export function perimeterGardens({ lots, width, courtZ }: ReturnType<typeof campusGrid>): GardenPlot[] {
   const plots: GardenPlot[] = [];
-  const trunk = courtZ - 3.2;
+  const trunk = courtZ - POST_SETBACK;
   const halfW = PARK_W / 2;
   const halfD = PARK_D / 2;
   const occupied = [

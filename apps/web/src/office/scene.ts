@@ -6,11 +6,14 @@ import type { OfficeActivity, OfficeAgent, OfficeBuilding, OfficeFloor, OfficeSe
 import { onBreak, taskColumns } from './model';
 import { includePlaces } from './directory';
 import { buildingCore, courtyard, houseStyle, officeGarden, plaza, postalStation, repositoryBuilding } from './campus';
-import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W } from './campusPlan';
+import { campusGrid, fitCampus, perimeterGardens, pavilionFront, PARK_D, PARK_W, POST_SETBACK } from './campusPlan';
 import { WalkControls, type WalkInput } from './walk';
 import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, FLOOR_D, FLOOR_W, deskPosition, floorObstacles } from './floorPlan';
 import { CrowdBody, CrowdSurface, arrangeCrowd } from './crowd';
-import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_Y, GARDEN_Z, gardenFurniture, gardenPosition, gardenRoutes, inLift, moveInGarden, placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes, type LiftUse } from './garden';
+import {
+  GARDEN_Y, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, inLift, moveInGarden,
+  placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes, type LiftUse,
+} from './garden';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, iguana, roomInterior, tube, type FloorPaint, type FloorSignal } from './scenery';
 import { CAT_RADIUS, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
@@ -30,6 +33,14 @@ const BOARD_SPEED = 2.75;
 
 export const officeKey = (...parts: string[]) => JSON.stringify(parts);
 export const boardKey = (machine: string, floor: string) => `board:${officeKey(machine, floor)}`;
+
+function gardenSeatIds(building: OfficeBuilding, visible: readonly OfficeAgent[]) {
+  const ordinary = building.floors.slice(0, FLOOR_LIMIT).flatMap((floor) => floor.agents.slice(0, DESK_LIMIT).map((agent) => agent.id));
+  const present = new Set(ordinary);
+  const pinned = new Set(visible.map((agent) => agent.id));
+  const extra = [...pinned].filter((id) => !present.has(id));
+  return includePlaces([...ordinary, ...extra], FLOOR_LIMIT * DESK_LIMIT, (id) => pinned.has(id));
+}
 
 interface Figure {
   home: Vector3;
@@ -234,13 +245,15 @@ export class OfficeScene {
     const desksOf = (floor: OfficeFloor) => {
       return includePlaces(floor.agents, active ? DESK_LIMIT : 3, (agent) => agent.id === selection?.agent || isEndpoint(agent));
     };
-    const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => [
-      building.id, building.online, floorsOf(building).map((floor) => [floor.id, floor.hasBoard,
-        // Not the state: a change of state repaints the desk and the mark in place (below), it does not rebuild the campus.
-        desksOf(floor).map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
+    const geometryKey = JSON.stringify([selection?.machine, selection?.floor, visible.map((building) => {
+      const floors = floorsOf(building);
+      const desks = floors.map(desksOf);
+      return [building.id, building.online, gardenSeatIds(building, desks.flat()), floors.map((floor, index) => [floor.id, floor.hasBoard,
+        // A state change repaints the desk and the mark in place.
+        desks[index]!.map((a) => [a.id, a.kind, selection?.floor ? a.terminal : undefined, a.assigned, a.parentId]),
         taskColumns.map((status) => Math.min(4, floor.tasks.filter((task) => task.status === status).length)),
-      ]),
-    ])]);
+      ])];
+    })]);
     const layoutKey = JSON.stringify([selection?.machine, selection?.floor, route?.key, visible.map((b) => b.id)]);
     if (layoutKey !== this.layoutKey) {
       this.layoutKey = layoutKey;
@@ -332,7 +345,15 @@ export class OfficeScene {
     this.flights = [];
     this.trafficModels = { message: [], capsule: [], task: [] };
     const b = this.blocks;
-    const campus = campusGrid(buildings.length, active, showFloor);
+    const plans = buildings.map((building) => {
+      const floors = floorsOf(building);
+      const levels = floors.length ? floors : [undefined];
+      const deskGroups = levels.map((floor) => floor ? desksOf(floor) : []);
+      const seats = gardenSeatIds(building, deskGroups.flat());
+      return { building, levels, deskGroups, seats, landscape: gardenLayout(seats.length) };
+    });
+    const gardenFront = plans.reduce((front, { landscape: { deck } }) => Math.max(front, deck.z + deck.depth / 2), 0);
+    const campus = campusGrid(buildings.length, active, showFloor, gardenFront);
     const { lots: origins, width, depth, centerZ, courtZ } = campus;
     this.hub.set(0, 0.5, courtZ);
     this.repositoryVisible = !active;
@@ -343,7 +364,7 @@ export class OfficeScene {
     for (const { x, z } of parks) this.campusFrames.push(new Box3(
       new Vector3(x - PARK_W / 2, -0.18, z - PARK_D / 2), new Vector3(x + PARK_W / 2, 2.6, z + PARK_D / 2),
     ));
-    this.post.set(0, 0.62, courtZ - 3.2);
+    this.post.set(0, 0.62, courtZ - POST_SETBACK);
     if (!showFloor) {
       courtyard(b, p, this.hub, this.post);
       this.labels.set('hub', this.hub.clone().add(new Vector3(0, 2.29, 0.2)));
@@ -374,23 +395,21 @@ export class OfficeScene {
 
     let tallest = 0;
     let catRoute = showFloor ? undefined : courtyardCatRoute(this.hub);
-    buildings.forEach((building, index) => {
+    plans.forEach(({ building, levels, deskGroups, seats, landscape }, index) => {
       const base = origins[index]!;
-      const floors = floorsOf(building);
-      const levels = floors.length ? floors : [undefined];
-      const deskGroups = levels.map((floor) => floor ? desksOf(floor) : []);
-      const gardenSlots = deskGroups.reduce((total, desks) => total + desks.length, 0);
+      const deck = landscape.deck;
+      const slotByAgent = new Map(seats.map((id, index) => [id, gardenSlot(landscape, index, seats.length)]));
       const crowd: CrowdBody[] = [];
       this.crowds.push(crowd);
       const lift: LiftUse = { walkers: [] };
       this.lifts.push(lift);
       const gardenSurface = new CrowdSurface(
-        new Vector3(base.x + GARDEN_DECK_X, GARDEN_Y, base.z + GARDEN_Z),
-        GARDEN_DECK_W / 2, GARDEN_DECK_D / 2, gardenFurniture, 0.21,
+        new Vector3(base.x + deck.x, GARDEN_Y, base.z + deck.z),
+        deck.width / 2, deck.depth / 2, landscape.obstacles, 0.21,
       );
       const style = houseStyle(p, building.id, building.online);
       buildingCore(b, p, base, levels.length, style, building.online, showFloor);
-      officeGarden(b, p, base, style.facade, levels.length);
+      officeGarden(b, p, base, style.facade, levels.length, landscape);
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
       this.buildingPorts.set(building.id, port);
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
@@ -434,7 +453,7 @@ export class OfficeScene {
           this.boardPorts.set(key, board.clone().add(new Vector3(0, 1.24, 0)));
           this.labels.set(key, board.clone().add(new Vector3(0, 2.67, -0.5)));
         }
-        const surface = showFloor && desks.length ? contactSurfaces(origin, base) : undefined;
+        const surface = showFloor && desks.length ? contactSurfaces(origin, base, deck) : undefined;
         desks.forEach((agent, deskIndex) => {
           const { x, z } = deskPosition(deskIndex);
           const at = origin.clone().add(new Vector3(x, 0, z));
@@ -443,7 +462,8 @@ export class OfficeScene {
           if (showFloor) this.addTarget({ machine: building.id, floor: floor.id, agent: agent.id },
             at, new Vector3(1.76, 1.60, 1.67), 0.80, -0.37);
           const figure = avatar(b, p, agent, deskIndex, building.online, showFloor);
-          const gardens = gardenRoutes(origin, base, desks.length, deskIndex);
+          const stop = slotByAgent.get(agent.id)!;
+          const gardens = gardenRoutes(origin, base, desks.length, deskIndex, landscape, stop.court);
           const home = gardens.commute.points[0]!;
           figure.human.position.copy(home);
           this.model.add(figure.human);
@@ -451,16 +471,15 @@ export class OfficeScene {
           const previous = priorFigures.get(agent.id);
           const seat = level * DESK_LIMIT + deskIndex + 1;
           const sameLot = previous?.home.equals(home) && previous.gardens.loop.points[0]?.equals(gardens.loop.points[0]!);
-          const gardenSlot = crowd.length - Number(!!this.catBody);
           const body = new CrowdBody(0.40, AGENT_RADIUS);
           crowd.push(body);
           const trip = previous ? projectTrip(previous.trip, previous.gardens, gardens)
-            : gardenPosition(gardens, onBreak(agent, building.online), gardenSlot, gardenSlots);
+            : gardenPosition(gardens, onBreak(agent, building.online), stop.slot, stop.slots);
           if (sameLot && previous) figure.human.position.copy(previous.human.position);
           else placeInGarden(gardens, trip, figure.human.position);
           const actor: Figure = { ...figure, paint: (state) => { paintDesk(state); figure.paint(state); }, home, board, agent, live: building.online, labelHeight,
             shadow: surface ? { index: this.figures.size, surface } : undefined, gardens, trip, seat, heading: previous?.heading ?? 0, stride: previous?.stride ?? 0,
-            crowd: body, floorSurface, gardenSurface, lift, gardenSlot, gardenSlots, resting: false,
+            crowd: body, floorSurface, gardenSurface, lift, gardenSlot: stop.slot, gardenSlots: stop.slots, resting: false,
             boardWalkSeconds: gardens.board.length / BOARD_SPEED, boardDistance: 0, atBoard: false,
             pendingVisit: previous?.pendingVisit, visitSeconds: previous?.visitSeconds, task: previous?.task };
           lift.walkers.push(actor);
@@ -483,7 +502,7 @@ export class OfficeScene {
       tallest = Math.max(top, tallest);
       this.campusFrames.push(new Box3(
         new Vector3(base.x - 8.75, -0.18, base.z - 5.75 - (levels.length - 1) * 0.9),
-        new Vector3(base.x + 8.05, top + 3.9, base.z + GARDEN_Z + GARDEN_DECK_D / 2 + 0.12),
+        new Vector3(base.x + 8.05, top + 3.9, base.z + deck.z + deck.depth / 2 + 0.12),
       ));
       this.labels.set(officeKey(building.id), base.clone().add(new Vector3(0, top + 3.34, -(levels.length - 1) * 0.9)));
     });
@@ -532,7 +551,7 @@ export class OfficeScene {
           continue;
         }
         this.frame.expandByPoint(new Vector3(origin.x - 7.8, 0, origin.z - 5.2 - (tallest / LEVEL_H) * 0.9));
-        this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 3.9, origin.z + 9.12));
+        this.frame.expandByPoint(new Vector3(origin.x + 8.5, tallest + 3.9, origin.z + 9.90));
       }
       if (!showFloor) {
         this.frame.expandByPoint(new Vector3(-12.2, 0, courtZ + 2.7));

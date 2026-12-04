@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, floorObstacles, hasClearance } from './floorPlan';
 import { clearSegment } from './navigation';
 import { LEVEL_H } from './scenery';
-import { GARDEN_DECK_X, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, gardenFurniture, gardenPosition, gardenRoutes, inLift, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall, type LiftUse } from './garden';
+import { GARDEN_DECK_X, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, gardenFurniture, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, inLift, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall, type LiftUse } from './garden';
 import type { AgentTileModel } from '../model';
 import type { BoardModel, MachineModel } from '../net/view';
 import { officePlan, onBreak } from './model';
@@ -155,6 +155,76 @@ describe('the garden', () => {
     for (let i = 0; i < points.length; i++) {
       for (let j = i + 1; j < points.length; j++) expect(points[i]!.distanceTo(points[j]!)).toBeGreaterThan(0.88);
     }
+  });
+
+  it.each([13, 24, 36])('gives %i walkers separate circuits with clearance around their corners', (slots) => {
+    const landscape = gardenLayout(slots);
+    const center = new Vector3(lot.x + landscape.deck.x, 0, lot.z + landscape.deck.z);
+    const gardenWalkers = Array.from({ length: slots }, (_, index) => {
+      const stop = gardenSlot(landscape, index, slots);
+      const gardens = gardenRoutes(floor, lot, 9, index % 9, landscape, stop.court);
+      return { gardens, trip: gardenPosition(gardens, true, stop.slot, stop.slots), point: new Vector3() };
+    });
+    expect(landscape.courts).toHaveLength(slots <= 24 ? 2 : 3);
+    for (const court of landscape.courts.keys()) {
+      const { commute, loop, lift } = gardenWalkers.find(({ gardens }) => gardens.court === court)!.gardens;
+      const afterLift = commute.ends.indexOf(lift!.to) + 1;
+      for (const route of [commute.points.slice(afterLift), loop.points]) {
+        const points = route.map((position) => position.clone().sub(center));
+        for (const [index, position] of points.entries()) {
+          expect(Math.abs(position.x)).toBeLessThan(landscape.deck.width / 2 - 0.21);
+          expect(Math.abs(position.z)).toBeLessThan(landscape.deck.depth / 2 - 0.21);
+          if (index > 0) {
+            const previous = points[index - 1]!;
+            expect(clearSegment(previous, position, landscape.obstacles, AGENT_RADIUS),
+              `court ${court}, from ${previous.x},${previous.z} to ${position.x},${position.z}`).toBe(true);
+          }
+        }
+      }
+    }
+    let distance = Infinity;
+    for (let frame = 0; frame < 360; frame++) {
+      for (const walker of gardenWalkers) {
+        moveInGarden(walker.gardens, walker.trip, true, 1 / 30);
+        placeInGarden(walker.gardens, walker.trip, walker.point);
+      }
+      for (let a = 0; a < gardenWalkers.length; a++) {
+        for (let b = a + 1; b < gardenWalkers.length; b++) {
+          distance = Math.min(distance, gardenWalkers[a]!.point.distanceTo(gardenWalkers[b]!.point));
+        }
+      }
+    }
+    expect(distance).toBeGreaterThan(0.80);
+  });
+
+  it('recalls a full building from all three courts through the same lift', () => {
+    const slots = 36;
+    const landscape = gardenLayout(slots);
+    const walkers = Array.from({ length: slots }, (_, index) => {
+      const level = Math.floor(index / 9);
+      const origin = lot.clone().add(new Vector3(0, BASE_FLOOR_Y + LEVEL_H * level, -level * 0.9));
+      const stop = gardenSlot(landscape, index, slots);
+      const gardens = gardenRoutes(origin, lot, 9, index % 9, landscape, stop.court);
+      return { gardens, home: gardens.commute.points[0]!, trip: gardenPosition(gardens, true, stop.slot, stop.slots), resting: false };
+    });
+    const lift: LiftUse = { walkers };
+    let mostRiders = 0;
+    for (let frame = 0; frame < 4800; frame++) {
+      for (const walker of walkers) moveInGarden(walker.gardens, walker.trip, false, 1 / 30, lift);
+      mostRiders = Math.max(mostRiders, walkers.filter(({ gardens, trip }) => inLift(gardens, trip)).length);
+      if (walkers.every(({ trip }) => !trip.commute && !trip.loop)) break;
+    }
+    expect(mostRiders).toBe(1);
+    expect(walkers.every(({ trip }) => !trip.commute && !trip.loop)).toBe(true);
+  });
+
+  it('keeps the walker on the path when an expanded garden shrinks', () => {
+    const expanded = gardenRoutes(floor, lot, 3, 2, gardenLayout(36), 2);
+    const atRest = { commute: expanded.commute.length, loop: expanded.loop.length * 0.83 };
+    const projected = projectTrip(atRest, expanded, routes);
+    expect(projected.commute).toBe(routes.commute.length);
+    expect(projected.loop).toBeCloseTo(routes.loop.length * 0.83);
+    expect(placeInGarden(routes, projected, point).y).toBeLessThan(floor.y);
   });
 
   it('uses the same idle signal for ACP and terminal agents and recalls only the real owner of a claimed task', () => {

@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { AGENT_RADIUS, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, type FloorPoint } from './floorPlan';
+import { AGENT_RADIUS, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, type FloorPoint, type WalkObstacle } from './floorPlan';
 import { floorNavigation, measureRoute, placeOnRoute, type MeasuredRoute } from './navigation';
 
 export const GARDEN_Y = 0.125;
@@ -20,7 +20,89 @@ export const gardenFurniture = [
 ];
 export const LIFT_TREE = { x: -7.94, z: 5.85, scale: 1.45 };
 
-export interface GardenRoutes { commute: MeasuredRoute; loop: MeasuredRoute; board: MeasuredRoute; lift?: { from: number; to: number } }
+const WALKERS_PER_COURT = 12;
+const PROMENADE_Z = 6.13;
+export const EAST_TREE = { x: 6.87, z: 5.50, scale: 1.20 };
+
+export interface GardenCourt {
+  x: number;
+  z: number;
+  halfWidth: number;
+  halfDepth: number;
+  centerpiece: 'orchard' | 'flowerbed' | 'fountain';
+}
+
+export interface GardenLayout {
+  deck: WalkObstacle;
+  courts: readonly GardenCourt[];
+  obstacles: readonly WalkObstacle[];
+}
+
+const smallGarden: GardenLayout = {
+  deck: { x: GARDEN_DECK_X, z: GARDEN_Z, width: GARDEN_DECK_W, depth: GARDEN_DECK_D },
+  courts: [],
+  obstacles: gardenFurniture,
+};
+
+export function courtFurniture(court: GardenCourt): WalkObstacle {
+  return { x: court.x, z: court.z, width: 1.80, depth: 0.76 };
+}
+
+function withCourts(courts: readonly GardenCourt[]): GardenLayout {
+  const deck = { x: 0, z: 7.72, width: 12.52, depth: 4.12 };
+  const obstacles = [
+    ...courts.map(courtFurniture),
+    ...[LIFT_TREE, EAST_TREE].map(({ x, z, scale }) => ({ x, z, width: scale * 1.10, depth: scale * 1.05 })),
+  ].map((item) => ({ ...item, x: item.x - deck.x, z: item.z - deck.z }));
+  return { deck, courts, obstacles };
+}
+
+const court = (x: number, halfWidth: number, centerpiece: GardenCourt['centerpiece']): GardenCourt =>
+  ({ x, z: 8.04, halfWidth, halfDepth: 1.45, centerpiece });
+const doubleGarden = withCourts([court(-3.23, 2.15, 'orchard'), court(3.21, 2.15, 'fountain')]);
+const tripleGarden = withCourts([court(-4.00, 1.62, 'orchard'), court(0.18, 1.62, 'flowerbed'), court(4.36, 1.62, 'fountain')]);
+
+export function gardenLayout(seats: number): GardenLayout {
+  if (seats <= WALKERS_PER_COURT) return smallGarden;
+  return seats <= WALKERS_PER_COURT * 2 ? doubleGarden : tripleGarden;
+}
+
+export function gardenSlot(layout: GardenLayout, seat: number, seats: number) {
+  const count = Math.max(1, layout.courts.length);
+  const court = seat % count;
+  return { court, slot: Math.floor(seat / count), slots: Math.ceil((seats - court) / count) };
+}
+
+function gardenCircuit(lot: Vector3, layout: GardenLayout, index: number) {
+  const point = (x: number, z: number) => new Vector3(lot.x + x, GARDEN_Y, lot.z + z);
+  const court = layout.courts[index];
+  if (!court) {
+    const gate = point(-5.32, GARDEN_Z);
+    return {
+      approach: point(-5.64, 6.57),
+      path: [gate],
+      loop: measureRoute([
+        gate, point(-5.32, GARDEN_Z + GARDEN_PATH_OFFSET), point(-0.98, GARDEN_Z + GARDEN_PATH_OFFSET),
+        point(-0.98, GARDEN_Z), point(-0.98, GARDEN_Z - GARDEN_PATH_OFFSET),
+        point(-5.32, GARDEN_Z - GARDEN_PATH_OFFSET), gate,
+      ]),
+    };
+  }
+  const { x, z, halfWidth: w, halfDepth: d } = court;
+  const gate = point(x, z - d);
+  const corner = 0.49;
+  return {
+    approach: point(-5.64, PROMENADE_Z),
+    path: [point(x, PROMENADE_Z), gate],
+    loop: measureRoute([
+      gate, point(x + w - corner, z - d), point(x + w, z - d + corner),
+      point(x + w, z + d - corner), point(x + w - corner, z + d), point(x - w + corner, z + d),
+      point(x - w, z + d - corner), point(x - w, z - d + corner), point(x - w + corner, z - d), gate,
+    ]),
+  };
+}
+
+export interface GardenRoutes { commute: MeasuredRoute; loop: MeasuredRoute; board: MeasuredRoute; court: number; lift?: { from: number; to: number } }
 export interface GardenPosition { commute: number; loop: number }
 interface LiftWalker { gardens: GardenRoutes; trip: GardenPosition; resting: boolean; home: Vector3 }
 export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[] }
@@ -41,13 +123,13 @@ function routesForSeat(desks: number, seat: number) {
   return paths;
 }
 
-export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: number): GardenRoutes {
+export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: number, layout = smallGarden, court = 0): GardenRoutes {
   const x = lot.x;
   const z = lot.z;
   const stair = x + LIFT_X;
   const opening = z + LIFT_Z;
   const door = floor.z + FLOOR_DOOR.z;
-  const exit = new Vector3(x - 5.32, GARDEN_Y, z + GARDEN_Z);
+  const circuit = gardenCircuit(lot, layout, court);
   const local = routesForSeat(desks, seat);
   const toWorld = (point: FloorPoint) => new Vector3(point.x + floor.x, floor.y, point.z + floor.z);
   const home = toWorld(local.home);
@@ -58,23 +140,12 @@ export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: 
     new Vector3(stair, home.y, opening),
     new Vector3(stair, GARDEN_Y, opening),
     new Vector3(stair, GARDEN_Y, z + 6.08),
-    new Vector3(x - 5.64, GARDEN_Y, z + 6.57),
-    exit,
+    circuit.approach,
+    ...circuit.path,
   ] : [home, home]);
-  const loopSide = (dx: number, side: number) =>
-    new Vector3(x + dx, GARDEN_Y, z + GARDEN_Z + side * GARDEN_PATH_OFFSET);
-  const loop = measureRoute([
-    exit,
-    loopSide(-5.32, 1),
-    loopSide(-0.98, 1),
-    new Vector3(x - 0.98, GARDEN_Y, z + GARDEN_Z),
-    loopSide(-0.98, -1),
-    loopSide(-5.32, -1),
-    exit,
-  ]);
-  const toBoard = measureRoute(local.board?.map(toWorld) ?? [home, home]);
-  const lift = toDoor ? { from: commute.ends[toDoor.length - 2]!, to: commute.ends[commute.ends.length - 2]! } : undefined;
-  return { commute, loop, board: toBoard, lift };
+  const board = measureRoute(local.board?.map(toWorld) ?? [home, home]);
+  const lift = toDoor ? { from: commute.ends[toDoor.length - 2]!, to: commute.ends[toDoor.length + 3]! } : undefined;
+  return { commute, loop: circuit.loop, board, court, lift };
 }
 
 export function gardenPosition(routes: GardenRoutes, resting: boolean, slot: number, slots: number): GardenPosition {
@@ -141,7 +212,8 @@ function backToGate(routes: GardenRoutes, position: GardenPosition, distance: nu
   let waitAt = 0;
   if (lift?.rider) {
     for (const walker of lift.walkers) {
-      if (walker.trip === position || walker.resting || !walker.gardens.lift || walker.trip.commute < walker.gardens.lift.to) continue;
+      if (walker.trip === position || walker.resting || walker.gardens.court !== routes.court ||
+          !walker.gardens.lift || walker.trip.commute < walker.gardens.lift.to) continue;
       const ahead = walker.trip.loop;
       if (ahead > 0 && (ahead <= length / 2) !== backwards) continue;
       const gap = ahead > 0 ? Math.min(ahead, length - ahead) : walker.trip.commute - walker.gardens.commute.length;
@@ -181,12 +253,15 @@ export function projectTrip(position: GardenPosition, oldRoutes: GardenRoutes, n
   const oldLift = oldRoutes.lift;
   const lift = newRoutes.lift;
   const distance = position.commute;
-  if (distance === priorLength) return { commute: length, loop: position.loop };
+  const oldLoop = oldRoutes.loop.length;
+  const newLoop = newRoutes.loop.length;
+  const loop = oldLoop === newLoop ? position.loop : position.loop / oldLoop * newLoop;
+  if (distance === priorLength) return { commute: length, loop };
   let commute: number;
   if (!oldLift || !lift) commute = distance / priorLength * length;
   else if (distance === oldLift.to) commute = lift.to;
   else if (distance <= oldLift.from) commute = distance / oldLift.from * lift.from;
   else if (distance <= oldLift.to) commute = lift.from + (distance - oldLift.from) / (oldLift.to - oldLift.from) * (lift.to - lift.from);
   else commute = lift.to + (distance - oldLift.to) / (priorLength - oldLift.to) * (length - lift.to);
-  return { commute, loop: position.loop };
+  return { commute, loop };
 }

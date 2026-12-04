@@ -1,6 +1,7 @@
 import { Box3, PerspectiveCamera, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { campusGrid, fitCampus, PARK_D, PARK_W, perimeterGardens } from './campusPlan';
+import { campusGrid, fitCampus, PARK_D, PARK_W, POST_SETBACK, perimeterGardens } from './campusPlan';
+import { gardenLayout } from './garden';
 
 describe('campus grid', () => {
   it('uses a compact site for one machine and square blocks for four and nine', () => {
@@ -9,10 +10,21 @@ describe('campus grid', () => {
     expect(new Set(campusGrid(9, false, false).lots.map((lot) => lot.z)).size).toBe(3);
   });
 
+  it('keeps the mail trunk beyond the walkable garden deck in every campus row', () => {
+    for (const seats of [9, 24, 36]) {
+      const deck = gardenLayout(seats).deck;
+      const front = deck.z + deck.depth / 2;
+      for (const count of [1, 4, 9, 12]) {
+        const { lots, courtZ } = campusGrid(count, false, false, front);
+        for (const lot of lots) expect(courtZ - POST_SETBACK - 0.48).toBeGreaterThan(lot.z + front);
+      }
+    }
+  });
+
   it('puts gardens within the plaza and clear of all mail tracks and machine lots', () => {
     for (let count = 0; count <= 12; count++) {
       const campus = campusGrid(count, false, false);
-      const mailZ = campus.courtZ - 3.2;
+      const mailZ = campus.courtZ - POST_SETBACK;
       const gardens = perimeterGardens(campus);
       expect(gardens.length).toBeGreaterThan(0);
       for (const { x, z } of gardens) {

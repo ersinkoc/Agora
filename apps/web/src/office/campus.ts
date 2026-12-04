@@ -2,7 +2,7 @@ import type { Color, Vector3 } from 'three';
 import {
   PARK_D, PARK_W, PAVILION_BASE, PAVILION_BENCHES, PAVILION_DECK, PAVILION_LANTERNS, PAVILION_POSTS, type GardenPlot,
 } from './campusPlan';
-import { GARDEN_BED, GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z } from './garden';
+import { EAST_TREE, GARDEN_BED, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z, courtFurniture, type GardenCourt, type GardenLayout } from './garden';
 import { BASE_FLOOR_Y, FLOOR_DOOR } from './floorPlan';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
 
@@ -65,7 +65,7 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
     for (let i = -4; i <= 4; i++) b.add(x + i * 0.8, 0.035, z + 6.43, 0.47, 0.022, 0.095, p.porcelain);
     b.roundProp(x + LIFT_TREE.x, -0.07, z + LIFT_TREE.z, 1.52, 0.19, 1.52, trim);
     plants(b, p, x + LIFT_TREE.x, 0.022, z + LIFT_TREE.z, LIFT_TREE.scale);
-    plants(b, p, x + 6.76, 0.032, z + 5.85, 1.45);
+    plants(b, p, x + EAST_TREE.x, 0.032, z + EAST_TREE.z, EAST_TREE.scale);
     for (const side of [-1, 1]) {
       lantern(b, p, x + side * 6.76, 0.033, z + 2.45);
       if (!close) {
@@ -281,12 +281,10 @@ export function postalStation(b: Blocks, p: Palette, mail: Vector3, floorZ: numb
   b.roundProp(x, y, z, 0.69, 0.225, 0.69, p.back);
 }
 
-export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color, levels: number) {
+function compactGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color) {
   const { x, z } = lot;
   const garden = z + GARDEN_Z;
   const tint = p.foliage.clone().lerp(p.stone, 0.56);
-  b.add(x + GARDEN_DECK_X, -0.035, garden, GARDEN_DECK_W + 0.18, 0.25, GARDEN_DECK_D + 0.18, p.line);
-  b.add(x + GARDEN_DECK_X, 0.098, garden, GARDEN_DECK_W, 0.043, GARDEN_DECK_D, p.stone);
   b.add(x + GARDEN_BED.x, 0.137, garden, GARDEN_BED.width, 0.057, GARDEN_BED.depth - 0.05, tint);
   for (const { x: dx, scale } of GARDEN_PLANTS) plants(b, p, x + dx, GARDEN_Y, garden, scale);
   for (const side of [-1, 1]) {
@@ -304,6 +302,57 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
     const bx = x + end;
     b.add(bx, GARDEN_Y, garden - 1.43, 0.42, 0.035, 0.10, facade, true);
     b.add(bx, GARDEN_Y, garden + 1.43, 0.42, 0.035, 0.10, facade, true);
+  }
+}
+
+function landscapedCourt(b: Blocks, p: Palette, lot: Vector3, court: GardenCourt, facade: Color) {
+  const { x, z, width, depth } = courtFurniture(court);
+  const px = lot.x + x;
+  const pz = lot.z + z;
+  const edge = facade.clone().lerp(p.stone, 0.48);
+  const gravel = p.stone.clone().lerp(p.wood, 0.55);
+  const soil = p.wood.clone().lerp(p.line, 0.53);
+  b.add(px, 0.195, pz, width, 0.14, depth, edge);
+  b.add(px, 0.27, pz, width - 0.10, 0.025, depth - 0.095, soil);
+  if (court.centerpiece === 'fountain') {
+    b.roundProp(px, 0.297, pz, width - 0.16, 0.19, depth - 0.08, p.stone);
+    b.roundProp(px, 0.394, pz, width - 0.27, 0.022, depth - 0.18, p.water);
+    b.roundProp(px, 0.475, pz, 0.19, 0.168, 0.19, p.stone);
+    b.roundProp(px, 0.566, pz, 0.31, 0.047, 0.31, p.porcelain);
+    b.roundProp(px, 0.619, pz, 0.033, 0.077, 0.033, p.litGlass);
+  } else if (court.centerpiece === 'orchard') {
+    for (const local of [-0.48, 0.48]) plants(b, p, px + local, 0.285, pz, 0.61);
+  } else {
+    for (let flower = 0; flower < 9; flower++) {
+      const fx = px - 0.64 + flower * 0.16;
+      const fz = pz + (flower % 2 ? 0.13 : -0.11);
+      b.crown(fx, 0.34, fz, 0.20, 0.16, 0.20, p.foliage);
+      b.crown(fx, 0.43 + (flower % 3) * 0.035, fz, 0.14, 0.09, 0.13, p.houses[flower % 3]!.clone().lerp(p.porcelain, 0.34));
+    }
+  }
+  for (const side of [-1, 1]) {
+    const path = pz + side * court.halfDepth;
+    const steps = Math.floor(court.halfWidth * 4);
+    for (let tile = 0; tile < steps; tile++) {
+      b.add(px + (tile - (steps - 1) / 2) * 0.44, 0.122, path, 0.416, 0.014, 0.47,
+        tile % 3 === 0 ? gravel : p.stone);
+    }
+    for (const sign of [-1, 1]) {
+      b.add(px + sign * (court.halfWidth - 0.31), 0.129, path + side * 0.23, 0.24, 0.014, 0.043, facade, true);
+    }
+  }
+}
+
+export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color, levels: number, layout: GardenLayout) {
+  const { x, z } = lot;
+  const { deck, courts } = layout;
+  b.add(x + deck.x, -0.035, z + deck.z, deck.width + 0.18, 0.25, deck.depth + 0.18, p.line);
+  b.add(x + deck.x, 0.098, z + deck.z, deck.width, 0.043, deck.depth, p.stone);
+  if (courts.length) {
+    b.add(x - 0.45, 0.125, z + 6.13, 10.77, 0.012, 0.47, p.wood.clone().lerp(p.stone, 0.61));
+    for (const court of courts) landscapedCourt(b, p, lot, court, facade);
+  } else {
+    compactGarden(b, p, lot, facade);
   }
   const height = 2.12 + BASE_FLOOR_Y + (levels - 1) * LEVEL_H;
   const lift = x + LIFT_X;
