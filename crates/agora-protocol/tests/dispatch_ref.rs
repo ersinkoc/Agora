@@ -24,6 +24,7 @@ fn older_dispatches_and_board_calls_carry_no_reference_and_the_new_fields_round_
         .dispatch_ref
         .is_empty());
     let d = v1::TaskDispatch {
+        replace_claim_revision: 0,
         project_id: "p".into(),
         task_id: "t1".into(),
         agent_id: "a".into(),

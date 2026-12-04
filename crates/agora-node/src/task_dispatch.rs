@@ -4,7 +4,7 @@
 //! clock; the pasting itself is [`paste_prompt`].
 //!
 //! Every dispatch that has not reached its agent yet is remembered here with its task, so a prompt that never arrives (the agent
-//! stopped, ended or crashed, the queued send failed or was dropped, the paste failed) gives its task back on the node's own broker.
+//! stopped, ended or crashed, the queued send failed or was dropped, the paste failed) gives its task back to the board that holds it.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -36,7 +36,7 @@ pub struct Token(u64);
 pub struct Given {
     pub agent: AgentId,
     pub task_id: String,
-    /// The task is on the hub's shared board, which cannot give it back.
+    /// The task is on the hub's shared board.
     pub shared: bool,
     pub(crate) anchor: Option<DispatchAnchor>,
 }

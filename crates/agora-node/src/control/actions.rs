@@ -138,7 +138,13 @@ pub(super) fn task_dispatch(
         .then_some(run)
         .flatten()
         .map(|run| (d.dispatch_ref.as_slice(), run));
-    let claim = match mesh.dispatch_claim(&project, &id, &d.task_id, dispatch) {
+    let claim = match mesh.dispatch_claim_at(
+        &project,
+        &id,
+        &d.task_id,
+        dispatch,
+        d.replace_claim_revision,
+    ) {
         Ok(c) => c,
         Err(e) => {
             if let Some(t) = token {

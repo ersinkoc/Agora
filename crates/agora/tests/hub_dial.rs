@@ -7311,6 +7311,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         &mut window,
         "laptop",
         Cmd::TaskDispatch(v1::TaskDispatch {
+            replace_claim_revision: 0,
             project_id: project.clone(),
             task_id: given.clone(),
             agent_id: agent.clone(),

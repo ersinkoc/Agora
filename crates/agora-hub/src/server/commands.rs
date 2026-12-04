@@ -259,6 +259,26 @@ where
                 Err(e) => refuse(e),
             })
         }
+        crate::dispatch::Route::TaskRead(read) => {
+            Some(match hub.task_read(&read, scope, now_ms()) {
+                Ok(detail) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::TaskRead(detail)),
+                    })),
+                },
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::TaskTakeBack(take) => {
+            let result = hub.task_take_back(&who.user, &take, now_ms());
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+            audit_command(hub, who, &req, "TaskTakeBack", outcome);
+            Some(match result {
+                Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
         crate::dispatch::Route::TaskReviewRead(req) => {
             Some(match hub.task_review_read(&req, now_ms()) {
                 Ok(report) => v1::CommandResponse {
@@ -412,7 +432,33 @@ where
         return Ok(());
     }
     // ADR-0130 Amendment B: a dispatch to a node that carries references gets one, settled when the node answers.
+    let replacing = matches!(&req.command, Some(command_request::Command::TaskDispatch(d)) if d.replace_claim_revision != 0);
+    if replacing
+        && !hub.router().has_capability(
+            &req.target_node,
+            agora_protocol::handshake::BOARD_HISTORY_V1,
+        )
+    {
+        let error = Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::BOARD_HISTORY_V1);
+        audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     let dispatch_ref = hub.issue_dispatch_ref(&who.user, &mut req);
+    if replacing && dispatch_ref.is_none() {
+        let error = Error::new(ErrorCode::BoardUnavailable).with(
+            "project_id",
+            match &req.command {
+                Some(command_request::Command::TaskDispatch(d)) => d.project_id.as_str(),
+                _ => "",
+            },
+        );
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // Shared terminal size: the node gets the smallest size of the windows watching the terminal, and only when it changes.
     if let Some(command_request::Command::TerminalResize(t)) = req.command.as_mut() {
         if !req.target_node.is_empty() {

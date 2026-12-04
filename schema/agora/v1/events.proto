@@ -105,6 +105,7 @@ message Event {
     LocalTaskBoardChanged local_task_board_changed = 117;
     TaskAnchorChanged task_anchor_changed = 118; // ADR-0095, hub only.
     TaskFieldsChanged task_fields_changed = 119; // ADR-0148, hub only.
+    TaskHistoryRecorded task_history_recorded = 122; // ADR-0148, hub only.
     // ADR-0086 Amendment B (t-947): the owner gave or withdrew a machine's standby grant (producer `hub`); the owner's full windows only.
     StandbyGrantChanged standby_grant_changed = 120;
     LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
@@ -825,4 +826,36 @@ message TaskFieldsChanged {
   TaskFields fields = 3;
   // Archive retention removed this already hidden task.
   bool purged = 4;
+}
+
+enum TaskHistoryKind {
+  TASK_HISTORY_KIND_UNSPECIFIED = 0;
+  TASK_HISTORY_KIND_CREATED = 1;
+  TASK_HISTORY_KIND_EDITED = 2;
+  TASK_HISTORY_KIND_CLAIMED = 3;
+  TASK_HISTORY_KIND_DISPATCHED = 4;
+  TASK_HISTORY_KIND_HANDED_OFF = 5;
+  TASK_HISTORY_KIND_RELEASED = 6;
+  TASK_HISTORY_KIND_COMPLETED = 7;
+  TASK_HISTORY_KIND_ACCEPTED = 8;
+  TASK_HISTORY_KIND_RETURNED = 9;
+  TASK_HISTORY_KIND_ARCHIVED = 10;
+  TASK_HISTORY_KIND_RESTORED = 11;
+  TASK_HISTORY_KIND_TAKEN_BACK = 12;
+  TASK_HISTORY_KIND_DISPATCH_FAILED = 13;
+}
+
+message TaskHistoryEntry {
+  TaskHistoryKind kind = 1;
+  uint64 at_ms = 2;
+  string actor_user_id = 3;
+  string actor_agent_id = 4; // hub-wide.
+  string assignee_agent_id = 5; // hub-wide.
+  string text = 6; // bounded untrusted report, summary or reason.
+}
+
+message TaskHistoryRecorded {
+  string project_id = 1;
+  string task_id = 2;
+  TaskHistoryEntry entry = 3;
 }

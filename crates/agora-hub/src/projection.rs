@@ -654,6 +654,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
         Body::TaskFieldsChanged(_) => return Err("task_fields_changed"),
+        Body::TaskHistoryRecorded(_) => return Err("task_history_recorded"),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
@@ -1742,6 +1743,7 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
+            Body::TaskHistoryRecorded(_) => {}
             Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);
                 if e.purged {
@@ -1896,6 +1898,13 @@ impl View {
     /// Rebuild from the whole log. Returns the view and the last position folded in, so a caller can continue
     /// from there with [`EventStore::events_after`].
     pub fn rebuild(store: &impl EventStore) -> Result<(Self, u64), StoreError> {
+        Self::rebuild_observing(store, |_| {})
+    }
+
+    pub(crate) fn rebuild_observing(
+        store: &impl EventStore,
+        mut observe: impl FnMut(&Event),
+    ) -> Result<(Self, u64), StoreError> {
         let mut view = Self::default();
         let mut pos = 0;
         let mut forged = false;
@@ -1915,6 +1924,7 @@ impl View {
                     if view.brings_back(&ev) {
                         view.remembered_at = pos;
                     }
+                    observe(&ev);
                     view.apply_at(pos, &ev);
                 }
             }

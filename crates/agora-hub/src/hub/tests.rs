@@ -2010,6 +2010,7 @@ mod hub_tests {
             let req = agora_protocol::v1::CommandRequest {
                 command: Some(agora_protocol::v1::command_request::Command::TaskDispatch(
                     agora_protocol::v1::TaskDispatch {
+                        replace_claim_revision: 0,
                         project_id: folded.clone(),
                         task_id: "t".into(),
                         agent_id: "a".into(),
@@ -2888,7 +2889,7 @@ mod hub_tests {
         let limit = error(refused);
         assert_eq!(limit["error"]["code"], "task.subtask_limit");
         assert_eq!(limit["error"]["params"]["limit"], 50);
-        assert_eq!(hub.view().1, before_finish + 2);
+        assert_eq!(hub.view().1, before_finish + 3);
         drop(hub);
 
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
@@ -2897,11 +2898,17 @@ mod hub_tests {
             .backlog
             .iter()
             .filter_map(|d| d.event.body.as_ref())
-            .filter(|body| matches!(body, Body::TaskChanged(_) | Body::TaskParentLinked(_)))
+            .filter(|body| {
+                matches!(
+                    body,
+                    Body::TaskChanged(_) | Body::TaskParentLinked(_) | Body::TaskHistoryRecorded(_)
+                )
+            })
             .collect();
         assert!(
-            matches!(&task_events[..], [Body::TaskChanged(task), Body::TaskParentLinked(link)]
-            if link.task_id == task.task_id && link.parent_task_id == root)
+            matches!(&task_events[..], [Body::TaskChanged(task), Body::TaskParentLinked(link), Body::TaskHistoryRecorded(history)]
+            if link.task_id == task.task_id && link.parent_task_id == root && history.task_id == task.task_id
+                && history.entry.as_ref().is_some_and(|entry| entry.kind() == v1::TaskHistoryKind::Created))
         );
         let (view, pos) = hub.view();
         assert_eq!(
@@ -2994,6 +3001,7 @@ mod hub_tests {
                 target_node: node.into(),
                 command: Some(v1::command_request::Command::TaskDispatch(
                     v1::TaskDispatch {
+                        replace_claim_revision: 0,
                         project_id: "p".into(),
                         task_id: task.into(),
                         agent_id: "a".into(),

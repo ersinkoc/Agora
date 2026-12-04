@@ -2940,6 +2940,65 @@ mod server_tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn failed_shared_dispatch_retries_the_same_claim_after_reconnect() {
+        struct ReleaseLink(Mutex<Vec<Value>>);
+        impl RemoteLink for ReleaseLink {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Err("node.offline".into()));
+            }
+
+            fn board(
+                &self,
+                agent: &str,
+                project: &str,
+                tool: &str,
+                arguments: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            ) {
+                assert_eq!((agent, project, tool), ("a", "p", "task_dispatch_release"));
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(arguments).unwrap());
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json: "{}".into(),
+                }));
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("dispatch-release-{}", std::process::id()));
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let given = crate::task_dispatch::Given {
+            agent: AgentId::new("a"),
+            task_id: "t-1".into(),
+            shared: true,
+            anchor: Some(crate::task_dispatch::DispatchAnchor {
+                project: "p".into(),
+                revision: 17,
+                previous: None,
+            }),
+        };
+        server.give_back(&given);
+        server.give_back(&given);
+        let link = Arc::new(ReleaseLink(Mutex::new(Vec::new())));
+        server.set_remote(link.clone());
+        server.hub_welcomed(&[agora_protocol::handshake::BOARD_HISTORY_V1.into()]);
+        assert_eq!(
+            *link.0.lock().unwrap(),
+            [json!({"task_id": "t-1", "claim_revision": "17"})]
+        );
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// ADR-0095: a hub board for tests: the hub's own broker, answering board tools as the agent named in the call.
     struct BoardLink(Mutex<Mesh>);
 

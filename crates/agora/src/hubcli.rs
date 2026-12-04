@@ -53,6 +53,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1,
     agora_protocol::handshake::BOARD_JOIN_V2,
     agora_protocol::handshake::BOARD_EDIT_V1,
+    agora_protocol::handshake::BOARD_HISTORY_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

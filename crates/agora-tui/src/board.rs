@@ -1485,6 +1485,7 @@ pub fn give_request(a: &AgentSnapshot, project_id: &str, task_id: &str) -> (Stri
     (
         a.node_id.clone(),
         Command::TaskDispatch(TaskDispatch {
+            replace_claim_revision: 0,
             project_id: project_id.to_string(),
             task_id: task_id.to_string(),
             agent_id: local(&a.agent_id).to_string(),
@@ -2759,6 +2760,7 @@ mod tests {
         assert_eq!(
             cmd,
             Command::TaskDispatch(TaskDispatch {
+                replace_claim_revision: 0,
                 project_id: "p1".into(),
                 task_id: "t1".into(),
                 agent_id: "agent-3".into(),

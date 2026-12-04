@@ -1,0 +1,12 @@
+{
+  "projectId": "x",
+  "taskId": "x",
+  "entry": {
+    "kind": "TASK_HISTORY_KIND_CREATED",
+    "atMs": "1",
+    "actorUserId": "x",
+    "actorAgentId": "x",
+    "assigneeAgentId": "x",
+    "text": "x"
+  }
+}

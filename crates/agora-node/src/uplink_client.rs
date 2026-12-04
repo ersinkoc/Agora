@@ -1205,6 +1205,7 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
         capabilities.push(agora_protocol::handshake::BOARD_EDIT_V1);
+        capabilities.push(agora_protocol::handshake::BOARD_HISTORY_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);

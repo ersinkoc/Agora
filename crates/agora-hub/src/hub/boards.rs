@@ -294,6 +294,13 @@ impl Hub {
         if !self.boards.github_board_ready(&g.view, &project, now_ms) {
             return Err(unavailable());
         }
+        use agora_protocol::v1::{board_edit::Edit, TaskHistoryKind as Kind};
+        let history_kind = match &edit {
+            Edit::Create(_) => Kind::Created,
+            Edit::Change(_) | Edit::Place(_) => Kind::Edited,
+            Edit::Archive(edit) if edit.archived => Kind::Archived,
+            Edit::Archive(_) => Kind::Restored,
+        };
         let restored = match &edit {
             agora_protocol::v1::board_edit::Edit::Archive(request) if !request.archived => g
                 .view
@@ -324,6 +331,18 @@ impl Hub {
                     if let Some(picked) = row.picked_up {
                         events.push(Body::TaskPickedUp(picked));
                     }
+                }
+                if !events.is_empty() {
+                    events.push(super::task_history::history(
+                        &project,
+                        &id,
+                        history_kind,
+                        now_ms,
+                        actor,
+                        "",
+                        "",
+                        "",
+                    ));
                 }
                 self.store_board(&mut g, &project, &key, events, (&[], None), now_ms)
                     .map_err(|_| {
@@ -532,6 +551,12 @@ impl Hub {
             answer.notices = notices;
             return answer;
         }
+        if call.tool == "task_dispatch_release" {
+            let mut answer =
+                self.release_failed_dispatch(&mut g, node, call, project, &key, now_ms);
+            answer.notices.extend(notices);
+            return answer;
+        }
         // ADR-0131: an idle agent's automatic pickup, answered by the hub alone (never by a node's own board).
         if call.tool == crate::task_pickup::TOOL {
             let mut a = self.take_next(&mut g, node, call, project, &key, now_ms);
@@ -571,11 +596,73 @@ impl Hub {
         // all of it or none (#517 review: a partly written change published one grant of a refused lease batch, and a failed undo
         // brought a refused claim back after a restart). Until then the board as it was is kept aside, to be put back.
         let before = crate::board::changes_board(tool).then(|| self.boards.checkpoint(project));
+        let dispatch_claim = (tool == "task_claim")
+            .then(|| serde_json::from_str::<serde_json::Value>(args).ok())
+            .flatten();
+        let task = dispatch_claim
+            .as_ref()
+            .and_then(|args| args["task_id"].as_str());
+        let replacement = task.and_then(|task| {
+            self.dispatch_refs.replacement(
+                &call.dispatch_ref,
+                node,
+                project,
+                task,
+                &call.from_agent,
+            )
+        });
+        let replace_argument = dispatch_claim
+            .as_ref()
+            .and_then(|args| args.get("replace_claim_revision"));
+        let mut replaced = None;
+        let mut replacement_events = Vec::new();
+        if replace_argument.is_some()
+            || replacement
+                .as_ref()
+                .is_some_and(|(revision, _)| *revision != 0)
+        {
+            let checked = (|| {
+                let task = task?;
+                let (expected, _) = replacement.as_ref()?;
+                let asked: u64 = replace_argument?.as_str()?.parse().ok()?;
+                if asked == 0 || asked != *expected {
+                    return None;
+                }
+                let row = g.view.tasks.get(&format!("{project}/{task}"))?;
+                let target = crate::projection::qualified(node, &call.from_agent);
+                let run = <[u8; 16]>::try_from(call.from_run_id.as_slice()).ok()?;
+                if row.board_revision != Some(*expected)
+                    || row.owner.is_empty()
+                    || row.owner == target
+                    || !g.view.agents.get(&target).is_some_and(|agent| {
+                        agent.running && agent.project_id == project && agent.run_id == Some(run)
+                    })
+                {
+                    return None;
+                }
+                let events = self.boards.take_back(project, task, &row.owner).ok()?;
+                Some((row.owner.clone(), events))
+            })();
+            let Some((owner, kept)) = checked else {
+                let mut answer = crate::board::answer(crate::board::Verdict::Done {
+                    result: crate::board::tool_error(
+                        agora_protocol::ErrorCode::ProtocolInvalidMessage,
+                        "field",
+                        "replace_claim_revision",
+                    ),
+                    is_error: true,
+                });
+                answer.notices = notices;
+                return answer;
+            };
+            replaced = task.map(|task| (task, owner));
+            replacement_events = kept;
+        }
         let mut a = self
             .boards
             .call(&g.view, node, &call.from_agent, project, tool, args, now_ms);
         a.notices.extend(notices);
-        if (subtask || github_report)
+        if (subtask || github_report || replaced.is_some())
             && !matches!(
                 a.verdict,
                 crate::board::Verdict::Done {
@@ -604,7 +691,49 @@ impl Hub {
             }
             return a;
         }
-        let mut events = std::mem::take(&mut a.events);
+        replacement_events.append(&mut a.events);
+        let mut events = replacement_events;
+        if let (Some(task), Some((_, user))) = (task, replacement) {
+            let agent = crate::projection::qualified(node, &call.from_agent);
+            let current_run = g
+                .view
+                .agents
+                .get(&agent)
+                .filter(|view| view.running && view.project_id == project)
+                .and_then(|view| view.run_id);
+            let dispatch_run = <[u8; 16]>::try_from(call.from_run_id.as_slice()).ok();
+            if current_run.is_some()
+                && current_run == dispatch_run
+                && events.iter().any(|e| {
+                    matches!(e, Body::TaskChanged(change)
+                if change.task_id == task && change.claimed_by_agent_id == agent && !change.done)
+                })
+            {
+                if let Some((_, displaced)) = &replaced {
+                    events.push(super::task_history::history(
+                        project,
+                        task,
+                        agora_protocol::v1::TaskHistoryKind::TakenBack,
+                        now_ms,
+                        &user,
+                        "",
+                        displaced,
+                        "",
+                    ));
+                }
+                events.push(super::task_history::history(
+                    project,
+                    task,
+                    agora_protocol::v1::TaskHistoryKind::Dispatched,
+                    now_ms,
+                    &user,
+                    "",
+                    &agent,
+                    "",
+                ));
+            }
+        }
+
         if self
             .bind_parent_for_report(&g, node, call, &events)
             .is_err()
@@ -616,6 +745,21 @@ impl Hub {
             answer.notices = a.notices;
             return answer;
         }
+        let earlier_note = replaced.as_ref().and_then(|(task, _)| {
+            g.task_history
+                .for_task(project, task)
+                .rev()
+                .find_map(|entry| {
+                    (!entry.text.is_empty()
+                        && matches!(
+                            entry.kind(),
+                            agora_protocol::v1::TaskHistoryKind::HandedOff
+                                | agora_protocol::v1::TaskHistoryKind::Released
+                        ))
+                    .then(|| entry.text.clone())
+                })
+        });
+        let mut claim_revision = None;
         if matches!(
             a.verdict,
             crate::board::Verdict::Done {
@@ -643,6 +787,10 @@ impl Hub {
                     assignment = None;
                 }
                 if let Some((index, owner)) = assignment {
+                    if tool == "task_claim" && !call.dispatch_ref.is_empty() {
+                        claim_revision = Some(g.hub_seq + index as u64 + 1);
+                    }
+
                     let previous = old.and_then(|t| t.anchor.clone());
                     let event = crate::task_anchor::capture(
                         &g.view,
@@ -713,6 +861,18 @@ impl Hub {
                         .insert(pending.delivery.delivery_id.clone(), pending);
                     // The durable queue owns delivery from now on, including if the giver disconnects.
                     a.handoff = None;
+                }
+                if let (
+                    Some(revision),
+                    crate::board::Verdict::Done {
+                        result,
+                        is_error: false,
+                    },
+                ) = (claim_revision, &mut a.verdict)
+                {
+                    *result = agora_mesh::mcp::ok_tool_result(&serde_json::json!({
+                        "ok": true, "claim_revision": revision.to_string(), "earlier_note": earlier_note,
+                    }));
                 }
                 a
             }
@@ -791,7 +951,7 @@ impl Hub {
                 )
             });
             if let (Some(run), Some(user)) = (run, user) {
-                row = Some(crate::dispatch_ref::row(
+                row = Some(crate::dispatch_ref::bound_row(
                     project,
                     task,
                     &crate::dispatch_ref::Provenance {
@@ -800,6 +960,7 @@ impl Hub {
                         run,
                         verified: false,
                     },
+                    &call.dispatch_ref,
                 ));
             }
         }

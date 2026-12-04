@@ -213,6 +213,8 @@ message CommandRequest {
     // next for a machine, to be signed by the owner's device; then the signed one. Answered by the hub itself, never sent to a node.
     StandbyGrantDraft standby_grant_draft = 180;
     StandbyGrantSet standby_grant_set = 181;
+    TaskRead task_read = 182; // ADR-0148, hub only.
+    TaskTakeBack task_take_back = 183; // ADR-0148, hub only.
   }
 }
 
@@ -323,6 +325,7 @@ message CommandOk {
     BoardEditResult board_edit = 79; // ADR-0148.
     // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.
     StandbyGrantDraftResult standby_grant_draft = 80;
+    TaskReadResult task_read = 81; // ADR-0148.
   }
 }
 
@@ -785,6 +788,9 @@ message TaskDispatch {
   // `task.dispatch_ref.v1` (a client's own value is replaced; none is written for an older node). Opaque to the node, which only carries
   // it into the claim it makes (`BoardCall.dispatch_ref`): never into `TaskDispatched`, the prompt, the agent or a log.
   bytes dispatch_ref = 5;
+  // ADR-0148: an authenticated owner's request to replace this exact shared claim. Zero opens an unclaimed task as before.
+  // Tag 6 is allocated to local_board_node_id in ADR-0095 Amendment A.
+  uint64 replace_claim_revision = 7;
 }
 
 // ADR-0095: what the node did with the prompt. `queued` and `queue_len` mean what they mean in `AgentPromptResult`.
@@ -1818,4 +1824,24 @@ message BoardTaskArchive {
 // The task the edit created or changed.
 message BoardEditResult {
   string task_id = 1;
+}
+
+// ADR-0148: reads a retained shared task, including its bounded recent history.
+message TaskRead {
+  string project_id = 1;
+  string task_id = 2;
+}
+
+message TaskReadResult {
+  string detail = 1;
+  repeated string depends_on = 2;
+  repeated TaskHistoryEntry history = 3; // oldest first, at most 100.
+  uint64 claim_revision = 4; // 0 if no current claim can be acted on.
+}
+
+// ADR-0148: the owner opens the exact claim observed in TaskRead. An assignment since then makes this stale.
+message TaskTakeBack {
+  string project_id = 1;
+  string task_id = 2;
+  uint64 claim_revision = 3;
 }

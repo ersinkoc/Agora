@@ -47,6 +47,8 @@ pub enum Route {
         delivery_id: String,
     },
     BoardEdit(v1::BoardEdit),
+    TaskRead(v1::TaskRead),
+    TaskTakeBack(v1::TaskTakeBack),
     TaskReviewRead(v1::TaskReviewRead),
     TaskReviewDecide(v1::TaskReviewDecide),
     /// ADR-0130: the owner's channel-notice settings and the bounded read of the notices; the hub's own.
@@ -111,8 +113,13 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
             // ADR-0148: people edit the shared board through an unscoped owner session.
-            && (!matches!(c, C::BoardEdit(_))
+            && (!matches!(c, C::BoardEdit(_) | C::TaskTakeBack(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0)
+                || (who.role == Role::Owner && who.projects.is_none()))
+            && (!matches!(c, C::TaskRead(_))
+                || (who.role == Role::Owner && who.projects.is_none())
+                || (who.role == Role::Member && scope.is_some()))
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
             && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
@@ -158,7 +165,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
         },
-        Some(C::BoardEdit(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
+            Route::TargetNotAllowed
+        }
+        Some(C::TaskRead(read)) => Route::TaskRead(read.clone()),
+        Some(C::TaskTakeBack(take)) => Route::TaskTakeBack(take.clone()),
         Some(C::BoardEdit(edit)) => Route::BoardEdit(edit.clone()),
         Some(C::TaskReviewRead(_) | C::TaskReviewDecide(_)) if names_a_node => {
             Route::TargetNotAllowed
@@ -1063,6 +1074,7 @@ mod tests {
             req(
                 "n1",
                 C::TaskDispatch(v1::TaskDispatch {
+                    replace_claim_revision: 0,
                     project_id: "p".into(),
                     task_id: "t".into(),
                     agent_id: "a".into(),

@@ -449,6 +449,7 @@ impl Scope {
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
             | Body::TaskFieldsChanged(_)
+            | Body::TaskHistoryRecorded(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
             | Body::GithubStateReported(_)
@@ -520,6 +521,17 @@ impl Scope {
 
     /// May this person send `command` to `node`? Only commands that name something in a granted project; everything about a whole
     /// machine, or that lists across machines, is the owner's.
+    pub(crate) fn has_shared_project(&self, project: &str) -> bool {
+        let project = agora_core::fold_project_id(project);
+        self.projects
+            .iter()
+            .any(|grant| split_key(grant).is_some_and(|(_, p)| p == project))
+    }
+
+    pub(crate) fn shared_agent_visible(&self, agent: &str, project: &str) -> bool {
+        split_key(agent).is_some_and(|(node, _)| self.projects.contains(&pq(node, project)))
+    }
+
     pub fn command_allowed(&self, node: &str, command: &C) -> bool {
         let q = |id: &str| qualified(node, id);
         match command {
@@ -546,6 +558,7 @@ impl Scope {
             // ADR-0150: whoever may watch the agent may read its last reply.
             C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
+            C::TaskRead(c) => self.has_shared_project(&c.project_id),
             C::LocalTaskReviewRead(c) => self.projects.contains(&pq(node, &c.project_id)),
             C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),

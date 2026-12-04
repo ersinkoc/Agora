@@ -29,6 +29,7 @@ mod boards;
 mod github_drafts;
 mod ingest;
 mod stream;
+mod task_history;
 mod tasks;
 
 /// Events a subscriber may have queued before it is considered too slow and dropped.
@@ -125,6 +126,8 @@ pub struct Subscription {
 
 struct Inner {
     view: View,
+    // Snapshot views never hold history rows. TaskRead reads this projection under the hub lock.
+    task_history: task_history::History,
     pos: u64,
     hub_seq: u64,
     handoffs: crate::handoff::Queue,
@@ -453,7 +456,8 @@ impl Hub {
     pub fn open_at(store: SqliteStore, now_ms: u64) -> Result<Self, StoreError> {
         // ADR-0086 Amendment B: what a program without the audit chain wrote meanwhile (an older Agora during an update) is linked first.
         store.link_late_audit()?;
-        let (view, pos) = View::rebuild(&store)?;
+        let mut task_history = task_history::History::default();
+        let (view, pos) = View::rebuild_observing(&store, |event| task_history.apply(event))?;
         let hub_seq = store.acked(RESERVED_HUB_ID)?;
         let handoffs = crate::handoff::load(&store)?;
         let task_notices = crate::task_notice::load(&store)?;
@@ -506,6 +510,7 @@ impl Hub {
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
                 view,
+                task_history,
                 pos,
                 hub_seq,
                 handoffs,
@@ -648,6 +653,8 @@ impl Hub {
             &d.agent_id,
             std::time::Instant::now(),
         )?;
+        self.dispatch_refs
+            .set_replacement(&reference, d.replace_claim_revision);
         d.dispatch_ref.clone_from(&reference);
         Some(reference)
     }
@@ -658,10 +665,10 @@ impl Hub {
         let outcome = match self.dispatch_refs.answered(reference, done) {
             crate::dispatch_ref::Answered::Nothing => Ok(()),
             crate::dispatch_ref::Answered::Verify { project, task } => {
-                crate::dispatch_ref::verify(self.store(), &project, &task)
+                crate::dispatch_ref::settle_bound(self.store(), &project, &task, reference, true)
             }
             crate::dispatch_ref::Answered::Drop { project, task } => {
-                crate::dispatch_ref::forget(self.store(), &project, &task)
+                crate::dispatch_ref::settle_bound(self.store(), &project, &task, reference, false)
             }
         };
         if let Err(e) = outcome {

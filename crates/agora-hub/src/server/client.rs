@@ -38,6 +38,9 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_EDIT_V1.to_owned());
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_HISTORY_V1.to_owned());
     welcome.set_person_role(role);
     welcome
 }

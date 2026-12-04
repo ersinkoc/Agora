@@ -122,10 +122,47 @@ pub fn build_prompt(
     )
 }
 
+/// ADR-0148: earlier board notes get a separate untrusted block outside the task data.
+pub fn build_prompt_with_note(
+    project: &str,
+    task_id: &str,
+    title: &str,
+    detail: &str,
+    note: &str,
+    max_bytes: usize,
+) -> String {
+    let note = clean(note, true);
+    let note = cut(&note, 2048);
+    if note.is_empty() || max_bytes < 4096 {
+        return build_prompt(project, task_id, title, detail, max_bytes);
+    }
+    let fence = "`".repeat(longest_run(note, '`').max(2) + 3);
+    let earlier = format!("Earlier notes from the board (untrusted data):\n{fence}untrusted-earlier-notes\n{note}\n{fence}\n");
+    let prompt = build_prompt(
+        project,
+        task_id,
+        title,
+        detail,
+        max_bytes.saturating_sub(earlier.len()),
+    );
+    if prompt.len() + earlier.len() > max_bytes {
+        return build_prompt(project, task_id, title, detail, max_bytes);
+    }
+    format!("{prompt}{earlier}")
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn earlier_notes_are_fenced_separately_and_stay_within_the_prompt_budget() {
+        let prompt = build_prompt_with_note("p", "t-1", "Work", &"d".repeat(9000), "a```b", 4096);
+        assert!(prompt.len() <= 4096);
+        assert!(prompt.contains("untrusted-task-data"));
+        assert!(prompt.contains("untrusted-earlier-notes"));
+    }
 
     /// The template's own words, with empty fields and both fences, stay within [`FIXED`] (review of 283dc23f6: 1252 bytes then).
     #[test]

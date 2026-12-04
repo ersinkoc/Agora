@@ -1843,6 +1843,33 @@ impl Boards {
             && (nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms))
     }
 
+    pub(crate) fn board_task(
+        &self,
+        project: &str,
+        task: &str,
+    ) -> Result<agora_mesh::broker::TaskEntry, Error> {
+        self.by_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?
+            .board_task(project, task)
+    }
+
+    pub(crate) fn take_back(
+        &self,
+        project: &str,
+        task: &str,
+        owner: &str,
+    ) -> Result<Vec<Body>, Error> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = boards
+            .get_mut(project)
+            .ok_or_else(|| Error::new(ErrorCode::TaskNotFound).with("task_id", task))?;
+        mesh.take_back(project, task, &AgentId::new(owner))?;
+        Ok(mesh.take_events())
+    }
+
     pub(crate) fn edit_board(
         &self,
         view: &View,

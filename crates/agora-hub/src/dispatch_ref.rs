@@ -40,6 +40,7 @@ struct Issued {
     agent: String,
     at: Instant,
     consumed: bool,
+    replace_claim_revision: u64,
 }
 
 /// What the node's answer to a routed dispatch means for its claim's provenance.
@@ -88,9 +89,40 @@ impl DispatchRefs {
                 agent: agent.to_string(),
                 at: now,
                 consumed: false,
+                replace_claim_revision: 0,
             },
         );
         Some(reference)
+    }
+
+    pub(crate) fn set_replacement(&self, reference: &[u8], revision: u64) {
+        if let Some(record) = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(reference)
+        {
+            record.replace_claim_revision = revision;
+        }
+    }
+
+    pub(crate) fn replacement(
+        &self,
+        reference: &[u8],
+        node: &str,
+        project: &str,
+        task: &str,
+        agent: &str,
+    ) -> Option<(u64, String)> {
+        let issued = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let record = issued.get(reference)?;
+        (!record.consumed
+            && record.node == node
+            && record.project == project
+            && record.task == task
+            && record.agent == agent
+            && record.at.elapsed() < ISSUED_FOR)
+            .then(|| (record.replace_claim_revision, record.user.clone()))
     }
 
     /// The claim of `agent` of `node` on `task` of `project` carries `reference`: the person it names, once, when every part matches;
@@ -170,6 +202,60 @@ pub fn row(project: &str, task: &str, p: &Provenance) -> (String, Vec<u8>) {
     let run: String = p.run.iter().map(|b| format!("{b:02x}")).collect();
     let v = json!({"project": project, "task": task, "user": p.user, "agent": p.agent, "run": run, "verified": p.verified});
     (key(project, task), v.to_string().into_bytes())
+}
+
+fn reference_digest(reference: &[u8]) -> String {
+    Sha256::digest(reference)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Only a digest of the reference is kept. A reply for an earlier assignment cannot settle
+/// provenance written by a later dispatch, even if both name the same task and agent.
+pub(crate) fn bound_row(
+    project: &str,
+    task: &str,
+    p: &Provenance,
+    reference: &[u8],
+) -> (String, Vec<u8>) {
+    let (key, bytes) = row(project, task, p);
+    let mut value: Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    value["dispatch_digest"] = json!(reference_digest(reference));
+    (key, value.to_string().into_bytes())
+}
+
+pub(crate) fn settle_bound(
+    store: &SqliteStore,
+    project: &str,
+    task: &str,
+    reference: &[u8],
+    done: bool,
+) -> Result<(), StoreError> {
+    use rusqlite::OptionalExtension;
+    let key = key(project, task);
+    let mut conn = store.lock()?;
+    let tx = crate::store::write_tx(&mut conn)?;
+    let bytes: Option<Vec<u8>> = tx
+        .query_row("SELECT value FROM settings WHERE key=?1", [&key], |r| {
+            r.get(0)
+        })
+        .optional()?;
+    if let Some(mut value) = bytes.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) {
+        if value["dispatch_digest"].as_str() == Some(reference_digest(reference).as_str()) {
+            if done {
+                value["verified"] = json!(true);
+                tx.execute(
+                    "UPDATE settings SET value=?2 WHERE key=?1",
+                    rusqlite::params![key, value.to_string().into_bytes()],
+                )?;
+            } else {
+                tx.execute("DELETE FROM settings WHERE key=?1", [key])?;
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 /// `task`'s provenance in `project`, if one is kept.
@@ -307,6 +393,26 @@ mod tests {
         forget(&s, "p", "t1").unwrap();
         assert_eq!(get(&s, "p", "t1").unwrap(), None);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn late_answer_cannot_settle_the_replacement_claims_provenance() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let new = Provenance {
+            user: "second".into(),
+            agent: "n/a".into(),
+            run: [7; 16],
+            verified: false,
+        };
+        let earlier = [1; REF_LEN];
+        let current = [2; REF_LEN];
+        let (key, bytes) = bound_row("p", "t1", &new, &current);
+        store.set_setting(&key, &bytes).unwrap();
+        settle_bound(&store, "p", "t1", &earlier, true).unwrap();
+        settle_bound(&store, "p", "t1", &earlier, false).unwrap();
+        assert_eq!(get(&store, "p", "t1").unwrap(), Some(new));
+        settle_bound(&store, "p", "t1", &current, true).unwrap();
+        assert!(get(&store, "p", "t1").unwrap().unwrap().verified);
     }
 
     #[test]

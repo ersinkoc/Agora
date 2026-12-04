@@ -400,6 +400,31 @@ impl Mesh {
         Ok(())
     }
 
+    /// The retained row belongs to this project, including genuinely archived rows.
+    pub fn board_task(&self, project: &str, task: &str) -> Result<super::TaskEntry, Error> {
+        let id = TaskId::new(task);
+        self.board_row(project, &id).map(|row| self.entry(&id, row))
+    }
+
+    pub fn take_back(&mut self, project: &str, task: &str, owner: &AgentId) -> Result<(), Error> {
+        let id = TaskId::new(task);
+        self.board_row(project, &id)?;
+        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        if !matches!(row.task.state(), TaskState::Claimed(_)) {
+            return Err(invalid("task_state"));
+        }
+        row.task
+            .release(owner)
+            .map_err(|_| super::MeshError::NotTaskOwner(task.to_owned()).to_error(&self.limits))?;
+        if let Some(fields) = row.fields.as_mut() {
+            fields.release_reason.clear();
+            fields.released_by.clear();
+        }
+        self.task_changed(&id);
+        self.emit_task_fields(&id);
+        Ok(())
+    }
+
     pub fn give_back(&mut self, by: &AgentId, task: &str, raw: &str) -> Result<(), Error> {
         if task.is_empty() || task.len() > 128 {
             return Err(invalid("task_id"));

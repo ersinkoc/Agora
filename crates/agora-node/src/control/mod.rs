@@ -548,6 +548,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0150: answered once the node reads replies (step 2 of t-946).
         Cmd::AgentLastReply(_) => "agent.last_reply",
         Cmd::BoardEdit(_) => "task.board_edit",
+        Cmd::TaskRead(_) => "task.read",
+        Cmd::TaskTakeBack(_) => "task.take_back",
         Cmd::LocalTaskReviewRead(_) => "board.local_review.read",
         Cmd::LocalTaskReviewDecide(_) => "board.local_review.decide",
         // ADR-0086 step 2 (M3.9): the window's draft and publish are the hub's; the offer is answered once the node keeps a record.

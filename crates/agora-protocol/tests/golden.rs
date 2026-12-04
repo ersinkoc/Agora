@@ -428,3 +428,36 @@ fn board_edit_wrapper_fixtures_use_the_reserved_tags() {
         assert_eq!(decoded, value, "{stem}");
     }
 }
+
+#[test]
+fn task_history_uses_additive_command_and_event_fields() {
+    let root = dir().join("../board-task-history");
+    let pool = pool();
+    for (message, variant, field, tag) in [
+        ("CommandRequest", "read", "task_read", 182),
+        ("CommandRequest", "take-back", "task_take_back", 183),
+        ("CommandOk", "detail", "task_read", 81),
+        ("TaskDispatch", "replace", "replace_claim_revision", 7),
+        ("Event", "recorded", "task_history_recorded", 122),
+    ] {
+        let name = format!("agora.v1.{message}");
+        let stem = format!("{name}.{variant}");
+        let desc = pool.get_message_by_name(&name).expect("message");
+        let field = desc.get_field_by_name(field).expect("field");
+        assert_eq!(field.number(), tag);
+        let json = std::fs::read_to_string(root.join(format!("{stem}.json"))).expect("JSON");
+        let mut reader = serde_json::Deserializer::from_str(&json);
+        let value = DynamicMessage::deserialize(desc.clone(), &mut reader).expect("fixture");
+        assert!(value.has_field(&field));
+        let bytes = value.encode_to_vec();
+        let file = root.join(format!("{stem}.bin"));
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !file.exists() {
+            std::fs::write(&file, &bytes).expect("write fixture");
+        }
+        assert_eq!(std::fs::read(file).expect("binary fixture"), bytes);
+        assert_eq!(
+            DynamicMessage::decode(desc, bytes.as_slice()).expect("decode"),
+            value
+        );
+    }
+}

@@ -101,3 +101,9 @@ unscoped owner. A node cannot publish a shared-board metadata event. The authori
 keeps up to 5,000 archived cards. It preserves rows referenced from other retained cards and indicates an archived unfinished
 dependency on the active card. The node relays an agent's give-back to a supporting shared board after redacting known secrets
 in the reason.
+
+## Shared history and claim control
+
+`TaskRead` takes command tag 182 and result tag 81. `TaskTakeBack` takes command tag 183. `TaskHistoryRecorded`
+takes event tag 122. The reassignment revision is `TaskDispatch.replace_claim_revision` (7). Tag 6 is left for
+`local_board_node_id` as designed in ADR-0095 Amendment A.

@@ -222,7 +222,7 @@ impl Hub {
         g: &mut Inner,
         project: &str,
         key: &str,
-        bodies: Vec<Body>,
+        mut bodies: Vec<Body>,
         (settings, remove): (&[(String, Vec<u8>)], Option<&str>),
         now_ms: u64,
     ) -> Result<(), StoreError> {
@@ -234,6 +234,7 @@ impl Hub {
         let all: Vec<(&str, &[u8])> = std::iter::once((key, snapshot.as_slice()))
             .chain(settings.iter().map(|(k, v)| (k.as_str(), v.as_slice())))
             .collect();
+        bodies.extend(self.board_history(&g.view, project, &bodies, now_ms));
         self.store_hub_events(g, bodies, &all, remove, now_ms)
     }
 
@@ -327,6 +328,7 @@ impl Hub {
             (key, before)
         });
         g.view.apply_at(d.pos, &d.event);
+        g.task_history.apply(&d.event);
         if let Some((key, before)) = state_of {
             let after = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));
             if after != before {

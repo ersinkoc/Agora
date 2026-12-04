@@ -1455,6 +1455,7 @@ mod tests {
 
     fn dispatch(agent: &str) -> Cmd {
         Cmd::TaskDispatch(v1::TaskDispatch {
+            replace_claim_revision: 0,
             agent_id: agent.into(),
             ..Default::default()
         })

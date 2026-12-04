@@ -76,6 +76,7 @@ impl MeshServer {
             renewal_writer: Mutex::new(None),
             ids_file,
             dispatches: crate::task_dispatch::Dispatches::default(),
+            failed_dispatches: Arc::default(),
             notices: Arc::new(crate::mesh_notice::Notices::default()),
         })
     }
@@ -405,6 +406,20 @@ impl MeshServer {
                 .any(|c| c == agora_protocol::handshake::BOARD_TAKE_NEXT_V1),
             Ordering::Release,
         );
+        if capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::BOARD_HISTORY_V1)
+        {
+            let pending = std::mem::take(
+                &mut *self
+                    .failed_dispatches
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
+            );
+            for given in &pending {
+                self.give_back(given);
+            }
+        }
     }
 
     pub(crate) fn hub_disconnected(&self) {
@@ -1147,11 +1162,46 @@ impl MeshServer {
             .collect()
     }
 
-    /// ADR-0095: gives back the task of a dispatch whose prompt never reached its agent, when it is on the node's own broker (the shared
-    /// board has no release: there it stays the agent's).
+    /// Give back the exact claim of a failed dispatch. Shared failures are retried on reconnection.
     pub fn give_back(&self, given: &crate::task_dispatch::Given) {
         if !given.shared {
             self.dispatch_release_with_anchor(&given.agent, &given.task_id, given.anchor.as_ref());
+            return;
+        }
+        let Some(claim) = &given.anchor else { return };
+        let queue = Arc::clone(&self.failed_dispatches);
+        let pending = given.clone();
+        let defer = move || {
+            const MAX_FAILED_DISPATCHES: usize = 128;
+            let mut rows = queue.lock().unwrap_or_else(|e| e.into_inner());
+            if !rows.contains(&pending) {
+                if rows.len() == MAX_FAILED_DISPATCHES {
+                    rows.remove(0);
+                }
+                rows.push(pending);
+            }
+        };
+        let link = self
+            .remote
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(link) = link {
+            let args =
+                json!({"task_id": given.task_id, "claim_revision": claim.revision.to_string()});
+            link.board(
+                given.agent.as_str(),
+                &claim.project,
+                "task_dispatch_release",
+                &args.to_string(),
+                Box::new(move |result| {
+                    if result.is_err() {
+                        defer();
+                    }
+                }),
+            );
+        } else {
+            defer();
         }
     }
 
@@ -1239,6 +1289,17 @@ impl MeshServer {
         task_id: &str,
         dispatch: Option<(&[u8], [u8; 16])>,
     ) -> Result<DispatchClaim, agora_protocol::Error> {
+        self.dispatch_claim_at(project, agent, task_id, dispatch, 0)
+    }
+
+    pub(crate) fn dispatch_claim_at(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        task_id: &str,
+        dispatch: Option<(&[u8], [u8; 16])>,
+        replace_revision: u64,
+    ) -> Result<DispatchClaim, agora_protocol::Error> {
         let project = agora_core::fold_project_id(project);
         let project = project.as_ref();
         let limits = {
@@ -1252,6 +1313,10 @@ impl MeshServer {
             m.limits()
         };
         let local = || {
+            if replace_revision != 0 {
+                return Err(board_unavailable(project));
+            }
+
             let claim = |m: &mut Mesh| {
                 m.dispatch(project, agent, task_id)
                     .map(|prompt| DispatchClaim {
@@ -1324,7 +1389,12 @@ impl MeshServer {
             .ok_or_else(|| {
                 agora_mesh::broker::MeshError::TaskUnknown(task_id.to_string()).to_error(&limits)
             })?;
-        if task.get("status").and_then(Value::as_str) != Some("open") {
+        let wanted = if replace_revision == 0 {
+            "open"
+        } else {
+            "claimed"
+        };
+        if task.get("status").and_then(Value::as_str) != Some(wanted) {
             return Err(
                 agora_mesh::broker::MeshError::TaskNotOpen(task_id.to_string()).to_error(&limits),
             );
@@ -1336,7 +1406,14 @@ impl MeshServer {
                 .to_string()
         };
         let (title, detail) = (text("title"), text("detail"));
-        let claim_args = json!({ "task_id": task_id }).to_string();
+        let mut args = json!({ "task_id": task_id });
+        if replace_revision != 0 {
+            if dispatch.is_none() {
+                return Err(board_unavailable(project));
+            }
+            args["replace_claim_revision"] = json!(replace_revision.to_string());
+        }
+        let claim_args = args.to_string();
         let claimed = match dispatch {
             Some((reference, run)) => self.board_route(project, |link, done| {
                 link.claim_dispatched(agent.as_str(), project, &claim_args, run, reference, done)
@@ -1345,24 +1422,40 @@ impl MeshServer {
                 link.board(agent.as_str(), project, "task_claim", &claim_args, done)
             }),
         };
-        match claimed {
+        let (anchor, earlier_note) = match claimed {
             BoardRoute::Shared(v) => {
-                answer(&v)?;
+                let reply: Value = serde_json::from_str(&answer(&v)?).unwrap_or_default();
+                let anchor = reply["claim_revision"]
+                    .as_str()
+                    .and_then(|revision| revision.parse().ok())
+                    .map(|revision| crate::task_dispatch::DispatchAnchor {
+                        project: project.to_owned(),
+                        revision,
+                        previous: None,
+                    });
+                (
+                    anchor,
+                    reply["earlier_note"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
             }
             // The hub said the project is no longer shared between the two calls: the node's broker holds it now.
             BoardRoute::Local => return local(),
             BoardRoute::Unavailable => return Err(board_unavailable(project)),
-        }
+        };
         Ok(DispatchClaim {
-            prompt: agora_mesh::dispatch::build_prompt(
+            prompt: agora_mesh::dispatch::build_prompt_with_note(
                 project,
                 task_id,
                 &title,
                 &detail,
+                &earlier_note,
                 limits.max_body_bytes,
             ),
             shared: true,
-            anchor: None,
+            anchor,
         })
     }
 

@@ -2632,3 +2632,22 @@ an Open card. Archiving requires an Open or Done card. A create returns its new 
 `TaskFields.waits_on_archived` (8) signals that a retained unfinished dependency still blocks the card.
 `TaskFieldsChanged.purged` (4) marks an archived row removed by retention. The hub stores the board and its events in the same
 transaction. The shared board budgets and give-back tool are described in [Mesh tools](mesh-tools.md#shared-board-adr-0039).
+
+### Shared task detail, history and claim control (ADR-0148)
+
+`board.history.v1` advertises `TaskRead` (182, result 81) and `TaskTakeBack` (183, empty success). They name a shared
+project and task without a target node. An unscoped owner can read a retained card. A member must have the project grant
+before the hub looks up the card. The member gets no history identity or report text for an ungranted agent machine.
+Task history is recorded by the hub as `TaskHistoryRecorded` (122) in the board's transaction, and moves with the
+event log in an export. Reads carry up to 100 recent entries per card from up to 1,024 entries per project, with text
+limited to 2 KiB per entry. History is recent card activity. The hub audit trail keeps authoritative command records
+separately. A member also gets an empty agent identity and report text when the agent has no machine-qualified identity.
+Task detail is untrusted text and is limited to 16 KiB.
+
+Only an unscoped owner can take back a claim or use a nonzero `TaskDispatch.replace_claim_revision` (7). The hub checks
+the observed claim revision before the board can change. For reassignment, the target node must negotiate
+`board.history.v1` and the target agent must have a live matching run in the same project. The hub binds the requested
+revision to its dispatch reference. The node builds the prompt with earlier notes in their own untrusted block.
+A confirmed prompt failure sends back the exact shared claim revision. The node retries failed notifications on reconnect
+while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
+of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.

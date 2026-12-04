@@ -1,0 +1,779 @@
+//! Shared task detail, claim control and the board's bounded history view (ADR-0148).
+
+use super::*;
+use agora_mesh::broker::TaskStatus;
+use agora_protocol::v1::{
+    TaskHistoryEntry, TaskHistoryKind as Kind, TaskHistoryRecorded, TaskRead, TaskReadResult,
+    TaskReviewState, TaskTakeBack,
+};
+use agora_protocol::{Error, ErrorCode};
+
+use std::collections::{BTreeMap, VecDeque};
+
+const PER_TASK: usize = 100;
+const PER_BOARD: usize = 1024;
+
+#[derive(Default, Debug, PartialEq)]
+pub(super) struct History(BTreeMap<String, VecDeque<(String, TaskHistoryEntry)>>);
+
+impl History {
+    pub(super) fn apply(&mut self, event: &Event) {
+        let Some(Body::TaskHistoryRecorded(record)) = &event.body else {
+            return;
+        };
+        if event.producer_id != RESERVED_HUB_ID {
+            return;
+        }
+        let Some(entry) = &record.entry else { return };
+        let rows = self.0.entry(record.project_id.clone()).or_default();
+        if rows.iter().filter(|(id, _)| id == &record.task_id).count() >= PER_TASK {
+            if let Some(index) = rows.iter().position(|(id, _)| id == &record.task_id) {
+                rows.remove(index);
+            }
+        }
+        if rows.len() >= PER_BOARD {
+            rows.pop_front();
+        }
+        rows.push_back((record.task_id.clone(), entry.clone()));
+    }
+
+    pub(super) fn for_task<'a>(
+        &'a self,
+        project: &str,
+        task: &'a str,
+    ) -> impl DoubleEndedIterator<Item = &'a TaskHistoryEntry> {
+        self.0
+            .get(project)
+            .into_iter()
+            .flat_map(|rows| rows.iter())
+            .filter(move |(id, _)| id == task)
+            .map(|(_, entry)| entry)
+    }
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+fn missing(task: &str) -> Error {
+    Error::new(ErrorCode::TaskNotFound).with("task_id", task)
+}
+
+fn board_error() -> Error {
+    Error::new(ErrorCode::Internal).with("incident_id", "board.store")
+}
+
+fn ids(project: &str, task: &str) -> Result<(), Error> {
+    if project.is_empty() {
+        return Err(invalid("project_id"));
+    }
+    if task.is_empty() || task.len() > 128 {
+        return Err(invalid("task_id"));
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn history(
+    project: &str,
+    task: &str,
+    kind: Kind,
+    at_ms: u64,
+    user: &str,
+    agent: &str,
+    assignee: &str,
+    text: &str,
+) -> Body {
+    // The full report remains in Review. Keep the read comfortably below the frame limit.
+    let mut text = agora_core::text::visible(text);
+    text.truncate(text.floor_char_boundary(2048));
+    Body::TaskHistoryRecorded(TaskHistoryRecorded {
+        project_id: project.to_owned(),
+        task_id: task.to_owned(),
+        entry: Some(TaskHistoryEntry {
+            kind: kind as i32,
+            at_ms,
+            actor_user_id: user.to_owned(),
+            actor_agent_id: agent.to_owned(),
+            assignee_agent_id: assignee.to_owned(),
+            text,
+        }),
+    })
+}
+
+impl Hub {
+    pub(crate) fn task_read(
+        &self,
+        request: &TaskRead,
+        scope: Option<&crate::scope::Scope>,
+        now_ms: u64,
+    ) -> Result<TaskReadResult, Error> {
+        ids(&request.project_id, &request.task_id)?;
+        let project = agora_core::fold_project_id(&request.project_id);
+        if scope.is_some_and(|scope| !scope.has_shared_project(&project)) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "TaskRead"));
+        }
+        let mut g = self.lock();
+        let (_, notices) = self.restore_board(&mut g, &project, now_ms)?;
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        let task = self.boards.board_task(&project, &request.task_id)?;
+        let mut rows: Vec<_> = g
+            .task_history
+            .for_task(&project, &request.task_id)
+            .cloned()
+            .collect();
+        if let Some(scope) = scope {
+            for entry in &mut rows {
+                for agent in [&mut entry.actor_agent_id, &mut entry.assignee_agent_id] {
+                    if !agent.is_empty() && !scope.shared_agent_visible(agent, &project) {
+                        agent.clear();
+                        entry.text.clear();
+                    }
+                }
+            }
+        }
+        let claim_revision = if scope.is_none() && task.status == TaskStatus::Claimed {
+            g.view
+                .tasks
+                .get(&format!("{project}/{}", request.task_id))
+                .and_then(|row| row.board_revision)
+                .unwrap_or_default()
+        } else {
+            0
+        };
+        let mut detail = agora_core::text::visible(&task.detail);
+        detail.truncate(detail.floor_char_boundary(16 * 1024));
+        Ok(TaskReadResult {
+            detail,
+            depends_on: task
+                .depends_on
+                .into_iter()
+                .map(|id| id.as_str().to_owned())
+                .collect(),
+            history: rows,
+            claim_revision,
+        })
+    }
+
+    pub(crate) fn task_take_back(
+        &self,
+        actor: &str,
+        request: &TaskTakeBack,
+        now_ms: u64,
+    ) -> Result<(), Error> {
+        ids(&request.project_id, &request.task_id)?;
+        let project = agora_core::fold_project_id(&request.project_id);
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return Err(
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
+            );
+        }
+        let (key, notices) = self.restore_board(&mut g, &project, now_ms)?;
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        if !self.boards.github_board_ready(&g.view, &project, now_ms) {
+            return Err(
+                Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref())
+            );
+        }
+        let row = g
+            .view
+            .tasks
+            .get(&format!("{project}/{}", request.task_id))
+            .filter(|row| row.board_revision.is_some())
+            .ok_or_else(|| missing(&request.task_id))?;
+        let owner = row.owner.clone();
+        let entry = history(
+            &project,
+            &request.task_id,
+            Kind::TakenBack,
+            now_ms,
+            actor,
+            "",
+            &owner,
+            "",
+        );
+        self.release_shared_claim(
+            &mut g,
+            &project,
+            &key,
+            &request.task_id,
+            &owner,
+            request.claim_revision,
+            entry,
+            now_ms,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn release_shared_claim(
+        &self,
+        g: &mut Inner,
+        project: &str,
+        key: &str,
+        task: &str,
+        owner: &str,
+        claim_revision: u64,
+        entry: Body,
+        now_ms: u64,
+    ) -> Result<(), Error> {
+        let row = g
+            .view
+            .tasks
+            .get(&format!("{project}/{task}"))
+            .filter(|row| row.board_revision.is_some())
+            .ok_or_else(|| missing(task))?;
+        if row.owner.is_empty() || row.done {
+            return Err(invalid("task_state"));
+        }
+        if row.owner != owner {
+            return Err(Error::new(ErrorCode::TaskNotOwner).with("task_id", task));
+        }
+        if claim_revision == 0 || row.board_revision != Some(claim_revision) {
+            return Err(invalid("claim_revision"));
+        }
+        let before = self.boards.checkpoint(project);
+        let mut events = self.boards.take_back(project, task, owner)?;
+        if matches!(&entry, Body::TaskHistoryRecorded(record) if record.entry.as_ref().is_some_and(|entry| matches!(entry.kind(), Kind::TakenBack | Kind::DispatchFailed)))
+        {
+            events.push(crate::task_anchor::change(project, task, None));
+        }
+        events.push(entry);
+        if self
+            .store_board(
+                g,
+                project,
+                key,
+                events,
+                (&[], Some(&crate::dispatch_ref::key(project, task))),
+                now_ms,
+            )
+            .is_err()
+        {
+            self.boards.restore(project, before);
+            return Err(board_error());
+        }
+        Ok(())
+    }
+
+    pub(super) fn release_failed_dispatch(
+        &self,
+        g: &mut Inner,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        project: &str,
+        key: &str,
+        now_ms: u64,
+    ) -> crate::board::Answer {
+        let result = (|| {
+            let args = serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                .map_err(|_| invalid("arguments_json"))?;
+            let task = args["task_id"].as_str().ok_or_else(|| invalid("task_id"))?;
+            ids(project, task)?;
+            let revision = args["claim_revision"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| invalid("claim_revision"))?;
+            let agent = crate::projection::qualified(node, &call.from_agent);
+            if !g
+                .view
+                .agents
+                .get(&agent)
+                .is_some_and(|agent| agent.project_id == project)
+            {
+                return Err(missing(task));
+            }
+            let entry = history(
+                project,
+                task,
+                Kind::DispatchFailed,
+                now_ms,
+                "",
+                &agent,
+                "",
+                "",
+            );
+            self.release_shared_claim(g, project, key, task, &agent, revision, entry, now_ms)
+        })();
+        let is_error = result.is_err();
+        let result = match result {
+            Ok(()) => agora_mesh::mcp::ok_tool_result(&serde_json::json!({"ok":true})),
+            Err(e) => agora_mesh::mcp::protocol_error_result(&e),
+        };
+        crate::board::answer(crate::board::Verdict::Done { result, is_error })
+    }
+
+    /// Build audit history from transitions the board actually took. Owner edits and guarded releases
+    /// include a more specific history entry in the same transaction.
+    pub(super) fn board_history(
+        &self,
+        view: &View,
+        project: &str,
+        events: &[Body],
+        now_ms: u64,
+    ) -> Vec<Body> {
+        let noted: std::collections::BTreeSet<_> = events
+            .iter()
+            .filter_map(|body| match body {
+                Body::TaskHistoryRecorded(event) => Some(event.task_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let mut rows = Vec::new();
+        let mut observed = std::collections::BTreeMap::new();
+        for body in events {
+            match body {
+                Body::TaskHistoryRecorded(_) => {}
+                Body::TaskChanged(change) if !noted.contains(change.task_id.as_str()) => {
+                    let before = view
+                        .tasks
+                        .get(&format!("{project}/{}", change.task_id))
+                        .filter(|row| row.board_revision.is_some());
+                    let prior = observed
+                        .insert(
+                            change.task_id.as_str(),
+                            (change.claimed_by_agent_id.as_str(), change.done),
+                        )
+                        .or_else(|| before.map(|row| (row.owner.as_str(), row.done)));
+                    let actor = change.claimed_by_agent_id.as_str();
+                    let kind = match prior {
+                        None if actor.is_empty() => Kind::Created,
+                        None => Kind::Claimed,
+                        Some((_, false)) if change.done => Kind::Completed,
+                        Some((old, _)) if !old.is_empty() && actor.is_empty() => Kind::Released,
+                        Some((old, _)) if old != actor => Kind::Claimed,
+                        _ => continue,
+                    };
+                    let row = matches!(kind, Kind::Created | Kind::Completed | Kind::Released)
+                        .then(|| self.boards.board_task(project, &change.task_id).ok())
+                        .flatten();
+                    let actor = match kind {
+                        Kind::Released => prior.map_or("", |(owner, _)| owner),
+                        Kind::Created => row
+                            .as_ref()
+                            .and_then(|r| r.creator.as_ref())
+                            .map_or("", |a| a.as_str()),
+                        _ => actor,
+                    };
+                    let text = row
+                        .as_ref()
+                        .and_then(|r| {
+                            if kind == Kind::Released {
+                                r.fields.as_ref().map(|f| f.release_reason.as_str())
+                            } else {
+                                r.summary.as_deref()
+                            }
+                        })
+                        .unwrap_or_default();
+                    // Review emits its own acceptance/return event with the person's identity.
+                    if events.iter().any(|e| matches!(e, Body::TaskReviewChanged(e)
+                        if e.task_id == change.task_id && e.review.as_ref().is_some_and(|review|
+                        matches!(review.state(), TaskReviewState::Accepted | TaskReviewState::Returned))))
+                    {
+                        continue;
+                    }
+                    rows.push(history(
+                        project,
+                        &change.task_id,
+                        kind,
+                        now_ms,
+                        "",
+                        actor,
+                        "",
+                        text,
+                    ));
+                }
+                Body::TaskReviewChanged(change) => {
+                    let Some(review) = &change.review else {
+                        continue;
+                    };
+                    if view
+                        .task_reviews
+                        .get(&format!("{project}/{}", change.task_id))
+                        == Some(review)
+                    {
+                        continue;
+                    }
+                    let (kind, text) = match review.state() {
+                        TaskReviewState::Pending => (
+                            Kind::Completed,
+                            self.boards
+                                .board_task(project, &change.task_id)
+                                .ok()
+                                .and_then(|task| task.summary)
+                                .unwrap_or_default(),
+                        ),
+                        TaskReviewState::Accepted => (Kind::Accepted, String::new()),
+                        TaskReviewState::Returned => (Kind::Returned, String::new()),
+                        TaskReviewState::Unspecified => continue,
+                    };
+                    rows.push(history(
+                        project,
+                        &change.task_id,
+                        kind,
+                        now_ms,
+                        &review.reviewer_id,
+                        &review.reporting_agent_id,
+                        "",
+                        &text,
+                    ));
+                }
+                Body::HandoffCreated(change) if !change.task_id.is_empty() => {
+                    rows.push(history(
+                        project,
+                        &change.task_id,
+                        Kind::HandedOff,
+                        now_ms,
+                        "",
+                        &change.from_agent_id,
+                        &change.to_agent_id,
+                        &change.summary,
+                    ));
+                }
+                Body::TaskFieldsChanged(change)
+                    if !noted.contains(change.task_id.as_str())
+                        && change.fields.as_ref().is_some_and(|fields| fields.archived)
+                        && !view
+                            .archived_tasks
+                            .contains_key(&format!("{project}/{}", change.task_id)) =>
+                {
+                    rows.push(history(
+                        project,
+                        &change.task_id,
+                        Kind::Archived,
+                        now_ms,
+                        "",
+                        "",
+                        "",
+                        "",
+                    ));
+                }
+                _ => {}
+            }
+        }
+        rows
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::board::Verdict;
+    use agora_protocol::v1::{
+        board_edit::Edit, AgentStarted, BoardCall, BoardEdit, BoardTaskCreate, CheckoutDiscovered,
+    };
+    use serde_json::json;
+
+    fn board() -> Hub {
+        let store = SqliteStore::open_in_memory().unwrap();
+        for (node, run) in [("alpha", 1), ("beta", 2)] {
+            let bodies = [
+                Body::CheckoutDiscovered(CheckoutDiscovered {
+                    project_id: "p".into(),
+                    checkout_id: "c".into(),
+                    node_id: node.into(),
+                    path: "/p".into(),
+                }),
+                Body::AgentStarted(AgentStarted {
+                    project_id: "p".into(),
+                    node_id: node.into(),
+                    agent_id: "a".into(),
+                    kind: "fixture".into(),
+                    run_id: vec![run; 16],
+                    ..Default::default()
+                }),
+            ];
+            for (seq, body) in (1..).zip(bodies) {
+                let event = Event {
+                    producer_id: node.into(),
+                    seq,
+                    at_ms: 10,
+                    body: Some(body),
+                };
+                store.append(node, seq, 10, &event.encode_to_vec()).unwrap();
+            }
+        }
+        let hub = Hub::open(store).unwrap();
+        for node in ["alpha", "beta"] {
+            hub.node_link_opened(node, Vec::new(), 20).unwrap();
+        }
+        hub
+    }
+
+    fn call(
+        hub: &Hub,
+        node: &str,
+        tool: &str,
+        arguments: serde_json::Value,
+        reference: Vec<u8>,
+    ) -> crate::board::Answer {
+        hub.board_call(
+            node,
+            &BoardCall {
+                project_id: "p".into(),
+                from_agent: "a".into(),
+                tool: tool.into(),
+                arguments_json: arguments.to_string(),
+                dispatch_ref: reference,
+                from_run_id: vec![if node == "alpha" { 1 } else { 2 }; 16],
+                ..Default::default()
+            },
+            25,
+        )
+    }
+
+    fn ok(answer: crate::board::Answer) {
+        assert!(
+            matches!(
+                answer.verdict,
+                Verdict::Done {
+                    is_error: false,
+                    ..
+                }
+            ),
+            "{:?}",
+            answer.verdict
+        );
+    }
+
+    #[test]
+    fn history_read_and_stale_failed_dispatch_are_guarded() {
+        let hub = board();
+        let task = hub
+            .board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(Edit::Create(BoardTaskCreate {
+                        title: "Work".into(),
+                        detail: "Read this".into(),
+                        ..Default::default()
+                    })),
+                },
+                21,
+            )
+            .unwrap();
+        let request = TaskRead {
+            project_id: "p".into(),
+            task_id: task.clone(),
+        };
+        let read = || hub.task_read(&request, None, 25).unwrap();
+        let before = read();
+        assert_eq!(before.detail, "Read this");
+        assert_eq!(before.history[0].actor_user_id, "owner");
+        ok(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id":task}),
+            vec![],
+        ));
+        ok(call(
+            &hub,
+            "alpha",
+            agora_mesh::mcp::TASK_RELEASE_TOOL,
+            json!({"task_id":task, "reason":"Earlier note"}),
+            vec![],
+        ));
+        ok(call(
+            &hub,
+            "alpha",
+            "task_claim",
+            json!({"task_id":task}),
+            vec![],
+        ));
+        let before_replace = read().history.len();
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{task}")]
+                .fields
+                .as_ref()
+                .unwrap()
+                .release_reason,
+            "Earlier note"
+        );
+        let old = read().claim_revision;
+        assert_ne!(old, 0);
+        let scope =
+            crate::scope::Scope::from_view(["beta/p".into()].into_iter().collect(), &hub.view().0);
+        let scoped = hub.task_read(&request, Some(&scope), 25).unwrap();
+        assert_eq!(scoped.claim_revision, 0);
+        assert!(scoped.history.last().unwrap().actor_agent_id.is_empty());
+
+        let replace = || {
+            let reference = hub
+                .dispatch_refs
+                .issue("owner", "p", &task, "beta", "a", std::time::Instant::now())
+                .unwrap();
+            hub.dispatch_refs.set_replacement(&reference, old);
+            call(
+                &hub,
+                "beta",
+                "task_claim",
+                json!({
+                    "task_id": task, "replace_claim_revision": old.to_string(),
+                }),
+                reference,
+            )
+        };
+        let saved = hub.store().setting("board.p").unwrap();
+        let initial_pos = hub.view().1;
+        let unchanged = || {
+            assert_eq!(read().claim_revision, old);
+            assert_eq!(hub.view().1, initial_pos);
+            assert_eq!(
+                hub.boards
+                    .board_task("p", &task)
+                    .unwrap()
+                    .owner
+                    .unwrap()
+                    .as_str(),
+                "alpha/a"
+            );
+            assert_eq!(hub.store().setting("board.p").unwrap(), saved);
+        };
+        // The target's normal claim is held during a join, after the tentative take-back.
+        assert_eq!(hub.board_membership(25).len(), 2);
+        let take_during_join = TaskTakeBack {
+            project_id: "p".into(),
+            task_id: task.clone(),
+            claim_revision: old,
+        };
+        assert_eq!(
+            hub.task_take_back("owner", &take_during_join, 26)
+                .unwrap_err()
+                .code,
+            ErrorCode::BoardUnavailable
+        );
+        assert!(matches!(
+            replace().verdict,
+            Verdict::Done { is_error: true, .. }
+        ));
+        unchanged();
+        hub.board_join_settled("alpha", "p");
+        hub.board_join_settled("beta", "p");
+
+        // A refused write also rolls back both staged transitions and publishes no history.
+        hub.store().lock().unwrap().execute_batch(
+            "CREATE TRIGGER refuse_reassignment BEFORE INSERT ON settings WHEN NEW.key = 'board.p' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+        ).unwrap();
+        assert!(
+            matches!(replace().verdict, Verdict::Invalid(error) if error.code == ErrorCode::Internal)
+        );
+        unchanged();
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_reassignment")
+            .unwrap();
+        ok(replace());
+        let current = read().claim_revision;
+        assert_ne!(old, current);
+        let view = hub.view().0;
+        let projected = view.tasks[&format!("p/{task}")].fields.as_ref().unwrap();
+        let persisted = hub.boards.board_task("p", &task).unwrap().fields.unwrap();
+        assert!(projected.release_reason.is_empty() && projected.released_by.is_empty());
+        assert_eq!(projected, &persisted);
+
+        let stale = call(
+            &hub,
+            "alpha",
+            "task_dispatch_release",
+            json!({"task_id":task,"claim_revision":old.to_string()}),
+            vec![],
+        );
+        assert!(matches!(
+            stale.verdict,
+            Verdict::Done { is_error: true, .. }
+        ));
+        assert_eq!(read().claim_revision, current);
+        ok(call(
+            &hub,
+            "beta",
+            "task_dispatch_release",
+            json!({"task_id":task,"claim_revision":current.to_string()}),
+            vec![],
+        ));
+        let open = read();
+        assert_eq!(open.claim_revision, 0);
+        assert_eq!(open.history[before_replace].kind(), Kind::TakenBack);
+        assert_eq!(open.history[before_replace].assignee_agent_id, "alpha/a");
+        assert_eq!(open.history[before_replace + 1].kind(), Kind::Dispatched);
+        assert_eq!(
+            open.history[before_replace + 2].kind(),
+            Kind::DispatchFailed
+        );
+        ok(call(
+            &hub,
+            "beta",
+            "task_claim",
+            json!({"task_id":task}),
+            vec![],
+        ));
+        let next = read().claim_revision;
+        let stale = call(
+            &hub,
+            "beta",
+            "task_dispatch_release",
+            json!({
+                "task_id": task, "claim_revision": current.to_string(),
+            }),
+            vec![],
+        );
+        assert!(matches!(
+            stale.verdict,
+            Verdict::Done { is_error: true, .. }
+        ));
+        assert_eq!(read().claim_revision, next);
+        let take = TaskTakeBack {
+            project_id: "p".into(),
+            task_id: request.task_id.clone(),
+            claim_revision: next,
+        };
+        {
+            let mut g = hub.lock();
+            let anchor = crate::task_anchor::change("p", &task, Some(v1::TaskAnchor::default()));
+            hub.store_hub_events(&mut g, vec![anchor], &[], None, 25)
+                .unwrap();
+            assert!(g.view.tasks[&format!("p/{task}")].anchor.is_some());
+        }
+        hub.task_take_back("owner", &take, 26).unwrap();
+        assert!(hub.view().0.tasks[&format!("p/{task}")].anchor.is_none());
+        assert_eq!(read().claim_revision, 0);
+        assert_eq!(read().history.last().unwrap().kind(), Kind::TakenBack);
+
+        let mut rebuilt = History::default();
+        View::rebuild_observing(hub.store(), |event| rebuilt.apply(event)).unwrap();
+        assert_eq!(hub.lock().task_history, rebuilt);
+    }
+
+    #[test]
+    fn history_keeps_only_the_recent_rows_per_task_and_board() {
+        let mut history_rows = History::default();
+        for seq in 1..=2000 {
+            let task = if seq <= 120 {
+                "x".to_owned()
+            } else {
+                format!("t-{seq}")
+            };
+            history_rows.apply(&Event {
+                seq,
+                producer_id: RESERVED_HUB_ID.into(),
+                at_ms: seq,
+                body: Some(history("p", &task, Kind::Edited, seq, "owner", "", "", "")),
+            });
+            if seq == 120 {
+                let rows = &history_rows.0["p"];
+                assert_eq!(rows.len(), 100);
+                assert_eq!(rows[0].1.at_ms, 21);
+            }
+        }
+        let rows = &history_rows.0["p"];
+        assert_eq!(rows.len(), 1024);
+        assert_eq!(rows[0].1.at_ms, 977);
+    }
+}
