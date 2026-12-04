@@ -121,8 +121,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Node-local board retention** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The shared board has per-project active and
   archive limits (ADR-0148). The node-local broker keeps every task. Decide whether to add a retention limit for node-local boards.
   The terminal client warns when its snapshot overflow limit or column page size leaves part of a board out of view.
-- **Owner task detail escapes CR and emoji joiners** (t-942). Consider normalising CRLF to LF and preserving valid emoji
-  sequences when escaping untrusted task detail.
 - **Co-owners and the hub record** (ADR-0086 step 3, **decision**). Only the hub owner's own devices (the person `owner`) sign a hub
   record, for a publish or a takeover: machines mark only those as the owner's (`agora node trust --from-hub`), and a hub must not
   accept a record no machine would follow. Letting a co-owner (a person with the owner role) take over is a change to the machines'
@@ -422,10 +420,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- `scripts/e2e-plugin-hub.mjs` failed once in CI run 47248835085 (web, main 72f248496, 2026-12-04): after the person allowed
-  `agents.read` and closed the dialog, the plugin's frame never appeared ("the run went through: locator.getAttribute: Timeout 15000ms
-  exceeded" at `:71`, 3/4 passed). The same script passed 12/12 on blackview right after. Wait for the frame itself before reading its
-  attribute, and print the layout when it is missing.
+- `scripts/e2e-plugin-hub.mjs`: twice in CI, the plugin's frame never appeared after the person allowed `agents.read`, saved
+  ("It sees one thing you allowed") and closed the dialog (`locator.getAttribute: Timeout 15000ms exceeded`): ubuntu web job, run
+  47065192311 at 9a555a3a3 (2026-12-03), and run 47248835085 at 72f248496 (2026-12-04, 3/4 passed). Green in run 47061520027 an hour
+  before the first, and 12/12 on blackview right after the second. `0a5567044` now waits for the frame itself and, on a miss, prints
+  the pane's text, the stopped-frame count, what the dialog said, the stored layout, the console and the page errors. Not reproduced
+  locally: 0 failures in 31 runs (alone, 12 loops with 2 CPUs pinned). Candidates: a stopped frame, a reload that failed and left the
+  plugin list empty, or the pane rebound. Read that output at the next red run.
 - `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
   [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
   `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a
@@ -438,11 +439,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `src/themes/ImportDialog.test.tsx`, `src/themes/ThemeEditor.test.tsx` and a property test in
   `src/themes/import/convert.test.ts`. The same 7 files run alone pass (97 tests). Load on this machine with every file in
   parallel, suspected; not seen on the other machines yet. Fix with a proof: a per-file limit or fewer workers on Windows, measured.
-- `scripts/e2e-plugin-hub.mjs` (CI web job, ubuntu, run 47065192311 at 9a555a3a3, 2026-12-03): after "Look at it", allowing
-  `agents.read` and saving, `iframe[data-plugin-frame="sample-agents"]` was not on the page within 15 s (`locator.getAttribute:
-  Timeout 15000ms exceeded`, the fourth check). Green in run 47061520027 an hour earlier on 074435dce and in blackview's local CI;
-  nothing between them touches plugins. Read the run's log at the next red one: whether the grant reached the hub (the row said "It
-  sees one thing you allowed" first) and whether the pane was placed but the frame not yet mounted.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
