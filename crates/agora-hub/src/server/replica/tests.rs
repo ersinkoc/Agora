@@ -733,6 +733,219 @@ async fn a_stalled_standby_leaves_the_replication_state() {
     std::fs::remove_file(copy).unwrap();
 }
 
+fn ok_answer(id: &str) -> v1::CommandResponse {
+    v1::CommandResponse {
+        request_id: id.into(),
+        result: Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::Empty(v1::Empty {})),
+        })),
+    }
+}
+
+fn not_replicated(hub: &Hub, action: &str) -> usize {
+    let want = format!("standby.not_replicated[action={action}]");
+    audit_rows(hub)
+        .iter()
+        .filter(|(a, _, _)| *a == want)
+        .count()
+}
+
+/// ADR-0086 section 2 (t-947 4d-3): a security change's `Ok` goes at once without a standby, and a refusal always does; with one
+/// attached it goes once the standby holds the change's position and the flush asked after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_security_answer_goes_once_the_standby_holds_the_change() {
+    let dir = Scratch::new("after-standby");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    assert!(matches!(
+        after_standby(&hub, "NodeForget", ok_answer("a")),
+        Answer::Now(_)
+    ));
+    hub.replication()
+        .hold_for_test("laptop", Some(Held { pos: 0, flushed: 0 }));
+    let refused = crate::server::settings::error_response(
+        "b",
+        &Error::new(ErrorCode::AuthForbidden).with("action", "node.forget"),
+    );
+    assert!(matches!(
+        after_standby(&hub, "NodeForget", refused),
+        Answer::Now(_)
+    ));
+    let Answer::Later(mut rx) = after_standby(&hub, "NodeForget", ok_answer("c")) else {
+        panic!("a standby is attached")
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(rx.try_recv().is_err(), "not before the standby holds it");
+    hub.replication().hold_for_test(
+        "laptop",
+        Some(Held {
+            pos: u64::MAX >> 1,
+            flushed: u64::MAX,
+        }),
+    );
+    let r = tokio::time::timeout(Duration::from_secs(2), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.request_id, "c");
+    assert_eq!(not_replicated(&hub, "NodeForget"), 0);
+}
+
+/// A standby that never holds the change: the answer goes after the 2 s anyway, and the audit says so once an hour per action, not
+/// once per command. A client gone while it waits leaves nothing behind: the wait ends at its deadline without a panic.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_security_answer_goes_after_two_seconds_without_the_standby_audited_once() {
+    let dir = Scratch::new("after-timeout");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    hub.replication()
+        .hold_for_test("laptop", Some(Held { pos: 0, flushed: 0 }));
+    let at = std::time::Instant::now();
+    let (Answer::Later(a), Answer::Later(b)) = (
+        after_standby(&hub, "DeviceRevoke", ok_answer("a")),
+        after_standby(&hub, "DeviceRevoke", ok_answer("b")),
+    ) else {
+        panic!("a standby is attached")
+    };
+    let (a, b) = tokio::join!(a, b);
+    assert_eq!(
+        (a.unwrap().request_id, b.unwrap().request_id),
+        ("a".to_string(), "b".to_string())
+    );
+    let took = at.elapsed();
+    assert!(
+        took >= Duration::from_millis(1900) && took < Duration::from_secs(4),
+        "{took:?}"
+    );
+    eventually("the audit row", || {
+        not_replicated(&hub, "DeviceRevoke") == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        not_replicated(&hub, "DeviceRevoke"),
+        1,
+        "once, for two commands"
+    );
+    // The client went away while it waited.
+    let Answer::Later(c) = after_standby(&hub, "ApprovalResolve", ok_answer("c")) else {
+        panic!("a standby is attached")
+    };
+    drop(c);
+    eventually("the wait running to its end", || {
+        not_replicated(&hub, "ApprovalResolve") == 1
+    })
+    .await;
+}
+
+/// With a real standby conversation: the answer to a change that stored an event waits for the standby's acknowledgement of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_security_answer_waits_for_the_live_standbys_acknowledgement() {
+    let dir = Scratch::new("after-live");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let pos0 = max_of(&copy, "SELECT MAX(pos) FROM events");
+    s.ack(holding(pos0)).await;
+    eventually("the standby attached", || hub.replication().attached()).await;
+    hub.emit_for_test(online("build"), 90).unwrap();
+    let Answer::Later(mut rx) = after_standby(&hub, "StandbyGrantSet", ok_answer("g")) else {
+        panic!("a standby is attached")
+    };
+    let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+    let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+    let p1 = events.events.last().unwrap().pos;
+    assert!(
+        rx.try_recv().is_err(),
+        "not before the standby acknowledged"
+    );
+    s.ack(holding(p1)).await;
+    let r = tokio::time::timeout(Duration::from_secs(3), rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(r.request_id, "g");
+    s.end().await;
+    std::fs::remove_file(copy).unwrap();
+}
+
+/// What waiting for a standby adds to a security change's answer (an approval decision's, too), with a real standby following over an
+/// in-memory connection and committing each frame. Printed; run by hand:
+/// `cargo test --release -p agora-hub --lib completion_wait_cost -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn completion_wait_cost() {
+    let dir = Scratch::new("completion-cost");
+    let hub_dir = dir.0.join("hub");
+    let copy_dir = dir.0.join("standby");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let (hub, _) = hub_with_standby(&hub_dir);
+    let hub = Arc::new(hub);
+    let (client, server) = tokio::io::duplex(4 << 20);
+    let serving = {
+        let hub = Arc::clone(&hub);
+        tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            let _ = serve_replica(
+                conn,
+                first,
+                &hub,
+                &support(),
+                "laptop",
+                "s-1",
+                ReplicaTiming::default(),
+            )
+            .await;
+        })
+    };
+    let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+        .await
+        .unwrap();
+    let mut copy = crate::standby_copy::Copy::open(
+        &copy_dir,
+        Box::new(|from: &Path, to: &Path| std::fs::rename(from, to)),
+    )
+    .unwrap();
+    let following = tokio::spawn(async move {
+        let timing = crate::standby_client::Timing {
+            silence: Duration::from_secs(3),
+            ping_every: Duration::from_secs(5),
+        };
+        let _ = crate::standby_client::follow(&mut conn, &mut copy, timing, &mut |_| {}).await;
+    });
+    eventually("the standby attached", || hub.replication().attached()).await;
+    let mut took = Vec::new();
+    for i in 0..500u64 {
+        // A change committed (an event, as a revocation's or a decision's), then its answer.
+        hub.emit_for_test(online("build"), 1000 + i).unwrap();
+        let at = std::time::Instant::now();
+        match after_standby(&hub, "ApprovalResolve", ok_answer("x")) {
+            Answer::Later(rx) => {
+                rx.await.unwrap();
+            }
+            Answer::Now(_) => panic!("detached"),
+        }
+        took.push(at.elapsed().as_secs_f64() * 1e3);
+    }
+    took.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let at = |q: f64| took[((took.len() as f64 - 1.0) * q).round() as usize];
+    println!(
+        "COMPLETION_WAIT {} answers: median {:.1} ms, p99 {:.1} ms, slowest {:.1} ms; {} not replicated",
+        took.len(),
+        at(0.5),
+        at(0.99),
+        took[took.len() - 1],
+        not_replicated(&hub, "ApprovalResolve")
+    );
+    following.abort();
+    serving.abort();
+}
+
 /// What a feed round costs on an unchanged database, before and after the `data_version` look (agent-113's review of t-947 4d-1):
 /// every fed table's digest, against one pragma. Printed; run by hand:
 /// `cargo test --release -p agora-hub --lib feed_round_cost -- --ignored --nocapture`.

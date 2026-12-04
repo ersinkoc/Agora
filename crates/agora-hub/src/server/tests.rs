@@ -2206,6 +2206,108 @@ mod audit_cleanup_tests {
         Ok(())
     }
 
+    /// ADR-0086 section 2 (t-947 4d-3): a person's approval decision is written to the audit when the machine answers, and the answer
+    /// reaches the window once a standby holds it (here held back until the standby's position and flush say so).
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, clippy::expect_used)]
+    async fn an_approval_decision_is_confirmed_once_a_standby_holds_it() {
+        let hub =
+            Arc::new(Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap());
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "machine".into(),
+            body: Some(v1::event::Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: "ask".into(),
+                agent_id: "agent".into(),
+                action: "read_file".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let cmd = command_request::Command::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: "ask".into(),
+            signer_device_id: "device".into(),
+            ..Default::default()
+        });
+        let target = crate::audit::Target::for_command("machine", Some(&cmd), &view);
+        let audit = crate::audit::Audit::new(hub.store());
+        let id = audit
+            .record_target("abc123", 10, "eda", "ApprovalResolve", "sent", &target)
+            .unwrap();
+        let (send, reply) = tokio::sync::oneshot::channel();
+        assert!(send
+            .send(v1::CommandResponse {
+                result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+                ..Default::default()
+            })
+            .is_ok());
+        hub.replication().hold_for_test(
+            "laptop",
+            Some(crate::server::replica::Held { pos: 0, flushed: 0 }),
+        );
+        let mut inflight = vec![Inflight {
+            client_request_id: "decided".into(),
+            node: "machine".into(),
+            relay: None,
+            audit: Some(id),
+            fresh_command: true,
+            approval_decision: target.approval_decision,
+            reply,
+            answered: None,
+            deadline: tokio::time::Instant::now() + Duration::from_secs(5),
+            confined: None,
+            dispatch_ref: None,
+            starter: None,
+            github_prepare: None,
+            rollup: None,
+        }];
+        let (client, server) = tokio::io::duplex(64 * 1024);
+        let accepting = tokio::spawn(async move {
+            agora_protocol::ws::accept_with_token(server)
+                .await
+                .unwrap()
+                .0
+        });
+        let mut window = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let mut conn = accepting.await.unwrap();
+        let access = || None;
+        answer_ready(&mut conn, &mut inflight, &hub, None, &access)
+            .await
+            .unwrap();
+        // The decision is in the audit already; its answer waits.
+        assert_eq!(audit.list(0, None, 10).unwrap()[0].outcome, "ok");
+        assert_eq!(inflight.len(), 1, "held for the standby");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), window.recv())
+                .await
+                .is_err(),
+            "not before the standby holds it"
+        );
+        hub.replication().hold_for_test(
+            "laptop",
+            Some(crate::server::replica::Held {
+                pos: u64::MAX >> 1,
+                flushed: u64::MAX,
+            }),
+        );
+        tokio::time::timeout(Duration::from_secs(3), an_answer(&mut inflight))
+            .await
+            .expect("the held answer");
+        answer_ready(&mut conn, &mut inflight, &hub, None, &access)
+            .await
+            .unwrap();
+        let f = tokio::time::timeout(Duration::from_secs(2), window.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let r = v1::CommandResponse::decode(f.payload.as_slice()).unwrap();
+        assert_eq!(r.request_id, "decided");
+        assert!(inflight.is_empty());
+    }
+
     #[tokio::test]
     async fn an_older_command_must_time_out_while_cleanup_waits_for_a_newer_one(
     ) -> Result<(), crate::store::StoreError> {

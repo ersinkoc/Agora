@@ -139,10 +139,30 @@ conversation for a round at once (the events stored until then, then the tables 
 that whole round, which it counts as applied only once it committed the round's last frame (`round_last`). Without a standby attached
 nothing waits, and the caller goes on as a hub without a standby does.
 
-**Semi-synchronous completion** (ADR-0086 section 2). While at least one standby is attached, the hub answers a revocation (device,
-machine, endorsement), a device removal and an approval decision as done only after a standby acknowledged the event or feed sequence
-that carries it, waiting at most **2 s**; then it answers anyway and writes "not replicated" to the audit. Without a standby nothing
-changes. The wait is on the request's own task, never on the store's lock or the node loop.
+**Semi-synchronous completion** (ADR-0086 section 2; built, t-947 4d-3: `server::replica::after_standby`, `server/commands.rs`). While
+at least one standby is attached, the hub answers a revocation (device, machine, endorsement), the standby grant and an approval
+decision as done only after a standby acknowledged what carries it.
+- **Order.** The change is committed and takes effect at once, applied and carried to the machines as before. Only its confirmation
+  waits. The hub then asks every standby conversation for a round now (the feed runs at once after a security change: the events stored
+  until then, then the tables that changed), takes the store's last position after that, and waits for a standby holding both.
+- **Bound.** At most **2 s**; then it answers anyway and writes `standby.not_replicated[action=…]` to the audit, at most once an hour
+  per action, so a dead standby does not fill the audit before its 60 s detach.
+- **Where.** The wait is on a task of its own (the answer is kept with the commands on their way), never the client's loop, the hub's
+  lock, the store's lock or the node loop. A client that leaves while it waits leaves nothing behind but that task, which ends at the
+  deadline. Without a standby, or for a refusal, the answer goes at once as before.
+- **Approval decisions.** The audit row of the decision is written when the machine answers, before the flush; the person's window then
+  gets the answer once a standby holds it.
+- **Covered, and deliberately not.** Covered: `DeviceRevoke`, `DeviceEndorse`, `NodeForget` (with refusing its return), the standby
+  grant (`StandbyGrantSet`), a plugin's grant taken back (`PluginGrantRemove`: lost, the plugin would hold it again) and approval
+  decisions. Not covered, because losing them in a takeover is safe or not about security: `PairApprove` (it widens trust; lost, the
+  machine pairs again), `AgentForget` and other bookkeeping.
+- **A standby that leaves during the wait.** The wait ends and the answer goes at once without a `standby.not_replicated` row; the
+  detach is audited itself (`standby.detached`).
+- **A full list of commands on their way** (256 per window): the answer goes at once, as without a standby.
+- **Not covered: the CLI writers.** `agora hub user add|role|remove`, project grants (`agora hub user grant|revoke`) and
+  `agora hub devices forget` write `hub.db` directly, not through the running hub. They reach a standby at the next feed round (at most
+  4 s) and are not semi-synchronous (a follow-up: the CLI asks the running hub to flush). `hub machines forget` goes through the hub and is
+  covered.
 
 **Acknowledgements to machines follow replication** (built, t-947 4d-2: `server/node.rs`; each connection keeps one entry per stored
 batch, at most 64, the newest merged past that; an idle link looks again every 50 ms; a resend already held waits for where it is held;
@@ -438,7 +458,7 @@ Accepted section stays as it is until then:
      feed round that reads no table when nothing was committed, and `ReplicaTable.round_last` (a round counts as applied only once its
      last frame is committed);
    - 4d-2: a machine's acknowledgements wait for a standby (built);
-   - 4d-3: a security change completes once a standby holds it;
+   - 4d-3: a security change completes once a standby holds it (built);
    - 4d-4: the window says the standby is behind (schema first).
 7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).
 8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.

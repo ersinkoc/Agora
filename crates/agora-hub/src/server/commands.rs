@@ -53,6 +53,76 @@ pub(super) fn an_answer(inflight: &mut [Inflight]) -> impl std::future::Future<O
     })
 }
 
+/// ADR-0086 section 2 (t-947 4d-3): the security changes whose `Ok` is given once a standby holds them, by the name the audit uses.
+fn security_action(req: &v1::CommandRequest) -> Option<&'static str> {
+    match &req.command {
+        Some(command_request::Command::DeviceEndorse(_)) => Some("DeviceEndorse"),
+        Some(command_request::Command::DeviceRevoke(_)) => Some("DeviceRevoke"),
+        Some(command_request::Command::NodeForget(_)) => Some("NodeForget"),
+        Some(command_request::Command::StandbyGrantSet(_)) => Some("StandbyGrantSet"),
+        // A plugin's grant taken back is a revocation too: lost in a takeover, the plugin would have it again.
+        Some(command_request::Command::PluginGrantRemove(_)) => Some("PluginGrantRemove"),
+        _ => None,
+    }
+}
+
+/// An answer the hub gave itself that waits for a standby (`super::replica::after_standby`), kept with the commands on their way so
+/// the client's loop goes on serving meanwhile; `answer_ready` sends it.
+fn held_answer(
+    client_request_id: String,
+    reply: tokio::sync::oneshot::Receiver<v1::CommandResponse>,
+) -> Inflight {
+    Inflight {
+        client_request_id,
+        node: String::new(),
+        relay: None,
+        reply,
+        answered: None,
+        // Past the wait, with room: the task answers within `COMPLETION_WAIT` and a moment.
+        deadline: tokio::time::Instant::now()
+            + super::replica::COMPLETION_WAIT
+            + Duration::from_secs(5),
+        audit: None,
+        fresh_command: false,
+        approval_decision: None,
+        confined: None,
+        dispatch_ref: None,
+        starter: None,
+        github_prepare: None,
+        rollup: None,
+    }
+}
+
+/// Sends `resp`, or, for a security change while a standby is attached, keeps it until a standby holds the change.
+async fn answer_hub<S>(
+    conn: &mut Conn<S>,
+    hub: &Hub,
+    inflight: &mut Vec<Inflight>,
+    action: Option<&'static str>,
+    resp: v1::CommandResponse,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let resp = match action {
+        // A full list of commands on their way: answered now, as a hub without a standby would (agent-113's review).
+        Some(action) if inflight.len() < super::client::MAX_INFLIGHT => {
+            let id = resp.request_id.clone();
+            match super::replica::after_standby(hub, action, resp) {
+                super::replica::Answer::Later(reply) => {
+                    inflight.push(held_answer(id, reply));
+                    return Ok(());
+                }
+                super::replica::Answer::Now(resp) => *resp,
+            }
+        }
+        _ => resp,
+    };
+    conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+        .await?;
+    Ok(())
+}
+
 /// Who is asking and what they may reach (ADR-0049).
 pub(super) struct Caller<'a> {
     pub(super) who: &'a crate::users::Access,
@@ -83,15 +153,11 @@ where
     }
     // ADR-0061: a person's own devices, answered (or carried) by the hub; a node decides for itself what it trusts.
     if let Some(resp) = device_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
-        return Ok(());
+        return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0114: the hub's plugins and each person's own grants, answered by the hub for owner, member and viewer alike.
     if let Some(resp) = plugin_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
-        return Ok(());
+        return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0019 Amendment A (t-601): the releases the hub keeps, for the owner's window.
     if let Some(resp) = release_command(hub, who, &req) {
@@ -101,9 +167,7 @@ where
     }
     // ADR-0086 Amendment B (t-947): the standby grant, the owner's to draft and set; the hub answers it itself.
     if let Some(resp) = standby_command(hub, who, &req) {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
-        return Ok(());
+        return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0086 step 2 (M3.9): the hub record, the owner's to draft and publish; a window never offers one to a machine.
     if let Some(resp) = hub_record_command(hub, who, &req) {
@@ -415,9 +479,7 @@ where
         }
     };
     if let Some(resp) = resp {
-        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
-            .await?;
-        return Ok(());
+        return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0095: a dispatch names the person who asks, and a person gives at most a few a minute.
     if let Err(e) = crate::dispatch::prepare_dispatch(
@@ -618,6 +680,8 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     use tokio::sync::oneshot::error::TryRecvError;
+    // Approval decisions whose answer waits for a standby (t-947 4d-3), kept again once this pass is done.
+    let mut later = Vec::new();
     let mut i = 0;
     while i < inflight.len() {
         let item = &mut inflight[i];
@@ -666,8 +730,9 @@ where
             Err(TryRecvError::Empty) => None,
         };
         match resp {
-            Some(r) => {
+            Some(mut r) => {
                 let done = inflight.swap_remove(i);
+                let decided = done.approval_decision.is_some();
                 if let Some(id) = done.audit {
                     let _ = crate::audit::Audit::new(hub.store()).finish_response(
                         id,
@@ -697,12 +762,24 @@ where
                 ) {
                     hub.router().drop_relay(&done.node, stream);
                 }
+                // ADR-0086 section 2 (t-947 4d-3): a person's approval decision, its audit row written just above, is confirmed once a
+                // standby holds it (a refusal, or no standby, goes now).
+                if decided && inflight.len() + later.len() < super::client::MAX_INFLIGHT {
+                    match super::replica::after_standby(hub, "ApprovalResolve", r) {
+                        super::replica::Answer::Later(reply) => {
+                            later.push(held_answer(done.client_request_id, reply));
+                            continue;
+                        }
+                        super::replica::Answer::Now(back) => r = *back,
+                    }
+                }
                 conn.send(&frame(STREAM_COMMANDS, 1, r.encode_to_vec()))
                     .await?;
             }
             None => i += 1,
         }
     }
+    inflight.extend(later);
     Ok(())
 }
 

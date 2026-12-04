@@ -1138,6 +1138,8 @@ fn takeover_drill(name: &str) -> Report {
         !view(&hub_dir).nodes.get("n3").is_some_and(|n| n.online)
     });
     let g = d.lock().unwrap();
+    // The revocation's answer: with a standby attached it comes once the standby holds it (t-947 4d-3), timed here.
+    let forget_at = Instant::now();
     g.run(
         &g.hub_home,
         &[
@@ -1151,6 +1153,7 @@ fn takeover_drill(name: &str) -> Report {
             g.hub_dir.to_str().unwrap(),
         ],
     );
+    let forget_took = forget_at.elapsed();
     drop(g);
     // `AGORA_DRILL_KILL_AFTER_MS`: how long A lives on after the revocation (0 by default: the worst moment). With at least one feed
     // round (5 s), whether the revocation then holds on B tells a loss of the last feed round from a view that keeps the machine.
@@ -1402,10 +1405,11 @@ fn takeover_drill(name: &str) -> Report {
         revoked_refused,
     };
     println!(
-        "DRILL takeover: {:?}; load {}; A killed {:.1} s before the takeover; {report:?}; the old hub stepped down \
+        "DRILL takeover: {:?}; load {}; the revocation answered in {:.0} ms; A killed {:.1} s before the takeover; {report:?}; the old hub stepped down \
          {:.1} s after it started again and shows online {serves:?}",
         out.lines().find(|l| l.contains("behind")).unwrap_or(""),
         done.summary(),
+        forget_took.as_secs_f64() * 1e3,
         t0.duration_since(killed_at).as_secs_f64(),
         stepped.as_secs_f64(),
     );
@@ -1438,7 +1442,7 @@ fn full_takeover() {
 /// Semi-synchronous replication's promise (ADR-0086 Amendment B): nothing a machine produced is lost, and a revocation completed on A
 /// holds on B.
 #[test]
-#[ignore = "4d: semi-synchronous completion and replication-aware acknowledgements (t-947 slice 4d, after t-942); switch on with it"]
+#[ignore = "drill (~65 s): TMPDIR=$HOME/.cache/agt-tests-drill cargo test --release -p agora --test takeover_drill -- --ignored --test-threads=1 --nocapture --exact lose_nothing_with_semi_sync"]
 fn lose_nothing_with_semi_sync() {
     let r = takeover_drill("semisync");
     assert!(

@@ -115,8 +115,6 @@ pub(crate) struct Held {
 
 /// How a wait for the standbys ended ([`Replication::wait`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Used by the machines' acknowledgements and the security changes' completion (t-947 4d-2, 4d-3), the next slices.
-#[allow(dead_code)]
 pub(crate) enum Waited {
     /// No standby was attached (or the last one left while waiting): nothing waits, and the caller goes on unreplicated, as a hub
     /// without a standby does. Not a failure: 4d-3's audit row is for [`Waited::TimedOut`] only.
@@ -150,15 +148,11 @@ impl Default for Replication {
 }
 
 impl Replication {
-    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
-    #[allow(dead_code)]
     /// What the attached standbys hold, as it changes.
     pub fn watch(&self) -> tokio::sync::watch::Receiver<BTreeMap<String, Held>> {
         self.held.subscribe()
     }
 
-    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
-    #[allow(dead_code)]
     /// Whether a standby is attached now.
     pub fn attached(&self) -> bool {
         !self.held.borrow().is_empty()
@@ -169,8 +163,6 @@ impl Replication {
         self.held.borrow().values().map(|h| h.pos).max()
     }
 
-    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
-    #[allow(dead_code)]
     /// Asks every standby's conversation for a round now; returns the generation a standby's `flushed` reaches once it holds that
     /// round.
     pub fn flush(&self) -> u64 {
@@ -197,22 +189,34 @@ impl Replication {
             });
     }
 
-    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
-    #[allow(dead_code)]
     /// Waits at most `within` for one attached standby holding position `pos` and flush `flushed`. On the caller's own task: never a
     /// lock or the store. Without a standby attached when it starts, nothing waits; one detached meanwhile ends the wait too.
+    #[cfg(test)]
     pub async fn wait(&self, pos: u64, flushed: u64, within: Duration) -> Waited {
-        let mut rx = self.watch();
+        self.waiter().wait(pos, flushed, within).await
+    }
+
+    /// [`Self::wait`] as a value a task of its own can hold (it needs nothing of the hub).
+    pub(crate) fn waiter(&self) -> Waiter {
+        Waiter(self.watch())
+    }
+}
+
+/// A wait for the standbys ([`Replication::waiter`]).
+pub(crate) struct Waiter(tokio::sync::watch::Receiver<BTreeMap<String, Held>>);
+
+impl Waiter {
+    pub(crate) async fn wait(mut self, pos: u64, flushed: u64, within: Duration) -> Waited {
         let covered = |all: &BTreeMap<String, Held>| {
             all.values().any(|h| h.pos >= pos && h.flushed >= flushed)
         };
-        if rx.borrow_and_update().is_empty() {
+        if self.0.borrow_and_update().is_empty() {
             return Waited::NoStandby;
         }
         let waited = tokio::time::timeout(within, async {
             loop {
                 {
-                    let all = rx.borrow_and_update();
+                    let all = self.0.borrow_and_update();
                     if covered(&all) {
                         return Waited::Replicated;
                     }
@@ -220,7 +224,7 @@ impl Replication {
                         return Waited::NoStandby;
                     }
                 }
-                if rx.changed().await.is_err() {
+                if self.0.changed().await.is_err() {
                     return Waited::NoStandby;
                 }
             }
@@ -228,6 +232,55 @@ impl Replication {
         .await;
         waited.unwrap_or(Waited::TimedOut)
     }
+}
+
+/// What [`after_standby`] says to do with an answer.
+pub(crate) enum Answer {
+    /// Send it now (boxed: an answer is large, the other case small).
+    Now(Box<v1::CommandResponse>),
+    /// It comes on this, once a standby holds the change (or the wait ran out).
+    Later(tokio::sync::oneshot::Receiver<v1::CommandResponse>),
+}
+
+/// How long a security change's confirmation waits for a standby (ADR-0086 section 2: 2 s), then goes anyway, audited.
+pub(crate) const COMPLETION_WAIT: Duration = Duration::from_secs(2);
+
+/// ADR-0086 section 2 (t-947 4d-3): the answer to a security change (`action`), already committed and in effect, given once a standby
+/// holds it. Only an `Ok` waits, and only while a standby is attached: it asks every conversation for a round at once (the feed runs
+/// at once after a security change), takes the store's last position after that, and waits at most [`COMPLETION_WAIT`] on a task of its
+/// own, never the client's loop, the hub's lock or the store's. Timed out, the answer goes anyway and the audit says
+/// `standby.not_replicated[action=…]`, at most once an hour per action. [`Answer::Now`]: nothing to wait for.
+pub(crate) fn after_standby(hub: &Hub, action: &'static str, resp: v1::CommandResponse) -> Answer {
+    let replication = hub.replication();
+    let ok = matches!(resp.result, Some(v1::command_response::Result::Ok(_)));
+    if !ok || !replication.attached() {
+        return Answer::Now(Box::new(resp));
+    }
+    // The change is committed; the flush's generation is taken after it, then the position (agent-113's order).
+    let generation = replication.flush();
+    // A position that cannot be read is waited for as if beyond everything: the answer times out and is audited, never early.
+    let pos = hub
+        .store()
+        .lock()
+        .ok()
+        .and_then(|c| rep::last_pos(&c).ok())
+        .unwrap_or(u64::MAX);
+    let waiter = replication.waiter();
+    let store = hub.shared_store();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let waited = waiter.wait(pos, generation, COMPLETION_WAIT).await;
+        // The answer first (agent-113's review: an audit write waiting on a busy store must not make a committed change look failed),
+        // then the audit row, off the runtime and not waited for.
+        let _ = tx.send(resp);
+        if waited == Waited::TimedOut {
+            let action = format!("standby.not_replicated[action={action}]");
+            drop(tokio::task::spawn_blocking(move || {
+                rep::audit_once(&store, "", &action, "standby.behind", now_ms())
+            }));
+        }
+    });
+    Answer::Later(rx)
 }
 
 #[cfg(test)]
