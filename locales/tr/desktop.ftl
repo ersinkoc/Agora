@@ -8,6 +8,27 @@ desktop-menu-zoom-in = Yakınlaştır
 desktop-menu-zoom-out = Uzaklaştır
 desktop-menu-actual-size = Gerçek boyut
 
+desktop-menu-about = { $app } hakkında
+desktop-menu-services = Servisler
+desktop-menu-hide = { $app } uygulamasını gizle
+desktop-menu-hide-others = Diğerlerini gizle
+desktop-menu-show-all = Tümünü göster
+desktop-menu-quit = { $app } uygulamasından çık
+desktop-menu-file = Dosya
+desktop-menu-close-window = Pencereyi kapat
+desktop-menu-edit = Düzen
+desktop-menu-undo = Geri al
+desktop-menu-redo = Yinele
+desktop-menu-cut = Kes
+desktop-menu-copy = Kopyala
+desktop-menu-paste = Yapıştır
+desktop-menu-select-all = Tümünü seç
+desktop-menu-full-screen = Tam ekranı aç/kapat
+desktop-menu-window = Pencere
+desktop-menu-minimize = Küçült
+desktop-menu-maximize = Pencereyi büyüt
+desktop-menu-bring-all-to-front = Tümünü öne getir
+
 desktop-notify-finished-named = { $name } işini bitirdi.
 desktop-notify-needs-you-named = { $name } sizi bekliyor.
 desktop-notify-finished =

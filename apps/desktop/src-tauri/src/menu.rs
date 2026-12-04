@@ -43,6 +43,67 @@ pub enum Entry {
 
 use Entry::*;
 
+impl Top {
+    /// The menu's word in `locales/<lang>/desktop.ftl`; the app's own menu is named after the app (the system shows its name there).
+    pub fn word(self) -> Option<&'static str> {
+        match self {
+            Top::App => None,
+            Top::File => Some("desktop-menu-file"),
+            Top::Edit => Some("desktop-menu-edit"),
+            Top::View => Some("desktop-menu-view"),
+            Top::Window => Some("desktop-menu-window"),
+            Top::Help => Some("desktop-menu-help"),
+        }
+    }
+}
+
+impl Entry {
+    /// The item's word in `locales/<lang>/desktop.ftl` (`$app` is the app's name). The system's items take it too, so the whole bar
+    /// is in one language; `Zoom` stands for items with their own words (`zoom::ITEMS`) and a separator has none.
+    pub fn word(self) -> Option<&'static str> {
+        Some(match self {
+            About => "desktop-menu-about",
+            Settings => "desktop-menu-settings",
+            Services => "desktop-menu-services",
+            Hide => "desktop-menu-hide",
+            HideOthers => "desktop-menu-hide-others",
+            ShowAll => "desktop-menu-show-all",
+            Quit => "desktop-menu-quit",
+            CloseWindow => "desktop-menu-close-window",
+            Undo => "desktop-menu-undo",
+            Redo => "desktop-menu-redo",
+            Cut => "desktop-menu-cut",
+            Copy => "desktop-menu-copy",
+            Paste => "desktop-menu-paste",
+            SelectAll => "desktop-menu-select-all",
+            FullScreen => "desktop-menu-full-screen",
+            Minimize => "desktop-menu-minimize",
+            Maximize => "desktop-menu-maximize",
+            BringAllToFront => "desktop-menu-bring-all-to-front",
+            SafeMode => "desktop-menu-safe-mode",
+            Zoom | Separator => return None,
+        })
+    }
+}
+
+/// Every word the bars use, each once: the menus' and the items' (the zoom items' are in `zoom::ITEMS`).
+#[cfg(test)]
+pub fn words() -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = Vec::new();
+    for (top, entries) in MAC.iter().chain(OTHER) {
+        for w in top
+            .word()
+            .into_iter()
+            .chain(entries.iter().filter_map(|e| e.word()))
+        {
+            if !all.contains(&w) {
+                all.push(w);
+            }
+        }
+    }
+    all
+}
+
 /// The Mac's menu bar, in the order the Human Interface Guidelines give. Close Window is in File only.
 pub const MAC: &[(Top, &[Entry])] = &[
     (
@@ -138,5 +199,17 @@ mod tests {
         assert!(!OTHER.iter().any(|(_, e)| e.contains(&Settings)));
         assert_eq!(settings_accelerator(false), None);
         assert_eq!(settings_accelerator(true), Some("Cmd+Comma"));
+    }
+
+    #[test]
+    fn every_menu_and_item_but_the_app_menu_zoom_and_separators_has_a_word() {
+        for (top, entries) in MAC.iter().chain(OTHER) {
+            assert_eq!(top.word().is_none(), *top == Top::App, "{top:?}");
+            for e in *entries {
+                assert_eq!(e.word().is_none(), matches!(e, Zoom | Separator), "{e:?}");
+            }
+        }
+        let all = words();
+        assert!(all.contains(&"desktop-menu-quit") && all.contains(&"desktop-menu-window"));
     }
 }

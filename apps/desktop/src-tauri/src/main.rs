@@ -60,15 +60,6 @@ struct Locale(Mutex<String>);
 /// the menu's "Open in Safe Mode" on the connect screen, and then kept for this run.
 struct SafeStart(AtomicBool);
 
-/// Native menu handles; their words follow the language the local connect screen reports (`use_locale`).
-struct AppMenu {
-    item: MenuItem<tauri::Wry>,
-    settings: MenuItem<tauri::Wry>,
-    help: Submenu<tauri::Wry>,
-    view: Submenu<tauri::Wry>,
-    zoom: Vec<MenuItem<tauri::Wry>>,
-}
-
 #[derive(Default)]
 struct PageZoom(Mutex<zoom::Level>);
 
@@ -115,8 +106,12 @@ fn words(tag: &str) -> agora_i18n::catalog::Catalog {
     c
 }
 
-fn word(tag: &str, id: &str) -> String {
-    words(tag).render(id, &[]).unwrap_or_else(|| id.to_string())
+/// A menu's word, with the app's name as `$app`.
+fn menu_word(tag: &str, id: &str, app: &str) -> String {
+    let args = [("app", agora_i18n::catalog::Arg::Str(app.to_string()))];
+    words(tag)
+        .render(id, &args)
+        .unwrap_or_else(|| id.to_string())
 }
 
 /// The arguments to start the app again with: these, with `--safe` added unless it is there.
@@ -154,8 +149,9 @@ fn open_safe(app: &tauri::AppHandle) {
 
 /// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help; other systems get
 /// those two menus only, so no edit shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page
-/// gets no additional IPC grant.
-fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
+/// gets no additional IPC grant. A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
+/// alternate when the bar is set, so renaming the items would leave that copy in the first language (measured).
+fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let tag = app
         .state::<Locale>()
         .0
@@ -164,17 +160,20 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
         .unwrap_or_default();
     let command =
         agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"));
+    let pkg = app.package_info();
+    let name = pkg.name.clone();
+    let say = |id: &str| menu_word(&tag, id, &name);
     let item = MenuItem::with_id(
         app,
         SAFE_ITEM,
-        word(&tag, "desktop-menu-safe-mode"),
+        say("desktop-menu-safe-mode"),
         true,
         menu::safe_mode_accelerator(command),
     )?;
     let settings = MenuItem::with_id(
         app,
         SETTINGS_ITEM,
-        word(&tag, "desktop-menu-settings"),
+        say("desktop-menu-settings"),
         true,
         menu::settings_accelerator(command),
     )?;
@@ -183,35 +182,33 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
         zoom.push(MenuItem::with_id(
             app,
             id,
-            word(&tag, label),
+            say(label),
             true,
             zoom::accelerator(id, command),
         )?);
     }
-    let pkg = app.package_info();
     let config = app.config();
     let about = AboutMetadata {
-        name: Some(pkg.name.clone()),
+        name: Some(name.clone()),
         version: Some(pkg.version.to_string()),
         copyright: config.bundle.copyright.clone(),
         authors: config.bundle.publisher.clone().map(|p| vec![p]),
         ..Default::default()
     };
     let bar = Menu::new(app)?;
-    let view = Submenu::new(app, word(&tag, "desktop-menu-view"), true)?;
-    // The system puts its search field in the menu with this id, and lists the open windows in the one with `WINDOW_SUBMENU_ID`.
-    let help = Submenu::with_id(app, HELP_SUBMENU_ID, word(&tag, "desktop-menu-help"), true)?;
     for (top, entries) in if command { menu::MAC } else { menu::OTHER } {
+        let text = top.word().map_or_else(|| name.clone(), say);
+        // The system puts its search field in the menu with `HELP_SUBMENU_ID`, and lists the open windows in the one with
+        // `WINDOW_SUBMENU_ID`.
         let sub = match top {
-            menu::Top::App => Submenu::new(app, pkg.name.clone(), true)?,
-            menu::Top::File => Submenu::new(app, "File", true)?,
-            menu::Top::Edit => Submenu::new(app, "Edit", true)?,
-            menu::Top::View => view.clone(),
-            menu::Top::Window => Submenu::with_id(app, WINDOW_SUBMENU_ID, "Window", true)?,
-            menu::Top::Help => help.clone(),
+            menu::Top::Window => Submenu::with_id(app, WINDOW_SUBMENU_ID, text, true)?,
+            menu::Top::Help => Submenu::with_id(app, HELP_SUBMENU_ID, text, true)?,
+            _ => Submenu::new(app, text, true)?,
         };
         for entry in *entries {
             use menu::Entry::*;
+            let text = entry.word().map(say);
+            let text = text.as_deref();
             let p = match entry {
                 Zoom => {
                     for z in &zoom {
@@ -227,23 +224,23 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
                     sub.append(&settings)?;
                     continue;
                 }
-                About => PredefinedMenuItem::about(app, None, Some(about.clone()))?,
-                Services => PredefinedMenuItem::services(app, None)?,
-                Hide => PredefinedMenuItem::hide(app, None)?,
-                HideOthers => PredefinedMenuItem::hide_others(app, None)?,
-                ShowAll => PredefinedMenuItem::show_all(app, None)?,
-                Quit => PredefinedMenuItem::quit(app, None)?,
-                CloseWindow => PredefinedMenuItem::close_window(app, None)?,
-                Undo => PredefinedMenuItem::undo(app, None)?,
-                Redo => PredefinedMenuItem::redo(app, None)?,
-                Cut => PredefinedMenuItem::cut(app, None)?,
-                Copy => PredefinedMenuItem::copy(app, None)?,
-                Paste => PredefinedMenuItem::paste(app, None)?,
-                SelectAll => PredefinedMenuItem::select_all(app, None)?,
-                FullScreen => PredefinedMenuItem::fullscreen(app, None)?,
-                Minimize => PredefinedMenuItem::minimize(app, None)?,
-                Maximize => PredefinedMenuItem::maximize(app, None)?,
-                BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, None)?,
+                About => PredefinedMenuItem::about(app, text, Some(about.clone()))?,
+                Services => PredefinedMenuItem::services(app, text)?,
+                Hide => PredefinedMenuItem::hide(app, text)?,
+                HideOthers => PredefinedMenuItem::hide_others(app, text)?,
+                ShowAll => PredefinedMenuItem::show_all(app, text)?,
+                Quit => PredefinedMenuItem::quit(app, text)?,
+                CloseWindow => PredefinedMenuItem::close_window(app, text)?,
+                Undo => PredefinedMenuItem::undo(app, text)?,
+                Redo => PredefinedMenuItem::redo(app, text)?,
+                Cut => PredefinedMenuItem::cut(app, text)?,
+                Copy => PredefinedMenuItem::copy(app, text)?,
+                Paste => PredefinedMenuItem::paste(app, text)?,
+                SelectAll => PredefinedMenuItem::select_all(app, text)?,
+                FullScreen => PredefinedMenuItem::fullscreen(app, text)?,
+                Minimize => PredefinedMenuItem::minimize(app, text)?,
+                Maximize => PredefinedMenuItem::maximize(app, text)?,
+                BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, text)?,
                 Separator => PredefinedMenuItem::separator(app)?,
             };
             sub.append(&p)?;
@@ -251,13 +248,6 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
         bar.append(&sub)?;
     }
     app.set_menu(bar)?;
-    app.manage(AppMenu {
-        item,
-        settings,
-        help,
-        view,
-        zoom,
-    });
     Ok(())
 }
 
@@ -516,18 +506,20 @@ fn notify_agents<R: Runtime>(
     }
 }
 
-/// The shell's own screen reports the system language once (`navigator.language`).
+/// The shell's own screen reports the system language once (`navigator.language`). A menu in another language is built again rather
+/// than renamed item by item: the system copies some items' words when the bar is set (the full-screen item's alternate), and a
+/// renamed item would leave that copy in the first language. An app started from the Dock has no `LANG`, so its bar starts in English.
 #[tauri::command]
-fn use_locale(locale: State<'_, Locale>, item: State<'_, AppMenu>, tag: String) {
-    let _ = item.item.set_text(word(&tag, "desktop-menu-safe-mode"));
-    let _ = item.settings.set_text(word(&tag, "desktop-menu-settings"));
-    let _ = item.help.set_text(word(&tag, "desktop-menu-help"));
-    let _ = item.view.set_text(word(&tag, "desktop-menu-view"));
-    for (menu_item, (_, label)) in item.zoom.iter().zip(zoom::ITEMS) {
-        let _ = menu_item.set_text(word(&tag, label));
-    }
-    if let Ok(mut l) = locale.0.lock() {
-        *l = tag;
+fn use_locale(app: tauri::AppHandle, locale: State<'_, Locale>, tag: String) {
+    let Ok(mut l) = locale.0.lock() else {
+        return;
+    };
+    let again =
+        agora_i18n::catalog::primary_language(&l) != agora_i18n::catalog::primary_language(&tag);
+    *l = tag;
+    drop(l);
+    if again {
+        let _ = add_app_menu(&app);
     }
 }
 
@@ -633,7 +625,7 @@ fn main() {
         // of approvals waiting in its title, and the taskbar shows the window's. When that number grows while the window is out of
         // sight (hidden, minimized or not focused), one system notification says so (ADR-0048 decision 5).
         .setup(|app| {
-            add_app_menu(app)?;
+            add_app_menu(app.handle())?;
             // Set before any notification is shown, so every click is reported back (the plugin reports only then).
             let handle = app.handle().clone();
             app.notification().on_action(move |performed| {
@@ -1102,29 +1094,32 @@ mod tests {
 
     #[test]
     fn the_menu_words_are_in_english_and_turkish() {
-        for id in [
-            "desktop-menu-help",
-            "desktop-menu-safe-mode",
-            "desktop-menu-settings",
-            "desktop-menu-view",
-        ]
-        .into_iter()
-        .chain(super::zoom::ITEMS.iter().map(|(_, label)| *label))
+        for id in super::menu::words()
+            .into_iter()
+            .chain(super::zoom::ITEMS.iter().map(|(_, label)| *label))
         {
-            let en = super::word("en-US", id);
-            let tr = super::word("tr-TR", id);
+            let en = super::menu_word("en-US", id, "App");
+            let tr = super::menu_word("tr-TR", id, "App");
             assert_ne!(en, id, "{id} has no English text");
             assert_ne!(tr, id, "{id} has no Turkish text");
             assert_ne!(en, tr, "{id} is not translated");
             assert_eq!(
-                super::word("de", id),
+                super::menu_word("de", id, "App"),
                 en,
                 "an unsupported language gets English"
             );
         }
         assert_eq!(
-            super::word("en", "desktop-menu-safe-mode"),
+            super::menu_word("en", "desktop-menu-safe-mode", "App"),
             "Open in Safe Mode"
+        );
+        assert_eq!(
+            super::menu_word("en", "desktop-menu-quit", "App"),
+            "Quit App"
+        );
+        assert_eq!(
+            super::menu_word("tr", "desktop-menu-hide", "App"),
+            "App uygulamasını gizle"
         );
     }
 }

@@ -8,6 +8,28 @@ desktop-menu-zoom-in = Zoom In
 desktop-menu-zoom-out = Zoom Out
 desktop-menu-actual-size = Actual Size
 
+# The Mac menu bar's own items (apps/desktop/src-tauri/src/menu.rs); $app is the app's name.
+desktop-menu-about = About { $app }
+desktop-menu-services = Services
+desktop-menu-hide = Hide { $app }
+desktop-menu-hide-others = Hide Others
+desktop-menu-show-all = Show All
+desktop-menu-quit = Quit { $app }
+desktop-menu-file = File
+desktop-menu-close-window = Close Window
+desktop-menu-edit = Edit
+desktop-menu-undo = Undo
+desktop-menu-redo = Redo
+desktop-menu-cut = Cut
+desktop-menu-copy = Copy
+desktop-menu-paste = Paste
+desktop-menu-select-all = Select All
+desktop-menu-full-screen = Toggle Full Screen
+desktop-menu-window = Window
+desktop-menu-minimize = Minimize
+desktop-menu-maximize = Zoom
+desktop-menu-bring-all-to-front = Bring All to Front
+
 # The app's own notifications (ADR-0048 Amendment A): fixed words with at most an agent's name, checked by the app. The title is
 # notify-title (notify.ftl).
 desktop-notify-finished-named = { $name } finished.

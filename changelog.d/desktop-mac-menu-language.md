@@ -1,0 +1,1 @@
+- The desktop app's menu bar is in the system's language (English or Turkish), including the items macOS adds to it itself.
