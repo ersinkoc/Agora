@@ -29,6 +29,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   start (`keep_only_standard_streams`), and update/doctor's tests. F2451 removed the exposure that failed in practice. The larger design:
   start them through posix_spawn attributes for setsid and the process group, where landlock and fchdir are the parts with no
   posix_spawn form. `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of it.
+- **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
+  (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
+  walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground
+  group (and `SIGHUP` with `SIGCONT` to a group left orphaned with a stopped member); a background job running in a group of its own (an
+  interactive shell gives every job one), and any job started with `nohup`, `disown` or `setsid`, keeps running after the terminal
+  ends. For an agent that is a process nobody can name any more; for a person's Shell it may be on purpose. Proposal (needs the
+  maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
+  leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
+  that left the session (`setsid`) is never found either way. Not built.
+- **An expired folder signature reads as an untrusted browser** (agent-86's audit of 96c65dee1, 2026-12-04, low, words only). The node answers
+  every bad folder authorization, an expired one included (a browser clock far off), with `approval.signature_invalid`, and the start
+  window shows "<machine> has to trust this browser once" for it, so a browser already trusted is told to be trusted. A refusal either way.
 - **Flaky: `server::tests::takeover_tests::the_record_is_fetched_only_with_the_groups_tag_and_once_per_nonce`** (2026-12-04, seen
   once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
   `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
