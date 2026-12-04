@@ -497,23 +497,24 @@ fn echo() -> (u32, Arc<AtomicUsize>) {
     (port, accepted)
 }
 
-/// The connections the program has seen once the open's own look at the port was counted: its accept can come a moment after the
-/// open answered, and counting before it would take that look for a relayed connection later.
+/// The connections the program has seen once the open's own look at the port was counted: exactly that one. The open answers only
+/// after its look connected, so the look is in the program's queue and its accept will come, but on a loaded machine it can come
+/// seconds after the open answered. Waiting a fixed time for it (5 s until 2026-12-04) counted none when the accept came later, and
+/// the late accept was then taken for a relayed connection: holding the program's accepts back 5.1 s gives exactly the cap test's 33
+/// against 32 seen on Linux, and 2 against 1 in the relay test's `accepted == probed + 1` that failed on Ubuntu CI. So wait for it,
+/// however long it takes.
 fn settled(accepted: &AtomicUsize) -> usize {
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    let mut last = accepted.load(Ordering::SeqCst);
-    let mut quiet_since = std::time::Instant::now();
-    while std::time::Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(20));
-        let now = accepted.load(Ordering::SeqCst);
-        if now != last {
-            last = now;
-            quiet_since = std::time::Instant::now();
-        } else if last > 0 && quiet_since.elapsed() >= Duration::from_millis(200) {
-            break;
-        }
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while accepted.load(Ordering::SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the open's look at the port was never accepted"
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
-    last
+    let probed = accepted.load(Ordering::SeqCst);
+    assert_eq!(probed, 1, "the open looks at the port once");
+    probed
 }
 
 fn opened(e: &Env, port: u32) -> String {
@@ -716,6 +717,13 @@ fn one_connection_over_the_cap_is_answered_then_ended_with_budget() {
     let end = end_of(&fs);
     assert_eq!(end.reason, v1::PreviewCloseReason::Budget as i32);
     assert_eq!((end.bytes_to_target, end.bytes_from_target), (0, 0));
+    // The relayed connections' accepts can come late on a loaded machine too: wait for them, then give a stray one time to show.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while accepted.load(Ordering::SeqCst) < probed + cap as usize
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(
         accepted.load(Ordering::SeqCst),
