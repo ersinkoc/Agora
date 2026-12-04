@@ -48,7 +48,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [5,000 events/s target](../design/performance.md). At 1,000/s offered, the near-cap legacy fixture applied 874/s, kept all
   50 windows and peaked at 352.5 MiB. Both near-cap legacy process peaks exceed the 300 MB hub RSS threshold. The fixture
   shares two pinned Blackview cores across one hub runtime thread, an in-memory store, one producer, and its clients, including
-  an additional modern reference. Measure hub-only RSS and sustained rate with 100 nodes and bandwidth-limited clients.
+  an additional modern reference. [Separate-process runs](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04)
+  subsequently measured hub-only peaks of 90.2–166.6 MiB at these loads. Measure a longer soak and bandwidth-limited clients.
 
 - **Legacy local-board streams drop subscribers near the hub throughput target** (t-803, 2026-12-04). At 2,000 cards and
   50 measured legacy windows the same fixture applied 5,175 events/s. The hub's 1,024-event subscriber queues dropped 34
@@ -56,8 +57,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   bytes against the 1 MiB payload cap. All 34 resumed from their previous cursor after ingest stopped, received a snapshot at
   the final position, and matched the modern reference. The legacy windows received 224.4 MiB (14.7 MiB/s, excluding reconnect
   snapshots). The slowest surviving window's p95 catch-up delay was 1.08 s. Peak RSS for the whole fixture was 196.3 MiB.
-  The fixture missed sustained delivery to 50 legacy clients at the target rate. Measure the same load with independently
-  scheduled clients before tuning the queue or refresh cadence.
+  [The separate-process measurement](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04)
+  also missed the 50-window delivery budget with modern clients. At 5,165 applied events/s the hub dropped all 50 raw-drain
+  modern subscriptions, with reader CPU headroom and the hub below its RSS threshold. The 100-node modern run applied 4,548/s
+  and dropped 47. Profile the hub's fan-out path and compare any change against these loads before tuning the queue or refresh cadence.
 
 - **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events

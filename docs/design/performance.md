@@ -128,6 +128,39 @@ usage events, which moves the budget from about three months of such use to year
 tail) stays the next step if a hub's history still grows past it; it needs its own design for versioning, corruption fallback and
 backups.
 
+### Hub delivery during local-board churn (t-803, 2026-12-04)
+
+Blackview, Ryzen 5 7430U, release build of `489fcefeb`. The hub used two distinct pinned CPU cores and SQLite on disk.
+The synthetic producers and the 50 authorized window readers ran in separate processes on other cores, over loopback TLS.
+All windows subscribed to the same event stream. Each trial offered 78,000 board events at 5,200/s, either 260 every 50 ms
+or 52 every 10 ms. Applied rate includes the time to the last producer acknowledgement. RSS is the hub process peak from
+Linux `/proc`, in MiB. The host retained its normal memory limit.
+
+| Nodes | Retained cards | Windows | Batch interval | Applied events/s | Hub peak RSS | Drops / 50 |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 2,000 | Legacy | 50 ms | 5,165 | 108.6 MiB | 50 |
+| 1 | 2,000 | Modern | 50 ms | 5,166 | 91.8 MiB | 50 |
+| 1 | 4,095 | Legacy | 10 ms | 5,168 | 166.6 MiB | 49 |
+| 1 | 4,095 | Modern | 10 ms | 4,979 | 111.3 MiB | 44 |
+| 1 | 2,000 | Modern, raw readers | 50 ms | 5,165 | 90.2 MiB | 50 |
+| 100 | 4,095 across 100 boards | Modern, raw readers | 10 ms | 4,548 | 114.9 MiB | 47 |
+
+Hub RSS stayed below 300 MB in these runs. Sustained delivery to 50 windows at 5,000 events/s missed the budget.
+The 100-node run rotated the writer per batch, missed the applied rate as well, and retained three original subscriptions.
+Every run recovered the dropped windows after ingest stopped, and all windows reached the final position and agreed on the board
+titles. Decoding readers resumed by cursor. Raw readers skipped event bodies during load and verified the final state with a
+fresh snapshot.
+
+The raw-reader run split the 50 windows among ten processes pinned to three physical cores. The busiest reader core used
+about 50% in the first 500 ms, and the processes used 11.5–14.0% of one core each. They received 113,244 event frames, about
+70,200/s until the last close. Sampled TCP send and receive queues peaked at about 15 KiB per window. The first positive poll
+of the hub's subscriber-drop counter was 0.70 s into the run. The window sockets closed at 1.20–1.61 s as queued work drained.
+The decoded repeat with five windows per process also lost all 50. These runs place the measured limit on the hub's delivery path.
+
+The hub's per-subscriber channel holds 1,024 events and drops the subscriber when its queue fills. It has a count limit.
+Consecutive groups of 1,024 offered events encoded to 89,290–95,579 bytes in this fixture, including their input frame envelopes.
+That range describes the input wire size. The channel holds cloned event objects, and its heap use depends on their contents.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,
