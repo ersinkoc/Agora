@@ -322,7 +322,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Windows confinement with real agents** (M2.3, [review of 2026-12-01](../reviews/2026-12-01-windows-confinement-real-agents.md)): no
   shipped real kind works confined. Left besides the pipes above: a tool's home under the profile must be opened by the owner, and Codex's is refused
   with `label_failed`; msys (Claude Code's shell tool) and Windows PowerShell 5.1 do not start at Low integrity; an ended confined agent's
-  view says only "Finished", with no reason.
+  view says only "Finished", with no reason. The [2026-12-04 option (b) recheck](../reviews/2026-12-01-windows-confinement-real-agents.md#2026-12-04-recheck-after-option-b-t-799)
+  confirmed the PowerShell 5.1 registry and Git Bash/MSYS startup limits. Authenticated agent behavior and external network remain
+  unmeasured.
 - **Holder link G2:** widen `holder_link_write_bound`'s window if it ever flakes (none seen).
 - **Shutdown-safe state:** a real log-off / `shutdown /r` run of #1231's session-end window (on hold until the maintainer says go).
 - **Store PowerShell leaves the terminal's job:** `pwsh` installed from the Store (WindowsApps, the default install) started in a terminal,
