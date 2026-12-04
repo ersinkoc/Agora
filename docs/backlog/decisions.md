@@ -130,12 +130,6 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
   desktop app shows no preview".
 
-- **ADR-0153 (Proposed 2026-12-04): concrete schema for accepted Preview inspection (ADR-0152/A).** Append run identity to agent
-  snapshots and add signed, owner-only run-bound input plus a receipt/status command. The new path preserves existing prompt/input
-  policies, supports only verified safe coding-agent delivery, and never falls back to raw terminal input. Also approve the bounded
-  version-1 JSON selection bridge. The exact fields, tags, signatures, retry outcomes and limits are in the ADR. This is the explicit
-  schema gate retained by ADR-0152, rather than another choice about building the feature; no schema/runtime change precedes approval.
-
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
@@ -147,8 +141,9 @@ ADR's status line says so. ADR-0146 stays deferred ("Ertele", 2026-12-02).
 Recorded here until each is built or closed in its own line:
 
 - **ADR-0152/A (2026-12-04): Preview element selection and reviewed agent feedback, web first.** The maintainer explicitly approved
-  the opt-in development-app inspector. The concrete run-bound delivery schema still needs explicit schema approval before it is
-  changed. The separate desktop-preview decision above remains open. Tool discovery and the app chooser landed in `f8b21eda8`.
+  the opt-in development-app inspector. ADR-0153's concrete bridge/run-bound delivery schema was explicitly approved too (2026-12-04);
+  the reserved protobuf tags are recorded there. The separate desktop-preview decision above remains open. Tool discovery and the
+  app chooser landed in `f8b21eda8`.
 - K14 audit retention: input rolled up into one row per terminal and minute, after ADR-0086 B's hash chain.
 - K15 the scripts' hub token: `agora hub token rotate` and a line in the session list.
 - K19 OS shutdown notices: yes, Linux first (logind delay lock); the Windows `shutdown /r` check stays a human item on hold.

@@ -1,9 +1,11 @@
 # 0153. A selection bridge and run-bound input for reviewed Preview feedback
-Status: Proposed
+Status: Accepted
 Date: 2026-12-04
 
-Not accepted. Nothing here may be built before the maintainer decides. This is the concrete schema gate explicitly retained by
-accepted ADR-0152/A, not another decision about whether to build the feature. No published schema or runtime changes with this note.
+Accepted: 2026-12-04. The maintainer selected "Şema eklerini onayla ve uygula" in the explicit ADR-0153 schema approval question,
+which linked the concrete contract at `cac93f2eb`. This satisfies the schema gate retained by ADR-0152/A. The reserved tag correction
+below changes only allocation, not message semantics; it was checked with the coordinator before recording acceptance. No published
+schema or runtime changes with this approval record.
 
 ## Context
 
@@ -21,19 +23,20 @@ Approve the version-1 JSON selection contract in [preview-selection-bridge](../s
 truth at `schema/preview-inspection/v1.json`, valid/invalid golden fixtures and a dependency-free SDK/host validator. That bridge
 reports one bounded untrusted selection after an explicit parent gesture. It has no hub, agent, terminal or clipboard action.
 
-Append these protobuf members. Tags are free at proposal time; reserve them for this work and check again before schema edits.
-Published messages, field meanings and fixtures are unchanged.
+Append these protobuf members. The tags were checked against Proposed ADR-0086 Amendment C, ADR-0039 Amendment E and ADR-0147
+Amendment A; agent-113 reserved CommandRequest 186/187, CommandOk 84 and AgentSnapshot 59 for this contract on 2026-12-04. The earlier
+proposal's 184/185, 82 and 57 collided with those pending allocations. Published messages, field meanings and fixtures are unchanged.
 
 ```proto
 // In CommandRequest.command:
-AgentPromptBound agent_prompt_bound = 184;
-AgentPromptBoundStatus agent_prompt_bound_status = 185;
+AgentPromptBound agent_prompt_bound = 186;
+AgentPromptBoundStatus agent_prompt_bound_status = 187;
 
 // In CommandOk.result:
-AgentPromptBoundReceipt agent_prompt_bound = 82;
+AgentPromptBoundReceipt agent_prompt_bound = 84;
 
 // In AgentSnapshot:
-bytes run_id = 57;
+bytes run_id = 59;
 
 message PreviewPromptSource {
   string node_id = 1;
@@ -77,7 +80,7 @@ The capability is `agent.prompt.bound.v1`, negotiated on both the hub-window and
 capability generation, not a stale buffered announcement, determines availability. A missing capability/run or unsupported delivery
 keeps the UI Copy-only. A new node must not advertise this capability until its authorization, receipt and safe-delivery paths exist.
 
-Snapshot field 57 is the node-authored identity already carried by `AgentStarted`; empty means no known live run. Carry it through
+Snapshot field 59 is the node-authored identity already carried by `AgentStarted`; empty means no known live run. Carry it through
 snapshot projection and the client view/model. Preserve identity for the same held process and replace/clear it on actual run
 replacement/exit. The UI captures the reviewed destination's run and never refreshes that expected run silently.
 
@@ -175,7 +178,7 @@ Do not store text or screenshots in a new hub record, log or event. Audit actor,
 when routed, and outcome only. Ordinary agent-conversation retention remains visible to the person before Send. Rejected/unknown
 source references are not logged as verified; direct-local metadata is explicitly unverified.
 
-## Checks and build order after explicit schema approval
+## Checks and build order
 
 1. Add JSON/protobuf schemas, generated bindings, valid/invalid fixtures and signing vectors; never rewrite published fixtures.
 2. Verify snapshot/event run parity and capability generation; missing/old versions remain Copy-only.
@@ -190,8 +193,8 @@ valid retry without duplicate input, restart replay, receipt eviction/uncertaint
 old/missing capabilities, missing snapshot identity, outer idempotency-key collisions/tampering/stale status and all bridge fixtures
 in the companion contract. No real sessions or tokens.
 
-## Maintainer's explicit schema decision
+## Decision record
 
-Approve these append-only protobuf additions, `agent.prompt.bound.v1`, the signing domains and version-1 JSON bridge schema as the
-concrete implementation contract for ADR-0152/A? This does not approve rewriting preview HTML, a node-owned browser, role widening,
-raw terminal fallback, or the separate desktop Preview transport.
+The maintainer explicitly approved the append-only protobuf additions, `agent.prompt.bound.v1`, the signing domains and version-1
+JSON bridge schema as the implementation contract for ADR-0152/A. The separate desktop Preview transport, HTML rewriting, a node-owned
+browser, role widening and raw terminal fallback remain outside this decision.

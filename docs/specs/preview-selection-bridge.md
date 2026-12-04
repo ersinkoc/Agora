@@ -1,7 +1,7 @@
 # Preview selection bridge, version 1
 
-Status: Proposed contract for accepted ADR-0152/A. Approval of [ADR-0153](../adr/0153-run-bound-preview-feedback-input.md) is required
-before adding the schema or implementing this version. No inspector is shipped by this document.
+Status: Accepted contract under [ADR-0153](../adr/0153-run-bound-preview-feedback-input.md), for ADR-0152/A. This document defines the
+implementation contract; the inspector is not shipped by this approval record.
 
 ## Scope and distribution
 
