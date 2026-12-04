@@ -450,20 +450,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A free loopback port between 20000 and 30000: outside the ephemeral ranges of Linux (32768+), macOS and Windows (49152+), so no
-    /// `:0` bind of another test is ever given it once it is freed. Each call starts its search at another place (97 apart, a step
-    /// coprime with the range, from a per-process counter), so tests running at once never draw the same port while none holds it yet
-    /// (t-832 F2290: before, every call of one process began at the same port); the port is still bound and dropped to check that it
-    /// is free right then, and the next is tried if not (a real service in the range).
+    /// A free-at-selection loopback port outside the systems' ephemeral ranges. Calls are serialised and every issued port is
+    /// retired for this process: scans that skip occupied candidates must not converge on another test's port (t-1551).
     fn quiet_port() -> u16 {
-        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let start = (std::process::id() % 10_000 + call.wrapping_mul(97) % 10_000) % 10_000;
-        (0..10_000u32)
+        static ISSUED: std::sync::Mutex<std::collections::BTreeSet<u16>> =
+            std::sync::Mutex::new(std::collections::BTreeSet::new());
+        let mut issued = ISSUED.lock().unwrap();
+        choose_quiet_port(&mut issued, |p| {
+            std::net::TcpListener::bind(("127.0.0.1", p)).is_ok()
+        })
+    }
+
+    fn choose_quiet_port(
+        issued: &mut std::collections::BTreeSet<u16>,
+        mut available: impl FnMut(u16) -> bool,
+    ) -> u16 {
+        // Bounded by the 10,000-port range, never reset while this process's finite tests may still use an issued port.
+        let call = issued.len() as u32;
+        let start = (std::process::id() % 10_000 + call * 97 % 10_000) % 10_000;
+        let port = (0..10_000u32)
             // At most 29999, so the cast keeps every value.
             .map(|i| (20_000 + (start + i) % 10_000) as u16)
-            .find(|p| std::net::TcpListener::bind(("127.0.0.1", *p)).is_ok())
-            .expect("a free port between 20000 and 30000")
+            .find(|p| !issued.contains(p) && available(*p))
+            .expect("a free unused port between 20000 and 30000");
+        issued.insert(port);
+        port
+    }
+
+    #[test]
+    fn quiet_port_searches_that_skip_taken_candidates_do_not_reissue_a_port() {
+        let start = std::process::id() % 10_000;
+        // The first 97 candidates are occupied. The first draw scans to the second draw's starting point.
+        let available = |p: u16| (u32::from(p) - 20_000 + 10_000 - start) % 10_000 >= 97;
+        let mut issued = std::collections::BTreeSet::new();
+        let first = choose_quiet_port(&mut issued, available);
+        let second = choose_quiet_port(&mut issued, available);
+        assert_eq!(first, (20_000 + (start + 97) % 10_000) as u16);
+        assert_ne!(first, second, "two scans returned the same port: {first}");
+        assert_eq!(issued.len(), 2);
     }
 
     #[tokio::test]
@@ -542,7 +566,8 @@ mod tests {
         assert_eq!(distinct.len(), drawn.len(), "{drawn:?}");
         for p in drawn {
             assert!((20_000..30_000).contains(&p), "{p}");
-            assert!(std::net::TcpListener::bind(("127.0.0.1", p)).is_ok(), "{p}");
+            let bound = std::net::TcpListener::bind(("127.0.0.1", p));
+            assert!(bound.is_ok(), "{p}: {bound:?}");
         }
     }
 }
