@@ -1,0 +1,11 @@
+{
+  "pos": "31",
+  "agents": [
+    {
+      "agentId": "destination/agent-1",
+      "nodeId": "destination",
+      "running": true,
+      "runId": "AAECAwQFBgcICQoLDA0ODw=="
+    }
+  ]
+}

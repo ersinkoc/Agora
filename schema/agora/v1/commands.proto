@@ -215,6 +215,9 @@ message CommandRequest {
     StandbyGrantSet standby_grant_set = 181;
     TaskRead task_read = 182; // ADR-0148, hub only.
     TaskTakeBack task_take_back = 183; // ADR-0148, hub only.
+    // ADR-0153: reviewed input for an exact live run, and its receipt.
+    AgentPromptBound agent_prompt_bound = 186;
+    AgentPromptBoundStatus agent_prompt_bound_status = 187;
   }
 }
 
@@ -326,6 +329,7 @@ message CommandOk {
     // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.
     StandbyGrantDraftResult standby_grant_draft = 80;
     TaskReadResult task_read = 81; // ADR-0148.
+    AgentPromptBoundReceipt agent_prompt_bound = 84; // ADR-0153.
   }
 }
 
@@ -1326,6 +1330,44 @@ message AgentLastReplyResult {
   bool cut = 2;
   // When the last of that text was written, by the session file's own clock (milliseconds since the epoch); 0 when it does not say.
   uint64 at_ms = 3;
+}
+
+// ADR-0153: a signed source reference for the hub to validate before routing input.
+message PreviewPromptSource {
+  string node_id = 1;
+  string forward_id = 2;
+}
+
+message AgentPromptBound {
+  string agent_id = 1;
+  bytes expected_run_id = 2; // Exactly 16 bytes.
+  bytes input_id = 3; // Random 16 bytes, stable for an exact retry.
+  string text = 4; // Exact reviewed UTF-8, at most 64 KiB.
+  DirectoryAuthorization authorization = 5;
+  PreviewPromptSource source = 6; // Optional signed audit metadata.
+}
+
+message AgentPromptBoundStatus {
+  string agent_id = 1;
+  bytes expected_run_id = 2; // The original run, even after it ends.
+  bytes input_id = 3;
+  DirectoryAuthorization authorization = 4;
+}
+
+message AgentPromptBoundReceipt {
+  bytes input_id = 1;
+  string agent_id = 2;
+  bytes run_id = 3;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    QUEUED = 1;
+    DELIVERED = 2;
+    CANCELLED = 3;
+    UNCONFIRMED = 4;
+  }
+  State state = 4;
+  uint32 queue_len = 5;
+  ErrorInfo error = 6; // Stable code and parameters.
 }
 
 // ADR-0086 Amendment B (t-947): the grant the hub would take next for `node_id`: its group, the next serial and the hub's time, with

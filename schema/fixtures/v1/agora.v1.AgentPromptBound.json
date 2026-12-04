@@ -1,0 +1,16 @@
+{
+  "agentId": "x",
+  "expectedRunId": "AQID",
+  "inputId": "AQID",
+  "text": "x",
+  "authorization": {
+    "deviceId": "x",
+    "nonce": "x",
+    "expiresAtMs": "1",
+    "signature": "AQID"
+  },
+  "source": {
+    "nodeId": "x",
+    "forwardId": "x"
+  }
+}

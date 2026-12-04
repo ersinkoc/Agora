@@ -1,0 +1,20 @@
+{
+  "requestId": "reviewed-input",
+  "targetNode": "destination",
+  "agentPromptBound": {
+    "agentId": "agent-1",
+    "expectedRunId": "AAECAwQFBgcICQoLDA0ODw==",
+    "inputId": "EBESExQVFhcYGRobHB0eHw==",
+    "text": "Reviewed Preview feedback.\nUse the compact caption.",
+    "authorization": {
+      "deviceId": "web-device",
+      "nonce": "101112131415161718191a1b1c1d1e1f",
+      "expiresAtMs": "780000",
+      "signature": "AQID"
+    },
+    "source": {
+      "nodeId": "preview-host",
+      "forwardId": "forward-7"
+    }
+  }
+}

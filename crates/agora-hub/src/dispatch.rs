@@ -92,6 +92,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0109: only the hub can issue a durable handoff delivery.
         !matches!(c, C::DeliverTaskHandoff(_) | C::DeliverTaskAcceptanceNotice(_) | C::GithubPollNow(_) | C::BoardJoinV2(_) | C::BoardJoinCommit(_))
             && (!matches!(c, C::AcknowledgeTaskHandoff(_)) || who.role == Role::Owner)
+            // ADR-0153 is allocated before the node and hub can serve it.
+            && !matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_))
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))

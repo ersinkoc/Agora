@@ -1,0 +1,12 @@
+{
+  "requestId": "input-status",
+  "ok": {
+    "agentPromptBound": {
+      "inputId": "EBESExQVFhcYGRobHB0eHw==",
+      "agentId": "agent-1",
+      "runId": "AAECAwQFBgcICQoLDA0ODw==",
+      "state": "QUEUED",
+      "queueLen": 2
+    }
+  }
+}

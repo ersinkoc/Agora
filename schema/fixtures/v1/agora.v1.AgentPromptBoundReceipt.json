@@ -1,0 +1,15 @@
+{
+  "inputId": "AQID",
+  "agentId": "x",
+  "runId": "AQID",
+  "state": "QUEUED",
+  "queueLen": 1,
+  "error": {
+    "code": "x",
+    "params": {
+      "x": {
+        "str": "x"
+      }
+    }
+  }
+}

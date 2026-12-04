@@ -154,6 +154,8 @@ message AgentSnapshot {
   // ADR-0134 decision 4 (M3.10): `AgentStarted.account_id`, in an owner window's snapshot only (empty for members, viewers and scoped
   // windows).
   string account_id = 56;
+  // ADR-0153: the node's 16-byte run identity from AgentStarted, empty when no live run is known.
+  bytes run_id = 59;
 }
 
 message TerminalSnapshot {

@@ -195,6 +195,14 @@ fn local_review_subscription_is_an_additive_opt_in() {
 }
 
 #[test]
+fn legacy_agent_snapshot_has_no_run_identity() {
+    let bytes = std::fs::read(dir().join("agora.v1.AgentSnapshot.bin")).expect("legacy agent");
+    let agent = agora_protocol::v1::AgentSnapshot::decode(bytes.as_slice()).expect("decode agent");
+    assert!(agent.run_id.is_empty());
+    assert_eq!(agent.encode_to_vec(), bytes);
+}
+
+#[test]
 fn node_startup_with_retained_agent_run_matches_fixture() {
     let fixture = dir().join("../retained-agent-run/agora.v1.Event.retained-agent-run");
     let json =
@@ -275,6 +283,10 @@ fn project_metadata_matches_additive_fixtures() {
         ("task-anchor", "CommandRequest", "conversation"),
         ("task-anchor", "Event", "capture"),
         ("task-anchor", "Snapshot", "capture"),
+        ("preview-feedback", "CommandRequest", "submit"),
+        ("preview-feedback", "CommandRequest", "status"),
+        ("preview-feedback", "CommandResponse", "receipt"),
+        ("preview-feedback", "Snapshot", "run"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

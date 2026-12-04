@@ -1,0 +1,15 @@
+{
+  "requestId": "input-status",
+  "targetNode": "destination",
+  "agentPromptBoundStatus": {
+    "agentId": "agent-1",
+    "expectedRunId": "AAECAwQFBgcICQoLDA0ODw==",
+    "inputId": "EBESExQVFhcYGRobHB0eHw==",
+    "authorization": {
+      "deviceId": "web-device",
+      "nonce": "202122232425262728292a2b2c2d2e2f",
+      "expiresAtMs": "790000",
+      "signature": "BAUG"
+    }
+  }
+}
