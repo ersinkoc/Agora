@@ -128,7 +128,8 @@ Steps 1 (schema, f5620d92c), 2 (node and hub, 3797c66d1) and 3 (the web window) 
 so it only signs `directory-action-v5` against the shared vectors.
 - An owner window lists a kind's accounts (`AgentAccounts`, signed for the kind; id, label, status, the kind's choice; never a folder)
   and chooses one on launch (`AgentLaunch.account_id`: an id, `none`, or empty as before), signed over `directory-action-v5`. A
-  device the node limits to some projects may do neither, and the hub refuses a member's launch that names an account.
+  node accepts both actions only from a device marked as the owner's own and without a project limit (K17). The hub refuses a
+  member's launch that names an account.
 - Statuses (decision 3): the kind's check, at most 4 at once, a window's answer within 10 s, kept 5 minutes, dropped when the accounts
   change.
 - **Behaviour change (decision 5):** a run keeps the account it started with. Before, every launch of an agent, a restart after a crash

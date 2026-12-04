@@ -1026,7 +1026,8 @@ fn a_launchs_account_is_signed_so_a_hub_can_neither_add_swap_nor_drop_it() {
             .to_vec();
         a
     };
-    let g = grants(&key);
+    let trust = owners_file("launch-account", &[("browser", &key, true)]);
+    let g = grants(&key).with_owner_file(trust.clone());
     let work = "acct-0123456789abcdef";
     // Signed without an account (v1): the hub adds one, or `none`.
     for added in [work, "none"] {
@@ -1071,9 +1072,11 @@ fn a_launchs_account_is_signed_so_a_hub_can_neither_add_swap_nor_drop_it() {
         )
         .is_err());
     // A device limited to some projects may not choose an account, nor `none`, even inside its project.
-    let limited = grants(&key).with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
-        BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
-    )));
+    let limited = grants(&key)
+        .with_owner_file(trust.clone())
+        .with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+            BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+        )));
     for (i, account) in [(6, work), (7, "none")] {
         let e = limited
             .directory_action(&Cmd::AgentLaunch(sign_v5(account, &[], &n(i))), 100_000)
@@ -1081,6 +1084,7 @@ fn a_launchs_account_is_signed_so_a_hub_can_neither_add_swap_nor_drop_it() {
         assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
         assert_eq!(e.params.get("action"), Some(&"accounts".into()));
     }
+    let _ = std::fs::remove_dir_all(trust.parent().unwrap());
 }
 
 /// ADR-0134 decision 4 (M3.10): the list of a node's accounts is signed by the owner's device for that kind (`directory-action-v1`,

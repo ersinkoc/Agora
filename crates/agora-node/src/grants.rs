@@ -525,8 +525,10 @@ impl Grants {
         {
             return Err(bad());
         }
-        // ADR-0134 decision 4 (M3.10): an account (or `none`) is the owner's to choose; a device limited to some projects may not.
-        if self.limits.is_limited(&a.device_id) && !account.is_empty() {
+        // ADR-0134 decision 4 and K17: an account (or `none`) needs an unlimited device marked as the owner's own.
+        if !account.is_empty()
+            && (self.limits.is_limited(&a.device_id) || !self.is_owner_device(&a.device_id))
+        {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "accounts"));
         }
         // Checked after the signature, so only a device this node trusts learns whether a folder lies in its projects.
@@ -1241,6 +1243,79 @@ mod tests {
             approvals,
             SignedCommands(policy.iter().map(|s| (*s).to_string()).collect()),
         )
+    }
+
+    #[test]
+    fn choosing_an_account_requires_an_unlimited_owner_device() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, key.as_ref(), &rng).unwrap();
+        let dir = std::env::temp_dir().join(format!("agora-account-owner-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mark = |owner| {
+            crate::device_trust::confirm(&file, "dev-1", key.public_key().as_ref(), owner).unwrap();
+        };
+        let launch = |account: &str, nonce: &str| {
+            let (path, kind, project, expiry) = ("/fixture", "fake", "p", NOW + 1000);
+            let msg = if account.is_empty() {
+                crate::directory::signed_message(
+                    "node-a", "launch", path, kind, project, false, false, nonce, expiry,
+                )
+            } else {
+                crate::directory::launch_signed_message_v5(
+                    "node-a",
+                    path,
+                    kind,
+                    project,
+                    false,
+                    false,
+                    &[],
+                    &[],
+                    &[],
+                    account,
+                    nonce,
+                    expiry,
+                )
+            };
+            Cmd::AgentLaunch(v1::AgentLaunch {
+                path: path.into(),
+                kind: kind.into(),
+                project_id: project.into(),
+                account_id: account.into(),
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: "dev-1".into(),
+                    nonce: nonce.into(),
+                    expires_at_ms: expiry,
+                    signature: sign(&msg),
+                }),
+                ..Default::default()
+            })
+        };
+        let checker = grants(&[]).with_owner_file(file.clone());
+        let limited = grants(&[])
+            .with_owner_file(file.clone())
+            .with_limits(Arc::new(crate::limits::DeviceLimits::new(
+                [("dev-1".into(), ["p".into()].into())].into(),
+            )));
+        let choose = launch("none", &"1".repeat(32));
+        mark(false);
+        let unmarked = checker.directory_action(&choose, NOW);
+        let implied = checker.directory_action(&launch("", &"2".repeat(32)), NOW);
+        mark(true);
+        let restricted = limited.directory_action(&choose, NOW);
+        let allowed = checker.directory_action(&choose, NOW);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let forbidden = Error::new(ErrorCode::AuthForbidden).with("action", "accounts");
+        assert_eq!(unmarked, Err(forbidden.clone()));
+        assert_eq!(restricted, Err(forbidden));
+        assert_eq!(implied, Ok(()));
+        assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
     }
 
     #[test]

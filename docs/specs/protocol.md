@@ -976,11 +976,10 @@ ever in a message.
   launches with when a start names none (`agora node account use`). The authorization is signed over `directory-action-v1` with the
   operation `accounts`, the kind in the kind field, path and project empty and both flags `0`:
   `directory-action-v1\0node\0accounts\0\0kind\0\00\00\0nonce\0expires_at_ms`, with the same nonce cache and expiry as every directory
-  action. Only a device the node does not limit to some projects may list (ADR-0049); a limited one is refused with `auth.forbidden
-  {action: accounts}` (sharing account metadata with team members is a separate decision of ADR-0134). The hub refuses it for members
-  and viewers as well (`auth.forbidden {action: AgentAccounts}`); the node decides either way. Likewise a member's `AgentLaunch` that
-  names an account (or `none`) is refused by the hub (`auth.forbidden {action: AgentLaunch}`), and the node refuses a
-  `directory-action-v5` launch signed by a device it limits to some projects (`auth.forbidden {action: accounts}`).
+  action. The node requires a device marked as the owner's own and without a project limit (K17). It refuses other devices with
+  `auth.forbidden {action: accounts}` after verifying the signature and before spending the nonce. The same rule applies to a
+  `directory-action-v5` launch naming an account or `none`. The hub refuses these commands to members and viewers
+  (`auth.forbidden {action: AgentAccounts}` or `auth.forbidden {action: AgentLaunch}`).
 - **Status** (`AccountStatus`, ADR-0134 decision 3): the kind's bounded check, its output discarded. A result is kept 5 minutes and
   dropped when the account is added, signed in, trusted, removed or chosen; on a request, accounts of the kind without a fresh result
   are checked, at most 4 at once, and the answer waits at most 10 s: a check that has not ended says `ACCOUNT_STATUS_UNKNOWN` (and
