@@ -12,11 +12,11 @@
 //!
 //! A report the hub knows nothing about is held for [`HOLD_MS`] before it is written "from the machine" (agent-113's review: the
 //! hub sends a command before it writes its row, so a fast machine's report can come in between). At most one row per request
-//! (whatever order the answer and the report come in), at most [`MAX_TRACKED`] requests remembered, and at most
+//! (whatever order the answers and report come in), at most [`MAX_TRACKED`] requests and in-flight rows remembered, and at most
 //! [`REPORTS_PER_MINUTE`] reports taken from one machine a minute.
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
-/// The most requests remembered at once; past it the oldest are forgotten (an answer for one of them then reads "from the machine").
+/// The cap on remembered requests and forwarded rows. Past either limit, the oldest requests are forgotten.
 pub const MAX_TRACKED: usize = 4096;
 /// How long a report the hub knows nothing about waits for the hub's own row of a command it may have just sent.
 pub const HOLD_MS: u64 = 2_000;
@@ -67,8 +67,12 @@ impl Ending {
 enum State<T> {
     /// A report the hub knows nothing about, since `since` (hub clock), waiting [`HOLD_MS`] for a row of a command just sent.
     Held { report: T, since: u64 },
-    /// A forwarded command (audit row `row`) is on its way; the machine's report, if it came first, waits for its answer.
-    Pending { row: i64, report: Option<T> },
+    /// Forwarded rows are on their way. A report waits until one succeeds or every row has settled.
+    Pending {
+        rows: BTreeSet<i64>,
+        report: Option<T>,
+        lost: bool,
+    },
     /// The forwarded command never reached an answer and nothing was reported yet.
     Lost,
     /// Recorded (by the command's own row or a marked one): nothing more for this request.
@@ -133,14 +137,16 @@ impl<T> Tracker<T> {
     /// Past the cap, the oldest keys go. A key forgotten and remembered again may sit twice in the order and go at its first place:
     /// a little early, never more than the cap.
     fn evict(&mut self) {
-        while self.order.len() > self.cap {
+        while self.order.len() > self.cap || self.rows.len() > self.cap {
             let Some(old) = self.order.pop_front() else {
                 break;
             };
             match self.states.remove(&old) {
                 Some(State::Held { .. }) => self.held -= 1,
-                Some(State::Pending { row, .. }) => {
-                    self.rows.remove(&row);
+                Some(State::Pending { rows, .. }) => {
+                    for row in rows {
+                        self.rows.remove(&row);
+                    }
                 }
                 _ => {}
             }
@@ -149,28 +155,26 @@ impl<T> Tracker<T> {
 
     /// The hub forwarded a signed decision for `key`, recorded as audit row `row` (outcome `sent`).
     pub fn sent(&mut self, key: &str, row: i64) {
-        let report = match self.states.remove(key) {
+        let (mut rows, report, lost) = match self.states.remove(key) {
             Some(State::Done) => {
                 self.states.insert(key.to_string(), State::Done);
                 return;
             }
             Some(State::Held { report, .. }) => {
                 self.held -= 1;
-                Some(report)
+                (BTreeSet::new(), Some(report), false)
             }
-            Some(State::Pending { row: old, report }) => {
-                self.rows.remove(&old);
-                report
-            }
-            Some(State::Lost) => None,
+            Some(State::Pending { rows, report, lost }) => (rows, report, lost),
+            Some(State::Lost) => (BTreeSet::new(), None, false),
             None => {
                 self.order.push_back(key.to_string());
-                None
+                (BTreeSet::new(), None, false)
             }
         };
+        rows.insert(row);
         self.rows.insert(row, key.to_string());
         self.states
-            .insert(key.to_string(), State::Pending { row, report });
+            .insert(key.to_string(), State::Pending { rows, report, lost });
         self.evict();
     }
 
@@ -191,17 +195,15 @@ impl<T> Tracker<T> {
                 self.states.insert(key.to_string(), State::Done);
                 Some((Mark::Late, report))
             }
-            Some(State::Pending {
-                row,
-                report: Some(report),
-            }) => {
-                self.rows.remove(&row);
-                self.states.insert(key.to_string(), State::Done);
-                Some((Mark::Late, report))
-            }
-            Some(State::Pending { row, report: None }) => {
-                self.rows.remove(&row);
-                self.states.insert(key.to_string(), State::Lost);
+            Some(State::Pending { rows, report, .. }) => {
+                self.states.insert(
+                    key.to_string(),
+                    State::Pending {
+                        rows,
+                        report,
+                        lost: true,
+                    },
+                );
                 None
             }
             Some(State::Done) => {
@@ -222,33 +224,36 @@ impl<T> Tracker<T> {
     /// Forwarded command `row` ended. Returns a report that waited for it, to write now: late after a lost command, the machine's own
     /// after a refused one.
     pub fn answered(&mut self, row: i64, ending: Ending) -> Option<(Mark, T)> {
-        let key = self.rows.get(&row)?.clone();
-        match ending {
-            Ending::Ok => {
-                self.rows.remove(&row);
-                self.states.insert(key, State::Done);
-                None
+        let key = self.rows.remove(&row)?;
+        let (mut rows, report, lost) = match self.states.remove(&key)? {
+            State::Pending { rows, report, lost } => (rows, report, lost),
+            state => {
+                self.states.insert(key, state);
+                return None;
             }
-            Ending::Lost => self.lost(&key),
-            Ending::Refused => {
-                self.rows.remove(&row);
-                match self.states.remove(&key) {
-                    Some(State::Pending {
-                        report: Some(report),
-                        ..
-                    }) => {
-                        self.states.insert(key, State::Done);
-                        Some((Mark::Machine, report))
-                    }
-                    // Nothing waited: forgotten, so a later report reads "from the machine".
-                    Some(State::Pending { report: None, .. }) | None => None,
-                    Some(other) => {
-                        self.states.insert(key, other);
-                        None
-                    }
-                }
+        };
+        rows.remove(&row);
+        if ending == Ending::Ok {
+            for other in rows {
+                self.rows.remove(&other);
             }
+            self.states.insert(key, State::Done);
+            return None;
         }
+        let lost = lost || ending == Ending::Lost;
+        if !rows.is_empty() {
+            self.states
+                .insert(key, State::Pending { rows, report, lost });
+            return None;
+        }
+        if let Some(report) = report {
+            self.states.insert(key, State::Done);
+            return Some((if lost { Mark::Late } else { Mark::Machine }, report));
+        }
+        if lost {
+            self.states.insert(key, State::Lost);
+        }
+        None
     }
 
     /// The machine `node` reported a signed decision for `key` at `now_ms` (hub clock).
@@ -342,6 +347,58 @@ mod tests {
         assert_eq!(t.reported("n/b", "n", "r", T0), Taken::Kept);
         assert_eq!(t.answered(2, Ending::Ok), None);
         assert!(t.due(T0 + HOLD_MS, true).is_empty());
+    }
+
+    #[test]
+    fn a_successful_attempt_records_the_decision_even_with_a_second_refusal() {
+        for refusal_first in [false, true] {
+            let mut t = Tracker::default();
+            t.sent("n/a", 1);
+            t.sent("n/a", 2);
+            if refusal_first {
+                assert_eq!(t.answered(2, Ending::Refused), None);
+            }
+            assert_eq!(t.reported("n/a", "n", "r", T0), Taken::Kept);
+            assert_eq!(t.answered(1, Ending::Ok), None);
+            if !refusal_first {
+                assert_eq!(t.answered(2, Ending::Refused), None);
+            }
+            assert!(t.due(T0 + HOLD_MS, true).is_empty());
+            assert!(t.rows.is_empty());
+            t.rows.insert(2, "n/a".into());
+            assert_eq!(t.answered(2, Ending::Refused), None);
+            assert!(matches!(t.states.get("n/a"), Some(State::Done)));
+        }
+    }
+
+    #[test]
+    fn a_lost_attempt_waits_for_other_attempts_before_marking_a_report() {
+        let mut t = Tracker::default();
+        t.sent("n/a", 1);
+        t.sent("n/a", 2);
+        assert_eq!(t.reported("n/a", "n", "r", T0), Taken::Kept);
+        assert_eq!(t.answered(1, Ending::Lost), None);
+        assert_eq!(t.answered(2, Ending::Refused), Some((Mark::Late, "r")));
+
+        t.sent("n/b", 3);
+        assert_eq!(t.reported("n/b", "n", "s", T0), Taken::Kept);
+        assert_eq!(t.not_sent("n/b", Ending::Lost), None);
+        assert_eq!(t.answered(3, Ending::Ok), None);
+        assert!(t.due(T0 + HOLD_MS, true).is_empty());
+        assert!(t.rows.is_empty());
+    }
+
+    #[test]
+    fn duplicate_attempts_share_the_tracker_row_budget() {
+        let mut t = Tracker::<()>::with_cap(2);
+        t.sent("n/a", 1);
+        t.sent("n/a", 2);
+        assert_eq!(t.rows.len(), 2);
+        t.sent("n/b", 3);
+        assert!(!t.states.contains_key("n/a"));
+        assert!(!t.rows.contains_key(&1));
+        assert!(!t.rows.contains_key(&2));
+        assert!(t.rows.contains_key(&3));
     }
 
     // Review finding 2: the hub sends before it writes its row; a report in between waits and is no row of its own.
