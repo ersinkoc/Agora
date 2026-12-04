@@ -5,6 +5,7 @@
 
 pub mod agent;
 pub mod events;
+pub mod filename;
 pub mod ids;
 pub mod lease;
 pub mod project;

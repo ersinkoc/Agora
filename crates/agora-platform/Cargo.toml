@@ -8,6 +8,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+# The Windows file name rule (`agora_core::filename`), shared with lease paths so the two cannot drift (t-581). Pure, no I/O.
+agora-core = { path = "../agora-core" }
+
 [target.'cfg(unix)'.dependencies]
 # openpty, ioctl, killpg: the system calls a PTY needs. This crate is the only place allowed to use them.
 libc = "0.2"

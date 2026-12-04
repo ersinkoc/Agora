@@ -119,7 +119,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
 | `lease.not_found` | `lease_id` | No such lease held by the caller |
-| `lease.invalid_path` | `path`, `limit`? | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it); with `limit`, a path over 1 KiB, `path` then its start (G020) |
+| `lease.invalid_path` | `path`, `limit`? | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it), or one with a component Windows reads two ways (ending in `.` or a space, a `:` stream, `~` and a digit, a reserved device name; t-581, `mesh-tools.md`: a real file named so is leased through its folder); with `limit`, a path over 1 KiB, `path` then its start (G020) |
 | `files.not_found` | `path` | |
 | `files.too_large` | `path`, `limit` | |
 | `files.outside_root` | `path` | Path escapes the worktree (`..`, absolute, or a symlink leading out), or a symlink never resolves (its target is missing, it points to itself, or a ring of links) |

@@ -161,6 +161,13 @@ list, as today; past its cap that is `mesh.body_too_large`.
   decomposed accented characters as the same path. The fold errs toward blocking when spellings might refer to one path, including
   expansions such as `ß` → `ss` and `ﬁ` → `fi`. The board displays the spelling supplied with the grant. Folders cover children
   at path-component boundaries.
+- Windows opens one file under spellings no fold makes equal (t-581, measured on NTFS): a trailing dot or space (`a.rs.`), a `:`
+  stream (`a.rs::$DATA`) and an 8.3 short name (`LONGFI~1.TXT`). A `lease_acquire` naming a path with a component Windows reads two
+  ways is `lease.invalid_path` on every machine, the whole call. The rule is the one file names follow (`agora_core::filename`): a
+  component ending in `.` or a space, containing `:`, `<`, `>`, `"`, `|` or a control character, with `~` followed by a digit, or a
+  reserved device name (`CON`, `aux.rs`). A real file such a rule refuses (`notes~2.md`, `12:00.log`) cannot be leased by name:
+  lease its folder instead. Only an agent's call and its renewal are checked: a lease kept from before, restored, or landed by a
+  joining node stays until it ends.
 - Message bodies are size-limited; large content is passed by reference (path, commit, task). A task's detail and summary have
   the same limit (`mesh.body_too_large`; its title the shorter one above), and so do a message's or handoff's `refs` taken together.
 - All mesh traffic is in the audit log.

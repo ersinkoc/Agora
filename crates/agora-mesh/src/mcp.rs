@@ -1369,6 +1369,14 @@ impl McpConnection {
                 ) else {
                     return bad();
                 };
+                // t-581: a Windows alias of a name (`a.rs.`, `a.rs::$DATA`, `LONGFI~1.TXT`) would be a second lease on one file.
+                // Refused here, where an agent's call (and its renewal) comes in, never where a kept or joined lease is restored.
+                if let Some(alias) = paths
+                    .iter()
+                    .find(|p| agora_core::lease::names_windows_alias(p))
+                {
+                    return done(Err(MeshError::LeaseInvalidPath(alias.clone())));
+                }
                 done(
                     mesh.lease_acquire(me, &paths, ttl, now)
                         .map(|l| json!({"lease_id": l, "expires_at": now.saturating_add(ttl)})),
@@ -1492,6 +1500,58 @@ mod tests {
     fn call(c: &mut McpConnection, m: &mut Mesh, now: u64, name: &str, args: Value) -> Outcome {
         let req = json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":name,"arguments":args}});
         c.handle(&req.to_string(), m, now)
+    }
+
+    /// t-581, t-702, t-780: one file on NTFS opens as `x.txt`, `x.txt.`, `x.txt `, `x.txt::$DATA` and its 8.3 name (measured on
+    /// WHITE). Before, each spelling was its own lease, so two agents held one file. An alias in a call is refused (the whole call),
+    /// and the board (`board_tool`, the hub's way in) answers the same.
+    #[test]
+    fn a_windows_alias_of_a_held_file_is_refused_not_a_second_lease() {
+        let (mut m, mut a, mut b) = setup();
+        let (_, err) = payload(call(
+            &mut a,
+            &mut m,
+            0,
+            "lease_acquire",
+            json!({"paths": ["dir/LongFileName.txt"], "ttl_s": 60}),
+        ));
+        assert!(!err);
+        for alias in [
+            "dir/LongFileName.txt.",
+            "dir/LongFileName.txt ",
+            "dir/LongFileName.txt::$DATA",
+            "dir/LONGFI~1.TXT",
+            "dir./LongFileName.txt",
+        ] {
+            let (r, err) = payload(call(
+                &mut b,
+                &mut m,
+                10,
+                "lease_acquire",
+                json!({"paths": ["other.rs", alias], "ttl_s": 60}),
+            ));
+            assert!(err, "{alias}");
+            assert_eq!(r["error"]["code"], "lease.invalid_path", "{alias}");
+            assert_eq!(r["error"]["params"]["path"], alias);
+            let on_board = board_tool(
+                &AgentId::new("b"),
+                "lease_acquire",
+                &json!({"paths": [alias], "ttl_s": 60}),
+                &mut m,
+                10,
+            )
+            .unwrap();
+            assert_eq!(on_board["isError"], true, "{alias}");
+        }
+        // Nothing was granted to b: `other.rs` went with the refused call.
+        let (_, err) = payload(call(
+            &mut a,
+            &mut m,
+            20,
+            "lease_acquire",
+            json!({"paths": ["other.rs"], "ttl_s": 60}),
+        ));
+        assert!(!err);
     }
 
     /// The decoded JSON inside a tool result, and whether it is an error.

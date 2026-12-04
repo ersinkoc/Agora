@@ -107,29 +107,9 @@ pub fn portable_component(name: &str) -> bool {
         && windows_valid(name)
 }
 
+/// The one Windows name rule, kept in `agora-core` because a lease path is checked by the same rule (t-581).
 fn windows_valid(text: &str) -> bool {
-    if text.contains([':', '<', '>', '"', '|', '?', '*']) || text.chars().any(|c| c < ' ') {
-        return false;
-    }
-    if text.ends_with('.') || text.ends_with(' ') {
-        return false;
-    }
-    // `NAME~1`: an 8.3 alias that names another file under a spelling the secret policy does not know.
-    let bytes = text.as_bytes();
-    if bytes
-        .windows(2)
-        .any(|w| w[0] == b'~' && w[1].is_ascii_digit())
-    {
-        return false;
-    }
-    let stem = text.split('.').next().unwrap_or("").to_ascii_uppercase();
-    let reserved = matches!(
-        stem.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-    ) || (stem.len() == 4
-        && (stem.starts_with("COM") || stem.starts_with("LPT"))
-        && stem.as_bytes()[3].is_ascii_digit());
-    !reserved
+    agora_core::filename::windows_plain(text)
 }
 
 /// A folder held open; see the module docs. Every method takes one plain name relative to it.

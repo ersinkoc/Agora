@@ -81,6 +81,16 @@ pub fn normalize_acquire_path(path: &str) -> Result<String, LeaseError> {
     normalize(path)
 }
 
+/// Whether a path a new lease names has a component Windows reads two ways ([`crate::filename::windows_plain`], the rule the
+/// platform layer uses for names too): a trailing dot or space, a `:` stream or an 8.3 short-name shape opens the same file as
+/// the plain name (t-581, measured on NTFS), and the folded key cannot make them equal. An agent's new lease call refuses them on
+/// every system, as one project is leased from Windows and Unix machines alike; a real name the rule refuses (`notes~2.md`,
+/// `12:00.log`, `aux.rs`) is leased through its folder. Only new calls: a table restored from before this rule, a join or a
+/// promotion keeps such a lease until it ends.
+pub fn names_windows_alias(path: &str) -> bool {
+    normalize(path).is_ok_and(|p| p.split('/').any(|c| !crate::filename::windows_plain(c)))
+}
+
 /// Comparison key for a lease path with normalized separators and components.
 /// Apply NFC before folding case per character so canonical spellings and alternate cased
 /// forms such as final sigma compare consistently.
@@ -374,6 +384,42 @@ mod tests {
         assert_eq!(table.all()[0].comparison_path(), "docs/café/σ.rs");
         assert!(table.release(release, &owner));
         assert!(table.all().is_empty());
+    }
+
+    /// t-581, t-702, t-780: Windows opens one file under several spellings (measured on WHITE, NTFS: a trailing dot, a trailing
+    /// space, `::$DATA`, and the 8.3 short name where short names are made). The table keeps each as its own key; a new lease call
+    /// refuses them with [`names_windows_alias`]. The verbatim `\\?\` form is an absolute path, refused by the table itself.
+    #[test]
+    fn windows_alias_spellings_are_named_and_plain_names_are_not() {
+        for alias in [
+            "dir/LongFileName.txt.",
+            "dir/LongFileName.txt ",
+            "dir/LongFileName.txt. .",
+            "dir/LongFileName.txt::$DATA",
+            "dir/LONGFI~1.TXT",
+            "dir./LongFileName.txt",
+            "DIR~1/LongFileName.txt",
+            // The same rule's other names, which a lease then names through their folder.
+            "src/aux.rs",
+            "logs/12:00.log",
+            "notes~2.md",
+        ] {
+            assert!(names_windows_alias(alias), "{alias}");
+        }
+        for plain in [
+            "dir/LongFileName.txt",
+            ".gitignore",
+            "a~b/c.rs",
+            "v1.2/x",
+            "pages/[id].tsx",
+        ] {
+            assert!(!names_windows_alias(plain), "{plain}");
+        }
+        let mut t = LeaseTable::new();
+        assert_eq!(
+            t.acquire(r"\\?\C:\p\dir\LongFileName.txt", &ag("a"), 0, 100),
+            Err(LeaseError::InvalidPath)
+        );
     }
 
     #[test]
