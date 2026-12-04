@@ -855,6 +855,94 @@ mod tests {
         let without = console_window(false);
         println!("PROBE with={with} without={without}");
     }
+
+    /// t-582 W5, a measurement: while [`spawn_detached`] holds its log inheritable for its one `CreateProcessW`, a child the standard
+    /// library starts on another thread inherits it too (std starts with every inheritable handle). One thread starts detached
+    /// `cmd /c exit` in a loop, each with a fresh log handle; this one starts `ping` children with std and looks through each one's
+    /// handle table for a handle naming the log (`DuplicateHandle` out of the child, then its final path). `W5_CONTROL` holds the log
+    /// as long without starting anything (0 expected). Prints the rate; asserts nothing.
+    #[test]
+    #[ignore = "a measurement (t-582 W5): cargo test -p agora-platform --lib -- --ignored w5_inheritable_window --nocapture"]
+    fn w5_inheritable_window() {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle};
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use windows_sys::Win32::Foundation::{DuplicateHandle, DUPLICATE_SAME_ACCESS};
+
+        let secs: u64 = std::env::var("W5_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(20);
+        let dir = std::env::temp_dir().join(format!("agora-w5-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("detached.log");
+        let want = crate::opened_path(&crate::open_append_private(&log_path).unwrap()).unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let detached = Arc::new(AtomicUsize::new(0));
+        let starter = {
+            let (stop, detached, log_path) =
+                (Arc::clone(&stop), Arc::clone(&detached), log_path.clone());
+            std::thread::spawn(move || {
+                let mut cmd = std::process::Command::new(r"C:\Windows\System32\cmd.exe");
+                cmd.args(["/d", "/c", "exit"]);
+                while !stop.load(Ordering::Relaxed) {
+                    let log = crate::open_append_private(&log_path).unwrap();
+                    // W5_CONTROL: the same handle held as long as a start takes, never passed to one.
+                    if std::env::var_os("W5_CONTROL").is_some() {
+                        std::thread::sleep(Duration::from_millis(8));
+                    } else if spawn_detached(&cmd, &log).is_ok() {
+                        detached.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            })
+        };
+        let end = Instant::now() + Duration::from_secs(secs);
+        let (mut started, mut inherited) = (0u32, 0u32);
+        while Instant::now() < end {
+            let mut child = std::process::Command::new(r"C:\Windows\System32\ping.exe")
+                .args(["-n", "2", "127.0.0.1"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            started += 1;
+            // Every handle value a small child can have (they are multiples of 4), so a copy made inside the start is found too.
+            for v in (4..0x4000usize).step_by(4) {
+                let mut dup: HANDLE = std::ptr::null_mut();
+                // SAFETY: a live child we own (full access); `v` is only a number in its table, copied out if it is a handle there.
+                let ok = unsafe {
+                    DuplicateHandle(
+                        child.as_raw_handle() as HANDLE,
+                        v as HANDLE,
+                        GetCurrentProcess(),
+                        &mut dup,
+                        0,
+                        0,
+                        DUPLICATE_SAME_ACCESS,
+                    )
+                };
+                if ok == 0 {
+                    continue;
+                }
+                // SAFETY: a new handle in this process, owned (and closed) by the File; a handle that is not a file fails the path.
+                let copy = unsafe { std::fs::File::from_raw_handle(dup as _) };
+                if crate::opened_path(&copy).is_ok_and(|p| p == want) {
+                    inherited += 1;
+                    break;
+                }
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        stop.store(true, Ordering::Relaxed);
+        starter.join().unwrap();
+        println!(
+            "W5 {secs} s: {started} std children, {inherited} inherited a detached start's log; {} detached starts",
+            detached.load(Ordering::Relaxed)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 /// M2.6: a process's identity on Windows, as `unix.rs`'s identity tests check it on Unix.
