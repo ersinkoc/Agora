@@ -1285,8 +1285,9 @@ cli-confinement-refused = { $reason ->
     [not_root] Bu adım sistemin AppArmor profillerini değiştirir, bu yüzden yalnızca root olarak çalışır: sudo ile yeniden çalıştırın.
     [not_linux] Bu adım yalnızca Linux içindir.
     [no_apparmor] Bu sistemde kullanıcı ad alanı kuralları olan bir AppArmor (AppArmor 4) yok, değiştirilecek bir şey yok: kısıtlı ajanlar yine de kendi ad alanlarını alamıyorsa `agora doctor` nedenini söyler.
-    [bad_program] Bu programın yolu bir AppArmor profiline olduğu gibi yazılamaz (göreli bir yol, içinde tırnak ya da ters eğik çizgi var veya böyle bir dosya yok).
+    [bad_program] Bu programın yolu bir AppArmor profiline olduğu gibi yazılamaz (göreli bir yol; içinde tırnak, ters eğik çizgi ya da AppArmor'un desen olarak okuduğu bir karakter, örneğin * ? [ ] { } @, var; veya böyle bir dosya yok).
     [program_writable] Profil yalnızca root'a ait bir programa verilir: bu program ya da üstündeki bir klasör root dışında başkaları tarafından yazılabiliyor ve onu yazabilen herkes oraya herhangi bir program koyup kullanıcı ad alanı alabilir. root'a ait bir kopya kurun, örneğin `sudo install -o root -g root -m 0755 "$(command -v agora)" /usr/local/bin/agora`, ve bu adımı onun için çalıştırın: `sudo /usr/local/bin/agora confinement enable-namespaces`.
+    [profile_exists] /etc/apparmor.d bu adla bu adımın yazmadığı bir profil içeriyor (programı sınırlıyor olabilir): olduğu gibi bırakıldı. Ona bakın, gitmesi gerekiyorsa başka bir yere taşıyın, sonra bu adımı yeniden çalıştırın.
     [parser_failed] AppArmor profili reddetti; başka hiçbir şey değişmedi.
    *[other] Profil yazılamadı ya da kaldırılamadı.
 }

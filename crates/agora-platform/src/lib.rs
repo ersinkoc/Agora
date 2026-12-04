@@ -272,6 +272,9 @@ pub enum ProfileRefusal {
     /// The program, or a folder above it, is not root's or can be written by others than root: anyone who can write it could put any
     /// program there and get user namespaces, which is what Ubuntu's restriction prevents. Only a root-owned install gets the profile.
     ProgramWritable,
+    /// `/etc/apparmor.d/<name>` is there and is not the profile this command writes (F2427): it may be one someone wrote to confine the
+    /// program, which this would replace with an unconfined one, so it is left as it is for the person to look at.
+    ProfileExists,
     /// The profile could not be written or removed.
     Write(std::io::ErrorKind),
     /// `apparmor_parser` refused it (its exit code).
@@ -286,6 +289,7 @@ impl ProfileRefusal {
             Self::NoAppArmor => "no_apparmor",
             Self::BadProgram => "bad_program",
             Self::ProgramWritable => "program_writable",
+            Self::ProfileExists => "profile_exists",
             Self::Write(_) => "write_failed",
             Self::Parser(_) => "parser_failed",
         }

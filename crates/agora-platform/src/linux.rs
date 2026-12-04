@@ -5517,7 +5517,9 @@ const APPARMOR_ABI: &str = "abi/4.0";
 
 /// The profile `enable-namespaces` writes for `program` under the profile name `name`: unconfined (it confines nothing, as Ubuntu's
 /// own profiles for browsers do) with the `userns` rule only, so this program, and only it, may make user namespaces. `None` for a name
-/// that is not one plain word or a program path the profile language could not hold as written.
+/// that is not one plain word or a program path the profile language could not hold as written: a control character, `"` or `\`, or
+/// what AppArmor reads as a pattern in an attachment (`*`, `?`, `[`, `]`, `{`, `}`, `@` for its `@{VAR}`), which would give the
+/// profile to every program that matches it, not only the root-owned one checked (F2426).
 pub(crate) fn namespaces_profile(name: &str, program: &std::path::Path) -> Option<String> {
     let name_ok = !name.is_empty()
         && name.len() <= 64
@@ -5526,9 +5528,9 @@ pub(crate) fn namespaces_profile(name: &str, program: &std::path::Path) -> Optio
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
     let path = program.to_str()?;
     let path_ok = program.is_absolute()
-        && path
-            .chars()
-            .all(|c| !c.is_control() && c != '"' && c != '\\');
+        && path.chars().all(|c| {
+            !c.is_control() && !matches!(c, '"' | '\\' | '*' | '?' | '[' | ']' | '{' | '}' | '@')
+        });
     (name_ok && path_ok).then(|| {
         format!(
             "# Written by `{name} confinement enable-namespaces` (ADR-0151): lets {path} give each confined agent a user and mount\n\
@@ -5541,14 +5543,17 @@ pub(crate) fn namespaces_profile(name: &str, program: &std::path::Path) -> Optio
     })
 }
 
-/// The program a profile written by [`namespaces_profile`] names, read from `dir/name`; `None` when there is none or it is not one.
+/// The program a profile written by [`namespaces_profile`] names, read from `dir/name`; `None` when there is none or it is not one. A file
+/// is one only when it is, byte for byte, the profile [`namespaces_profile`] writes for the program it names (F2427): a profile someone
+/// else wrote under that name, for the same program or not, is never taken for this command's.
 fn profile_program_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
     let text = crate::read_small_regular_file_no_follow(&dir.join(name), 64 * 1024).ok()?;
     let text = String::from_utf8(text).ok()?;
     let head = format!("profile {name} \"");
     let line = text.lines().find(|l| l.starts_with(&head))?;
     let rest = line.strip_prefix(&head)?;
-    Some(PathBuf::from(&rest[..rest.find('"')?]))
+    let program = PathBuf::from(&rest[..rest.find('"')?]);
+    (namespaces_profile(name, &program).as_deref() == Some(text.as_str())).then_some(program)
 }
 
 /// [`crate::namespaces_profile_program`] on Linux.
@@ -5582,6 +5587,23 @@ fn apparmor_parser() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Runs `parser` with `op` (`-r` load or replace, `-R` unload) on `file`, with none of the caller's environment (this runs as root
+/// under `sudo`): only the system's own `PATH` and the C locale. Whether it succeeded, with its exit code.
+fn run_parser(
+    parser: &std::path::Path,
+    op: &str,
+    file: &std::path::Path,
+) -> io::Result<std::process::ExitStatus> {
+    std::process::Command::new(parser)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LANG", "C")
+        .args([op, "--"])
+        .arg(file)
+        .stdin(std::process::Stdio::null())
+        .status()
+}
+
 /// Whether this process runs as root.
 fn is_root() -> bool {
     // SAFETY: geteuid cannot fail.
@@ -5608,9 +5630,33 @@ pub(crate) fn enable_agent_namespaces(
     if !root_owned_program(program) {
         return Err(R::ProgramWritable);
     }
+    install_profile(dir, name, &text, &parser)
+}
+
+/// Writes `text` as `dir/name` and loads it with `parser` (the part of [`enable_agent_namespaces`] after its checks).
+/// - A file already there under that name that is not this command's ([`profile_program_in`]) is left as it is (`ProfileExists`): it
+///   may be a profile someone wrote to confine the program, which this would turn into an unconfined one (F2427).
+/// - The new text goes to `.name.part` (no link followed) and replaces the file whole by a rename in the same folder; a write that fails
+///   removes the part.
+/// - The file it replaces is kept as `.name.prev` until the profile loads: when the parser refuses it (or cannot be run), the previous
+///   file is put back, or the new one removed when there was none, so the folder holds what the kernel still has loaded.
+fn install_profile(
+    dir: &std::path::Path,
+    name: &str,
+    text: &str,
+    parser: &std::path::Path,
+) -> Result<PathBuf, crate::ProfileRefusal> {
+    use crate::ProfileRefusal as R;
     let file = dir.join(name);
     let part = dir.join(format!(".{name}.part"));
-    {
+    let prev = dir.join(format!(".{name}.prev"));
+    let had = match fs::symlink_metadata(&file) {
+        Ok(_) if profile_program_in(dir, name).is_none() => return Err(R::ProfileExists),
+        Ok(_) => true,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(R::Write(e.kind())),
+    };
+    let written = (|| {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
         let mut f = fs::OpenOptions::new()
@@ -5619,22 +5665,40 @@ pub(crate) fn enable_agent_namespaces(
             .truncate(true)
             .mode(0o644)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&part)
-            .map_err(|e| R::Write(e.kind()))?;
-        f.write_all(text.as_bytes())
-            .map_err(|e| R::Write(e.kind()))?;
-        f.sync_all().map_err(|e| R::Write(e.kind()))?;
+            .open(&part)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&part);
+        return Err(R::Write(e.kind()));
     }
-    fs::rename(&part, &file).map_err(|e| R::Write(e.kind()))?;
-    let status = std::process::Command::new(parser)
-        .args(["-r", "--"])
-        .arg(&file)
-        .stdin(std::process::Stdio::null())
-        .status()
-        .map_err(|e| R::Write(e.kind()))?;
-    if !status.success() {
-        return Err(R::Parser(status.code()));
+    if had {
+        let _ = fs::remove_file(&prev);
+        if let Err(e) = fs::hard_link(&file, &prev) {
+            let _ = fs::remove_file(&part);
+            return Err(R::Write(e.kind()));
+        }
     }
+    if let Err(e) = fs::rename(&part, &file) {
+        let _ = fs::remove_file(&part);
+        let _ = fs::remove_file(&prev);
+        return Err(R::Write(e.kind()));
+    }
+    let refused = match run_parser(parser, "-r", &file) {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(R::Parser(status.code())),
+        Err(e) => Some(R::Write(e.kind())),
+    };
+    if let Some(refusal) = refused {
+        if had {
+            let _ = fs::rename(&prev, &file);
+        } else {
+            let _ = fs::remove_file(&file);
+        }
+        return Err(refusal);
+    }
+    let _ = fs::remove_file(&prev);
     Ok(file)
 }
 
@@ -5644,18 +5708,28 @@ pub(crate) fn disable_agent_namespaces(name: &str) -> Result<bool, crate::Profil
     if !is_root() {
         return Err(R::NotRoot);
     }
-    let file = std::path::Path::new(APPARMOR_DIR).join(name);
-    // Only a file this command wrote: anything else under that name is left alone.
-    if profile_program_in(std::path::Path::new(APPARMOR_DIR), name).is_none() {
+    remove_profile(
+        std::path::Path::new(APPARMOR_DIR),
+        name,
+        apparmor_parser().as_deref(),
+    )
+}
+
+/// Unloads `dir/name` with `parser` and removes it, only when it is this command's own file ([`profile_program_in`]: byte for byte the
+/// profile it writes); anything else under that name is left alone (`false`).
+fn remove_profile(
+    dir: &std::path::Path,
+    name: &str,
+    parser: Option<&std::path::Path>,
+) -> Result<bool, crate::ProfileRefusal> {
+    use crate::ProfileRefusal as R;
+    if profile_program_in(dir, name).is_none() {
         return Ok(false);
     }
-    if let Some(parser) = apparmor_parser() {
+    let file = dir.join(name);
+    if let Some(parser) = parser {
         // A profile that is not loaded any more refuses `-R`; the file still goes.
-        let _ = std::process::Command::new(parser)
-            .args(["-R", "--"])
-            .arg(&file)
-            .stdin(std::process::Stdio::null())
-            .status();
+        let _ = run_parser(parser, "-R", &file);
     }
     fs::remove_file(&file).map_err(|e| R::Write(e.kind()))?;
     Ok(true)
@@ -5751,6 +5825,146 @@ mod namespace_profile_tests {
         }
         assert!(!root_owned_program(std::path::Path::new("relative/agora")));
         assert!(!root_owned_program(&dir.join("missing")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// F2426: AppArmor reads `*`, `?`, `[...]`, `{a,b}` and `@{VAR}` in a quoted attachment as patterns (the system's `apparmor_parser`
+    /// compiles `/var/*/agora` to `/var/[^/\x00][^/\x00]*/agora`, which also attaches to `/var/tmp/agora`), so a program path holding one
+    /// is not held as written and gets no profile. What the parser reads as written (`#`, `^`, `,`, `+`, a space) stays allowed.
+    #[test]
+    fn a_program_path_the_profile_would_read_as_a_pattern_gets_no_profile() {
+        for path in [
+            "/var/*/agora",
+            "/opt/agora?/agora",
+            "/opt/agora-[12]/agora",
+            "/opt/{x,tmp}/agora",
+            "/@{HOME}/agora",
+            "/opt/a@b/agora",
+        ] {
+            assert_eq!(
+                namespaces_profile("agora", std::path::Path::new(path)),
+                None,
+                "{path:?}"
+            );
+        }
+        for path in [
+            "/opt/a#b/agora",
+            "/opt/a^b/agora",
+            "/opt/a,b/agora",
+            "/opt/a+b/agora",
+        ] {
+            assert!(
+                namespaces_profile("agora", std::path::Path::new(path)).is_some(),
+                "{path:?}"
+            );
+        }
+    }
+
+    /// F2427: a file counts as this command's own only when it is, byte for byte, the profile it writes for the program it names. A
+    /// profile someone wrote for the same program under the same name, with rules of its own, is not: `disable-namespaces` leaves it,
+    /// `enable-namespaces` does not replace it, and the doctor does not read it as Agora's.
+    #[test]
+    fn only_the_exact_profile_this_command_writes_counts_as_its_own() {
+        let dir = std::env::temp_dir().join(format!("agora-apparmor-own-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let program = std::path::Path::new("/usr/local/bin/agora");
+        let ours = namespaces_profile("agora", program).unwrap();
+        fs::write(dir.join("agora"), &ours).unwrap();
+        assert_eq!(profile_program_in(&dir, "agora").as_deref(), Some(program));
+        let site = "# Site policy: confine the agora node\nabi <abi/4.0>,\ninclude <tunables/global>\n\
+                    profile agora \"/usr/local/bin/agora\" {\n  /usr/local/bin/agora mr,\n  deny network raw,\n}\n";
+        let widened = ours.replace("  userns,\n", "  userns,\n  capability sys_admin,\n");
+        let pattern = ours.replace("/usr/local/bin/agora", "/var/*/agora");
+        for (what, text) in [
+            ("a site's own profile", site),
+            ("ours with a rule added", widened.as_str()),
+            ("ours naming a pattern", pattern.as_str()),
+        ] {
+            fs::write(dir.join("agora"), text).unwrap();
+            assert_eq!(profile_program_in(&dir, "agora"), None, "{what}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// What `enable-namespaces` and `disable-namespaces` do in the folder, with stand-in parsers (`true` loads, `false` refuses) and a
+    /// folder of the test's own: a profile someone else wrote is neither replaced nor removed (F2427); a refused load puts the previous
+    /// file back, or leaves none when there was none, and nothing is left beside the profile; replacing this command's own profile for a
+    /// new program stays allowed; the parser runs with none of the caller's environment.
+    #[test]
+    fn the_profile_folder_keeps_what_is_not_ours_and_what_the_kernel_still_has() {
+        let dir = std::env::temp_dir().join(format!("agora-apparmor-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("agora");
+        let listing = || {
+            let mut names: Vec<String> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let (loads, refuses) = (
+            std::path::Path::new("/usr/bin/true"),
+            std::path::Path::new("/usr/bin/false"),
+        );
+        let ours =
+            namespaces_profile("agora", std::path::Path::new("/usr/local/bin/agora")).unwrap();
+        let moved = namespaces_profile("agora", std::path::Path::new("/opt/agora/agora")).unwrap();
+        assert_eq!(
+            install_profile(&dir, "agora", &ours, loads),
+            Ok(file.clone())
+        );
+        assert_eq!(listing(), ["agora"]);
+        assert_eq!(
+            install_profile(&dir, "agora", &moved, refuses),
+            Err(crate::ProfileRefusal::Parser(Some(1)))
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            ours,
+            "the previous profile is back"
+        );
+        assert_eq!(listing(), ["agora"], "nothing left beside it");
+        assert_eq!(
+            install_profile(&dir, "agora", &moved, loads),
+            Ok(file.clone())
+        );
+        assert_eq!(fs::read_to_string(&file).unwrap(), moved);
+        assert_eq!(listing(), ["agora"]);
+        fs::remove_file(&file).unwrap();
+        assert!(install_profile(&dir, "agora", &ours, refuses).is_err());
+        assert!(listing().is_empty(), "a refused first load leaves no file");
+        // Someone else's profile under the name: not replaced, not removed.
+        let site = "profile agora \"/usr/local/bin/agora\" {\n  /usr/local/bin/agora mr,\n}\n";
+        fs::write(&file, site).unwrap();
+        assert_eq!(
+            install_profile(&dir, "agora", &ours, loads),
+            Err(crate::ProfileRefusal::ProfileExists)
+        );
+        assert_eq!(remove_profile(&dir, "agora", Some(loads)), Ok(false));
+        assert_eq!(fs::read_to_string(&file).unwrap(), site);
+        assert_eq!(listing(), ["agora"]);
+        // This command's own: removed.
+        fs::write(&file, &ours).unwrap();
+        assert_eq!(remove_profile(&dir, "agora", Some(loads)), Ok(true));
+        assert!(listing().is_empty());
+        assert_eq!(remove_profile(&dir, "agora", Some(loads)), Ok(false));
+        // The parser sees the system's PATH and the C locale, nothing of the caller's environment.
+        let seen = dir.join("env");
+        let parser = dir.join("parser");
+        fs::write(&parser, format!("#!/bin/sh\nenv > '{}'\n", seen.display())).unwrap();
+        fs::set_permissions(&parser, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        assert!(run_parser(&parser, "-r", &file).unwrap().success());
+        let env = fs::read_to_string(&seen).unwrap();
+        assert!(
+            env.lines()
+                .any(|l| l == "PATH=/usr/sbin:/usr/bin:/sbin:/bin"),
+            "{env}"
+        );
+        assert!(env.lines().any(|l| l == "LANG=C"), "{env}");
+        assert!(!env.lines().any(|l| l.starts_with("HOME=")), "{env}");
         let _ = fs::remove_dir_all(&dir);
     }
 

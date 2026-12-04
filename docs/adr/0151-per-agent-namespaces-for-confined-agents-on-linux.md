@@ -90,6 +90,19 @@ to say where the namespace applies.
   Ubuntu's restriction exists to prevent. `enable-namespaces` refuses (`program_writable`) unless the program and every folder above it
   are root's and closed to group and others, with no link in the path, and says how to install a root-owned copy; `agora doctor` warns
   when a profiled program later becomes writable by others, or an update moved it.
+- F2426 and F2427 (agent-182's audit of S3) change how the profile is handled.
+  - Pattern characters. AppArmor reads `*`, `?`, `[ ]`, `{ }` and `@{VAR}` in a quoted attachment as a pattern, so a program path
+    holding one gets no profile (`bad_program`). Otherwise the profile would attach to every matching program, while the root-owned
+    check saw only the literal path.
+  - What counts as Agora's file. A file is Agora's only when it is, byte for byte, the profile the command writes for the program it
+    names. `disable-namespaces` removes, and the doctor reads, only such a file. `enable-namespaces` refuses (`profile_exists`) to
+    replace any other file under that name, since it may be a profile that confines the program. An earlier version could have written
+    a profile for a pattern path. Only root could make such a path. That profile no longer counts as Agora's, so its owner removes
+    `/etc/apparmor.d/agora` by hand (`sudo apparmor_parser -R /etc/apparmor.d/agora`, then delete the file).
+  - A refused load. The file being replaced stays as `.agora.prev` until the new profile loads. If the parser refuses the new one, the
+    previous file is put back, or the new one removed when there was none, so the folder holds what the kernel still has loaded.
+  - A failed write removes its `.agora.part`.
+  - `apparmor_parser` runs with none of the caller's environment: only the system's `PATH` and `LANG=C`.
 - F2423 (agent-182's audit): with a terminal grant, a `devpts` mounted on `/dev/pts` hid the name of the agent's own terminal (a pty
   of the machine's `devpts`), so `tty` and `ttyname` failed. The private `devpts` is now mounted on a folder of the agent's private
   `/dev/shm` (`/dev/shm/.pts`, `/dev/ptmx` bound to its `ptmx`), and the machine's `/dev/pts` stays visible. Such an agent's rules are

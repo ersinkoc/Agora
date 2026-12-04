@@ -1308,8 +1308,9 @@ cli-confinement-refused = { $reason ->
     [not_root] This step changes the system's AppArmor profiles, so it runs only as root: run it again with sudo.
     [not_linux] This step is for Linux only.
     [no_apparmor] This system has no AppArmor with user-namespace rules (AppArmor 4), so there is nothing to change: if confined agents still get no namespaces of their own, `agora doctor` says why.
-    [bad_program] That program's path cannot be written into an AppArmor profile as it is (a relative path, a quote or a backslash in it, or no such file).
+    [bad_program] That program's path cannot be written into an AppArmor profile as it is (a relative path; a quote, a backslash, or a character AppArmor reads as a pattern, such as * ? [ ] { } @, in it; or no such file).
     [program_writable] The profile goes only to a program root owns: this one, or a folder above it, can be written by others than root, and whoever can write it could put any program there and get user namespaces. Install a root-owned copy, for example `sudo install -o root -g root -m 0755 "$(command -v agora)" /usr/local/bin/agora`, and run this step for it: `sudo /usr/local/bin/agora confinement enable-namespaces`.
+    [profile_exists] /etc/apparmor.d already holds a profile under this name that this step did not write (it may confine the program): it was left as it is. Look at it, and move it away if it should go, then run this step again.
     [parser_failed] AppArmor refused the profile; nothing else was changed.
    *[other] The profile could not be written or removed.
 }
