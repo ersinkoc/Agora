@@ -1758,9 +1758,16 @@ mod tests {
     fn a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working() {
         // F68: fake programs only. One that answers, one that never ends, one whose background child keeps the output open.
         let d = tmp("version-timeout");
+        // Each script is written by a child process (`cp`), never through a descriptor of this process: a sibling test thread that
+        // forks while this process holds a script open for writing hands that descriptor to its child, which keeps it until it execs,
+        // and the script then cannot be run (ETXTBSY). Held past `output_within`'s one second of retries, that is exactly the
+        // answering program's "no version" seen twice on Ubuntu CI (run on 1b4e614d and before), given by holding it 1.5 s.
         let script = |name: &str, body: &str| {
             let p = d.join(name);
-            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let text = d.join(format!("{name}.text"));
+            std::fs::write(&text, format!("#!/bin/sh\n{body}\n")).unwrap();
+            let copied = Command::new("cp").arg(&text).arg(&p).status().unwrap();
+            assert!(copied.success(), "copy {name}");
             agora_platform::set_executable(&p, true).unwrap();
             p.display().to_string()
         };

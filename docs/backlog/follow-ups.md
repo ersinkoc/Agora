@@ -481,14 +481,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the outcome in `Spawner::decided` still passes). The test now says which start, whether the parent still runs and what the call
   answered; read that on the next red run.
 
-- `agora-node` `doctor::tests::a_version_probe_that_does_not_end_is_killed_and_counts_as_not_working`: the script that answers at once
-  read `None` again on Ubuntu CI (run on 1b4e614d), now with the 10 s limit 634a3d8e gave it, so that commit's diagnosis (a slow `sh`
-  start against 500 ms) was wrong. What is left: `version_of` gives `None` when the spawn fails (only `ETXTBSY` is retried, for 1 s:
-  another test's fork can hold the just-written script open until it execs) or the script does not exit 0. The test now says which
-  step missed (`Missed`: the spawn's error kind, output still open, no exit, or the exit status); read that on the next red run.
-  No repro on gmktec-ubuntu (2026-11-30): `doctor::` 160 times, 16 at a time beside 12 busy loops, and 24 times alongside the forking
-  `git::`, `supervisor::` and `daemon::` tests at 16 threads, all green.
-
 - `crates/agora-node/tests/supervisor.rs` `a_program_started_by_hand_in_a_plain_terminal_is_read_with_its_kinds_rules`: "the
   renamed program never finished" (its 20 s wait for "Done.") once on Ubuntu CI (run on 60ff6f5e). Suspected, not proven: the program
   copied just before was busy (ETXTBSY) when the shell ran it. The test now waits until both copies start and prints the screen when
