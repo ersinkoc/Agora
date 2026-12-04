@@ -105,6 +105,27 @@ export function macWordKey(e: KeyLike, mac: boolean, m: EnhancedKeys): string | 
   return undefined;
 }
 
+// Command+Left, Command+Right and Command+Backspace go to the line's start and end and delete back to its start in a Mac text field;
+// a Mac terminal sends `^A`, `^E` and `^U` for them, which zsh, bash and readline bind by default. xterm.js sends nothing for the
+// arrows and `DEL` for Backspace (t-395 finding 7). As with Option+arrow, a program that switched on an enhanced keyboard protocol
+// gets what xterm.js sends, and other systems never take these keys: Ctrl+arrow there stays the program's.
+export function macLineKey(e: KeyLike, mac: boolean, m: EnhancedKeys): string | undefined {
+  if (!mac || !e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return undefined;
+  if (m.csiU !== 0 || m.modifyOtherKeys > 0) return undefined;
+  if (e.key === 'ArrowLeft') return '\x01';
+  if (e.key === 'ArrowRight') return '\x05';
+  if (e.key === 'Backspace') return '\x15';
+  return undefined;
+}
+
+// The bytes a key with modifiers sends in place of what xterm.js would send, or undefined to leave it to xterm.js (and to the browser).
+// Only while the terminal itself has the focus: in a browser Command+Left and Command+Right are Back and Forward, so elsewhere they are
+// left alone.
+export function terminalKey(e: KeyLike, o: { mac: boolean; enhanced: EnhancedKeys; focused: boolean }): string | undefined {
+  if (!o.focused) return undefined;
+  return enhancedKey(e, o.enhanced) ?? macWordKey(e, o.mac, o.enhanced) ?? macLineKey(e, o.mac, o.enhanced);
+}
+
 /** The CSI u keyboard protocol's flag stack: push, pop, set and the query reply (`CSI ? flags u`). */
 export class CsiUFlags {
   private stack: number[] = [];

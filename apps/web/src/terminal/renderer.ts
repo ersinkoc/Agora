@@ -12,7 +12,7 @@ import { terminalFontFamily } from './fonts';
 import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer } from './clipboard';
 import { PasteGate, type PasteConfirm } from './paste';
-import { enhancedKey, KeyboardProtocols, macWordKey, registerKeyboardProtocols, shortcut } from './keys';
+import { KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
 import { openLink } from './links';
 import { searchDecorations, toHex } from './searchColours';
 import { followMouseEncoding } from './mouse';
@@ -216,7 +216,10 @@ export class XtermRenderer implements TerminalRenderer {
       return false;
     }
     if (sc === 'find') { e.preventDefault(); this.findCb?.(); return false; }
-    const bytes = enhancedKey(e, this.keys.enhanced) ?? macWordKey(e, MAC, this.keys.enhanced);
+    // The handler runs for keys at xterm's own text field; `focused` says so again, so a key meant for the page is never taken.
+    const ta = this.term.textarea;
+    const focused = ta !== undefined && ta.ownerDocument.activeElement === ta;
+    const bytes = terminalKey(e, { mac: MAC, enhanced: this.keys.enhanced, focused });
     if (bytes !== undefined) { e.preventDefault(); this.term.input(bytes, true); return false; }
     return true;
   }

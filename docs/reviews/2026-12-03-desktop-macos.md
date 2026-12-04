@@ -162,7 +162,10 @@ How it was run, and where that differs from a person at a Mac:
      one character. In a Mac text field these go to the line's start and end and delete to its start.
    - The terminal stays usable: <kbd>⌃</kbd><kbd>A</kbd> and <kbd>⌃</kbd><kbd>E</kbd> work, and <kbd>⌥</kbd><kbd>←</kbd>,
      <kbd>⌥</kbd><kbd>→</kbd> and <kbd>⌥</kbd><kbd>⌫</kbd> move and delete by word.
-   - Which bytes the Mac keys should send is a decision, asked of agent-113. Nothing is changed yet.
+   - Decided by agent-113 (2026-12-04): on a Mac, while the terminal has the focus and the program has no enhanced keyboard protocol on,
+     <kbd>⌘</kbd><kbd>←</kbd> sends `^A`, <kbd>⌘</kbd><kbd>→</kbd> `^E` and <kbd>⌘</kbd><kbd>⌫</kbd> `^U`, as Mac terminals do
+     (`macLineKey` in `apps/web/src/terminal/keys.ts`). Elsewhere in the page the keys stay the browser's (Back and Forward), and Windows
+     and Linux are not changed. Home and End stay as xterm sends them.
 
 Notes, no change asked:
 
@@ -202,7 +205,7 @@ them; row 20 reads what they do to a line in the default zsh (`/etc/zshrc`, `TER
 | # | What happened | Result |
 |---|---|---|
 | 19 | <kbd>←</kbd> `ESC [ D`. <kbd>⌥</kbd><kbd>←</kbd> `ESC b`. <kbd>⌥</kbd><kbd>⌫</kbd> `ESC DEL`. <kbd>⌫</kbd> `DEL`. <kbd>fn</kbd><kbd>←</kbd> (Home) `ESC [ H`, <kbd>fn</kbd><kbd>→</kbd> (End) `ESC [ F`, <kbd>fn</kbd><kbd>⌫</kbd> (forward delete) `ESC [ 3 ~`: xterm's forms. <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> sent nothing, <kbd>⌘</kbd><kbd>⌫</kbd> sent `DEL`. None of them changed the page's address. | ok |
-| 20 | In zsh: <kbd>⌥</kbd><kbd>⌫</kbd> deleted the word before the cursor, and <kbd>fn</kbd><kbd>⌫</kbd> the character under it. <kbd>fn</kbd><kbd>←</kbd> and <kbd>fn</kbd><kbd>→</kbd> left the cursor where it was, <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> did nothing, and <kbd>⌘</kbd><kbd>⌫</kbd> deleted one character. Finding 7. | no |
+| 20 | In zsh: <kbd>⌥</kbd><kbd>⌫</kbd> deleted the word before the cursor, and <kbd>fn</kbd><kbd>⌫</kbd> the character under it. <kbd>fn</kbd><kbd>←</kbd> and <kbd>fn</kbd><kbd>→</kbd> left the cursor where it was, <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> did nothing, and <kbd>⌘</kbd><kbd>⌫</kbd> deleted one character. Finding 7. With the fix (the page built from it, served by the same hub): <kbd>⌘</kbd><kbd>←</kbd> sent `^A`, <kbd>⌘</kbd><kbd>→</kbd> `^E` and <kbd>⌘</kbd><kbd>⌫</kbd> `^U`; in zsh `cho ab`, <kbd>⌘</kbd><kbd>←</kbd>, `e`, <kbd>⌘</kbd><kbd>→</kbd>, `c` ran `echo abc`, and <kbd>⌘</kbd><kbd>⌫</kbd> cleared the line. <kbd>⌥</kbd><kbd>←</kbd> still sent `ESC b` and <kbd>⌃</kbd><kbd>←</kbd> `ESC [ 1 ; 5 D`. With the focus outside the terminal, <kbd>⌘</kbd><kbd>←</kbd> was not taken: WebKit went back a page, as before. Home and End are left as they are. | ok (fixed in part) |
 
 <kbd>⌘</kbd><kbd>W</kbd> could not be tried: behind the lock the app never becomes active and has no key window, so neither the key
 nor **File → Close Window** reached the window. The shell does not handle a window's close, so by the code the app ends with its

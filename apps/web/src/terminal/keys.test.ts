@@ -54,7 +54,7 @@ describe('key bar bytes (ADR-0067 rung 2)', () => {
   });
 });
 
-import { enhancedKey, CsiUFlags, KeyboardProtocols, macWordKey, registerKeyboardProtocols, shortcut, type KeyParser } from './keys';
+import { enhancedKey, CsiUFlags, KeyboardProtocols, macLineKey, macWordKey, registerKeyboardProtocols, shortcut, terminalKey, type KeyParser } from './keys';
 import { binaryBytes } from './frames';
 import { DEFAULT_PREFS, parsePrefs } from './prefs';
 
@@ -192,5 +192,53 @@ describe('Option+arrow on a Mac (t-395 F3)', () => {
   it('gives a program that asked for an enhanced keyboard protocol the form it asked for', () => {
     expect(macWordKey(ev('ArrowLeft', { altKey: true }), true, { csiU: 1, modifyOtherKeys: 0 })).toBeUndefined();
     expect(macWordKey(ev('ArrowRight', { altKey: true }), true, { csiU: 0, modifyOtherKeys: 2 })).toBeUndefined();
+  });
+});
+
+describe('Command+arrow and Command+Backspace on a Mac (t-395 finding 7)', () => {
+  const off = { csiU: 0, modifyOtherKeys: 0 };
+  const csiU = { csiU: 1, modifyOtherKeys: 0 };
+  const other = { csiU: 0, modifyOtherKeys: 2 };
+  it('goes to the line start and end and deletes back to its start, as Mac terminals do: ^A, ^E, ^U', () => {
+    expect(macLineKey(ev('ArrowLeft', { metaKey: true }), true, off)).toBe('\x01');
+    expect(macLineKey(ev('ArrowRight', { metaKey: true }), true, off)).toBe('\x05');
+    expect(macLineKey(ev('Backspace', { metaKey: true }), true, off)).toBe('\x15');
+  });
+  it('leaves each key to xterm.js under an enhanced keyboard protocol', () => {
+    for (const m of [csiU, other]) {
+      for (const k of ['ArrowLeft', 'ArrowRight', 'Backspace']) {
+        expect(macLineKey(ev(k, { metaKey: true }), true, m)).toBeUndefined();
+        expect(terminalKey(ev(k, { metaKey: true }), { mac: true, enhanced: m, focused: true })).toBeUndefined();
+      }
+    }
+  });
+  it('leaves other keys and other modifiers alone', () => {
+    expect(macLineKey(ev('ArrowUp', { metaKey: true }), true, off)).toBeUndefined();
+    expect(macLineKey(ev('ArrowLeft'), true, off)).toBeUndefined();
+    expect(macLineKey(ev('Backspace'), true, off)).toBeUndefined();
+    expect(macLineKey(ev('ArrowLeft', { metaKey: true, shiftKey: true }), true, off)).toBeUndefined();
+    expect(macLineKey(ev('ArrowLeft', { metaKey: true, altKey: true }), true, off)).toBeUndefined();
+    expect(macLineKey(ev('ArrowLeft', { metaKey: true, ctrlKey: true }), true, off)).toBeUndefined();
+  });
+  it('never takes a key on Windows or Linux: Ctrl+arrow and Ctrl+Backspace stay as they are', () => {
+    for (const k of ['ArrowLeft', 'ArrowRight', 'Backspace']) {
+      expect(macLineKey(ev(k, { metaKey: true }), false, off)).toBeUndefined();
+      expect(macLineKey(ev(k, { ctrlKey: true }), false, off)).toBeUndefined();
+      expect(terminalKey(ev(k, { metaKey: true }), { mac: false, enhanced: off, focused: true })).toBeUndefined();
+      expect(terminalKey(ev(k, { ctrlKey: true }), { mac: false, enhanced: off, focused: true })).toBeUndefined();
+    }
+  });
+  it('takes the keys only while the terminal has the focus, so elsewhere Command+arrow stays the browser\'s Back and Forward', () => {
+    for (const k of ['ArrowLeft', 'ArrowRight', 'Backspace']) {
+      expect(terminalKey(ev(k, { metaKey: true }), { mac: true, enhanced: off, focused: false })).toBeUndefined();
+    }
+    expect(terminalKey(ev('ArrowLeft', { altKey: true }), { mac: true, enhanced: off, focused: false })).toBeUndefined();
+    expect(terminalKey(ev('Enter', { shiftKey: true }), { mac: true, enhanced: csiU, focused: false })).toBeUndefined();
+    expect(terminalKey(ev('ArrowLeft', { metaKey: true }), { mac: true, enhanced: off, focused: true })).toBe('\x01');
+  });
+  it('keeps the order: an enhanced key first, then Option+arrow, then Command+key', () => {
+    expect(terminalKey(ev('Enter', { shiftKey: true }), { mac: true, enhanced: csiU, focused: true })).toBe('\x1b[13;2u');
+    expect(terminalKey(ev('ArrowLeft', { altKey: true }), { mac: true, enhanced: off, focused: true })).toBe('\x1bb');
+    expect(terminalKey(ev('Backspace', { metaKey: true }), { mac: true, enhanced: off, focused: true })).toBe('\x15');
   });
 });

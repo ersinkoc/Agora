@@ -1,0 +1,1 @@
+- On a Mac, Command+Left and Command+Right in a terminal now go to the start and end of the line, and Command+Backspace clears the line, as in other Mac terminals.
