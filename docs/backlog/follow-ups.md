@@ -320,10 +320,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent with its own tmpfs `/dev/shm` and `devpts` instance (`newinstance`) would close both; stock Ubuntu 24.04 and later refuses
   unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns = 1`; measured on gmktec, 2026-12-04), so it needs a
   probe, a fallback to today's behaviour and a one-time root step there (ADR-0151).
-- **The rest of a pipe agent's session is ended by pid number** (M1.5 audit round 1, agora-platform unixhold.rs `kill_rest_of_session`, beside
-  t-582's kill-tree note): it reads `getsid(pid)` and then `kill(pid, SIGKILL)`; a session member that ends between the two calls, with its
-  pid reused at once, would be signalled. A microsecond window that needs the pid space to wrap; not reproducible without controlling pid
-  allocation. A pidfd per process (`pidfd_open`, check its session, `pidfd_send_signal`) would close it.
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
