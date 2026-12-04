@@ -192,12 +192,12 @@ impl Asker for Over<'_> {
 }
 
 impl Over<'_> {
-    pub(super) fn read(
+    pub(super) fn read<T>(
         &mut self,
         lines: &[String],
         wait: Duration,
-        pick: fn(&[AppEvent], Area, &[String]) -> Option<u8>,
-    ) -> Option<u8> {
+        pick: fn(&[AppEvent], Area, &[String]) -> Option<T>,
+    ) -> Option<T> {
         // `lines` is on the screen already, drawn at `self.drawn`.
         let start = Instant::now();
         loop {
@@ -233,19 +233,19 @@ impl Over<'_> {
 
 /// One read of a box's keys: the window's size now against the size the box was drawn at.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum BoxStep {
-    Key(u8),
+pub(super) enum BoxStep<T = u8> {
+    Key(T),
     Wait,
     Redraw,
 }
 
-pub(super) fn box_step(
+pub(super) fn box_step<T>(
     drawn: Area,
     now: Area,
     events: &[AppEvent],
     lines: &[String],
-    pick: fn(&[AppEvent], Area, &[String]) -> Option<u8>,
-) -> BoxStep {
+    pick: fn(&[AppEvent], Area, &[String]) -> Option<T>,
+) -> BoxStep<T> {
     if now != drawn {
         return BoxStep::Redraw;
     }

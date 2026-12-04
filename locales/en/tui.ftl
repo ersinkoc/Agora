@@ -411,10 +411,10 @@ tui-board-card-held =
     }
 tui-board-controls = G group: { $group } · a agent: { $agent } · M machine: { $machine }
 tui-board-lane = { $name } ({ $count })
-tui-board-keys = ↑↓ choose · Enter/g give · m offer · r report · c conversation · f files · h history · S settings · q back
+tui-board-keys = ↑↓ choose · q back · Enter/g give · m offer · r report · c conversation · f files · h history · S settings
 tui-board-keys-viewer = ↑↓ choose · c conversation · f files · h history · q or Esc back
 tui-board-local-keys = ↑↓ choose · r report · c conversation · f files · h history · q back
-tui-board-partial = Some boards or cards are not shown.
+tui-board-partial = Only part of the task board is shown.
 tui-board-local-give-unavailable = Give is available on shared boards.
 tui-board-frozen = This board is read-only while it moves to the shared board.
 tui-board-backlog-only = Only a task in Backlog can be given to an agent.
@@ -979,3 +979,64 @@ tui-last-reply-none = { $agent } has no reply to copy yet.
 tui-last-reply-unsupported = Agora cannot read the replies of this kind of agent yet.
 tui-last-reply-old = That machine runs an older Agora that cannot read replies. Update Agora on it.
 tui-last-reply-failed = The reply could not be read ({ $code }).
+
+# ADR-0148: shared board tasks and their history.
+tui-task-create-key = N add task
+tui-task-detail-key = d details
+tui-task-title-input = New task · Title
+tui-task-detail-input = Description (optional, paste for multiple lines)
+tui-task-priority-input = Priority · 0–4 choose · Esc cancel
+tui-task-priority-none = No priority
+tui-task-priority-low = Low
+tui-task-priority-normal = Normal
+tui-task-priority-high = High
+tui-task-priority-urgent = Urgent
+tui-task-labels-input = Labels (optional, separated by commas)
+tui-task-dependencies-input = Prerequisite task IDs (optional, separated by commas)
+tui-task-id-input = Task ID
+tui-task-id-invalid = Enter a valid task ID.
+tui-task-edit-keys = Enter next · Esc cancel
+tui-task-input-limit = This field is too long. Shorten it to continue.
+tui-task-title-limit = Enter a title of 1–512 bytes.
+tui-task-detail-limit = The description can contain up to 16 KiB.
+tui-task-label-limit = Use up to eight labels of 32 bytes each, with no hidden characters.
+tui-task-dependencies-limit = Enter up to 32 valid task IDs.
+tui-task-create-confirm = Add “{ $title }” to { $project }?
+tui-task-confirm-keys = y confirm · Esc cancel
+tui-task-take-back-confirm = Take back “{ $title }” and return it to Backlog?
+tui-task-created = Task added.
+tui-task-taken-back = Task returned to Backlog.
+tui-task-claim-changed = The assignment changed. Open the task details and check it again.
+tui-task-read-failed = The board did not return task details.
+tui-task-detail-title = Task details · { $title }
+tui-task-detail-keys = ↑↓ scroll · Space/b page · q back
+tui-task-detail-owner-keys = t take back · ↑↓ scroll · Space/b page · q back
+tui-task-labels = Labels · { $labels }
+tui-task-created-by = Created by { $name }
+tui-task-release-reason = Returned · { $reason }
+tui-task-dependencies = Depends on · { $ids }
+tui-task-archived-dependency = Waiting on an archived task
+tui-task-history = Task history
+tui-task-history-empty = No history recorded yet.
+tui-task-history-unknown = Task updated
+tui-task-history-created = Created
+tui-task-history-edited = Edited
+tui-task-history-claimed = Claimed
+tui-task-history-dispatched = Given to an agent
+tui-task-history-handed-off = Handed off
+tui-task-history-released = Returned to Backlog
+tui-task-history-completed = Reported complete
+tui-task-history-accepted = Accepted
+tui-task-history-returned = Returned from Review
+tui-task-history-archived = Archived
+tui-task-history-restored = Restored
+tui-task-history-taken-back = Taken back
+tui-task-history-dispatch-failed = Assignment failed
+tui-task-history-assignee = To { $name }
+tui-task-history-age = { $unit ->
+        [s] { $n } s
+        [min] { $n } min
+        [h] { $n } h
+       *[d] { $n } d
+    } ago
+tui-task-confirm-narrow = Enlarge the window to read the task confirmation.

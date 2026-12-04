@@ -34,6 +34,7 @@ use crate::{home, Opts, Say};
 
 mod approvals;
 mod ask;
+mod board_actions;
 mod commands;
 mod console;
 mod console_loop;

@@ -378,10 +378,10 @@ tui-board-status-done = Bitti
 tui-board-card-held = { $count } dosya tutuluyor
 tui-board-controls = G grupla: { $group } · a ajan: { $agent } · M makine: { $machine }
 tui-board-lane = { $name } ({ $count })
-tui-board-keys = ↑↓ seç · Enter/g ver · m sun · r rapor · c konuşma · f dosyalar · h geçmiş · S ayarlar · q geri
+tui-board-keys = ↑↓ seç · q geri · Enter/g ver · m sun · r rapor · c konuşma · f dosyalar · h geçmiş · S ayarlar
 tui-board-keys-viewer = ↑↓ seç · c konuşma · f dosyalar · h geçmiş · q veya Esc geri
 tui-board-local-keys = ↑↓ seç · r rapor · c konuşma · f dosyalar · h geçmiş · q geri
-tui-board-partial = Bazı panolar veya kartlar gösterilmiyor.
+tui-board-partial = Panonun yalnızca bir bölümü gösteriliyor.
 tui-board-local-give-unavailable = Görev verme paylaşılan panolarda kullanılabilir.
 tui-board-frozen = Bu pano ortak panoya taşınırken yalnızca okunabilir.
 tui-board-backlog-only = Yalnızca Bekleyen sütunundaki bir görev bir ajana verilebilir.
@@ -915,3 +915,64 @@ tui-last-reply-none = { $agent } henüz kopyalanacak bir yanıt yazmadı.
 tui-last-reply-unsupported = Agora bu türden bir ajanın yanıtlarını henüz okuyamıyor.
 tui-last-reply-old = O makinede yanıtları okuyamayan eski bir Agora çalışıyor. Üzerindeki Agora'yı güncelleyin.
 tui-last-reply-failed = Yanıt okunamadı ({ $code }).
+
+# ADR-0148: paylaşılan pano görevleri ve geçmişi.
+tui-task-create-key = N görev ekle
+tui-task-detail-key = d ayrıntılar
+tui-task-title-input = Yeni görev · Başlık
+tui-task-detail-input = Açıklama (isteğe bağlı, birden çok satır için yapıştırın)
+tui-task-priority-input = Öncelik · 0–4 seç · Esc iptal
+tui-task-priority-none = Öncelik yok
+tui-task-priority-low = Düşük
+tui-task-priority-normal = Normal
+tui-task-priority-high = Yüksek
+tui-task-priority-urgent = Acil
+tui-task-labels-input = Etiketler (isteğe bağlı, virgülle ayırın)
+tui-task-dependencies-input = Önce bitmesi gereken görevler (isteğe bağlı, kimlikleri virgülle ayırın)
+tui-task-id-input = Görev kimliği
+tui-task-id-invalid = Geçerli bir görev kimliği girin.
+tui-task-edit-keys = Enter ileri · Esc iptal
+tui-task-input-limit = Alan çok uzun. Devam etmek için metni kısaltın.
+tui-task-title-limit = 1–512 bayt arası bir başlık girin.
+tui-task-detail-limit = Açıklama en fazla 16 KiB olabilir.
+tui-task-label-limit = Her biri en fazla 32 bayt olan sekiz etiket kullanın. Gizli karakter kullanmayın.
+tui-task-dependencies-limit = En fazla 32 geçerli görev kimliği girin.
+tui-task-create-confirm = “{ $title }” görevi { $project } panosuna eklensin mi?
+tui-task-confirm-keys = y onayla · Esc iptal
+tui-task-take-back-confirm = “{ $title }” geri alınıp bekleyen görevlere taşınsın mı?
+tui-task-created = Görev eklendi.
+tui-task-taken-back = Görev bekleyen görevlere döndü.
+tui-task-claim-changed = Atama değişti. Görevin ayrıntılarını yeniden açıp kontrol edin.
+tui-task-read-failed = Pano görev ayrıntılarını döndürmedi.
+tui-task-detail-title = Görev ayrıntıları · { $title }
+tui-task-detail-keys = ↑↓ kaydır · Boşluk/b sayfa · q geri
+tui-task-detail-owner-keys = t geri al · ↑↓ kaydır · Boşluk/b sayfa · q geri
+tui-task-labels = Etiketler · { $labels }
+tui-task-created-by = Oluşturan { $name }
+tui-task-release-reason = Geri bırakıldı · { $reason }
+tui-task-dependencies = Bağlı olduğu görevler · { $ids }
+tui-task-archived-dependency = Arşivlenmiş bir görevi bekliyor
+tui-task-history = Görev geçmişi
+tui-task-history-empty = Henüz geçmiş kaydedilmedi.
+tui-task-history-unknown = Görev güncellendi
+tui-task-history-created = Oluşturuldu
+tui-task-history-edited = Düzenlendi
+tui-task-history-claimed = Üstlenildi
+tui-task-history-dispatched = Bir ajana verildi
+tui-task-history-handed-off = Devredildi
+tui-task-history-released = Bekleyen görevlere döndü
+tui-task-history-completed = Tamamlandığı bildirildi
+tui-task-history-accepted = Kabul edildi
+tui-task-history-returned = İncelemeden döndü
+tui-task-history-archived = Arşivlendi
+tui-task-history-restored = Arşivden çıkarıldı
+tui-task-history-taken-back = Geri alındı
+tui-task-history-dispatch-failed = Atama başarısız oldu
+tui-task-history-assignee = Atanan { $name }
+tui-task-history-age = { $unit ->
+        [s] { $n } sn
+        [min] { $n } dk
+        [h] { $n } sa
+       *[d] { $n } gün
+    } önce
+tui-task-confirm-narrow = Görev onayını okumak için pencereyi büyütün.

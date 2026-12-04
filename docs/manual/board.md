@@ -89,6 +89,8 @@ recorded assignment, a web card can offer the current owner's workspace and live
 | Open and select | **Projects** → project → **Tasks**. Click the card, or focus its title with Tab and press Enter or Space to select it and focus its actions. | `b` from the agent list, then ↑/↓ or `k`/`j`. |
 | Find and group | Type in the filter or use agent and machine chips. Sort by Added, Newest or A–Z. Group by Column, Agent or Machine. | `a` cycles the agent filter, `M` the machine filter, and `G` the grouping. |
 | Give or offer | **Give to an agent** or **Offer to an idle agent** on a Backlog card, when available. | Enter or `g` on Backlog to give. `m` toggles the offer. `S` opens board settings. |
+| Details | **Details** reads the task description, dependencies, and history. | `d` reads task details. `t` in the details asks to take back the current assignment. |
+| Add a task | **Add task** on a shared board. | `N` on a shared board. |
 | Review | **Read report**, then **Accept** or **Return to Backlog**. | `r` or Enter on Review. In the report, `a` accepts and `x` returns. |
 | Open recorded context | **Conversation**, **Files**, **History** icons. | `c`, `f`, `h`, respectively. |
 | Close the board | Esc or the close button. | `q` or Esc. |
@@ -106,6 +108,12 @@ narrow the list.
 A claimed task's details offer **Take back** and, when another agent can take it, **Give to another agent**. Confirm either
 action before it changes the assignment. If it changed while the panel was open, check the current task before trying again.
 An agent can use `task_release` to return a task it holds. The reason appears on the card.
+
+In the terminal, the owner can press `N` to enter the title, description, priority, labels, and prerequisite task IDs.
+Separate labels and IDs with commas. Paste text for a multiline description. Open a card's details with `d`, then use
+↑/↓ or Space/`b` to scroll. A member can enter a known task ID when the project shows no shared cards. To take back
+a held task, press `t` in its details and confirm with `y`. After a successful create or take-back, the console refreshes
+the board data. The terminal warns when its display only shows part of the board.
 
 ## Example
 

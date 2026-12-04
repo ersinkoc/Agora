@@ -225,20 +225,23 @@ pub struct Session {
     history: HeldHistory,
     /// ADR-0106: the role of the person this connection signed in as, from the hub's first frame; unspecified from an older hub.
     person_role: PersonRole,
+    capabilities: Vec<String>,
 }
 
 /// How long [`Session::connect`] waits for the hub's first frame: the `Welcome` naming the person's role (ADR-0106), or an older hub's
 /// snapshot. Both come at once; a hub that sends neither in time leaves the role unspecified, and its frames are read as they come.
 const FIRST_FRAME_WITHIN: Duration = Duration::from_secs(5);
 
-/// ADR-0106: the role a `Welcome` names, when `f` is one.
-fn welcome_role(f: &Frame) -> Option<PersonRole> {
+fn decode_welcome(f: &Frame) -> Option<agora_protocol::v1::Welcome> {
     if (f.stream_id, f.kind) != (STREAM_CONTROL, kinds::WELCOME) {
         return None;
     }
-    agora_protocol::v1::Welcome::decode(f.payload.as_slice())
-        .ok()
-        .map(|w| w.person_role())
+    agora_protocol::v1::Welcome::decode(f.payload.as_slice()).ok()
+}
+
+#[cfg(test)]
+fn welcome_role(frame: &Frame) -> Option<PersonRole> {
+    decode_welcome(frame).map(|welcome| welcome.person_role())
 }
 
 /// The agents' config options (ADR-0090: the snapshot has no field for them; the hub replays each running agent's last
@@ -252,6 +255,8 @@ pub struct Seen {
     /// G020: the tasks and leases the hub sent right after the snapshot because they did not fit in its frame, at most
     /// [`MAX_OVERFLOW_ITEMS`] of them and [`MAX_OVERFLOW_BYTES`] of text.
     task_overflow: std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskSnapshot>,
+    task_fields_overflow:
+        std::collections::BTreeMap<(String, String), agora_protocol::v1::TaskFields>,
     local_board_overflow:
         std::collections::BTreeMap<(String, String), agora_protocol::v1::LocalReviewBoardSnapshot>,
     local_task_overflow:
@@ -300,6 +305,7 @@ impl Seen {
         self.snapshot_pos = Some(pos);
         self.anchor_overflow.clear();
         self.task_overflow.clear();
+        self.task_fields_overflow.clear();
         self.local_board_overflow.clear();
         self.local_task_overflow.clear();
         self.lease_overflow.clear();
@@ -314,6 +320,7 @@ impl Seen {
         if seen.snapshot_pos != Some(snapshot.pos)
             || (seen.anchor_overflow.is_empty()
                 && seen.task_overflow.is_empty()
+                && seen.task_fields_overflow.is_empty()
                 && seen.local_board_overflow.is_empty()
                 && seen.local_task_overflow.is_empty()
                 && seen.lease_overflow.is_empty())
@@ -359,19 +366,23 @@ impl Seen {
         }
         snapshot.leases.extend(seen.lease_overflow.iter().cloned());
         for task in &mut snapshot.tasks {
-            if task.anchor.is_none() && task.local_board_node_id.is_empty() {
-                task.anchor = seen
-                    .anchor_overflow
-                    .get(&(task.project_id.clone(), task.task_id.clone()))
-                    .cloned();
+            if task.local_board_node_id.is_empty() {
+                let key = (task.project_id.clone(), task.task_id.clone());
+                if task.anchor.is_none() {
+                    task.anchor = seen.anchor_overflow.get(&key).cloned();
+                }
+                if task.fields.is_none() {
+                    task.fields = seen.task_fields_overflow.get(&key).cloned();
+                }
             }
         }
         Cow::Owned(snapshot)
     }
 
     /// G020: whether one more item of `bytes` text may be kept with what followed the snapshot.
-    fn overflow_room(&mut self, bytes: usize, board_item: bool) -> bool {
+    fn overflow_room(&mut self, bytes: usize) -> bool {
         let items = self.task_overflow.len()
+            + self.task_fields_overflow.len()
             + self.lease_overflow.len()
             + self.local_board_overflow.len()
             + self.local_task_overflow.len();
@@ -380,7 +391,7 @@ impl Seen {
             self.overflow_bytes += bytes;
             // A board on screen draws again with it.
             self.configs_changed = true;
-        } else if board_item && !self.board_overflow_truncated {
+        } else if !self.board_overflow_truncated {
             self.board_overflow_truncated = true;
             self.configs_changed = true;
         }
@@ -409,7 +420,7 @@ impl Seen {
         ) {
             let key = (writer.to_owned(), change.project_id.clone());
             if !self.local_board_overflow.contains_key(&key)
-                && self.overflow_room(writer.len() + change.project_id.len(), true)
+                && self.overflow_room(writer.len() + change.project_id.len())
             {
                 self.local_board_overflow.insert(
                     key,
@@ -430,10 +441,7 @@ impl Seen {
             );
             if !row.task_id.is_empty()
                 && !self.local_task_overflow.contains_key(&key)
-                && self.overflow_room(
-                    writer.len() + change.project_id.len() + row.encoded_len(),
-                    true,
-                )
+                && self.overflow_room(writer.len() + change.project_id.len() + row.encoded_len())
             {
                 self.local_task_overflow.insert(
                     key,
@@ -484,9 +492,9 @@ impl Seen {
             Some((producer, Some(agora_protocol::v1::event::Body::TaskChanged(t))))
                 if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
             {
-                let size = t.title.len() + t.task_id.len() + t.project_id.len();
+                let size = t.encoded_len();
                 let key = (t.project_id.clone(), t.task_id.clone());
-                if !self.task_overflow.contains_key(&key) && self.overflow_room(size, true) {
+                if !self.task_overflow.contains_key(&key) && self.overflow_room(size) {
                     self.task_overflow.insert(
                         key,
                         agora_protocol::v1::TaskSnapshot {
@@ -500,10 +508,22 @@ impl Seen {
                     );
                 }
             }
+            Some((producer, Some(agora_protocol::v1::event::Body::TaskFieldsChanged(change))))
+                if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
+            {
+                if let Some(fields) = change.fields.as_ref().filter(|fields| !fields.archived) {
+                    let key = (change.project_id.clone(), change.task_id.clone());
+                    if !self.task_fields_overflow.contains_key(&key)
+                        && self.overflow_room(change.encoded_len())
+                    {
+                        self.task_fields_overflow.insert(key, fields.clone());
+                    }
+                }
+            }
             Some((producer, Some(agora_protocol::v1::event::Body::LeaseGranted(l))))
                 if producer == "hub" && self.snapshot_pos == Some(p.pos) =>
             {
-                if self.overflow_room(l.path.len() + l.agent_id.len(), false) {
+                if self.overflow_room(l.encoded_len()) {
                     self.lease_overflow.push(agora_protocol::v1::LeaseSnapshot {
                         agent_id: l.agent_id.clone(),
                         path: l.path.clone(),
@@ -812,10 +832,14 @@ impl Session {
             seen: Seen::default(),
             history: HeldHistory::default(),
             person_role: PersonRole::Unspecified,
+            capabilities: Vec::new(),
         };
         if let Some(f) = first {
-            match welcome_role(&f) {
-                Some(role) => session.person_role = role,
+            match decode_welcome(&f) {
+                Some(welcome) => {
+                    session.person_role = welcome.person_role();
+                    session.capabilities = welcome.capabilities;
+                }
                 None => set_aside(
                     f,
                     &mut session.changed,
@@ -833,6 +857,11 @@ impl Session {
     /// role or grants changed). `Unspecified` from a hub that predates it: the caller learns the role as it did before.
     pub fn person_role(&self) -> PersonRole {
         self.person_role
+    }
+
+    /// Whether this window's hub advertised the named capability.
+    pub fn supports(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|name| name == capability)
     }
 
     /// The snapshot with what did not fit in its frame and arrived at the same position: task anchors, and (G020) tasks and leases.
@@ -861,14 +890,16 @@ impl Session {
         let typing = &mut self.typing;
         let seen = &mut self.seen;
         let person_role = &mut self.person_role;
+        let capabilities = &mut self.capabilities;
         self.rt.block_on(async {
             conn.pay().await;
             match tokio::time::timeout(wait, conn.recv()).await {
                 Err(_) => Update::Quiet,
                 // ADR-0106: a `Welcome` that came after `connect` stopped waiting for it.
                 Ok(Ok(Some(f))) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::WELCOME) => {
-                    if let Some(role) = welcome_role(&f) {
-                        *person_role = role;
+                    if let Some(welcome) = decode_welcome(&f) {
+                        *person_role = welcome.person_role();
+                        *capabilities = welcome.capabilities;
                     }
                     Update::Quiet
                 }
@@ -3725,6 +3756,82 @@ mod same_process_tests {
         seen.snapshot_at(9);
         assert!(seen.task_overflow.is_empty() && seen.lease_overflow.is_empty());
         assert_eq!(seen.overflow_bytes, 0);
+        assert!(!seen.board_overflow_truncated);
+    }
+
+    #[test]
+    fn bounded_task_fields_restore_metadata_only_from_the_hub_at_snapshot_position() {
+        use agora_protocol::v1::{
+            event::Body, Event, PositionedEvent, TaskChanged, TaskFields, TaskFieldsChanged,
+            TaskSnapshot,
+        };
+        let mut seen = Seen::default();
+        seen.snapshot_at(7);
+        let frame = |producer: &str, pos, body| Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::POSITIONED_EVENT,
+            seq: None,
+            payload: PositionedEvent {
+                pos,
+                event: Some(Event {
+                    producer_id: producer.into(),
+                    body: Some(body),
+                    ..Default::default()
+                }),
+            }
+            .encode_to_vec(),
+        };
+        let fields = |id: &str, rank| {
+            Body::TaskFieldsChanged(TaskFieldsChanged {
+                task_id: id.into(),
+                project_id: "p".into(),
+                fields: Some(TaskFields {
+                    rank,
+                    labels: vec!["QA".into()],
+                    ..Default::default()
+                }),
+                purged: false,
+            })
+        };
+        let task = |id: &str| TaskSnapshot {
+            task_id: id.into(),
+            project_id: "p".into(),
+            ..Default::default()
+        };
+        seen.note(&frame("node", 7, fields("inline", 90)));
+        seen.note(&frame("hub", 8, fields("inline", 91)));
+        seen.note(&frame("hub", 7, fields("inline", 10)));
+        seen.note(&frame(
+            "hub",
+            7,
+            Body::TaskChanged(TaskChanged {
+                task_id: "overflow".into(),
+                project_id: "p".into(),
+                title: "Work".into(),
+                ..Default::default()
+            }),
+        ));
+        seen.note(&frame("hub", 7, fields("overflow", 20)));
+        let snapshot = Snapshot {
+            pos: 7,
+            tasks: vec![task("inline"), task("capped")],
+            ..Default::default()
+        };
+        let merged = seen.with_overflow(&snapshot);
+        assert_eq!(
+            merged.tasks[0].fields.as_ref().map(|fields| fields.rank),
+            Some(10)
+        );
+        assert_eq!(
+            merged.tasks[2].fields.as_ref().map(|fields| fields.rank),
+            Some(20)
+        );
+        seen.overflow_bytes = MAX_OVERFLOW_BYTES;
+        seen.note(&frame("hub", 7, fields("capped", 30)));
+        assert!(seen.board_overflow_truncated);
+        assert!(seen.with_overflow(&snapshot).tasks[1].fields.is_none());
+        seen.snapshot_at(9);
+        assert!(seen.task_fields_overflow.is_empty());
         assert!(!seen.board_overflow_truncated);
     }
 

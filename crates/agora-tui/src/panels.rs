@@ -106,6 +106,20 @@ impl Panels {
             board_overflow_truncated,
         } = asked;
         let show_tasks = on(Draws::Tasks);
+        let tasks = show_tasks.then(|| boards(s, t));
+        let tasks_partial = show_tasks
+            && (board_overflow_truncated
+                || s.local_review_boards
+                    .iter()
+                    .any(|board| !visible_board(board))
+                || tasks.as_ref().is_some_and(|boards| {
+                    boards.iter().any(|board| {
+                        board
+                            .columns
+                            .iter()
+                            .any(|lane| lane.total > lane.cards.len())
+                    })
+                }));
         Panels {
             traffic: (on(Draws::Messages) || on(Draws::Map)).then(|| {
                 Traffic::of(
@@ -117,12 +131,8 @@ impl Panels {
                 )
             }),
             usage: on(Draws::Usage).then(|| Usage::of(s, rows, quotas, now_ms)),
-            tasks: show_tasks.then(|| boards(s, t)),
-            tasks_partial: show_tasks
-                && (board_overflow_truncated
-                    || s.local_review_boards
-                        .iter()
-                        .any(|board| !visible_board(board))),
+            tasks,
+            tasks_partial,
             changes: if on(Draws::Changes) {
                 changes.to_vec()
             } else {

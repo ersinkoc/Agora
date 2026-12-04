@@ -123,10 +123,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   so `hub.db`, every export and step 4's standby copy (which carries the audit in full) grow about 2 MB a day together (0.75 GB a
   year). Decide: trim routine rows by age, or roll input up into one row per terminal and minute. The audit is append-only by trigger
   (ADR-0049) and step 4 builds a hash chain over it first (ADR-0086 Amendment B), so either way is a decision of its own.
-- **Node-local and aggregate board limits** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The shared board has per-project
-  active and archive limits (ADR-0148). The node-local broker still keeps every task. The terminal client keeps at most 4096
-  tasks and leases that overflow the snapshot (`MAX_OVERFLOW_ITEMS`), so the aggregate view can silently miss tasks. Give
-  node-local boards a retention limit or have the terminal client say that it shows only part of the board.
+- **Node-local board retention** (gmktec/agent-2's G020 (b) recheck, 2026-12-03). The shared board has per-project active and
+  archive limits (ADR-0148). The node-local broker keeps every task. Decide whether to add a retention limit for node-local boards.
+  The terminal client warns when its snapshot overflow limit or column page size leaves part of a board out of view.
 - **Owner task detail escapes CR and emoji joiners** (t-942). Consider normalising CRLF to LF and preserving valid emoji
   sequences when escaping untrusted task detail.
 - **Co-owners and the hub record** (ADR-0086 step 3, **decision**). Only the hub owner's own devices (the person `owner`) sign a hub

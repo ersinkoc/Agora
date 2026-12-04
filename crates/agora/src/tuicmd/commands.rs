@@ -546,6 +546,13 @@ pub(super) fn board_view(
                 &snapshot, project, writer, &given, &options, &text,
             );
             board.partial |= session.board_overflow_truncated();
+            use agora_protocol::handshake::{BOARD_EDIT_V1, BOARD_HISTORY_V1};
+            board.task_actions = agora_tui::board::tasks::Actions::from_hub(
+                session.person_role(),
+                writer.is_some(),
+                session.supports(BOARD_EDIT_V1),
+                session.supports(BOARD_HISTORY_V1),
+            );
             board
         }) else {
             return String::new();
@@ -599,6 +606,21 @@ pub(super) fn board_view(
                 Some(_) => notice = say.text(key!("tui-board-backlog-only"), &[]),
                 None => {}
             },
+            Wake::Key(b'N') if b.task_actions.create => {
+                match super::board_actions::create(say, session, ask, &b) {
+                    super::board_actions::Outcome::Changed(line) => return line,
+                    super::board_actions::Outcome::Stay(line) => notice = line,
+                }
+                let _ = ask.c.window.invalidate();
+            }
+            Wake::Key(b'd') if b.task_actions.read => {
+                let card = cards.get(at).map(|(_, card)| *card);
+                match super::board_actions::details(say, session, ask, &b, card) {
+                    super::board_actions::Outcome::Changed(line) => return line,
+                    super::board_actions::Outcome::Stay(line) => notice = line,
+                }
+                let _ = ask.c.window.invalidate();
+            }
             // ADR-0125: r reads the report waiting on a Review card (the owner then accepts or returns it there).
             Wake::Key(b'r') => match cards.get(at).copied() {
                 Some((column, card))

@@ -21,6 +21,8 @@ use ratatui::Frame;
 use crate::client::Configs;
 use crate::render::{plain, Text};
 
+pub mod tasks;
+
 /// A board's columns over the statuses the board already has: Backlog (nobody holds it), Doing (an agent holds it), Review (a report
 /// waits for the owner, only on a board with Review on, ADR-0125), Done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +69,7 @@ pub struct Card {
     /// ADR-0131: the owner offered it to idle agents (an open task only).
     pub pickup: bool,
     pub anchor: Option<Anchor>,
+    pub fields: Option<agora_protocol::v1::TaskFields>,
 }
 
 /// The recorded assignment and the workspace it can still open on this window.
@@ -256,6 +259,7 @@ pub struct Board {
     pub writer: Option<String>,
     pub frozen: bool,
     pub partial: bool,
+    pub task_actions: tasks::Actions,
     /// The project's name (plain, one line).
     pub project: String,
     pub columns: Vec<Cards>,
@@ -487,7 +491,9 @@ pub fn board_for_writer(
         .tasks
         .iter()
         .filter(|x| {
-            x.project_id == project_id && x.local_board_node_id == writer.unwrap_or_default()
+            x.project_id == project_id
+                && x.local_board_node_id == writer.unwrap_or_default()
+                && !x.fields.as_ref().is_some_and(|fields| fields.archived)
         })
         .collect();
     let places = if tasks.iter().any(|task| task.anchor.is_some()) {
@@ -577,6 +583,37 @@ pub fn board_for_writer(
             rows.push((task, owner_id, agent, machine_id));
         }
     }
+    let open = |task: &agora_protocol::v1::TaskSnapshot, owner: &str| {
+        owner.is_empty()
+            && !task.done
+            && task
+                .review
+                .as_ref()
+                .is_none_or(|review| review.state() != TaskReviewState::Pending)
+    };
+    if rows.iter().any(|(task, owner, _, _)| {
+        open(task, owner)
+            && task
+                .fields
+                .as_ref()
+                .is_some_and(|fields| fields.rank != 0 || fields.priority != 0)
+    }) {
+        rows.sort_by_key(|(task, owner, _, _)| {
+            if !open(task, owner) {
+                return (true, true, 0, std::cmp::Reverse(0), 0);
+            }
+            let (rank, priority) = task
+                .fields
+                .as_ref()
+                .map_or((0, 0), |fields| (fields.rank, fields.priority));
+            let age = task
+                .task_id
+                .rsplit_once('-')
+                .and_then(|(_, sequence)| sequence.parse::<u64>().ok())
+                .unwrap_or_default();
+            (false, rank == 0, rank, std::cmp::Reverse(priority), age)
+        });
+    }
     let multi_machine = project_machines.len() >= 2;
     let group = match options.group {
         Group::Machine if !multi_machine => Group::Column,
@@ -659,6 +696,7 @@ pub fn board_for_writer(
             pickup: task.pickup_eligible && column == Column::Backlog,
             handoffs,
             handoff_history,
+            fields: task.fields.clone(),
             task_id: task.task_id.clone(),
             title: one_line(&task.title, TITLE_MAX),
             owner: owner.to_owned(),
@@ -733,10 +771,12 @@ pub fn board_for_writer(
         project_id: project_id.to_string(),
         writer: writer.map(str::to_owned),
         frozen,
-        partial: writer.is_none()
-            && s.local_review_boards
-                .iter()
-                .any(|board| board.project_id == project_id),
+        partial: columns.iter().any(|lane| lane.total > lane.cards.len())
+            || (writer.is_none()
+                && s.local_review_boards
+                    .iter()
+                    .any(|board| board.project_id == project_id)),
+        task_actions: tasks::Actions::default(),
         project,
         columns,
         group,
@@ -889,6 +929,20 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
                 card.title.clone()
             };
             let mut line = format!("  {title}");
+            if let Some(fields) = &card.fields {
+                if fields.priority() != agora_protocol::v1::TaskPriority::Unspecified {
+                    line.push_str(" · ");
+                    line.push_str(&t(tasks::priority_key(fields.priority()), &[]));
+                }
+                if !fields.labels.is_empty() {
+                    line.push_str(" · ");
+                    line.push_str(&tasks::labels(fields));
+                }
+                if fields.waits_on_archived {
+                    line.push_str(" · ");
+                    line.push_str(&t(key!("tui-task-archived-dependency"), &[]));
+                }
+            }
             for field in [
                 &card.owner,
                 &card.owner_state,
@@ -928,6 +982,11 @@ fn lines_for(b: &Board, selected: Option<usize>, t: Text<'_>) -> Vec<(LineKind, 
             }
             out.push((LineKind::Card(n), line));
             if selected == Some(n) {
+                out.extend(
+                    tasks::provenance(card.fields.as_ref(), t)
+                        .into_iter()
+                        .map(|line| (LineKind::Quiet, format!("    {line}"))),
+                );
                 if let Some(files) = held {
                     out.extend(
                         files
@@ -1098,13 +1157,17 @@ pub fn draw_board(
         .iter()
         .position(|(k, _)| *k == LineKind::Card(selected))
         .unwrap_or(0);
-    let detail = b
-        .cards()
-        .get(selected)
-        .and_then(|(_, card)| b.held.get(&card.held_by))
-        .map_or(0, |files| {
+    let cards = b.cards();
+    let detail = cards.get(selected).map_or(0, |(_, card)| {
+        let files = b.held.get(&card.held_by).map_or(0, |files| {
             files.paths.len() + usize::from(files.total > files.paths.len())
         });
+        let metadata = card.fields.as_ref().map_or(0, |fields| {
+            usize::from(!fields.created_by.is_empty())
+                + usize::from(!fields.release_reason.is_empty())
+        });
+        files + metadata
+    });
     let top = top_for(at + detail.min(room.saturating_sub(1)), 0, room);
     let body: Vec<Line<'_>> = lines
         .into_iter()
@@ -1164,24 +1227,28 @@ pub fn draw_board(
     } else {
         controls
     };
+    let mut keys = Vec::new();
+    if b.task_actions.create {
+        keys.push(t(key!("tui-task-create-key"), &[]));
+    }
+    if b.task_actions.read {
+        keys.push(t(key!("tui-task-detail-key"), &[]));
+    }
+    keys.push(t(
+        if b.writer.is_some() {
+            key!("tui-board-local-keys")
+        } else if watching {
+            key!("tui-board-keys-viewer")
+        } else {
+            key!("tui-board-keys")
+        },
+        &[],
+    ));
     parts(
         f,
         &[head, Line::styled(controls, dim)],
         body,
-        footer(
-            banner,
-            notice,
-            t(
-                if b.writer.is_some() {
-                    key!("tui-board-local-keys")
-                } else if watching {
-                    key!("tui-board-keys-viewer")
-                } else {
-                    key!("tui-board-keys")
-                },
-                &[],
-            ),
-        ),
+        footer(banner, notice, keys.join(" · ")),
     );
 }
 
@@ -2277,6 +2344,72 @@ mod tests {
                 .any(|l| l.ends_with("(mesh.recipient_unknown[2J)")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn task_fields_order_the_backlog_before_the_cap_and_explain_the_card() {
+        use agora_protocol::v1::{TaskFields, TaskPriority};
+        let mut s = snapshot();
+        s.tasks = (10..10 + COLUMN_PAGE)
+            .map(|id| task(&format!("t-{id}"), "Later", "", false))
+            .collect();
+        s.tasks.extend([
+            TaskSnapshot {
+                fields: Some(TaskFields {
+                    rank: 10,
+                    labels: vec!["QA\u{202e}".into()],
+                    ..Default::default()
+                }),
+                ..task("t-1", "Placed", "", false)
+            },
+            TaskSnapshot {
+                fields: Some(TaskFields {
+                    priority: TaskPriority::Urgent.into(),
+                    created_by: "Ada".into(),
+                    release_reason: "Waiting for review".into(),
+                    waits_on_archived: true,
+                    ..Default::default()
+                }),
+                ..task("t-2", "Urgent", "", false)
+            },
+            TaskSnapshot {
+                fields: Some(TaskFields {
+                    archived: true,
+                    ..Default::default()
+                }),
+                ..task("t-3", "Archived", "", false)
+            },
+        ]);
+        let model = board(&s, "p1", &[], &text);
+        assert!(model.partial);
+        assert_eq!(model.columns[0].total, COLUMN_PAGE + 2);
+        let cards = model.cards();
+        assert_eq!(cards[0].1.task_id, "t-1");
+        assert_eq!(cards[1].1.task_id, "t-2");
+        assert_eq!(cards[2].1.task_id, "t-10");
+        let body = lines_for(&model, Some(1), &text);
+        assert!(body
+            .iter()
+            .any(|(_, line)| !line.contains("QA\u{202e}") && line.contains("QA")));
+        assert!(body
+            .iter()
+            .any(|(_, line)| line.contains("tui-task-priority-urgent")));
+        assert!(body
+            .iter()
+            .any(|(_, line)| line.contains("tui-task-archived-dependency")));
+        assert!(body
+            .iter()
+            .any(|(_, line)| line.contains("tui-task-release-reason reason=Waiting for review")));
+        let catalog = agora_i18n::Catalog::english();
+        let loc = |key: &str, args: &[(&str, Arg)]| catalog.render(key, args).unwrap();
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(72, 12)).unwrap();
+        terminal
+            .draw(|frame| draw_board(frame, &model, 1, "", "", &loc, false))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let controls: String = (0..72).map(|x| buffer[(x, 1)].symbol()).collect();
+        assert!(controls.contains("Only part of the task board is shown."));
     }
 
     #[test]

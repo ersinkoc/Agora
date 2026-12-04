@@ -1,0 +1,1 @@
+- The terminal board can create shared tasks and take back assignments. It shows task history, priorities, and labels, and warns when only part of the board is visible.
