@@ -481,6 +481,19 @@ where
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
+    let bound = match super::bound_feedback::check(hub, who, &req, now_ms()) {
+        Ok(bound) => bound,
+        Err(error) => {
+            audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+            conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+                .await?;
+            return Ok(());
+        }
+    };
+    if bound.is_some() {
+        // Only the destination's authenticated input receipt can deduplicate these requests.
+        req.idempotency_key.clear();
+    }
     // ADR-0095: a dispatch names the person who asks, and a person gives at most a few a minute.
     if let Err(e) = crate::dispatch::prepare_dispatch(
         who,
@@ -550,7 +563,13 @@ where
         }
     }
     // An answer may remove its approval from the hub projection. Capture the target before forwarding.
-    let (audit_target, known) = hub.audit_target(&req);
+    let (mut audit_target, known) = hub.audit_target(&req);
+    let action = bound
+        .as_ref()
+        .map_or_else(|| audit_action(&req), |verified| verified.action.clone());
+    if let Some(source) = bound.as_ref().and_then(|verified| verified.source.as_ref()) {
+        audit_target.set_verified_preview(&source.forward_id);
+    }
     let outcome = (|| {
         let node = crate::router::forwardable(&req)?.to_string();
         if !known {
@@ -641,7 +660,7 @@ where
                         &who.session,
                         now_ms(),
                         &who.user,
-                        &audit_action(&req),
+                        &action,
                         "sent",
                         &audit_target,
                     )
@@ -657,7 +676,7 @@ where
                 &who.session,
                 now_ms(),
                 &who.user,
-                &audit_action(&req),
+                &action,
                 e.code.as_str(),
                 &audit_target,
             );

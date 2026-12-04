@@ -34,6 +34,7 @@ use crate::session::{Ingest, NodeSession, SessionError};
 use crate::store::{SqliteStore, StoreError};
 
 mod accept;
+mod bound_feedback;
 mod client;
 mod commands;
 mod github_prepare;

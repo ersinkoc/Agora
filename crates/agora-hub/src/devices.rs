@@ -334,6 +334,11 @@ impl<'a> Devices<'a> {
         self.rows(None)
     }
 
+    pub(crate) fn trusted_key_of(&self, user: &str, id: &str) -> Result<Vec<u8>, Error> {
+        let conn = self.store.lock().map_err(store_error)?;
+        Self::own_in(&conn, user, id, true)
+    }
+
     fn own_in(
         conn: &rusqlite::Connection,
         user: &str,

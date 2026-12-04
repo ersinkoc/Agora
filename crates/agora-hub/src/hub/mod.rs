@@ -906,6 +906,14 @@ impl Hub {
         (target, g.view.nodes.contains_key(&req.target_node))
     }
 
+    pub(crate) fn has_agent(&self, node: &str, agent: &str) -> bool {
+        self.lock()
+            .view
+            .agents
+            .get(&crate::projection::qualified(node, agent))
+            .is_some_and(|agent| !agent.forgotten)
+    }
+
     /// ADR-0108: the project of `node`'s agent `agent` (its own id), for the audit row of a forget passed on to it; empty when not known.
     pub(crate) fn agent_project(&self, node: &str, agent: &str) -> String {
         self.lock()

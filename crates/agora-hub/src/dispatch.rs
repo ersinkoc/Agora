@@ -78,6 +78,11 @@ pub enum Route {
 
 /// The command's schema name (`AgentStop`), for an error that names what was refused and for the audit trail.
 pub fn command_name(req: &CommandRequest) -> String {
+    match &req.command {
+        Some(C::AgentPromptBound(_)) => return "AgentPromptBound".into(),
+        Some(C::AgentPromptBoundStatus(_)) => return "AgentPromptBoundStatus".into(),
+        _ => {}
+    }
     let dbg = format!("{:?}", req.command);
     let inner = dbg.strip_prefix("Some(").unwrap_or(&dbg);
     inner.split('(').next().unwrap_or("").to_string()
@@ -92,8 +97,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         // ADR-0109: only the hub can issue a durable handoff delivery.
         !matches!(c, C::DeliverTaskHandoff(_) | C::DeliverTaskAcceptanceNotice(_) | C::GithubPollNow(_) | C::BoardJoinV2(_) | C::BoardJoinCommit(_))
             && (!matches!(c, C::AcknowledgeTaskHandoff(_)) || who.role == Role::Owner)
-            // ADR-0153 is allocated before the node and hub can serve it.
-            && !matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_))
+            // ADR-0153: only the unscoped owner may submit or look up reviewed feedback.
+            && (!matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_)) || unscoped_owner)
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
@@ -141,9 +146,12 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
     }
     let names_a_node = !req.target_node.is_empty();
     match &req.command {
-        Some(C::LocalTaskReviewRead(_) | C::LocalTaskReviewDecide(_)) if !names_a_node => {
-            Route::TargetNotAllowed
-        }
+        Some(
+            C::LocalTaskReviewRead(_)
+            | C::LocalTaskReviewDecide(_)
+            | C::AgentPromptBound(_)
+            | C::AgentPromptBoundStatus(_),
+        ) if !names_a_node => Route::TargetNotAllowed,
         Some(C::AgentForget(_)) if names_a_node => Route::TargetNotAllowed,
         Some(C::AgentForget(f)) => Route::ForgetAgent {
             agent_id: f.agent_id.clone(),

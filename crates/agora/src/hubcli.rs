@@ -24,7 +24,7 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
 /// takes it out of here and adds it to `HUB_CAPABILITIES`.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[];
+const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's

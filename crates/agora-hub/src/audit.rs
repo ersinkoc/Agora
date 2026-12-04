@@ -3,7 +3,7 @@
 //! triggers in the database itself (see `store.rs`), so no command and no bug in the hub can edit or delete one.
 
 use agora_protocol::v1::{
-    command_request::Command as C, command_response, ApprovalResolve, ApprovalScope,
+    self, command_request::Command as C, command_response, ApprovalResolve, ApprovalScope,
     CommandResponse,
 };
 use rusqlite::{params, OptionalExtension};
@@ -143,6 +143,10 @@ impl<'a> Target<'a> {
         }
     }
 
+    pub(crate) fn set_verified_preview(&mut self, forward_id: &str) {
+        self.forward_id = bounded_id(forward_id);
+    }
+
     /// K14: whether this target can roll up: it names an agent and no device was asked for (signed input stays its own row).
     pub(crate) fn rolls_up(&self) -> bool {
         !self.agent_id.is_empty() && self.requested_device_id.is_empty()
@@ -173,6 +177,8 @@ impl<'a> Target<'a> {
             C::AgentResume(c) => Agent(&c.agent_id),
             C::AgentStop(c) => Agent(&c.agent_id),
             C::AgentPrompt(c) => Agent(&c.agent_id),
+            C::AgentPromptBound(c) => Agent(&c.agent_id),
+            C::AgentPromptBoundStatus(c) => Agent(&c.agent_id),
             C::AgentSetMode(c) => Agent(&c.agent_id),
             C::AgentSetModel(c) => Agent(&c.agent_id),
             C::AgentSetConfig(c) => Agent(&c.agent_id),
@@ -255,6 +261,8 @@ impl<'a> Target<'a> {
         }
         let device = match cmd {
             C::ApprovalResolve(c) => Some(c.signer_device_id.as_str()),
+            C::AgentPromptBound(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
+            C::AgentPromptBoundStatus(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::GrantCreate(c) => Some(c.signer_device_id.as_str()),
             C::AgentLaunch(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::AgentResume(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
@@ -633,13 +641,25 @@ impl<'a> Audit<'a> {
         at_ms: u64,
     ) -> Result<(), StoreError> {
         match &response.result {
-            Some(command_response::Result::Ok(_)) => {
+            Some(command_response::Result::Ok(ok)) => {
+                use v1::agent_prompt_bound_receipt::State;
+                let outcome = match &ok.result {
+                    Some(v1::command_ok::Result::AgentPromptBound(receipt)) => {
+                        match receipt.state() {
+                            State::Queued => "queued",
+                            State::Delivered => "delivered",
+                            State::Cancelled => "cancelled",
+                            State::Unconfirmed | State::Unspecified => "unconfirmed",
+                        }
+                    }
+                    _ => "ok",
+                };
                 let settled = match decision.filter(|_| fresh) {
                     Some(decision) => self.settle_approval(id, decision, at_ms),
-                    None => self.settle(id, "ok", fresh),
+                    None => self.settle(id, outcome, fresh),
                 };
                 // Review: a store error must not leave the request waiting for good.
-                self.answered(id, "ok")?;
+                self.answered(id, outcome)?;
                 settled
             }
             Some(command_response::Result::Err(info)) => self.finish(id, &info.code),

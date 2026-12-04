@@ -950,6 +950,10 @@ impl Router {
             Some(command_request::Command::AgentLastReply(_)) => {
                 Some(agora_protocol::handshake::LAST_REPLY_V1)
             }
+            Some(
+                command_request::Command::AgentPromptBound(_)
+                | command_request::Command::AgentPromptBoundStatus(_),
+            ) => Some(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1),
             // ADR-0089 decision 4 (M3.3): an older page of a conversation goes only to a node that reads its transcripts for it.
             Some(command_request::Command::ChatHistory(_)) => Some("chat.history.v1"),
             Some(command_request::Command::ChatEarlierHistory(_)) => {

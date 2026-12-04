@@ -75,6 +75,7 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
     // ADR-0150: the window offers "Copy last reply" only where the machine answers it.
     agora_protocol::handshake::LAST_REPLY_V1,
+    agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0019 Amendment A (t-645): the window offers "Update to X" only where the machine takes updates from its hub.
     agora_protocol::handshake::NODE_UPDATE_V1,
     agora_protocol::handshake::CHAT_EARLIER_HISTORY_V1,
@@ -1391,7 +1392,14 @@ impl View {
                     ),
                     None => (0, 0, String::new(), SessionView::default()),
                 };
-                let run_id = e.run_id.as_slice().try_into().ok();
+                let run_id = e.run_id.as_slice().try_into().ok().or_else(|| {
+                    if !e.same_process || !e.run_id.is_empty() {
+                        return None;
+                    }
+                    self.agents.get(&q(&e.agent_id))
+                        .filter(|a| a.node_id == producer && a.project_id == e.project_id && a.running)
+                        .and_then(|a| a.run_id)
+                });
                 let run_since = self.agents.get(&q(&e.agent_id)).filter(|a| {
                     run_id.is_some() && a.run_id == run_id && a.project_id == e.project_id
                 }).map_or(pos, |a| a.run_since);

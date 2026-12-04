@@ -14,6 +14,8 @@ pub const DEFAULT_LOGIN_V1: &str = "agent.default_login.v1";
 
 /// ADR-0150: the node answers `AgentLastReply` (a terminal agent's last reply from its session file).
 pub const LAST_REPLY_V1: &str = "agent.last_reply.v1";
+/// ADR-0153: reviewed Preview feedback bound to its destination run, with an explicit receipt lookup.
+pub const BOUND_PREVIEW_FEEDBACK_V1: &str = "agent.prompt.bound.v1";
 /// ADR-0086 Amendment B (t-947): the hub takes owner-signed standby grants (`StandbyGrantDraft`, `StandbyGrantSet`). Hub only.
 pub const HUB_STANDBY_V1: &str = "hub.standby.v1";
 /// ADR-0086 step 4 (t-947): the hub serves a standby's replication connection (`ROLE_STANDBY`, `replica.proto`). Hub only.
@@ -66,6 +68,7 @@ pub const NAMED: &[&str] = &[
     GITHUB_ACTIONS_V1,
     DEFAULT_LOGIN_V1,
     LAST_REPLY_V1,
+    BOUND_PREVIEW_FEEDBACK_V1,
     HUB_STANDBY_V1,
     HUB_REPLICA_V1,
     TASK_HANDOFF_V1,

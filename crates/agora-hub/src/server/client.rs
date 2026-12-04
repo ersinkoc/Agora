@@ -378,6 +378,11 @@ fn fitted_window_snapshot(
                 reported: a.reported,
                 session_id: a.session_id.clone(),
                 running: a.running,
+                run_id: if a.running {
+                    a.run_id.map_or_else(Vec::new, |run| run.to_vec())
+                } else {
+                    Vec::new()
+                },
                 exit_code: a.exit_code,
                 input_tokens: a.input_tokens,
                 output_tokens: a.output_tokens,
