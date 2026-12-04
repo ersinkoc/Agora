@@ -482,6 +482,17 @@ time = "ts"                                              # optional: the record'
 With `min_engine = 15` a manifest can set `person_text_type` when the person's text uses another part type. It defaults to
 `text_type` when omitted. Codex uses `person_text_type = "input_text"` and `text_type = "output_text"`.
 
+With `min_engine = 16` a manifest can tell the tool's own notices written in the person's role from the person's messages:
+
+```toml
+person_origin = { path = "origin.kind", equals = "human" }  # present and different: not the person's (absent: the person's)
+person_skip_flags = ["isMeta", "isCompactSummary"]          # any of these JSON `true`: not the person's (at most 4)
+```
+
+Such a record neither starts a new reply nor ends one. A record without the `person_origin` path counts as the person's, so versions
+that write no origin keep the plain rule. Claude Code uses both (`origin.kind` is `task-notification` for a background task's end,
+`peer` for a helper's report; `isMeta` marks skill text and reminders; checked on 2.1.334, keys only).
+
 The reply is the agent's text after the person's last message that has text in it (a message of the person's holding only tool
 output does not count), its text parts joined in order: never thinking, tool calls or tool output. At most 256 KiB, cut at the end;
 only the last 8 MiB of each file is read. Start with the newest readable file. If it contains a person turn whose reply is pending,

@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.04.1"
-min_engine = 12
+version = "2026.12.04.2"
+min_engine = 16
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 
@@ -150,6 +150,20 @@ cache_read = "message.usage.cache_read_input_tokens"
 cache_write = "message.usage.cache_creation_input_tokens"
 dedupe = "message.id"
 mode = "delta"
+
+# ADR-0150: the same file holds the conversation, one record per line with `userType = "external"` (its API copies, `api-request-blob`,
+# have none). The person's role also carries Claude Code's own notices: a background task's end (`origin.kind = "task-notification"`),
+# a helper's report and a skill's text (`isMeta`), a compaction summary (`isCompactSummary`); only `origin.kind = "human"` is the
+# person, and a record without an origin (older versions write none) counts unless flagged. Keys checked on 2.1.334 (keys only).
+[reply]
+select = { path = "userType", equals = "external" }
+role = "message.role"
+person = "user"
+agent = "assistant"
+parts = "message.content"
+time = "timestamp"
+person_origin = { path = "origin.kind", equals = "human" }
+person_skip_flags = ["isMeta", "isCompactSummary"]
 
 # Screen rules, from screens captured on Claude Code 2.1.319 (manifests/agents/fixtures/claude-code/).
 [[rules]]

@@ -1,0 +1,1 @@
+- Copy last reply is available for Claude Code terminal agents. Claude Code's own notices, such as a background task finishing or a helper's report, no longer count as your message, so the reply copied is the whole answer to your last message (ADR-0150).

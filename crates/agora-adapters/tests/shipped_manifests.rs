@@ -229,6 +229,40 @@ fn codex_last_reply_contains_only_assistant_text_after_the_last_person_turn() {
     );
 }
 
+#[test]
+fn claude_code_last_reply_skips_the_notices_it_writes_as_the_person() {
+    use agora_adapters::reply::ReplyState;
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("claude-code.toml")).unwrap()).unwrap();
+    let spec = manifest.reply.expect("Claude Code has [reply]");
+    let session = std::fs::read_to_string(root.join("fixtures/claude-code/reply.jsonl")).unwrap();
+    let read = |count| agora_adapters::reply::last_reply(session.lines().take(count), &spec);
+
+    let ReplyState::Ready(first) = read(2) else {
+        panic!("expected the first reply");
+    };
+    assert_eq!(first.text, "Earlier synthetic answer");
+    // The second question, a skill's text and the agent's thinking: no reply yet.
+    assert_eq!(read(5), ReplyState::Pending);
+    // Tool output, the API's copy of the request, a background task's end and a helper's report are not the person's: the reply
+    // runs on past them.
+    let ReplyState::Ready(latest) = read(12) else {
+        panic!("expected the reply to the second question");
+    };
+    assert_eq!(
+        latest.text,
+        "I started a synthetic check.\n\nThe synthetic check passed."
+    );
+    assert_eq!(
+        latest.at_ms,
+        agora_adapters::usage::parse_rfc3339_ms("2026-01-01T10:01:35.000Z")
+    );
+    // A compaction summary is not the person's either; a message without an origin (an older version) is.
+    assert_eq!(read(13), ReplyState::Ready(latest));
+    assert_eq!(read(usize::MAX), ReplyState::Pending);
+}
+
 /// The usage files the manifests describe (ADR-0042): lines of the real shape (scrubbed) read through the manifest's own paths.
 #[test]
 fn the_usage_fixtures_add_up_to_what_the_files_say() {

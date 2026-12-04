@@ -75,3 +75,8 @@ Codex once their assistant records are checked on a real version. C ships today 
 4. Claude Code and Codex manifests after their records are checked on real versions; threat model T106 extended.
 
 Codex is built with engine 15: `person_text_type` distinguishes its input and output parts. A pending turn in the newest readable file blocks fallback to an older reply.
+
+Claude Code is built with engine 16 (`person_origin`, `person_skip_flags`): it writes its own notices in the person's role (a
+background task's end, a helper's report, skill text, a compaction summary), and on 27 local transcripts (2.1.334, keys only) taking
+them as the person's gave a different reply at 39% of the points where the agent had written text. Only `origin.kind = "human"`, or a
+record with no origin that is not flagged, starts a reply.

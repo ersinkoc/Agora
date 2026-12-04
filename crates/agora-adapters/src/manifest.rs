@@ -12,7 +12,8 @@ use serde::Deserialize;
 /// 13: `install_dirs`, the folders the tool's own installer puts its program in (#1262).
 /// 14: `[reply]`, how to read the agent's last reply from its session file (ADR-0150).
 /// 15: `[reply] person_text_type`, for distinct input and output parts (ADR-0150).
-pub const ENGINE_VERSION: u32 = 15;
+/// 16: `[reply] person_origin` and `person_skip_flags`, for tools that write their own notices as the person's (ADR-0150).
+pub const ENGINE_VERSION: u32 = 16;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -402,7 +403,10 @@ pub struct UsageSpec {
 /// reader binds to the run, so a kind with `[reply]` must have `[usage.file]`). A record `select` names holds one message: its role at
 /// `role` (`person` for the person's, `agent` for the agent's) and its content at `parts` (a string, or parts whose `type` is
 /// `text_type` and whose text is at `text`). The person's text can have its own `person_text_type` (engine 15), defaulting to
-/// `text_type`. `time`, when set, is the path of the record's RFC 3339 time.
+/// `text_type`. `time`, when set, is the path of the record's RFC 3339 time. A tool that writes its own notices in the person's role
+/// (Claude Code: a background task's end, a helper's report, a skill's text) names how to tell them apart (engine 16): with
+/// `person_origin` a record of the person's role whose value at its path is there and differs is not the person's (one without the
+/// path is, as older versions write none), and with `person_skip_flags` neither is one where any of these paths holds JSON `true`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplySpec {
@@ -418,6 +422,9 @@ pub struct ReplySpec {
     pub text: String,
     #[serde(default)]
     pub time: String,
+    pub person_origin: Option<UsageSelect>,
+    #[serde(default)]
+    pub person_skip_flags: Vec<String>,
 }
 
 fn reply_text() -> String {
@@ -426,6 +433,9 @@ fn reply_text() -> String {
 
 /// The longest path or value a `[reply]` names.
 const MAX_REPLY_FIELD: usize = 128;
+
+/// Most `[reply] person_skip_flags`.
+const MAX_REPLY_SKIP_FLAGS: usize = 4;
 
 /// Most entries a `[usage.model_map]` may have, and the longest model id on either side of one.
 pub const MAX_MODEL_MAP: usize = 256;
@@ -1029,6 +1039,17 @@ impl Manifest {
                         || part_type.is_empty()
                         || part_type.len() > MAX_REPLY_FIELD
                 })
+                || ((r.person_origin.is_some() || !r.person_skip_flags.is_empty())
+                    && self.min_engine < 16)
+                || r.person_origin.as_ref().is_some_and(|o| {
+                    [&o.path, &o.equals]
+                        .iter()
+                        .any(|f| f.is_empty() || f.len() > MAX_REPLY_FIELD)
+                })
+                || r.person_skip_flags.len() > MAX_REPLY_SKIP_FLAGS
+                || r.person_skip_flags
+                    .iter()
+                    .any(|f| f.is_empty() || f.len() > MAX_REPLY_FIELD)
                 || r.time.len() > MAX_REPLY_FIELD
                 || r.person == r.agent
             {
@@ -1737,6 +1758,43 @@ mod launch_tests {
                 &format!("{usage}{reply}person_text_type = \"{invalid}\"\n")
             )
             .is_err());
+        }
+        // Engine 16: the tool's own notices in the person's role, told apart by an origin and by flags.
+        assert_eq!(
+            (r.person_origin.clone(), r.person_skip_flags.len()),
+            (None, 0)
+        );
+        let origin = "person_origin = { path = \"origin.kind\", equals = \"human\" }\n";
+        let flags = "person_skip_flags = [\"isMeta\", \"isCompactSummary\"]\n";
+        for extra in [origin, flags] {
+            assert!(
+                at(15, &format!("{usage}{reply}{extra}")).is_err(),
+                "needs engine 16"
+            );
+        }
+        let told = at(16, &format!("{usage}{reply}{origin}{flags}"))
+            .unwrap()
+            .reply
+            .unwrap();
+        assert_eq!(
+            (
+                told.person_origin.map(|o| (o.path, o.equals)),
+                told.person_skip_flags
+            ),
+            (
+                Some(("origin.kind".to_string(), "human".to_string())),
+                vec!["isMeta".to_string(), "isCompactSummary".to_string()]
+            )
+        );
+        let long = "x".repeat(MAX_REPLY_FIELD + 1);
+        for bad in [
+            "person_origin = { path = \"\", equals = \"human\" }\n".to_string(),
+            format!("person_origin = {{ path = \"origin.kind\", equals = \"{long}\" }}\n"),
+            "person_skip_flags = [\"\"]\n".to_string(),
+            format!("person_skip_flags = [\"{long}\"]\n"),
+            "person_skip_flags = [\"a\", \"b\", \"c\", \"d\", \"e\"]\n".to_string(),
+        ] {
+            assert!(at(16, &format!("{usage}{reply}{bad}")).is_err(), "{bad}");
         }
         assert!(at(13, &format!("{usage}{reply}")).is_err(), "engine 14");
         assert!(at(14, reply).is_err(), "no usage file to read");

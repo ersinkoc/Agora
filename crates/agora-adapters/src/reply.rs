@@ -45,6 +45,19 @@ fn text_parts<'a>(message_parts: &'a Value, text_type: &str, text_path: &str) ->
     }
 }
 
+/// Whether a record in the person's role is the person's own: not one `person_origin` names another origin for (a record without
+/// that path is the person's, as older versions write none), and not one where a `person_skip_flags` path holds `true`.
+fn is_the_persons(record: &Value, spec: &ReplySpec) -> bool {
+    let other_origin = spec.person_origin.as_ref().is_some_and(|o| {
+        at(record, &o.path).is_some_and(|v| v.as_str() != Some(o.equals.as_str()))
+    });
+    let flagged = spec
+        .person_skip_flags
+        .iter()
+        .any(|f| at(record, f) == Some(&Value::Bool(true)));
+    !other_origin && !flagged
+}
+
 /// The last reply in `lines` (oldest first), or whether the tail has a pending turn or no turn. A line that is not JSON, such
 /// as a first line cut by reading only the end of a file, is skipped.
 pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec) -> ReplyState {
@@ -66,6 +79,10 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
             .unwrap_or_default();
         let content = at(&record, &spec.parts).unwrap_or(&Value::Null);
         if role == spec.person {
+            // A notice the tool wrote in the person's role (engine 16) is not the person's: it neither starts a reply nor ends one.
+            if !is_the_persons(&record, spec) {
+                continue;
+            }
             // A message of the person's with text starts a new reply; one that carries only tool output (some tools send it as the
             // person's) does not.
             if text_parts(content, person_text_type, &spec.text)
@@ -132,6 +149,8 @@ mod tests {
             person_text_type: None,
             text: "text".into(),
             time: "ts".into(),
+            person_origin: None,
+            person_skip_flags: Vec::new(),
         }
     }
 
@@ -234,5 +253,112 @@ mod tests {
             panic!("expected a reply");
         };
         assert!(r.cut && r.text.len() <= MAX_REPLY_BYTES && r.text.chars().all(|c| c == 'é'));
+    }
+
+    /// Engine 16: a tool's own notices in the person's role (Claude Code's shapes: a background task's end, a helper's report marked
+    /// `isMeta`, a skill's text marked `isMeta` without an origin, a compaction summary) neither start a reply nor end one; the
+    /// person's own message does, and so does one without an origin (older versions write none) unless it is flagged.
+    #[test]
+    fn notices_the_tool_writes_as_the_person_do_not_start_a_reply() {
+        let told = ReplySpec {
+            select: UsageSelect {
+                path: "userType".into(),
+                equals: "external".into(),
+            },
+            role: "message.role".into(),
+            parts: "message.content".into(),
+            time: "timestamp".into(),
+            person_origin: Some(UsageSelect {
+                path: "origin.kind".into(),
+                equals: "human".into(),
+            }),
+            person_skip_flags: vec!["isMeta".into(), "isCompactSummary".into()],
+            ..spec()
+        };
+        let person = |extra: &str, text: &str| {
+            format!(
+                r#"{{"type":"user","userType":"external"{extra},"message":{{"role":"user","content":"{text}"}}}}"#
+            )
+        };
+        let agent = |text: &str| {
+            format!(
+                r#"{{"type":"assistant","userType":"external","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}"#
+            )
+        };
+        let read =
+            |lines: &[String], spec: &ReplySpec| last_reply(lines.iter().map(String::as_str), spec);
+        let human = r#","origin":{"kind":"human"}"#;
+        for notice in [
+            r#","origin":{"kind":"task-notification","producer":"session-task"}"#,
+            r#","isMeta":true,"origin":{"kind":"peer","name":"general-purpose"}"#,
+            r#","isMeta":true,"origin":{"kind":"auto-continuation"}"#,
+            r#","isMeta":true"#,
+            r#","isCompactSummary":true,"isVisibleInTranscriptOnly":true"#,
+        ] {
+            let lines = [
+                person(human, "check the build"),
+                agent("Started the build."),
+                person(notice, "the tool's notice"),
+                agent("The build passed."),
+            ];
+            let ReplyState::Ready(r) = read(&lines, &told) else {
+                panic!("expected a reply past {notice}");
+            };
+            assert_eq!(
+                r.text, "Started the build.\n\nThe build passed.",
+                "{notice}"
+            );
+            // Without the engine 16 keys the notice starts a new reply: what they are for.
+            let ReplyState::Ready(plain) = read(&lines, &spec_with_select(&told)) else {
+                panic!("expected a reply");
+            };
+            assert_eq!(plain.text, "The build passed.", "{notice}");
+            // A notice after the person's question is no reply and does not end the wait for one.
+            assert_eq!(
+                read(
+                    &lines[..1]
+                        .iter()
+                        .chain([&lines[2]])
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    &told
+                ),
+                ReplyState::Pending
+            );
+        }
+        // The person's own words start a new reply, with an origin or (an older version) without one; a flagged one does not, and a
+        // flag that is not `true` leaves the record the person's.
+        for own in [human, "", r#","isMeta":false"#] {
+            let lines = [
+                person(human, "first"),
+                agent("old"),
+                person(own, "second"),
+                agent("new"),
+            ];
+            let ReplyState::Ready(r) = read(&lines, &told) else {
+                panic!("expected a reply");
+            };
+            assert_eq!(r.text, "new", "{own}");
+        }
+        // Tool output in the person's role and the agent's thinking stay out, as for every kind.
+        let lines = [
+            person(human, "go"),
+            r#"{"type":"assistant","userType":"external","message":{"role":"assistant","content":[{"type":"thinking","thinking":"plan"},{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#.to_string(),
+            r#"{"type":"user","userType":"external","origin":{"kind":"human"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"out"}]}}"#.to_string(),
+            r#"{"type":"api-request-blob","message":{"role":"user","content":"a copy of the request"}}"#.to_string(),
+            agent("Done."),
+        ];
+        let ReplyState::Ready(r) = read(&lines, &told) else {
+            panic!("expected a reply");
+        };
+        assert_eq!(r.text, "Done.");
+    }
+
+    fn spec_with_select(told: &ReplySpec) -> ReplySpec {
+        ReplySpec {
+            person_origin: None,
+            person_skip_flags: Vec::new(),
+            ..told.clone()
+        }
     }
 }

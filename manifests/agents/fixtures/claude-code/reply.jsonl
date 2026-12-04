@@ -1,0 +1,14 @@
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:00:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"First synthetic question"}}
+{"type":"assistant","userType":"external","timestamp":"2026-01-01T10:00:01.000Z","message":{"id":"msg_1","role":"assistant","content":[{"type":"text","text":"Earlier synthetic answer"}]}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:01:00.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"Second synthetic question"}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:01:00.500Z","isMeta":true,"message":{"role":"user","content":[{"type":"text","text":"Synthetic skill text"}]}}
+{"type":"assistant","userType":"external","timestamp":"2026-01-01T10:01:01.000Z","message":{"id":"msg_2","role":"assistant","content":[{"type":"thinking","thinking":"Synthetic thinking"}]}}
+{"type":"assistant","userType":"external","timestamp":"2026-01-01T10:01:02.000Z","message":{"id":"msg_2","role":"assistant","content":[{"type":"text","text":"I started a synthetic check."}]}}
+{"type":"assistant","userType":"external","timestamp":"2026-01-01T10:01:03.000Z","message":{"id":"msg_2","role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:01:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"Synthetic tool output"}]}}
+{"type":"api-request-blob","message":{"role":"user","content":"Synthetic request copy"}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:01:30.000Z","origin":{"kind":"task-notification","producer":"session-task"},"message":{"role":"user","content":"<task-notification>Synthetic task ended</task-notification>"}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:01:31.000Z","isMeta":true,"origin":{"kind":"peer","name":"general-purpose"},"message":{"role":"user","content":"Synthetic helper report"}}
+{"type":"assistant","userType":"external","timestamp":"2026-01-01T10:01:35.000Z","message":{"id":"msg_3","role":"assistant","content":[{"type":"text","text":"The synthetic check passed."}]}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:02:00.000Z","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"Synthetic summary"}}
+{"type":"user","userType":"external","timestamp":"2026-01-01T10:03:00.000Z","message":{"role":"user","content":"Third synthetic question, from a version without origins"}}
