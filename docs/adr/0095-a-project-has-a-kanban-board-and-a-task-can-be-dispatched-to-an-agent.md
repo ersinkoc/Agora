@@ -106,3 +106,24 @@ Origin: the maintainer, 2026-11-20: a kanban board per project, with tasks on it
   that dispatch still owns the assignment. The hub receives the branch name after node redaction, the HEAD commit ID,
   the opaque conversation ID and the workspace digest when they are available. For legacy worktrees without a workspace
   binding, the digest uses the node-qualified path and is guessable if the recipient knows likely paths.
+
+## Amendment A. Bind Give to the node-local board writer
+
+Status: Proposed.
+
+A card on a node-local Review board is identified by its project, writer and task ID. A person can leave
+that card open while the board moves to the hub. A `TaskDispatch` containing only the project and task ID
+would then resolve against the current board and could claim a different card with the same ID.
+
+Add optional `local_board_node_id` to `TaskDispatch` as field 6 and negotiate `task.dispatch.local_writer.v1`.
+The window and terminal client offer Give on a local card only when both the hub and its writer negotiated
+the capability. The hub checks the writer against the command target and the receiving agent's node. It
+applies the existing dispatch scope and policy and omits the shared-board provenance reference. The node
+checks the named writer, project and writable local board again under the board lock before claiming. A
+frozen, promoted or missing local board refuses the dispatch. The grant flow retries the same bound request.
+An absent field keeps the existing `TaskDispatch` contract.
+
+Verify that a local request can dispatch on its own writable board, including compensation for a prompt
+that could not be sent. Retry the original request after promotion while a shared task holds the old ID.
+Verify that both boards stay as they were and no prompt is sent. Check capability downgrade and a receiving
+agent on a different node.
