@@ -7,6 +7,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces
       agora node run [--socket PATH] [--manifests DIR] [--project PATH]... [--data DIR] [--worktrees DIR] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start KIND [--cwd PATH] [--worktree] [--project NAME] [--name NAME] [--setting ID=VALUE]... [--accept-project-id-change] [--socket PATH]
@@ -186,12 +187,14 @@ doctor-confined-powershell = A confined agent on this machine cannot start Windo
 doctor-confined-shared-shm = Confined agents on this machine share /dev/shm (POSIX shared memory), which Chromium and Python's multiprocessing need: one confined agent can read or replace another's shared-memory objects there. Run agents that must not see each other as different users.
 doctor-confined-namespaces = Each confined agent gets a /dev/shm of its own here, and a terminal space of its own when it may make terminals.
 doctor-confined-namespaces-off = Confined agents get no namespaces of their own here ({ $detail ->
-    [userns_restricted] Ubuntu lets a program have user namespaces only under an AppArmor profile that allows them
+    [userns_restricted] Ubuntu lets a program have user namespaces only under an AppArmor profile that allows them; `sudo agora confinement enable-namespaces` writes one for Agora
     [userns_disabled] unprivileged user namespaces are switched off: kernel.unprivileged_userns_clone = 0
     [max_user_namespaces] the system's limit on user namespaces is 0 or reached
     [mount_refused] the system refused a mount inside one
    *[other] this system does not allow them
 }), so they start as before, sharing /dev/shm.
+doctor-confined-namespaces-profile-writable = The AppArmor profile that gives confined agents namespaces of their own names { $detail }, which others than root can now write: whoever can write it can put any program there and get user namespaces. Run `sudo agora confinement disable-namespaces`, then enable it again for a root-owned copy.
+doctor-confined-namespaces-profile-moved = The AppArmor profile that gives confined agents namespaces of their own names { $detail }, but this program is { $program } (an update moved it): run `sudo agora confinement enable-namespaces` again, then restart the node.
 doctor-sockets-pipes-ignored = The node's policy lists named pipes in `sandbox.sockets` that no confinement can grant (it would change another program's own permissions): { $detail }. Confined agents still cannot reach them.
 doctor-sockets-abstract = This kernel cannot restrict unix sockets that are files: an agent can still reach an ssh-agent, a session bus, docker or tmux socket (only abstract sockets are closed). The environment scrub is the only other layer, and an agent that looks for the socket can find it.
 doctor-sockets-none = This machine ({ $detail }) cannot restrict unix sockets: the environment scrub is the only layer, and an agent that looks for an ssh-agent, session bus, docker or tmux socket can find it.
@@ -1295,3 +1298,16 @@ cli-alternates-trusted = Trusted the recorded Git alternates for { $path }.
 cli-alternates-untrusted = Removed the checkout's trusted Git alternates.
 doctor-trusted-alternates = Git alternates registered for { $detail }.
 doctor-trusted-alternates-unreadable = The node's trusted Git alternates registry could not be read.
+
+cli-confinement-enabled = Wrote and loaded { $file }: it lets { $program } give each confined agent a user and mount namespace of its own, and changes nothing else. Confined agents get a /dev/shm of their own from the node's next start (restart it). After an update moves { $program }, run this again; `agora doctor` says when.
+cli-confinement-disabled = Removed Agora's AppArmor profile. Confined agents start as before from the node's next start.
+cli-confinement-none = There is no AppArmor profile of Agora's to remove.
+cli-confinement-refused = { $reason ->
+    [not_root] This step changes the system's AppArmor profiles, so it runs only as root: run it again with sudo.
+    [not_linux] This step is for Linux only.
+    [no_apparmor] This system has no AppArmor with user-namespace rules (AppArmor 4), so there is nothing to change: if confined agents still get no namespaces of their own, `agora doctor` says why.
+    [bad_program] That program's path cannot be written into an AppArmor profile as it is (a relative path, a quote or a backslash in it, or no such file).
+    [program_writable] The profile goes only to a program root owns: this one, or a folder above it, can be written by others than root, and whoever can write it could put any program there and get user namespaces. Install a root-owned copy, for example `sudo install -o root -g root -m 0755 "$(command -v agora)" /usr/local/bin/agora`, and run this step for it: `sudo /usr/local/bin/agora confinement enable-namespaces`.
+    [parser_failed] AppArmor refused the profile; nothing else was changed.
+   *[other] The profile could not be written or removed.
+}

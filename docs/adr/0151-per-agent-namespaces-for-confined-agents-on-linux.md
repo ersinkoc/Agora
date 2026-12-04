@@ -71,3 +71,22 @@ that allows `userns`. Debian, Fedora and Arch allow them by default.
 Platform code in `linux.rs` only (the probe, the child's setup before Landlock), a doctor line and card text, the Linux-only
 `agora confinement` command with its AppArmor profile, the tests above, a CI job, and the threat model and sandbox recipes updated
 to say where the namespace applies.
+
+## Build notes
+
+- S1 (487e1e776) and S2 (99232c354): the probe (`agora_platform::probe_agent_namespaces`, once at node start) and the start path in
+  `unix.rs`. The agent's own uid and gid map to themselves, never to 0, so `execve` leaves it no capability; `no_new_privs` stays set.
+  The namespace is entered before the parent-death signal and long before Landlock; the new `/dev/shm`, `/dev/pts` and `/dev/ptmx` are
+  granted again right before `enforce()`, which stays last and then refuses the agent every mount, unmount and `pivot_root`. A
+  refused `unshare` starts the agent as before; a later step failing ends the start. The machine's card is not built (it needs a
+  schema field); `agora doctor` says which applies. CI's hand-dispatched `linux-namespaces` job runs the namespace tests with
+  Ubuntu's restriction switched off on the runner (first green: run 47422335666).
+- Nested namespaces: an agent inside its user namespace may make more namespaces of its own (a network namespace, for one). They are
+  children of its namespace and own nothing of the machine's, and Landlock still holds in them (no mount anywhere). Seccomp is not part
+  of this decision; what a nested namespace adds to the kernel's attack surface is the residual it always is for unprivileged user
+  namespaces.
+- S3: decision 4's profile is written only for a root-owned install. The profile attaches `userns` to a path, so a program its user
+  owns (Agora's usual `~/.local/bin/agora`) would hand user namespaces to anything that user's processes put there, which is what
+  Ubuntu's restriction exists to prevent. `enable-namespaces` refuses (`program_writable`) unless the program and every folder above it
+  are root's and closed to group and others, with no link in the path, and says how to install a root-owned copy; `agora doctor` warns
+  when a profiled program later becomes writable by others, or an update moved it.

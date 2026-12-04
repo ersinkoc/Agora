@@ -258,6 +258,99 @@ impl NamespaceSupport {
     }
 }
 
+/// Why `confinement enable-namespaces` or `disable-namespaces` did not do it (ADR-0151 decision 4); stable tokens for the locales.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileRefusal {
+    /// It runs only as root (`sudo`); it never asks for a password itself.
+    NotRoot,
+    /// Not Linux.
+    NotLinux,
+    /// No AppArmor here (no `/etc/apparmor.d`, no `apparmor_parser`, or no profile language with the `userns` rule).
+    NoAppArmor,
+    /// The program's path cannot be written into a profile as it is.
+    BadProgram,
+    /// The program, or a folder above it, is not root's or can be written by others than root: anyone who can write it could put any
+    /// program there and get user namespaces, which is what Ubuntu's restriction prevents. Only a root-owned install gets the profile.
+    ProgramWritable,
+    /// The profile could not be written or removed.
+    Write(std::io::ErrorKind),
+    /// `apparmor_parser` refused it (its exit code).
+    Parser(Option<i32>),
+}
+
+impl ProfileRefusal {
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::NotRoot => "not_root",
+            Self::NotLinux => "not_linux",
+            Self::NoAppArmor => "no_apparmor",
+            Self::BadProgram => "bad_program",
+            Self::ProgramWritable => "program_writable",
+            Self::Write(_) => "write_failed",
+            Self::Parser(_) => "parser_failed",
+        }
+    }
+}
+
+/// ADR-0151 decision 4 (Ubuntu): writes and loads the AppArmor profile `/etc/apparmor.d/<name>` that lets `program`, and only it, make
+/// user namespaces (the `userns` rule, nothing confined). As root only; it never runs `sudo` itself. The file it wrote.
+pub fn enable_agent_namespaces(
+    name: &str,
+    program: &std::path::Path,
+) -> Result<std::path::PathBuf, ProfileRefusal> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::enable_agent_namespaces(name, program)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (name, program);
+        Err(ProfileRefusal::NotLinux)
+    }
+}
+
+/// Unloads and removes the profile [`enable_agent_namespaces`] wrote (only a file of that shape); `false` when there was none. As root
+/// only.
+pub fn disable_agent_namespaces(name: &str) -> Result<bool, ProfileRefusal> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::disable_agent_namespaces(name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = name;
+        Err(ProfileRefusal::NotLinux)
+    }
+}
+
+/// Whether `program` is a root-owned install: its path is its own real path (no link in it), and it and every folder above it up to `/`
+/// belong to root and cannot be written by its group or anyone else. Only such a program gets the profile of [`enable_agent_namespaces`].
+pub fn root_owned_program(program: &std::path::Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::root_owned_program(program)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = program;
+        false
+    }
+}
+
+/// The program the profile [`enable_agent_namespaces`] wrote names, when there is one: `agora doctor` says to run the step again
+/// when it names another program than the one running (an update moved it).
+pub fn namespaces_profile_program(name: &str) -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::namespaces_profile_program(name)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = name;
+        None
+    }
+}
+
 static AGENT_NAMESPACES: std::sync::OnceLock<NamespaceSupport> = std::sync::OnceLock::new();
 
 /// Probes [`NamespaceSupport`] once for this process and keeps the answer: the node calls it at start, before any agent starts, and

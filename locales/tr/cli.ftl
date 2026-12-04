@@ -7,6 +7,7 @@ cli-usage =
       agora status
       agora down [--agents]
       agora service install|remove|status
+      agora confinement enable-namespaces [PROGRAM] | disable-namespaces
       agora node run [--socket YOL] [--manifests DİZİN] [--project YOL]... [--data DİZİN] [--worktrees DİZİN] [--resume auto]
       agora node trust-alternates PATH [--untrust] [--data DIR] [--socket PATH]
       agora agent start TÜR [--cwd YOL] [--worktree] [--project AD] [--name AD] [--setting KİMLİK=DEĞER]... [--accept-project-id-change] [--socket YOL]
@@ -181,12 +182,14 @@ doctor-confined-powershell = Bu makinede korumalı çalışan bir ajan Windows P
 doctor-confined-shared-shm = Bu makinedeki kısıtlı ajanlar /dev/shm'yi (POSIX paylaşımlı bellek) paylaşıyor; Chromium ve Python'un multiprocessing modülü buna ihtiyaç duyar. Bir kısıtlı ajan, başka birinin oradaki paylaşımlı bellek nesnelerini okuyabilir ya da değiştirebilir. Birbirini görmemesi gereken ajanları farklı kullanıcılar olarak çalıştırın.
 doctor-confined-namespaces = Burada her kısıtlı ajan kendine ait bir /dev/shm alıyor; terminal açabiliyorsa kendine ait bir terminal alanı da.
 doctor-confined-namespaces-off = Kısıtlı ajanlar burada kendilerine ait ad alanı alamıyor ({ $detail ->
-    [userns_restricted] Ubuntu, bir programa kullanıcı ad alanını yalnızca buna izin veren bir AppArmor profiliyle veriyor
+    [userns_restricted] Ubuntu, bir programa kullanıcı ad alanını yalnızca buna izin veren bir AppArmor profiliyle veriyor; `sudo agora confinement enable-namespaces` Agora için bir tane yazar
     [userns_disabled] ayrıcalıksız kullanıcı ad alanları kapalı: kernel.unprivileged_userns_clone = 0
     [max_user_namespaces] sistemin kullanıcı ad alanı sınırı 0 ya da doldu
     [mount_refused] sistem ad alanının içinde bir bağlamayı reddetti
    *[other] bu sistem buna izin vermiyor
 }); bu yüzden eskisi gibi, /dev/shm'yi paylaşarak başlıyorlar.
+doctor-confined-namespaces-profile-writable = Kısıtlı ajanlara kendi ad alanlarını veren AppArmor profili { $detail } programını adlandırıyor ve bu program artık root dışında başkaları tarafından yazılabiliyor: onu yazabilen herkes oraya herhangi bir program koyup kullanıcı ad alanı alabilir. `sudo agora confinement disable-namespaces` çalıştırın, sonra root'a ait bir kopya için yeniden etkinleştirin.
+doctor-confined-namespaces-profile-moved = Kısıtlı ajanlara kendi ad alanlarını veren AppArmor profili { $detail } programını adlandırıyor, ama bu program { $program } (bir güncelleme onu taşıdı): `sudo agora confinement enable-namespaces` komutunu yeniden çalıştırın, sonra düğümü yeniden başlatın.
 doctor-sockets-pipes-ignored = Düğümün politikası `sandbox.sockets` içinde hiçbir korumanın veremeyeceği adlandırılmış kanallar listeliyor (bu, başka bir programın kendi izinlerini değiştirmek olurdu): { $detail }. Korumalı ajanlar yine de onlara ulaşamaz.
 doctor-sockets-abstract = Bu çekirdek dosya olan unix soketlerini kısıtlayamaz: bir ajan hâlâ ssh-agent, oturum veri yolu, docker veya tmux soketine ulaşabilir (yalnızca soyut soketler kapalıdır). Diğer tek katman ortam değişkeni temizliğidir ve soketi arayan bir ajan onu bulabilir.
 doctor-sockets-none = Bu makine ({ $detail }) unix soketlerini kısıtlayamaz: tek katman ortam değişkeni temizliğidir ve ssh-agent, oturum veri yolu, docker veya tmux soketini arayan bir ajan onu bulabilir.
@@ -1272,3 +1275,16 @@ cli-alternates-trusted = { $path } için kaydedilen Git nesne depolarına güven
 cli-alternates-untrusted = Çalışma kopyasının güvenilen Git nesne depoları kaydı kaldırıldı.
 doctor-trusted-alternates = { $detail } için Git nesne depoları kayıtlı.
 doctor-trusted-alternates-unreadable = Düğümün güvenilen Git nesne depoları kaydı okunamadı.
+
+cli-confinement-enabled = { $file } yazıldı ve yüklendi: { $program } programının her kısıtlı ajana kendine ait bir kullanıcı ve bağlama ad alanı vermesine izin veriyor, başka hiçbir şeyi değiştirmiyor. Kısıtlı ajanlar düğümün bir sonraki başlangıcından itibaren kendilerine ait bir /dev/shm alır (düğümü yeniden başlatın). Bir güncelleme { $program } programını taşırsa bunu yeniden çalıştırın; `agora doctor` ne zaman gerektiğini söyler.
+cli-confinement-disabled = Agora'nın AppArmor profili kaldırıldı. Kısıtlı ajanlar düğümün bir sonraki başlangıcından itibaren eskisi gibi başlar.
+cli-confinement-none = Kaldırılacak bir Agora AppArmor profili yok.
+cli-confinement-refused = { $reason ->
+    [not_root] Bu adım sistemin AppArmor profillerini değiştirir, bu yüzden yalnızca root olarak çalışır: sudo ile yeniden çalıştırın.
+    [not_linux] Bu adım yalnızca Linux içindir.
+    [no_apparmor] Bu sistemde kullanıcı ad alanı kuralları olan bir AppArmor (AppArmor 4) yok, değiştirilecek bir şey yok: kısıtlı ajanlar yine de kendi ad alanlarını alamıyorsa `agora doctor` nedenini söyler.
+    [bad_program] Bu programın yolu bir AppArmor profiline olduğu gibi yazılamaz (göreli bir yol, içinde tırnak ya da ters eğik çizgi var veya böyle bir dosya yok).
+    [program_writable] Profil yalnızca root'a ait bir programa verilir: bu program ya da üstündeki bir klasör root dışında başkaları tarafından yazılabiliyor ve onu yazabilen herkes oraya herhangi bir program koyup kullanıcı ad alanı alabilir. root'a ait bir kopya kurun, örneğin `sudo install -o root -g root -m 0755 "$(command -v agora)" /usr/local/bin/agora`, ve bu adımı onun için çalıştırın: `sudo /usr/local/bin/agora confinement enable-namespaces`.
+    [parser_failed] AppArmor profili reddetti; başka hiçbir şey değişmedi.
+   *[other] Profil yazılamadı ya da kaldırılamadı.
+}

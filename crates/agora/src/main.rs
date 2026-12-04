@@ -172,6 +172,7 @@ mod adaptercmd;
 mod agentcmd;
 mod alternatescmd;
 mod certs;
+mod confinementcmd;
 mod explaincmd;
 mod followcmd;
 mod frontdoor;
@@ -633,6 +634,12 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["service", op @ ("install" | "remove" | "status")] => {
             Box::new(move |say, _| servicecmd::service(say, op))
         }
+        // ADR-0151 decision 4: the one-time root step on Ubuntu (`sudo agora confinement enable-namespaces`).
+        ["confinement", op @ ("enable-namespaces" | "disable-namespaces")] => {
+            Box::new(move |say, o| {
+                confinementcmd::confinement(say, op, o.positional.first().map(String::as_str))
+            })
+        }
         ["node", "run"] => Box::new(node_run),
         // ADR-0065: the owner's switch for new machines, and a new machine asking to join.
         ["pair", op @ ("open" | "close" | "status")] => {
@@ -852,6 +859,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
         agora_home: agora_adapters::package::agora_home(),
     });
     checks.extend(alternatescmd::doctor(o));
+    // ADR-0151 decision 4: the AppArmor profile that gives confined agents namespaces names a program an update moved.
+    checks.extend(confinementcmd::doctor());
     // Certificates last 90 days and renew themselves (ADR-0085): the days left, and what a refused renewal needs.
     checks.extend(certs::checks_now(&hubcli::link_dir(), &hubcli::hub_dir(o)));
     // ADR-0067 rung 3: how the hub is reached from outside this machine, and whether the screen password protects it.
@@ -885,6 +894,12 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
             ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
             ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
+            ("confined-namespaces-profile-moved", _) => {
+                key!("doctor-confined-namespaces-profile-moved")
+            }
+            ("confined-namespaces-profile-writable", _) => {
+                key!("doctor-confined-namespaces-profile-writable")
+            }
             ("store-alias", _) => key!("doctor-store-alias"),
             ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
             ("sockets-abstract", _) => key!("doctor-sockets-abstract"),

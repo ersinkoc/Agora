@@ -5398,3 +5398,270 @@ mod namespace_tests {
         }
     }
 }
+
+// ---- ADR-0151 decision 4: the one-time root step on Ubuntu (an AppArmor profile that lets this program have user namespaces) ----
+
+/// Where AppArmor reads its profiles.
+const APPARMOR_DIR: &str = "/etc/apparmor.d";
+/// The profile language version that has the `userns` rule (AppArmor 4, Ubuntu 24.04 and later).
+const APPARMOR_ABI: &str = "abi/4.0";
+
+/// The profile `enable-namespaces` writes for `program` under the profile name `name`: unconfined (it confines nothing, as Ubuntu's
+/// own profiles for browsers do) with the `userns` rule only, so this program, and only it, may make user namespaces. `None` for a name
+/// that is not one plain word or a program path the profile language could not hold as written.
+pub(crate) fn namespaces_profile(name: &str, program: &std::path::Path) -> Option<String> {
+    let name_ok = !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    let path = program.to_str()?;
+    let path_ok = program.is_absolute()
+        && path
+            .chars()
+            .all(|c| !c.is_control() && c != '"' && c != '\\');
+    (name_ok && path_ok).then(|| {
+        format!(
+            "# Written by `{name} confinement enable-namespaces` (ADR-0151): lets {path} give each confined agent a user and mount\n\
+             # namespace of its own. It changes nothing else; `{name} confinement disable-namespaces` removes it.\n\
+             abi <{APPARMOR_ABI}>,\n\
+             include <tunables/global>\n\
+             \n\
+             profile {name} \"{path}\" flags=(unconfined) {{\n  userns,\n\n  include if exists <local/{name}>\n}}\n"
+        )
+    })
+}
+
+/// The program a profile written by [`namespaces_profile`] names, read from `dir/name`; `None` when there is none or it is not one.
+fn profile_program_in(dir: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let text = crate::read_small_regular_file_no_follow(&dir.join(name), 64 * 1024).ok()?;
+    let text = String::from_utf8(text).ok()?;
+    let head = format!("profile {name} \"");
+    let line = text.lines().find(|l| l.starts_with(&head))?;
+    let rest = line.strip_prefix(&head)?;
+    Some(PathBuf::from(&rest[..rest.find('"')?]))
+}
+
+/// [`crate::namespaces_profile_program`] on Linux.
+pub(crate) fn namespaces_profile_program(name: &str) -> Option<PathBuf> {
+    profile_program_in(std::path::Path::new(APPARMOR_DIR), name)
+}
+
+/// [`crate::root_owned_program`] on Linux: each component read without following a link.
+pub(crate) fn root_owned_program(program: &std::path::Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !program.is_absolute() || fs::canonicalize(program).ok().as_deref() != Some(program) {
+        return false;
+    }
+    let root_only = |m: &fs::Metadata| m.uid() == 0 && m.permissions().mode() & 0o022 == 0;
+    let Ok(file) = fs::symlink_metadata(program) else {
+        return false;
+    };
+    file.is_file()
+        && root_only(&file)
+        && program
+            .ancestors()
+            .skip(1)
+            .all(|dir| fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && root_only(&m)))
+}
+
+/// `apparmor_parser`, looked for in the system's own folders only (this runs as root: never a `PATH` someone else set).
+fn apparmor_parser() -> Option<PathBuf> {
+    ["/usr/sbin/apparmor_parser", "/sbin/apparmor_parser"]
+        .iter()
+        .map(PathBuf::from)
+        .find(|p| p.is_file())
+}
+
+/// Whether this process runs as root.
+fn is_root() -> bool {
+    // SAFETY: geteuid cannot fail.
+    unsafe { libc::geteuid() == 0 }
+}
+
+/// [`crate::enable_agent_namespaces`] on Linux: as root only, writes the profile for `program` (the file replaced whole, never half
+/// written) and loads it; the path of the file it wrote.
+pub(crate) fn enable_agent_namespaces(
+    name: &str,
+    program: &std::path::Path,
+) -> Result<PathBuf, crate::ProfileRefusal> {
+    use crate::ProfileRefusal as R;
+    if !is_root() {
+        return Err(R::NotRoot);
+    }
+    let dir = std::path::Path::new(APPARMOR_DIR);
+    let parser = apparmor_parser().ok_or(R::NoAppArmor)?;
+    if !dir.is_dir() || !dir.join(APPARMOR_ABI).is_file() {
+        return Err(R::NoAppArmor);
+    }
+    let text = namespaces_profile(name, program).ok_or(R::BadProgram)?;
+    // A program its user (or anyone but root) can replace would hand user namespaces to whatever is put there.
+    if !root_owned_program(program) {
+        return Err(R::ProgramWritable);
+    }
+    let file = dir.join(name);
+    let part = dir.join(format!(".{name}.part"));
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o644)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&part)
+            .map_err(|e| R::Write(e.kind()))?;
+        f.write_all(text.as_bytes())
+            .map_err(|e| R::Write(e.kind()))?;
+        f.sync_all().map_err(|e| R::Write(e.kind()))?;
+    }
+    fs::rename(&part, &file).map_err(|e| R::Write(e.kind()))?;
+    let status = std::process::Command::new(parser)
+        .args(["-r", "--"])
+        .arg(&file)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| R::Write(e.kind()))?;
+    if !status.success() {
+        return Err(R::Parser(status.code()));
+    }
+    Ok(file)
+}
+
+/// [`crate::disable_agent_namespaces`] on Linux: as root only, unloads the profile and removes its file; `false` when there was none.
+pub(crate) fn disable_agent_namespaces(name: &str) -> Result<bool, crate::ProfileRefusal> {
+    use crate::ProfileRefusal as R;
+    if !is_root() {
+        return Err(R::NotRoot);
+    }
+    let file = std::path::Path::new(APPARMOR_DIR).join(name);
+    // Only a file this command wrote: anything else under that name is left alone.
+    if profile_program_in(std::path::Path::new(APPARMOR_DIR), name).is_none() {
+        return Ok(false);
+    }
+    if let Some(parser) = apparmor_parser() {
+        // A profile that is not loaded any more refuses `-R`; the file still goes.
+        let _ = std::process::Command::new(parser)
+            .args(["-R", "--"])
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .status();
+    }
+    fs::remove_file(&file).map_err(|e| R::Write(e.kind()))?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod namespace_profile_tests {
+    use super::*;
+
+    /// The profile allows user namespaces to the named program only, confines nothing else, and reads back to the same program.
+    #[test]
+    fn the_profile_names_the_program_and_allows_only_user_namespaces() {
+        let text = namespaces_profile("agora", std::path::Path::new("/home/a b/.local/bin/agora"))
+            .unwrap();
+        assert!(text.contains("abi <abi/4.0>,"));
+        assert!(text.contains("profile agora \"/home/a b/.local/bin/agora\" flags=(unconfined) {"));
+        let rules: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|l| {
+                !l.is_empty()
+                    && !l.starts_with('#')
+                    && !l.starts_with("abi")
+                    && !l.starts_with("include")
+                    && !l.starts_with("profile")
+                    && *l != "}"
+            })
+            .collect();
+        assert_eq!(rules, ["userns,"], "nothing but the userns rule");
+        let dir = std::env::temp_dir().join(format!("agora-apparmor-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("agora"), &text).unwrap();
+        assert_eq!(
+            profile_program_in(&dir, "agora"),
+            Some(PathBuf::from("/home/a b/.local/bin/agora"))
+        );
+        fs::write(dir.join("other"), "profile other /usr/bin/x {}\n").unwrap();
+        assert_eq!(
+            profile_program_in(&dir, "other"),
+            None,
+            "not one this command wrote"
+        );
+        assert_eq!(profile_program_in(&dir, "missing"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A name that is not one plain word, or a program path the profile could not hold as written, writes nothing.
+    #[test]
+    fn an_odd_name_or_path_gets_no_profile() {
+        let p = std::path::Path::new("/usr/bin/agora");
+        for name in ["", "Agora", "a/b", "a b", "a\nb", "../x"] {
+            assert_eq!(namespaces_profile(name, p), None, "{name:?}");
+        }
+        for path in [
+            "relative/agora",
+            "/a\"b/agora",
+            "/a\\b/agora",
+            "/a\nb/agora",
+        ] {
+            assert_eq!(
+                namespaces_profile("agora", std::path::Path::new(path)),
+                None,
+                "{path:?}"
+            );
+        }
+    }
+
+    /// Only a root-owned install: a program this user owns (or a folder above it this user can write) is refused, a link in the path
+    /// too; a system program whose every folder is root's and closed to others passes.
+    #[test]
+    fn only_a_root_owned_install_passes_the_check() {
+        let system = fs::canonicalize("/usr/bin/true").unwrap();
+        assert!(root_owned_program(&system), "{system:?}");
+        if fs::symlink_metadata("/usr/bin/true")
+            .unwrap()
+            .file_type()
+            .is_symlink()
+        {
+            assert!(
+                !root_owned_program(std::path::Path::new("/usr/bin/true")),
+                "a link in the path"
+            );
+        }
+        let dir = std::env::temp_dir().join(format!("agora-owned-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mine = fs::canonicalize(&dir).unwrap().join("agora");
+        fs::write(&mine, "#!/bin/sh\n").unwrap();
+        if !is_root() {
+            assert!(!root_owned_program(&mine), "this user's own program");
+        }
+        assert!(!root_owned_program(std::path::Path::new("relative/agora")));
+        assert!(!root_owned_program(&dir.join("missing")));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Not as root, both commands refuse before touching anything.
+    #[test]
+    fn without_root_nothing_is_written() {
+        if is_root() {
+            eprintln!("skipped: running as root");
+            return;
+        }
+        assert_eq!(
+            enable_agent_namespaces("agora-test-never", std::path::Path::new("/usr/bin/true")),
+            Err(crate::ProfileRefusal::NotRoot)
+        );
+        assert_eq!(
+            disable_agent_namespaces("agora-test-never"),
+            Err(crate::ProfileRefusal::NotRoot)
+        );
+        assert!(!std::path::Path::new(APPARMOR_DIR)
+            .join("agora-test-never")
+            .exists());
+    }
+}
