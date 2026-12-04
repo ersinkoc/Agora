@@ -71,6 +71,19 @@ pub fn place(url: &Url, tunnel: Option<u16>, origin: Option<&Url>) -> (Nav, Opti
     (decide(url, tunnel, origin), origin.cloned())
 }
 
+/// Run in the window's top page before its own scripts (t-395 F4). The webview asks the window's navigation rule about every navigation,
+/// a new window's too, with only the address (wry's `navigation_policy`, macOS and Linux): an outside address is refused there, so
+/// WebKit drops a click on a `target="_blank"` link before it asks for a new window, and the link opens nothing. A plain click on such a
+/// link that the page itself left alone therefore becomes `window.open`, which comes to the new-window rule (`decide`, then the
+/// person's browser) as before. It reads nothing of the page, calls nothing of the app, and a frame does not get it.
+pub const NEW_WINDOW_LINKS: &str = r#"addEventListener("click", (e) => {
+  if (e.defaultPrevented || e.button !== 0 || !(e.target instanceof Element)) return;
+  const a = e.target.closest("a[href]");
+  if (!a || (a.target || "").toLowerCase() !== "_blank") return;
+  e.preventDefault();
+  open(a.href, "_blank", "noopener,noreferrer");
+});"#;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,5 +251,33 @@ mod tests {
             place(&url("http://127.0.0.1:4100/"), Some(4100), None),
             (Nav::Allow, None)
         );
+    }
+
+    #[test]
+    fn a_new_window_link_becomes_window_open_and_nothing_more() {
+        // It only turns the click into `window.open`, whose address the new-window rule decides; no path to the app, no reading.
+        for needed in [
+            "\"click\"",
+            "_blank",
+            "open(a.href",
+            "noopener",
+            "e.defaultPrevented",
+            "e.button !== 0",
+        ] {
+            assert!(NEW_WINDOW_LINKS.contains(needed), "{needed}");
+        }
+        for never in [
+            "__TAURI",
+            "invoke",
+            "ipc",
+            "postMessage",
+            "fetch",
+            "location",
+            "cookie",
+            "Storage",
+            "innerHTML",
+        ] {
+            assert!(!NEW_WINDOW_LINKS.contains(never), "{never}");
+        }
     }
 }

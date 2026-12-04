@@ -16,6 +16,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   limit counts Done cards and cannot receive another board. Use
   [ADR-0148 task archiving](../adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md) to free space.
 
+- **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
+  history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
+  skipped by the resync are outside replay.
+
 - **Scoped IPv6 listener URLs need an encoded zone delimiter** (t-966). A local listener such as `[fe80::1%2]:7443` keeps the
   raw `%` when it becomes the node's URL. Encode the delimiter as `%25` for the URL.
 - **Listener moves after a takeover can require a node restart** (t-966). A node that has been running since before a hub takeover
@@ -68,6 +72,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
   https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
   page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one.
+- **A click on the desktop app's notification does nothing on macOS** (t-395 F6, 2026-12-04, **mac**,
+  [review](../reviews/2026-12-03-desktop-macos.md)).
+  - What happens: the notifications themselves come (finished, approvals waiting). A click left the app hidden, on the page it was on,
+    twice: the shell's `clicked` never ran (no window brought forward, no route set).
+  - Setup: bundle identifier equal to the identifier the notifications are sent under.
+  - The likely cause, read in the code and not yet proven: tauri-plugin-notification 2.8.1 shows a tracked notification through
+    notify-rust 4.18 and mac-notification-sys 0.6.15.
+    - That library uses the deprecated `NSUserNotificationCenter`.
+    - It stops waiting for a click when the banner leaves the screen: it polls `deliveredNotifications` and treats the banner's going
+      as an auto-dismiss.
+    - So a click from Notification Center, or after the banner went, reaches nobody.
+    - In both tries the click came after the banner had gone. A click on the banner while it shows is still to be tried.
+  - No workaround yet. Next steps:
+    - try that click;
+    - if it fails as well, decide between a fix upstream and a `UNUserNotificationCenter` path in the shell.
 - **The hub takes any number of connections at once** (t-832 HTTP audit, 2026-12-03, **decision**). The accept loop has no cap,
   overall or per address, and a connection that has not proven anything is held up to about 75 s (25 s each for the TLS handshake,
   the request head and the WebSocket upgrade, F880), so many sources (IPv6 addresses) or a hub under a low descriptor limit (a

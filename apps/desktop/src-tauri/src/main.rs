@@ -593,6 +593,7 @@ fn main() {
             let navigating = app.handle().clone();
             let opening = app.handle().clone();
             let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?
+                .initialization_script(nav::NEW_WINDOW_LINKS)
                 .on_navigation(move |url| place(&navigating, url) == nav::Nav::Allow)
                 .on_new_window(move |url, _features| {
                     if place(&opening, &url) == nav::Nav::Open {
@@ -622,6 +623,19 @@ fn main() {
                     *origin = Some(o);
                 }
             }
+            // t-395 F5: on macOS, leaving full screen leaves the window key but not with the page as its first responder, so typing
+            // went nowhere until a click. When full screen comes or goes, the page gets the keyboard back (where it already has it,
+            // nothing changes).
+            let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
+            let focusing = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Resized(_) = event {
+                    let now = focusing.is_fullscreen().unwrap_or(false);
+                    if full.swap(now, Ordering::Relaxed) != now {
+                        let _ = AsRef::<tauri::Webview>::as_ref(&focusing).set_focus();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
