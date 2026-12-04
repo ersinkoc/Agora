@@ -1058,6 +1058,9 @@ terminal-readable = Make hard-to-read colours readable
 terminal-copy-on-select = Copy what I select
 terminal-gpu = Sharper block and line drawing; try it, turn it off if text looks wrong
 terminal-jump-bottom = Jump to latest
+# A file dropped on a terminal or a chat in the desktop app that was not pasted (net/desktopDrop.ts).
+drop-elsewhere = This agent runs on another machine. A dropped file's path is pasted only for an agent on this one.
+drop-unsafe = This file's name can't be pasted safely. Type its path instead.
 terminal-find = Find in terminal
 terminal-find-next = Next match
 terminal-find-previous = Previous match

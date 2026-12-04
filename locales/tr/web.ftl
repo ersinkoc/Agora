@@ -1013,6 +1013,9 @@ terminal-readable = Okunması zor renkleri okunur yap
 terminal-copy-on-select = Seçtiğimi kopyala
 terminal-gpu = Daha keskin blok ve çizgi çizimi; deneyin, yazı bozuk görünürse kapatın
 terminal-jump-bottom = En yeniye git
+# Masaüstü uygulamasında bir terminale ya da sohbete bırakılıp yapıştırılmayan dosya (net/desktopDrop.ts).
+drop-elsewhere = Bu ajan başka bir makinede çalışıyor. Bırakılan dosyanın yolu yalnızca bu makinedeki bir ajan için yapıştırılır.
+drop-unsafe = Bu dosyanın adı güvenle yapıştırılamıyor. Yolunu elle yazın.
 terminal-find = Terminalde bul
 terminal-find-next = Sonraki eşleşme
 terminal-find-previous = Önceki eşleşme
