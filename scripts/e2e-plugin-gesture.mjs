@@ -12,7 +12,9 @@
 // lasts in this engine (B3's residual).
 //
 // Nothing here calls `page.evaluate`: Playwright runs it as a user gesture in Chromium, which would give the window activation of its
-// own. The window's observations come out through the console, and every input is real (mouse and keyboard through the engine).
+// own. Nor a locator's `click()`: its checks before the click run script in the page the same way (in Chrome 158 on macOS the window
+// had activation 2 ms before the click's `pointerdown`, so check 5 saw the frame still in use). The window's observations come out
+// through the console, and every input is real (mouse and keyboard through the engine, at places read before).
 //
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-gesture.mjs [--engine chromium|webkit] [--cdp <url>]
 //
@@ -147,6 +149,7 @@ try {
 
   // 2. The click that puts the frame in use lands on the window's box (the frame is inert), so the window has activation of its own.
   const box = await page.locator('#box').boundingBox();
+  const elsewhere = await page.locator('#elsewhere').boundingBox();
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
   let n = log.length;
@@ -183,7 +186,7 @@ try {
   // 5. A click elsewhere in the window: the window has activation, but the frame is inert and unfocused, so activation alone must never
   // count as the frame's turn.
   n = log.length;
-  await page.locator('#elsewhere').click();
+  await page.mouse.click(elsewhere.x + elsewhere.width / 2, elsewhere.y + elsewhere.height / 2);
   const after = await waitFor('tick', n, 5000, (e) => e.active);
   check(after?.active === true && after.inert === true && after.focused === false,
     'a click elsewhere gives the window activation while the frame is inert and unfocused (so the window checks both)');
