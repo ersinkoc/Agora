@@ -153,6 +153,16 @@ How it was run, and where that differs from a person at a Mac:
        0.1–0.7 s; quitting the app ends them with its process.
      - So the shell now removes its earlier listed notifications before it shows the next one (`agora_platform::clear_app_notifications`,
        on the main thread): only the newest is listed and waits, and it stands for what waited.
+7. **The Mac's line keys do not reach the start or end of a line in a default zsh.** (Sixth run, row 20.)
+   - <kbd>fn</kbd><kbd>←</kbd> and <kbd>fn</kbd><kbd>→</kbd> (Home and End) send xterm's `ESC [ H` and `ESC [ F`. macOS's
+     `/etc/zshrc` binds Home and End to terminfo's `khome` and `kend`, which for `xterm-256color` are `ESC O H` and `ESC O F`, the
+     forms of keypad mode; it never switches that mode on. So in a default zsh both keys do nothing, and the text typed after End
+     lands where the cursor was.
+   - <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> send nothing, and <kbd>⌘</kbd><kbd>⌫</kbd> sends `DEL`, deleting
+     one character. In a Mac text field these go to the line's start and end and delete to its start.
+   - The terminal stays usable: <kbd>⌃</kbd><kbd>A</kbd> and <kbd>⌃</kbd><kbd>E</kbd> work, and <kbd>⌥</kbd><kbd>←</kbd>,
+     <kbd>⌥</kbd><kbd>→</kbd> and <kbd>⌥</kbd><kbd>⌫</kbd> move and delete by word.
+   - Which bytes the Mac keys should send is a decision, asked of agent-113. Nothing is changed yet.
 
 Notes, no change asked:
 
@@ -183,6 +193,21 @@ The macOS part of the follow-up "Run the desktop app's links on each system", in
   and the window stayed. Its **Open in a new tab** opens nothing either (the shell drops the blank window it asks for). Under the refusal
   the pane still said "Opening the preview…"; fixed, it now says only why. The app showing no preview at all is a follow-up.
 
+## Line keys in the terminal (2026-12-04, sixth run)
+
+The same app and hub as the fifth run, behind a locked screen. Each key was sent as AppKit routes it (through the menu's key
+equivalents first, then to the window) into the shell agent's terminal. Row 19 reads the bytes in raw mode, as `cat -v` would show
+them; row 20 reads what they do to a line in the default zsh (`/etc/zshrc`, `TERM=xterm-256color`).
+
+| # | What happened | Result |
+|---|---|---|
+| 19 | <kbd>←</kbd> `ESC [ D`. <kbd>⌥</kbd><kbd>←</kbd> `ESC b`. <kbd>⌥</kbd><kbd>⌫</kbd> `ESC DEL`. <kbd>⌫</kbd> `DEL`. <kbd>fn</kbd><kbd>←</kbd> (Home) `ESC [ H`, <kbd>fn</kbd><kbd>→</kbd> (End) `ESC [ F`, <kbd>fn</kbd><kbd>⌫</kbd> (forward delete) `ESC [ 3 ~`: xterm's forms. <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> sent nothing, <kbd>⌘</kbd><kbd>⌫</kbd> sent `DEL`. None of them changed the page's address. | ok |
+| 20 | In zsh: <kbd>⌥</kbd><kbd>⌫</kbd> deleted the word before the cursor, and <kbd>fn</kbd><kbd>⌫</kbd> the character under it. <kbd>fn</kbd><kbd>←</kbd> and <kbd>fn</kbd><kbd>→</kbd> left the cursor where it was, <kbd>⌘</kbd><kbd>←</kbd> and <kbd>⌘</kbd><kbd>→</kbd> did nothing, and <kbd>⌘</kbd><kbd>⌫</kbd> deleted one character. Finding 7. | no |
+
+<kbd>⌘</kbd><kbd>W</kbd> could not be tried: behind the lock the app never becomes active and has no key window, so neither the key
+nor **File → Close Window** reached the window. The shell does not handle a window's close, so by the code the app ends with its
+window rather than staying in the Dock; that is for the person to see.
+
 ## Screenshots
 
 WebKit's own snapshots of the page.
@@ -205,4 +230,5 @@ taking Control keys from terminals.
 Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
 - momentum on a real trackpad (row 4);
-- a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6).
+- a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
+- <kbd>⌘</kbd><kbd>W</kbd>: whether the app ends or stays in the Dock, and what a Dock click does then (sixth run).
