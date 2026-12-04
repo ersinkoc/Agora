@@ -46,11 +46,13 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("manifests")).unwrap();
     std::fs::create_dir_all(root.join("data")).unwrap();
-    // Seven glimpses of the box between working lines, then the box stays.
+    // Seven glimpses of the box between working lines, then the box stays. A glimpse is 350 ms: well under the gate's 600 ms, and long
+    // enough that the ungated control sees it on the node's 100 ms tick even where a loaded machine stretches the tick (macOS, near
+    // 300 ms in a full workspace run; at 150 ms the control once missed all seven).
     let mut script = String::new();
     for _ in 0..7 {
         script.push_str("[[frame]]\ntext = \"FLICKER-WORKING\"\ndelay_ms = 400\n");
-        script.push_str("[[frame]]\ntext = \"FLICKER-BOX\"\ndelay_ms = 150\n");
+        script.push_str("[[frame]]\ntext = \"FLICKER-BOX\"\ndelay_ms = 350\n");
     }
     script.push_str("[[frame]]\ntext = \"FLICKER-WORKING\"\ndelay_ms = 400\n[[frame]]\ntext = \"FLICKER-BOX\"\ndelay_ms = 120000\n");
     std::fs::write(root.join("flicker.toml"), script).unwrap();
@@ -117,10 +119,10 @@ fn a_flickering_screen_is_said_idle_once_under_the_gate() {
     let gated = start("gated");
     let raw = start("raw");
     let idle = v1::AgentState::Idle as i32;
-    // The script runs about 4.5 s; the gated agent is said idle only once the box stays (600 ms after it).
+    // The script runs about 5.9 s; the gated agent is said idle only once the box stays (600 ms after it).
     let started = Instant::now();
     let until = started + Duration::from_secs(30);
-    while states(&node, &gated).last() != Some(&idle) || started.elapsed() < Duration::from_secs(6)
+    while states(&node, &gated).last() != Some(&idle) || started.elapsed() < Duration::from_secs(7)
     {
         assert!(
             Instant::now() < until,
