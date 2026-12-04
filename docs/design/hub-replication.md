@@ -235,14 +235,19 @@ record, step-down by proof and partition behaviour). **Built** (t-947 slice 4e, 
 6. **How far behind.** `standby/head` holds the hub's head position as the last `ReplicaWelcome` announced it and when (this
    machine's clock). `standby/acked` holds the last committed position and when. `standby/session` names the run that keeps the copy
    (its process and start time) and when it started; only a run under the role's lock (started by its supervisor) writes it.
-   - Behind means the positions the copy lacked at its last contact, and how long it had been catching up then. It is 0 and 0 once
-     caught up.
+   - Behind means the positions the copy lacked at its last contact of the head its last welcome named: a lower bound only (F2403,
+     agent-182's replication audit). The standby learns the hub's head only at a welcome, so a copy that is following live passes
+     that head within seconds and what the hub stored after it is never known here; the copy is never shown as caught up (at least 0,
+     the rest not known), and the offer says how old the head is.
    - It is known only when that run was running when the takeover began and started no later than the head was learned (agent-113's
      ruling): that run heard every write after it, or kept dialling for it.
    - It is not known without a head, when no run was running, when one started after the head (writes made while none ran are not in
      the copy and cannot be counted), or when nothing was committed since the head was learned.
-   - With `--yes`, an unknown lag refuses, and so does any position behind beyond `--max-behind-positions` (0 by default). The head
-     moves only at a welcome, so a position behind means the copy never caught up after its last one, however short the time.
+   - With `--yes`, a lag not known at all refuses; a lower bound beyond `--max-behind-positions` (0 by default) refuses; otherwise
+     the true lag is still not proven, so the takeover goes ahead only with `--accept-unknown-lag`, and its audit records it
+     (`hub.takeover_lag_unknown[since=<when the head was learned>]`, outcome `accepted`, beside `hub.takeover[epoch=N]`). Until the
+     hub's head comes on the stream (the proposed ADR-0086 amendment), `--max-behind-positions` is a refusal bound only; with that
+     amendment `--accept-unknown-lag` goes away or does nothing.
    - The seconds are shown, never refused for: a takeover an hour after the hub died is normal.
 7. The offer names the position the copy committed, how far behind it was, and when the hub was last heard ("writes after that are
    not in this copy").

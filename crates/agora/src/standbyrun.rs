@@ -505,25 +505,47 @@ fn running_since(dir: &Path) -> Option<u64> {
     (agora_platform::process_start_time(u32::try_from(pid).ok()?) == Some(start)).then_some(since)
 }
 
-/// How far behind the hub the copy was, from its files: the positions it lacked at its last contact and how long it had been catching
-/// up then (0 and 0 once caught up). Known only when `running_since` (the run that was running when the takeover began, and since when)
-/// started no later than the head was learned: that run heard every write after it, or kept dialling for it. `None` (not known) without a
-/// head, when no run was running or it started after the head (writes made while none ran are not in the copy and cannot be counted), or
-/// when nothing was committed since the head was learned.
+/// How far behind the hub the copy was, from its files (F2403, agent-182's replication audit): the standby learns the hub's head only
+/// at a welcome, so what the hub stored after it is never known here and the lag is only ever a lower bound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lag {
+    /// The copy lacked at least `positions` of the head its last welcome named (learned at `head_at_ms`, the machine's clock); what
+    /// the hub stored after that welcome is not known.
+    AtLeast { positions: u64, head_at_ms: u64 },
+    /// Not even that is known: no head, no run that was running all along since the head was learned (writes made while none ran are
+    /// not in the copy and cannot be counted), or nothing committed since the head was learned.
+    Unknown,
+}
+
+/// The copy's [`Lag`]: known as a lower bound only when `running_since` (the run that was running when the takeover began, and since
+/// when) started no later than the head was learned (that run heard every write after it, or kept dialling for it) and the copy committed
+/// since then, or reached the head.
 pub(crate) fn behind(
     head: Option<(u64, u64)>,
     acked: Option<(u64, u64)>,
     running_since: Option<u64>,
-) -> Option<(u64, u64)> {
-    let (head_pos, head_at) = head?;
-    if running_since? > head_at {
-        return None;
+) -> Lag {
+    let Some((head_pos, head_at)) = head else {
+        return Lag::Unknown;
+    };
+    if running_since.is_none_or(|since| since > head_at) {
+        return Lag::Unknown;
     }
     let (pos, at) = acked.unwrap_or((0, 0));
     if pos >= head_pos {
-        return Some((0, 0));
+        return Lag::AtLeast {
+            positions: 0,
+            head_at_ms: head_at,
+        };
     }
-    (at >= head_at).then(|| (head_pos - pos, (at - head_at) / 1000))
+    if at >= head_at {
+        Lag::AtLeast {
+            positions: head_pos - pos,
+            head_at_ms: head_at,
+        }
+    } else {
+        Lag::Unknown
+    }
 }
 
 /// Marks the copy fenced off (`FENCED_FILE`) when `word` (a refusal's code or a problem's word) says the hub it followed stepped down
@@ -1415,66 +1437,88 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The lag is the positions the copy lacked and how long it had been catching up; unknown without a head, without a run that was
+    /// The lag is at least the positions the copy lacked of the head its welcome named; unknown without a head, without a run that was
     /// running all along since the head was learned, or with nothing committed since then.
     #[test]
     fn the_lag_is_measured_from_the_head_and_what_was_committed() {
         let ran = Some(1_000);
-        assert_eq!(behind(None, Some((10, 9_000)), ran), None, "no head");
-        assert_eq!(behind(None, None, ran), None);
+        let at_least = |positions: u64| Lag::AtLeast {
+            positions,
+            head_at_ms: 5_000,
+        };
         assert_eq!(
-            behind(Some((10, 5_000)), Some((10, 9_000)), ran),
-            Some((0, 0))
+            behind(None, Some((10, 9_000)), ran),
+            Lag::Unknown,
+            "no head"
         );
-        assert_eq!(
-            behind(Some((10, 5_000)), Some((12, 1_000)), ran),
-            Some((0, 0))
-        );
-        assert_eq!(
-            behind(Some((0, 5_000)), None, ran),
-            Some((0, 0)),
-            "an empty hub"
-        );
+        assert_eq!(behind(None, None, ran), Lag::Unknown);
         assert_eq!(
             behind(Some((100, 5_000)), Some((40, 65_000)), ran),
-            Some((60, 60))
+            at_least(60)
         );
         assert_eq!(
             behind(Some((100, 5_000)), Some((40, 5_000)), ran),
-            Some((60, 0))
+            at_least(60)
         );
-        // agent-113's review: a copy far behind that committed a little a second after the head is behind by its positions, whatever the
-        // seconds (a `--yes` takeover refuses any position beyond `--max-behind-positions`).
+        // agent-113's review: a copy far behind that committed a little a second after the head is behind by its positions.
         assert_eq!(
             behind(Some((1_000_000, 5_000)), Some((40, 6_000)), ran),
-            Some((999_960, 1))
+            at_least(999_960)
         );
         assert_eq!(
             behind(Some((100, 5_000)), Some((40, 4_999)), ran),
-            None,
+            Lag::Unknown,
             "committed before the head was learned"
         );
         assert_eq!(
             behind(Some((100, 5_000)), None, ran),
-            None,
+            Lag::Unknown,
             "nothing committed"
         );
         // Ruling (a): no run running when the takeover began, or one started after the head was learned: writes made while none ran
-        // are not in the copy and cannot be counted, so even a copy that was caught up is not known to be.
+        // are not in the copy and cannot be counted.
         assert_eq!(
             behind(Some((10, 5_000)), Some((10, 9_000)), None),
-            None,
+            Lag::Unknown,
             "not running"
         );
         assert_eq!(
             behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_001)),
-            None,
+            Lag::Unknown,
             "started after the head"
         );
         assert_eq!(
             behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_000)),
-            Some((0, 0)),
+            at_least(0),
             "started as the head was learned"
+        );
+    }
+
+    /// F2403 (agent-182's replication audit): the standby learns the hub's head only at a welcome, so a copy that reached it (a
+    /// standby connected and acknowledging, but slower than the hub) is not known to be caught up: the hub may have stored and sent
+    /// positions since that the copy lacks. Never "0 behind" from a stale head: at least 0, the rest not known.
+    #[test]
+    fn a_copy_that_reached_its_welcomes_head_is_not_known_to_be_caught_up() {
+        let ran = Some(1_000);
+        let past_head = Lag::AtLeast {
+            positions: 0,
+            head_at_ms: 5_000,
+        };
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((15, 9_000)), ran),
+            past_head,
+            "past the head"
+        );
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((10, 9_000)), ran),
+            past_head,
+            "at the head"
+        );
+        assert_eq!(behind(Some((10, 5_000)), Some((12, 1_000)), ran), past_head);
+        assert_eq!(
+            behind(Some((0, 5_000)), None, ran),
+            past_head,
+            "an empty hub"
         );
     }
 

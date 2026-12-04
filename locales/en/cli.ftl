@@ -52,7 +52,7 @@ cli-usage =
       agora hub export FILE [--hub-dir DIR]
       agora hub record [--hub-dir DIR]
       agora hub takeover --from FILE [--listen ADDR] [--name N]... [--replace] [--yes --old-hub NAME] [--hub-dir DIR]
-      agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N]] [--hub-dir DIR]
+      agora hub takeover --from-standby [--listen ADDR] [--name N]... [--yes --old-hub NAME [--max-behind-positions N] [--accept-unknown-lag]] [--hub-dir DIR]
       agora node follow FILE [--yes --fingerprint FP]
       agora hub import FILE [--replace] [--hub-dir DIR]
       agora hub machines [forget NAME | forget --old] [--refuse-return] [--yes] [--hub-dir DIR]
@@ -489,7 +489,7 @@ cli-takeover-old-hub-mismatch = The export is of the hub "{ $old }", not "{ $giv
 cli-takeover-no-address = A hub listening on { $listen } names no address another machine can dial. Give --listen with this machine's address (for example 0.0.0.0:7443). Nothing was changed.
 cli-takeover-done = This machine now holds the record of epoch { $epoch }. Start its hub listening on { $listen } ("agora hub run --listen { $listen }", or "agora up"); machines that find it follow it. This machine's own node still pins the old hub's certificate: run "agora node follow { $file }" here too. For a machine that cannot find it: "agora node follow { $file }".
 cli-takeover-offer-standby = Take over from { $old } as epoch { $epoch }, from this machine's standby copy (position { $pos } committed).
-cli-takeover-standby-behind = At its last contact with the hub the copy was { $positions } positions and { $seconds } s behind.
+cli-takeover-standby-behind = At its last contact with the hub the copy lacked at least { $positions } positions of the hub's head it knows, which is from { $seconds } s ago; what the hub stored after that is not known.
 cli-takeover-standby-behind-unknown = How far behind the copy was at its last contact is not known: the standby was not running all along since then, or it never heard the hub's head.
 cli-takeover-standby-heard = The hub was last heard { $seconds } s ago; writes after that are not in this copy.
 cli-takeover-standby-done = This machine no longer keeps a standby copy: it is the hub now. The last copy is kept in { $dir }.
@@ -501,6 +501,7 @@ cli-takeover-standby-schema = This machine's standby copy is in another format t
 cli-takeover-standby-other-group = This machine's standby copy is of another Agora than the one this machine joined. Nothing was changed.
 cli-takeover-standby-newer = A newer hub record than this copy's is known here: someone has taken over already. Follow that hub instead (`agora node follow`). Nothing was changed.
 cli-takeover-standby-still-running = The standby copy could not be stopped, so it was not taken over. Nothing was changed.
+cli-takeover-standby-lag-unproven = How far behind the standby copy is cannot be proven: the hub's head it knows is from { $seconds } s ago, and it lacked at least { $positions } positions of it. Without a person it is taken over only with --accept-unknown-lag (--max-behind-positions only refuses a copy known to lack more); or run it in a terminal. Nothing was changed.
 cli-takeover-standby-lag-unknown = How far behind the standby copy was is not known (the standby was not running all along since its last contact with the hub), so it is not taken over without a person: run it in a terminal. Nothing was changed.
 cli-takeover-old-hub-answers = The old hub still answers at its address, so it is not taken over without a person. Check that it is really lost, then run it in a terminal. Nothing was changed.
 cli-takeover-old-hub-answers-warn = Careful: the old hub still answers at its address. Take over only if it is really lost; machines that follow the new hub make it step down.
@@ -508,7 +509,7 @@ cli-takeover-old-hub-unknown = Whether the old hub still answers could not be to
 cli-takeover-old-hub-unknown-warn = Careful: whether the old hub still answers could not be told (its address did not resolve in time). Take over only if it is really lost.
 cli-takeover-standby-unsure = This machine's standby copy last said "{ $state }", which does not show that it holds the hub's state, so it is not taken over. Nothing was changed.
 cli-takeover-standby-record-unreadable = This machine's node keeps a hub record that cannot be read ({ $path }), so whether someone has taken over already cannot be told. Nothing was changed.
-cli-takeover-standby-positions = At its last contact with the hub the copy lacked { $positions } positions, more than the { $allowed } allowed (--max-behind-positions), so it is not taken over without a person. Nothing was changed.
+cli-takeover-standby-positions = At its last contact with the hub the copy lacked at least { $positions } positions, more than the { $allowed } allowed (--max-behind-positions), so it is not taken over without a person. Nothing was changed.
 cli-takeover-standby-hub-dir-used = The hub folder { $dir } is in use (it is not empty, or not a folder). Take over into another one with --hub-dir (or, to replace what it holds, from an export with --from and --replace). Nothing was changed.
 cli-takeover-standby-role-left = The standby could not be removed from this machine's start everywhere. Run `agora hub standby disable` before Agora starts here again, or the standby starts again and asks the old hub.
 cli-hub-user-added = Added { $id } as { $role }. Their sign-in code: { $code } (valid for 10 minutes). Have them open the hub's address and enter it; `agora hub user login { $id }` makes another.

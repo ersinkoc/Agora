@@ -1247,6 +1247,8 @@ fn takeover_drill(name: &str) -> Report {
             "--yes",
             "--old-hub",
             OLD_HUB,
+            // F2403: the copy's lag cannot be proven until the hub's head is on the stream; the drill says it accepts that.
+            "--accept-unknown-lag",
         ],
     );
     let new_dir = g.laptop.join("hub");

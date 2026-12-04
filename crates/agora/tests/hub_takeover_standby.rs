@@ -341,8 +341,13 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     );
     m.as_it_was(&out);
     wait_known();
-    // The old hub still answers: unattended, nothing is taken over.
+    // F2403: unattended, a lag that cannot be proven (the head moves only at a welcome) is refused without `--accept-unknown-lag`.
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("cannot be proven"), "{out}");
+    m.as_it_was(&out);
+    wait_known();
+    // The old hub still answers: unattended, nothing is taken over.
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview", "--accept-unknown-lag"]);
     assert!(!ok && out.contains("old hub still answers"), "{out}");
     m.as_it_was(&out);
     wait_known();
@@ -359,7 +364,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     };
     lacking();
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
-    assert!(!ok && out.contains("lacked 50 positions"), "{out}");
+    assert!(!ok && out.contains("lacked at least 50 positions"), "{out}");
     m.as_it_was(&out);
     wait_known();
     lacking();
@@ -369,9 +374,10 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         "blackview",
         "--max-behind-positions",
         "100",
+        "--accept-unknown-lag",
     ]);
     assert!(
-        !ok && !out.contains("lacked") && out.contains("old hub still answers"),
+        !ok && !out.contains("more than the") && out.contains("old hub still answers"),
         "{out}"
     );
     m.as_it_was(&out);
@@ -489,7 +495,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     };
     back(&mut old_hub);
     // The old hub's name typed wrong: nothing changes (and the standby, started again, no longer knows its lag: the hub is gone).
-    let (ok, out) = takeover(&["--yes", "--old-hub", "mac"]);
+    let (ok, out) = takeover(&["--yes", "--old-hub", "mac", "--accept-unknown-lag"]);
     assert!(!ok && out.contains("not \"mac\""), "{out}");
     m.as_it_was(&out);
     back(&mut old_hub);
@@ -527,15 +533,32 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         "--yes",
         "--old-hub",
         "blackview",
+        "--accept-unknown-lag",
     ]);
     assert!(ok, "{out}");
+    // F2403: never "caught up" from a stale head: at least 0 positions, the rest not known; the takeover's audit says so.
     assert!(
-        out.contains("0 positions and 0 s behind")
+        out.contains("lacked at least 0 positions")
             && out.contains("no longer keeps a standby copy"),
         "{out}"
     );
     let new_dir = laptop.join("hub");
     assert!(new_dir.join("hub-record-epoch2.bin").exists(), "{out}");
+    let lag_rows: i64 = rusqlite::Connection::open_with_flags(
+        new_dir.join("hub.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap()
+    .query_row(
+        "SELECT COUNT(*) FROM audit WHERE action LIKE 'hub.takeover_lag_unknown[since=%' AND outcome = 'accepted'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap();
+    assert_eq!(
+        lag_rows, 1,
+        "the takeover's audit says the lag was not known"
+    );
     assert!(
         !new_dir.join("hub.db.from-standby").exists(),
         "the export goes"

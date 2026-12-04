@@ -51,11 +51,10 @@ pub(crate) enum Source {
 pub(crate) struct StandbyFacts {
     /// The last position the copy committed.
     pub committed_pos: u64,
-    /// How far behind the hub's head the copy was at its last contact: positions it lacked and seconds of catching up (0 and 0: caught
-    /// up); `None` when not known (no head recorded, or no standby run that was running all along since the head was learned), which a
-    /// `--yes` takeover refuses. A `--yes` takeover refuses any position behind beyond `--max-behind-positions` (0 by default); the
-    /// seconds are shown, never refused for.
-    pub behind: Option<(u64, u64)>,
+    /// How far behind the hub the copy was (F2403): at least the positions it lacked of the head its last welcome named, or not known
+    /// at all. Never proven to be caught up: the head moves only at a welcome. A `--yes` takeover refuses an unknown lag, refuses a lower
+    /// bound beyond `--max-behind-positions` (0 by default), and otherwise goes ahead only with `--accept-unknown-lag`.
+    pub behind: crate::standbyrun::Lag,
     /// How long ago the hub was last heard from, in seconds: shown, never refused for (a takeover an hour after the hub died is normal).
     pub heard_s: Option<u64>,
 }
@@ -154,6 +153,11 @@ fn probe(addresses: &[String]) -> Probe {
     } else {
         Probe::Silent
     }
+}
+
+/// Seconds from `at_ms` (the machine's clock) to now; 0 for a time not yet reached.
+fn ago_s(at_ms: u64) -> u64 {
+    agora_hub::server::now_ms().saturating_sub(at_ms) / 1000
 }
 
 /// Step 3's takeover from the state at `src` (an export, or the standby copy's export): `Ok` once this machine holds the next epoch's
@@ -287,18 +291,19 @@ pub(crate) fn take_over_from(
             say.err(key!("cli-takeover-standby-newer"), &[]);
             return Err(ExitCode::from(1));
         }
-        // Unattended, the copy must have lacked no more positions at its last contact than `--max-behind-positions` allows (none by
-        // default); a lag that cannot be told is refused. The head moves only at a welcome, so a position behind means the copy never
-        // caught up after its last one, however short the time.
+        // Unattended (F2403): the lag is only ever a lower bound, since the head moves only at a welcome. Not even that known: refused. A
+        // lower bound beyond `--max-behind-positions` (0 by default): refused. Otherwise the true lag is still not proven, so it goes ahead
+        // only with `--accept-unknown-lag`, and the takeover's audit says so. Until the hub's head comes on the stream (ADR-0086
+        // amendment), `--max-behind-positions` is a refusal bound only.
         if o.yes {
             let allowed = o.max_behind_positions.unwrap_or(0);
             let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
             match facts.behind {
-                None => {
+                crate::standbyrun::Lag::Unknown => {
                     say.err(key!("cli-takeover-standby-lag-unknown"), &[]);
                     return Err(ExitCode::from(1));
                 }
-                Some((positions, _)) if positions > allowed => {
+                crate::standbyrun::Lag::AtLeast { positions, .. } if positions > allowed => {
                     say.err(
                         key!("cli-takeover-standby-positions"),
                         &[
@@ -308,7 +313,20 @@ pub(crate) fn take_over_from(
                     );
                     return Err(ExitCode::from(1));
                 }
-                Some(_) => {}
+                crate::standbyrun::Lag::AtLeast {
+                    positions,
+                    head_at_ms,
+                } if !o.accept_unknown_lag => {
+                    say.err(
+                        key!("cli-takeover-standby-lag-unproven"),
+                        &[
+                            ("positions", n(positions).into()),
+                            ("seconds", n(ago_s(head_at_ms)).into()),
+                        ],
+                    );
+                    return Err(ExitCode::from(1));
+                }
+                crate::standbyrun::Lag::AtLeast { .. } => {}
             }
         }
         // The old hub, asked once: one that still answers is not lost, and one that cannot be asked might not be. Unattended that
@@ -417,14 +435,19 @@ pub(crate) fn take_over_from(
             );
             let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
             match facts.behind {
-                Some((positions, secs)) => say.out(
+                crate::standbyrun::Lag::AtLeast {
+                    positions,
+                    head_at_ms,
+                } => say.out(
                     key!("cli-takeover-standby-behind"),
                     &[
                         ("positions", n(positions).into()),
-                        ("seconds", n(secs).into()),
+                        ("seconds", n(ago_s(head_at_ms)).into()),
                     ],
                 ),
-                None => say.out(key!("cli-takeover-standby-behind-unknown"), &[]),
+                crate::standbyrun::Lag::Unknown => {
+                    say.out(key!("cli-takeover-standby-behind-unknown"), &[])
+                }
             }
             if let Some(secs) = facts.heard_s {
                 say.out(
@@ -499,6 +522,21 @@ pub(crate) fn take_over_from(
     hub.set_record_facts(Box::new(move || Some(facts.clone())));
     if let Err(e) = hub.take_over(&record, now) {
         return Err(refused(say, e));
+    }
+    // F2403: a takeover from a standby copy never knew how far behind the copy was (the head moves only at a welcome): its audit says
+    // so, with when the head was learned (0 when not even that is known), next to the takeover's own row.
+    if let Source::Standby(facts) = source {
+        let since = match facts.behind {
+            crate::standbyrun::Lag::AtLeast { head_at_ms, .. } => head_at_ms,
+            crate::standbyrun::Lag::Unknown => 0,
+        };
+        let _ = agora_hub::audit::Audit::new(hub.store()).record(
+            now,
+            "hub",
+            &format!("hub.takeover_lag_unknown[since={since}]"),
+            &record.signer_device_id,
+            "accepted",
+        );
     }
     let file = dir.join(format!("hub-record-epoch{}.bin", record.epoch));
     if agora_hub::hub_record::encode(&record)

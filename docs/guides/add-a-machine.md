@@ -23,7 +23,6 @@ agora --listen 192.168.2.111:7443
 It says `The hub will listen on 192.168.2.111:7443 from its next start (`agora down`, then `agora`).` Restart it that way:
 `agora down`, then `agora`. On Linux with the login service, use `systemctl --user restart agora-hub agora-node` instead.
 The node on the hub's machine can keep running and follows the address on the hub's next start using its existing enrollment.
-If the node has been running since before a hub takeover, restart it to pick up a later change to the listener.
 **Windows:** allow Agora in the Windows Firewall prompt (private networks). `agora doctor` says whether the firewall lets other
 machines in.
 
@@ -129,9 +128,13 @@ On the machine that keeps the copy, from a terminal where you signed in as the o
 ```
 agora hub takeover --from-standby
 ```
-It says how far behind the copy was at its last contact with the hub and when it last heard the hub, and asks before it takes over
-(declined, the machine is as it was and keeps following). Run it in a terminal: an unattended takeover (`--yes --old-hub NAME`) is
-refused when how far behind the copy was cannot be told, for example when this machine restarted after the hub was lost. Answer yes only if the hub's machine is really lost: it warns when the old hub still answers. Then this machine is the hub;
+It says how many positions the copy at least lacked at its last contact with the hub and when it last heard the hub, and asks before
+it takes over (declined, the machine is as it was and keeps following). How far behind the copy really is cannot be proven: the copy
+knows the hub's newest position only from when it last connected, and what the hub stored after that is not known. So run it in a
+terminal. An unattended takeover (`--yes --old-hub NAME`) goes ahead only with `--accept-unknown-lag`, which says you accept that;
+`--max-behind-positions N` only refuses a copy known to lack more than N positions, and never proves the copy lacks fewer. Without
+any lag known at all, for example when this machine restarted after the hub was lost, an unattended takeover is refused. The
+takeover's audit records that the lag was not known. Answer yes only if the hub's machine is really lost: it warns when the old hub still answers. Then this machine is the hub;
 it no longer keeps a standby copy and keeps the last one in `standby/`. The other machines follow it: some may have to join again, the
 takeover lists them. If the old hub comes back later, it stops serving when it learns of the new one.
 
