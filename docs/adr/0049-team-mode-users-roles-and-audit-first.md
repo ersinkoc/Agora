@@ -128,7 +128,8 @@ while the projection waits for the addendum.
 
 ### Amendment B addendum (2026-12-04): preserve the status of a task with a hidden owner
 
-Status **Proposed** (t-945). Approval would replace point 5 of Amendment B. Decision K3 and the other points continue to govern
+Status **Accepted**, option (a) (t-945): the maintainer chose the separate flags directly to agent-113, 2026-12-04. It replaces
+point 5 of Amendment B. Decision K3 and the other points continue to govern
 access to the shared board.
 
 The window and TUI infer whether an unfinished card is open from its owner field. If the hub blanks that field to hide the owner's

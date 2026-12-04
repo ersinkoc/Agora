@@ -8,6 +8,8 @@ or roadmap line) and its line here is removed in the same commit.
 ## Proposed ADRs and amendments
 
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
+Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
+accepted.
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
@@ -85,11 +87,6 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   `--max-behind-positions` bounds a takeover again, and `--accept-unknown-lag` does nothing for such a copy. Options: (a) approve
   (recommended: additive, closes F2401's events-only case and F2403); (b) keep the interim (a lower bound and the flag) and part (i)'s
   chain check only. Unblocks the rest of F2401 and F2403.
-
-- **ADR-0049 Amendment B addendum (Proposed 2026-12-04, t-945).** A scoped shared board should show that a card is held even when
-  the owner is hidden. Options are (a) add `TaskSnapshot.owner_redacted` (13), `TaskChanged.owner_redacted` (6) and
-  `Subscribe.scoped_shared_boards` (4), or (b) reserve a display marker in the owner ID. Recommend (a) to preserve task status and
-  keep the identity field usable for routing and lookup. This unblocks the scoped board projection and client display.
 
 - **ADR-0151 (Proposed 2026-12-04): per-agent namespaces for confined agents on Linux.** A user and mount namespace per confined agent
   with its own tmpfs `/dev/shm` and `devpts` instance, so confined agents no longer share POSIX shared memory and one that makes
