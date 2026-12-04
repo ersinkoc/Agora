@@ -1454,6 +1454,85 @@ mod tests {
         spawn(&PtyConfig::new(argv)).expect("spawn")
     }
 
+    /// ADR-0022 on Windows 11 (follow-ups "Performance budgets missed"): keystroke -> echo through the pseudo-console alone, no node,
+    /// no web. `cmd` waits at its prompt; `x` and a backspace are typed in turn (the line never grows), each timed from the write to
+    /// the first chunk read back, with an uneven pause between them so writes do not lock to a timer phase. `ECHO_TIMER=1` asks for a
+    /// 1 ms timer in this process (`timeBeginPeriod`); `ECHO_N` sets the count. Prints percentiles; asserts nothing.
+    #[test]
+    #[ignore = "a measurement (ADR-0022 echo): cargo test -p agora-platform --lib -- --ignored conpty_echo_latency --nocapture"]
+    fn conpty_echo_latency() {
+        #[link(name = "winmm")]
+        extern "system" {
+            fn timeBeginPeriod(period: u32) -> u32;
+            fn timeEndPeriod(period: u32) -> u32;
+        }
+        let fine = std::env::var_os("ECHO_TIMER").is_some();
+        if fine {
+            // SAFETY: plain call, paired with timeEndPeriod below.
+            assert_eq!(unsafe { timeBeginPeriod(1) }, 0);
+        }
+        let n: usize = std::env::var("ECHO_N")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(400);
+        let mut pty = cmd(&["/d", "/q", "/k", "prompt $g"]);
+        let _ = read_until(pty.as_ref(), ">");
+        std::thread::sleep(Duration::from_millis(500));
+        while pty.output().try_recv().is_ok() {}
+        let mut times = Vec::with_capacity(n);
+        let (mut slow_x, mut slow_bs) = (0, 0);
+        for i in 0..n {
+            let key: &[u8] = if i % 2 == 0 { b"x" } else { b"\x08" };
+            let start = Instant::now();
+            pty.write_input(key).unwrap();
+            match pty.output().recv_timeout(Duration::from_secs(2)) {
+                Ok(_) => {
+                    let ms = start.elapsed().as_secs_f64() * 1000.0;
+                    if ms > 2.0 {
+                        if i % 2 == 0 {
+                            slow_x += 1;
+                        } else {
+                            slow_bs += 1;
+                        }
+                    }
+                    times.push(ms);
+                }
+                Err(_) => break,
+            }
+            // `ECHO_GAP` (ms): one fixed pause instead, to see how the delay depends on the time since the last paint.
+            let gap = std::env::var("ECHO_GAP")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(5 + (i * 7 % 23) as u64);
+            std::thread::sleep(Duration::from_millis(gap));
+            while pty.output().try_recv().is_ok() {}
+        }
+        let _ = pty.kill();
+        if fine {
+            // SAFETY: pairs the timeBeginPeriod above.
+            unsafe { timeEndPeriod(1) };
+        }
+        println!("ECHO over 2 ms: {slow_x} of the x echoes, {slow_bs} of the backspaces");
+        let mut buckets = [0usize; 18];
+        for t in &times {
+            buckets[(*t as usize).min(17)] += 1;
+        }
+        println!("ECHO per ms (0..17+): {buckets:?}");
+        times.sort_by(|a, b| a.total_cmp(b));
+        let at = |p: f64| times[((times.len() - 1) as f64 * p) as usize];
+        println!(
+            "ECHO timer={} n={}: p50 {:.2} ms, p90 {:.2}, p95 {:.2}, p99 {:.2}, max {:.2}, min {:.2}",
+            if fine { "1ms" } else { "default" },
+            times.len(),
+            at(0.5),
+            at(0.9),
+            at(0.95),
+            at(0.99),
+            times[times.len() - 1],
+            times[0]
+        );
+    }
+
     #[test]
     fn arguments_are_quoted_so_they_read_back_unchanged() {
         assert_eq!(quote_arg("plain"), "plain");
