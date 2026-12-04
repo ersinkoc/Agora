@@ -29,6 +29,14 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   node's PATH is never sent. The window then says to run `agora service install` again from a terminal where the program runs.
   Options: (a) approve (recommended: additive, old nodes fall back); (b) keep today's sentence. Unblocks the #1262 part 2 follow-up.
 
+- **ADR-0086 Amendment C (Proposed 2026-12-04, T109 follow-up): the hub CLI's direct writers wait for the standby.** `agora hub user
+  add|role|remove`, `user grant|revoke` and `devices forget` write the hub's database themselves, so a hub that dies within the next
+  4 s feed round can come back on its standby without the change (a removed person or device back). Proposal: after its write each asks
+  the running hub, as its owner through the scripts' token, to flush and wait at most 2 s (`StandbyFlush`/`StandbyFlushResult`, two new
+  messages; the action an enum, audited `standby.not_replicated` as the hub's own commands are). Options: (a) approve (recommended:
+  additive, owner-only, no new port); (b) route these through new hub commands (four or five new people and role commands); (c) leave
+  the 4 s window, stated in T109. Unblocks closing T109's last gap.
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,

@@ -377,6 +377,59 @@ clock tick of hub CPU; see `docs/design/hub-replication.md` section 10.)
 (sections 2 and 3); the takeover is still signed by the owner (section 4). The schema for step 4 (standby grant and replication
 messages, `docs/design/hub-replication.md` section 5) is additive and follows this amendment.
 
+## Amendment C. The hub CLI's direct writers wait for the standby (step 4)
+
+Status: Proposed
+Date: 2026-12-04
+
+Proposed by mac/agent-40 with agent-113's technical agreement (t-947 4d-3 follow-up, threat model T109 "Not covered"). The maintainer
+decides; nothing is built until then. It adds two protocol messages, so it needs the maintainer's explicit OK.
+
+**The gap.** Semi-synchronous completion (t-947 4d-3) makes a revocation, the standby grant and an approval decision wait, at most 2 s,
+until an attached standby holds them. Six owner commands on the hub's machine do not go through the hub: `agora hub user
+add|role|remove`, `agora hub user grant|revoke` and `agora hub devices forget` write `hub.db` themselves. A standby gets their change at
+the next feed round (every 4 s), and the command does not wait, so a hub that dies within that round can come back on the standby
+without it: a person removed, a role lowered or a device forgotten would be back.
+
+**What changes.**
+1. After its write is committed, each of the six commands asks the running hub, if there is one, to flush and wait:
+   `StandbyFlush { action }`, answered by `StandbyFlushResult { outcome }`. The hub does what `server::replica::after_standby` does: it
+   asks every standby for a round (`Replication::flush`, its generation taken after the request came, so after the commit), reads the
+   log's position, and waits at most `COMPLETION_WAIT` (2 s) for a standby to hold both. A round carries the small tables, so the rows
+   the command wrote are covered.
+2. `outcome` is `REPLICATED` (a standby holds it), `NO_STANDBY` (none attached; nothing to wait for) or `NOT_REPLICATED` (none held it
+   within 2 s). On `NOT_REPLICATED` the hub audits `standby.not_replicated[action=cli.<action>]` once an hour per action, as it does
+   for its own commands.
+3. `action` is an enum (`USER_ADD`, `USER_ROLE`, `USER_REMOVE`, `USER_GRANT`, `USER_REVOKE`, `DEVICE_FORGET`), never text from the
+   client, so nothing a caller sends reaches the audit's action name. An unknown value is refused (`protocol.invalid_message`).
+4. The hub takes `StandbyFlush` only from the owner of the whole hub; a member, a viewer or a scoped owner gets `auth.forbidden`. It
+   changes nothing and costs at most one feed round and a 2 s wait, so it has no rate of its own.
+5. The command finds and signs in to the running hub as `agora pair` does: the address from `<hub dir>/listen` (dialled on loopback
+   when the hub bound every address), `<hub dir>/ca.pem` as the pin, and the scripts' token `<hub dir>/token`, each read as a regular
+   file of bounded size, never through a link. No new port and no new listener; no sign-in code and no session per run. Only the user
+   who owns the hub's folder can read the token.
+6. What the person sees (Fluent, every locale): one line per outcome, and the exit code stays 0 in every case, since the change is
+   committed. With no running hub (no `listen` file, or the connection refused) it writes as today and says nothing waited: the
+   standby gets the change once the hub runs and feeds it. A hub that answers but is not this one (the pin does not match) or refuses
+   the token is never reported as "not running": the command warns with the reason, and the change still stands.
+
+**Messages** (additive; numbers proposed from `main`, confirmed by agent-113 before the schema change): `CommandRequest.standby_flush
+= 184` and `CommandOk.standby_flush = 82`; `StandbyFlush { StandbyFlushAction action = 1; }`, `StandbyFlushResult {
+StandbyFlushOutcome outcome = 1; }`, each enum with an `UNSPECIFIED = 0` that the hub refuses. Answered by the hub itself, never sent
+to a node; under the capability `hub.standby.v1` it already has.
+
+**Not covered, stated.** The window between the command's commit and the hub's flush: a hub that dies after the commit and before the
+request reaches it has not fed the change, and the command then reports that it could not reach the hub. That window is the command's
+own sign-in and request on loopback, well under the 4 s it is today.
+
+**Tests.** The hub's handler gives each outcome (a standby held with `hold_for_test`, one that never acknowledges, none), audits only
+on `NOT_REPLICATED` and once an hour, and refuses a member, a viewer, a scoped owner and an unknown action; golden fixtures for the
+new messages; `crates/agora/tests/hub_standby.rs`: with an attached standby, `hub user add`, `hub user role` and `hub devices forget`
+return with the standby's copy already holding the change (no feed round waited for), a stopped standby gives `NOT_REPLICATED` within
+about 2 s and its audit row, no running hub gives the note and exit 0, and a wrong token gives the warning with the write kept.
+
+**Threat model.** T109's "Not covered" sentence becomes covered, with the window above as what remains.
+
 ## 9. Open questions, with the proposed answer
 1. **Automatic or manual takeover first?** Manual first (steps 1 to 4); automatic (step 5) only after the manual path has run for a release and only with three machines.
 2. **Who may promote?** An owner, signing from a device already trusted on that machine; never a member or viewer.
