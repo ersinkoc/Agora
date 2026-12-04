@@ -565,6 +565,51 @@ impl Ruleset {
         Ok(())
     }
 
+    /// ADR-0151: after [`enter_namespaces`] the paths `/dev/shm` (and, with `terminals`, `/dev/pts` and `/dev/ptmx`) lead to new
+    /// mounts, which the rules made before the fork (for the folders those paths led to then) do not name. They are granted again by
+    /// the path that now leads to the new mounts: the folders whole, `ptmx` as a file. Only async-signal-safe calls, between the
+    /// mounts and [`Self::enforce`].
+    pub(crate) fn allow_mounted(&self, terminals: bool) -> io::Result<()> {
+        self.allow_path(c"/dev/shm", self.handled)?;
+        if terminals {
+            self.allow_path(c"/dev/pts", self.handled)?;
+            self.allow_path(
+                c"/dev/ptmx",
+                (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Grants `rights` below `path`, opened now (`O_PATH`). Async-signal-safe.
+    fn allow_path(&self, path: &std::ffi::CStr, rights: u64) -> io::Result<()> {
+        use std::os::fd::AsRawFd;
+        // SAFETY: plain system calls on a NUL-terminated path, a descriptor opened here and closed before returning, and a live rule.
+        unsafe {
+            let fd = libc::open(path.as_ptr(), libc::O_PATH | libc::O_CLOEXEC);
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let rule = PathBeneath {
+                allowed_access: rights,
+                parent_fd: fd,
+            };
+            let r = libc::syscall(
+                SYS_LANDLOCK_ADD_RULE,
+                self.fd.as_raw_fd(),
+                RULE_PATH_BENEATH,
+                &rule as *const PathBeneath,
+                0 as libc::c_uint,
+            );
+            let saved = *libc::__errno_location();
+            libc::close(fd);
+            if r < 0 {
+                return Err(io::Error::from_raw_os_error(saved));
+            }
+        }
+        Ok(())
+    }
+
     /// Confines the calling process for good. Only async-signal-safe calls, so it may run between fork and exec.
     pub(crate) fn enforce(&self) -> io::Result<()> {
         use std::os::fd::AsRawFd;
@@ -4944,6 +4989,11 @@ pub(crate) struct NamespacePlan {
 }
 
 impl NamespacePlan {
+    /// Whether the agent gets a terminal space of its own (it may make terminals: a grant reaching `/dev/pts`).
+    pub(crate) fn terminals(&self) -> bool {
+        self.terminals
+    }
+
     pub(crate) fn new(terminals: bool) -> Self {
         // SAFETY: getuid and getgid cannot fail.
         let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };

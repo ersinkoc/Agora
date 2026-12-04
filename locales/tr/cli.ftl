@@ -179,6 +179,14 @@ doctor-sockets-profile = Bu makinedeki korumalı alan profili, ajanlara verilmem
 doctor-sockets-token = Bu makinede korumalı çalışan ajanlar yalnızca kendilerine verilen kanallara ve unix soketlerine ulaşır (kendi kanalları, çalışma ağaçlarındaki soketler ve `sandbox.sockets` ile verilenler): korumanın kısıtlı belirteci geri kalanı, örneğin sizin adlandırılmış kanallarınızı, Docker'ın kanalını ve bir ssh-agent'ı reddeder. 01.12.2026'da bir Windows makinesinde ölçüldü. Kısıtlanmayanlar: başka bir programın bu makinenin tüm kullanıcılarına açtığı bir kanal veya soket ve bu makineye TCP (localhost).
 doctor-confined-powershell = Bu makinede korumalı çalışan bir ajan Windows PowerShell 5.1'i başlatamaz: PowerShell kullanıcı kayıt defterinizi (HKCU) okur ve korumalı bir ajana bu izin verilmez. Korumalı bir Kabuk bunun yerine { $detail } çalıştırır. 03.12.2026'da bir Windows makinesinde ölçüldü; PowerShell 7 (pwsh) ölçülmedi.
 doctor-confined-shared-shm = Bu makinedeki kısıtlı ajanlar /dev/shm'yi (POSIX paylaşımlı bellek) paylaşıyor; Chromium ve Python'un multiprocessing modülü buna ihtiyaç duyar. Bir kısıtlı ajan, başka birinin oradaki paylaşımlı bellek nesnelerini okuyabilir ya da değiştirebilir. Birbirini görmemesi gereken ajanları farklı kullanıcılar olarak çalıştırın.
+doctor-confined-namespaces = Burada her kısıtlı ajan kendine ait bir /dev/shm alıyor; terminal açabiliyorsa kendine ait bir terminal alanı da.
+doctor-confined-namespaces-off = Kısıtlı ajanlar burada kendilerine ait ad alanı alamıyor ({ $detail ->
+    [userns_restricted] Ubuntu, bir programa kullanıcı ad alanını yalnızca buna izin veren bir AppArmor profiliyle veriyor
+    [userns_disabled] ayrıcalıksız kullanıcı ad alanları kapalı: kernel.unprivileged_userns_clone = 0
+    [max_user_namespaces] sistemin kullanıcı ad alanı sınırı 0 ya da doldu
+    [mount_refused] sistem ad alanının içinde bir bağlamayı reddetti
+   *[other] bu sistem buna izin vermiyor
+}); bu yüzden eskisi gibi, /dev/shm'yi paylaşarak başlıyorlar.
 doctor-sockets-pipes-ignored = Düğümün politikası `sandbox.sockets` içinde hiçbir korumanın veremeyeceği adlandırılmış kanallar listeliyor (bu, başka bir programın kendi izinlerini değiştirmek olurdu): { $detail }. Korumalı ajanlar yine de onlara ulaşamaz.
 doctor-sockets-abstract = Bu çekirdek dosya olan unix soketlerini kısıtlayamaz: bir ajan hâlâ ssh-agent, oturum veri yolu, docker veya tmux soketine ulaşabilir (yalnızca soyut soketler kapalıdır). Diğer tek katman ortam değişkeni temizliğidir ve soketi arayan bir ajan onu bulabilir.
 doctor-sockets-none = Bu makine ({ $detail }) unix soketlerini kısıtlayamaz: tek katman ortam değişkeni temizliğidir ve ssh-agent, oturum veri yolu, docker veya tmux soketini arayan bir ajan onu bulabilir.

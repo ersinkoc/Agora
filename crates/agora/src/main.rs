@@ -883,6 +883,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("sockets-token", _) => key!("doctor-sockets-token"),
             ("confined-powershell", _) => key!("doctor-confined-powershell"),
             ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
+            ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
+            ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
             ("store-alias", _) => key!("doctor-store-alias"),
             ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
             ("sockets-abstract", _) => key!("doctor-sockets-abstract"),

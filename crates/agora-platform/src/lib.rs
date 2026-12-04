@@ -258,8 +258,25 @@ impl NamespaceSupport {
     }
 }
 
+static AGENT_NAMESPACES: std::sync::OnceLock<NamespaceSupport> = std::sync::OnceLock::new();
+
+/// Probes [`NamespaceSupport`] once for this process and keeps the answer: the node calls it at start, before any agent starts, and
+/// `agora doctor` to say which applies. Later calls return the kept answer.
+pub fn prepare_agent_namespaces() -> NamespaceSupport {
+    *AGENT_NAMESPACES.get_or_init(probe_agent_namespaces)
+}
+
+/// The answer [`prepare_agent_namespaces`] kept, or [`NamespaceSupport::Unavailable`] when it was never called: a start never probes
+/// (it runs under the supervisor's lock), so a process that did not prepare starts its confined agents as before.
+pub fn agent_namespaces() -> NamespaceSupport {
+    AGENT_NAMESPACES
+        .get()
+        .copied()
+        .unwrap_or(NamespaceSupport::Unavailable)
+}
+
 /// Probes [`NamespaceSupport`] now: on Linux a child forked for the purpose tries what a confined agent's start would do and reports
-/// back; this process never enters a namespace. Not cached (the node probes once at start).
+/// back; this process never enters a namespace. Not kept (see [`prepare_agent_namespaces`]).
 pub fn probe_agent_namespaces() -> NamespaceSupport {
     #[cfg(target_os = "linux")]
     {

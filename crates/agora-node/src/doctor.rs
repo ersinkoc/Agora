@@ -235,10 +235,13 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     // Whatever the confinement: an unconfined terminal is the one a Store `pwsh` leaves (a confined one does not start it).
     out.extend(store_alias_check());
     if level != crate::sandbox::Level::Off {
-        out.extend(policy_paths(&policy_file));
+        // ADR-0151: whether confined agents get namespaces of their own here (a private /dev/shm, their own terminal space).
+        let namespaces = agora_platform::prepare_agent_namespaces();
+        out.extend(policy_paths(&policy_file, namespaces));
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.
         out.extend(socket_checks(&sandbox));
-        out.extend(shm_check());
+        out.extend(namespaces_check(std::env::consts::OS, namespaces));
+        out.extend(shm_check(namespaces));
         // t-817: Windows PowerShell 5.1 does not start confined (it reads the user's registry hive, which a confined agent is not
         // given), so the doctor says which shell a confined Shell runs instead (`%ComSpec%`, normally `cmd`).
         if std::env::consts::OS == "windows" {
@@ -663,10 +666,24 @@ fn protected_path_reachable(
 /// (`env-scrubbed`), which of them the owner let through (`env-passed`) and which named pipes the owner listed in `sandbox.sockets`
 /// that no confinement grants (`sockets-pipes-ignored`). Names only, never values.
 /// A note where the confined agents of one user share POSIX shared memory (Linux: `/dev/shm`), so one can read or replace another's
-/// objects there (threat model T99, ADR-0151 proposed).
-fn shm_check() -> Option<Check> {
-    agora_platform::confined_agents_share_shm()
+/// objects there (threat model T99): not where each gets a namespace of its own with its own `/dev/shm` (ADR-0151).
+fn shm_check(namespaces: agora_platform::NamespaceSupport) -> Option<Check> {
+    (agora_platform::confined_agents_share_shm()
+        && namespaces != agora_platform::NamespaceSupport::Yes)
         .then(|| check("confined-shared-shm", Status::Warn, ""))
+}
+
+/// ADR-0151 (Linux): whether confined agents get a user and mount namespace of their own here (`confined-namespaces`), or why not
+/// (`confined-namespaces-off`, detail: the probe's code). No line on other systems.
+fn namespaces_check(os: &str, namespaces: agora_platform::NamespaceSupport) -> Option<Check> {
+    if os != "linux" {
+        return None;
+    }
+    Some(if namespaces == agora_platform::NamespaceSupport::Yes {
+        check("confined-namespaces", Status::Ok, "")
+    } else {
+        check("confined-namespaces-off", Status::Warn, namespaces.code())
+    })
 }
 
 /// A note when the `pwsh` a shell would start (the first `PATH` folder holding one) is a Microsoft Store App Execution Alias: it runs
@@ -749,7 +766,7 @@ fn policy_read_at_start(policy: &Path, socket: &Path, running: bool) -> Option<C
 /// problems: agents still start, without that path. G014: a `sandbox.write` entry that reaches the user's terminals (`/dev/pts`, a folder
 /// above it, or a terminal in it; [`agora_platform::reaches_terminals`]) is named too (`policy-write-terminals`): it lets every confined
 /// agent read and write every other terminal of the user.
-fn policy_paths(file: &Path) -> Vec<Check> {
+fn policy_paths(file: &Path, namespaces: agora_platform::NamespaceSupport) -> Vec<Check> {
     crate::daemon::policy_sandbox_entries(file)
         .into_iter()
         .filter_map(|(key, raw)| {
@@ -757,7 +774,12 @@ fn policy_paths(file: &Path) -> Vec<Check> {
             match crate::sandbox::expand(&raw) {
                 None => Some(check("policy-path-dropped", Status::Warn, detail)),
                 Some(p) if !p.exists() => Some(check("policy-path-missing", Status::Warn, detail)),
-                Some(p) if key == "sandbox.write" && agora_platform::reaches_terminals(&p) => {
+                // ADR-0151: with a terminal space of its own, `/dev/pts` reaches only the agent's own terminals.
+                Some(p)
+                    if key == "sandbox.write"
+                        && agora_platform::reaches_terminals(&p)
+                        && namespaces != agora_platform::NamespaceSupport::Yes =>
+                {
                     Some(check("policy-write-terminals", Status::Warn, detail))
                 }
                 Some(_) => None,
@@ -1177,18 +1199,38 @@ mod tests {
         (program, sibling)
     }
 
-    /// ADR-0151 (proposed): where confined agents share POSIX shared memory, the doctor says so, as a note.
+    /// ADR-0151: where confined agents share POSIX shared memory (no namespaces of their own), the doctor says so, as a note; where
+    /// each gets its own /dev/shm it says that instead. The namespaces line names why not, on Linux only.
     #[test]
-    fn confined_agents_are_told_they_share_posix_shared_memory_where_they_do() {
-        let c = shm_check();
-        assert_eq!(c.is_some(), agora_platform::confined_agents_share_shm());
+    fn confined_agents_are_told_whether_they_share_posix_shared_memory() {
+        use agora_platform::NamespaceSupport as N;
         assert_eq!(
             agora_platform::confined_agents_share_shm(),
             agora_platform::SANDBOX_DEVICE_WRITES.contains(&"/dev/shm")
         );
-        if let Some(c) = c {
-            assert_eq!((c.id, c.status), ("confined-shared-shm", Status::Warn));
+        assert!(shm_check(N::Yes).is_none(), "each has its own /dev/shm");
+        for off in [
+            N::UsernsRestricted,
+            N::UsernsDisabled,
+            N::MaxUserNamespaces,
+            N::MountRefused,
+            N::Unavailable,
+        ] {
+            let c = shm_check(off);
+            assert_eq!(c.is_some(), agora_platform::confined_agents_share_shm());
+            if let Some(c) = c {
+                assert_eq!((c.id, c.status), ("confined-shared-shm", Status::Warn));
+            }
+            let n = namespaces_check("linux", off).unwrap();
+            assert_eq!(
+                (n.id, n.status, n.detail.as_str()),
+                ("confined-namespaces-off", Status::Warn, off.code())
+            );
         }
+        let yes = namespaces_check("linux", N::Yes).unwrap();
+        assert_eq!((yes.id, yes.status), ("confined-namespaces", Status::Ok));
+        assert!(namespaces_check("macos", N::Unavailable).is_none());
+        assert!(namespaces_check("windows", N::Unavailable).is_none());
     }
 
     /// Follow-ups "Store PowerShell leaves the terminal's job": the doctor names the `pwsh` a shell would start when that one is a Store

@@ -60,6 +60,9 @@ impl Node {
         let home_lock = own_data_dir(&cfg.data_dir)?;
         // G019: index copies a killed run of this node (or a command-line process) left behind; only once the folder is this node's.
         crate::git::sweep_index_copies(&cfg.data_dir);
+        // ADR-0151: whether confined agents get a user and mount namespace of their own here, probed once before any agent starts.
+        let namespaces = agora_platform::prepare_agent_namespaces();
+        crate::log_line!("confinement: agents' own namespaces: {}", namespaces.code());
         std::fs::create_dir_all(&cfg.worktree_root)?;
         let events = Arc::new(EventSink::open_with_cap(
             &cfg.data_dir.join("events"),

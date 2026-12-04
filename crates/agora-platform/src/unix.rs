@@ -729,6 +729,16 @@ pub(crate) fn start_child(
     if let Some(r) = &ruleset {
         r.allow_terminal(slave.as_raw_fd())?;
     }
+    // ADR-0151: a confined agent gets a user and mount namespace of its own (a private /dev/shm, and its own terminal space when a
+    // grant reaches /dev/pts) where the node's probe at start said yes; elsewhere it starts as before.
+    #[cfg(target_os = "linux")]
+    let namespaces = config
+        .sandbox
+        .as_ref()
+        .filter(|_| ruleset.is_some() && crate::agent_namespaces() == crate::NamespaceSupport::Yes)
+        .map(|sb| {
+            crate::linux::NamespacePlan::new(sb.write.iter().any(|p| crate::reaches_terminals(p)))
+        });
     cmd.stdin(Stdio::from(slave.try_clone()?));
     cmd.stdout(Stdio::from(slave.try_clone()?));
     cmd.stderr(Stdio::from(slave));
@@ -742,7 +752,8 @@ pub(crate) fn start_child(
         cmd.envs(crate::git_config_env(file));
     }
     // SAFETY: runs between fork and exec and only calls async-signal-safe functions (fchdir, fcntl, getrlimit, setsid, ioctl,
-    // setrlimit). `held` is a descriptor of `folder`, which the caller keeps open until `spawn` returns.
+    // setrlimit; on Linux also unshare, open, write, close, mount and the Landlock calls). `held` is a descriptor of `folder`, which
+    // the caller keeps open until `spawn` returns; `namespaces` was made before the fork.
     unsafe {
         cmd.pre_exec(move || {
             if let Some(fd) = held {
@@ -755,6 +766,18 @@ pub(crate) fn start_child(
             // life, and whoever waited for that pipe's end waited as long (#1011). Marked here, not closed, so std's own pipe that
             // reports a failed `exec` to the parent still works; it all closes at `exec`.
             cloexec_from(3);
+            // ADR-0151: before the parent-death signal (set after any change of credentials) and long before Landlock, which then
+            // refuses the agent every mount. A refused `unshare` changed nothing, so the agent starts as before; a step after it
+            // failing ends the start (the process would be half in a namespace).
+            #[cfg(target_os = "linux")]
+            let entered = match &namespaces {
+                Some(plan) => match crate::linux::enter_namespaces(plan) {
+                    Ok(()) => Some(plan.terminals()),
+                    Err((crate::linux::NamespaceStep::Unshare, _)) => None,
+                    Err((_, errno)) => return Err(io::Error::from_raw_os_error(errno)),
+                },
+                None => None,
+            };
             #[cfg(target_os = "linux")]
             if die_with_parent {
                 cvt(libc::prctl(
@@ -774,6 +797,9 @@ pub(crate) fn start_child(
             }
             #[cfg(target_os = "linux")]
             if let Some(r) = &ruleset {
+                if let Some(terminals) = entered {
+                    r.allow_mounted(terminals)?;
+                }
                 r.enforce()?;
             }
             Ok(())
