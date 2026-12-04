@@ -1,24 +1,44 @@
-import { DynamicDrawUsage, Group, Matrix4, Vector3 } from 'three';
+import { DynamicDrawUsage, Euler, Group, Matrix4, Quaternion, Vector3 } from 'three';
 import { PAVILION_DECK, pavilionFurniture, pavilionFront } from './campusPlan';
-import type { FloorPoint } from './floorPlan';
+import { catCushion, type FloorPoint } from './floorPlan';
 import { floorNavigation, measureRoute, navigation, placeOnRoute, type MeasuredRoute, type FindRoute } from './navigation';
 import type { Blocks, Palette } from './scenery';
 
 export const CAT_RADIUS = 0.56; // Includes the tail and enough room for the cat to turn in place.
-function circuit(points: readonly FloorPoint[], route: FindRoute, origin: Vector3, y: number) {
+const CAT_SPEED = 0.69;
+const WAKE_SECONDS = 0.55;
+const SLEEP_BLEND = 0.48;
+type CatStopKind = 'nap' | 'watch';
+interface CatWaypoint extends FloorPoint { stop?: CatStopKind }
+interface CatStop { kind: CatStopKind; distance: number; begins: number; duration: number }
+export interface CatRoute extends MeasuredRoute { stops: CatStop[]; duration: number }
+
+function circuit(points: readonly CatWaypoint[], route: FindRoute, origin: Vector3, y: number): CatRoute | undefined {
   const waypoints = [points[0]!];
+  const pauses: { kind: CatStopKind; index: number }[] = [];
   for (let i = 0; i < points.length; i++) {
-    const leg = route(points[i]!, points[(i + 1) % points.length]!);
+    const current = points[i]!;
+    if (current.stop) pauses.push({ kind: current.stop, index: waypoints.length - 1 });
+    const leg = route(current, points[(i + 1) % points.length]!);
     if (!leg) return undefined;
     waypoints.push(...leg.slice(1));
   }
-  return measureRoute(waypoints.map(({ x, z }) => new Vector3(x + origin.x, y, z + origin.z)));
+  const path = measureRoute(waypoints.map(({ x, z }) => new Vector3(x + origin.x, y, z + origin.z)));
+  let delay = 0;
+  const stops = pauses.map(({ kind, index }) => {
+    const distance = path.ends[index - 1] ?? 0;
+    const duration = kind === 'nap' ? 3.40 : 1.65;
+    const begins = distance / CAT_SPEED + delay;
+    delay += duration;
+    return { kind, distance, begins, duration };
+  });
+  return { ...path, stops, duration: path.length / CAT_SPEED + delay };
 }
 
 export function officeCatRoute(origin: Vector3, desks: number) {
   return circuit([
-    { x: 0.92, z: 3.58 }, { x: 1.85, z: 2.12 }, { x: 1.35, z: -1.60 },
-    { x: 3.34, z: -3.32 }, { x: 1.24, z: -3.54 }, { x: 1.23, z: 1.84 },
+    { ...catCushion, stop: 'nap' }, { x: 3.34, z: -3.32 }, { x: 1.24, z: -3.54, stop: 'watch' },
+    { x: 1.23, z: 1.84 }, { x: 0.92, z: 3.58 }, { x: 1.85, z: 2.12 }, { x: 1.35, z: -1.60 },
   ], floorNavigation(desks, CAT_RADIUS), origin, origin.y + 0.095);
 }
 
@@ -27,24 +47,91 @@ export function courtyardCatRoute(hub: Vector3) {
     Math.abs(x) <= PAVILION_DECK.width / 2 - CAT_RADIUS && z >= 1.94 && z <= pavilionFront - CAT_RADIUS);
   return circuit([
     { x: -0.82, z: 1.98 }, { x: 0.82, z: 1.98 }, { x: 2.68, z: 2.59 },
-    { x: 0, z: 2.70 }, { x: -2.68, z: 2.59 },
+    { x: 0, z: 2.70, stop: 'watch' }, { x: -2.68, z: 2.59 },
   ], route, hub, 0.152);
 }
 
-export function officeCat(b: Blocks, p: Palette, route: MeasuredRoute) {
+function ease(progress: number) {
+  const t = Math.max(0, Math.min(1, progress));
+  return t * t * (3 - 2 * t);
+}
+
+/** A local clock keeps the cat's pose and location fixed while motion is paused. */
+export class CatPatrol {
+  private elapsed: number;
+  private motionTime: number;
+  private stop?: CatStop;
+  distance = 0;
+  settling = 0;
+  sleeping = 0;
+  watching = 0;
+
+  constructor(private readonly route: CatRoute, elapsed = 0, motionTime = elapsed) {
+    this.elapsed = elapsed % route.duration;
+    this.motionTime = motionTime;
+  }
+
+  get time() { return this.elapsed; }
+  get animationTime() { return this.motionTime; }
+  get stopped() { return this.stop !== undefined; }
+
+  advance(seconds: number, out: Vector3) {
+    this.elapsed = (this.elapsed + seconds) % this.route.duration;
+    this.motionTime += seconds;
+    this.sample(out);
+  }
+
+  wake(out: Vector3) {
+    if (!this.stop) return;
+    const remaining = Math.min(WAKE_SECONDS, this.elapsed - this.stop.begins);
+    const wake = this.stop.begins + this.stop.duration - remaining;
+    if (this.elapsed < wake) {
+      this.elapsed = wake;
+      this.sample(out);
+    }
+  }
+
+  private sample(out: Vector3) {
+    let delay = 0;
+    this.stop = undefined;
+    this.settling = this.sleeping = this.watching = 0;
+    for (const stop of this.route.stops) {
+      if (this.elapsed < stop.begins) break;
+      const into = this.elapsed - stop.begins;
+      const remaining = stop.duration - into;
+      if (remaining > 0) {
+        this.stop = stop;
+        this.settling = ease(Math.min(into, remaining) / 0.24);
+        if (stop.kind === 'nap') this.sleeping = ease(Math.min(into, remaining) / SLEEP_BLEND);
+        else this.watching = this.settling;
+        this.distance = stop.distance;
+        placeOnRoute(this.route, this.distance, out);
+        return;
+      }
+      delay += stop.duration;
+    }
+    this.distance = (this.elapsed - delay) * CAT_SPEED;
+    placeOnRoute(this.route, this.distance, out);
+  }
+}
+
+export function officeCat(b: Blocks, p: Palette, route: CatRoute, previous?: CatPatrol) {
   const fur = p.suit[1]!.clone().lerp(p.wood, 0.28);
   const stripes = fur.clone().lerp(p.ink, 0.45);
   const cream = p.porcelain.clone().lerp(fur, 0.29);
   const nose = p.ink.clone().lerp(fur, 0.18);
-  const face = [
-    [0, 0.205, 0.012, 0.37, 0.23, 0.53, fur], [0, 0.325, -0.265, 0.32, 0.23, 0.25, fur],
+  const body = [
+    [0, 0.205, 0.012, 0.37, 0.23, 0.53, fur],
+    [0, 0.329, 0.038, 0.28, 0.023, 0.059, stripes], [0, 0.323, 0.153, 0.26, 0.022, 0.058, stripes],
+    [0, 0.267, -0.204, 0.305, 0.034, 0.083, p.accent],
+  ] as const;
+  const head = [
+    [0, 0.325, -0.265, 0.32, 0.23, 0.25, fur],
     [-0.108, 0.47, -0.263, 0.079, 0.13, 0.09, fur], [0.108, 0.47, -0.263, 0.079, 0.13, 0.09, fur],
     [-0.108, 0.467, -0.306, 0.043, 0.072, 0.012, cream], [0.108, 0.467, -0.306, 0.043, 0.072, 0.012, cream],
     [0, 0.279, -0.377, 0.173, 0.072, 0.058, cream], [0, 0.302, -0.409, 0.048, 0.033, 0.025, nose],
-    [-0.091, 0.352, -0.389, 0.045, 0.038, 0.022, nose], [0.091, 0.352, -0.389, 0.045, 0.038, 0.022, nose],
     [0, 0.44, -0.262, 0.061, 0.014, 0.117, stripes],
-    [0, 0.329, 0.038, 0.28, 0.023, 0.059, stripes], [0, 0.323, 0.153, 0.26, 0.022, 0.058, stripes],
-    [0, 0.267, -0.204, 0.305, 0.034, 0.083, p.accent],
+    [-0.091, 0.352, -0.389, 0.045, 0.038, 0.022, nose], [0.091, 0.352, -0.389, 0.045, 0.038, 0.022, nose],
   ] as const;
   const paws = [-1, 1].flatMap((side) => [-1, 1].map((end) =>
     [side * 0.127, 0.071, end * 0.168, 0.108, 0.142, 0.126, end < 0 ? cream : fur] as const));
@@ -52,43 +139,71 @@ export function officeCat(b: Blocks, p: Palette, route: MeasuredRoute) {
     [0, 0.287, 0.323, 0.085, 0.083, 0.178, fur], [0, 0.381, 0.395, 0.082, 0.194, 0.085, fur],
     [0, 0.482, 0.398, 0.078, 0.061, 0.081, stripes],
   ] as const;
-  const mesh = b.figure([...face, ...paws, ...tail], false, 'bevel');
+  const mesh = b.figure([...body, ...head, ...paws, ...tail], false, 'bevel');
   mesh.instanceMatrix.setUsage(DynamicDrawUsage);
   mesh.computeBoundingSphere();
-  if (mesh.boundingSphere) mesh.boundingSphere.radius += 0.05;
-  const matrix = new Matrix4();
+  if (mesh.boundingSphere) mesh.boundingSphere.radius += 0.12;
   const model = new Group();
+  const matrix = new Matrix4();
+  const rotation = new Quaternion();
+  const angles = new Euler(0, 0, 0, 'YXZ');
+  const center = new Vector3();
+  const scale = new Vector3();
   const shadow = b.contactShadowBatch(1, p.shadow);
   shadow.setMatrixAt(0, matrix.makeScale(0.90, 1, 1.22).setPosition(0, 0.002, 0.02));
   model.add(shadow, mesh);
   const next = new Vector3();
   const back = new Vector3();
+  let lastTime = -1;
+  let lastAnimationTime = -1;
   let lastDistance = -1;
-  const range = { start: face.length * 16, count: (paws.length + tail.length) * 16 };
   const cadencePerUnit = Math.round(route.length / 0.41) * Math.PI * 2 / route.length;
+  const startingTime = previous?.time ?? (route.stops[0]?.kind === 'nap' ? SLEEP_BLEND + 0.22 : 0);
+  const patrol = new CatPatrol(route, startingTime, previous?.animationTime);
   return {
     model,
-    place(distance: number, out: Vector3) { return placeOnRoute(route, distance % route.length, out); },
-    draw(distance: number, position: Vector3) {
+    patrol,
+    draw(position: Vector3) {
       model.position.copy(position);
-      const along = distance % route.length;
-      if (lastDistance === along) return;
-      lastDistance = along;
-      const cadence = along * cadencePerUnit;
-      placeOnRoute(route, (along + 0.12) % route.length, next);
-      placeOnRoute(route, (along + route.length - 0.12) % route.length, back);
-      model.rotation.y = Math.atan2(back.x - next.x, back.z - next.z);
+      const { time, animationTime, distance, settling, sleeping, watching } = patrol;
+      if (lastTime === time && lastAnimationTime === animationTime) return;
+      lastTime = time;
+      lastAnimationTime = animationTime;
+      if (lastDistance !== distance) {
+        lastDistance = distance;
+        placeOnRoute(route, (distance + 0.12) % route.length, next);
+        placeOnRoute(route, (distance + route.length - 0.12) % route.length, back);
+        model.rotation.y = Math.atan2(back.x - next.x, back.z - next.z);
+      }
+      const cadence = distance * cadencePerUnit;
+      const bodyHeight = 1 - 0.34 * sleeping;
+      const breath = Math.sin(animationTime * 4.6) * 0.009 * sleeping;
+      let instance = 0;
+      for (const [x, y, z, w, h, d] of body) {
+        mesh.setMatrixAt(instance++, matrix.makeScale(w, h * bodyHeight + breath, d).setPosition(x, y * bodyHeight, z));
+      }
+      const blink = Math.max(sleeping, Math.max(0, 1 - Math.abs(animationTime % 2.87 - 0.62) * 16));
+      rotation.setFromEuler(angles.set(sleeping * 0.22, Math.sin(animationTime * 3.6) * 0.44 * watching + sleeping * 0.55, 0));
+      for (let i = 0; i < head.length; i++) {
+        const [x, y, z, w, h, d] = head[i]!;
+        center.set(x, y - 0.325, z + 0.265).applyQuaternion(rotation);
+        center.y += 0.325 - sleeping * 0.13 + breath;
+        center.z += -0.265 + sleeping * 0.087;
+        scale.set(w, i >= head.length - 2 ? h * (1 - 0.87 * blink) : h, d);
+        mesh.setMatrixAt(instance++, matrix.compose(center, rotation, scale));
+      }
       for (let i = 0; i < paws.length; i++) {
         const [x, y, z, w, h, d] = paws[i]!;
-        const swing = Math.sin(cadence) * (i === 0 || i === 3 ? 1 : -1);
-        mesh.setMatrixAt(face.length + i, matrix.makeScale(w, h, d).setPosition(x, y + Math.max(0, swing) * 0.04, z + swing * 0.064));
+        const swing = Math.sin(cadence) * (i === 0 || i === 3 ? 1 : -1) * (1 - settling);
+        mesh.setMatrixAt(instance++, matrix.makeScale(w, h * bodyHeight, d)
+          .setPosition(x * (1 - 0.15 * sleeping), y * bodyHeight + Math.max(0, swing) * 0.04, z + swing * 0.064));
       }
       for (let i = 0; i < tail.length; i++) {
         const [x, y, z, w, h, d] = tail[i]!;
-        mesh.setMatrixAt(face.length + paws.length + i,
-          matrix.makeScale(w, h, d).setPosition(x + Math.sin(cadence * 2) * (i + 1) * 0.014, y, z));
+        const sway = Math.sin(animationTime * 5.4) * (i + 1) * 0.009;
+        mesh.setMatrixAt(instance++, matrix.makeScale(w, h * (1 - sleeping * 0.48), d)
+          .setPosition(x + sway + sleeping * i * 0.076, y * (1 - sleeping * 0.57), z - sleeping * i * 0.046));
       }
-      mesh.instanceMatrix.updateRanges[0] = range;
       mesh.instanceMatrix.needsUpdate = true;
     },
   };

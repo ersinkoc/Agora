@@ -28,6 +28,8 @@ export const draftingStools = [-4.23, -2.73].map((x) => ({ x, z: -1.71, width: 0
 export const readingChairs = [-5, -2.88].map((x) => ({ x, z: 0.16, width: 0.84, depth: 0.81 }));
 export const readingTable = { x: -3.94, z: 0.38, width: 0.65, depth: 0.65 };
 export const floorPlants = [{ x: 5.57, z: 2.91, scale: 0.83 }, { x: 1.97, z: 4.27, scale: 0.72 }];
+export const catCushion = { x: 4.65, z: -2.40 };
+export const catWater = { x: 5.52, z: -2.38, width: 0.32, depth: 0.32 };
 export const DESK_TOP = { width: 1.77, depth: 0.96, z: -0.72 };
 export const DESK_STANDING_Z = 0.27;
 
@@ -42,7 +44,7 @@ export function deskFootprint(index: number): WalkObstacle {
 
 export function floorObstacles(desks: number): WalkObstacle[] {
   const obstacles = [
-    rearWall, ...sideWalls, meetingTable, ...meetingChairs, sofa, coffeeTable, kitchenette, equipmentCabinet, taskBoard,
+    rearWall, ...sideWalls, meetingTable, ...meetingChairs, sofa, coffeeTable, kitchenette, equipmentCabinet, taskBoard, catWater,
     ...floorPlants.map(({ x, z, scale }) => ({ x, z, width: 1.10 * scale, depth: 1.05 * scale })),
   ];
   for (let i = 0; i < desks; i++) obstacles.push(deskFootprint(i));

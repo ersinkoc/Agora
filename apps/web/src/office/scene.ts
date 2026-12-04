@@ -142,7 +142,7 @@ export class OfficeScene {
   private trafficModels: Record<OfficeActivity['kind'], Group[]> = { message: [], capsule: [], task: [] };
   private shadows?: ContactShadows;
   private cat?: ReturnType<typeof officeCat>;
-  private catDistance = 0;
+  private catLocation?: string;
   private catBody?: CrowdBody;
   private catSurface?: CrowdSurface;
   private crowds: CrowdBody[][] = [];
@@ -518,7 +518,10 @@ export class OfficeScene {
         b.add(this.point.x, this.point.y + 0.062, this.point.z, 0.085, 0.018, 0.085, p.accent, true);
       }
     }
-    this.cat = catRoute ? officeCat(b, p, catRoute) : undefined;
+    const catLocation = this.selection?.floor ? officeKey(this.selection.machine, this.selection.floor) : 'courtyard';
+    const priorPatrol = this.catLocation === catLocation ? this.cat?.patrol : undefined;
+    this.cat = catRoute ? officeCat(b, p, catRoute, priorPatrol) : undefined;
+    this.catLocation = catLocation;
     if (this.cat) {
       this.model.add(this.cat.model);
       if (!this.catBody) {
@@ -906,12 +909,14 @@ export class OfficeScene {
     this.prepareRoutes(seconds);
     for (const figure of this.figures.values()) this.advanceFigure(figure, seconds, moving);
     if (this.cat && this.catBody) {
-      this.catDistance += seconds * 0.69;
-      this.cat.place(this.catDistance, this.catBody.anchor);
+      const { patrol } = this.cat;
+      const { anchor } = this.catBody;
+      patrol.advance(seconds, anchor);
+      if (seconds > 0 && this.catSurface && patrol.stopped && this.agentNearCat(anchor)) patrol.wake(anchor);
       this.catBody.surface = this.catSurface;
     }
     for (const crowd of this.crowds) arrangeCrowd(crowd, seconds);
-    if (this.cat && this.catBody) this.cat.draw(this.catDistance, this.catBody.position);
+    if (this.cat && this.catBody) this.cat.draw(this.catBody.position);
     this.nextCues.length = 0;
     this.recallTrail.begin(this.palette);
     const follow = this.atHome && !this.walker.active ? this.selection?.agent : undefined;
@@ -950,6 +955,17 @@ export class OfficeScene {
         flight.model.rotation.z = Math.sin(progress * Math.PI * 2) * 0.26;
       }
     }
+  }
+
+  private agentNearCat(anchor: Vector3) {
+    for (const figure of this.figures.values()) {
+      const other = figure.crowd.anchor;
+      if (Math.abs(other.y - anchor.y) > 0.35) continue;
+      const dx = other.x - anchor.x;
+      const dz = other.z - anchor.z;
+      if (dx * dx + dz * dz < 1.08 * 1.08) return true;
+    }
+    return false;
   }
 
   private prepareRoutes(seconds: number) {

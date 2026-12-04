@@ -8,7 +8,7 @@ import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
 import { workstation } from './workstation';
 import {
   BASE_FLOOR_Y, DESK_MAT_TOP, DESK_TOP, FLOOR_D, FLOOR_W, coffeeTable, draftingStools, draftingTable,
-  equipmentCabinet, floorPlants, kitchenette, meetingChairs, meetingTable, readingChairs, readingTable, sideWalls, sofa, taskBoard,
+  catCushion, catWater, equipmentCabinet, floorPlants, kitchenette, meetingChairs, meetingTable, readingChairs, readingTable, sideWalls, sofa, taskBoard,
 } from './floorPlan';
 export { FLOOR_D, FLOOR_W } from './floorPlan';
 
@@ -374,13 +374,30 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   const cabinet = equipmentCabinet;
   block(cabinet.x, 0.535, cabinet.z, cabinet.width, 0.94, cabinet.depth, p.lane);
   block(cabinet.x, 1.023, cabinet.z, cabinet.width, 0.055, cabinet.depth, p.wood);
-  if (selected) roomDetails(b, p, origin, block, facade, deskCount, online);
+  if (selected) {
+    roomDetails(b, p, origin, block, facade, deskCount, online);
+    catNook(b, p, origin, facade);
+  }
   for (const plant of floorPlants) plants(b, p, x + plant.x, y + 0.08, z + plant.z, plant.scale);
   return (next, dimmed) => {
     if (!online) return;
     const color = next === 'needs-you' && dimmed ? shadedAmber : signalColor(next);
     for (const slot of strips) b.paint(slot, color);
   };
+}
+
+function catNook(b: Blocks, p: Palette, { x, y, z }: Vector3, facade: Color) {
+  const bed = facade.clone().lerp(p.wood, 0.41);
+  const seam = bed.clone().lerp(p.porcelain, 0.33);
+  b.roundProp(x + catCushion.x, y + 0.076, z + catCushion.z, 1.03, 0.023, 0.94, bed);
+  b.roundProp(x + catCushion.x, y + 0.0885, z + catCushion.z, 0.89, 0.008, 0.80, seam);
+  b.roundProp(x + catCushion.x, y + 0.090, z + catCushion.z, 0.84, 0.006, 0.75, bed);
+  for (const [dx, dz, w] of [[0, 0.08, 0.12], [-0.06, -0.035, 0.048], [0, -0.052, 0.048], [0.06, -0.035, 0.048]] as const) {
+    b.roundProp(x + catCushion.x + dx + 0.22, y + 0.0935, z + catCushion.z + dz, w, 0.002, w * 0.80, seam);
+  }
+  b.roundProp(x + catWater.x, y + 0.127, z + catWater.z, catWater.width, 0.105, catWater.depth, p.porcelain);
+  b.roundProp(x + catWater.x, y + 0.182, z + catWater.z, 0.245, 0.012, 0.245, p.water);
+  b.add(x + catWater.x - 0.038, y + 0.190, z + catWater.z - 0.021, 0.083, 0.006, 0.010, p.litGlass);
 }
 
 function roomDetails(
