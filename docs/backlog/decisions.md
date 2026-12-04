@@ -9,6 +9,15 @@ or roadmap line) and its line here is removed in the same commit.
 
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 
+- **ADR-0147 Amendment A (Proposed 2026-12-04): the window shows an agent's unread messages.** When the idle notice's guarded Enter
+  is refused, or a kind has no rules to type it, the agent keeps unread mesh messages and the window shows nothing; reading is
+  node-local, so the window cannot count it. Proposal: the node sends a content-free `AgentUnreadChanged` (`Event` 124: agent, count,
+  time of the oldest) when the count changes, at most every 5 s per agent, a drop to 0 at once, on hub links offering
+  `mesh.unread.v1`. `AgentSnapshot.unread_messages` (57) and `unread_since_ms` (58) show it as a neutral "N unread" chip on the card,
+  scoped like the agent. Disclosure: the count can include senders the viewer cannot see (how many and since when, never who or what).
+  Options: (a) approve (recommended: the only signal for an agent the notice cannot reach); (b) owner windows only; (c) leave point 5
+  unbuilt. Unblocks ADR-0147 point 5.
+
 - **ADR-0122 Amendment B (Proposed 2026-12-04, M8.4): Codex gets the owner's shared skills.** Codex has no flag for a skills folder,
   and the app-server's extra root has no place in Agora, which runs Codex in a terminal. Codex does load a plugin from its own cache
   when one launch flag enables it. Proposal: the node writes a folder of its own there (`~/.codex/plugins/cache/agora-shared/`, one

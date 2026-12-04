@@ -5,7 +5,7 @@ Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as prop
 
 Built (2026-12-03): points 1 to 4, 6 and 7 (`agora_mesh::broker::Mesh::unread` and the read marks, `crates/agora-node/src/mesh_notice.rs`,
 `crates/agora-node/tests/mesh_notice.rs`; the rule as built is in `docs/specs/mesh-tools.md`, "Telling an idle agent"). **Point 5 is
-not built:** the agent's state in the snapshot has no field for a count, so showing it needs a schema step; it waits for one. What the
+not built:** the agent's state in the snapshot has no field for a count, so showing it needs a schema step; it waits for one (proposed in Amendment A below). What the
 proposal left open was settled so:
 - An `ask`'s answer counts as read on its own, without moving the mark: an older message the agent was never handed stays unread.
 - Unread counts `message`, `ask`, `reply`, `handoff` and `task_accepted` items; a `presence` or `delivery_failed` notice does not (every
@@ -120,3 +120,62 @@ All of it uses `agora-fake-agent`:
 - `mesh.tell_idle = false` stops all notices.
 - The read mark survives a node restart and a resume.
 - A message body holding control characters or an approval-like text never reaches the agent's input.
+
+## Amendment A (Proposed 2026-12-04): the window shows an agent's unread messages
+
+Status: **Proposed**. Written on blackview (Claude Code) at agent-113's request, after the maintainer reported the gap through
+agent-169. It needs the maintainer's decision: it is a schema change, and K5 accepted point 5 "only if it fits without a schema change".
+
+**Why.** When the notice of point 2 is typed into a terminal nobody is looking at and its guarded Enter is refused (point 3: the box did
+not show exactly the notice), the agent keeps its unread messages and the window shows nothing. For a kind without `[[ready]]` and
+`[[typed]]` rules, point 3 already names the window's count as "the only signal". The window cannot work the count out: it sees
+`MessagePosted` for messages sent to an agent, but reading them is node-local (the read marks of point 1), and no event or snapshot
+field carries it. A count derived in the window from messages posted while the agent stayed idle would be a lower bound that a reload
+resets and that never counts what arrived during a turn. It is not proposed.
+
+**Proposal.**
+1. **One new event, from the node:** `AgentUnreadChanged agent_unread_changed = 124` in `Event.body`, with
+   `message AgentUnreadChanged { string agent_id = 1; uint32 count = 2; uint64 oldest_at_ms = 3; }`. `count` is
+   `agora_mesh::broker::Mesh::unread` for the agent, with the same kinds and the same exclusions as the notice: `message`, `ask`,
+   `reply`, `handoff` and `task_accepted` items above the read mark that were not handed one at a time; never a `presence` or
+   `delivery_failed` notice, never the agent's own. `oldest_at_ms` is when the oldest of them arrived (0 with a count of 0). The event
+   is **content-free**: no message id, sender id, body, subject, reference or path.
+2. **When the node sends it.** When an agent's count or oldest time changes (a delivery, an `inbox` or `inbox_wait` page, an `ask`'s
+   answer, a restored inbox after a take-up), coalesced to at most one event per agent every 5 s, carrying the newest values. A drop
+   to 0 is sent at once and is never held back by the 5 s. It is sent only on a hub link that offers `mesh.unread.v1`, so a hub
+   that does not know the event never gets it. The hot paths are unchanged: no terminal bytes, and at most one small event per
+   agent every 5 s.
+3. **The hub's snapshot.** `AgentSnapshot` gets `uint32 unread_messages = 57; uint64 unread_since_ms = 58;` from the last
+   `AgentUnreadChanged`. Both are cleared by the agent's `AgentStarted`, `AgentExited` and `AgentInterrupted`. While the agent's machine
+   is offline, the card shows the last value as it shows the agent's other last-known state.
+4. **Who sees it: scoped like the agent.** The hub admits the event to a window exactly when it admits the agent's
+   `AgentStateChanged`: on the viewer's grant for that agent (`granted(self.agents.get(…))` in `crates/agora-hub/src/scope.rs`, the
+   check `agent_visible` makes for the mesh's events).
+   **Disclosure:** the count can include messages from senders the viewer cannot see. A member who sees an agent learns how many
+   unread items wait for it, and since when, also when some come from agents outside their grants. They never learn who sent them or
+   what they say: that stays behind `MessagePosted`'s own scope (the sender must be visible). Counting only visible senders would need
+   the sender ids in the event, which is the content this amendment keeps out.
+5. **The window.** The agent's card and its pane header show a small neutral chip, en `{ $count } unread` and tr
+   `{ $count } okunmamış`. Its tooltip reads en `{ $count -> [one] One Team chat message it has not read yet *[other] { $count } Team
+   chat messages it has not read yet }` and tr `Henüz okumadığı { $count } Ekip sohbeti mesajı`. "Team chat" / "Ekip sohbeti" is the UI
+   word for the mesh. The chip is not in the needs-you colour: it waits on the agent, not on the person. It is hidden at 0 and for an
+   agent that is not running. A click opens Team chat at that agent's messages. The terminal client may show the same count in its
+   agent list.
+6. **Unchanged:** the notice (points 2 and 3), the read marks and their files, `MessagePosted` and its scope. Nothing here wakes or
+   types into an agent.
+
+**Options for the maintainer.**
+- (a) Approve as written (recommended). It is additive, and it gives a person the only signal for an agent the notice cannot reach.
+- (b) Approve, but show the count only in the owner's windows (members and viewers get no event), which closes the disclosure in 4.
+- (c) Leave point 5 unbuilt.
+
+**Verification (when built).** All of it with `agora-fake-agent`:
+- Two messages to an idle agent give one event with count 2 and the first one's time, at most 5 s after the first.
+- An `inbox` page brings it to 0 at once.
+- A `presence` notice or a message the agent sent itself changes nothing.
+- A node restart that takes the agent up again sends the restored count.
+- A scoped window that does not see the agent gets no event.
+- A hub link without `mesh.unread.v1` gets none.
+- The event's encoded bytes hold none of a message's body, id or sender.
+- A golden fixture for `AgentUnreadChanged` and for the two snapshot fields.
+
