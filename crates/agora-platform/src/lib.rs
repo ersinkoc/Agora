@@ -3716,6 +3716,16 @@ pub fn service_status(name: &str) -> io::Result<ServiceState> {
     }
 }
 
+/// Removes the app's own notifications the system still lists (the desktop shell, before it shows its next one, t-395 F6). On macOS
+/// each listed notification keeps a wait for its click (a thread, and a poll of the list on the main run loop) until it is clicked or
+/// removed: fifty cost about a fifth of a core, ten about 3 % (measured on macOS 27.2). The shell's newest notification stands for
+/// what waited, so the earlier ones go. Call it on the main thread. Elsewhere there is nothing to remove: a Windows toast's wait ends
+/// when it leaves the screen, and on Linux the plugin keeps one connection for all of them.
+pub fn clear_app_notifications() {
+    #[cfg(target_os = "macos")]
+    macos::clear_app_notifications();
+}
+
 /// Shows one notification of the system's own, with `title` and `body` (ADR-0048 decision 5: the desktop shell tells the user that
 /// approvals wait while its window is out of sight). No library: the system's own notifier is run by its full path with a fixed
 /// argument list, and the words travel as separate arguments (Linux `notify-send`) or as

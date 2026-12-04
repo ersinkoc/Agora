@@ -81,21 +81,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
   https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
   page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one.
-- **A click on the desktop app's notification does nothing on macOS** (t-395 F6, 2026-12-04, **mac**,
+- **A click on the desktop app's notification is still to be seen working on macOS** (t-395 F6, 2026-12-04, **mac**, a person,
   [review](../reviews/2026-12-03-desktop-macos.md)).
-  - What happens: the notifications themselves come (finished, approvals waiting). A click left the app hidden, on the page it was on,
-    twice: the shell's `clicked` never ran (no window brought forward, no route set).
-  - Setup: bundle identifier equal to the identifier the notifications are sent under.
-  - The likely cause, read in the code and not yet proven: tauri-plugin-notification 2.8.1 shows a tracked notification through
-    notify-rust 4.18 and mac-notification-sys 0.6.15.
-    - That library uses the deprecated `NSUserNotificationCenter`.
-    - It stops waiting for a click when the banner leaves the screen: it polls `deliveredNotifications` and treats the banner's going
-      as an auto-dismiss.
-    - So a click from Notification Center, or after the banner went, reaches nobody.
-    - In both tries the click came after the banner had gone. A click on the banner while it shows is still to be tried.
-  - No workaround yet. Next steps:
-    - try that click;
-    - if it fails as well, decide between a fix upstream and a `UNUserNotificationCenter` path in the shell.
+  - What happened: the notifications came, but a click left the app hidden, on the page it was on, twice; the shell's `clicked` never ran.
+  - Cause, proven without a click: notify-rust 4.18.2's `wait_for_response` never waited for a notification without buttons, so the
+    plugin's wait ended about 0.1 s after the notification came (reported as expired) and the click reached nobody.
+  - Fix: the desktop app is on notify-rust 4.19.0, which waits for the click, also after the banner left (a probe still waited at 90 s).
+    Each listed notification then keeps a wait, so the shell removes its earlier ones before it shows the next (cost in the review).
+  - Still to be seen by a person on the Mac, in the rebuilt app with the app hidden: a click on the banner while it shows, and a click
+    on the notification in Notification Center later. Both should bring the window forward and open that agent.
 - **The hub takes any number of connections at once** (t-832 HTTP audit, 2026-12-03, **decision**). The accept loop has no cap,
   overall or per address, and a connection that has not proven anything is held up to about 75 s (25 s each for the TLS handshake,
   the request head and the WebSocket upgrade, F880), so many sources (IPv6 addresses) or a hub under a low descriptor limit (a

@@ -133,6 +133,26 @@ How it was run, and where that differs from a person at a Mac:
      - This was with the bundle's identifier equal to the identifier the notifications are sent under.
    - So on macOS the notification plugin's wait for the click does not reach the app.
    - macOS only.
+   - Cause, proven without a click (2026-12-04): notify-rust 4.18.2's `wait_for_response` never waited for a notification without
+     buttons. mac-notification-sys sends one fire-and-forget unless it asks for a click, so the wait ended about 0.1 s after the
+     notification came, reported as expired, and any later click reached nobody. A probe doing what the plugin does (its own thread,
+     the main run loop running) showed this with 4.18.2; with notify-rust 4.19.0, which asks for the click, it was still waiting
+     90 s later, well after the banner left the screen.
+   - Fixed by moving the desktop app to notify-rust 4.19.0. The click itself is still to be seen by a person (follow-ups).
+   - The cost of the longer wait, measured with the probe (the plugin's way: a thread per notification, each polling the delivered
+     list on the main run loop every 0.5 s), idle, on this Mac:
+
+     | Notifications left listed | Threads | CPU at idle | Worst main-thread latency |
+     |---|---|---|---|
+     | 1 | 5 | 0.10 % | 0.05 ms |
+     | 10 | 14 | 2.7 % | 6.5 ms |
+     | 50 | 54 | 18.9 % | 46 ms |
+     | 50, the shell's cap | 4 | 0.12 % | 0.04 ms |
+
+     - Removing the listed notifications (what Clear in Notification Center does to the list the library polls) ended every wait within
+       0.1–0.7 s; quitting the app ends them with its process.
+     - So the shell now removes its earlier listed notifications before it shows the next one (`agora_platform::clear_app_notifications`,
+       on the main thread): only the newest is listed and waits, and it stands for what waited.
 
 Notes, no change asked:
 
@@ -167,4 +187,4 @@ taking Control keys from terminals.
 Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
 - momentum on a real trackpad (row 4);
-- a click on a notification's banner while it is still on screen (finding 6, follow-ups).
+- a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6).

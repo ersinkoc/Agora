@@ -366,6 +366,8 @@ fn show_due<R: Runtime>(app: &tauri::AppHandle<R>) {
     else {
         return;
     };
+    // `show_due` runs only on the thread `offer` starts, never on the main thread, which `clear_earlier` waits for.
+    clear_earlier(app);
     let _ = app
         .notification()
         .builder()
@@ -373,6 +375,21 @@ fn show_due<R: Runtime>(app: &tauri::AppHandle<R>) {
         .title(title)
         .body(body)
         .show();
+}
+
+/// The app's earlier notifications still listed by the system go before the next one is shown, so only the newest waits for its click
+/// (t-395 F6, `agora_platform::clear_app_notifications`). Done on the main thread and waited for, at most a second, so it does not remove
+/// the one about to be shown; if the main thread does not get to it within that second, the removal may come after the new notification
+/// and take it too, which is accepted. Never call this on the main thread: it would wait for the very closure it queued there.
+fn clear_earlier<R: Runtime>(app: &tauri::AppHandle<R>) {
+    let (done, wait) = std::sync::mpsc::channel();
+    let asked = app.run_on_main_thread(move || {
+        agora_platform::clear_app_notifications();
+        let _ = done.send(());
+    });
+    if asked.is_ok() {
+        let _ = wait.recv_timeout(std::time::Duration::from_secs(1));
+    }
 }
 
 /// A notification's title and words in a language: the product's name, and a fixed phrase with at most a checked name in it

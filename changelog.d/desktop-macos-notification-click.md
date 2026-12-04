@@ -1,0 +1,1 @@
+- On macOS, a click on the desktop app's notification now brings the window forward and opens the agent it is about; before, the notification library stopped waiting for the click right after showing it. Only the app's newest notification stays in Notification Center.

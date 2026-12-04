@@ -885,6 +885,42 @@ pub(crate) fn desktop_notify(title: &str, body: &str) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
+/// See [`crate::clear_app_notifications`]: `-[NSUserNotificationCenter removeAllDeliveredNotifications]` on the process's default
+/// center, the one the desktop app's notifications are posted to (tauri-plugin-notification through mac-notification-sys). The
+/// Objective-C runtime is looked up at run time (`dlsym`), so a binary that never loaded it and Foundation (the node, the hub) links
+/// nothing more and does nothing; a process with no app bundle gets no center (`nil`) and does nothing either.
+pub(crate) fn clear_app_notifications() {
+    use std::ffi::{c_char, c_void};
+    type Id = *mut c_void;
+    // SAFETY: the three symbols are the Objective-C runtime's C entry points, each called with its real signature; `objc_msgSend` is
+    // cast to the exact signature of each message sent here (no arguments, returning an object or nothing), as the runtime requires.
+    // Null results stop before any message is sent.
+    unsafe {
+        let get_class = libc::dlsym(libc::RTLD_DEFAULT, c"objc_getClass".as_ptr());
+        let register = libc::dlsym(libc::RTLD_DEFAULT, c"sel_registerName".as_ptr());
+        let send = libc::dlsym(libc::RTLD_DEFAULT, c"objc_msgSend".as_ptr());
+        if get_class.is_null() || register.is_null() || send.is_null() {
+            return;
+        }
+        let get_class: unsafe extern "C" fn(*const c_char) -> Id = std::mem::transmute(get_class);
+        let register: unsafe extern "C" fn(*const c_char) -> Id = std::mem::transmute(register);
+        let send_id: unsafe extern "C" fn(Id, Id) -> Id = std::mem::transmute(send);
+        let send_void: unsafe extern "C" fn(Id, Id) = std::mem::transmute(send);
+        let class = get_class(c"NSUserNotificationCenter".as_ptr());
+        if class.is_null() {
+            return;
+        }
+        let center = send_id(class, register(c"defaultUserNotificationCenter".as_ptr()));
+        if center.is_null() {
+            return;
+        }
+        send_void(
+            center,
+            register(c"removeAllDeliveredNotifications".as_ptr()),
+        );
+    }
+}
+
 /// See [`crate::opened_path`]: `F_GETPATH`, the path the kernel has for the open vnode (firmlinks shown as `/Users/...`, as
 /// `canonicalize` shows them).
 pub(crate) fn opened_path(file: &std::fs::File) -> io::Result<PathBuf> {
