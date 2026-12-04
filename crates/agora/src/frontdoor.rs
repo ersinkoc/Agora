@@ -290,7 +290,7 @@ pub(crate) fn save_if_absent(home: &Path, m: &Machine) -> std::io::Result<()> {
     save(home, m)
 }
 
-fn save(home: &Path, m: &Machine) -> std::io::Result<()> {
+pub(crate) fn save(home: &Path, m: &Machine) -> std::io::Result<()> {
     std::fs::create_dir_all(home)?;
     agora_platform::write_private(&machine_path(home), m.to_toml().as_bytes())
 }
@@ -821,6 +821,8 @@ fn open(say: &Say, home: &Path, m: &Machine, ui: Ui) -> ExitCode {
 pub(crate) enum Role {
     Hub,
     Node,
+    /// ADR-0086 step 4: this machine keeps a standby copy of the hub its node follows (`agora hub standby run`).
+    Standby,
 }
 
 impl Role {
@@ -828,6 +830,7 @@ impl Role {
         match name {
             "hub" => Some(Role::Hub),
             "node" => Some(Role::Node),
+            "standby" => Some(Role::Standby),
             _ => None,
         }
     }
@@ -836,6 +839,7 @@ impl Role {
         match self {
             Role::Hub => "hub",
             Role::Node => "node",
+            Role::Standby => "standby",
         }
     }
 
@@ -853,6 +857,7 @@ impl Role {
             match self {
                 Role::Hub => key!("frontdoor-role-hub"),
                 Role::Node => key!("frontdoor-role-node"),
+                Role::Standby => key!("frontdoor-role-standby"),
             },
             &[],
         )
@@ -1072,6 +1077,9 @@ pub(crate) fn role_answers(home: &Path, m: &Machine, role: Role) -> bool {
             .and_then(|a| a.parse().ok())
             .is_some_and(answers),
         Role::Node => agora_node::control::Client::connect(&home.join("node.sock")).is_ok(),
+        // The standby listens on nothing: nothing answers for it (its supervisor's lock says it runs, [`ensure`]); a supervisor never
+        // takes it for one started elsewhere.
+        Role::Standby => false,
     }
 }
 
@@ -1102,6 +1110,9 @@ pub(crate) fn command(
                 cmd.args(["--resume", "auto"]);
             }
         }
+        Role::Standby => {
+            cmd.args(["hub", "standby", "run"]);
+        }
     }
     Ok(cmd)
 }
@@ -1130,7 +1141,7 @@ fn supervisor_command(
 
 /// Starts `role` detached under its supervisor unless it runs already, then waits for it to answer. The lock is this process's
 /// until the supervisor's id replaces it; the supervisor waits for that before it starts the role.
-fn ensure(
+pub(crate) fn ensure(
     say: &Say,
     home: &Path,
     m: &Machine,
@@ -1199,7 +1210,10 @@ fn ensure(
         }
     }
     let end = Instant::now() + WAIT;
-    while !role_answers(home, m, role) {
+    // The standby answers nothing: it is up once its supervisor holds the lock.
+    let ready =
+        || role_answers(home, m, role) || (role == Role::Standby && holder(home, role).is_some());
+    while !ready() {
         // A process that ended will not answer: say so now instead of at the end of the wait.
         let ended = read_lock(&lock).is_some_and(|l| !l.alive());
         if ended || Instant::now() > end {
@@ -1214,6 +1228,22 @@ fn ensure(
             return Err(ExitCode::from(1));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    // The standby answers nothing: its supervisor still holding the lock a moment later is what says it started (one that ends at once
+    // does not count).
+    if role == Role::Standby {
+        std::thread::sleep(Duration::from_millis(300));
+        if holder(home, role).is_none() {
+            say.err(
+                key!("frontdoor-not-ready"),
+                &[
+                    ("role", role.label(say).into()),
+                    ("seconds", (WAIT.as_secs() as i64).into()),
+                    ("log", log.display().to_string().into()),
+                ],
+            );
+            return Err(ExitCode::from(1));
+        }
     }
     Ok(())
 }
@@ -1238,6 +1268,11 @@ fn up(say: &Say, home: &Path, m: &Machine, resume: Option<bool>) -> Result<(), E
         if m.has("hub") {
             wait_linked(say, home, m)?;
         }
+    }
+    // ADR-0086 step 4: the standby copy, on a machine whose node is enrolled (`agora hub standby enable` lists it).
+    // Optional: a standby that does not start is said (by `ensure`) and never keeps the window from opening.
+    if m.has("standby") && crate::hubcli::link_dir().join("node-id").exists() {
+        let _ = ensure(say, home, m, Role::Standby, None);
     }
     Ok(())
 }
@@ -1500,7 +1535,7 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
             ("ui", m.ui.as_str().into()),
         ],
     );
-    for role in [Role::Hub, Role::Node] {
+    for role in [Role::Hub, Role::Node, Role::Standby] {
         if !m.has(role.name()) {
             continue;
         }
@@ -1610,6 +1645,15 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                         &[("count", (old.kept as i64).into())],
                     );
                 }
+            }
+            // ADR-0086 step 4: the standby copy, from the files it writes (never its database).
+            Role::Standby => {
+                detail_text(&crate::standbyrun::status_line(
+                    say,
+                    &crate::standbyrun::standby_dir(),
+                    held.is_some(),
+                    agora_node::grants::now_ms(),
+                ));
             }
         }
         for line in crate::supervise::status_lines(say, &h, role, held.is_some(), answers) {
@@ -1784,7 +1828,8 @@ pub fn down(say: &Say, agents: bool) -> ExitCode {
     let machine = load(&h);
     let mut code = ExitCode::SUCCESS;
     let mut stopped_any = false;
-    for role in [Role::Node, Role::Hub] {
+    // The standby first (the least needed), then the node, then the hub.
+    for role in [Role::Standby, Role::Node, Role::Hub] {
         stopped_any |= stop_role(say, &h, machine.as_ref(), role, &mut code);
     }
     // mac/agent-40 (RM-08): the hub just stopped may have left its SSH tunnels running, holding the far port; end them now rather than
@@ -2388,6 +2433,15 @@ mod tests {
             resume: Some(false),
         };
         assert_eq!(Machine::parse(&m.to_toml()), Some(m.clone()));
+        // ADR-0086 step 4: the standby is a role like the others.
+        let mut with_standby = m.clone();
+        with_standby.roles.push("standby".into());
+        assert_eq!(
+            Machine::parse(&with_standby.to_toml()),
+            Some(with_standby.clone())
+        );
+        assert_eq!(Role::from_name("standby"), Some(Role::Standby));
+        assert_eq!(Role::Standby.name(), "standby");
         assert_eq!(m.local_addr().as_deref(), Some("127.0.0.1:7445"));
         assert_eq!(
             own_hub_url(m.hub_listen.parse().unwrap()),

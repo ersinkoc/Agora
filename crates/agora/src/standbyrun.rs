@@ -135,6 +135,333 @@ fn jitter() -> u8 {
     u8::try_from(now_ms() % 256).unwrap_or(0)
 }
 
+/// The longest standby file read for `agora status` (each holds one short line).
+const MAX_STATE_FILE: u64 = 4096;
+
+/// One of the standby's files, read as any file another process writes: not through a link, bounded, one line.
+fn read_line(dir: &Path, name: &str) -> Option<String> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&dir.join(name), MAX_STATE_FILE).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(text.lines().next().unwrap_or("").to_string())
+}
+
+/// What the standby's files say, parsed (`agora status`, `agora doctor`); never its database.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Files {
+    /// `state`: what it does, since when, and a detail.
+    pub state: Option<(String, u64, String)>,
+    /// `acked`: the last position it committed and when.
+    pub acked: Option<(u64, u64)>,
+    /// `revoked`: since when the hub says this machine was removed.
+    pub revoked: Option<u64>,
+    /// `deleted`: when the copy was deleted and who signed the withdrawal.
+    pub withdrawn: Option<(u64, String)>,
+}
+
+impl Files {
+    pub fn read(dir: &Path) -> Self {
+        let words = |name: &str| {
+            read_line(dir, name)
+                .map(|l| l.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        };
+        let num = |w: Option<&String>| w.and_then(|v| v.parse::<u64>().ok());
+        let state = words(STATE_FILE).and_then(|w| {
+            let word = w.first()?.clone();
+            Some((
+                word,
+                num(w.get(1))?,
+                w.get(2..).map(|d| d.join(" ")).unwrap_or_default(),
+            ))
+        });
+        let acked = words(ACKED_FILE).and_then(|w| Some((num(w.first())?, num(w.get(2))?)));
+        let revoked =
+            words(REVOKED_FILE).and_then(|w| (w.first()? == "revoked").then(|| num(w.get(1)))?);
+        let withdrawn = words(DELETED_FILE).and_then(|w| {
+            (w.first()? == "withdrawn").then(|| Some((num(w.get(1))?, w.get(2)?.clone())))?
+        });
+        Self {
+            state,
+            acked,
+            revoked,
+            withdrawn,
+        }
+    }
+}
+
+fn seconds_since(at_ms: u64, now_ms: u64) -> i64 {
+    i64::try_from(now_ms.saturating_sub(at_ms) / 1000).unwrap_or(i64::MAX)
+}
+
+/// The standby's line in `agora status`, from its files. Its words come from the hub only as a code (`detail`), cleaned of anything
+/// that could move the terminal.
+pub fn status_line(say: &Say, dir: &Path, running: bool, now_ms: u64) -> String {
+    line_of(say, &Files::read(dir), dir, running, now_ms)
+}
+
+fn line_of(say: &Say, f: &Files, dir: &Path, running: bool, now_ms: u64) -> String {
+    let clean = |t: &str| agora_node::device_trust::shown(t, 64);
+    let dir_arg = || ("dir", dir.display().to_string().into());
+    if let Some(since) = f.revoked {
+        return say.text(
+            key!("status-standby-revoked"),
+            &[("seconds", seconds_since(since, now_ms).into()), dir_arg()],
+        );
+    }
+    // Stopped: what it last said is no longer so (a withdrawal's deletion still is).
+    if !running && f.withdrawn.is_none() {
+        return say.text(key!("status-standby-stopped"), &[]);
+    }
+    let Some((word, since, detail)) = f.state.as_ref() else {
+        return say.text(key!("status-standby-not-started"), &[]);
+    };
+    let ago = seconds_since(*since, now_ms);
+    match word.as_str() {
+        "following" => match f.acked {
+            Some((pos, at)) => say.text(
+                key!("status-standby-following"),
+                &[
+                    ("pos", i64::try_from(pos).unwrap_or(i64::MAX).into()),
+                    ("seconds", seconds_since(at, now_ms).into()),
+                ],
+            ),
+            None => say.text(
+                key!("status-standby-following-first"),
+                &[("seconds", ago.into())],
+            ),
+        },
+        "withdrawn" => {
+            let (at, device) = f.withdrawn.clone().unwrap_or((*since, detail.clone()));
+            say.text(
+                key!("status-standby-withdrawn"),
+                &[
+                    ("seconds", seconds_since(at, now_ms).into()),
+                    ("device", clean(&device).into()),
+                ],
+            )
+        }
+        "connecting" | "down" | "no_link" => say.text(
+            key!("status-standby-down"),
+            &[("seconds", ago.into()), ("detail", clean(word).into())],
+        ),
+        "diverged" | "diverged_kept" => say.text(
+            key!("status-standby-diverged"),
+            &[("seconds", ago.into()), ("detail", clean(detail).into())],
+        ),
+        "copy_unwritable" | "copy_unreadable" => say.text(
+            key!("status-standby-copy-broken"),
+            &[("seconds", ago.into()), dir_arg()],
+        ),
+        // A refusal (by its code), another group, an older epoch, too much, a replayed withdrawal: the copy is kept.
+        _ => {
+            let code = if word == "refused" {
+                detail.as_str()
+            } else {
+                word.as_str()
+            };
+            say.text(
+                key!("status-standby-refused"),
+                &[("seconds", ago.into()), ("code", clean(code).into())],
+            )
+        }
+    }
+}
+
+/// `agora doctor`: a standby whose copy the hub said was revoked (kept, for the owner to remove), one refused for another schema (an
+/// update fixes it), and one that cannot write its copy.
+pub fn doctor_checks(dir: &Path) -> Vec<agora_node::doctor::Check> {
+    use agora_node::doctor::{Check, Status};
+    let f = Files::read(dir);
+    let mut out = Vec::new();
+    let check = |id, status, detail: String| Check {
+        id,
+        status,
+        detail,
+        args: vec![],
+    };
+    if f.revoked.is_some() {
+        out.push(check(
+            "standby-revoked",
+            Status::Warn,
+            dir.display().to_string(),
+        ));
+    }
+    match f.state.as_ref().map(|(w, _, d)| (w.as_str(), d.as_str())) {
+        Some(("refused", code)) if code == agora_protocol::ErrorCode::HubStandbySchema.as_str() => {
+            out.push(check("standby-schema", Status::Fail, String::new()));
+        }
+        Some(("copy_unwritable" | "copy_unreadable", _)) => {
+            out.push(check(
+                "standby-copy-broken",
+                Status::Fail,
+                dir.display().to_string(),
+            ));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// `agora hub standby enable`: this machine keeps a standby copy from now on, started now and with Agora (a role of the machine,
+/// `machine.toml`). Refused on the hub's own machine, and on a machine whose node has not joined a hub.
+pub fn enable(say: &Say, o: &Opts) -> ExitCode {
+    let h = crate::home();
+    if crate::hubcli::hub_dir(o).is_dir() {
+        say.err(key!("cli-standby-enable-hub-here"), &[]);
+        return ExitCode::from(1);
+    }
+    if !crate::hubcli::link_dir().join("node-id").exists() {
+        say.err(key!("cli-standby-enable-not-joined"), &[]);
+        return ExitCode::from(1);
+    }
+    // A machine whose node joined without the front door (`agora node enroll`) has no machine file yet: the one `agora join` writes (it
+    // runs the node), with the standby.
+    let mut m = crate::frontdoor::load(&h).unwrap_or_else(|| crate::frontdoor::Machine::joined(&h));
+    if !m.has("standby") {
+        m.roles.push("standby".into());
+        if let Err(e) = crate::frontdoor::save(&h, &m) {
+            say.err(
+                key!("cli-standby-run-failed"),
+                &[("reason", e.to_string().into())],
+            );
+            return ExitCode::from(1);
+        }
+    }
+    // With Agora started at login, the standby is too: its own service alone (the others stay exactly as they are).
+    let code = if crate::servicecmd::any_registered() {
+        crate::servicecmd::install_role(say, &h, crate::frontdoor::Role::Standby)
+    } else {
+        ExitCode::SUCCESS
+    };
+    // The folders `agora` makes before it starts a role.
+    for d in ["logs", "run"] {
+        if let Err(e) = std::fs::create_dir_all(h.join(d)) {
+            say.err(
+                key!("cli-standby-run-failed"),
+                &[("reason", e.to_string().into())],
+            );
+            return ExitCode::from(1);
+        }
+    }
+    if let Err(c) = crate::frontdoor::ensure(say, &h, &m, crate::frontdoor::Role::Standby, None) {
+        return c;
+    }
+    say.out(
+        key!("cli-standby-enabled"),
+        &[("dir", standby_dir().display().to_string().into())],
+    );
+    code
+}
+
+/// The person's yes to deleting the copy: `--yes`, or a yes typed in a terminal (any case). `None`: no terminal to ask in and no
+/// `--yes` (nothing may happen then).
+fn delete_confirmed(say: &Say, o: &Opts, dir: &Path) -> Option<bool> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if o.yes {
+        return Some(true);
+    }
+    if !std::io::stdin().is_terminal() {
+        return None;
+    }
+    print!(
+        "{} ",
+        say.text(
+            key!("cli-standby-delete-ask"),
+            &[("dir", dir.display().to_string().into())]
+        )
+    );
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().lock().read_line(&mut answer);
+    Some(matches!(
+        answer.trim().to_lowercase().as_str(),
+        "y" | "yes" | "e" | "evet"
+    ))
+}
+
+/// `agora hub standby disable [--delete-copy [--yes]]`: this machine no longer keeps a standby copy: stopped, out of its login service
+/// and `machine.toml`. The copy is kept and its folder named, unless `--delete-copy` (the owner's own act on this machine, asked
+/// first or `--yes`). When the standby cannot be stopped or its service removed, nothing more changes: the role stays listed and the
+/// copy stays (it may still be written).
+pub fn disable(say: &Say, o: &Opts, delete_copy: bool) -> ExitCode {
+    let h = crate::home();
+    let dir = standby_dir();
+    let dir_arg = || ("dir", dir.display().to_string().into());
+    // The yes first: a refusal (exit 2) means nothing happened.
+    let delete = if delete_copy {
+        match delete_confirmed(say, o, &dir) {
+            None => {
+                say.err(key!("cli-standby-delete-needs-yes"), &[]);
+                return ExitCode::from(2);
+            }
+            Some(yes) => yes,
+        }
+    } else {
+        false
+    };
+    let mut code = ExitCode::SUCCESS;
+    if let Some(mut m) = crate::frontdoor::load(&h).filter(|m| m.has("standby")) {
+        let removed =
+            crate::servicecmd::remove_role(say, &h, &m, crate::frontdoor::Role::Standby, &mut code);
+        let mut stopped = ExitCode::SUCCESS;
+        crate::frontdoor::stop_role(
+            say,
+            &h,
+            Some(&m),
+            crate::frontdoor::Role::Standby,
+            &mut stopped,
+        );
+        if removed == crate::servicecmd::Removed::Failed || stopped != ExitCode::SUCCESS {
+            say.err(key!("cli-standby-disable-incomplete"), &[]);
+            return ExitCode::from(1);
+        }
+        m.roles.retain(|r| r != "standby");
+        if let Err(e) = crate::frontdoor::save(&h, &m) {
+            say.err(
+                key!("cli-standby-run-failed"),
+                &[("reason", e.to_string().into())],
+            );
+            return ExitCode::from(1);
+        }
+    }
+    // The standby's own folder, looked at before anything in it is touched: a real folder, none at all (nothing to clean or delete),
+    // or something else (a link, a file), which is never written or deleted through.
+    let folder = match std::fs::symlink_metadata(&dir) {
+        Ok(m) if m.is_dir() => Some(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        _ => Some(false),
+    };
+    if folder == Some(true) {
+        // What the stopped standby last said would only mislead `agora status` and `agora doctor` from now on.
+        for name in [STATE_FILE, ACKED_FILE] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+    }
+    say.out(key!("cli-standby-disabled"), &[]);
+    if !delete {
+        if folder == Some(true) && dir.join(standby_copy::COPY_FILE).exists() {
+            say.out(key!("cli-standby-copy-kept"), &[dir_arg()]);
+        }
+        return code;
+    }
+    match folder {
+        None => code,
+        Some(false) => {
+            say.err(
+                key!("cli-standby-run-failed"),
+                &[("reason", dir.display().to_string().into())],
+            );
+            ExitCode::from(1)
+        }
+        Some(true) => {
+            standby_copy::delete(&dir);
+            let _ = std::fs::remove_file(dir.join(REVOKED_FILE));
+            say.out(key!("cli-standby-copy-deleted"), &[dir_arg()]);
+            code
+        }
+    }
+}
+
 pub fn run(say: &Say, o: &Opts) -> ExitCode {
     let dir = standby_dir();
     if let Err(e) = agora_platform::ensure_private_dir(&dir) {
@@ -399,6 +726,140 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    fn say(lang: &str) -> Say {
+        Say(agora_i18n::Catalog::for_locale(lang))
+    }
+
+    /// `agora status`'s standby line, from its files only, for each state it can be in; the hub's code is cleaned before it is shown.
+    /// Printed with `--nocapture` (the review pastes them).
+    #[test]
+    fn the_status_line_says_each_state() {
+        let dir = scratch("status");
+        let now = 1_000_000_000;
+        let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        let clear = || {
+            for n in [STATE_FILE, ACKED_FILE, REVOKED_FILE, DELETED_FILE] {
+                let _ = std::fs::remove_file(dir.join(n));
+            }
+        };
+        let mut seen = Vec::new();
+        for (lang, check) in [("en", true), ("tr", false)] {
+            let mut line = |files: &[(&str, &str)], want: &str| {
+                clear();
+                for (n, t) in files {
+                    write(n, t);
+                }
+                let l = status_line(&say(lang), &dir, true, now);
+                println!("STATUS[{lang}] {l}");
+                if check {
+                    assert!(l.contains(want), "{l}");
+                }
+                seen.push(l);
+            };
+            line(&[], "not started");
+            line(
+                &[
+                    (STATE_FILE, "following 999990000 wss://h\n"),
+                    (ACKED_FILE, "4242 7 999998000\n"),
+                ],
+                "position 4242 committed 2 s ago",
+            );
+            line(
+                &[(STATE_FILE, "following 999990000 wss://h\n")],
+                "nothing committed yet",
+            );
+            line(
+                &[(STATE_FILE, "down 999940000 closed\n")],
+                "not connected for 60 s (down)",
+            );
+            line(
+                &[(STATE_FILE, "refused 999400000 hub.standby_not_allowed\n")],
+                "(hub.standby_not_allowed); the copy is kept",
+            );
+            line(&[(STATE_FILE, "other_group 999400000 \n")], "(other_group)");
+            line(
+                &[(STATE_FILE, "withdrawal_replayed 999400000 \n")],
+                "(withdrawal_replayed)",
+            );
+            line(
+                &[
+                    (STATE_FILE, "revoked 999000000 \n"),
+                    (REVOKED_FILE, "revoked 999000000\n"),
+                ],
+                "removed; the copy is kept in",
+            );
+            line(
+                &[
+                    (STATE_FILE, "withdrawn 990000000 tui-1\n"),
+                    (DELETED_FILE, "withdrawn 990000000 tui-1 2\n"),
+                ],
+                "deleted 10000 s ago; the owner withdrew",
+            );
+            line(
+                &[(STATE_FILE, "diverged 999999000 digest\n")],
+                "did not take what the hub sent 1 s ago (digest)",
+            );
+            line(
+                &[(STATE_FILE, "copy_unwritable 999999000 \n")],
+                "could not be read or written",
+            );
+            line(&[(STATE_FILE, "refused 999999000 \u{1b}[2Jevil\n")], "evil");
+        }
+        assert!(
+            seen.iter().all(|l| !l.contains('\u{1b}')),
+            "the hub's code is cleaned"
+        );
+        // Not running: what it last said is no longer so; a withdrawal's deletion still is.
+        clear();
+        write(STATE_FILE, "following 999990000 wss://h\n");
+        write(ACKED_FILE, "4242 7 999998000\n");
+        assert_eq!(
+            status_line(&say("en"), &dir, false, now),
+            "Standby copy: not running."
+        );
+        clear();
+        write(STATE_FILE, "withdrawn 990000000 tui-1\n");
+        write(DELETED_FILE, "withdrawn 990000000 tui-1 2\n");
+        assert!(status_line(&say("en"), &dir, false, now).contains("the owner withdrew"));
+        // A file through a link, or too long, says nothing (as when it is missing).
+        clear();
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere");
+            std::fs::write(&elsewhere, "following 1 x\n").unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join(STATE_FILE)).unwrap();
+            assert!(status_line(&say("en"), &dir, true, now).contains("not started"));
+            std::fs::remove_file(dir.join(STATE_FILE)).unwrap();
+        }
+        write(STATE_FILE, &"x".repeat(10_000));
+        assert!(status_line(&say("en"), &dir, true, now).contains("not started"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `agora doctor`: a revoked machine's kept copy warns; another schema and an unwritable copy fail; a following standby says nothing.
+    #[test]
+    fn doctor_names_what_needs_the_owner() {
+        use agora_node::doctor::Status;
+        let dir = scratch("doctor");
+        let ids = |dir: &Path| {
+            doctor_checks(dir)
+                .into_iter()
+                .map(|c| (c.id, c.status))
+                .collect::<Vec<_>>()
+        };
+        assert!(ids(&dir).is_empty());
+        std::fs::write(dir.join(STATE_FILE), "following 1 x\n").unwrap();
+        assert!(ids(&dir).is_empty());
+        std::fs::write(dir.join(REVOKED_FILE), "revoked 5\n").unwrap();
+        assert_eq!(ids(&dir), vec![("standby-revoked", Status::Warn)]);
+        std::fs::remove_file(dir.join(REVOKED_FILE)).unwrap();
+        std::fs::write(dir.join(STATE_FILE), "refused 1 hub.standby_schema\n").unwrap();
+        assert_eq!(ids(&dir), vec![("standby-schema", Status::Fail)]);
+        std::fs::write(dir.join(STATE_FILE), "copy_unwritable 1 \n").unwrap();
+        assert_eq!(ids(&dir), vec![("standby-copy-broken", Status::Fail)]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A copy that diverged is moved aside, one kept: the next one replaces it, and nothing else of the copy stays.

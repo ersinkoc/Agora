@@ -390,3 +390,166 @@ fn standby_cost() {
     drop(standby);
     let _ = std::fs::remove_dir_all(&s.root);
 }
+
+/// Commands run as the standby machine with no login service anywhere: a scratch `HOME` and `XDG_CONFIG_HOME`, and a fake `systemctl`
+/// first on `PATH` that knows no unit. The real systemctl and the user's own services are never reached.
+fn isolated(s: &Setup, args: &[&str]) -> (bool, String) {
+    let fake = s.root.join("fake-bin");
+    std::fs::create_dir_all(&fake).unwrap();
+    let ctl = fake.join("systemctl");
+    if !ctl.exists() {
+        std::fs::write(&ctl, "#!/bin/sh\necho not-found\nexit 1\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let path = format!(
+        "{}:{}",
+        fake.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let out = agora(&s.laptop, args)
+        .env("PATH", path)
+        .env("HOME", s.root.join("fake-home"))
+        .env("XDG_CONFIG_HOME", s.root.join("fake-config"))
+        .env("AGORA_STANDBY_RETRY_MS", "300")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr),
+    )
+}
+
+/// ADR-0086 step 4 (t-947 slice 4c2): the standby is a role of the machine. `enable` lists it in `machine.toml` and starts it under its
+/// supervisor; `agora status` says how it follows, from its files; `agora down` stops it; `enable` again starts it; `disable` stops it,
+/// takes it out and keeps the copy (naming its folder); `--delete-copy --yes` deletes the copy. The hub's own machine cannot enable it.
+#[test]
+fn the_standby_is_a_role_of_the_machine() {
+    let s = setup("role");
+    let hub_db = s.hub_dir.join("hub.db");
+    let dir = s.laptop.join("standby");
+    let copy = dir.join("standby.db");
+    let caught_up = || {
+        max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+            && max(&copy, "SELECT MAX(id) FROM audit") == max(&hub_db, "SELECT MAX(id) FROM audit")
+    };
+    let lock = s.laptop.join("run").join("standby.lock");
+    // Alive as `agora` itself tells: the lock's process with the start time it wrote (any system, not only one with `/proc`).
+    let running = || {
+        std::fs::read_to_string(&lock).ok().is_some_and(|t| {
+            let mut w = t.split_whitespace();
+            match (
+                w.next().and_then(|p| p.parse::<u32>().ok()),
+                w.next().and_then(|s| s.parse::<u64>().ok()),
+            ) {
+                (Some(pid), Some(start)) => agora_platform::process_start_time(pid) == Some(start),
+                _ => false,
+            }
+        })
+    };
+
+    let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    assert!(out.contains("now keeps a standby copy"), "{out}");
+    // A machine that joined with `agora node enroll` gets the machine file `agora join` writes (it runs the node), with the standby.
+    let machine = std::fs::read_to_string(s.laptop.join("machine.toml")).unwrap();
+    assert!(
+        machine.contains("\"standby\"") && machine.contains("\"node\""),
+        "{machine}"
+    );
+    wait("the copy catching up", Duration::from_secs(30), caught_up);
+    assert!(running());
+    let (_, out) = isolated(&s, &["status"]);
+    assert!(out.contains("Standby copy: following the hub"), "{out}");
+    assert!(out.contains("standby copy"), "the role is named: {out}");
+
+    let (ok, out) = isolated(&s, &["down"]);
+    assert!(ok, "{out}");
+    wait("the standby stopped", Duration::from_secs(15), || {
+        !running()
+    });
+    let (_, out) = isolated(&s, &["status"]);
+    assert!(
+        out.contains("Standby copy: not running.") && !out.contains("following the hub"),
+        "{out}"
+    );
+    let (ok, out) = isolated(&s, &["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    wait(
+        "the standby started again",
+        Duration::from_secs(15),
+        running,
+    );
+
+    // Deleting needs a yes: without a terminal and without --yes it is refused, and nothing happened (still listed and running).
+    let (ok, out) = isolated(&s, &["hub", "standby", "disable", "--delete-copy"]);
+    assert!(!ok && out.contains("needs a yes"), "{out}");
+    assert!(running(), "nothing happened");
+    assert!(std::fs::read_to_string(s.laptop.join("machine.toml"))
+        .unwrap()
+        .contains("\"standby\""));
+
+    let (ok, out) = isolated(&s, &["hub", "standby", "disable"]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("no longer keeps a standby copy") && out.contains("Its last copy is kept in"),
+        "{out}"
+    );
+    wait("the standby stopped", Duration::from_secs(15), || {
+        !running()
+    });
+    let machine = std::fs::read_to_string(s.laptop.join("machine.toml")).unwrap();
+    assert!(
+        !machine.contains("\"standby\"") && machine.contains("\"node\""),
+        "{machine}"
+    );
+    assert!(copy.exists(), "disable keeps the copy");
+    assert!(
+        !dir.join("state").exists(),
+        "what it last said goes with it"
+    );
+    // A supervisor started for a role the machine no longer lists (a login service left behind) refuses.
+    let out = agora(
+        &s.laptop,
+        &["supervise", "standby", "--home", s.laptop.to_str().unwrap()],
+    )
+    .output()
+    .unwrap();
+    let text = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        !out.status.success() && text.contains("no longer keeps a standby copy"),
+        "{text}"
+    );
+    let (ok, out) = isolated(&s, &["hub", "standby", "disable", "--delete-copy", "--yes"]);
+    assert!(ok && out.contains("was deleted"), "{out}");
+    assert!(!copy.exists());
+    // No standby folder at all: nothing to delete, and that is not a failure.
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (ok, out) = isolated(&s, &["hub", "standby", "disable", "--delete-copy", "--yes"]);
+    assert!(ok, "{out}");
+
+    // The hub's own machine: no standby of itself.
+    let out = agora(
+        &s.hub_home,
+        &[
+            "hub",
+            "standby",
+            "enable",
+            "--hub-dir",
+            s.hub_dir.to_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stderr).into_owned() + &String::from_utf8_lossy(&out.stdout);
+    assert!(
+        !out.status.success() && text.contains("runs the hub itself"),
+        "{text}"
+    );
+    let _ = std::fs::remove_dir_all(&s.root);
+}

@@ -35,7 +35,7 @@ cli-usage =
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
       agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
-      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run
+      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run | enable | disable [--delete-copy [--yes]]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install NAME [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DIR]
@@ -190,6 +190,9 @@ doctor-env-passed = The node's policy passes these variables on to agents: { $de
 doctor-data-dir = The data folder is writable: { $detail }
 doctor-data-dir-unwritable = The data folder cannot be written: { $detail }
 doctor-node = A node is running at { $detail }.
+doctor-standby-revoked = The hub says this machine was removed from it, and this machine still keeps a standby copy in { $detail }. It is kept on purpose (a hub cannot make it delete it); remove the folder by hand if it should go.
+doctor-standby-schema = The hub does not serve this machine's standby copy: its Agora writes another format. Update Agora on this machine.
+doctor-standby-copy-broken = The standby copy in { $detail } cannot be read or written. Check the folder and the free space.
 doctor-node-not-running = No node is running at { $detail }. Start one with "agora node run".
 doctor-manifests = { $detail ->
         [one] 1 agent description loaded.
@@ -443,6 +446,15 @@ cli-standby-run-diverged = The standby copy did not take what the hub sent ({ $r
 cli-standby-run-withdrawn = The owner withdrew this machine's permission to keep a standby copy (signed by { $device }). The copy was deleted.
 cli-standby-run-revoked = The hub says this machine was removed from it. The standby copy was kept, not deleted: remove the standby folder by hand if it should go.
 cli-standby-run-refused = The hub does not serve this machine's standby copy now ({ $code }). The copy is kept; asking again in 10 minutes.
+cli-standby-enable-hub-here = This machine runs the hub itself, so it cannot keep a standby copy of it. Enable the standby on another machine that joined this hub.
+cli-standby-enable-not-joined = This machine has not joined a hub yet (`agora join`), so there is no hub to keep a copy of.
+cli-standby-enabled = This machine now keeps a standby copy of the hub, in { $dir }, started with Agora. The owner allows it on the hub with `agora hub standby allow`.
+cli-standby-disabled = This machine no longer keeps a standby copy.
+cli-standby-copy-kept = Its last copy is kept in { $dir }. Delete it with `agora hub standby disable --delete-copy`, or remove the folder by hand.
+cli-standby-delete-needs-yes = Deleting the copy needs a yes: run it in a terminal, or add --yes.
+cli-standby-delete-ask = Delete the standby copy in { $dir }? It cannot be brought back. [y/N]
+cli-standby-copy-deleted = The standby copy in { $dir } was deleted.
+cli-standby-disable-incomplete = The standby copy could not be stopped or its login service removed, so nothing else was changed: it stays listed and its copy stays. See the lines above, then try again.
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }
 # ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.
@@ -745,6 +757,7 @@ frontdoor-lock-unsafe = { $path } (or its folder) is a link, a second name of an
 frontdoor-lock-not-yours = { $path } (or its folder) belongs to another user, so Agora did not use it. Remove it, or give it back to your user.
 frontdoor-role-hub = hub
 frontdoor-role-node = node
+frontdoor-role-standby = standby copy
 frontdoor-starting = Starting the { $role }…
 frontdoor-in-job = The { $role } could not leave the job of the terminal that started it, so it ends when that terminal closes. Start `agora` from a terminal outside that job (or a service) to keep it running.
 frontdoor-not-ready = The { $role } did not start within { $seconds } s. What it wrote is in { $log }
@@ -757,6 +770,16 @@ status-machine = This machine's Agora ({ $path }); interface: { $ui }
 status-running = The { $role } is running (process { $pid }, version { $version })
 status-running-supervised = The { $role } is running (process { $pid }, version { $version }; its supervisor is process { $supervisor })
 status-running-other = The { $role } is running (it was not started by `agora`)
+status-standby-not-started = Standby copy: not started yet.
+status-standby-stopped = Standby copy: not running.
+status-standby-following = Standby copy: following the hub; position { $pos } committed { $seconds } s ago.
+status-standby-following-first = Standby copy: connected { $seconds } s ago; nothing committed yet.
+status-standby-down = Standby copy: not connected for { $seconds } s ({ $detail }); dialling again.
+status-standby-refused = Standby copy: the hub has not served it for { $seconds } s ({ $code }); the copy is kept, asked again every 10 minutes.
+status-standby-revoked = Standby copy: the hub said { $seconds } s ago that this machine was removed; the copy is kept in { $dir }. Remove it by hand if it should go.
+status-standby-withdrawn = Standby copy: deleted { $seconds } s ago; the owner withdrew this machine's permission (signed by { $device }).
+status-standby-diverged = Standby copy: it did not take what the hub sent { $seconds } s ago ({ $detail }); asking again.
+status-standby-copy-broken = Standby copy: it could not be read or written { $seconds } s ago, in { $dir }.
 status-stopped = The { $role } is not running
 status-hub = listens on { $addr }; data folder { $dir }
 status-node-linked = connected to { $hub } as { $id }
@@ -856,6 +879,7 @@ supervise-stopped = Supervisor: the { $role } stopped (exit code 0); it is not s
 supervise-already-running = Supervisor: the { $role } already runs here (it was not started by this supervisor), so another one is not started.
 supervise-lost-lock = Supervisor: the { $role }'s lock no longer names this supervisor (`agora down` ran, or another took over), so the { $role } is not started again.
 supervise-lock-held = Another process (process { $pid }) already looks after the { $role } on this Agora folder; this supervisor ends.
+supervise-standby-not-listed = This machine no longer keeps a standby copy (`agora hub standby disable`), so the standby is not started. Remove its login service with `agora service remove` if one is left.
 status-restarting = The { $role } is not running: it crashed ({ $end }) and its supervisor (process { $pid }) starts it again shortly (restart { $count } of { $max }).
 status-restarts = { $count ->
     [one] restarted once in the last { $window } minutes

@@ -108,6 +108,18 @@ You see `laptop may now keep a standby copy of the hub (permission number 1).` `
 signed it is still one of yours: if you remove that device (or the machine), the permission ends and `list` says so; allow the machine
 again from a device you still have.
 
+Then, on the machine you allowed (it joined this hub with `agora join`):
+```
+agora hub standby enable
+```
+It keeps the copy in its Agora folder (`standby/`), seconds behind the hub, and starts it with Agora (also at login when Agora starts
+there at login). It listens on nothing. `agora status` says how it follows (`Standby copy: following the hub; …`), or why not.
+
+It deletes the copy only when you withdraw the permission (signed by your device, which the machine checks itself). When the hub says
+the machine was removed, or refuses it for another reason, the copy is kept and `agora status` and `agora doctor` say so; remove it by
+hand if it should go. `agora hub standby disable` stops keeping a copy and keeps the last one (it says where);
+`agora hub standby disable --delete-copy` deletes it after asking.
+
 ## If something goes wrong
 
 | You see | Do |
@@ -119,3 +131,5 @@ again from a device you still have.
 | `agora join` ends with "Nothing was saved" | It says why before that. Most often the hub's certificate does not name the address you typed: join with the address `agora pair open` tells you to use, or start the hub on that address with `agora --listen` (step 1) |
 | The hub asks whether to replace a machine of the same name | Answer yes only if you are setting up that same computer again; otherwise join with `agora join ADDRESS --id OTHER-NAME` |
 | The new machine shows **Offline** | On it: `agora status` (is the node running and connected?), then `agora doctor`. On macOS, check the Local Network permission above |
+| `agora hub standby enable` says this machine runs the hub itself | Enable the standby on another machine that joined the hub: a standby of the hub's own machine would be lost with it |
+| `agora status` says the hub has not served the standby copy | Allow the machine on the hub (`agora hub standby allow NAME`); with `hub.standby_schema`, update Agora on this machine |

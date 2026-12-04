@@ -27,7 +27,7 @@ const NAME_PREFIX: &str = env!("CARGO_BIN_NAME");
 
 /// Whether a login service of either role is registered on this machine (any answer the system could not give counts as no).
 pub(crate) fn any_registered() -> bool {
-    [Role::Hub, Role::Node].into_iter().any(|r| {
+    [Role::Hub, Role::Node, Role::Standby].into_iter().any(|r| {
         matches!(
             agora_platform::service_status(&service_name(r)),
             Ok(ServiceState::Installed { .. })
@@ -39,9 +39,9 @@ fn service_name(role: Role) -> String {
     format!("{NAME_PREFIX}-{}", role.name())
 }
 
-/// The roles this machine runs, the hub first.
+/// The roles this machine runs, the hub first and the standby last.
 fn roles(m: &Machine) -> Vec<Role> {
-    [Role::Hub, Role::Node]
+    [Role::Hub, Role::Node, Role::Standby]
         .into_iter()
         .filter(|r| m.has(r.name()))
         .collect()
@@ -212,6 +212,16 @@ pub fn service(say: &Say, op: &str) -> ExitCode {
 }
 
 pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
+    install_roles(say, h, &roles(m))
+}
+
+/// Registers `role`'s login service alone (`agora hub standby enable`: the other roles' services stay exactly as they are, a unit
+/// turned off by hand included).
+pub(crate) fn install_role(say: &Say, h: &Path, role: Role) -> ExitCode {
+    install_roles(say, h, &[role])
+}
+
+fn install_roles(say: &Say, h: &Path, roles: &[Role]) -> ExitCode {
     // Before anything is written (`sudo` would leave root's folders in the user's Agora folder).
     if !may_act(say) {
         return ExitCode::from(1);
@@ -227,7 +237,7 @@ pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
     }
     let mut code = ExitCode::SUCCESS;
     let mut registered = false;
-    for role in roles(m) {
+    for &role in roles {
         let label: Arg = role.label(say).into();
         let spec = match spec(say, h, role) {
             Ok(s) => s,
@@ -394,58 +404,86 @@ pub(crate) fn install(say: &Say, h: &Path, m: &Machine) -> ExitCode {
 
 fn remove(say: &Say, h: &Path, m: &Machine) -> ExitCode {
     let mut code = ExitCode::SUCCESS;
-    // The node first, then the hub, as `agora down`. Ending a Windows task ends only its window host, so each role is stopped through
-    // its lock before its service is removed.
+    // The standby first, then the node, then the hub, as `agora down`. Ending a Windows task ends only its window host, so each role
+    // is stopped through its lock before its service is removed.
     for role in roles(m).into_iter().rev() {
-        let name = service_name(role);
-        let label: Arg = role.label(say).into();
-        // Only a registered service is removed, and only then is its role stopped: `remove` on a machine without one leaves a role
-        // started by hand alone (`agora down` stops that).
-        match agora_platform::service_status(&name) {
-            Ok(ServiceState::NotInstalled) => {
-                say.out(key!("service-none"), &[("role", label)]);
-                continue;
-            }
-            // A unit of the same name made by hand is not Agora's to stop or remove.
-            Ok(ServiceState::Installed { .. }) if !mine(say, &name) => {
-                code = ExitCode::from(1);
-                continue;
-            }
-            Ok(ServiceState::Installed { .. }) => {}
-            Err(e) => {
-                failed(say, key!("service-status-failed"), &name, &e);
-                code = ExitCode::from(1);
-                continue;
-            }
-        }
-        // Drop-ins Agora did not write stay; they are named after the removal.
-        let drop_ins = agora_platform::service_drop_ins(&name).unwrap_or_default();
-        frontdoor::stop_role(say, h, Some(m), role, &mut code);
-        match agora_platform::service_remove(&name) {
-            Ok(true) => {
-                say.out(
-                    key!("service-removed"),
-                    &[("role", label), ("name", name.clone().into())],
-                );
-                let left: Vec<_> = drop_ins
-                    .into_iter()
-                    .filter(|p| std::fs::symlink_metadata(p).is_ok())
-                    .collect();
-                if !left.is_empty() {
-                    say.out(
-                        key!("service-drop-ins-left"),
-                        &[("name", name.into()), ("paths", paths(&left).into())],
-                    );
-                }
-            }
-            Ok(false) => say.out(key!("service-none"), &[("role", label)]),
-            Err(e) => {
-                failed(say, key!("service-remove-failed"), &name, &e);
-                code = ExitCode::from(1);
-            }
-        }
+        let _ = remove_role(say, h, m, role, &mut code);
     }
     code
+}
+
+/// What [`remove_role`] did with a role's login service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Removed {
+    /// None was registered (nothing to do), or Agora's was removed.
+    Gone,
+    /// One of that name that Agora did not write: left as it is.
+    NotMine,
+    /// It could not be asked about or removed: it may still be registered.
+    Failed,
+}
+
+/// Removes `role`'s login service, stopping the role first, when it is registered and Agora's (`agora hub standby disable` removes
+/// the standby's alone).
+pub(crate) fn remove_role(
+    say: &Say,
+    h: &Path,
+    m: &Machine,
+    role: Role,
+    code: &mut ExitCode,
+) -> Removed {
+    let name = service_name(role);
+    let label: Arg = role.label(say).into();
+    // Only a registered service is removed, and only then is its role stopped: `remove` on a machine without one leaves a role
+    // started by hand alone (`agora down` stops that).
+    match agora_platform::service_status(&name) {
+        Ok(ServiceState::NotInstalled) => {
+            say.out(key!("service-none"), &[("role", label)]);
+            return Removed::Gone;
+        }
+        // A unit of the same name made by hand is not Agora's to stop or remove.
+        Ok(ServiceState::Installed { .. }) if !mine(say, &name) => {
+            *code = ExitCode::from(1);
+            return Removed::NotMine;
+        }
+        Ok(ServiceState::Installed { .. }) => {}
+        Err(e) => {
+            failed(say, key!("service-status-failed"), &name, &e);
+            *code = ExitCode::from(1);
+            return Removed::Failed;
+        }
+    }
+    // Drop-ins Agora did not write stay; they are named after the removal.
+    let drop_ins = agora_platform::service_drop_ins(&name).unwrap_or_default();
+    frontdoor::stop_role(say, h, Some(m), role, code);
+    match agora_platform::service_remove(&name) {
+        Ok(true) => {
+            say.out(
+                key!("service-removed"),
+                &[("role", label), ("name", name.clone().into())],
+            );
+            let left: Vec<_> = drop_ins
+                .into_iter()
+                .filter(|p| std::fs::symlink_metadata(p).is_ok())
+                .collect();
+            if !left.is_empty() {
+                say.out(
+                    key!("service-drop-ins-left"),
+                    &[("name", name.into()), ("paths", paths(&left).into())],
+                );
+            }
+            Removed::Gone
+        }
+        Ok(false) => {
+            say.out(key!("service-none"), &[("role", label)]);
+            Removed::Gone
+        }
+        Err(e) => {
+            failed(say, key!("service-remove-failed"), &name, &e);
+            *code = ExitCode::from(1);
+            Removed::Failed
+        }
+    }
 }
 
 fn status(say: &Say, h: &Path, m: &Machine) -> ExitCode {
@@ -529,7 +567,35 @@ mod tests {
     fn each_role_has_its_own_service_named_from_the_binary() {
         assert_eq!(service_name(Role::Node), format!("{NAME_PREFIX}-node"));
         assert_eq!(service_name(Role::Hub), format!("{NAME_PREFIX}-hub"));
+        assert_eq!(
+            service_name(Role::Standby),
+            format!("{NAME_PREFIX}-standby")
+        );
         assert_eq!(NAME_PREFIX, "agora");
+    }
+
+    /// ADR-0086 step 4: a machine that keeps a standby copy gets its own service, the standby's supervisor in the foreground, listed
+    /// last (so `remove` stops it first); one that does not, none.
+    #[test]
+    fn the_standby_gets_a_service_only_where_the_machine_lists_it() {
+        let say = Say(agora_i18n::Catalog::for_locale("en"));
+        let h = std::env::temp_dir().join("agora home");
+        let mut m = frontdoor::Machine::joined(&h);
+        assert_eq!(roles(&m), vec![Role::Node]);
+        m.roles.push("standby".into());
+        assert_eq!(roles(&m), vec![Role::Node, Role::Standby]);
+        let s = spec(&say, &h, Role::Standby).unwrap();
+        let args: Vec<String> = s
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(args[..2], ["supervise".to_string(), "standby".to_string()]);
+        assert_eq!(args.last().map(String::as_str), Some("--log"));
+        assert!(
+            !s.keep_children_on_stop,
+            "the standby has no children to outlive it"
+        );
     }
 
     #[test]

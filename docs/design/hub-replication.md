@@ -323,7 +323,9 @@ Accepted section stays as it is until then:
 2. Schema (section 5) with fixtures; `check-schema`.
 3. The standby grant: window card, `agora hub standby allow|withdraw`, hub storage and audit.
 4. The hub's replication server: snapshot, event stream, table feed (digests), acknowledgements; detach on stall.
-5. The standby process: `agora hub standby run|enable`, `standby.db`, `agora status`.
+5. The standby process: `agora hub standby run|enable`, `standby.db`, `agora status`. **Built** (t-947 slices 4c1, 7edc62d22, and
+   4c2: the standby is a role of the machine beside the hub and the node, started by `agora` and at login, stopped by `agora down`,
+   shown by `agora status` and `agora doctor` from its files only).
 6. Semi-synchronous completion and replication-aware acknowledgements.
 7. `agora hub takeover --from-standby`.
 8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.

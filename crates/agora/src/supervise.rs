@@ -572,6 +572,13 @@ pub fn supervise(say: &Say, word: &str, start: &Start) -> ExitCode {
             return planned(2);
         }
     }
+    // ADR-0086 step 4: the standby runs only while the machine lists it. A login service left registered after `disable` could not remove
+    // it must not keep starting it: refused as a planned exit (0 under a service, which none of the platforms starts again: systemd
+    // `Restart=on-failure`, launchd `KeepAlive { SuccessfulExit = false }`, a Windows task without a restart).
+    if role == Role::Standby && !m.has("standby") {
+        say.err(key!("supervise-standby-not-listed"), &[]);
+        return planned(1);
+    }
     let fail = |e: &dyn std::fmt::Display| {
         say.err(
             key!("frontdoor-failed"),

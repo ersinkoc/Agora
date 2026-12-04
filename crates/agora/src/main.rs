@@ -330,6 +330,8 @@ pub(crate) struct Opts {
     unsigned: bool,
     /// `agora hub audit verify --allow-unlinked`: rows an older Agora wrote without links do not fail the check (during an update).
     allow_unlinked: bool,
+    /// ADR-0086 step 4: `agora hub standby disable --delete-copy`.
+    delete_copy: bool,
     release_url: Option<String>,
     release_key: Option<PathBuf>,
     /// `agora hub releases add VERSION --channel C`: the channel the version must belong to.
@@ -470,6 +472,7 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--refuse-return" => o.refuse_return = true,
             "--unsigned" => o.unsigned = true,
             "--allow-unlinked" => o.allow_unlinked = true,
+            "--delete-copy" => o.delete_copy = true,
             "--release-url" => o.release_url = Some(it.next()?.clone()),
             "--release-key" => o.release_key = Some(it.next()?.into()),
             "--channel" => o.channel = Some(it.next()?.clone()),
@@ -687,6 +690,12 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "standby"] if opts.positional.first().map(String::as_str) == Some("run") => {
             Box::new(standbyrun::run)
         }
+        ["hub", "standby"] if opts.positional.first().map(String::as_str) == Some("enable") => {
+            Box::new(standbyrun::enable)
+        }
+        ["hub", "standby"] if opts.positional.first().map(String::as_str) == Some("disable") => {
+            Box::new(|say, o| standbyrun::disable(say, o, o.delete_copy))
+        }
         // A machine that does not run the hub (no hub folder) gets that said, not the database error these commands would hit.
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
@@ -840,6 +849,10 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     checks.extend(remotecmd::checks(o));
     // ADR-0093: a holder that speaks only link version 1 cannot keep structured agents across a node restart.
     checks.extend(agora_node::doctor::holder_checks(&h));
+    // ADR-0086 step 4: a standby copy kept after the hub said this machine was removed, refused for another schema, or not writable.
+    if frontdoor::load(&h).is_some_and(|m| m.has("standby")) {
+        checks.extend(standbyrun::doctor_checks(&standbyrun::standby_dir()));
+    }
     // ADR-0142 Amendment B: the signed agent list a release brought, and how long it lasts.
     checks.extend(agora_node::doctor::agent_list_checks(
         &h,
@@ -897,6 +910,9 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
             ("signed-detail", _) => key!("doctor-signed-detail"),
             ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
+            ("standby-revoked", _) => key!("doctor-standby-revoked"),
+            ("standby-schema", _) => key!("doctor-standby-schema"),
+            ("standby-copy-broken", _) => key!("doctor-standby-copy-broken"),
             ("cert-node", Status::Ok) => key!("doctor-cert-node"),
             ("cert-node", Status::Warn) => key!("doctor-cert-node-soon"),
             ("cert-node", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-node-unusable"),

@@ -35,7 +35,7 @@ cli-usage =
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
       agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
-      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run
+      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run | enable | disable [--delete-copy [--yes]]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install AD [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DİZİN]
@@ -185,6 +185,9 @@ doctor-env-passed = Düğümün politikası bu değişkenleri ajanlara geçirir:
 doctor-data-dir = Veri klasörüne yazılabiliyor: { $detail }
 doctor-data-dir-unwritable = Veri klasörüne yazılamıyor: { $detail }
 doctor-node = { $detail } adresinde bir düğüm çalışıyor.
+doctor-standby-revoked = Hub, bu makinenin kendisinden kaldırıldığını söylüyor; bu makine yine de { $detail } içinde bir yedek kopya tutuyor. Kopya bilerek tutuluyor (hub ona sildiremez); gitmesi gerekiyorsa klasörü elle kaldırın.
+doctor-standby-schema = Hub bu makinenin yedek kopyasına hizmet vermiyor: bu makinedeki Agora başka bir biçimde yazıyor. Bu makinedeki Agora'yı güncelleyin.
+doctor-standby-copy-broken = { $detail } içindeki yedek kopya okunamıyor ya da yazılamıyor. Klasörü ve boş alanı kontrol edin.
 doctor-node-not-running = { $detail } adresinde çalışan bir düğüm yok. "agora node run" ile başlatın.
 doctor-manifests = { $detail ->
         [one] 1 ajan tanımı yüklendi.
@@ -418,6 +421,15 @@ cli-standby-run-diverged = Yedek kopya hub'ın gönderdiğini almadı ({ $reason
 cli-standby-run-withdrawn = Sahip, bu makinenin yedek kopya tutma iznini geri aldı ({ $device } imzaladı). Kopya silindi.
 cli-standby-run-revoked = Hub, bu makinenin kendisinden kaldırıldığını söylüyor. Yedek kopya silinmedi, tutuldu: gitmesi gerekiyorsa yedek klasörünü elle kaldırın.
 cli-standby-run-refused = Hub şu anda bu makinenin yedek kopyasına hizmet vermiyor ({ $code }). Kopya tutuluyor; 10 dakika sonra yeniden sorulacak.
+cli-standby-enable-hub-here = Bu makine hub'ın kendisini çalıştırıyor, bu yüzden onun yedek kopyasını tutamaz. Yedeği, bu hub'a katılmış başka bir makinede açın.
+cli-standby-enable-not-joined = Bu makine henüz bir hub'a katılmadı (`agora join`), bu yüzden kopyası tutulacak bir hub yok.
+cli-standby-enabled = Bu makine artık hub'ın yedek kopyasını { $dir } içinde tutuyor ve Agora ile birlikte başlatıyor. Sahip buna hub'da `agora hub standby allow` ile izin verir.
+cli-standby-disabled = Bu makine artık yedek kopya tutmuyor.
+cli-standby-copy-kept = Son kopyası { $dir } içinde tutuluyor. `agora hub standby disable --delete-copy` ile silin ya da klasörü elle kaldırın.
+cli-standby-delete-needs-yes = Kopyayı silmek bir onay ister: bir terminalde çalıştırın ya da --yes ekleyin.
+cli-standby-delete-ask = { $dir } içindeki yedek kopya silinsin mi? Geri getirilemez. [e/H]
+cli-standby-copy-deleted = { $dir } içindeki yedek kopya silindi.
+cli-standby-disable-incomplete = Yedek kopya durdurulamadı ya da oturum hizmeti kaldırılamadı, bu yüzden başka hiçbir şey değiştirilmedi: listede kalıyor ve kopyası duruyor. Yukarıdaki satırlara bakın, sonra yeniden deneyin.
 cli-hub-not-here = Bu makine hub çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu hub'ı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Hub sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }
 # ADR-0086 adım 2: `agora hub record`, bu hub'da yürürlükteki hub kaydı.
@@ -720,6 +732,7 @@ frontdoor-lock-unsafe = { $path } (ya da klasörü) bir bağlantı, başka bir d
 frontdoor-lock-not-yours = { $path } (ya da klasörü) başka bir kullanıcıya ait, bu yüzden Agora onu kullanmadı. Kaldırın ya da kullanıcınıza geri verin.
 frontdoor-role-hub = hub
 frontdoor-role-node = node
+frontdoor-role-standby = yedek kopya
 frontdoor-starting = { $role } başlatılıyor…
 frontdoor-in-job = { $role } kendisini başlatan terminalin iş nesnesinden (job) ayrılamadı; bu yüzden o terminal kapanınca o da kapanır. Çalışmaya devam etmesi için `agora` komutunu o işin dışındaki bir terminalden (ya da bir hizmetten) başlatın.
 frontdoor-not-ready = { $role } { $seconds } sn içinde başlamadı. Yazdıkları: { $log }
@@ -732,6 +745,16 @@ status-machine = Bu makinenin Agora'sı ({ $path }); arayüz: { $ui }
 status-running = { $role } çalışıyor (süreç { $pid }, sürüm { $version })
 status-running-supervised = { $role } çalışıyor (süreç { $pid }, sürüm { $version }; gözeticisi süreç { $supervisor })
 status-running-other = { $role } çalışıyor (`agora` tarafından başlatılmadı)
+status-standby-not-started = Yedek kopya: henüz başlamadı.
+status-standby-stopped = Yedek kopya: çalışmıyor.
+status-standby-following = Yedek kopya: hub'ı izliyor; { $pos } konumu { $seconds } sn önce kaydedildi.
+status-standby-following-first = Yedek kopya: { $seconds } sn önce bağlandı; henüz bir şey kaydedilmedi.
+status-standby-down = Yedek kopya: { $seconds } sn'dir bağlı değil ({ $detail }); yeniden bağlanılıyor.
+status-standby-refused = Yedek kopya: hub { $seconds } sn'dir ona hizmet vermiyor ({ $code }); kopya tutuluyor, her 10 dakikada bir yeniden soruluyor.
+status-standby-revoked = Yedek kopya: hub { $seconds } sn önce bu makinenin kaldırıldığını söyledi; kopya { $dir } içinde tutuluyor. Gitmesi gerekiyorsa elle kaldırın.
+status-standby-withdrawn = Yedek kopya: { $seconds } sn önce silindi; sahip bu makinenin iznini geri aldı ({ $device } imzaladı).
+status-standby-diverged = Yedek kopya: { $seconds } sn önce hub'ın gönderdiğini almadı ({ $detail }); yeniden soruluyor.
+status-standby-copy-broken = Yedek kopya: { $seconds } sn önce { $dir } içinde okunamadı ya da yazılamadı.
 status-stopped = { $role } çalışmıyor
 status-hub = dinlediği adres { $addr }; veri klasörü { $dir }
 status-node-linked = { $hub } adresine { $id } olarak bağlı
@@ -825,6 +848,7 @@ supervise-stopped = Gözetici: { $role } durdu (çıkış kodu 0); yeniden başl
 supervise-already-running = Gözetici: { $role } burada zaten çalışıyor (bu gözetici başlatmadı), bu yüzden ikincisi başlatılmıyor.
 supervise-lost-lock = Gözetici: { $role } kilidi artık bu gözeticiyi göstermiyor (`agora down` çalıştı ya da başka biri devraldı), bu yüzden { $role } yeniden başlatılmıyor.
 supervise-lock-held = Bu Agora klasöründe { $role } ile zaten başka bir süreç (süreç { $pid }) ilgileniyor; bu gözetici kapanıyor.
+supervise-standby-not-listed = Bu makine artık yedek kopya tutmuyor (`agora hub standby disable`), bu yüzden yedek başlatılmıyor. Kalan bir oturum hizmeti varsa `agora service remove` ile kaldırın.
 status-restarting = { $role } çalışmıyor: çöktü ({ $end }) ve gözeticisi (süreç { $pid }) onu birazdan yeniden başlatacak ({ $max } yeniden başlatmadan { $count }.).
 status-restarts = son { $window } dakikada { $count } kez yeniden başlatıldı; son çökme: { $end }, { $minutes ->
     [0] bir dakikadan kısa süre önce
