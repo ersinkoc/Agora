@@ -155,7 +155,7 @@ tui-chat-answer-always-only-kept = Alt+A hep izin ver (önce sorar; tek seferlik
 tui-chat-answer-first = Önce isteği cevapla (Alt+Y izin verir, Alt+N reddeder); taslağın duruyor.
 tui-view-asked = ! Bir istek seni bekliyor: cevaplamak için q ile geri dön
 # t-944: needs a native read.
-tui-request-cut = Ajanın isteği çok uzundu, bu yüzden yalnızca başını görüyorsunuz. Yalnızca bu seferlik izin verilebilir, hiçbir zaman her zaman için değil.
+tui-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
 tui-request-answer = y izin verir · n reddeder · başka bir tuş beklemede bırakır
 tui-request-answer-always = y izin verir · A bu oturum boyunca hep izin verir · n reddeder · başka bir tuş beklemede bırakır
 tui-request-answer-always-kept = y izin verir · A hep izin verir (ajan hatırlar) · n reddeder · başka bir tuş beklemede bırakır

@@ -1973,6 +1973,10 @@ node sets. The window's button and the terminal client's key come with the next 
   the node leaves ALWAYS out of `scopes`. A request that offers only ALWAYS under such a policy gets no card: the node announces it and at
   once `ApprovalResolved { approved: false }` with no signer, answers the adapter denied (the agent gets `reject_once` or `cancelled`) and
   adds the conversation notice `approval.always_only_forbidden` (params `action`).
+- **Cut requests (K13).** The node leaves ALWAYS out when the action, detail or ALWAYS label was cut. When only the label was cut,
+  the node ends the card's detail with the existing cut marker (`…`) within 4 KiB, before storing the words a v2 answer signs.
+  Clients use the marker to explain why the request can only be allowed once. Agent text that already ends with `…` also counts as cut.
+  If the adapter offered only ALWAYS, there is no answer to allow and the node denies the request with `adapter.permission_unanswerable`.
 - **The record.** `ApprovalResolved.scope` (6): ALWAYS for an always decision the adapter delivered, ONCE for any other person's decision,
   UNSPECIFIED for one nobody decided. `ChatEntry.permission_always` (21) marks the permission entry of an approved ALWAYS. The new event
   `AgentAlwaysAllowed` (`Event.body` 69, producer `node`: `agent_id`, `approval_id`, `action` cleaned and cut at 120 characters,

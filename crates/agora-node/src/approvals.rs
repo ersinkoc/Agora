@@ -329,18 +329,30 @@ pub fn agent_card_words(redacted: String, max: usize) -> String {
 }
 
 /// K13 (the maintainer, 2026-12-03): whether an agent's request words were cut before the person sees them: by this node
-/// ([`agent_card_words`] ends them with "…") or before it reached the node (the ACP bridge cuts long words the same way). Read from what
-/// the card keeps, so a request whose own words end with "…" counts as cut too: the cautious reading.
-pub fn words_cut(card_words: &str) -> bool {
+/// ([`agent_card_words`] and [`card_text`] end them with "…") or before it reached the node (the ACP bridge cuts long words the same
+/// way). Read from what the card keeps, so a request whose own words end with "…" counts as cut too: the cautious reading.
+fn words_cut(card_words: &str) -> bool {
     card_words.ends_with('\u{2026}')
 }
 
 /// K13: a request whose words were cut is never offered an answer the agent remembers: the person cannot read all of what such an
 /// answer would allow from now on. A cut request that offers a single answer offers only that; one that offers only "always" has
 /// nothing the person could allow and is answered denied at once (`adapter.permission_unanswerable`), as an unsignable one is.
-pub fn raise_cut(raise: Raise, cut: bool) -> Raise {
+/// If only the always label was cut, mark the detail before storing the card so the note survives removal of the label.
+pub fn raise_cut(raise: Raise, action: &str, detail: &mut String) -> Raise {
+    let cut = words_cut(action) || words_cut(detail);
     match raise {
-        Raise::Card(offer) if cut && offer.always.is_some() => {
+        Raise::Card(offer)
+            if offer
+                .always
+                .as_ref()
+                .is_some_and(|a| cut || words_cut(&a.label)) =>
+        {
+            if !cut {
+                let end = detail.floor_char_boundary(MAX_AGENT_DETAIL_BYTES - '…'.len_utf8());
+                detail.truncate(end);
+                detail.push('…');
+            }
             if offer.once {
                 Raise::Card(Offer::once_only())
             } else {
@@ -4988,18 +5000,25 @@ mod tests {
             always: Some(always()),
         });
         assert_eq!(
-            raise_cut(both.clone(), true),
-            Raise::Card(Offer::once_only())
-        );
-        assert_eq!(raise_cut(only.clone(), true), Raise::Unanswerable);
-        assert_eq!(raise_cut(both.clone(), false), both);
-        assert_eq!(raise_cut(only.clone(), false), only);
-        assert_eq!(
-            raise_cut(Raise::Card(Offer::once_only()), true),
+            raise_cut(both.clone(), "Action…", &mut String::new()),
             Raise::Card(Offer::once_only())
         );
         assert_eq!(
-            raise_cut(Raise::AlwaysOnlyForbidden, true),
+            raise_cut(only.clone(), "Action", &mut "Detail…".into()),
+            Raise::Unanswerable
+        );
+        assert_eq!(raise_cut(both.clone(), "", &mut String::new()), both);
+        assert_eq!(raise_cut(only.clone(), "", &mut String::new()), only);
+        assert_eq!(
+            raise_cut(
+                Raise::Card(Offer::once_only()),
+                "Action…",
+                &mut String::new()
+            ),
+            Raise::Card(Offer::once_only())
+        );
+        assert_eq!(
+            raise_cut(Raise::AlwaysOnlyForbidden, "Action…", &mut String::new()),
             Raise::AlwaysOnlyForbidden
         );
         let long = "x".repeat(MAX_AGENT_DETAIL_BYTES + 10);
@@ -5009,5 +5028,39 @@ mod tests {
             MAX_AGENT_DETAIL_BYTES
         )));
         assert!(words_cut("cut by the bridge\u{2026}"));
+    }
+
+    #[test]
+    fn a_cut_always_label_marks_the_card_and_limits_the_offer() {
+        use agora_protocol::v1::ApprovalScope::{Always, Once};
+        let label = "é".repeat(MAX_ALWAYS_LABEL_CHARS + 1);
+        let mut detail = String::from("Details");
+        let offer = raise_for(true, &[Once, Always], &label, "option", true);
+        assert_eq!(
+            raise_cut(offer, "Action", &mut detail),
+            Raise::Card(Offer::once_only())
+        );
+        assert_eq!(detail, "Details…");
+        let offer = raise_for(true, &[Once, Always], &label, "option", true);
+        let mut detail = "é".repeat(MAX_AGENT_DETAIL_BYTES / 2);
+        assert_eq!(
+            raise_cut(offer, "Action", &mut detail),
+            Raise::Card(Offer::once_only())
+        );
+        assert_eq!(
+            detail,
+            format!("{}…", "é".repeat((MAX_AGENT_DETAIL_BYTES - 3) / 2))
+        );
+        assert!(detail.len() <= MAX_AGENT_DETAIL_BYTES);
+        let offer = raise_for(true, &[Always], &label, "option", true);
+        assert_eq!(
+            raise_cut(offer, "Action", &mut String::new()),
+            Raise::Unanswerable
+        );
+        let label = "é".repeat(MAX_ALWAYS_LABEL_CHARS);
+        let offer = raise_for(true, &[Once, Always], &label, "option", true);
+        let mut detail = String::from("Details");
+        assert_eq!(raise_cut(offer.clone(), "Action", &mut detail), offer);
+        assert_eq!(detail, "Details");
     }
 }

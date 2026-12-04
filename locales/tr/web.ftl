@@ -609,7 +609,7 @@ tool-think = Düşünme
 tool-other = Adım
 approval-full-request = İsteğin tamamı
 # t-944: needs a native read.
-approval-request-cut = Ajanın isteği çok uzundu, bu yüzden yalnızca başını görüyorsunuz. Yalnızca bu seferlik izin verilebilir, hiçbir zaman her zaman için değil.
+approval-request-cut = Ajanın isteğinin bir bölümü kısaltıldı. Bu isteğe yalnızca bir defalığına izin verebilirsiniz.
 notice-adapter-turn_failed = Ajanın sırası başarısız oldu (hata { $rpc_code }). Sağlayıcısı isteği reddetmiş olabilir; yeniden deneyin ya da başka bir model seçin. { $stderr_tail }
 notice-adapter-turn_stopped = Ajan sırasını kendisi bitirdi ({ $stop_reason }).
 notice-adapter-turn_empty = Ajan hiçbir şey söylemeden sırasını bitirdi. Sağlayıcısı isteği reddetmiş olabilir. { $stderr_tail }

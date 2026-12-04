@@ -91,8 +91,12 @@ describe('card: the side panel, above a terminal, above a composer', () => {
   it('says plainly when the agent\'s request was cut, and only then', () => {
     act(() => root.render(<ApprovalCard approval={ask({ detail: `${'x'.repeat(4096)}\u2026` })} agent={agent} onResolve={() => {}} />));
     const card = host.querySelector('[data-density="card"]')!;
-    expect(card.querySelector('[data-request-cut]')?.textContent).toBe("The agent's request was too long, so you see only its start. It can only be allowed this once, never always.");
+    expect(card.querySelector('[data-request-cut]')?.textContent).toBe("Part of the agent's request was shortened. You can allow this request only once.");
     expect(buttons(card).map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
+    // The node puts the same marker on the detail when only the always label was cut.
+    act(() => root.render(<ApprovalCard approval={ask({ detail: 'git status\u2026' })} agent={agent} onResolve={() => {}} />));
+    expect(host.querySelector('[data-request-cut]')).not.toBeNull();
+    expect(buttons(host).map((b) => b.textContent)).toEqual(['Deny', 'Allow']);
     act(() => root.render(<ApprovalCard approval={ask()} agent={agent} onResolve={() => {}} />));
     expect(host.querySelector('[data-request-cut]')).toBeNull();
   });

@@ -1,0 +1,1 @@
+- An approval with an “Allow always” label that is too long to show in full loses that option. The web and terminal clients explain that part of the request was shortened (K13).

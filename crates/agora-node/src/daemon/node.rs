@@ -975,7 +975,7 @@ impl Node {
                                     mesh.set_activity(agent, "asking the user");
                                     // G020 follow-up: what the card keeps of the agent's words, secrets replaced first and then
                                     // bounded, so no pending card can outgrow a window's snapshot.
-                                    let agent_words = (
+                                    let mut agent_words = (
                                         crate::approvals::agent_card_words(
                                             chat.redact_text(action),
                                             crate::approvals::MAX_AGENT_ACTION_BYTES,
@@ -1004,8 +1004,8 @@ impl Node {
                                     // K13: a request whose words were cut offers only a single answer (never "always").
                                     let raise = crate::approvals::raise_cut(
                                         raise,
-                                        crate::approvals::words_cut(&agent_words.0)
-                                            || crate::approvals::words_cut(&agent_words.1),
+                                        &agent_words.0,
+                                        &mut agent_words.1,
                                     );
                                     let offer = match raise {
                                         crate::approvals::Raise::Card(offer) => Some(offer),
