@@ -523,18 +523,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. If
   the exit code is 0, the candidate is the fake probe ending on a stdin read error (`read_line` fails on a non-UTF-8 byte): read stdin
   as bytes there.
-- `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
-  [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
-  `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a
-  timeout. Both partition tests later passed on Windows in 22.61 s in
-  [run 47220870028, job 144662449848](https://github.com/ersinkoc/Agora/actions/runs/47220870028/job/144662449848).
-  The earlier failure is intermittent; its cause remains unconfirmed. Board t-941 (WHITE).
-- `apps/web` full `vitest run` on WHITE (Windows 11, white/agent-73, 2026-12-04, at 032a7851b): 23 to 26 tests fail by their 5 s
-  limit (`TestTimeoutError: Test timed out in 5000ms`), a different count each run, in `src/appViewerGates.test.tsx`,
-  `src/keys/palette.test.tsx`, `src/components/reviewFixes.test.tsx`, `src/net/skipApproval.test.ts`,
-  `src/themes/ImportDialog.test.tsx`, `src/themes/ThemeEditor.test.tsx` and a property test in
-  `src/themes/import/convert.test.ts`. The same 7 files run alone pass (97 tests). Load on this machine with every file in
-  parallel, suspected; not seen on the other machines yet. Fix with a proof: a per-file limit or fewer workers on Windows, measured.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
