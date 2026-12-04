@@ -182,7 +182,7 @@ node certificate can carry), in the same log, so live and rebuilt views agree.
 Presence (ADR-0070): the hub also records `NodeLink { node_id, up, reason, generation, last_heard_ms }` as producer `hub`, from
 the certificate-authenticated connection only: `up` with reason `opened` when a node's connection is open after the handshake
 (a first connect or a reconnect; it resets nothing, unlike the node's `NodeOnline`), and `up = false` with `closed`, `silent`
-(nothing for 25 s; the hub closed it) or `replaced` (a newer connection of that node was already registered) when it ends.
+(nothing for 25 s; the hub closed it) or `replaced` (a newer connection of that node was already registered) when it ends. The hub ends a replaced connection itself as soon as the newer one is registered, so a node still talking on it reads the end and dials again.
 `generation` counts the node's connections (1, 2, …, kept across hub restarts); `last_heard_ms` is the hub's clock when it last
 received anything on that connection. A reader takes a machine's `online` from its latest presence fact by log position (this
 event, or `NodeOnline`/`NodeOffline` from an older hub), ignores a `NodeLink` whose generation is below the node's latest `up`,

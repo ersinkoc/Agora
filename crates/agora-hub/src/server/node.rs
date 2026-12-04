@@ -603,7 +603,17 @@ where
                 put(conn, &frame(STREAM_COMMANDS, 1, answer.encode_to_vec()), silence).await?;
                 continue;
             }
-            Some(to_node) = commands.recv() => {
+            to_node = commands.recv() => {
+                // The router let this connection's queue go: a newer connection of the node replaced it. It ends here, so a node
+                // still talking on it reads the end and dials again. Kept open, it streamed events (the machine's last-seen stayed
+                // fresh) while, once the newer connection ended, the router had no link and every view showed the machine offline,
+                // with no command or mesh message reaching it (gmktec-ubuntu, 2026-12-05).
+                let Some(to_node) = to_node else {
+                    // Operational log, not UI text.
+                    crate::log_line!("node replaced: {node_id}");
+                    let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
+                    return Ok(());
+                };
                 match to_node {
                     crate::router::ToNode::Command { request, reply, stream } => {
                         load.queued.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);

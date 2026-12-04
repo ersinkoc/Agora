@@ -325,6 +325,51 @@ async fn a_replaced_connection_ending_late_does_not_record_the_node_offline() {
     assert!(!st.hub.view().0.nodes["laptop"].online);
 }
 
+/// A connection a newer one replaced is ended by the hub. Kept open, a node still talking on it streamed events (its last-seen stayed
+/// fresh) while, once the newer connection ended, the router had no link: the machine showed offline and no command or mesh message
+/// reached it until the node restarted (gmktec-ubuntu, 2026-12-05). Ended, the node reads the end and dials again.
+#[tokio::test]
+async fn a_replaced_connection_is_ended_so_the_node_dials_again() {
+    let st = state(None);
+    let (mut old, old_task) = node_conn(&st, "laptop").await;
+    let from = handshake(&mut old).await.from_seq;
+    old.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("laptop", from, online("laptop")),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(next_ack(&mut old).await, from);
+    let (mut new, new_task) = node_conn(&st, "laptop").await;
+    handshake(&mut new).await;
+    // The old connection reads its end (whatever it was sent before it), within the bound.
+    let ended = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match old.recv().await {
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return,
+            }
+        }
+    })
+    .await;
+    assert!(ended.is_ok(), "the hub ends the replaced connection");
+    old_task.await.unwrap();
+    assert!(st.hub.router().is_connected("laptop"));
+    assert!(st.hub.view().0.nodes["laptop"].online);
+    assert_eq!(
+        links(&st, "laptop"),
+        vec![
+            (true, v1::NodeLinkReason::Opened, 1),
+            (true, v1::NodeLinkReason::Opened, 2),
+            (false, v1::NodeLinkReason::Replaced, 1),
+        ]
+    );
+    new.close().await;
+    new_task.await.unwrap();
+    assert!(!st.hub.view().0.nodes["laptop"].online);
+}
+
 /// ADR-0070: a node whose connection ended and that dials again is online again by itself, with no reset of what it runs (a link
 /// that goes down and up is not a process start, so no `NodeOnline` is needed or sent).
 #[tokio::test]
