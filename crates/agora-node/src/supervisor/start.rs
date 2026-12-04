@@ -391,12 +391,20 @@ impl Supervisor {
             let launched = self
                 .launch_account(&id, &project.to_string(), &req.kind)
                 .and_then(|account| {
-                    let (profile, file) = self.adapter_sandbox(
+                    // M8.4: given here, so a start that fails below drops them with the rest (the abort hook).
+                    let skills = self.adapter_skills(
+                        &id,
+                        &project.to_string(),
+                        &req.kind,
+                        config::SharedLaunch::Fresh,
+                    );
+                    let (profile, file) = self.adapter_sandbox_with(
                         &project.to_string(),
                         &req.kind,
                         &worktree,
                         &spec.command[0],
                         account.as_ref(),
+                        skills.as_ref(),
                     )?;
                     let runner = self.runner_folder(&req.kind, &id)?;
                     launch_adapter(
@@ -408,7 +416,10 @@ impl Supervisor {
                         None,
                         profile,
                         mesh.as_ref(),
-                        self.credential_vars(&req.kind, account.as_ref()),
+                        config::AdapterSkills::add_to(
+                            skills.as_ref(),
+                            self.credential_vars(&req.kind, account.as_ref()),
+                        ),
                         folder,
                         file,
                         runner.as_deref(),
@@ -809,12 +820,16 @@ impl Supervisor {
         let result = self
             .launch_account(&id, &project, &req.kind)
             .and_then(|account| {
-                let (profile, file) = self.adapter_sandbox(
+                // M8.4: given here, so a start that fails below drops them with the rest (`abandon`).
+                let skills =
+                    self.adapter_skills(&id, &project, &req.kind, config::SharedLaunch::Fresh);
+                let (profile, file) = self.adapter_sandbox_with(
                     &project,
                     &req.kind,
                     &worktree,
                     &spec.command[0],
                     account.as_ref(),
+                    skills.as_ref(),
                 )?;
                 let runner = self.runner_folder(&req.kind, &id)?;
                 launch_adapter(
@@ -826,7 +841,10 @@ impl Supervisor {
                     None,
                     profile,
                     mesh.as_ref(),
-                    self.credential_vars(&req.kind, account.as_ref()),
+                    config::AdapterSkills::add_to(
+                        skills.as_ref(),
+                        self.credential_vars(&req.kind, account.as_ref()),
+                    ),
                     None,
                     file,
                     runner.as_deref(),

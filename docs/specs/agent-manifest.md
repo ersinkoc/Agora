@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -128,6 +128,13 @@ format = "json"                         # only json for now
 # when the agent ends. A kind without it gets no shared skill. Placeholder: {skills_dir}.
 # layout = "claude_plugin"                   # `.claude-plugin/plugin.json` ({"name":"shared-with-agents"}) and `skills/<name>/<files>`
 # flag = ["--plugin-dir", "{skills_dir}"]
+# A kind started through an adapter (`[adapter]` or `[structured]`) has no command line of its own: it names a variable instead of
+# `flag` (min_engine 17), one of a closed list in the engine, each with its layout. The node sets it to the folder when the agent gets
+# a skill. The manifest may not set that variable itself (`[adapter]`/`[structured.acp]` env, `[accounts] credential_env` or
+# `config_dir_env`), nor may it be one the node passes or sets (the inherited set, the temporary folder, `GIT_*`, `AGORA_*`). Before
+# every restart the folder is written again with only the skills still given, so it holds nothing else.
+# layout = "skills_folder"                   # `skills/<name>/<files>` and nothing else
+# env = "OPENCODE_CONFIG_DIR"                # opencode: read as one more configuration folder (probed with opencode-ai 1.19.6)
 
 [hooks]
 # ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is
@@ -268,7 +275,9 @@ Engine details (`agora-adapters`):
   ```
 - Ties in priority are broken by file order. No matching rule means "no opinion", not `idle`. A shipped manifest never relies on that order to choose a state: on every captured screen, the matching rules at the highest matching priority say one state (`crates/agora-adapters/tests/shipped_manifests.rs`, ADR-0117 decision 5).
 - Sections the engine does not interpret yet are ignored, so newer manifests still load; unknown keys inside
-  `[[rules]]` are an error. `min_engine` above the engine's version is rejected.
+  `[[rules]]` are an error. `min_engine` above the engine's version is rejected; from engine 17 it is read before anything else, so
+  a value the engine cannot read in a newer manifest is refused as too new (`engine_too_old`), not as malformed. An engine-16 node
+  refuses a manifest using `skills_folder` as a parse error, not engine_too_old.
 - Detection interval is adaptive (`Pacer`): faster while visible, slower when hidden, backing off while the state
   is stable. Hidden terminals are still checked.
 

@@ -1297,6 +1297,53 @@ impl Supervisor {
         (argv, read)
     }
 
+    /// ADR-0122 for adapter kinds (M8.4): the shared skills an adapter launch of a kind whose `[skills]` names a variable gets, as that
+    /// variable set to the agent's skills folder and the folder a confined process may read; `None` for any other kind, or when it
+    /// gets no skill. One path for every adapter launch. `Fresh` (a start, a resume) is given anew through the shared hook, which
+    /// writes the folder (a start that then fails drops it through the abort hook). `Kept` (the same agent's process started again,
+    /// after a crash or a take-up) is never given anew: the restart hook first takes out what was revoked since and writes the folder
+    /// again with nothing but the skills still given, then the folder is used if any skill is left in it.
+    pub(super) fn adapter_skills(
+        &self,
+        id: &AgentId,
+        project: &str,
+        kind: &str,
+        launch: SharedLaunch,
+    ) -> Option<AdapterSkills> {
+        let sk = self.kinds.get(kind)?.manifest.skills.clone()?;
+        sk.env.as_ref()?;
+        let dir = match launch {
+            SharedLaunch::Fresh => {
+                let given = self.shared_hook.as_ref()?(id, project, kind, false, Some(sk.layout))?;
+                if given.skills.is_empty() {
+                    return None;
+                }
+                given.skills_dir
+            }
+            SharedLaunch::Kept => {
+                if let Some(hook) = &self.restart_shared_hook {
+                    hook(id, project, kind, Some(sk.layout));
+                }
+                let (_, dir) = self.kept_shared_hook.as_ref()?(id);
+                let filled =
+                    std::fs::read_dir(dir.join("skills")).is_ok_and(|mut d| d.next().is_some());
+                if !filled {
+                    return None;
+                }
+                dir
+            }
+        };
+        let Some(env) = agora_adapters::inject::skills_env(&sk, &dir) else {
+            // Operational log, not UI text: a variable set to a mangled path would name another folder.
+            crate::log_line!(
+                "shared skills: {} starts without them: its folder's path is not text",
+                id.as_str()
+            );
+            return None;
+        };
+        Some(AdapterSkills { env, dir })
+    }
+
     /// ADR-0122 decision 5: the flags that give a kind with `[mcp] server_flag` the servers its servers' file holds now (the node's own
     /// record, which a restart's hook has pruned and a take-up's hook has kept); none when the kind has no such flag or no file.
     pub(super) fn server_flags_from_file(&self, id: &AgentId, kind: &str) -> Vec<String> {
@@ -1354,10 +1401,35 @@ impl Supervisor {
         ),
         SupervisorError,
     > {
+        self.adapter_sandbox_with(project, kind, worktree, program, account, None)
+    }
+
+    /// [`Self::adapter_sandbox`] for a launch that is given shared skills (M8.4): their folder is one more read, checked with the rest.
+    pub(super) fn adapter_sandbox_with(
+        &self,
+        project: &str,
+        kind: &str,
+        worktree: &Path,
+        program: &str,
+        account: Option<&AccountLaunch>,
+        skills: Option<&AdapterSkills>,
+    ) -> Result<
+        (
+            Option<agora_platform::Sandbox>,
+            Option<crate::gitconfig::LaunchFile>,
+        ),
+        SupervisorError,
+    > {
         let mut profile = self.sandbox_for(project, kind, worktree, program);
         let mut file = None;
         if let Some(p) = &mut profile {
             grant_account(p, account);
+            // M8.4: the shared skills folder, read only, as a terminal agent's (the node's own choice, reopened below its closed
+            // folders on macOS); checked with every other grant below.
+            if let Some(s) = skills {
+                p.read.push(s.dir.clone());
+                p.node_reads.push(s.dir.clone());
+            }
             self.refuse_reachable(project, kind, p)?;
             p.git_config = self.sandbox.for_agent(project, kind).git_config(p);
             crate::gitconfig::grant_companions(p);
@@ -1471,6 +1543,33 @@ impl Supervisor {
             h(id);
         }
         self.give_back(worktree);
+    }
+}
+
+/// M8.4: how an adapter launch takes the owner's shared skills ([`Supervisor::adapter_skills`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SharedLaunch {
+    /// A new launch (a start, a resume): given anew.
+    Fresh,
+    /// The same agent's process started again (a restart after a crash or a take-up): what it was given, pruned.
+    Kept,
+}
+
+/// M8.4: the shared skills of one adapter launch: the variable naming the folder, and the folder a confined process may read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct AdapterSkills {
+    pub(super) env: (String, String),
+    pub(super) dir: PathBuf,
+}
+
+impl AdapterSkills {
+    /// The adapter's variables for this launch with the skills variable added (the manifest refuses a kind that sets it itself).
+    pub(super) fn add_to(
+        skills: Option<&Self>,
+        mut env: Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        env.extend(skills.map(|s| s.env.clone()));
+        env
     }
 }
 

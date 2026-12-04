@@ -2068,3 +2068,107 @@ mod adapter_option_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 }
+
+/// The fake agent, for the tests here that start a real adapter (the path is relative to this file's folder).
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+#[path = "../../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
+/// M8.4 (ADR-0122 for adapter kinds): an adapter agent taken up from the holder (put back as `adopt_held_pipe` puts it, by `restore`,
+/// with nothing started) restarts with the skills folder kept for it: the restart hook runs first with the kind's layout (it prunes
+/// and writes the folder again), the variable names the kept folder, and the shared hook is never asked (a take-up's restart is not
+/// a launch).
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod adapter_take_up_skills {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn an_adapter_taken_up_restarts_with_the_skills_kept_for_it() {
+        let root = std::env::temp_dir().join(format!("agora-takeup-skills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (work, data) = (root.join("work"), root.join("data"));
+        std::fs::create_dir_all(&work).unwrap();
+        let fake = super::fake_agent_bin::path_buf();
+        let record = "printf '%s\\n' \"${OPENCODE_CONFIG_DIR-unset}\" >> seen; \
+             (cat \"$OPENCODE_CONFIG_DIR/skills/review/SKILL.md\" 2>/dev/null || echo unreadable) >> seen; \
+             exec \"$0\" --adapter";
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            Manifest::parse(&format!(
+                "kind = \"oc\"\ndisplay_name = \"OC\"\nversion = \"1\"\nmin_engine = 17\n\
+                 [adapter]\ncommand = [\"/bin/sh\", \"-c\", {record:?}, {:?}]\n\
+                 [skills]\nlayout = \"skills_folder\"\nenv = \"OPENCODE_CONFIG_DIR\"\n",
+                fake.to_str().unwrap()
+            ))
+            .unwrap(),
+        );
+        let id = AgentId::new("agent-7");
+        // What the earlier node's launch wrote, kept for the run.
+        let dir = data.join("skills").join(id.as_str());
+        std::fs::create_dir_all(dir.join("skills/review")).unwrap();
+        std::fs::write(dir.join("skills/review/SKILL.md"), "kept\n").unwrap();
+        let given = Arc::new(AtomicUsize::new(0));
+        let asked = Arc::clone(&given);
+        sup.set_shared_hook(Box::new(move |_, _, _, _, _| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            None
+        }));
+        let kept = dir.clone();
+        sup.set_kept_shared_hook(Box::new(move |_| (PathBuf::new(), kept.clone())));
+        let restarts = Arc::new(Mutex::new(Vec::new()));
+        let seen_restart = Arc::clone(&restarts);
+        sup.set_restart_shared_hook(Box::new(move |id, _, kind, layout| {
+            seen_restart
+                .lock()
+                .unwrap()
+                .push((id.as_str().to_string(), kind.to_string(), layout));
+        }));
+        sup.restore(Restore {
+            account: None,
+            id: id.clone(),
+            kind: "oc".into(),
+            project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
+            folder: work.clone(),
+            directory: true,
+            branch: String::new(),
+            session: None,
+            carry_on: false,
+            private_config: None,
+        })
+        .unwrap();
+        let mut events = Vec::new();
+        sup.restart_adapter(&id, Instant::now(), &mut events);
+        let seen = work.join("seen");
+        let end = Instant::now() + Duration::from_secs(15);
+        let lines = loop {
+            let text = std::fs::read_to_string(&seen).unwrap_or_default();
+            if text.lines().count() >= 2 || Instant::now() >= end {
+                break text.lines().map(str::to_string).collect::<Vec<_>>();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert_eq!(
+            lines,
+            [dir.to_str().unwrap().to_string(), "kept".to_string()]
+        );
+        assert_eq!(given.load(Ordering::SeqCst), 0, "never given anew");
+        assert_eq!(
+            *restarts.lock().unwrap(),
+            [(
+                "agent-7".to_string(),
+                "oc".to_string(),
+                Some(agora_adapters::manifest::SkillsLayout::SkillsFolder)
+            )]
+        );
+        let _ = sup.stop(&id);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

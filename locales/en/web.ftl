@@ -2725,7 +2725,7 @@ shared-skill-files-kept = { $count ->
     [one] 1 more file of this skill is kept as it is.
    *[other] { $count } more files of this skill are kept as they are.
 }
-shared-skill-title = Claude Code agents load skills
+shared-skill-title = Claude Code and opencode agents load skills
 shared-skill-note = An agent of another kind does not take shared skills yet. A skill steers every agent that loads it: share only what you would tell each of them.
 shared-check-description = Say in one line, up to 512 bytes, when an agent should use it.
 shared-check-instructions = Write what an agent should do when it uses this skill.

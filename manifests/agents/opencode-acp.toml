@@ -1,7 +1,7 @@
 kind = "opencode-acp"
 display_name = "opencode (structured)"
-version = "2026.12.1.1"
-min_engine = 1
+version = "2026.12.4.1"
+min_engine = 17
 
 # L2: opencode as an Agent Client Protocol server over stdio (`opencode acp`, seen in opencode 1.1.59's `--help` on macOS). Not yet
 # run through `agora acp-bridge` against the real program: the macOS agent is asked to do that before this counts as verified.
@@ -17,6 +17,17 @@ min_engine = 1
 # stderr tail keeps.
 [structured]
 acp = { argv = ["opencode", "acp", "--print-logs"] }
+
+# ADR-0122 (M8.4): the owner's shared skills, written by the node to a folder of its own and named by `OPENCODE_CONFIG_DIR`, which opencode
+# reads as one more configuration folder: it adds `<dir>/skills/<name>/SKILL.md` to the skills of its other sources (its `skills` setting
+# is not merged, so the variable is used, not a configuration). Probed offline on 2026-12-04 with opencode-ai 1.19.6 on Linux
+# (npm integrity opencode-ai sha512-x0yTvlq3Cyhp3z1IhsNlktLa9M/FSbpMWiDlcGljKMTlBKdHM/um/03JedJa71N2yNlHkOvOPI0H4tbyXuuGwA==, opencode-linux-x64
+# sha512-SUQS023u46+2+wMUej1Cm8VSFpHUd2c6cO4m2r7suRaCgrdIjR1iXr7ebl31xb/gHzaYS65xnj1fxRqHpzhU1A==): the person's own skills folders stay
+# in use. opencode also reads an `opencode.json` and agent, command and plugin folders there; the node writes only `skills/`, and makes sure
+# before every launch that the folder holds nothing else. A skill's header may name only the skill and when to use it.
+[skills]
+layout = "skills_folder"
+env = "OPENCODE_CONFIG_DIR"
 
 # opencode's own terminal screen (its TUI), read only when a person runs `opencode` by hand in a Shell: the Shell is then marked with
 # this kind (matched by the ACP program, `opencode`), and these rules give it a state (M8.7; before them the Shell had the mark and no

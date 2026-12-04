@@ -126,9 +126,11 @@ pub struct SharedGiven {
 /// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew.
 pub type KeptSharedHook = Box<dyn Fn(&AgentId) -> (PathBuf, PathBuf) + Send>;
 
-/// ADR-0122: before a terminal agent's process is started again with its first launch's arguments `(agent, project, kind)`: what it
-/// was given and may no longer have is taken out of its shared servers' file and skills.
-pub type RestartSharedHook = Box<dyn Fn(&AgentId, &str, &str) + Send>;
+/// ADR-0122: before an agent's process is started again `(agent, project, kind, how its kind takes skills)`: what it was given and
+/// may no longer have is taken out of its shared servers' file and skills, and its skills folder is written again with nothing but
+/// the skills still given (M8.4).
+pub type RestartSharedHook =
+    Box<dyn Fn(&AgentId, &str, &str, Option<agora_adapters::manifest::SkillsLayout>) + Send>;
 
 /// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
 pub type SharedHook = Box<

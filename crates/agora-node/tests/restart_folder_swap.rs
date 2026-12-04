@@ -206,7 +206,7 @@ fn a_restart_starts_in_the_folder_its_start_held_or_not_at_all() {
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let record = std::sync::Arc::clone(&asked);
     r.sup
-        .set_restart_shared_hook(Box::new(move |id, project, kind| {
+        .set_restart_shared_hook(Box::new(move |id, project, kind, _| {
             record.lock().unwrap().push((
                 id.as_str().to_string(),
                 project.to_string(),

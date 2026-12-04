@@ -265,6 +265,12 @@ pub fn skills_args(
     spec.flag.iter().map(|a| expand(a, &vars)).collect()
 }
 
+/// ADR-0122 (M8.4): the variable that gives an adapter agent the folder of its shared skills (`[skills] env`), when its kind names one.
+/// `None` for a kind on the flag route, and for a folder whose path is not text (a variable set to a mangled path would name another).
+pub fn skills_env(spec: &crate::manifest::SkillsSpec, dir: &Path) -> Option<(String, String)> {
+    Some((spec.env.clone()?, dir.to_str()?.to_string()))
+}
+
 /// ADR-0118 decision 8: the arguments that give an agent its hooks file (`[hooks] flag` with `{hooks_file}`).
 pub fn hooks_args(
     spec: &crate::manifest::HooksSpec,

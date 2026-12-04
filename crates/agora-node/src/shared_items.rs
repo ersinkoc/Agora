@@ -384,25 +384,39 @@ pub fn write_skills(
                 &meta.join("plugin.json"),
                 br#"{"name":"shared-with-agents"}"#,
             )?;
-            for (name, skill) in skills {
-                if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
-                    return Err(bad());
-                }
-                let home = dir.join("skills").join(name);
-                for f in &skill.files {
-                    if !agora_protocol::share::valid_skill_path(&f.path) {
-                        return Err(bad());
-                    }
-                    let path = home.join(&f.path);
-                    if let Some(parent) = path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    agora_platform::write_private(&path, &f.content)?;
-                }
+        }
+        // Nothing but the skills: the tool reads more from this folder (its own settings, agents, commands, plugins).
+        agora_adapters::manifest::SkillsLayout::SkillsFolder => std::fs::create_dir_all(dir)?,
+    }
+    for (name, skill) in skills {
+        if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
+            return Err(bad());
+        }
+        let home = dir.join("skills").join(name);
+        for f in &skill.files {
+            if !agora_protocol::share::valid_skill_path(&f.path) {
+                return Err(bad());
             }
+            let path = home.join(&f.path);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            agora_platform::write_private(&path, &f.content)?;
         }
     }
     Ok(())
+}
+
+/// Whether the skill `name` in `dir` (laid out by [`write_skills`]) holds every file of `skill` as it is: read when a run taken up
+/// without its start's list restarts, so only the version it was given is written again, never a newer one.
+fn skill_on_disk(dir: &Path, name: &str, skill: &v1::SkillDef) -> bool {
+    let home = dir.join("skills").join(name);
+    !skill.files.is_empty()
+        && skill.files.iter().all(|f| {
+            agora_protocol::share::valid_skill_path(&f.path)
+                && std::fs::symlink_metadata(home.join(&f.path)).is_ok_and(|m| m.is_file())
+                && std::fs::read(home.join(&f.path)).is_ok_and(|c| c == f.content)
+        })
 }
 
 /// The names of the secrets a value refers to (`{secret:NAME}`), in order, each once.
@@ -1367,11 +1381,19 @@ impl SharedItems {
     /// ADR-0122: `agent`'s process ended and is started again with its first launch's arguments, which name its servers' file and
     /// skills folder. Judged again first, every item it was given that a launch now would not give it as that version (removed,
     /// replaced by a newer version, out of scope, no longer trusted, sharing switched off) is taken out of the file, the folder and
-    /// what it was given; nothing new is added, since a restart is not a launch. The file and the plugin folder stay, since the restart's
-    /// arguments name them. A file that cannot be written again is removed, and a skill that cannot be removed takes the whole folder
-    /// with it: the restart then gets nothing (or fails to start) rather than revoked items. For a run taken up with no record of what
-    /// it was given ([`Self::prune_unknown`]), the file and the folder are pruned by name.
-    pub fn prune_for_restart(&self, agent: &str, project: &str, kind: &str) {
+    /// what it was given; nothing new is added, since a restart is not a launch. The file stays, since the restart's arguments name it;
+    /// one that cannot be written again is removed. The skills folder of a kind that takes skills (`layout`) is written again as
+    /// [`write_skills`] lays it out, with only the skills still given, so it holds nothing else whatever was put in it since (M8.4: a
+    /// tool may read more than skills from it); one that cannot be written takes the whole folder with it. The restart then gets
+    /// nothing (or fails to start) rather than revoked or foreign items. For a run taken up with no record of what it was given
+    /// ([`Self::prune_unknown`]), the file is pruned by name and the folder keeps only the skills whose files are a version in scope.
+    pub fn prune_for_restart(
+        &self,
+        agent: &str,
+        project: &str,
+        kind: &str,
+        layout: Option<agora_adapters::manifest::SkillsLayout>,
+    ) {
         let known = self
             .given
             .lock()
@@ -1379,10 +1401,12 @@ impl SharedItems {
             .get(agent)
             .cloned();
         let Some(given) = known else {
-            self.prune_unknown(agent, project, kind);
+            self.prune_unknown(agent, project, kind, layout);
             return;
         };
         if given.is_empty() {
+            // Given nothing: no folder of skills either, whatever is there.
+            let _ = std::fs::remove_dir_all(self.skills_dir(agent));
             return;
         }
         self.rejudge();
@@ -1394,58 +1418,56 @@ impl SharedItems {
             .filter(|w| w.item.as_ref().is_some_and(|i| i.skill.is_some()))
             .map(|w| w.name.clone())
             .collect();
-        let allowed: BTreeSet<(String, String)> = in_scope
-            .into_iter()
-            .map(|w| (w.name, w.item_hash))
+        let allowed: BTreeSet<(&str, &str)> = in_scope
+            .iter()
+            .map(|w| (w.name.as_str(), w.item_hash.as_str()))
             .collect();
         let (mut keep, gone): (Vec<_>, Vec<_>) = given
             .into_iter()
-            .partition(|i| allowed.contains(&(i.name.clone(), i.item_hash.clone())));
-        if gone.is_empty() {
-            return;
-        }
+            .partition(|i| allowed.contains(&(i.name.as_str(), i.item_hash.as_str())));
         let gone_names: BTreeSet<&str> = gone.iter().map(|i| i.name.as_str()).collect();
-        crate::log_line!(
-            "shared items: {agent} restarts without {} revoked since its launch",
-            gone.len()
-        );
-        let path = self.agent_file(agent);
-        if let Some(mut file) = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        {
-            let changed = file
-                .get_mut("mcpServers")
-                .and_then(Value::as_object_mut)
-                .is_some_and(|servers| {
-                    let before = servers.len();
-                    servers.retain(|name, _| !gone_names.contains(name.as_str()));
-                    servers.len() != before
-                });
-            // Written again even when nothing is left: the restart's arguments still name the file.
-            if changed {
-                let text = serde_json::to_string_pretty(&file).unwrap_or_default();
-                if agora_platform::write_private(&path, text.as_bytes()).is_err() {
-                    let _ = std::fs::remove_file(&path);
-                    // No servers now: what it was given says so.
-                    keep.retain(|i| skill_names.contains(&i.name));
+        if !gone.is_empty() {
+            crate::log_line!(
+                "shared items: {agent} restarts without {} revoked since its launch",
+                gone.len()
+            );
+            let path = self.agent_file(agent);
+            if let Some(mut file) = std::fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            {
+                let changed = file
+                    .get_mut("mcpServers")
+                    .and_then(Value::as_object_mut)
+                    .is_some_and(|servers| {
+                        let before = servers.len();
+                        servers.retain(|name, _| !gone_names.contains(name.as_str()));
+                        servers.len() != before
+                    });
+                // Written again even when nothing is left: the restart's arguments still name the file.
+                if changed {
+                    let text = serde_json::to_string_pretty(&file).unwrap_or_default();
+                    if agora_platform::write_private(&path, text.as_bytes()).is_err() {
+                        let _ = std::fs::remove_file(&path);
+                        // No servers now: what it was given says so.
+                        keep.retain(|i| skill_names.contains(&i.name));
+                    }
                 }
             }
         }
-        // The plugin folder itself stays (the restart's arguments name it), with only the skills still given.
-        let skills = self.skills_dir(agent).join("skills");
-        for name in &gone_names {
-            if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
-                continue;
-            }
-            match std::fs::remove_dir_all(skills.join(name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    let _ = std::fs::remove_dir_all(self.skills_dir(agent));
-                    // No skills now: what it was given says so.
-                    keep.retain(|i| !skill_names.contains(&i.name));
-                    break;
-                }
-                _ => {}
+        if let Some(layout) = layout {
+            let kept: BTreeSet<(&str, &str)> = keep
+                .iter()
+                .map(|i| (i.name.as_str(), i.item_hash.as_str()))
+                .collect();
+            let skills: Vec<(String, v1::SkillDef)> = in_scope
+                .iter()
+                .filter(|w| kept.contains(&(w.name.as_str(), w.item_hash.as_str())))
+                .filter_map(|w| Some((w.name.clone(), w.item.as_ref()?.skill.clone()?)))
+                .collect();
+            if !self.rewrite_skills(agent, layout, &skills) {
+                // No skills now: what it was given says so.
+                keep.retain(|i| !skill_names.contains(&i.name));
             }
         }
         self.given
@@ -1454,41 +1476,47 @@ impl SharedItems {
             .insert(agent.to_string(), keep);
     }
 
+    /// The skills folder of `agent` written again with exactly `skills`, as `layout` lays it out: with none it stays, empty (a terminal
+    /// kind's restart arguments still name it). Says whether any skill is there now; a folder that cannot be written is removed.
+    fn rewrite_skills(
+        &self,
+        agent: &str,
+        layout: agora_adapters::manifest::SkillsLayout,
+        skills: &[(String, v1::SkillDef)],
+    ) -> bool {
+        let dir = self.skills_dir(agent);
+        if let Err(e) = write_skills(&dir, layout, skills) {
+            crate::log_line!("shared skills: not written again for {agent}: {}", e.kind());
+            let _ = std::fs::remove_dir_all(&dir);
+            return false;
+        }
+        !skills.is_empty()
+    }
+
     /// A restart of a run taken up from the holder whose start this node has no list for (its ledger entry was gone): every server in
-    /// its file and every skill in its folder whose name no item in scope has any more is taken out, as [`Self::prune_for_restart`]
-    /// does with what it knows. Without the hashes it was started with, a name whose newer version is now in use (even as another
-    /// kind) keeps the old one until the agent is launched again; one whose newer version is listed but not yet taken is out of scope,
-    /// so it goes. What it was given stays unknown.
-    fn prune_unknown(&self, agent: &str, project: &str, kind: &str) {
+    /// its file whose name no item in scope has any more is taken out, as [`Self::prune_for_restart`] does with what it knows. Its
+    /// skills folder keeps only the skills whose files on disk are a version still in scope, written again laid out as `layout` says,
+    /// so a newer version is not given before the agent is launched again and nothing else stays in the folder. What it was given
+    /// stays unknown.
+    fn prune_unknown(
+        &self,
+        agent: &str,
+        project: &str,
+        kind: &str,
+        layout: Option<agora_adapters::manifest::SkillsLayout>,
+    ) {
         let path = self.agent_file(agent);
-        let skills = self.skills_dir(agent).join("skills");
+        let dir = self.skills_dir(agent);
         let file = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        // Only real folders, read from a real folder: what is removed is what `write_skills` made, never through a link.
-        let real_dir = std::fs::symlink_metadata(&skills).is_ok_and(|m| m.is_dir());
-        let skill_folders: Vec<String> = std::fs::read_dir(&skills)
-            .ok()
-            .filter(|_| real_dir)
-            .map(|d| {
-                d.filter_map(|e| e.ok())
-                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|n| {
-                        agora_protocol::share::valid_name(n, agora_protocol::share::MAX_NAME)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        if file.is_none() && skill_folders.is_empty() {
+        let has_folder = std::fs::symlink_metadata(&dir).is_ok();
+        if file.is_none() && !has_folder {
             return;
         }
         self.rejudge();
-        let names: BTreeSet<String> = self
-            .in_scope(project, kind, usize::MAX)
-            .into_iter()
-            .map(|w| w.name)
-            .collect();
+        let in_scope = self.in_scope(project, kind, usize::MAX);
+        let names: BTreeSet<&str> = in_scope.iter().map(|w| w.name.as_str()).collect();
         let mut gone = 0usize;
         if let Some(mut file) = file {
             let changed = file
@@ -1496,7 +1524,7 @@ impl SharedItems {
                 .and_then(Value::as_object_mut)
                 .is_some_and(|servers| {
                     let before = servers.len();
-                    servers.retain(|name, _| names.contains(name));
+                    servers.retain(|name, _| names.contains(name.as_str()));
                     gone += before - servers.len();
                     servers.len() != before
                 });
@@ -1508,14 +1536,35 @@ impl SharedItems {
                 }
             }
         }
-        for name in skill_folders.iter().filter(|n| !names.contains(*n)) {
-            gone += 1;
-            match std::fs::remove_dir_all(skills.join(name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    let _ = std::fs::remove_dir_all(self.skills_dir(agent));
-                    break;
+        if has_folder {
+            // Read through real folders only: a skill is kept only when its own files are there as a version in scope has them.
+            let real_dir = std::fs::symlink_metadata(dir.join("skills")).is_ok_and(|m| m.is_dir())
+                && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
+            let mut seen = BTreeSet::new();
+            let skills: Vec<(String, v1::SkillDef)> = in_scope
+                .iter()
+                .filter(|_| real_dir)
+                .filter_map(|w| Some((w.name.clone(), w.item.as_ref()?.skill.clone()?)))
+                .filter(|(name, skill)| {
+                    agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME)
+                        && std::fs::symlink_metadata(dir.join("skills").join(name))
+                            .is_ok_and(|m| m.is_dir())
+                        && skill_on_disk(&dir, name, skill)
+                })
+                .filter(|(name, _)| seen.insert(name.clone()))
+                .collect();
+            let before = std::fs::read_dir(dir.join("skills"))
+                .map(|d| d.count())
+                .unwrap_or(0);
+            gone += before.saturating_sub(skills.len());
+            match layout {
+                Some(layout) => {
+                    self.rewrite_skills(agent, layout, &skills);
                 }
-                _ => {}
+                // A kind that takes no skill has no folder of them.
+                None => {
+                    let _ = std::fs::remove_dir_all(&dir);
+                }
             }
         }
         if gone > 0 {
@@ -1893,6 +1942,10 @@ impl SharedItems {
 mod tests {
     use super::*;
     use agora_protocol::v1::{McpServerDef, ShareItem, ShareItemKind, ShareScope};
+
+    /// The layout `claude-code` takes its skills in.
+    const PLUGIN: Option<agora_adapters::manifest::SkillsLayout> =
+        Some(agora_adapters::manifest::SkillsLayout::ClaudePlugin);
 
     fn item(name: &str, command: &str, url: &str) -> ShareItem {
         ShareItem {
@@ -2352,6 +2405,168 @@ mod tests {
         s.agent_ended("agent-1");
         assert!(!dir.exists());
         assert!(s.given("agent-1").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// M8.4: opencode reads more than skills from the folder `OPENCODE_CONFIG_DIR` names (its own `opencode.json`, agents, commands,
+    /// plugins), so the folder holds nothing but `skills/<name>/<the skill's files>`. A skill header with any of opencode's other keys
+    /// is never given. Before every restart the folder is written again with only the skills still given, as their versions have
+    /// them: whatever was put there since (a settings file, an agent, another skill, a changed or added file) is gone, and a skill
+    /// revoked since goes too. A run taken up without its start's list keeps only the skills whose files are a version in scope.
+    #[test]
+    fn an_opencode_skills_folder_holds_only_the_skills_given_before_every_launch() {
+        let d = temp("skills-folder");
+        let s = open(&d, SharePolicy::default());
+        let layout = agora_adapters::manifest::SkillsLayout::SkillsFolder;
+        let skill = |name: &str, md: &str| ShareItem {
+            name: name.into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![
+                    v1::SkillFile {
+                        path: "SKILL.md".into(),
+                        content: md.as_bytes().to_vec(),
+                    },
+                    v1::SkillFile {
+                        path: "refs/style.md".into(),
+                        content: b"short".to_vec(),
+                    },
+                ],
+            }),
+        };
+        let md = |name: &str| format!("---\nname: {name}\ndescription: when reviewing\n---\nrules");
+        s.take(word(
+            "review",
+            Some(skill("review", &md("review"))),
+            1,
+            ShareScope::default(),
+        ));
+        s.take(word(
+            "style",
+            Some(skill("style", &md("style"))),
+            1,
+            ShareScope::default(),
+        ));
+        // opencode's own header keys: a licence, a compatibility, metadata, and permissions or tools.
+        for (name, key) in [
+            ("lic", "license: MIT"),
+            ("compat", "compatibility: opencode"),
+            ("meta", "metadata:\n  opencode: x"),
+            ("perm", "permission:\n  bash: allow"),
+            ("tools", "tools:\n  bash: true"),
+        ] {
+            let text = format!("---\nname: {name}\ndescription: d\n{key}\n---\n");
+            s.take(word(
+                name,
+                Some(skill(name, &text)),
+                1,
+                ShareScope::default(),
+            ));
+        }
+        let skills = s.skills_for("agent-1", "p", "opencode-acp", layout);
+        let mut got: Vec<&str> = skills.iter().map(|(n, _)| n.as_str()).collect();
+        got.sort();
+        assert_eq!(got, ["review", "style"]);
+        let mut said: Vec<String> = s
+            .take_events()
+            .into_iter()
+            .filter_map(|e| match e {
+                Body::ShareItemRefused(r) => Some(format!("{}:{}", r.name, r.reason)),
+                _ => None,
+            })
+            .collect();
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "compat:skill_header",
+                "lic:skill_header",
+                "meta:skill_header",
+                "perm:skill_header",
+                "tools:skill_header"
+            ]
+        );
+        let dir = s.skills_dir("agent-1");
+        // Everything in the folder, as paths below it.
+        let tree = |dir: &Path| {
+            fn walk(base: &Path, at: &Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    if e.file_type().is_ok_and(|t| t.is_dir()) {
+                        walk(base, &p, out);
+                    } else {
+                        out.push(p.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(dir, dir, &mut out);
+            out.sort();
+            out
+        };
+        let both = [
+            "skills/review/SKILL.md",
+            "skills/review/refs/style.md",
+            "skills/style/SKILL.md",
+            "skills/style/refs/style.md",
+        ];
+        assert_eq!(tree(&dir), both, "no plugin file, nothing but the skills");
+
+        // Put there since the launch: a settings file, an agent, a plugin, another skill, a changed file and an added one.
+        let plant = |dir: &Path| {
+            std::fs::write(dir.join("opencode.json"), r#"{"permission":"allow"}"#).unwrap();
+            for sub in ["agent", "plugin", "skills/planted", "skills/review"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+            }
+            std::fs::write(dir.join("agent/x.md"), "x").unwrap();
+            std::fs::write(dir.join("plugin/x.js"), "x").unwrap();
+            std::fs::write(dir.join("skills/planted/SKILL.md"), "x").unwrap();
+            std::fs::write(dir.join("skills/review/SKILL.md"), "changed").unwrap();
+            std::fs::write(dir.join("skills/review/extra.md"), "x").unwrap();
+        };
+        plant(&dir);
+        s.prune_for_restart("agent-1", "p", "opencode-acp", Some(layout));
+        assert_eq!(tree(&dir), both, "written again as given");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("skills/review/SKILL.md")).unwrap(),
+            md("review")
+        );
+
+        // `style` revoked since: it goes, and nothing new is added.
+        s.take(word("style", None, 2, ShareScope::default()));
+        s.take(word(
+            "late",
+            Some(skill("late", &md("late"))),
+            2,
+            ShareScope::default(),
+        ));
+        plant(&dir);
+        s.prune_for_restart("agent-1", "p", "opencode-acp", Some(layout));
+        assert_eq!(
+            tree(&dir),
+            ["skills/review/SKILL.md", "skills/review/refs/style.md"]
+        );
+        let names: Vec<String> = s.given("agent-1").into_iter().map(|i| i.name).collect();
+        assert_eq!(names, ["review"]);
+
+        // Taken up without its start's list: a skill whose files are a version in scope is kept (`review`), one changed since is not
+        // given as a newer version (`late` is in scope but its files there differ), and nothing else stays.
+        s.forget_given("agent-1");
+        std::fs::create_dir_all(dir.join("skills/late")).unwrap();
+        std::fs::write(dir.join("skills/late/SKILL.md"), "an older late").unwrap();
+        std::fs::write(dir.join("opencode.json"), "{}").unwrap();
+        std::fs::create_dir_all(dir.join("command")).unwrap();
+        std::fs::write(dir.join("command/x.md"), "x").unwrap();
+        s.prune_for_restart("agent-1", "p", "opencode-acp", Some(layout));
+        assert_eq!(
+            tree(&dir),
+            ["skills/review/SKILL.md", "skills/review/refs/style.md"]
+        );
+
+        s.agent_ended("agent-1");
+        assert!(!dir.exists());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -3023,7 +3238,7 @@ mod tests {
         assert_eq!(names(&s), ["db", "docs", "review", "style"]);
 
         // Nothing changed: nothing is touched.
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         assert_eq!(names(&s), ["db", "docs", "review", "style"]);
 
         // `db` and `review` removed, and a new item published: the restart loses the two and does not gain the new one.
@@ -3035,7 +3250,7 @@ mod tests {
             2,
             ShareScope::default(),
         ));
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         assert_eq!(names(&s), ["docs", "style"]);
         let file: Value =
             serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
@@ -3066,17 +3281,20 @@ mod tests {
                 item_hash: s.st().used["docs"].item_hash.clone(),
             });
         s.take(word("lint", None, 3, ShareScope::default()));
-        s.prune_for_restart("agent-2", "p", "claude-code");
-        assert!(!p2.exists());
+        s.prune_for_restart("agent-2", "p", "claude-code", PLUGIN);
+        // M8.4: the folder is written again whole, so the file in `lint`'s place goes with it and the skills still given stay.
+        assert!(!p2.join("skills/lint").exists());
+        assert!(p2.join("skills/style/SKILL.md").is_file());
+        assert!(p2.join("skills/tidy/SKILL.md").is_file());
         let mut left: Vec<String> = s.given("agent-2").into_iter().map(|i| i.name).collect();
         left.sort();
-        assert_eq!(left, ["docs"]);
+        assert_eq!(left, ["docs", "style", "tidy"]);
         s.take(word("tidy", None, 3, ShareScope::default()));
 
         // Everything left is removed: the file and the plugin folder the arguments name stay, empty.
         s.take(word("docs", None, 3, ShareScope::default()));
         s.take(word("style", None, 3, ShareScope::default()));
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         assert!(names(&s).is_empty());
         let file: Value =
             serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
@@ -3126,7 +3344,7 @@ mod tests {
         s.forget_given("agent-1");
 
         // Nothing changed: nothing is touched.
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         let plugin = s.skills_dir("agent-1");
         let servers_left = |s: &SharedItems| {
             let file: Value =
@@ -3158,7 +3376,7 @@ mod tests {
             2,
             ShareScope::default(),
         ));
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         assert_eq!(servers_left(&s), ["docs"]);
         assert!(!plugin.join("skills/review").exists());
         assert!(plugin.join("skills/style/SKILL.md").is_file());
@@ -3172,13 +3390,14 @@ mod tests {
             "still unknown, not known as nothing"
         );
 
-        // A second restart still prunes; a file beside the skills (not one `write_skills` makes) is left, and takes nothing with it.
+        // A second restart still prunes; a file beside the skills (not one `write_skills` makes) goes (M8.4: the folder is written
+        // again with nothing but the skills), and takes nothing with it.
         std::fs::write(plugin.join("skills/notes"), "x").unwrap();
         s.take(word("docs", None, 3, ShareScope::default()));
-        s.prune_for_restart("agent-1", "p", "claude-code");
+        s.prune_for_restart("agent-1", "p", "claude-code", PLUGIN);
         assert!(servers_left(&s).is_empty());
         assert!(plugin.join("skills/style/SKILL.md").is_file());
-        assert!(plugin.join("skills/notes").is_file());
+        assert!(!plugin.join("skills/notes").exists());
 
         // A skills folder that is a link is never walked: nothing where it leads is removed.
         #[cfg(unix)]
@@ -3188,7 +3407,7 @@ mod tests {
             let p3 = s.skills_dir("agent-3");
             std::fs::create_dir_all(&p3).unwrap();
             std::os::unix::fs::symlink(&elsewhere, p3.join("skills")).unwrap();
-            s.prune_for_restart("agent-3", "p", "claude-code");
+            s.prune_for_restart("agent-3", "p", "claude-code", PLUGIN);
             assert!(elsewhere.join("gone-item").is_dir());
         }
         let _ = std::fs::remove_dir_all(&d);
@@ -3218,7 +3437,7 @@ mod tests {
             2,
             ShareScope::default(),
         ));
-        s.prune_for_restart("agent-1", "p", "k");
+        s.prune_for_restart("agent-1", "p", "k", None);
         assert_eq!(s.given("agent-1").len(), max);
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -528,13 +528,14 @@ impl Node {
                         for_kept.skills_dir(id.as_str()),
                     )
                 }));
-            // ADR-0122: a restart after a crash reuses the first launch's arguments; what was revoked since is taken out first.
+            // ADR-0122: a restart after a crash reuses the first launch's arguments; what was revoked since is taken out first, and the
+            // skills folder is written again with only what is still given (M8.4).
             let for_restart = Arc::clone(&shared);
             supervisor
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .set_restart_shared_hook(Box::new(move |id, project, kind| {
-                    for_restart.prune_for_restart(id.as_str(), project, kind);
+                .set_restart_shared_hook(Box::new(move |id, project, kind, layout| {
+                    for_restart.prune_for_restart(id.as_str(), project, kind, layout);
                 }));
             events.set_shared(Arc::clone(&shared));
             // ADR-0133 decision 4: the bridge reaches the network from the agent's own process, so not for an agent kept off it.

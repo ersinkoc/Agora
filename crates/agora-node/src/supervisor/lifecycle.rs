@@ -531,8 +531,14 @@ impl Supervisor {
         // ADR-0122: the restart is handed the first launch's shared servers' file and skills; what was removed, replaced or no longer
         // allowed since is taken out of them first (a restart is not a launch: nothing new is added).
         let project = entry.agent.project.to_string();
+        // M8.4: the skills folder is written again with only the skills still given, so it holds nothing else.
         if let Some(hook) = &self.restart_shared_hook {
-            hook(id, &project, &kind);
+            let layout = self
+                .kinds
+                .get(&kind)
+                .and_then(|k| k.manifest.skills.as_ref())
+                .map(|s| s.layout);
+            hook(id, &project, &kind, layout);
         }
         // A kind that takes the servers as flags is given them again from the file just pruned (never the first launch's flags).
         if !extras.servers.is_empty() {
@@ -992,18 +998,36 @@ impl Supervisor {
             // ADR-0134: the account, decided once for this resume: its folder (Amendment A) and its variable come from it.
             let account =
                 self.launch_account(id, &entry.agent.project.to_string(), &entry.agent.kind)?;
+            // M8.4 (ADR-0122): a resume is a launch: the shared skills are given anew, as a terminal agent's resume gives them.
+            let skills = self.adapter_skills(
+                id,
+                &entry.agent.project.to_string(),
+                &entry.agent.kind,
+                config::SharedLaunch::Fresh,
+            );
             // #933: the launch's Git file goes with a resume that fails (dropped below), and stays with the adapter it starts.
-            let (profile, git_config) = match entry.spec.command.first() {
-                Some(p) => self.adapter_sandbox(
+            let prepared = match entry.spec.command.first() {
+                Some(p) => self.adapter_sandbox_with(
                     &entry.agent.project.to_string(),
                     &entry.agent.kind,
                     &entry.worktree,
                     p,
                     account.as_ref(),
-                )?,
-                None => (None, None),
+                    skills.as_ref(),
+                ),
+                None => Ok((None, None)),
+            }
+            .and_then(|sandbox| Ok((sandbox, self.runner_folder(&entry.agent.kind, id)?)));
+            let ((profile, git_config), runner) = match prepared {
+                Ok(p) => p,
+                Err(e) => {
+                    // What was just given goes with the resume that failed.
+                    if let (Some(hook), true) = (&self.abort_hook, skills.is_some()) {
+                        hook(id);
+                    }
+                    return Err(e);
+                }
             };
-            let runner = self.runner_folder(&entry.agent.kind, id)?;
             let native = entry.agent.session.is_some();
             // A stopped (or given-up) agent left the mesh; resuming joins again with a fresh endpoint, given back if the start fails.
             let mesh = self.adapter_mesh(
@@ -1021,7 +1045,10 @@ impl Supervisor {
                 entry.agent.session.as_deref(),
                 profile,
                 mesh.as_ref(),
-                self.credential_vars(&entry.agent.kind, account.as_ref()),
+                config::AdapterSkills::add_to(
+                    skills.as_ref(),
+                    self.credential_vars(&entry.agent.kind, account.as_ref()),
+                ),
                 folder.as_ref(),
                 git_config,
                 runner.as_deref(),

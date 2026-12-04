@@ -379,23 +379,36 @@ impl Supervisor {
             .map(|e| self.launch_account(id, &e.agent.project.to_string(), &e.agent.kind))
             .transpose()
             .map(Option::flatten);
+        // M8.4 (ADR-0122): a restart keeps what the agent was given, pruned and written again; never given anew.
+        let skills = self.adapters.get(id).and_then(|e| {
+            self.adapter_skills(
+                id,
+                &e.agent.project.to_string(),
+                &e.agent.kind,
+                config::SharedLaunch::Kept,
+            )
+        });
         // #933: the new launch's Git file is removed with the attempt when it fails (`launched` is dropped).
         let Some(profile) = self.adapters.get(id).and_then(|e| {
             let program = e.spec.command.first()?;
             Some(account.as_ref().map_err(Clone::clone).and_then(|a| {
-                self.adapter_sandbox(
+                self.adapter_sandbox_with(
                     &e.agent.project.to_string(),
                     &e.agent.kind,
                     &e.worktree,
                     program,
                     a.as_ref(),
+                    skills.as_ref(),
                 )
             }))
         }) else {
             return;
         };
         let creds = match (&account, self.adapters.get(id)) {
-            (Ok(a), Some(e)) => Ok(self.credential_vars(&e.agent.kind, a.as_ref())),
+            (Ok(a), Some(e)) => Ok(config::AdapterSkills::add_to(
+                skills.as_ref(),
+                self.credential_vars(&e.agent.kind, a.as_ref()),
+            )),
             (Ok(_), None) => Ok(Vec::new()),
             (Err(e), _) => Err(e.clone()),
         };

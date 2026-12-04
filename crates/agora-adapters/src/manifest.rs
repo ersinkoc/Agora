@@ -13,7 +13,8 @@ use serde::Deserialize;
 /// 14: `[reply]`, how to read the agent's last reply from its session file (ADR-0150).
 /// 15: `[reply] person_text_type`, for distinct input and output parts (ADR-0150).
 /// 16: `[reply] person_origin` and `person_skip_flags`, for tools that write their own notices as the person's (ADR-0150).
-pub const ENGINE_VERSION: u32 = 16;
+/// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
+pub const ENGINE_VERSION: u32 = 17;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -807,9 +808,21 @@ impl DetectionSpec {
 pub struct SkillsSpec {
     /// How the folder is laid out for this kind.
     pub layout: SkillsLayout,
-    /// Arguments appended at launch when the agent gets any skill; `{skills_dir}` names the folder.
+    /// A kind started in a terminal: arguments appended at launch when the agent gets any skill; `{skills_dir}` names the folder.
+    #[serde(default)]
     pub flag: Vec<String>,
+    /// A kind started through an adapter (`[adapter]` or `[structured]`): the variable set to the folder when the agent gets any skill,
+    /// one of [`SKILLS_ENV`] with its layout (`min_engine` 17). A kind has one route, the flag or the variable.
+    pub env: Option<String>,
 }
+
+/// The variables a manifest may name in `[skills] env`, each with the one layout the tool reads from the folder it names. A closed list:
+/// a variable that also brings in more than skills is added only once what it reads from the folder was checked. `OPENCODE_CONFIG_DIR`:
+/// opencode-ai 1.19.6 adds `<dir>/skills/<name>/SKILL.md` to the skills from its other sources (probed on 2026-12-04); other folders
+/// it reads there (its own `opencode.json`, agents, commands, plugins) the node never writes, and makes sure before every launch that
+/// the folder holds nothing but the skills it gave.
+pub const SKILLS_ENV: &[(&str, SkillsLayout)] =
+    &[("OPENCODE_CONFIG_DIR", SkillsLayout::SkillsFolder)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -817,6 +830,8 @@ pub enum SkillsLayout {
     /// A plugin folder: `.claude-plugin/plugin.json` and `skills/<name>/<the skill's files>` (Claude Code's `--plugin-dir`, checked
     /// with `claude plugin validate` on 2.1.332).
     ClaudePlugin,
+    /// `skills/<name>/<the skill's files>` and nothing else (opencode's `OPENCODE_CONFIG_DIR`, `min_engine` 17).
+    SkillsFolder,
 }
 
 /// Folders an agent asks to read or write when confined; `~/` stands for the home folder.
@@ -986,9 +1001,51 @@ impl Manifest {
     }
 
     pub fn parse(src: &str) -> Result<Self, ManifestError> {
+        // A manifest for a newer engine may use a value this one cannot read (a new layout): its `min_engine` is read first, so it is
+        // refused as too new rather than as malformed.
+        #[derive(Deserialize)]
+        struct Head {
+            min_engine: u32,
+        }
+        if let Ok(head) = toml::from_str::<Head>(src) {
+            if head.min_engine > ENGINE_VERSION {
+                return Err(ManifestError::EngineTooOld {
+                    required: head.min_engine,
+                    supported: ENGINE_VERSION,
+                });
+            }
+        }
         let m: Self = toml::from_str(src).map_err(|e| ManifestError::Parse(e.to_string()))?;
         m.validate()?;
         Ok(m)
+    }
+
+    /// M8.4: whether an adapter launch of this kind already sets `var` apart from the node's skills folder, so the folder's value would
+    /// not be the only one: one of the manifest's own variables (its adapter's or ACP command's environment, a secret it reads, its
+    /// account folder's variable), or one the node passes or sets for every adapter (what an adapter inherits, the temporary folder,
+    /// the launch's Git configuration, the node's own).
+    fn skills_env_taken(&self, var: &str) -> bool {
+        let upper = var.to_ascii_uppercase();
+        let node = crate::host::inheritable(var, false)
+            || crate::host::inheritable(var, true)
+            || upper.starts_with("GIT_")
+            || upper.starts_with("AGORA_");
+        let mut own = self
+            .adapter
+            .iter()
+            .flat_map(|a| a.env.keys())
+            .chain(
+                self.structured
+                    .iter()
+                    .flat_map(|s| s.acp.iter())
+                    .flat_map(|a| a.env.keys()),
+            )
+            .chain(
+                self.accounts
+                    .iter()
+                    .flat_map(|a| a.credential_env.iter().chain(a.config_dir_env.iter())),
+            );
+        node || own.any(|n| n.eq_ignore_ascii_case(var))
     }
 
     fn validate(&self) -> Result<(), ManifestError> {
@@ -1067,10 +1124,30 @@ impl Manifest {
             }
         }
         if let Some(sk) = &self.skills {
-            if !sk.flag.iter().any(|a| a.contains("{skills_dir}"))
-                || sk.flag.iter().any(|a| a.contains('\0'))
+            // One route per kind: a terminal kind's flag, an adapter kind's variable.
+            let adapter = self.adapter.is_some() || self.structured.is_some();
+            match &sk.env {
+                None => {
+                    if adapter
+                        || !sk.flag.iter().any(|a| a.contains("{skills_dir}"))
+                        || sk.flag.iter().any(|a| a.contains('\0'))
+                    {
+                        return Err(invalid("skills.flag"));
+                    }
+                }
+                Some(var) => {
+                    if !adapter
+                        || !sk.flag.is_empty()
+                        || !SKILLS_ENV.contains(&(var.as_str(), sk.layout))
+                        || self.skills_env_taken(var)
+                    {
+                        return Err(invalid("skills.env"));
+                    }
+                }
+            }
+            if (sk.env.is_some() || sk.layout == SkillsLayout::SkillsFolder) && self.min_engine < 17
             {
-                return Err(invalid("skills.flag"));
+                return Err(invalid("skills.env"));
             }
         }
         if self.provider.len() > 32
@@ -1875,6 +1952,114 @@ mod launch_tests {
         ] {
             assert!(Manifest::parse(&with(bad)).is_err(), "{bad}");
         }
+    }
+
+    /// M8.4: a kind started through an adapter takes its skills through a variable from the closed list, with that variable's layout,
+    /// and only from engine 17; a terminal kind keeps the flag. A variable the manifest also sets itself (its adapter's or ACP
+    /// command's environment, a secret it reads, its account folder's variable) is refused: the node's value must be the only one.
+    #[test]
+    fn an_adapter_kind_takes_skills_through_a_listed_variable() {
+        let acp = |engine: u32, tail: &str| {
+            format!(
+                "kind = \"oc\"\ndisplay_name = \"OC\"\nversion = \"1\"\nmin_engine = {engine}\n\
+                 [structured]\nacp = {{ argv = [\"opencode\", \"acp\"] }}\n{tail}"
+            )
+        };
+        let route = "[skills]\nlayout = \"skills_folder\"\nenv = \"OPENCODE_CONFIG_DIR\"\n";
+        let sk = Manifest::parse(&acp(17, route)).unwrap().skills.unwrap();
+        assert_eq!(sk.layout, SkillsLayout::SkillsFolder);
+        assert_eq!(
+            crate::inject::skills_env(&sk, std::path::Path::new("/d/skills/agent-1")),
+            Some((
+                "OPENCODE_CONFIG_DIR".to_string(),
+                "/d/skills/agent-1".to_string()
+            ))
+        );
+        // Controls for the refusals below: the same sections naming other variables.
+        for ok in [
+            acp(17, route).replace(
+                "argv = [\"opencode\", \"acp\"] }",
+                "argv = [\"opencode\", \"acp\"], env = { OTHER = \"/x\" } }",
+            ),
+            acp(
+                17,
+                &format!("{route}[accounts]\ncredential_env = [\"OPENAI_API_KEY\"]\n"),
+            ),
+            acp(
+                17,
+                &format!("{route}[accounts]\nconfig_dir_env = \"OPENCODE_HOME\"\n"),
+            ),
+        ] {
+            assert!(Manifest::parse(&ok).is_ok(), "{ok}");
+        }
+        // Every variable on the list is free of what the node passes or sets for an adapter, and each such source would be refused.
+        let m = Manifest::parse(&acp(17, route)).unwrap();
+        for (var, _) in SKILLS_ENV {
+            assert!(!m.skills_env_taken(var), "{var}");
+        }
+        for taken in [
+            "PATH",
+            "home",
+            "XDG_CONFIG_HOME",
+            "LC_ALL",
+            "TMPDIR",
+            "TEMP",
+            "tmp",
+            "GIT_CONFIG_GLOBAL",
+            "AGORA_HOME",
+        ] {
+            assert!(m.skills_env_taken(taken), "{taken}");
+        }
+        // An `[adapter]` kind takes the same route.
+        let adapter = route.replace("[skills]", "[adapter]\ncommand = [\"x\"]\n[skills]");
+        assert!(
+            Manifest::parse(&plain(&adapter).replace("min_engine = 1", "min_engine = 17")).is_ok()
+        );
+        for bad in [
+            // Before engine 17.
+            acp(16, route),
+            // A variable off the list, or with another layout.
+            acp(17, &route.replace("OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME")),
+            acp(17, &route.replace("skills_folder", "claude_plugin")),
+            // Both routes, or the flag on an adapter kind.
+            acp(17, &format!("{route}flag = [\"--skills\", \"{{skills_dir}}\"]\n")),
+            acp(17, "[skills]\nlayout = \"claude_plugin\"\nflag = [\"--plugin-dir\", \"{skills_dir}\"]\n"),
+            // The manifest sets the variable itself.
+            acp(17, route).replace("argv = [\"opencode\", \"acp\"] }", "argv = [\"opencode\", \"acp\"], env = { OPENCODE_CONFIG_DIR = \"/x\" } }"),
+            acp(17, &format!("{route}[accounts]\ncredential_env = [\"OPENCODE_CONFIG_DIR\"]\n")),
+            acp(17, &format!("{route}[accounts]\nconfig_dir_env = \"OPENCODE_CONFIG_DIR\"\n")),
+        ] {
+            assert!(Manifest::parse(&bad).is_err(), "{bad}");
+        }
+        // A terminal kind: the variable, or the new layout before engine 17, is refused.
+        assert!(
+            Manifest::parse(&with(route).replace("min_engine = 2", "min_engine = 17")).is_err()
+        );
+        assert!(Manifest::parse(&with(
+            "[skills]\nlayout = \"skills_folder\"\nflag = [\"--skills\", \"{skills_dir}\"]\n"
+        ))
+        .is_err());
+    }
+
+    /// A manifest for a newer engine is refused as too new before its fields are read, even when it uses a value this engine cannot
+    /// read (here a layout no engine knows).
+    #[test]
+    fn a_newer_manifests_unknown_value_is_refused_as_too_new() {
+        let newer = ENGINE_VERSION + 1;
+        let src = with("[skills]\nlayout = \"from_the_future\"\nflag = [\"{skills_dir}\"]\n")
+            .replace("min_engine = 2", &format!("min_engine = {newer}"));
+        assert_eq!(
+            Manifest::parse(&src),
+            Err(ManifestError::EngineTooOld {
+                required: newer,
+                supported: ENGINE_VERSION
+            })
+        );
+        // At this engine the same value is malformed.
+        assert!(matches!(
+            Manifest::parse(&src.replace(&format!("min_engine = {newer}"), "min_engine = 2")),
+            Err(ManifestError::Parse(_))
+        ));
     }
 
     /// ADR-0123: a manifest may say who serves its models; a provider in the wrong form refuses the manifest.

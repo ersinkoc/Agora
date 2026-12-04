@@ -106,7 +106,7 @@ fn a_restart_gives_the_servers_the_pruned_record_holds_not_the_first_launchs() {
     sup.set_kept_shared_hook(Box::new(move |_| (kept.clone(), PathBuf::new())));
     // The restart's prune (`SharedItems::prune_for_restart`): `db` was revoked since the launch.
     let pruned = record.clone();
-    sup.set_restart_shared_hook(Box::new(move |_, _, _| {
+    sup.set_restart_shared_hook(Box::new(move |_, _, _, _| {
         std::fs::write(&pruned, shared_json(&[server("docs")])).unwrap();
     }));
     sup.start_selected(
