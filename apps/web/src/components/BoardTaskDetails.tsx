@@ -1,0 +1,326 @@
+import * as Dialog from '@radix-ui/react-dialog';
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { agora } from '../gen/agora.js';
+import { t } from '../i18n';
+import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision } from '../net/boardEdit';
+import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
+import { hasHidden, visible } from '../net/hidden';
+import { hubNow } from '../net/hubClock';
+import { when } from '../net/time';
+import type { BoardModel, BoardTaskModel } from '../net/view';
+import { backlog } from './boardChores';
+import { belowAnotherDialog } from './dialogStack';
+import { canReplaceOn, GiveContext } from './GiveTask';
+import { Icon } from './Icon';
+import { Button, Tag } from './kit';
+
+export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
+
+const STALE_MS = 30 * 60 * 1000;
+export function taskIsStale(task: BoardTaskModel, now: number): boolean {
+  if (task.status !== 'claimed') return false;
+  if (task.ownerEnded) return true;
+  if (!task.ownerSince) return false;
+  const since = Math.max(task.ownerSince, task.claimAt ?? 0);
+  return now - since >= STALE_MS && (task.ownerReportedState === 'needs-you'
+    || (task.ownerState === 'idle' || task.ownerState === 'finished') && !task.held?.length);
+}
+
+type Detail = agora.v1.TaskReadResult.$Properties;
+type Draft = { title: string; detail: string; priority: agora.v1.TaskPriority; labels: string; dependsOn: string[] };
+const byteLength = (text: string) => new TextEncoder().encode(text).length;
+
+function TaskEditor({ board, task, detail, onDone, onCancel, edit }: {
+  board: BoardModel;
+  task?: BoardTaskModel;
+  detail?: Detail;
+  onDone: () => void;
+  onCancel: () => void;
+  edit: NonNullable<BoardEditApi['edit']>;
+}) {
+  const [draft, setDraft] = useState<Draft>(() => ({
+    title: task?.title ?? '', detail: detail?.detail ?? '', priority: task?.fields?.priority ?? 0,
+    labels: task?.fields?.labels?.join('\n') ?? '', dependsOn: [],
+  }));
+  const [problem, setProblem] = useState('');
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy.current) return;
+    const { title, detail: body, priority, dependsOn } = draft;
+    const labels = draft.labels.split('\n').map(label => label.trim()).filter(Boolean);
+    if (!title.trim() || byteLength(title) > 512) { setProblem('board-task-title-limit'); return; }
+    if (byteLength(body) > 16 * 1024) { setProblem('board-task-detail-limit'); return; }
+    if (labels.length > 8 || labels.some(label => byteLength(label) > 32 || hasHidden(label) || /\p{Cc}/u.test(label))) {
+      setProblem('board-task-labels-limit'); return;
+    }
+    if (dependsOn.length > 32) { setProblem('board-task-dependencies-limit'); return; }
+    busy.current = true;
+    setPending(true);
+    setProblem('');
+    try {
+      if (task?.taskId) {
+        const originalLabels = task.fields?.labels ?? [];
+        const changedLabels = labels.length !== originalLabels.length || labels.some((label, i) => originalLabels[i] !== label);
+        const changes = {
+          ...(title !== task.title ? { title } : {}),
+          ...(body !== (detail?.detail ?? '') ? { detail: body } : {}),
+          ...(priority !== (task.fields?.priority ?? 0) ? { priority } : {}),
+          ...(changedLabels ? { setLabels: true, labels } : {}),
+        };
+        if (Object.keys(changes).length) await edit(board.projectId, { change: { taskId: task.taskId, ...changes } });
+      } else {
+        await edit(board.projectId, { create: { title, detail: body, priority, labels, dependsOn } });
+      }
+      onDone();
+    } catch (error) {
+      setProblem(boardEditError(error));
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+  const inputStyle = 'min-h-11 w-full rounded-s border border-line bg-surface-0 px-2 py-1 text-body';
+  const labelStyle = 'grid min-w-0 gap-1 text-sm font-medium';
+  return <form className="grid gap-3" onSubmit={event => void submit(event)}>
+    <fieldset disabled={pending} className="m-0 grid min-w-0 gap-3 border-0 p-0">
+      <label className={labelStyle}>{t('board-task-field-title')}
+        <input required autoComplete="off" dir="auto" maxLength={512} value={draft.title} className={inputStyle}
+          onChange={event => setDraft({ ...draft, title: event.target.value })} />
+      </label>
+      <label className={labelStyle}>{t('board-task-field-detail')}
+        <textarea rows={5} dir="auto" maxLength={16 * 1024} value={draft.detail} className={inputStyle}
+          onChange={event => setDraft({ ...draft, detail: event.target.value })} />
+      </label>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <label className={labelStyle}>{t('board-task-field-priority')}
+          <select value={draft.priority} className={inputStyle}
+            onChange={event => setDraft({ ...draft, priority: Number(event.target.value) })}>
+            {PRIORITIES.map(priority => <option key={priority} value={priority}>{t(priorityKey(priority))}</option>)}
+          </select>
+        </label>
+        <label className={labelStyle}>{t('board-task-field-labels')}
+          <textarea rows={2} dir="auto" maxLength={263} value={draft.labels} className={inputStyle}
+            onChange={event => setDraft({ ...draft, labels: event.target.value })} />
+          <span className="text-caption font-normal text-muted">{t('board-task-labels-hint')}</span>
+        </label>
+      </div>
+      {!task && board.tasks.some(item => item.taskId && item.status !== 'done') && <label className={labelStyle}>{t('board-task-field-dependencies')}
+        <select multiple size={4} value={draft.dependsOn} className={inputStyle}
+          onChange={event => setDraft({ ...draft, dependsOn: Array.from(event.target.selectedOptions, option => option.value) })}>
+          {board.tasks.filter(item => item.taskId && item.status !== 'done').map(item =>
+            <option key={item.id} value={item.taskId}>{visible(item.title)} · {visible(item.taskId ?? '')}</option>)}
+        </select>
+      </label>}
+    </fieldset>
+    {problem && <p className="m-0 text-sm text-danger" role="alert">{t(problem)}</p>}
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button disabled={pending} onClick={onCancel}>{t('give-cancel')}</Button>
+      <Button type="submit" variant="primary" disabled={pending}>{t(task ? 'board-task-save' : 'board-task-add')}</Button>
+    </div>
+  </form>;
+}
+
+const HISTORY_KINDS = [
+  'unknown', 'created', 'edited', 'claimed', 'dispatched', 'handed-off', 'released',
+  'completed', 'accepted', 'returned', 'archived', 'restored', 'taken-back', 'dispatch-failed',
+] as const;
+
+function History({ entries, nameOf }: {
+  entries: NonNullable<Detail['history']>;
+  nameOf: (id: string) => string;
+}) {
+  const now = hubNow();
+  return <section className="grid gap-2">
+    <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-history')}</h3>
+    {entries.length === 0 ? <p className="m-0 text-sm text-muted">{t('board-task-history-empty')}</p> : <ol className="m-0 grid list-none gap-2 border-s border-line ps-3">
+      {entries.map((entry, i) => {
+        const actor = entry.actorAgentId ? nameOf(entry.actorAgentId) : entry.actorUserId;
+        const assignee = entry.assigneeAgentId && nameOf(entry.assigneeAgentId);
+        const at = Number(entry.atMs ?? 0);
+        return <li key={i} className="grid min-w-0 gap-0.5 text-sm wrap-anywhere">
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <strong>{t(`board-task-history-${HISTORY_KINDS[entry.kind ?? 0] ?? 'unknown'}`)}</strong>
+            {actor && <bdi className="text-muted">{visible(actor)}</bdi>}
+            {assignee && assignee !== actor && <bdi className="text-muted">{t('board-task-history-assignee', { agent: visible(assignee) })}</bdi>}
+            {at > 0 && at < 8.64e15 && <time className="text-caption text-muted" dateTime={new Date(at).toISOString()}>{when(at, now)}</time>}
+          </div>
+          {entry.text && <p dir="auto" className="m-0 whitespace-pre-wrap text-muted">{visible(entry.text)}</p>}
+        </li>;
+      })}
+    </ol>}
+  </section>;
+}
+
+type ReadState = { detail: Detail } | { error: string };
+type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRevision };
+
+function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void }) {
+  const give = useContext(GiveContext);
+  const [state, setState] = useState<ReadState>();
+  const [retry, setRetry] = useState(0);
+  const [editing, setEditing] = useState<{ task: BoardTaskModel; detail: Detail }>();
+  const [confirm, setConfirm] = useState<Confirmation>();
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState('');
+  const busy = useRef(false);
+  const read = api.read;
+  const { projectId } = board;
+  const { taskId } = task;
+  useEffect(() => { if (task.status !== 'open') setEditing(undefined); }, [task.status]);
+  useEffect(() => {
+    if (!read) return;
+    let live = true;
+    setState(undefined);
+    void read(projectId, taskId).then(detail => { if (live) setState({ detail }); },
+      error => { if (live) setState({ error: boardEditError(error) }); });
+    return () => { live = false; };
+  }, [read, projectId, taskId, task.historyPos, task.status, task.ownerId, retry]);
+
+  const run = async (action: () => Promise<void>, dismiss = false) => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setProblem('');
+    try {
+      await action();
+      setConfirm(undefined);
+      if (dismiss) close();
+      else setRetry(value => value + 1);
+    } catch (error) {
+      setProblem(boardEditError(error));
+      setConfirm(undefined);
+      setRetry(value => value + 1);
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+
+  const detail = state && 'detail' in state ? state.detail : undefined;
+  const edit = api.edit;
+  const takeBack = api.takeBack;
+  const canEdit = edit && (board.shared || detail) && task.status === 'open';
+  const canArchive = edit && (board.shared || detail) && (task.status === 'open' || task.status === 'done');
+  const revision = detail?.claimRevision;
+  const canTakeBack = takeBack && task.status === 'claimed' && revision != null && revision.toString() !== '0';
+  const ownerId = task.ownerId;
+  const canReassign = canTakeBack && give && ownerId &&
+    giveCandidates(give.agents, projectId, give.online).some(({ agent }) => canReplaceOn(give, agent, ownerId));
+  const queue = canEdit ? backlog(board.tasks) : [];
+  const at = queue.findIndex(item => item.id === task.id);
+  const move = (offset: -1 | 1) => {
+    if (!canEdit || !edit || at < 0 || !queue[at + offset]) return;
+    const beforeTaskId = queue[at + (offset < 0 ? -1 : 2)]?.taskId ?? '';
+    void run(() => edit(projectId, { place: { taskId, beforeTaskId } }));
+  };
+
+  if (editing && canEdit && edit) return <TaskEditor board={board} task={editing.task} detail={editing.detail} edit={edit}
+    onDone={() => { setEditing(undefined); setRetry(value => value + 1); }} onCancel={() => setEditing(undefined)} />;
+  const claimChanged = confirm?.kind === 'take-back' && !!state && revision?.toString() !== confirm.revision.toString();
+
+  const nameOf = (id: string) => give?.agents.find(agent => agent.id === id)?.name ?? id;
+  return <div className="grid gap-4">
+    {!state && read && <p role="status" className="m-0 text-sm text-muted">{t('board-task-loading')}</p>}
+    {state && 'error' in state && <div className="flex flex-wrap items-center gap-2">
+      <p role="alert" className="m-0 text-sm text-danger">{t(state.error)}</p>
+      <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
+    </div>}
+    {detail && <>
+      {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere">{visible(detail.detail)}</p>}
+      {!!detail.dependsOn?.length && <section className="grid gap-1">
+        <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-field-dependencies')}</h3>
+        <ul className="m-0 flex list-none flex-wrap gap-1 p-0">
+          {detail.dependsOn.map(id => <li key={id}><Tag><bdi>{visible(board.tasks.find(item => item.taskId === id)?.title || id)}</bdi></Tag></li>)}
+        </ul>
+      </section>}
+    </>}
+    {problem && <p role="alert" className="m-0 text-sm text-danger">{t(problem)}</p>}
+    {confirm ? <div className="grid gap-2 rounded-m border border-line bg-surface-1 p-3">
+      <p className="m-0 text-sm">{t(claimChanged ? 'board-task-claim-changed'
+        : confirm.kind === 'archive' ? 'board-task-archive-confirm' : 'board-task-take-back-confirm')}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={pending} onClick={() => setConfirm(undefined)}>{t('give-cancel')}</Button>
+        {confirm.kind === 'archive' && canArchive && edit && <Button size="sm" variant="danger" disabled={pending}
+          onClick={() => void run(() => edit(projectId, { archive: { taskId, archived: true } }), true)}>{t('board-task-archive')}</Button>}
+        {confirm.kind === 'take-back' && canTakeBack && takeBack && !claimChanged && <Button size="sm" variant="danger" disabled={pending}
+          onClick={() => void run(() => takeBack(projectId, taskId, confirm.revision))}>{t('board-task-take-back')}</Button>}
+      </div>
+    </div> : <div className="flex flex-wrap gap-2 empty:hidden">
+      {canEdit && detail && <Button size="sm" disabled={pending} onClick={() => { setProblem(''); setEditing({ task, detail }); }}>{t('board-task-edit')}</Button>}
+      {canEdit && at >= 0 && <>
+        <Button size="sm" disabled={pending || at === 0} onClick={() => move(-1)}>{t('board-task-move-up')}</Button>
+        <Button size="sm" disabled={pending || at >= queue.length - 1} onClick={() => move(1)}>{t('board-task-move-down')}</Button>
+      </>}
+      {canArchive && <Button size="sm" variant="danger-ghost" disabled={pending} onClick={() => setConfirm({ kind: 'archive' })}>{t('board-task-archive')}</Button>}
+      {canTakeBack && revision != null && <Button size="sm" disabled={pending} onClick={() => setConfirm({ kind: 'take-back', revision })}>{t('board-task-take-back')}</Button>}
+      {canReassign && ownerId && revision != null && <Button size="sm" disabled={pending} onClick={() =>
+        giveAsk.ask({ ...giveTaskOf(board, task), replacement: { ownerId, revision } })}>{t('board-task-reassign')}</Button>}
+    </div>}
+    {detail && <History entries={detail.history ?? []} nameOf={nameOf} />}
+  </div>;
+}
+
+function TaskLookup({ onPick }: { onPick: (id: string) => void }) {
+  const [id, setId] = useState('');
+  const [invalid, setInvalid] = useState(false);
+  return <form className="grid gap-3" onSubmit={event => {
+    event.preventDefault();
+    const taskId = id.trim();
+    if (!taskId || taskId.length > 128 || /[/\s\p{Cc}]/u.test(taskId) || hasHidden(taskId)) {
+      setInvalid(true);
+      return;
+    }
+    onPick(taskId);
+  }}>
+    <label className="grid gap-1 text-sm font-medium">{t('board-task-id')}
+      <input className="min-h-11 rounded-s border border-line bg-surface-0 px-2 font-mono" dir="ltr"
+        required maxLength={128} value={id} aria-invalid={invalid} onChange={event => { setId(event.target.value); setInvalid(false); }} />
+    </label>
+    {invalid && <p className="m-0 text-sm text-danger" role="alert">{t('board-task-id-invalid')}</p>}
+    <Button className="justify-self-end" type="submit" variant="primary">{t('board-task-find')}</Button>
+  </form>;
+}
+
+export function BoardTaskDialog({ board, task, api, lookup, onClose, returnFocus, fallbackFocus }: {
+  board: BoardModel;
+  task?: BoardTaskModel;
+  api: BoardEditApi;
+  lookup?: boolean;
+  onClose: () => void;
+  returnFocus?: HTMLElement;
+  fallbackFocus?: () => HTMLElement | null;
+}) {
+  const content = useRef<HTMLDivElement>(null);
+  const [found, setFound] = useState<string>();
+  const picked = task ?? (found ? { id: found, taskId: found, title: t('board-task-by-id', { id: found }), status: 'open' as const, owner: '' } : undefined);
+  const title = picked ? visible(picked.title).trim() || t('board-task-untitled') : t(lookup ? 'board-task-find' : 'board-task-add');
+  let body: ReactNode;
+  if (picked?.taskId) body = <TaskDetails api={api} board={board} task={{ ...picked, taskId: picked.taskId }} close={onClose} />;
+  else if (lookup) body = <TaskLookup onPick={setFound} />;
+  else if (!task && api.edit) body = <TaskEditor board={board} edit={api.edit} onDone={onClose} onCancel={onClose} />;
+  return <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Content data-board-task-dialog="" aria-describedby={undefined} ref={content}
+        onEscapeKeyDown={event => { if (belowAnotherDialog(content.current)) event.preventDefault(); }}
+        onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) event.stopPropagation(); }}
+        onCloseAutoFocus={event => {
+          const focus = returnFocus?.isConnected ? returnFocus : fallbackFocus?.();
+          if (focus) { event.preventDefault(); focus.focus(); }
+        }}
+        className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(42rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-auto rounded-l border border-line bg-surface-raised p-4 shadow-pop sm:p-5">
+        <header className="flex items-start gap-3">
+          <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="board" className="size-4" /></span>
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <Dialog.Title dir="auto" className="m-0 text-base font-semibold normal-case tracking-normal wrap-anywhere">{title}</Dialog.Title>
+            {task?.taskId && <code dir="ltr" className="select-all text-caption text-muted wrap-anywhere">{visible(task.taskId)}</code>}
+          </div>
+          <Dialog.Close className="ide-iconbtn" aria-label={t('diff-close')}><Icon name="close" /></Dialog.Close>
+        </header>
+        {body}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}

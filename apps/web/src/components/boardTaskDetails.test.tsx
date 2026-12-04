@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { agora } from '../gen/agora.js';
+import { setLanguage, t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import { BOARD_EDIT_CAPABILITY, BOARD_HISTORY_CAPABILITY, boardEditApi, type BoardEditApi } from '../net/boardEdit';
+import { giveAsk, giveRequest } from '../net/give';
+import type { BoardModel, BoardTaskModel } from '../net/view';
+import { BoardEditContext, taskIsStale } from './BoardTaskDetails';
+import { BoardColumns } from './BoardView';
+import { ALL_TASKS, choreTasks } from './boardChores';
+import { GiveContext, type GiveApi } from './GiveTask';
+
+const task = (id: string, extra: Partial<BoardTaskModel> = {}): BoardTaskModel => ({
+  id: `p/${id}`, taskId: id, title: `Task ${id}`, status: 'open', owner: '', ...extra,
+});
+const board = (tasks: BoardTaskModel[], extra: Partial<BoardModel> = {}): BoardModel =>
+  ({ projectId: 'p', project: 'Release', shared: true, folders: [], leases: [], tasks, ...extra });
+const candidate = (id: string, machineId: string): AgentTileModel =>
+  ({ id, machineId, machine: machineId, name: id, projectId: 'p', state: 'idle', accent: '', preview: '', workspace: '' });
+
+let host: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  setLanguage('en');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  giveAsk.cancel();
+  vi.unstubAllGlobals();
+});
+
+function render(model: BoardModel, api?: BoardEditApi, give?: GiveApi) {
+  act(() => root.render(<GiveContext.Provider value={give}><BoardEditContext.Provider value={api}><BoardColumns board={model} /></BoardEditContext.Provider></GiveContext.Provider>));
+}
+function button(name: string) {
+  return [...document.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === name);
+}
+async function click(name: string) {
+  const target = button(name);
+  if (!target) throw new Error(`No button named ${name}`);
+  await act(async () => target.click());
+}
+function inputValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const type = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+  Object.getOwnPropertyDescriptor(type.prototype, 'value')?.set?.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+it('routes board reads and edits to the hub and exposes writes only to the owner', async () => {
+  const command = vi.fn(async () => ({ taskRead: { detail: 'The test passes' } }));
+  const caps = [BOARD_EDIT_CAPABILITY, BOARD_HISTORY_CAPABILITY];
+  const member = boardEditApi(command, caps, 'member');
+  expect(member.edit).toBeUndefined();
+  expect(member.takeBack).toBeUndefined();
+  expect(await member.read?.('p', 't-3')).toEqual({ detail: 'The test passes' });
+  expect(command).toHaveBeenLastCalledWith('', { taskRead: { projectId: 'p', taskId: 't-3' } });
+  const owner = boardEditApi(command, caps, 'owner');
+  await owner.edit?.('p', { place: { taskId: 't-3', beforeTaskId: 't-4' } });
+  expect(command).toHaveBeenLastCalledWith('', { boardEdit: { projectId: 'p', place: { taskId: 't-3', beforeTaskId: 't-4' } } });
+  expect(boardEditApi(command, [], 'owner')).toEqual({});
+});
+
+it('shows plain-text detail and history to a member, with no writes or local board reads', async () => {
+  const read = vi.fn(async () => ({
+    detail: '<b>literal</b>\nCheck\u202e', dependsOn: ['t-2'],
+    history: [{ kind: agora.v1.TaskHistoryKind.TASK_HISTORY_KIND_RELEASED, actorAgentId: 'n/a', text: '<img>' }],
+  }));
+  const tasks = [task('t-1'), task('t-2')];
+  render(board(tasks, { writer: { id: 'n', name: 'Local' } }), { read });
+  expect(button('Details for Task t-1')).toBeUndefined();
+  // A scoped member may only see one of the shared board’s machines.
+  render(board(tasks, { shared: undefined }), { read });
+  await click('Details for Task t-1');
+  expect(read).toHaveBeenCalledWith('p', 't-1');
+  const dialog = document.querySelector('[data-board-task-dialog]');
+  expect(dialog?.textContent).toContain('<b>literal</b>\nCheck\\u{202e}');
+  expect(dialog?.textContent).toContain('Returned to Backlog');
+  expect(dialog?.textContent).toContain('<img>');
+  expect(dialog?.querySelector('b, img')).toBeNull();
+  expect(button('Edit task')).toBeUndefined();
+  expect(button('Take back')).toBeUndefined();
+});
+
+it('lets a scoped member read a known task ID without listing the shared board', async () => {
+  const read = vi.fn(async () => ({ detail: 'Details the hub may share' }));
+  render(board([], { shared: undefined }), { read, byId: true });
+  await click('Find task');
+  const form = document.querySelector('form')!;
+  const input = form.querySelector('input')!;
+  await act(async () => inputValue(input, 't-33'));
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(read).toHaveBeenCalledWith('p', 't-33');
+  expect(document.querySelector('[data-board-task-dialog]')?.textContent).toContain('Details the hub may share');
+  expect(button('Archive')).toBeUndefined();
+});
+
+it('sends a new task with dependencies, priority and labels after explicit submit', async () => {
+  const edit = vi.fn(async () => {});
+  render(board([task('t-1')]), { edit });
+  await click('Add task');
+  const form = document.querySelector('form')!;
+  const title = form.querySelector('input')!;
+  const [detail, labels] = form.querySelectorAll('textarea');
+  const [priority, dependsOn] = form.querySelectorAll('select');
+  await act(async () => {
+    inputValue(title, 'Verify release');
+    inputValue(detail!, 'Run the suite.');
+    inputValue(labels!, 'release\nQA');
+    priority!.value = '3';
+    priority!.dispatchEvent(new Event('change', { bubbles: true }));
+    dependsOn!.options[0]!.selected = true;
+    dependsOn!.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(edit).not.toHaveBeenCalled();
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(edit).toHaveBeenCalledOnce();
+  expect(edit).toHaveBeenCalledWith('p', { create: { title: 'Verify release', detail: 'Run the suite.', labels: ['release', 'QA'], priority: 3, dependsOn: ['t-1'] } });
+});
+
+it('moves against the whole backlog and archives only after confirmation', async () => {
+  const edit = vi.fn(async () => {});
+  const read = vi.fn(async () => ({ detail: 'Keep this description' }));
+  const rows = [task('t-1'), task('t-2', { fields: { rank: 100, labels: ['QA, Linux'] } }), task('t-3')];
+  render(board(rows), { read, edit });
+  await click('Details for Task t-2');
+  await click('Move down');
+  expect(edit).toHaveBeenLastCalledWith('p', { place: { taskId: 't-2', beforeTaskId: 't-3' } });
+  await click('Edit task');
+  const form = document.querySelector('form')!;
+  const title = form.querySelector('input')!;
+  await act(async () => inputValue(title, 'Changed title'));
+  await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+  expect(edit).toHaveBeenLastCalledWith('p', { change: { taskId: 't-2', title: 'Changed title' } });
+  await click('Archive');
+  expect(edit).toHaveBeenCalledTimes(2);
+  await click('Archive');
+  expect(edit).toHaveBeenLastCalledWith('p', { archive: { taskId: 't-2', archived: true } });
+});
+
+it('takes back the confirmed claim revision and carries it to a replacement dispatch', async () => {
+  const owner = candidate('a/owner', 'a');
+  const other = candidate('b/other', 'b');
+  const give: GiveApi = { agents: [owner, other], online: new Set(['a', 'b']), replacementNodes: new Set(['a', 'b']), machines: [], send: vi.fn() };
+  const read = vi.fn(async () => ({ detail: 'Work', claimRevision: 72 }));
+  const takeBack = vi.fn(async () => {});
+  render(board([task('t-1', { status: 'claimed', owner: owner.name, ownerId: owner.id })]), { read, takeBack }, give);
+  await click('Details for Task t-1');
+  await click('Give to another agent');
+  const picked = giveAsk.get();
+  expect(picked?.replacement).toEqual({ ownerId: owner.id, revision: 72 });
+  expect(giveRequest(other, picked!)).toEqual({ node: 'b', body: { taskDispatch: {
+    taskId: 't-1', projectId: 'p', agentId: 'other', byUser: '', replaceClaimRevision: 72,
+  } } });
+  await click('Take back');
+  expect(takeBack).not.toHaveBeenCalled();
+  await click('Take back');
+  expect(takeBack).toHaveBeenCalledWith('p', 't-1', 72);
+});
+
+it('hides confirmation when a newer claim arrives while the panel is open', async () => {
+  const read = vi.fn(async () => ({ claimRevision: 10 })).mockResolvedValueOnce({ claimRevision: 9 });
+  const takeBack = vi.fn(async () => {});
+  const api = { read, takeBack };
+  const row = task('t-1', { status: 'claimed', ownerId: 'n/a', historyPos: 1 });
+  render(board([row]), api);
+  await click('Details for Task t-1');
+  await click('Take back');
+  render(board([{ ...row, historyPos: 2 }]), api);
+  await act(async () => {});
+  expect(button('Take back')).toBeUndefined();
+  expect(document.querySelector('[data-board-task-dialog]')?.textContent).toContain(t('board-task-claim-changed'));
+  expect(takeBack).not.toHaveBeenCalled();
+});
+
+it('uses rank, priority and stable age for open tasks and can filter their labels', () => {
+  const rows = [
+    task('old', { fields: { priority: 2, labels: ['QA'] } }),
+    task('ranked', { fields: { rank: 100, labels: ['QA'] } }),
+    task('urgent', { fields: { priority: 4, labels: ['Release'] } }),
+    task('new', { fields: { priority: 2, labels: ['qa'] } }),
+  ];
+  expect(choreTasks(rows, ALL_TASKS).map(row => row.taskId)).toEqual(['ranked', 'urgent', 'old', 'new']);
+  expect(choreTasks(rows, { ...ALL_TASKS, label: 'qa', priority: 2 }).map(row => row.taskId)).toEqual(['old', 'new']);
+  expect(choreTasks(rows, { ...ALL_TASKS, text: 'release' }).map(row => row.taskId)).toEqual(['urgent']);
+});
+
+it('uses the owner lifecycle, claim time and locked files to mark assignments that need attention', () => {
+  const now = 60 * 60 * 1000;
+  const idle = task('t-1', { status: 'claimed', ownerSince: 100, ownerState: 'idle' });
+  expect(taskIsStale(idle, now)).toBe(true);
+  expect(taskIsStale({ ...idle, claimAt: now - 500 }, now)).toBe(false);
+  expect(taskIsStale({ ...idle, held: ['locked.rs'] }, now)).toBe(false);
+  expect(taskIsStale({ ...idle, ownerEnded: true }, now)).toBe(true);
+  expect(taskIsStale({ ...idle, ownerState: 'needs-you', ownerReportedState: 'needs-you', held: ['locked.rs'] }, now)).toBe(true);
+  expect(taskIsStale({ ...idle, ownerState: 'needs-you', ownerReportedState: 'working' }, now)).toBe(false);
+});

@@ -4,11 +4,10 @@ import { OWNER_MAX, TITLE_MAX, columnsOf, pageOf, plain, type ColumnId } from '.
 
 // ADR-0096 decision 6 (step 3): the board chores the window does itself, with no agent and no model: filter, sort and group the tasks it
 // already has. Plain code over the board's data, in this window only: nothing is sent, nothing is stored on the board, and no task changes.
-// Pure: no I/O, no state. The board's data has no times and no dependencies, so "newest" is the order the window learnt of the tasks, and
-// nothing here can say a task is stale or blocked by another.
+// Pure over the board data. "Newest" is the order the window learnt of the tasks.
 export type BoardSort = 'added' | 'newest' | 'title';
 export type BoardGroup = 'column' | 'agent' | 'machine';
-export interface BoardQuery { text: string; sort: BoardSort; group: BoardGroup; agent?: string; machine?: string }
+export interface BoardQuery { text: string; sort: BoardSort; group: BoardGroup; agent?: string; machine?: string; priority?: number; label?: string }
 export const BOARD_SORTS: readonly BoardSort[] = ['added', 'newest', 'title'];
 export const BOARD_GROUPS: readonly BoardGroup[] = ['column', 'agent', 'machine'];
 export const ALL_TASKS: BoardQuery = { text: '', sort: 'added', group: 'column' };
@@ -24,13 +23,36 @@ const bare = (s: string, max: number) => replaceHidden(s.slice(0, max * 4), '');
 export function matches(task: BoardTaskModel, text: string): boolean {
   const words = fold(text.slice(0, FILTER_MAX)).split(/\s+/).filter(Boolean);
   if (words.length === 0) return true;
-  const hay = fold(`${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
+  const hay = fold(`${(task.fields?.labels ?? []).map(label => bare(label, 32)).join(' ')} ${bare(task.title, TITLE_MAX * 2)} ${bare(task.parent?.title ?? '', TITLE_MAX)} ${bare(task.owner, OWNER_MAX)} ${bare(task.machine?.name ?? '', OWNER_MAX)}`);
   return words.every((w) => hay.includes(w));
 }
 
-/** The tasks that match, in the order asked for. `added` is the board's own order (as the window learnt of them). */
+function matchesMetadata(task: BoardTaskModel, q: BoardQuery): boolean {
+  return (q.priority === undefined || (task.fields?.priority ?? 0) === q.priority)
+    && (!q.label || (task.fields?.labels ?? []).some(label => fold(label) === q.label));
+}
+
+/** Explicit rank first, then descending priority. Stable sorting preserves the board's age order on ties. */
+export function backlog(tasks: readonly BoardTaskModel[]): BoardTaskModel[] {
+  return tasks.filter(task => task.status === 'open')
+    .map(task => ({ task, rank: BigInt(task.fields?.rank?.toString() ?? '0') }))
+    .sort((a, b) => a.rank === b.rank ? (b.task.fields?.priority ?? 0) - (a.task.fields?.priority ?? 0)
+      : a.rank === 0n ? 1 : b.rank === 0n || a.rank < b.rank ? -1 : 1)
+    .map(({ task }) => task);
+}
+
+export function boardLabels(tasks: readonly BoardTaskModel[]): BoardIdentity[] {
+  const values = new Map<string, string>();
+  for (const task of tasks) for (const label of task.fields?.labels ?? []) {
+    const id = fold(label);
+    if (!values.has(id)) values.set(id, label);
+  }
+  return [...values].map(([id, name]) => ({ id, name })).sort(compareNames);
+}
+
+/** The tasks that match. The default puts open cards in backlog order and preserves other card positions. */
 export function choreTasks(tasks: readonly BoardTaskModel[], q: BoardQuery): BoardTaskModel[] {
-  const kept = tasks.filter((task) => matches(task, q.text)
+  const kept = tasks.filter((task) => matches(task, q.text) && matchesMetadata(task, q)
     && (!q.agent || identity(task, 'agent').id === q.agent)
     && (!q.machine || identity(task, 'machine').id === q.machine));
   if (q.sort === 'newest') return kept.reverse();
@@ -39,7 +61,10 @@ export function choreTasks(tasks: readonly BoardTaskModel[], q: BoardQuery): Boa
     return kept.map((task, i) => ({ task, i, key: title(task) }))
       .sort((a, b) => a.key.localeCompare(b.key, undefined, { sensitivity: 'base', numeric: true }) || a.i - b.i).map((x) => x.task);
   }
-  return kept;
+  if (!kept.some(task => task.status === 'open' && (task.fields?.rank || task.fields?.priority))) return kept;
+  const open = backlog(kept);
+  let at = 0;
+  return kept.map(task => task.status === 'open' ? open[at++]! : task);
 }
 
 type GroupedBy = Exclude<BoardGroup, 'column'>;
@@ -58,7 +83,7 @@ export function filterChoices(tasks: readonly BoardTaskModel[], q: BoardQuery, b
   const other = by === 'agent' ? 'machine' : 'agent';
   for (const task of tasks) {
     const item = identity(task, by);
-    if (item.id && (item.id === q[by] || (!q[other] || identity(task, other).id === q[other]) && matches(task, q.text))) {
+    if (item.id && (item.id === q[by] || (!q[other] || identity(task, other).id === q[other]) && matches(task, q.text) && matchesMetadata(task, q))) {
       values.set(item.id, item);
     }
   }

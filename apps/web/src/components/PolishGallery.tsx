@@ -7,6 +7,8 @@ import type { QuotaObs } from '../net/quota';
 import type { ApprovalModel, BoardModel, MachineModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { GiveContext, type GiveApi } from './GiveTask';
+import { BoardEditContext } from './BoardTaskDetails';
+import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
 import { QuotaProvider } from './Quota';
 import { UsagePanel } from './UsagePanel';
@@ -42,15 +44,31 @@ const free = source([line(1, 'user', 'Switch to the mode that does not ask, then
 const ask: ApprovalModel = { id: 'polish/1', node: 'laptop', localId: '1', agentId: 'polish/needs', agentName: 'claude · amber', action: 'run_command', detail: 'cargo test login', expiresAtMs: 0 };
 
 const board: BoardModel = {
-  projectId: 'polish', project: 'login-fix', folders: [], leases: [],
+  projectId: 'polish', project: 'login-fix', shared: true, folders: [], leases: [],
   tasks: [
-    { id: 't1', title: 'Write the refresh-token path in src/refresh.rs', status: 'open', owner: '' },
-    { id: 't2', title: 'Investigate why tokens from the build server are refused on the laptop', status: 'open', owner: '' },
-    { id: 't3', title: 'Pass the clock into Token::is_expired', status: 'claimed', owner: 'codex · teal', ownerState: 'working', held: ['src/auth.rs'] },
-    { id: 't4', title: 'Update the README for short-lived tokens', status: 'done', owner: 'claude · violet' },
+    { id: 't1', taskId: 't1', title: 'Write the refresh-token path in src/refresh.rs', status: 'open', owner: '',
+      fields: { rank: 1, priority: 3, labels: ['Authentication', 'Release'], createdBy: 'Ada' } },
+    { id: 't2', taskId: 't2', title: 'Investigate why tokens from the build server are refused on the laptop', status: 'open', owner: '',
+      fields: { priority: 2, labels: ['Investigation'], releaseReason: 'The build server was offline.' } },
+    { id: 't3', taskId: 't3', title: 'Pass the clock into Token::is_expired', status: 'claimed', owner: 'codex · teal',
+      ownerId: 'laptop/a2', ownerState: 'finished', ownerEnded: true, fields: { priority: 4, labels: ['Authentication'] } },
+    { id: 't4', taskId: 't4', title: 'Update the README for short-lived tokens', status: 'done', owner: 'claude · violet' },
   ],
 };
-const give: GiveApi = { agents: [chatAgent({ id: 'laptop/a1' })], online: new Set(['laptop']), machines: [{ id: 'laptop', name: 'laptop' }], send: async () => ({ ok: true, queued: false }) };
+const boardEditing: BoardEditApi = {
+  read: async (_projectId, taskId) => ({
+    detail: 'Keep token validation independent of the system clock. Cover expired and valid tokens in the same suite.',
+    dependsOn: ['t4'],
+    claimRevision: taskId === 't3' ? 42 : 0,
+    history: [
+      { kind: 1, actorUserId: 'Ada' },
+      { kind: 4, actorUserId: 'Ada', assigneeAgentId: 'laptop/a2' },
+    ],
+  }),
+  edit: async () => {},
+  takeBack: async () => {},
+};
+const give: GiveApi = { agents: [chatAgent({ id: 'laptop/a1' })], online: new Set(['laptop']), replacementNodes: new Set(['laptop']), machines: [{ id: 'laptop', name: 'laptop' }], send: async () => ({ ok: true, queued: false }) };
 
 // Usage's glance at each machine: room to spare, a disk running low, one almost full, an offline machine's last figures and a machine
 // that reports none.
@@ -131,7 +149,7 @@ export function PolishGallery() {
       <div data-polish-chat="plugin-draft-risky" className="h-[24rem] max-w-2xl"><PluginDraftDemo risky /></div>
       <div data-polish-chat="acts-freely" className="h-[24rem] max-w-2xl"><PromptBox agent={chatAgent({ id: 'polish/free', session: session('bypassPermissions') })} source={free} send={async () => true} choose={async () => true} /></div>
       <div data-polish-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line" aria-label={t('board-view-title', { name: board.project })}>
-        <GiveContext.Provider value={give}><BoardColumns board={board} /></GiveContext.Provider>
+        <GiveContext.Provider value={give}><BoardEditContext.Provider value={boardEditing}><BoardColumns board={board} /></BoardEditContext.Provider></GiveContext.Provider>
       </div>
       <div data-polish-notices className="grid max-w-3xl grid-cols-1 gap-4 md:grid-cols-2">
         <BoardNoticesContext.Provider value={noticesApi}><BoardPickupContext.Provider value={pickupApi}><SharedBoards boards={[noticeBoard]} /></BoardPickupContext.Provider></BoardNoticesContext.Provider>

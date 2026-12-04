@@ -9,7 +9,7 @@ import { refusalKey } from './refusal';
 import { actsFreely } from '../components/sessionChoice';
 
 /** The task a "Give to an agent" is about. `key` is the board's own key (`<project>/<task>`), `taskId` the id the node knows. */
-export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string; writer?: string }
+export interface GiveTask { key: string; projectId: string; taskId: string; project: string; title: string; writer?: string; replacement?: { ownerId: string; revision: NonNullable<agora.v1.TaskDispatch.$Properties['replaceClaimRevision']> } }
 
 /** What the window says once it tried: given now, given and waiting for the turn to end, or the locale key of the refusal. `grant`: the
  *  machine asked for the owner's permission first; it settles with the answer to the command that is sent again once it is allowed. */
@@ -100,7 +100,7 @@ export const actsFreelyNow = (a: AgentTileModel): boolean => !!a.skipsPermission
 /** The command for giving `task` to `agent`: to the agent's own machine, with `byUser` left empty (the hub writes who asked). */
 export function giveRequest(agent: AgentTileModel, task: GiveTask): { node: string; body: CommandBody } {
   const node = agent.machineId ?? '';
-  return { node, body: { taskDispatch: { projectId: task.projectId, taskId: task.taskId, agentId: agent.id.slice(agent.id.indexOf('/') + 1), byUser: '' } } };
+  return { node, body: { taskDispatch: { projectId: task.projectId, taskId: task.taskId, agentId: agent.id.slice(agent.id.indexOf('/') + 1), byUser: '', ...(task.replacement ? { replaceClaimRevision: task.replacement.revision } : {}) } } };
 }
 
 /** The locale key (and its arguments) that says why a dispatch did not go through. */
@@ -112,6 +112,8 @@ export function giveRefusal(code: string, params: Record<string, string> = {}): 
     // A terminal agent holds one task at a time; a chat agent queues up to 8 messages behind its turn.
     case 'agent.queue_full': return params.limit === '1' ? { key: 'give-refused-waiting' } : { key: refusalKey(code) ?? 'give-failed' };
     case 'task.dispatch_limited': return { key: 'give-refused-limited', args: { limit: params.limit || '8' } };
+    case 'protocol.invalid_message':
+      return { key: params.field === 'claim_revision' ? 'board-task-claim-changed' : 'give-failed' };
     case 'approval.grant_required': return { key: 'give-refused-grant' };
     // Only giving a task names an agent of another project this way; other commands keep their general sentence.
     case 'mesh.recipient_unknown': return { key: 'give-refused-other-project' };
@@ -128,7 +130,7 @@ type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$
 const waiting = new Map<string, (r: GiveResult) => void>();
 const waitKey = (node: string, body: CommandBody) => {
   const d = body.taskDispatch;
-  return d ? [node, d.agentId ?? '', d.projectId ?? '', d.taskId ?? ''].join('\u0000') : '';
+  return d ? [node, d.agentId ?? '', d.projectId ?? '', d.taskId ?? '', d.replaceClaimRevision?.toString() ?? ''].join('\u0000') : '';
 };
 
 async function run(command: Command, node: string, body: CommandBody): Promise<GiveResult> {

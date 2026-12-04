@@ -39,11 +39,17 @@ export interface GiveApi {
   agents: readonly AgentTileModel[];
   /** Machines connected now; an agent on another one is not offered. */
   online?: ReadonlySet<string>;
+  /** A machine needs history support and dispatch references to replace a shared claim. */
+  replacementNodes?: ReadonlySet<string>;
   machines: readonly { id: string; name: string }[];
   send: (agent: AgentTileModel, task: GiveTask) => Promise<GiveResult>;
   /** Starting a new agent for the task (a window that can start agents). */
   start?: StartForTask;
 }
+export function canReplaceOn(give: GiveApi, agent: AgentTileModel, ownerId: string): boolean {
+  return agent.id !== ownerId && !!agent.machineId && !!give.replacementNodes?.has(agent.machineId);
+}
+
 export const GiveContext = createContext<GiveApi | undefined>(undefined);
 
 /** Whether a Backlog card of `projectId` offers "Give to an agent" now: a hub window, and an agent of the project that may take it or a
@@ -116,7 +122,7 @@ export function GiveConfirm({ task, agent, machines, busy, onSend, onBack }: { t
           <span>{t('give-confirm-no-ask', { agent: plain(agent.name, FULL) })}</span>
         </p>
       )}
-      <p className="muted m-0 text-sm">{t('give-confirm-body')}</p>
+      <p className="muted m-0 text-sm">{t(task.replacement ? 'board-task-reassign-confirm' : 'give-confirm-body')}</p>
       <div className="flex flex-wrap justify-end gap-2">
         <button ref={back} type="button" className="kit-btn min-h-11" disabled={busy} onClick={onBack}>{t('give-back')}</button>
         <button type="button" className="kit-btn kit-btn--primary min-h-11" disabled={busy} onClick={onSend}>{busy ? t('give-sending') : t('give-send')}</button>
@@ -234,7 +240,7 @@ function useAgentsInstalled(starter: StartForTask | undefined, projectId: string
 export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: GiveApi; onClose: () => void }) {
   useGiveSupport();
   const [step, setStep] = useState<Step>({ at: 'pick' });
-  const all = giveCandidates(give.agents, task.projectId, give.online, task.writer);
+  const all = giveCandidates(give.agents, task.projectId, give.online, task.writer).filter(({ agent }) => !task.replacement || canReplaceOn(give, agent, task.replacement.ownerId));
   // ADR-0123: one provider or one model at a time, once the agents that could take it run on more than one. A helper shown without the
   // agent that started it is not indented under nothing.
   const [pick, setPick] = useState<string | undefined>();
@@ -245,7 +251,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     sendBusy.current = false;
     setStep({ at: 'pick' });
     setPick(undefined);
-  }, [task.projectId, task.taskId, task.writer]);
+  }, [task.projectId, task.taskId, task.writer, task.replacement]);
   useEffect(() => () => { taskGen.current++; sendBusy.current = false; }, []);
   const picks = modelPicks(all.map((c) => c.agent));
   const candidates = pick ? all.filter((c) => matchesModelPick(c.agent, pick)).map((c) => ({ ...c, depth: 0 })) : all;
@@ -260,7 +266,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
     if (sendBusy.current) return;
     const agent = current(agentId);
     // Checked again at the moment of sending: it may have stopped, been closed or interrupted, or moved to another project meanwhile.
-    if (!agent || !canTake(agent, task.projectId, latest.current.online, task.writer)) {
+    if (!agent || (task.replacement && !canReplaceOn(latest.current, agent, task.replacement.ownerId)) || !canTake(agent, task.projectId, latest.current.online, task.writer)) {
       setStep({ at: 'result', agent: agent ?? ({ id: agentId, name: '', machine: '' } as AgentTileModel), result: { ok: false, key: cannotTakeKey(agent, latest.current.online) } });
       return;
     }
@@ -280,7 +286,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
   };
   // The ordinary start: what it refused stays in its own window (with the trust command and the rest), and is shown again in the picker
   // when the person goes back. Once it started, the same confirmation follows for the new agent; nothing is sent before it.
-  const starter = give.start;
+  const starter = task.replacement ? undefined : give.start;
   // Only where an agent started could be given the task: a connected machine with a folder of the project, not heard to lack tasks.
   const startable = !!starter && canStartFor(starter.projects, starter.machines, task.projectId, task.writer);
   // ADR-0096: the Helper is the default target; its instruction goes first, so the confirmation waits until it was sent.
@@ -311,7 +317,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
       onClose={() => { armed.current = false; setStep((s) => ({ at: 'pick', refusal: s.at === 'start' ? s.refusal : undefined })); }} />;
   }
   const chosen = step.at === 'confirm' ? current(step.agentId) : undefined;
-  const title = step.at === 'confirm' && chosen ? t('give-confirm-title', { agent: plain(chosen.name, FULL) }) : t('give-title');
+  const title = step.at === 'confirm' && chosen ? t('give-confirm-title', { agent: plain(chosen.name, FULL) }) : t(task.replacement ? 'board-task-reassign' : 'give-title');
   // While the command is on its way the dialog stays: its answer (sent, queued, refused) is only shown here.
   const sending = step.at === 'confirm' && !!step.busy;
   const hold = (e: Event) => { if (sending) e.preventDefault(); };
@@ -358,7 +364,7 @@ export function GiveDialog({ task, give, onClose }: { task: GiveTask; give: Give
           {step.at === 'confirm' && ((!chosen || instructionWaiting(step.agentId)) && step.fresh
             // Started, and not in the live view yet: the confirmation follows as soon as it shows up.
             ? <WaitingForAgent onBack={() => setStep({ at: 'pick' })} helper={chosen} />
-            : chosen && (step.busy || canTake(chosen, task.projectId, give.online, task.writer))
+            : chosen && (step.busy || ((!task.replacement || canReplaceOn(give, chosen, task.replacement.ownerId)) && canTake(chosen, task.projectId, give.online, task.writer)))
             ? <GiveConfirm task={task} agent={chosen} machines={give.machines} busy={step.busy} onSend={() => void send(step.agentId, step.fresh)} onBack={() => setStep({ at: 'pick' })} />
             : <GiveOutcome result={{ ok: false, key: cannotTakeKey(chosen, give.online) }} agent={chosen ?? ({ id: step.agentId, name: '', machine: '' } as AgentTileModel)} onClose={onClose} onBack={() => setStep({ at: 'pick' })} />)}
           {step.at === 'result' && <GiveOutcome key={step.result.ok ? 'ok' : step.result.key} result={step.result} agent={step.agent} fresh={step.fresh} onClose={onClose} onBack={() => setStep({ at: 'pick' })}

@@ -61,6 +61,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
     and release on a failed shared dispatch.
   - [x] ADR-0148 agent workflow (t-942 slice 2): creation metadata, ranked Open tasks, own claims first in status,
     and durable give-back on node-local Review boards.
+  - [x] ADR-0148 web board (t-942 slice 3): shared task creation and editing, backlog order and metadata filters,
+    task details and history, and guarded reassignment and take-back.
 - [x] **M8.3 Messages that arrive**: a person's input ends an `inbox_wait` (built); a reply keeps its link across machines (M3.6,
   built); completion notices: an accepted task reaches the verified parent agent's inbox (ADR-0128, built) and the project's channel
   (ADR-0130, built); the dispatcher's personal notice is ADR-0130 decision 2, tracked under M8.2. Handoff delivery and acknowledgment are

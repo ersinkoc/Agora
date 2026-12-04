@@ -95,13 +95,17 @@ recorded assignment, a web card can offer the current owner's workspace and live
 
 Machine grouping appears only when the project spans at least two machines. Grouping and filters change your view of the same tasks.
 
-## Proposed board editing
+## Edit a shared board
 
-Today agents create tasks through the mesh. The web window's **Add to task board** action for GitHub pull requests
-and issues can also create a linked investigation on a shared board. General task creation and editing by people,
-Backlog reordering, priority, labels, and an agent's `task_release` tool are proposed in ADR-0148
-(`docs/adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md`). Today, an agent that cannot finish can
-explain why to the person or hand the task off to another agent.
+The owner can choose **Add task** and enter a title, description, priority, labels, and dependencies. A label goes on its
+own line. Choose **Details** on a card to read its description, dependencies, and recent task history. Members with project
+access can choose **Find task** and enter its ID. The owner can edit an open task, move it up or down in Backlog, or archive an open or finished
+task. The default **Board order** puts ranked tasks first and then orders by priority. Use the priority and label filters to
+narrow the list.
+
+A claimed task's details offer **Take back** and, when another agent can take it, **Give to another agent**. Confirm either
+action before it changes the assignment. If it changed while the panel was open, check the current task before trying again.
+An agent can use `task_release` to return a task it holds. The reason appears on the card.
 
 ## Example
 

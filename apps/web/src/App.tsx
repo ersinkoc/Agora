@@ -78,6 +78,8 @@ import { useUsageReport } from './net/useUsage';
 import { noticeRows, personalRows, readNoticeSettings, saveNoticeChannel, useProjectNotices, usePersonalNotices } from './net/notices';
 import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
+import { BoardEditContext } from './components/BoardTaskDetails';
+import { BOARD_HISTORY_CAPABILITY, boardEditApi } from './net/boardEdit';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
@@ -176,6 +178,7 @@ export function App() {
   // ADR-0106: the role of the person this window signed in as, as the hub's first frame said (`unspecified` from an older hub). A viewer's
   // window offers nothing that changes something: the hub would refuse it, and write the refusal down in the owner's Activity.
   const [role, setRole] = useState<PersonRole>('unspecified');
+  const [hubCapabilities, setHubCapabilities] = useState<readonly string[]>([]);
   const changes = mayChange(role);
   // ADR-0065: machines asking to join (owner only, memory only).
   const [pairListener, setPairListener] = useState<{ token: string; loopbackOnly?: boolean }>();
@@ -622,11 +625,11 @@ export function App() {
     // What was heard of machines and answered here belongs to one connection: another hub, or this one again, starts from nothing.
     forgetSkipCapable();
     forgetGiveSupport();
-    const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)), onState: setLink, onPair: pairing.dispatch, onRole: setRole,
+    const c = connectLive({ url: hub.url, token: hub.token, onView: (v) => setLive(shown(v)), onState: setLink, onPair: pairing.dispatch, onRole: setRole, onCapabilities: setHubCapabilities,
       onRejected: () => { forgetToken(); setLive(undefined); setHub(undefined); },
       onGrantRequired: grants.request });
     setApi(c);
-    return () => { c.close(); setApi(undefined); setRole('unspecified'); };
+    return () => { c.close(); setApi(undefined); setRole('unspecified'); setHubCapabilities([]); };
   }, [hub, pairing.dispatch, grants.request]);
   // "Lock" in the title bar: this window's session ends at the hub and the sign-in screen comes back. Agents keep running.
   const lockNow = useCallback(() => {
@@ -772,11 +775,15 @@ export function App() {
     save: link === 'live' ? (projectId, next) => savePickup(api.command, projectId, next) : undefined,
     mark: link === 'live' ? (projectId, taskId, eligible) => markPickup(api.command, projectId, taskId, eligible) : undefined,
   } : undefined), [api, readPickupFor, boardList, agents, link]);
+  const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
+    ? boardEditApi(api.command, hubCapabilities, role) : undefined, [api, link, role, hubCapabilities]);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);
     return {
-      agents, online: new Set(list.filter((m) => m.online).map((m) => m.id)), machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
+      agents, online: new Set(list.filter((m) => m.online).map((m) => m.id)),
+      replacementNodes: new Set(list.filter(m => m.capabilities?.includes(BOARD_HISTORY_CAPABILITY) && m.capabilities.includes('task.dispatch_ref.v1')).map(m => m.id)),
+      machines: list.map((m) => ({ id: m.id, name: m.name })), send: (agent, task) => giveTask(api.command, agent, task),
       start: {
         projects: projectChoices(live), machines: list, trust: device ? { id: device.id, key: device.publicKeyHex } : undefined,
         askApproval: device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined,
@@ -1107,6 +1114,7 @@ export function App() {
     <ShowAcceptedTasks.Provider value={role === 'owner'}>
     <BoardNoticesContext.Provider value={boardNotices}>
     <BoardPickupContext.Provider value={boardPickup}>
+    <BoardEditContext.Provider value={boardEditing}>
     <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live', device } : undefined}>
     <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
@@ -1163,6 +1171,7 @@ export function App() {
     </ChannelNotices.Provider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
+    </BoardEditContext.Provider>
     </BoardPickupContext.Provider>
     </BoardNoticesContext.Provider>
     </ShowAcceptedTasks.Provider>

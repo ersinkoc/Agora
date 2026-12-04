@@ -1,9 +1,9 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
-import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, choreTasks, filterChoices, lanesOf, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
+import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, lanesOf, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveTaskOf } from '../net/give';
@@ -18,6 +18,9 @@ import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
+import { hubNow } from '../net/hubClock';
+import { PRIORITIES, priorityKey } from '../net/boardEdit';
+import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
@@ -76,7 +79,7 @@ function HeldFiles({ paths }: { paths: string[] }) {
   </details>;
 }
 
-function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours }: {
+function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, stale }: {
   task: BoardTaskModel;
   projectId: string;
   writer?: string;
@@ -89,6 +92,8 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   onSelect: () => void;
   onParent: (id: string) => void;
   colours: ReadonlyMap<string, MachineColour>;
+  onDetails?: (trigger: HTMLElement) => void;
+  stale?: boolean;
 }) {
   const actions = useRef<HTMLDivElement>(null);
   const actionsId = useId();
@@ -96,7 +101,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
   const parentTitle = task.parent && (visible(task.parent.title).trim() || t('board-task-untitled'));
   const parentId = task.parent?.id;
   return (
-    <li className={`kit-card kit-card--dense min-w-0 gap-2 ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
+    <li className={`kit-card kit-card--dense min-w-0 gap-2 ${task.fields?.priority === 4 ? 'border-risk/60' : ''} ${selected ? 'ring-2 ring-accent' : ''}`} data-task-id={task.id} data-selected={selected || undefined}
       onClick={event => {
         if (event.target instanceof Element && event.currentTarget.contains(event.target) && !event.target.closest('button, a, summary, input, [tabindex]')) onSelect();
       }}>
@@ -106,6 +111,14 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
         }}>{title}</button>
       <TaskChips task={task} colours={colours} />
+      <div className="flex flex-wrap gap-1 empty:hidden">
+        {!!task.fields?.priority && <Tag>{t(priorityKey(task.fields.priority))}</Tag>}
+        {(task.fields?.labels ?? []).map(label => <Tag key={label}><bdi>{visible(label)}</bdi></Tag>)}
+        {stale && <Tag><span className="text-risk">{t('board-task-stale')}</span></Tag>}
+      </div>
+      {task.fields?.createdBy && <span className="text-caption text-muted wrap-anywhere">{t('board-task-created-by', { name: visible(task.fields.createdBy) })}</span>}
+      {task.fields?.releaseReason && <p dir="auto" className="m-0 line-clamp-2 border-s-2 border-line ps-2 text-caption text-muted wrap-anywhere"
+        title={visible(task.fields.releaseReason)}>{t('board-task-release-reason', { text: visible(task.fields.releaseReason) })}</p>}
       {task.waitsOnArchived && <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>}
       {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
         <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
@@ -120,6 +133,8 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
         : <span className="truncate text-caption text-muted" dir="auto" title={parentTitle}>↳ {parentTitle}</span>)}
       {(task.status === 'claimed' || task.status === 'review') && !!task.held?.length && <HeldFiles paths={task.held} />}
       <div ref={actions} id={actionsId} role="group" aria-label={t('board-card-actions')} className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+        {onDetails && <Button size="sm" variant="ghost" aria-label={t('board-task-details-for', { title })}
+          onClick={event => onDetails(event.currentTarget)}>{t('board-task-details')}</Button>}
         <OwnerActions task={task} projectId={projectId} onNavigate={onNavigate} />
         {task.review && task.taskId && <BoardReview key={(task.review.reportRevision ?? task.review.revision).toString()} projectId={projectId} taskId={task.taskId} review={task.review} writer={writer} frozen={frozen} />}
         {give && <GiveButton task={giveTaskOf(give, task)} />}
@@ -150,13 +165,14 @@ function LaneHead({ lane, id, colours }: { lane: Lane; id: string; colours: Read
   );
 }
 
-function BoardTools({ query, onChange, shown, tasks, groups, colours }: {
+function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
   shown: number;
   tasks: BoardTaskModel[];
   groups: readonly BoardGroup[];
   colours: ReadonlyMap<string, MachineColour>;
+  add?: ReactNode;
 }) {
   const facets = (by: 'agent' | 'machine', items: BoardIdentity[]) => items.length > 0 &&
     <div role="group" aria-label={t(`board-filter-${by}`)} className="flex min-w-0 flex-wrap items-center gap-1">
@@ -170,6 +186,9 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours }: {
     </div>;
   const agents = filterChoices(tasks, query, 'agent');
   const machines = filterChoices(tasks, query, 'machine');
+  const labels = useMemo(() => boardLabels(tasks), [tasks]);
+  const hasPriority = tasks.some(task => task.fields?.priority) || query.priority !== undefined;
+  const ranked = hasPriority || tasks.some(task => task.fields?.rank);
   return (
     <div data-board-tools="" className="flex max-h-[45%] flex-none flex-wrap items-center gap-x-3 gap-y-2 overflow-auto border-b border-line bg-surface-0 px-3 py-2">
       <label className="flex min-w-0 flex-[1_1_14rem] items-center gap-2">
@@ -177,17 +196,33 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours }: {
         <input type="search" value={query.text} maxLength={FILTER_MAX} aria-label={t('board-filter-label')} placeholder={t('board-filter-placeholder')}
           className="min-h-11 min-w-0 flex-1 text-body" onChange={(e) => onChange({ ...query, text: e.target.value })} />
       </label>
+      {add}
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <SegmentedControl label={t('board-sort-label')} value={query.sort} onChange={(sort) => onChange({ ...query, sort })}
-          items={BOARD_SORTS.map((v) => ({ value: v, label: t(`board-sort-${v}`), title: t(`board-sort-${v}`) }))} />
+          items={BOARD_SORTS.map(value => {
+            const label = t(value === 'added' && ranked ? 'board-sort-backlog' : `board-sort-${value}`);
+            return { value, label, title: label };
+          })} />
         <SegmentedControl label={t('board-group-label')} value={query.group} onChange={(group) => onChange({ ...query, group })}
           items={groups.map((v) => ({ value: v, label: t(`board-group-${v}`), title: t(`board-group-${v}`) }))} />
       </div>
+      {(hasPriority || labels.length > 0 || query.label) && <div className="flex min-w-0 flex-wrap gap-2">
+        {hasPriority && <select aria-label={t('board-task-filter-priority')} value={query.priority ?? ''} className="min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
+          onChange={event => onChange({ ...query, priority: event.target.value === '' ? undefined : Number(event.target.value) })}>
+          <option value="">{t('board-task-filter-priority')}</option>
+          {PRIORITIES.map(priority => <option key={priority} value={priority}>{t(priorityKey(priority))}</option>)}
+        </select>}
+        {(labels.length > 0 || query.label) && <select aria-label={t('board-task-filter-label')} value={query.label ?? ''} className="max-w-48 min-h-11 rounded-s border border-line bg-surface-1 px-2 text-sm"
+          onChange={event => onChange({ ...query, label: event.target.value || undefined })}>
+          <option value="">{t('board-task-filter-label')}</option>
+          {labels.map(label => <option key={label.id} value={label.id}>{visible(label.name)}</option>)}
+        </select>}
+      </div>}
       {(agents.length > 0 || machines.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         {facets('agent', agents)}
         {facets('machine', machines)}
       </div>}
-      {(query.text.trim() || query.agent || query.machine) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
+      {(query.text.trim() || query.agent || query.machine || query.label || query.priority !== undefined) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
     </div>
   );
 }
@@ -199,6 +234,22 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const [reveal, setReveal] = useState<{ id: string }>();
   const root = useRef<HTMLDivElement>(null);
   const headingPrefix = useId();
+  const editing = useContext(BoardEditContext);
+  const api = board.writer ? undefined : editing;
+  const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; trigger: HTMLElement }>();
+  const [now, setNow] = useState(hubNow);
+  const anyClaims = board.tasks.some(task => task.status === 'claimed');
+  useEffect(() => {
+    if (!anyClaims) return;
+    setNow(hubNow());
+    const clock = setInterval(() => setNow(hubNow()), 30_000);
+    return () => clearInterval(clock);
+  }, [anyClaims]);
+  const dialogTask = dialog?.task ? board.tasks.find(task => task.id === dialog.task) : undefined;
+  const activeDialog = dialog && api && (!dialog.task || dialogTask) &&
+    <BoardTaskDialog key={dialog.task ?? (dialog.lookup ? 'lookup' : 'create')} board={board} task={dialogTask} api={api}
+      lookup={dialog.lookup} returnFocus={dialog.trigger} fallbackFocus={() => root.current}
+      onClose={() => setDialog(current => current === dialog ? undefined : current)} />;
   const projectMachines = useMemo(() => {
     const ids = new Set(board.folders.map(folder => folder.nodeId));
     for (const task of board.tasks) if (task.machine) ids.add(task.machine.id);
@@ -210,7 +261,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const activeQuery = groups.includes(query.group) ? query : { ...query, group: 'column' } as const;
   const changeQuery = (next: BoardQuery) => { setQuery(next); setShown({}); setReveal(undefined); };
   // Each project starts with its full board.
-  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); }, [board.projectId]);
+  useEffect(() => { setShown({}); setQuery(ALL_TASKS); setSelected(undefined); setReveal(undefined); setDialog(undefined); }, [board.projectId, board.writer?.id]);
   useLayoutEffect(() => {
     if (!reveal) return;
     const buttons = root.current?.querySelectorAll<HTMLButtonElement>('[data-task-select]');
@@ -219,21 +270,28 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const focusParent = (id: string) => {
     const parent = board.tasks.find(task => task.id === id);
     if (!parent) return;
-    if (!choreTasks([parent], activeQuery).length) changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined });
+    if (!choreTasks([parent], activeQuery).length) changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined });
     setSelected(id);
     setReveal({ id });
   };
   const lanes = lanesOf(board.tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
   const canGive = useCanGive(board.writer ? '' : board.projectId);
-  if (board.tasks.length === 0) return <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3"><EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} /></div>;
+  const add = board.shared && api?.edit && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
+    <Icon name="plus" className="size-4" />{t('board-task-add')}
+  </Button>;
+  const lookup = api?.byId && api.read && <Button onClick={event => setDialog({ lookup: true, trigger: event.currentTarget })}>{t('board-task-find')}</Button>;
+  if (board.tasks.length === 0) return <div ref={root} tabIndex={-1} className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
+    <EmptyState icon="board" title={t('board-view-empty-title')} line={t('board-view-empty-hint')} action={add || lookup} />
+    {activeDialog}
+  </div>;
   const matching = lanes.reduce((n, l) => n + l.total, 0);
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
   return (
-    <div ref={root} className="flex min-h-0 flex-1 flex-col">
-      <BoardTools query={activeQuery} onChange={changeQuery} shown={matching} tasks={board.tasks} groups={groups} colours={colours} />
+    <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
+      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={board.tasks} groups={groups} colours={colours} />
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
-          action={<Button onClick={() => changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined })}>{t('board-filter-clear')}</Button>} />
+          action={<Button onClick={() => changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined })}>{t('board-filter-clear')}</Button>} />
       </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
         {lanes.map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;
@@ -244,6 +302,9 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
               <LaneHead lane={lane} id={headId} colours={colours} />
               {lane.total === 0 && lane.by === 'column' ? <p className="m-0 rounded-s border border-dashed border-line px-3 py-4 text-center text-caption text-muted">{t(`board-col-${lane.column}-empty`)}</p> : <ul className="m-0 grid list-none gap-2 p-0">
                 {lane.cards.map((task) => <Card key={task.id} task={task} projectId={board.projectId} writer={board.writer?.id} frozen={board.frozen} onNavigate={onNavigate} column={lane.by !== 'column'}
+                  stale={taskIsStale(task, now)}
+                  onDetails={task.taskId && !task.taskId.startsWith('local:') && api && (api.read || (board.shared && api.edit))
+                    ? trigger => setDialog({ task: task.id, trigger }) : undefined}
                   selected={task.id === selected} onSelect={() => setSelected(task.id)} onParent={focusParent} colours={colours}
                   give={canGive && !board.frozen && task.status === 'open' ? board : undefined} review={!board.writer && board.reviewEnabled} />)}
               </ul>}
@@ -254,6 +315,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
           );
         })}
       </div>}
+      {activeDialog}
     </div>
   );
 }

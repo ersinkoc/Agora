@@ -41,6 +41,7 @@ export interface LiveOptions {
   // ADR-0106: the role of the person this window signed in as, as the hub's first frame on each connection names it (the hub ends a
   // connection whose role changed); `unspecified` from an older hub, which never says. Called when it changes.
   onRole?: (r: PersonRole) => void;
+  onCapabilities?: (caps: readonly string[]) => void;
   socket?: SocketFactory;
   // Waits before reconnect attempt n (0-based); capped exponential with jitter by default (`defaultBackoff`).
   backoffMs?: (attempt: number) => number;
@@ -338,6 +339,7 @@ export function connectLive(o: LiveOptions): Live {
       held = [];
       heard = false;
       o.onPair?.({ type: 'reset' });
+      o.onCapabilities?.([]);
       quiet();
       pinger = setInterval(() => probe(s), PING_EVERY_MS);
       snapshotInProgress = false;
@@ -417,6 +419,10 @@ export function connectLive(o: LiveOptions): Live {
         return;
       }
       if (f.streamId === STREAM_CONTROL && f.kind === CONTROL_KIND.WELCOME) {
+        if (o.onCapabilities) {
+          try { o.onCapabilities(agora.v1.Welcome.decode(f.payload).capabilities); }
+          catch { o.onCapabilities([]); }
+        }
         noteHubTime(welcomeTime(f.payload));
         settle(welcomeRole(f.payload));
         return;

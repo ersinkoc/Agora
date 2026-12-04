@@ -20,6 +20,12 @@ export { HIDDEN_RANGES, visible } from './hidden';
 type Ev = agora.v1.Event.$Properties;
 type Num = number | bigint | { toString(): string } | null | undefined;
 
+// Keep the two opt-ins for replacing a claim even on a machine that advertises many features.
+function nodeCapabilities(names: readonly string[]): string[] {
+  const first = names.slice(0, 16);
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+}
+
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
 export function num(x: Num): number {
   if (x === null || x === undefined) return 0;
@@ -243,7 +249,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface TaskV { shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
 export interface LocalBoardV {
   writer: string;
   projectId: string;
@@ -363,7 +369,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       // ADR-0069: the node's program, only when its folder is not on that machine's PATH.
       binary: n.binary ?? '',
       machine: machineFiguresOf(n, num(n.resourcesAtMs)),
-      ...(n.capabilities ? { capabilities: [...(n.capabilities.names ?? [])].slice(0, 16) } : {}),
+      ...(n.capabilities ? { capabilities: nodeCapabilities(n.capabilities.names ?? []) } : {}),
       releaseTarget: n.releaseTarget ?? '', updateChannel: n.updateChannel ?? '',
       takesUpdates: !!n.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY),
       ...(n.hubLocal ? { hubLocal: true } : {}),
@@ -653,7 +659,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.nodeCapabilitiesChanged;
       const n = v.nodes.get(b.nodeId ?? '');
       if (n && n.online && num(b.generation) === (n.linkGen ?? 0)) {
-        n.capabilities = b.capabilities ? [...(b.capabilities.names ?? [])].slice(0, 16) : undefined;
+        n.capabilities = b.capabilities ? nodeCapabilities(b.capabilities.names ?? []) : undefined;
         n.takesUpdates = !!b.capabilities?.names?.includes(NODE_UPDATE_CAPABILITY);
       }
       break;
@@ -907,6 +913,14 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       if (producer === 'hub' && b.review) recordReview(v, `${b.projectId ?? ''}/${b.taskId ?? ''}`, b.review);
       break;
     }
+    case 'taskHistoryRecorded': {
+      if (producer !== 'hub') break;
+      const b = e.taskHistoryRecorded;
+      const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
+      const task = v.tasks.get(key);
+      if (task) v.tasks.set(key, { ...task, shared: true, historyPos: pos });
+      break;
+    }
     case 'taskFieldsChanged': {
       const b = e.taskFieldsChanged;
       if (producer !== 'hub') break;
@@ -916,7 +930,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         v.reviews.delete(key);
       } else {
         const task = v.tasks.get(key);
-        if (task && b.fields) v.tasks.set(key, { ...task, fields: b.fields });
+        if (task && b.fields) v.tasks.set(key, { ...task, shared: true, fields: b.fields });
       }
       break;
     }
@@ -959,11 +973,11 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.taskChanged;
       const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
       const parentTaskId = v.tasks.get(key)?.parentTaskId;
-      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor || v.tasks.get(key)?.fields)) break;
+      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor || v.tasks.get(key)?.fields || v.tasks.get(key)?.shared)) break;
       const before = v.tasks.get(key);
       const ownerId = b.claimedByAgentId ? qb(b.claimedByAgentId) : '';
       const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
-      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(parentTaskId ? { parentTaskId } : {}),
+      v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
         ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
       break;
     }
@@ -1388,10 +1402,36 @@ interface BoardTaskContext {
   online: boolean;
   conversation: boolean;
 }
-export interface BoardTaskModel { waitsOnArchived?: boolean; machine?: { id: string; name: string }; ownerAvatar?: { kind: string; accent: string }; pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { id?: string; title: string }; subtasks?: SubtaskProgress }
+export interface BoardTaskModel {
+  id: string;
+  taskId?: string;
+  title: string;
+  status: 'open' | 'claimed' | 'review' | 'done';
+  fields?: agora.v1.TaskFields.$Properties;
+  historyPos?: number;
+  owner: string;
+  ownerId?: string;
+  ownerAvatar?: { kind: string; accent: string };
+  ownerState?: UiState;
+  ownerSince?: number;
+  claimAt?: number;
+  ownerReportedState?: UiState;
+  ownerEnded?: boolean;
+  ownerSkips?: boolean;
+  machine?: { id: string; name: string };
+  context?: BoardTaskContext;
+  review?: TaskReviewModel;
+  pickup?: boolean;
+  pickedUp?: { atMs: number };
+  held?: string[];
+  handoffs?: HandoffDeliveryModel[];
+  parent?: { id?: string; title: string };
+  subtasks?: SubtaskProgress;
+  waitsOnArchived?: boolean;
+}
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
-export interface BoardModel { machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+export interface BoardModel { shared?: boolean; machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
 
 export function boardKey(board: BoardModel): string {
   return boardWriterKey(board.projectId, board.writer?.id);
@@ -1494,6 +1534,15 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     return b;
   };
   for (const id of projects) board(id);
+  const projectNodes = new Map<string, Set<string>>();
+  for (const [id, context] of contexts) projectNodes.set(id, new Set([...context.folders.values()].filter(folder => v.nodes.get(folder.nodeId)?.online).map(folder => folder.nodeId)));
+  for (const agent of agents.values()) {
+    if (!agent.projectId || !agent.machineId || !v.nodes.get(agent.machineId)?.online || agent.closed || agent.interrupted) continue;
+    const nodes = projectNodes.get(agent.projectId) ?? new Set<string>();
+    nodes.add(agent.machineId);
+    projectNodes.set(agent.projectId, nodes);
+  }
+  for (const [id, nodes] of projectNodes) if (nodes.size >= 2 && by.has(id)) board(id).shared = true;
   const heldBy = new Map<string, string[]>();
   for (const l of v.leases.values()) { const list = heldBy.get(l.agentId); if (list) list.push(l.path); else heldBy.set(l.agentId, [l.path]); }
   const handoffsByTask = new Map<string, HandoffDeliveryModel[]>();
@@ -1521,7 +1570,11 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     const machineId = context?.anchor?.node ?? owner?.machineId;
     const machineName = context?.anchor?.machine ?? owner?.machine;
     const progress = subtasks.get(id);
-    board(t.projectId).tasks.push({ ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
+    const projectBoard = board(t.projectId);
+    if (t.shared || t.anchor || review || t.fields || (projectNodes.get(t.projectId)?.size ?? 0) >= 2) projectBoard.shared = true;
+    const ownerAgent = v.agents.get(t.ownerId);
+    projectBoard.tasks.push({ fields: t.fields, historyPos: t.historyPos, ownerSince: owner?.since, claimAt: t.anchor ? num(t.anchor.capturedAtMs) : undefined,
+      ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
       ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
   }
   // A lease belongs to its holder's project.
@@ -1563,7 +1616,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
       const context = row.anchor ? anchoredContext(v, local.projectId, row.anchor, workspaceIds) : taskContext(v, local.projectId, owner);
       const parent = row.parentTaskId && local.tasks.get(row.parentTaskId);
       tasks.push({
-        id: keyOf(taskId), taskId, title: row.title ?? '', context,
+        id: keyOf(taskId), taskId, title: row.title ?? '', context, fields: row.fields ?? undefined,
         status: review?.state === 'pending' ? 'review' : row.done ? 'done' : ownerId ? 'claimed' : 'open',
         ...(review ? { review } : {}), owner: ownerId ? label(ownerId) : '',
         ...(ownerId ? { ownerId, held: heldBy.get(ownerId) ?? [] } : {}),
