@@ -64,6 +64,21 @@ try {
   assert.ok(src && !src.includes(`:${port}`), `the frame loads from the hub, not the node's port: ${src}`);
   console.log('ok   the frame loads from the hub, not from the node\'s port');
 
+  await pane.getByRole('button', { name: 'Switch app' }).click();
+  await pane.getByRole('button', { name: 'View', exact: true }).waitFor();
+  await pane.getByText('Open a port manually', { exact: true }).click();
+  await form.getByRole('textbox', { name: 'Port' }).fill(String(port));
+  await shoot('chooser');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shoot('chooser-phone');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  if (!(await form.isVisible())) await pane.getByText('Open a port manually', { exact: true }).click();
+  await form.getByRole('textbox', { name: 'Port' }).fill(String(port));
+  await form.getByRole('button', { name: 'Open', exact: true }).click();
+  await frame.locator('#mark').waitFor();
+  assert.equal(new URL(await pane.locator('iframe').getAttribute('src')).port, new URL(src).port);
+  console.log('ok   reopening the same port reuses its preview origin');
+
   await page.goto(`${origin}/#/`);
   assert.deepEqual(errors, []);
   console.log('PASS: a local web server on the node previews in the window through the hub.');

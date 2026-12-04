@@ -31,6 +31,13 @@ const render = async (s: PreviewState | undefined, a: PreviewActions | undefined
   await act(async () => { root.render(<PreviewPane state={s} actions={a} machines={available} fleet={[]} preferredNode={preferredNode} />); });
 };
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
+const fillPort = async (value: string) => {
+  const port = host.querySelector('input') as HTMLInputElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(port, value);
+    port.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
 
 describe('the Preview pane', () => {
   it('says so where previews are not available', async () => {
@@ -48,13 +55,55 @@ describe('the Preview pane', () => {
   it('opens the port the form names, for the hours chosen', async () => {
     const a = actions();
     await render(state(), a);
-    const port = host.querySelector('input') as HTMLInputElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(port, '5173');
-      port.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await fillPort('5173');
     await act(async () => { button('Open')?.click(); });
     expect(a.open).toHaveBeenCalledWith('mac', 5173, 8 * 3600);
+  });
+
+  it('requires a new machine selection after an explicitly chosen machine disconnects', async () => {
+    const a = actions();
+    const s = state();
+    const other = { ...machines[0]!, id: 'linux', name: 'Linux' };
+    const both = [...machines, other];
+    await render(s, a, both, 'mac');
+    const select = host.querySelector('select')!;
+    const chooseMachine = async (value: string) => {
+      await act(async () => {
+        select.value = value;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    };
+    await chooseMachine('linux');
+    expect(select.value).toBe('linux');
+    await fillPort('5173');
+    await render(s, a, [...machines, { ...other, online: false }], 'mac');
+    expect(select.value).toBe('');
+    expect(select.selectedOptions[0]?.textContent).toBe('The machine is offline.');
+    expect(button('Open')?.disabled).toBe(true);
+    await render(s, a, both, 'mac');
+    expect(select.value).toBe('');
+    await act(async () => { button('Open')?.click(); });
+    expect(a.open).not.toHaveBeenCalled();
+    await chooseMachine('mac');
+    await act(async () => { button('Open')?.click(); });
+    expect(a.open).toHaveBeenCalledWith('mac', 5173, 8 * 3600);
+  });
+
+  it.each(['suggestion', 'manual'])('reuses an open forward on this device from the %s chooser', async (route) => {
+    const existing = fwd();
+    const a = actions();
+    await render(state({
+      forwards: [fwd({ id: 'another-device', creator: 'web-other' }), fwd({ id: 'another-machine', node: 'linux' }), existing],
+      suggestions: route === 'suggestion' ? [{ node: 'mac', agentId: '', port: 5173, note: '', atMs: 1 }] : [],
+    }), a);
+    expect(a.enter).not.toHaveBeenCalled();
+    if (route === 'manual') await fillPort('5173');
+    const trigger = route === 'suggestion' ? host.querySelector<HTMLButtonElement>('.preview-suggestions[aria-label] button') : button('Open');
+    expect(trigger).toBeDefined();
+    if (route === 'suggestion') expect(trigger?.textContent?.trim()).toBe('View');
+    await act(async () => { trigger?.click(); });
+    expect(a.open).not.toHaveBeenCalled();
+    expect(a.enter).toHaveBeenCalledExactlyOnceWith(existing);
   });
 
   it('asks for the open forwards when it is shown, once', async () => {

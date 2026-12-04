@@ -17,7 +17,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-dig
 
 // ADR-0088 step 4: the Preview pane. The forwards this browser opened are shown in a frame on their own origin (a port of the hub's),
 // entered with a ticket the hub gives only to their opener; a port is opened on a machine with this device's signature; the machines'
-// "my app is on port N" suggestions are cards with an Open button (never an open by themselves). The frame is sandboxed without
+// "my app is on port N" suggestions open or focus a preview only when chosen. The frame is sandboxed without
 // `allow-popups-to-escape-sandbox`, and its address is the path this pane set (a page on another origin cannot be read).
 export function PreviewPane({ state, actions, machines, fleet, preferredNode }: {
   state?: PreviewState; actions?: PreviewActions; machines: readonly MachineModel[]; fleet: readonly AgentTileModel[];
@@ -43,9 +43,17 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   // Set on every mount (StrictMode mounts, cleans up and mounts again in development), cleared when it goes.
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; openBusy.current = false; }; }, []);
   const online = machines.filter((m) => m.online);
-  const [node, setNode] = useState<string>();
+  const [machineChoice, setMachineChoice] = useState<{ id: string; disconnected?: true }>();
   const contextualNode = online.find((m) => m.id === preferredNode)?.id ?? (online.length === 1 ? online[0]?.id : undefined);
-  const selectedNode = (node && online.some((m) => m.id === node) ? node : contextualNode) ?? '';
+  const chosenOffline = !!machineChoice && !online.some((m) => m.id === machineChoice.id);
+  const selectedNode = machineChoice
+    ? chosenOffline || machineChoice.disconnected ? '' : machineChoice.id
+    : contextualNode ?? '';
+  useEffect(() => {
+    if (machineChoice && chosenOffline && !machineChoice.disconnected) {
+      setMachineChoice({ id: machineChoice.id, disconnected: true });
+    }
+  }, [chosenOffline, machineChoice]);
   const [port, setPort] = useState('');
   const [hours, setHours] = useState<number>(DEFAULT_HOURS);
   const [entryAttempt, setEntryAttempt] = useState(0);
@@ -84,8 +92,19 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     setRefused(undefined);
     setError(undefined);
   };
+  const matchingForward = (node: string, port: number) => {
+    const now = Date.now();
+    return mine.find((f) =>
+      f.node === node && f.port === port && keyOf(f) !== closing && (f.endsMs === 0 || f.endsMs > now));
+  };
   const open = async (n: string, p: number, duration: number) => {
     if (openBusy.current) return;
+    const existing = matchingForward(n, p);
+    if (existing) {
+      choose(keyOf(existing));
+      setPort('');
+      return;
+    }
     openBusy.current = true;
     setBusy(true);
     setError(undefined);
@@ -146,8 +165,8 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const form = (
     <form className="preview-open" aria-label={t('preview-open-title')} onSubmit={(e) => { e.preventDefault(); if (portOk && selectedNode && !busy) void open(selectedNode, portNumber, hours); }}>
       <label htmlFor={`${id}-node`}>{t('preview-machine')}</label>
-      <select id={`${id}-node`} value={selectedNode} onChange={(e) => setNode(e.target.value)}>
-        {!selectedNode && <option value="" disabled>{t('preview-choose-machine')}</option>}
+      <select id={`${id}-node`} value={selectedNode} onChange={(e) => setMachineChoice({ id: e.target.value })}>
+        {!selectedNode && <option value="" disabled>{t(chosenOffline ? 'preview-error-offline' : 'preview-choose-machine')}</option>}
         {online.map((m) => <option key={m.id} value={m.id}>{visible(m.name)}</option>)}
       </select>
       <label htmlFor={`${id}-port`}>{t('preview-port')}</label>
@@ -164,17 +183,23 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
 
   const suggestions = state.suggestions.length > 0 && (
     <ul className="preview-suggestions" aria-label={t('preview-suggestions')}>
-      {[...state.suggestions].reverse().map((s) => (
-        <li key={`${s.node}:${s.port}`} className="preview-suggestion">
-          <span className="preview-suggestion__text">
-            {s.agentId && agentName(s.agentId)
-              ? t('preview-suggested', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
-              : t('preview-suggested-machine', { port: String(s.port), machine: machineName(s.node) })}
-            {s.note && <span className="muted"> · {s.note}</span>}
-          </span>
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void open(s.node, s.port, DEFAULT_HOURS)}>{t('preview-open')}</Button>
-        </li>
-      ))}
+      {[...state.suggestions].reverse().map((s) => {
+        const existing = matchingForward(s.node, s.port);
+        return (
+          <li key={`${s.node}:${s.port}`} className="preview-suggestion">
+            <span className="preview-suggestion__text">
+              {s.agentId && agentName(s.agentId)
+                ? t('preview-suggested', { agent: agentName(s.agentId), port: String(s.port), machine: machineName(s.node) })
+                : t('preview-suggested-machine', { port: String(s.port), machine: machineName(s.node) })}
+              {s.note && <span className="muted"> · {s.note}</span>}
+            </span>
+            <Button size="sm" variant="primary" disabled={busy}
+              onClick={() => existing ? choose(keyOf(existing)) : void open(s.node, s.port, DEFAULT_HOURS)}>
+              {t(existing ? 'preview-view' : 'preview-open')}
+            </Button>
+          </li>
+        );
+      })}
     </ul>
   );
 
@@ -207,7 +232,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         {online.length > 0 ? <details className="preview-manual">
           <summary>{t('preview-open-title')}</summary>
           {form}
-        </details> : <p className="muted m-0">{t('machines-empty')}</p>}
+        </details> : <p className="muted m-0">{t(chosenOffline ? 'preview-error-offline' : 'machines-empty')}</p>}
         {elsewhere}
       </div>
     );
