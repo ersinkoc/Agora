@@ -401,13 +401,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The standby e2e tests run on Unix only** (t-947 4e, agent-113's review): `crates/agora/tests/hub_standby_replica.rs` and
   `crates/agora/tests/hub_takeover_standby.rs` are `#![cfg(unix)]`, because their fake `systemctl` first on `PATH` keeps the real login
   service out of reach. They need a fake for the Windows logon task before they can run on WHITE.
-- **Per-agent namespaces for confined agents (ADR-0151 Accepted 2026-12-04, being built by gmktec/agent-2)** (G014 option B and the G014 review nit, agora-86):
-  confined agents of one user share `/dev/shm` (POSIX shared memory: one can read or replace another's objects; documented, `agora
-  doctor` line `confined-shared-shm`), and a Linux agent that must make terminals of its own (`tmux`, `script`, `expect`) needs
-  `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A user and mount namespace per confined
-  agent with its own tmpfs `/dev/shm` and `devpts` instance (`newinstance`) would close both; stock Ubuntu 24.04 and later refuses
-  unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns = 1`; measured on gmktec, 2026-12-04), so it needs a
-  probe, a fallback to today's behaviour and a one-time root step there (ADR-0151).
+- **Per-agent namespaces for confined agents, what is left** (ADR-0151, built 2026-12-04/05 by gmktec/agent-2: 487e1e776, 99232c354,
+  da23c54b1, 6e9da580b): on a system that refuses unprivileged user namespaces (stock Ubuntu 24.04 and later without
+  `sudo agora confinement enable-namespaces`, a kernel switch, a zero limit) confined agents still share `/dev/shm`, and
+  `sandbox.write = /dev/pts` still opens every terminal of the user (`agora doctor` says which applies). Where namespaces apply, a program
+  that opens a new pty's slave by its name is refused (F2423's residual). The machine's card does not show it (a schema field; a
+  decision line). Measure on a real Ubuntu machine after the root step (the e2e script, `scripts/e2e-confined-namespaces.sh`).
 - **ConPTY and Windows process review** (t-582, 2026-12-01, a static read; white/agent-73, see docs/reviews/2026-12-01-review-debt.md):
   (W1, a resize after the console was closed, W2, the process running before it was in its job, and W3, a bare program name looked up
   on the caller's PATH, W4, a kill that skipped the job once the root exited, and W6, a pipe's name left free after a failed
