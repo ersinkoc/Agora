@@ -1,0 +1,1 @@
+- Long approval requests in the terminal client open a scrollable review. A fresh confirmation follows once the full detail has been shown.

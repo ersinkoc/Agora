@@ -2211,8 +2211,21 @@ mod tab_answer_tests {
         );
         assert_eq!(
             box_reply(Some(Answer::Allow), &lines, Some(small)),
-            Ok(Answer::Allow)
+            Err(Some("tui-request-review-needed"))
         );
+        assert_eq!(
+            box_reply(
+                agora_tui::client::box_answer(Some(b'n')),
+                &lines,
+                Some(small)
+            ),
+            Ok(Answer::Deny)
+        );
+        assert_eq!(
+            request_confirm_answer(Some(b'n'), Answer::AllowAlways),
+            Some(Answer::Deny)
+        );
+        assert_eq!(request_confirm_answer(Some(b'A'), Answer::Allow), None);
         assert_eq!(box_reply(None, &lines, Some(big)), Err(None));
     }
 
@@ -2636,6 +2649,63 @@ mod folder_role_tests {
         assert_eq!(
             (pair.owner, role, notice.as_str()),
             (agora_tui::pair::Owner::Unknown, Role::Unknown, "")
+        );
+    }
+
+    #[test]
+    fn a_small_request_reader_shows_every_detail_row_before_allowing_confirmation() {
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let markers: Vec<_> = (0..24).map(|row| format!("detail-{row:02}")).collect();
+        let a = agora_protocol::v1::ApprovalSnapshot {
+            agent_id: "n1/agent-1".into(),
+            action: "run_command".into(),
+            detail: markers
+                .iter()
+                .map(|marker| format!("{marker} 漢字: more detail"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            ..Default::default()
+        };
+        let snapshot = Snapshot::default();
+        let lines = request_text_lines(&say, &snapshot, &a);
+        let size = || (24, 7);
+        let review = |ask: &mut Keys| read_request_rows(ask, &text, |_| Some(lines.clone()), size);
+
+        let mut early = keys(b"y q");
+        assert!(!review(&mut early));
+        assert!(!early.frames.iter().any(|frame| frame.contains("detail-23")));
+
+        let mut complete = keys(b"          q");
+        assert!(review(&mut complete));
+        for marker in &markers {
+            assert!(
+                complete.frames.iter().any(|frame| frame.contains(marker)),
+                "{marker}"
+            );
+        }
+        let answer_lines = request_confirm_lines(&say, Answer::Allow);
+        assert!(complete
+            .frames
+            .iter()
+            .all(|frame| !frame.contains(&answer_lines[0])));
+        let area = Area {
+            x: 0,
+            y: 0,
+            width: 24,
+            height: 7,
+        };
+        assert_eq!(
+            box_reply(
+                Some(Answer::Allow),
+                &request_box_lines(&say, &snapshot, &a),
+                Some(area)
+            ),
+            Err(Some("tui-request-review-needed"))
+        );
+        assert_eq!(
+            box_reply(Some(Answer::Allow), &answer_lines, Some(area)),
+            Ok(Answer::Allow)
         );
     }
 }

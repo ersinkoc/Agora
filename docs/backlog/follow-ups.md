@@ -26,10 +26,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (Claude Code with large tool results) can push the person's last message out of that tail; the tail then holds no person turn and
   the reply is all the agent's text in it, cut at 256 KiB. Fix with a proof: when the tail has no person turn, read further back (in
   bounded steps) or answer that the reply is too far back to find.
-- **A long request may not fit the terminal client's request box** (low, [the t-944 audit](../reviews/2026-12-04-evidence-audit-t944.md),
-  2026-12-04). The box (`crates/agora/src/tuicmd/ask.rs` `request_box_lines`) prints the action and the detail on one line, and the
-  node keeps up to 4 KiB of detail, so its end may be out of view. Only `agent.start` has a step that makes the person read the whole
-  request before Allow. Give every request a "read whole" step (or a scrollable view) when its detail does not fit the box.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
   and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as

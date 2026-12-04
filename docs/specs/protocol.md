@@ -1977,6 +1977,8 @@ node sets. The window's button and the terminal client's key come with the next 
   the node ends the card's detail with the existing cut marker (`…`) within 4 KiB, before storing the words a v2 answer signs.
   Clients use the marker to explain why the request can only be allowed once. Agent text that already ends with `…` also counts as cut.
   If the adapter offered only ALWAYS, there is no answer to allow and the node denies the request with `adapter.permission_unanswerable`.
+- **Terminal review.** When the whole request cannot fit its box, the terminal client opens a scrollable review. After showing
+  the last page, it asks for a fresh confirmation of the chosen approval. An unread request can still be denied.
 - **The record.** `ApprovalResolved.scope` (6): ALWAYS for an always decision the adapter delivered, ONCE for any other person's decision,
   UNSPECIFIED for one nobody decided. `ChatEntry.permission_always` (21) marks the permission entry of an approved ALWAYS. The new event
   `AgentAlwaysAllowed` (`Event.body` 69, producer `node`: `agent_id`, `approval_id`, `action` cleaned and cut at 120 characters,

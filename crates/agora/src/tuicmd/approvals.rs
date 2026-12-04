@@ -332,17 +332,39 @@ pub(super) fn read_start(
     text: agora_tui::render::Text<'_>,
     viewer: bool,
 ) -> bool {
+    read_request_rows(
+        ask,
+        text,
+        |cols| start_card_lines_for(a, usize::from(cols).saturating_sub(3), text, viewer),
+        || agora_platform::terminal_size().unwrap_or((100, 30)),
+    )
+}
+
+/// Reviews the request page by page. A size change starts the review over because the same row number can now mean different text.
+pub(super) fn read_request_rows(
+    ask: &mut dyn Asker,
+    text: agora_tui::render::Text<'_>,
+    lines_at: impl Fn(u16) -> Option<Vec<String>>,
+    size: impl Fn() -> (u16, u16),
+) -> bool {
     let mut top = 0usize;
     let mut seen_end = false;
+    let mut last_size = None;
+    let mut lines = Vec::new();
     loop {
-        let (cols, rows) = agora_platform::terminal_size().unwrap_or((100, 30));
-        // ADR-0106: a viewer reads the whole request, without how to answer it.
-        let Some(lines) =
-            start_card_lines_for(a, usize::from(cols).saturating_sub(3), text, viewer)
-        else {
+        let (cols, rows) = size();
+        if cols < 3 || rows < 3 {
             return false;
-        };
-        let room = usize::from(rows.max(3)) - 1;
+        }
+        if last_size.replace((cols, rows)) != Some((cols, rows)) {
+            top = 0;
+            seen_end = false;
+            let Some(contents) = lines_at(cols) else {
+                return false;
+            };
+            lines = agora_tui::split::reader_rows(&contents, cols);
+        }
+        let room = usize::from(rows - 1);
         top = top.min(lines.len().saturating_sub(room));
         let (out, end) = reader_frame(&lines, top, cols, rows, text);
         seen_end |= end;
@@ -351,13 +373,17 @@ pub(super) fn read_start(
         let k = match key_or_resize(ask.rx(), Duration::from_secs(300)) {
             Some(Some(k)) => k,
             Some(None) => continue,
-            None => return seen_end,
+            None => return false,
         };
+        if size() != (cols, rows) {
+            continue;
+        }
         match k {
             b'j' => top += 1,
             b'k' => top = top.saturating_sub(1),
             b' ' => top += room,
-            b'q' | 3 | 0x1b => return seen_end,
+            b'q' => return seen_end,
+            3 | 0x1b => return false,
             _ => {}
         }
     }

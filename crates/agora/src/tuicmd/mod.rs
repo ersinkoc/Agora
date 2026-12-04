@@ -687,6 +687,33 @@ pub fn tui(say: &Say, o: &Opts) -> ExitCode {
                     }
                     PlainKey::Answer => {
                         if let Some(s) = &snapshot {
+                            if k == b'y' {
+                                if let Some(a) =
+                                    agora_tui::client::answered_approval(s, Some(&selected))
+                                        .filter(|a| a.action != "agent.start")
+                                {
+                                    // The split list shows only a summary of ordinary requests.
+                                    let mut ask = Plain::new(&rx);
+                                    if !review_request(say, s, a, &mut ask) {
+                                        draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                                        continue;
+                                    }
+                                    let lines = request_confirm_lines(say, Answer::Allow);
+                                    let area = window_area();
+                                    bracketed_paste(true);
+                                    let key = ask.answer(&lines, Duration::from_secs(120));
+                                    bracketed_paste(false);
+                                    if window_area() == area {
+                                        let reply = request_confirm_answer(key, Answer::Allow);
+                                        if let Ok(reply) = box_reply(reply, &lines, Some(area)) {
+                                            notice = answer_request(say, &mut session, s, a, reply);
+                                            dirty_since.get_or_insert_with(Instant::now);
+                                        }
+                                    }
+                                    draw(&snapshot, &selected, &notice, cost, preview.as_ref());
+                                    continue;
+                                }
+                            }
                             // A start request is allowed only once all of it was in view: in the panel, or in the reader.
                             if k == b'y'
                                 && start_unread(

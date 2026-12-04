@@ -307,29 +307,37 @@ pub(super) fn target_request(
     }
 }
 
-/// The lines of the box that shows a request before it is answered: who asks and what, ADR-0101's always lines (the agent's own words
-/// and what "always" means), and the keys that answer.
-pub(super) fn request_box_lines(
+/// The request text shared by the answer box and the read-only review.
+pub(super) fn request_text_lines(
     say: &Say,
     s: &Snapshot,
     a: &agora_protocol::v1::ApprovalSnapshot,
 ) -> Vec<String> {
     let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
     let mut lines = vec![say.text(key!("tui-attention"), &[])];
-    lines.push(plain(
-        format!(
-            "{}: {} {}",
-            agora_tui::split::agent_label(s, &a.agent_id),
-            a.action,
-            a.detail
-        )
-        .trim(),
-    ));
+    lines.extend(lines_of(&plain(&format!(
+        "{}: {}",
+        agora_tui::split::agent_label(s, &a.agent_id),
+        a.action
+    ))));
+    if !a.detail.is_empty() {
+        lines.extend(lines_of(&plain(&a.detail)));
+    }
     // K13: the machine cut the agent's words (it ends the cut with "…") and offers a single answer only: said plainly.
     if a.detail.ends_with('\u{2026}') || a.action.ends_with('\u{2026}') {
         lines.push(say.text(key!("tui-request-cut"), &[]));
     }
     lines.extend(agora_tui::render::always_lines(a, &text));
+    lines
+}
+
+/// The request and the keys that answer it when the whole box fits.
+pub(super) fn request_box_lines(
+    say: &Say,
+    s: &Snapshot,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+) -> Vec<String> {
+    let mut lines = request_text_lines(say, s, a);
     lines.push(String::new());
     lines.push(say.text(
         agora_tui::client::answer_hint(
@@ -341,6 +349,38 @@ pub(super) fn request_box_lines(
         &[],
     ));
     lines
+}
+
+pub(super) fn review_request(
+    say: &Say,
+    s: &Snapshot,
+    a: &agora_protocol::v1::ApprovalSnapshot,
+    ask: &mut dyn Asker,
+) -> bool {
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    let lines = request_text_lines(say, s, a);
+    read_request_rows(
+        ask,
+        &text,
+        |_| Some(lines.clone()),
+        || agora_platform::terminal_size().unwrap_or((100, 30)),
+    )
+}
+
+/// The separate confirmation for the answer that opened the review.
+pub(super) fn request_confirm_lines(say: &Say, reply: Answer) -> Vec<String> {
+    let deny = say.text(key!("tui-request-confirm-deny"), &[]);
+    let choice = match reply {
+        Answer::Allow => say.text(key!("tui-request-confirm-once"), &[]),
+        Answer::AllowAlways => say.text(key!("tui-request-confirm-always"), &[]),
+        Answer::Deny => return vec![deny],
+    };
+    vec![format!("{choice} · {deny}")]
+}
+
+pub(super) fn request_confirm_answer(key: Option<u8>, requested: Answer) -> Option<Answer> {
+    agora_tui::client::box_answer(key)
+        .filter(|&answer| answer == requested || answer == Answer::Deny)
 }
 
 /// The inspector's details as the console draws them: the selected agent's; beside the agent's own tab with the keyboard in it, only its
@@ -472,7 +512,11 @@ pub(super) fn answer_command(
         &selected,
         c.app.focus == agora_tui::app::Focus::Terminal,
     );
-    let fits = inspector.width > 0 && details.lines.len() <= usize::from(inspector.height);
+    let fits = inspector.width > 0
+        && details.lines.len() <= usize::from(inspector.height)
+        && details.lines.iter().all(|line| {
+            !line.contains('\n') && agora_tui::app::text_width(line) <= usize::from(inspector.width)
+        });
     // ADR-0057: a start request is allowed only once all of it was in view: its own card whole in the inspector, or the reader, which
     // y opens.
     if a.action == "agent.start" {
@@ -508,14 +552,28 @@ pub(super) fn answer_command(
     let reply = match take_answer(reply, in_view) {
         Take::Send(r) => r,
         Take::Box => {
-            let lines = request_box_lines(say, &s, &a);
+            let full = request_box_lines(say, &s, &a);
             // One deliberate key or click, never a paste, a key typed before the box was shown, or one that came with a resize
             // before the box was drawn again (`Over::read`); the box's size is the one it was last drawn at.
-            let (key, drawn) = over_console(say, c, session, None, rx, |_, ask| {
+            let response = over_console(say, c, session, None, rx, |_, ask| {
+                let compact = !always_box_shown(&full, window_area());
+                if compact && reply != Answer::Deny && !review_request(say, &s, &a, ask) {
+                    return Err(None);
+                }
+                let lines = if compact {
+                    request_confirm_lines(say, reply)
+                } else {
+                    full
+                };
                 let key = ask.answer(&lines, Duration::from_secs(120));
-                (key, ask.drawn)
+                let answer = if compact {
+                    request_confirm_answer(key, reply)
+                } else {
+                    agora_tui::client::box_answer(key)
+                };
+                box_reply(answer, &lines, ask.drawn)
             });
-            match box_reply(agora_tui::client::box_answer(key), &lines, drawn) {
+            match response {
                 Ok(r) => r,
                 Err(Some(id)) => {
                     c.notice = say.text(id, &[]);
@@ -532,9 +590,8 @@ pub(super) fn answer_command(
     true
 }
 
-/// The answer a key in the request box gives, checked against the box as it was last drawn (`drawn`): "always" only from a box that
-/// showed all of its lines (Codex's re-review: the duration warning may be below a cut box's last row), else the line that says why
-/// nothing was sent. `Err(None)`: no answer (another key, or none).
+/// Check the answer against the box as it was last drawn. An Allow needs a whole box, which holds either the full request or the
+/// confirmation after review. `Err(None)` means no answer.
 pub(super) fn box_reply(
     key: Option<Answer>,
     lines: &[String],
@@ -543,6 +600,9 @@ pub(super) fn box_reply(
     match key {
         Some(Answer::AllowAlways) if !drawn.is_some_and(|area| always_box_shown(lines, area)) => {
             Err(Some(key!("tui-always-too-small")))
+        }
+        Some(Answer::Allow) if !drawn.is_some_and(|area| always_box_shown(lines, area)) => {
+            Err(Some(key!("tui-request-review-needed")))
         }
         Some(r) => Ok(r),
         None => Err(None),

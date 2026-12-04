@@ -303,7 +303,11 @@ pub(super) fn chat_shows_request(
     note_rows: usize,
 ) -> bool {
     let (block, whole) = chat_request_block(say, a, usize::from(width), false);
-    whole && usize::from(head) + note_rows + block.len() + 2 <= usize::from(height)
+    whole
+        && usize::from(head) + note_rows + block.len() + 2 <= usize::from(height)
+        && block.iter().all(|line| {
+            !line.contains('\n') && agora_tui::app::text_width(line) <= usize::from(width)
+        })
 }
 
 /// What [`conversation_lines`] fits a conversation with: the line of what it runs with, a request that waits, who speaks, the size

@@ -171,7 +171,32 @@ pub fn start_card_fit<'a>(
     Some((a, lines.len() <= room))
 }
 
-/// The full-screen reader of a start request that did not fit (ADR-0057): `lines` from `top`, a key line at the bottom. Returns the frame
+/// Wrap review lines to the terminal's display columns, keeping the detail's text and spaces. The reader draws a left margin.
+pub fn reader_rows(lines: &[String], cols: u16) -> Vec<String> {
+    let width = usize::from(cols.saturating_sub(1)).max(1);
+    let mut rows = Vec::new();
+    for line in lines {
+        let mut row = String::new();
+        let mut used = 0;
+        for ch in line.chars() {
+            let columns = crate::app::text_width(ch.encode_utf8(&mut [0; 4]));
+            if used + columns > width && !row.is_empty() {
+                let rest = row
+                    .rfind(' ')
+                    .filter(|&at| at > 0)
+                    .map_or_else(String::new, |at| row.split_off(at + 1));
+                rows.push(std::mem::replace(&mut row, rest));
+                used = crate::app::text_width(&row);
+            }
+            row.push(ch);
+            used += columns;
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// The full-screen reader of a request that did not fit (ADR-0057): `lines` from `top`, a key line at the bottom. Returns the frame
 /// and whether the last line is in view, which is what counts as read.
 pub fn reader_frame(
     lines: &[String],
@@ -192,10 +217,16 @@ pub fn reader_frame(
             fit(&format!(" {l}"), usize::from(cols))
         );
     }
+    let keys = t(key!("tui-reader-keys"), &[]);
+    let keys = if crate::app::text_width(&keys) <= usize::from(cols) {
+        keys
+    } else {
+        t(key!("tui-reader-keys-short"), &[])
+    };
     let _ = write!(
         out,
         "\x1b[{rows};1H\x1b[2m{}\x1b[0m",
-        fit(&t(key!("tui-reader-keys"), &[]), usize::from(cols))
+        fit(&keys, usize::from(cols))
     );
     (out, top + room >= lines.len())
 }
