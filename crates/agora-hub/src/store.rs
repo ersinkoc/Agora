@@ -98,6 +98,11 @@ pub enum ReplicaRefusal {
 }
 
 /// The schema version this build writes (`PRAGMA user_version`). ADR-0086 step 4: a standby's copy must be in the same one.
+///
+/// A migration that adds a column to `audit` changes [`crate::audit_chain::COVERED`] (and the link format's version) in the same change:
+/// `agora hub audit verify` takes a column outside it as a reshaped trail (F2413), and a test fails until both agree. A migration that
+/// adds or changes an audit trigger adds its text to [`HUB_TRIGGERS`], newest last ([`SqliteStore::restore_audit_guards`] puts the
+/// newest back, F2414).
 pub const SCHEMA_VERSION: i64 = 26;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
@@ -726,6 +731,49 @@ impl SqliteStore {
         Ok(crate::audit_chain::link_late(&mut conn)?)
     }
 
+    /// F2414: puts back each trigger guarding the audit trail or its chain that is missing or not at its newest text (a file edited, or
+    /// an older one that lost it, which no later migration makes again), and writes for each, once it is back, a linked audit row
+    /// `hub.audit_guard_restored[trigger=<name>]` (the owner sees Activity, not the server's log), all in one write transaction. The hub
+    /// does it when it opens its own database ([`crate::hub::Hub::open_at`]), never on a standby's copy. Returns the triggers put back.
+    pub fn restore_audit_guards(&self, now_ms: u64) -> Result<Vec<&'static str>, StoreError> {
+        let mut conn = self.lock()?;
+        let objects: Vec<(String, String, String, Option<String>)> = conn
+            .prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('table', 'trigger')")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<Result<_, _>>()?;
+        let wrong = guards_not_newest(&objects);
+        if wrong.is_empty() {
+            return Ok(wrong);
+        }
+        let chain = objects
+            .iter()
+            .any(|(kind, name, _, _)| kind == "table" && name == "audit_chain");
+        let tx = write_tx(&mut conn)?;
+        for name in &wrong {
+            let Some(text) = newest_trigger(name) else {
+                continue;
+            };
+            tx.execute_batch(&format!("DROP TRIGGER IF EXISTS {name}; {text};"))?;
+        }
+        if chain {
+            for name in &wrong {
+                tx.execute(
+                    "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id, requested_device_id,
+                                        forward_id, port)
+                     VALUES (?1, 'hub', '', ?2, '', 'ok', '', '', '', '', 0)",
+                    params![to_i64(now_ms)?, format!("hub.audit_guard_restored[trigger={name}]")],
+                )?;
+                let id = tx.last_insert_rowid();
+                crate::audit_chain::link_new_row(&tx, id)?;
+            }
+        }
+        tx.commit()?;
+        for name in &wrong {
+            crate::log_line!("audit: the trigger {name} was missing or out of date and is back");
+        }
+        Ok(wrong)
+    }
+
     /// How many lost ranges resyncs recorded (counted by the database, no rows read).
     pub fn resync_count(&self) -> Result<usize, StoreError> {
         let conn = self.lock()?;
@@ -1213,6 +1261,46 @@ fn folded(sql: &str) -> String {
     sql.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// F2414: the triggers that guard the audit trail and its chain, each with its table: a file of the current schema must hold each at its
+/// newest text ([`check_import`]), and the hub puts back one that is missing or older when it opens ([`SqliteStore::restore_audit_guards`]).
+const AUDIT_GUARDS: [(&str, &str); 4] = [
+    ("audit_no_delete", "audit"),
+    ("audit_only_the_outcome", "audit"),
+    ("audit_chain_no_delete", "audit_chain"),
+    ("audit_chain_no_update", "audit_chain"),
+];
+
+/// The newest text of trigger `name` in [`HUB_TRIGGERS`] (the list keeps each trigger's texts oldest first).
+fn newest_trigger(name: &str) -> Option<&'static str> {
+    HUB_TRIGGERS
+        .iter()
+        .rev()
+        .find(|(n, _)| *n == name)
+        .map(|(_, text)| *text)
+}
+
+/// The guards of [`AUDIT_GUARDS`] whose table is in `objects` (`sqlite_master`'s `type, name, tbl_name, sql`) but which are missing there
+/// or not at their newest text.
+fn guards_not_newest(objects: &[(String, String, String, Option<String>)]) -> Vec<&'static str> {
+    let table = |t: &str| {
+        objects
+            .iter()
+            .any(|(kind, name, _, _)| kind == "table" && name == t)
+    };
+    AUDIT_GUARDS
+        .iter()
+        .filter(|(name, on)| {
+            table(on)
+                && !objects.iter().any(|(kind, n, _, sql)| {
+                    kind == "trigger"
+                        && n == name
+                        && sql.as_deref().map(folded).as_deref() == newest_trigger(name)
+                })
+        })
+        .map(|(name, _)| *name)
+        .collect()
+}
+
 /// Whether `table` is one the hub's schema has (or had in an older version it still reads): exported, emptied by an export, or
 /// SQLite's own.
 fn hub_table(table: &str) -> bool {
@@ -1291,6 +1379,12 @@ pub fn check_import(path: &Path) -> Result<(), ImportRefusal> {
     // table removed, is taken as damaged). Rows a program without the chain wrote are allowed: the hub's start adopts them as late, and
     // `agora hub audit verify` lists them for good.
     if version >= 26 && crate::audit_chain::verify(&conn).is_err() {
+        return Err(ImportRefusal::Invalid);
+    }
+    // F2414: no migration runs on a file of the current schema, so its guards must be there, each at its newest text (an older text, or
+    // none, would leave the trail and its chain open to edits from the first write on, while the chain still verified).
+    // (A missing `audit` or `audit_chain` table is already a break of the chain above.)
+    if version >= 26 && !guards_not_newest(&objects).is_empty() {
         return Err(ImportRefusal::Invalid);
     }
     Ok(())
@@ -2525,6 +2619,126 @@ mod tests {
             let out = d.join("copy.db");
             assert!(copy_for_import(&f, &out).is_err(), "{case}");
             assert!(!out.exists(), "{case}");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F2414 (agent-182's audit of the chain): a file of the current schema runs no migration, so an import refuses one whose audit
+    /// guards are gone or at an older text; the hub's own open puts them back with a linked row saying so, and a standby's copy never
+    /// does (it opens its store without a hub).
+    #[test]
+    fn audit_guards_are_required_on_import_and_put_back_only_by_the_hub() {
+        let d = tmpdir("guards");
+        let base = d.join("base.db");
+        {
+            let s = SqliteStore::open(&base).unwrap();
+            let a = crate::audit::Audit::new(&s);
+            a.record(1, "owner", "AgentStart", "n1", "sent").unwrap();
+        }
+        assert_eq!(check_import(&base), Ok(()));
+        let oldest_outcome = HUB_TRIGGERS
+            .iter()
+            .find(|(n, _)| *n == "audit_only_the_outcome")
+            .map(|(_, t)| *t)
+            .unwrap();
+        let unguard = "DROP TRIGGER audit_no_delete; DROP TRIGGER audit_only_the_outcome; \
+                       DROP TRIGGER audit_chain_no_delete; DROP TRIGGER audit_chain_no_update;";
+        let older = format!("DROP TRIGGER audit_only_the_outcome; {oldest_outcome};");
+        let edited = |name: &str, sql: &str| {
+            let f = d.join(name);
+            let _ = std::fs::remove_file(&f);
+            std::fs::copy(&base, &f).unwrap();
+            Connection::open(&f).unwrap().execute_batch(sql).unwrap();
+            f
+        };
+        for (case, sql) in [
+            ("no guards", unguard),
+            ("an older outcome guard", older.as_str()),
+        ] {
+            let f = edited("edited.db", sql);
+            assert_eq!(check_import(&f), Err(ImportRefusal::Invalid), "{case}");
+        }
+        let guards = |f: &std::path::Path| -> Vec<(String, String)> {
+            Connection::open(f)
+                .unwrap()
+                .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, folded(&r.get::<_, String>(1)?))))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let newest: Vec<(String, String)> = {
+            let mut all: Vec<(String, String)> = AUDIT_GUARDS
+                .iter()
+                .map(|(n, _)| ((*n).to_string(), newest_trigger(n).unwrap().to_string()))
+                .collect();
+            all.sort();
+            all
+        };
+        // A standby's copy (`standby.db`, opened as the standby opens it) is left as it is.
+        let standby = d.join("standby");
+        std::fs::create_dir_all(&standby).unwrap();
+        let copy_file = standby.join(crate::standby_copy::COPY_FILE);
+        std::fs::copy(edited("for-standby.db", unguard), &copy_file).unwrap();
+        drop(
+            crate::standby_copy::Copy::open(
+                &standby,
+                Box::new(|a: &std::path::Path, b: &std::path::Path| std::fs::rename(a, b)),
+            )
+            .unwrap(),
+        );
+        assert!(
+            guards(&copy_file).is_empty(),
+            "a standby's copy was changed"
+        );
+        // The hub's own open puts each back at its newest text, says so in linked rows, and then refuses the edits again.
+        for (case, sql) in [
+            ("no guards", unguard),
+            ("an older outcome guard", older.as_str()),
+        ] {
+            let f = edited("hub.db", sql);
+            let hub = crate::hub::Hub::open_at(SqliteStore::open(&f).unwrap(), 5_000).unwrap();
+            drop(hub);
+            assert_eq!(guards(&f), newest, "{case}");
+            let conn = Connection::open(&f).unwrap();
+            let restored: Vec<String> = conn
+                .prepare("SELECT action FROM audit WHERE action LIKE 'hub.audit_guard_restored%' ORDER BY id")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let want: Vec<String> = if case == "no guards" {
+                AUDIT_GUARDS
+                    .iter()
+                    .map(|(n, _)| format!("hub.audit_guard_restored[trigger={n}]"))
+                    .collect()
+            } else {
+                vec!["hub.audit_guard_restored[trigger=audit_only_the_outcome]".to_string()]
+            };
+            assert_eq!(restored, want, "{case}");
+            assert!(
+                conn.execute_batch("DELETE FROM audit WHERE id = 1")
+                    .is_err(),
+                "{case}"
+            );
+            assert!(
+                conn.execute_batch("DELETE FROM audit_chain WHERE seq = 1")
+                    .is_err(),
+                "{case}"
+            );
+            assert!(
+                conn.execute_batch("UPDATE audit SET session = 'x' WHERE id = 1")
+                    .is_err(),
+                "{case}"
+            );
+            assert!(crate::audit_chain::verify(&conn).is_ok(), "{case}");
+            drop(conn);
+            assert_eq!(check_import(&f), Ok(()), "{case}");
+            // Once back, opening again changes nothing.
+            let s = SqliteStore::open(&f).unwrap();
+            assert!(s.restore_audit_guards(6_000).unwrap().is_empty(), "{case}");
         }
         let _ = std::fs::remove_dir_all(&d);
     }

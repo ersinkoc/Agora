@@ -500,6 +500,9 @@ impl Hub {
     pub fn open_at(store: SqliteStore, now_ms: u64) -> Result<Self, StoreError> {
         // ADR-0086 Amendment B: what a program without the audit chain wrote meanwhile (an older Agora during an update) is linked first.
         store.link_late_audit()?;
+        // F2414: a guard of the audit trail or its chain that is missing or out of date is put back, with a linked row saying so. Here
+        // only: the hub's own database (a takeover's new hub too), never a standby's copy, which opens its store without a hub.
+        store.restore_audit_guards(now_ms)?;
         let mut task_history = task_history::History::default();
         let (view, pos) = View::rebuild_observing(&store, |event| task_history.apply(event))?;
         let hub_seq = store.acked(RESERVED_HUB_ID)?;
