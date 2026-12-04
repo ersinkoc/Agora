@@ -1,4 +1,4 @@
-//! ADR-0117 decision 1: a real node and a scripted fake agent whose screen shows an empty input box for 150 ms between working lines
+//! ADR-0117 decision 1: a real node and a scripted fake agent whose screen shows an empty input box for 350 ms between working lines
 //! of 400 ms (longer than a check's worst gap on a busy machine). Under a kind with `idle_confirm_ms = 600` the agent is said idle once,
 //! when the box stays; under the same kind without the gate each glimpse of the box reads as idle.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
