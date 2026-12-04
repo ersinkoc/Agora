@@ -358,7 +358,9 @@ The maintainer decides; until then step 4 builds nothing that depends on it (its
    after 21.5 days, peak 30 events a second; a standby applies 12,000 a second; a feed round costs under 1 ms once `audit` goes by its
    tail): RPO for node-produced events **0**, and for revocations, device removals and approval decisions **0** while a standby is
    attached (2 s wait), unchanged; other hub-produced events at most **5 s**, unchanged (expected under 1 s); the small tables at most
-   **5 s** instead of 30 s (the feed runs every 5 s, and at once after a security change); a new standby's first copy under **10 s** for
+   **5 s** instead of 30 s (the feed runs every 5 s, and at once after a security change; note 2026-12-04: every 4 s since t-947 4f,
+   2664d1985, so a change plus its transfer lands within the 5 s, which the drill measured at p99 3.8 s); a new standby's first
+   copy under **10 s** for
    a hub ten times blackview's; RTO (manual) about **60 s** and detach after **60 s**, unchanged until step 4's drill measures them.
 
 **Why.** A new certificate usage would add a second enrolment, renewal and revocation path for a machine that is already enrolled,
@@ -367,7 +369,8 @@ the hub. Revoking the machine still ends everything at once. The chain first mak
 prove rather than claim.
 
 The numbers (change 3) follow from what was measured; the feed can run every 5 s because, without the audit, a round is a few
-small tables.
+small tables. (Note 2026-12-04: the drill found every 5 s gave a p99 just over 5 s under load, so the period is 4 s, at about one
+clock tick of hub CPU; see `docs/design/hub-replication.md` section 10.)
 
 **What stays.** A standby exists only by the owner's **explicit** grant, never silently and never by default (section 1, open question
 6); the grant is visible on the machine's card, audited, and withdrawable at any time; no CA key and no secret reaches a standby

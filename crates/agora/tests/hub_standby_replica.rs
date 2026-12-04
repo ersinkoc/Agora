@@ -347,7 +347,7 @@ fn cpu_and_rss(pid: u32) -> Option<(u64, u64)> {
 }
 
 /// What one standby costs the hub when nothing happens: its CPU time and memory over 60 s without a standby, then 60 s with one
-/// following (the 50 ms look for new events, the grant checked every second, a feed round every 5 s). Linux only. Run by hand:
+/// following (the 50 ms look for new events, the grant checked every second, a feed round every 4 s). Linux only. Run by hand:
 /// `cargo test --release -p agora --test hub_standby_replica standby_cost -- --ignored --nocapture`.
 #[test]
 #[ignore]
