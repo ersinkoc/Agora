@@ -35,7 +35,7 @@ How it was run, and where that differs from a person:
   6. `agora hub task-review enable` reports success for a board kept on one machine, and nothing changes.
 - **Wording fixes in the guides:**
   3. Only a git checkout is offered under **Known folders**.
-  4. The agent list has no **Not installed** group.
+  4. The **Not installed** group lists only built-in kinds whose program is missing.
   5. On Windows `agora down` no longer stops the agents.
 
 ## Install Agora and open it
@@ -45,7 +45,7 @@ How it was run, and where that differs from a person:
 | 1 | `Downloading agora 0.3.53 for x86_64-pc-windows-msvc`, `Checksum and release signature verified`, `Installed …\agora.exe (Agora 0.3.53)`. It also printed `note: another agora is at …\Programs\Agora\agora.exe; whichever folder comes first in PATH wins`: a useful line, not in the guide. The user PATH was not changed (`-NoModifyPath`). | ok |
 | 2 | Word for word as the guide: the three choices, `Let other machines of yours connect? [y/N]`, `Bring agents back by themselves after a restart? [Y/n]`, `Saved in …\machine.toml.`, `Starting the hub…`, `Starting the node…`, `Start Agora when you log in? [Y/n]`. Then `Open this address in your browser to sign in (it works once, for 10 minutes; …)`. After **n** it says `Agora will not start by itself when you log in. agora service install sets that up whenever you want.` | ok |
 | 3.1 | The browser refuses the certificate (`ERR_CERT_AUTHORITY_INVALID`), as the guide says it warns. But the fingerprint cannot be compared there. The hub sends only its own certificate (`CN=localhost`, SHA-256 `23:21:9B:…`), not the CA's, so a browser's certificate viewer shows that one. `agora hub fingerprint` prints the CA's (`A3:6D:A6:…`), which is in `hub/ca.pem` and never reaches the browser. Finding 1. | no |
-| 3.2 | The card "Confirm your Agora's address" shows the name, `white:7443` and the CA fingerprint, which does match `agora hub fingerprint`. **Confirm** closes it. It is the one place where the guide's comparison works. See finding 2 for what this signature does next. | ok |
+| 3.2 | The card "Confirm your Agora's address" shows the name, this computer's name with port 7443, and the CA fingerprint, which does match `agora hub fingerprint`. **Confirm** closes it. It is the one place where the guide's comparison works. See finding 2 for what this signature does next. | ok |
 | 3.3 | Home: "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**; WHITE on the left with a green dot ([01](../screenshots/guides-windows-2026-12/01-home-signed-in.png)). | ok |
 | Every day | `agora status` lists the hub and node, their versions, addresses and logs. `agora doctor` ends with "Everything Agora needs is in place." `agora down`, then `agora` restarts both. But on Windows `agora down` says `2 agents keep running. agora brings them back`, and they did come back, while the guide says that on Windows they stop with it. Finding 5. | no (doc) |
 
@@ -55,7 +55,7 @@ How it was run, and where that differs from a person:
 |---|---|---|
 | 1 | **Start an agent** opens with **Machine** and **Working folder**, but no **Known folders** ([02](../screenshots/guides-windows-2026-12/02-start-no-known-folders.png)). The folder `agora` was typed in was an empty folder, not a git checkout, and only a git checkout is offered right away (`frontdoor.rs`: "Only a git checkout is offered as a project right away"). Typing the path and **Use this folder** worked. Finding 3. | no (doc) |
 | 2 | The red request is word for word the guide's: "WHITE has to trust this browser once …", with `agora node trust --from-hub` and **Copy** ([03](../screenshots/guides-windows-2026-12/03-trust-this-browser.png)). The command listed `Chrome · Windows (web-…)` with the fingerprint shown in **Settings** > **This device**, and `y` gave `Trusted Chrome · Windows (…) on this machine.` | ok |
-| 3 | **Agent** lists **Installed** (Terminal and Chat kinds) and **Untested** ([04](../screenshots/guides-windows-2026-12/04-agent-list.png)). No **Not installed** group appears, though the guide describes one and Settings lists 14 such agents under "Add an agent" (`agora doctor`: 40 registry agents known, 26 find their program). Finding 4. **Shell**, then **Start**: a tab `shell · violet`, **Idle**, WHITE, the folder, and the `cmd` prompt in that folder ([05](../screenshots/guides-windows-2026-12/05-shell-tab.png)). | ok, finding 4 |
+| 3 | **Agent** lists **Installed** (Terminal and Chat kinds) and **Untested** ([04](../screenshots/guides-windows-2026-12/04-agent-list.png)). No **Not installed** group appears. That group lists only built-in kinds whose program is missing (`StartKinds.tsx`), and every built-in kind is installed on this machine. Registry agents whose program is missing are listed only in Settings > Agents, under "Add an agent" (here 14; `agora doctor`: 40 registry agents known, 26 find their program). Finding 4. **Shell**, then **Start**: a tab `shell · violet`, **Idle**, WHITE, the folder, and the `cmd` prompt in that folder ([05](../screenshots/guides-windows-2026-12/05-shell-tab.png)). | ok, finding 4 |
 
 ## Add a machine
 
@@ -75,7 +75,7 @@ How it was run, and where that differs from a person:
 | 2 | **Projects** in the rail lists `proj · One machine · 2 tasks`. The project opens on **Tasks** with **Backlog** (2, each with **Give to an agent**), **Doing** "Nothing in progress.", **Done** "Nothing finished yet.", the filter, **Added**/**Newest**/**A–Z** and **Column**/**Agent**. | ok |
 | 3 | **Give to an agent** lists the running fake agent, **Start Helper for this task** and **Start a new agent for this task** ([07](../screenshots/guides-windows-2026-12/07-give-to-an-agent.png)). After choosing the agent, the window names the agent, kind, machine and project and offers **Give the task**. That is the guide's check, though it does not read "Give this task to …?". The card moved to **Doing** with the agent and its state ([08](../screenshots/guides-windows-2026-12/08-doing.png)). | ok |
 | 4 | After `task_complete` the card moved to **Done** with the agent's name and machine ([09](../screenshots/guides-windows-2026-12/09-done.png)). | ok |
-| 4, Review | **Workspaces** shows **Project identity** `folder:white:…\proj` ([10](../screenshots/guides-windows-2026-12/10-project-identity.png)). `agora hub task-review enable folder:white:…\proj` answered `Review will be used for the shared board of folder:white:…` and exited 0, but the board kept Backlog, Doing and Done only ([11](../screenshots/guides-windows-2026-12/11-no-review-column.png)). Finding 6. | no |
+| 4, Review | **Workspaces** shows **Project identity** `folder:white:…\proj` ([10](../screenshots/guides-windows-2026-12/10-project-identity.png)). `agora hub task-review enable folder:white:…\proj` answered `Review will be used for the shared board of folder:white:…` and exited 0. The board, reloaded right after, still had Backlog, Doing and Done only ([11](../screenshots/guides-windows-2026-12/11-no-review-column.png)). No task was completed after the command, so whether a report would then wait in Review was not seen. Finding 6. | no |
 
 ## Findings
 
@@ -100,10 +100,12 @@ How it was run, and where that differs from a person:
    - Start an agent step 1 says the folder `agora` was typed in shows under **Known folders**. That is so only for a git checkout.
    - Suggested wording for install step 2: "Go to the folder of a project (a git checkout) …", and in Start an agent step 1: "if it
      is a git checkout; any other folder: type its path or **Browse folders**".
-4. **The agent list has no Not installed group.**
-   - Start an agent step 3 describes **Installed**, **Untested** and **Not installed**. The window shows the first two only.
-   - Settings > Agents lists the agents whose program is missing, under "Add an agent".
-   - Either the guide drops the third group and points to Settings > Agents, or the window shows it.
+4. **The Not installed group lists only built-in kinds whose program is missing.**
+   - Start an agent step 3 describes **Not installed** as "agents Agora knows whose program this machine cannot find".
+   - The window lists there only the built-in kinds; registry agents whose program is missing appear only in Settings > Agents. On a
+     machine with every built-in agent installed, as here, the group is absent.
+   - Suggested wording: "Not installed: Agora's own agents whose program this machine cannot find. More agents, from the public
+     list, are in Settings > Agents."
 5. **On Windows `agora down` no longer stops the agents.**
    - The holder keeps them (M2.6, since 0.3.45), and `agora down` says so ("`agora` brings them back; `agora down --agents` stops
      them").
@@ -111,19 +113,31 @@ How it was run, and where that differs from a person:
    - Suggested: drop the Windows exception and mention `agora down --agents`.
 6. **`agora hub task-review enable` reports success for a board kept on one machine.**
    - The board guide sends the person to **Workspaces** > **Project identity**, which also shows a value for a folder board.
-   - Given that value, the hub command says Review "will be used for the shared board" of that folder identity, exits 0, and no
-     Review column appears: that board is kept on one machine, and its Review is set in the node policy.
+   - Given that value, the hub command says Review "will be used for the shared board" of that folder identity and exits 0. The
+     board, reloaded right after, showed no Review column: that board is kept on one machine, and its Review is set in the node
+     policy. Not seen: whether a task completed after the command would wait in Review.
    - Suggested: the command refuses a folder identity (or any project with no shared board) and points to the local Review setup.
      The guide's step 4 then needs no extra warning.
 
 Notes, no change asked:
 
 - Home's hint reads `agora agent start codex --cwd /path/to/project`, a Linux path, on Windows.
-- The address card proposes `white:7443` for a hub that listens on `127.0.0.1` only and whose certificate names `localhost`.
+- The address card proposes this computer's name with port 7443 for a hub that listens on `127.0.0.1` only and whose certificate
+  names `localhost`.
   Other machines could not use that address until `agora --listen`. The guide's "Confirm" is still harmless.
 - Copying the sign-in address from the terminal works. A person in a real terminal gets the browser opened for them instead.
 
 ## Not tried
 
-[Work as a team](../guides/team.md) and [Reach your Agora from a phone or another city](../guides/remote-hub.md) (not in this
-task); the Windows Firewall prompt (no network listener); a real coding agent on the board; the guides in Windows PowerShell 5.1.
+- [Work as a team](../guides/team.md) and [Reach your Agora from a phone or another city](../guides/remote-hub.md): not in this
+  task.
+- The other path of several steps:
+  - pairing in the window (**Add a machine** > **Allow a new machine to join**, **Review**, **Numbers match…**);
+  - **Browse folders**;
+  - **Start Helper for this task** and **Start a new agent for this task**;
+  - Review's **Read report**, **Accept** and **Return to Backlog**.
+- "Open a new terminal so that `agora` is found" (install step 1): the commands ran from the scratch folder by full path or on a
+  PATH set for the run, never at a fresh PowerShell prompt.
+- The Windows Firewall prompt: there was no network listener.
+- A real coding agent on the board.
+- The guides in Windows PowerShell 5.1.
