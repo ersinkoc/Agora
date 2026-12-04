@@ -192,8 +192,45 @@ impl Env {
             .unwrap()
             .result
         {
-            Some(Ok_::AgentLaunch(r)) => r.agent_id,
+            Some(Ok_::AgentLaunch(r)) => {
+                if kind == "probe" {
+                    self.wait_running(&r.agent_id);
+                }
+                r.agent_id
+            }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// Waits, up to 60 s, until the probe `agent` runs. A start through `systemd-run --user --scope` can fail at once when the user
+    /// manager stumbles (as in hub_link's shared-board scene, 6f40e075b); the supervisor starts it again moments later under the same
+    /// id, and until then the agent is not running: a start it asks for is refused at once, and a decision on one it asked before is
+    /// answered `agent.not_found` (`a_decision_handled_as_the_node_stops_starts_no_helper`, CI on b6305592). A running probe wrote its
+    /// `probe-<pid>.json` as its top process (the scope's start runs it in place, so the pid is its own); a start that failed in
+    /// systemd-run never ran it.
+    fn wait_running(&self, agent: &str) {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let pid = self
+                .node()
+                .supervisor
+                .lock()
+                .unwrap()
+                .agent_pids()
+                .into_iter()
+                .find(|(id, _)| id.as_str() == agent)
+                .map(|(_, pid)| pid);
+            if pid.is_some_and(|pid| {
+                self.root.join(format!("probe-{pid}.json")).exists()
+                    && agora_platform::process_exists(pid)
+            }) {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "{agent} never ran (its process: {pid:?})"
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
