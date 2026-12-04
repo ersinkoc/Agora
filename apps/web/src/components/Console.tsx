@@ -54,6 +54,8 @@ import { type ToolPanel, changedFolders, isToolPanel, soleTarget, toolTarget } f
 import type { MenuItem } from '../layout/Menu';
 import { BUILTIN_REGISTRY, type HostActions, homeView } from '../layout/builtinPanels';
 import { usePlugins } from '../plugins/usePlugins';
+import { SafeModeNote } from '../plugins/PluginsDialog';
+import { SAFE } from '../plugins/safe';
 import { withPlugins } from '../plugins/registry';
 import { TOOL_PANELS, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
@@ -458,6 +460,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
         <PublicReach variant="bar" />
         <span className="flex-1" />
+        {SAFE && <SafeModeNote bar />}
       </footer>
 
       {start}

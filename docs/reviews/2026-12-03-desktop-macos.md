@@ -157,9 +157,11 @@ How it was run, and where that differs from a person at a Mac:
 Notes, no change asked:
 
 - The desktop app's device is listed as **Browser · macOS** when the node is asked to trust it. It is the app's WebKit, not a browser
-  the person knows by that name.
+  the person knows by that name. Fixed in `07187e9d4`: it is listed as "Desktop app".
 - The home page's project filter says "1 machine(s)" (`filter-project-machines` in `locales/en/web.ftl`), without Fluent's plural.
-- Safe mode's notice covers the composer's hint and send button at 1200×800 (row 15).
+  Fixed in `07187e9d4`.
+- Safe mode's notice covers the composer's hint and send button at 1200×800 (row 15). Fixed: the notice is now part of the main
+  window's status line, and at the top of the phone window, so it covers nothing.
 - At 120% the page is 999 CSS pixels wide and takes its narrow layout. There, an open **Needs you** panel lies over the right part of the
   agent list and the terminal, which keep their full width under it (the terminal stays 113 columns wide); closing the panel shows
   them. The same holds in a browser window that narrow.

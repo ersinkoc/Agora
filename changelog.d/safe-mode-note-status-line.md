@@ -1,0 +1,1 @@
+- Safe mode's note no longer covers the composer: in the main window it sits at the end of the status line, and on a phone at the top of the screen.

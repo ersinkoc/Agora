@@ -1073,6 +1073,8 @@
 :root[data-tab-bar='bottom'] { --tabs-at-end: 1; }
 .ide > header.ide-bar { border-bottom-width: var(--line-width, 1px); }
 [data-region='status-line'] { border-top-width: var(--line-width, 1px); }
+/* t-395: safe mode's note sits in the main window's status line there; the floating one is for the other pages only. */
+body:has([data-safe-mode='bar']) [data-safe-mode='float'] { display: none; }
 @media (width >= 64rem) { [data-region='sidebar'] { border-inline-end-width: var(--line-width, 1px); } }
 @media (width < 64rem) { [data-region='sidebar'] { border-bottom-width: var(--line-width, 1px); } }
 

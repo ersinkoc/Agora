@@ -43,6 +43,8 @@ import { type FleetFilter, askLine, emptyKind, fleetCounts, matchesFilter } from
 import { FleetEmpty, FleetSummary } from '../components/FleetConsole';
 import { PairCards, PairRecentList, PairWindowControl, type PairingUi } from '../components/Pairing';
 import { modelWords } from '../components/ModelChip';
+import { SafeModeNote } from '../plugins/PluginsDialog';
+import { SAFE } from '../plugins/safe';
 import './phone.css';
 
 const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
@@ -75,7 +77,10 @@ function PhoneShell({ top, bottom, dock, children, label }: { top: ReactNode; bo
   return (
     <div className="phone" style={height ? { height, top: offset } : undefined}>
       <header className="phone__top">{top}</header>
-      <main className="phone__main" aria-label={label}><PublicReach variant="row" />{children}</main>
+      <main className="phone__main" aria-label={label}><PublicReach variant="row" />
+        {/* Safe mode's note, in the flow at the top: floating at the bottom it lay over the cards' buttons and the bar (t-395). */}
+        {SAFE && <div className="border-b border-line bg-surface-1 px-3 py-1.5 text-xs text-muted"><SafeModeNote bar /></div>}
+        {children}</main>
       {(dock || bottom) && <div className="phone__foot">
         {dock}
         {bottom && <nav className="phone__bottom" aria-label={t('phone-nav')}>{bottom}</nav>}

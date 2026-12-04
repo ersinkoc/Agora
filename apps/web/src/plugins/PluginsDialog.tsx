@@ -258,12 +258,23 @@ function CatalogList({ entries, installed }: { entries: readonly CatalogPlugin[]
   </section>;
 }
 
-/** In safe mode, a note at the bottom of the window that says so, with the way out. */
-export function SafeModeNote() {
+/** In safe mode, a note that says so, with the way out. In the main window it is a part of the status line (`bar`), so it covers
+ *  nothing (t-395: floating at the bottom it lay over the composer's send button at 1200×800); on the other pages it floats at the
+ *  bottom of the window, and the floating one hides itself while a status-line one is on the page (`app.css`). */
+export function SafeModeNote({ bar = false }: { bar?: boolean }) {
+  const leave = () => location.assign(unsafeAddress(location.href));
+  if (bar) {
+    return (
+      <span role="status" data-safe-mode="bar" className="inline-flex min-w-0 items-center gap-2">
+        <span className="truncate">{t('safe-mode-on')}</span>
+        <button type="button" className="shrink-0 text-accent hover:underline" onClick={leave}>{t('safe-mode-leave')}</button>
+      </span>
+    );
+  }
   return (
-    <div role="status" data-safe-mode="" className="fixed bottom-8 start-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line bg-surface-1 py-1.5 pe-1.5 ps-4 text-xs text-ink shadow-card rtl:translate-x-1/2">
+    <div role="status" data-safe-mode="float" className="fixed bottom-8 start-1/2 z-30 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line bg-surface-1 py-1.5 pe-1.5 ps-4 text-xs text-ink shadow-card rtl:translate-x-1/2">
       <span>{t('safe-mode-on')}</span>
-      <Button size="sm" onClick={() => location.assign(unsafeAddress(location.href))}>{t('safe-mode-leave')}</Button>
+      <Button size="sm" onClick={leave}>{t('safe-mode-leave')}</Button>
     </div>
   );
 }
