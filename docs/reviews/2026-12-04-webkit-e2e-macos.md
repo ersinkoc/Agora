@@ -186,4 +186,7 @@ The table gives each script's result after those fixes. Before them, `agent-rena
 - Seen on rerunning `explorer-no-bars` in Chromium after the pass, with the code before the fix as well: the bar-width sweep's
   first sample (1240 px, 100 ms after the jump from 1100 px) found a 293 px pane bar without its avatar, in 1 to 4 of its 4 sweeps
   per run, in each of 7 runs. In the pass itself the sweep passed in Chromium, and it passed in WebKit each time. This is a fixed
-  wait in the script, not a state wait; the sweep now waits for the state instead (below).
+  wait in the script, not a state wait. In those samples the tab strip still had its old scroll position: it brings the tab in front
+  back into view from a ResizeObserver (`TabStrip.tsx`), and headless Chrome laid out the new width 100 to 140 ms after the jump.
+  The sweep now waits for the window to have the width and then for two frames: 8 of 8 runs passed in Chrome and 3 of 3 in WebKit
+  (42 ok each).

@@ -189,7 +189,11 @@ for (const scheme of ['dark', 'light']) {
     let seen = 0;
     for (let width = 1240; width >= 1030; width -= 10) {
       await page.setViewportSize({ width, height: 800 });
-      await page.waitForTimeout(100);
+      // The tab strip brings the tab in front back into view from a ResizeObserver (TabStrip.tsx), which runs in the first frame laid
+      // out at the new width; headless Chrome may draw that frame 100 ms or more later. Wait for the window to have the width, then
+      // for two frames, so the strip has followed before the bars are measured.
+      await page.waitForFunction((w) => innerWidth === w, width);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       for (const b of (await page.evaluate(identity)).bars) { seen++; if (!named(b)) bad.push(`${width}: ${JSON.stringify(b)}`); }
     }
     check(seen >= 40 && bad.length === 0, `${scheme} ${setup}: across ${seen} bar widths from about 290 to 190 px, a bar shows the avatar and at least 48 px of the name, or the avatar alone`, bad.join('\n  '));
