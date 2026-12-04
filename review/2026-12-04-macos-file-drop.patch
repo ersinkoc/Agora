@@ -1,0 +1,1110 @@
+# file-drop (a), mac/agent-40, base b444fd332, uncommitted on leased paths in mac ~/Codebox/agora
+diff --git a/apps/desktop/README.md b/apps/desktop/README.md
+index 742a0867f..e015d90e9 100644
+--- a/apps/desktop/README.md
++++ b/apps/desktop/README.md
+@@ -40,6 +40,14 @@ shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windo
+ keeps the last ones too. A maximized window comes back maximized, and full screen is not restored. A saved place that no display holds
+ now (a display that is gone) opens the window as before, centred at 1200 × 800, and a size larger than the display is made to fit it.
+ 
++**A file dropped on the window** (`src-tauri/src/drop.rs`, `apps/web/src/net/desktopDrop.ts`; the maintainer's choice in
++[the design note](../../docs/design/file-drop.md)): dropped on the terminal or the chat of an agent that runs on this machine, its
++path is pasted at the cursor, quoted for the shell and followed by a space, with no Enter. Several files go on one line. A terminal
++takes it through the same paste as <kbd>⌘</kbd><kbd>V</kbd>, and a chat puts it in the message box. "This machine" is the node in
++`$AGORA_HOME` (default `~/.agora`) when its `link/ca.pem` is the hub CA the app pinned: then its `link/node-id` names this machine. A
++pane on another machine, or a name that cannot be pasted safely (a line break; on Windows `%`, `!`, `$` or a backtick, which cmd or
++PowerShell would still expand), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
++
+ **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
+ <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
+ Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
+diff --git a/apps/desktop/src-tauri/src/main.rs b/apps/desktop/src-tauri/src/main.rs
+index 7942f9e17..fb65c1c1b 100644
+--- a/apps/desktop/src-tauri/src/main.rs
++++ b/apps/desktop/src-tauri/src/main.rs
+@@ -4,6 +4,7 @@
+ //! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+ 
++mod drop;
+ mod menu;
+ mod nav;
+ mod notify;
+@@ -268,6 +269,31 @@ fn open_settings(app: &tauri::AppHandle) {
+     }
+ }
+ 
++/// A file dropped on the window (`drop`, the maintainer's choice of 2026-12-04): its paths, the drop point and this machine's node id go
++/// to the hub's page, which pastes the quoted paths only into a pane of this machine. Nothing goes anywhere else: not on the connect
++/// screen, and the shell itself types nothing.
++fn dropped(
++    window: &tauri::WebviewWindow,
++    paths: &[PathBuf],
++    position: tauri::PhysicalPosition<f64>,
++) {
++    let app = window.app_handle();
++    if !window.url().is_ok_and(|u| on_hub_page(app, &u)) {
++        return;
++    }
++    let scale = window.scale_factor().unwrap_or(1.0);
++    let windows = agora_platform::platform_key().is_some_and(|p| p.starts_with("windows-"));
++    let point = drop::logical_point(position.x, position.y, scale, windows);
++    let width = window
++        .inner_size()
++        .map_or(0.0, |s| f64::from(s.width) / scale.max(f64::MIN_POSITIVE));
++    let home = drop::agora_home(|k| std::env::var_os(k));
++    let local = saved(app.clone()).and_then(|s| drop::local_node(&home, &s.ca_pem));
++    if let Some(js) = drop::Dropped::new(paths, point, width, local, windows).script() {
++        let _ = window.eval(js);
++    }
++}
++
+ /// The main window, brought forward: out of the Dock, shown and focused.
+ fn show_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::WebviewWindow<R>> {
+     let window = app.get_webview_window("main")?;
+@@ -855,6 +881,9 @@ fn main() {
+                 tauri::WindowEvent::Moved(_) => {
+                     let _ = moved.send(());
+                 }
++                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
++                    dropped(&focusing, paths, *position);
++                }
+                 tauri::WindowEvent::CloseRequested { api, .. } => {
+                     save_frame(&focusing);
+                     if hides {
+diff --git a/apps/web/src/components/PromptBox.tsx b/apps/web/src/components/PromptBox.tsx
+index 29c5a26b7..cbe681cad 100644
+--- a/apps/web/src/components/PromptBox.tsx
++++ b/apps/web/src/components/PromptBox.tsx
+@@ -1,7 +1,7 @@
+ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+ import { t } from '../i18n';
+ import { visible } from '../net/hidden';
+-import type { AgentTileModel, SessionModel } from '../model';
++import { machineKey, type AgentTileModel, type SessionModel } from '../model';
+ import { isRich, mergeLines, noticeText, queuedNote, queueState, trimLines, type ChatLine, type ChatSource } from '../net/chat';
+ import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
+ import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
+@@ -24,6 +24,7 @@ import { ATTENTION_DWELL_MS } from '../net/attention';
+ import { drafts } from '../plugins/drafts';
+ import { PluginMark } from '../plugins/PluginMark';
+ import { EarlierChat } from './EarlierChat';
++import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
+ 
+ // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
+ const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
+@@ -171,6 +172,29 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }:
+     setRiskAsk(false);
+   }, [agent.id]);
+   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
++  // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
++  // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts).
++  const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
++  const dropMachine = send && !agent.closed ? machineKey(agent) : undefined;
++  useEffect(() => {
++    const el = pane.current;
++    if (!el || dropMachine === undefined) return;
++    let timer: number | undefined;
++    const off = registerDropPane(el, {
++      machine: dropMachine,
++      take: (ins) => {
++        const now = textNow.current, box = field.current;
++        const at = Math.min(box?.selectionStart ?? now.length, now.length);
++        const next = now.slice(0, at) + ins + now.slice(box?.selectionEnd ?? at);
++        textNow.current = next;
++        caretTo.current = at + ins.length;
++        setText(next); setCaret(at + ins.length);
++        box?.focus();
++      },
++      note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
++    });
++    return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
++  }, [dropMachine, agent.id]);
+   useEffect(() => {
+     if (!send || agent.closed) return;
+     const pick = () => {
+@@ -534,6 +558,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }:
+           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
+           <AsksLessChip agent={agent} />
+           <span className="flex-1" />
++          {dropNote && <span role="status" className="text-xs text-ink" data-drop-note="">{t(dropNoteKey(dropNote))}</span>}
+           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
+           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
+           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
+diff --git a/apps/web/src/components/ToolPanes.tsx b/apps/web/src/components/ToolPanes.tsx
+index cec1b8468..118e51544 100644
+--- a/apps/web/src/components/ToolPanes.tsx
++++ b/apps/web/src/components/ToolPanes.tsx
+@@ -1,6 +1,6 @@
+ import { Suspense, lazy, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
+ import { t } from '../i18n';
+-import { endedWithError, type AgentTileModel } from '../model';
++import { endedWithError, machineKey, type AgentTileModel } from '../model';
+ import type { DiffSource } from '../net/diff';
+ import type { WorkspaceFiles } from '../net/files';
+ import { folderChoices, folderKey, type ToolPanel } from '../net/paneTools';
+@@ -163,7 +163,7 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
+       </div>
+       <div className="pane min-h-0 flex-1 p-1.5">
+         <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+-          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} />
++          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} />
+         </Suspense>
+       </div>
+     </div>
+diff --git a/apps/web/src/layout/builtinPanels.tsx b/apps/web/src/layout/builtinPanels.tsx
+index dfe6ba151..ea3648050 100644
+--- a/apps/web/src/layout/builtinPanels.tsx
++++ b/apps/web/src/layout/builtinPanels.tsx
+@@ -3,7 +3,7 @@
+ import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
+ import { visible } from '../net/hidden';
+ import { t } from '../i18n';
+-import { type AgentTileModel, endedWithError } from '../model';
++import { type AgentTileModel, endedWithError, machineKey } from '../model';
+ import { asksUnderHeader } from '../net/chatView';
+ import { AgentAddress } from '../components/AgentAddress';
+ import { AsksLessChip } from '../components/AllowAlways';
+@@ -139,7 +139,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
+         <div className="pane min-h-0 flex-1 p-1.5">
+         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
+           terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+-            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} />
++            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} />
+           </Suspense>
+         )}
+       </div></>}
+diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
+index 967e6199a..fad8bcbd8 100644
+--- a/apps/web/src/main.tsx
++++ b/apps/web/src/main.tsx
+@@ -9,6 +9,7 @@ import { initAgentNamesSync } from './net/agentNamesSync';
+ import { installSafeKey } from './plugins/safe';
+ import { pluginStore } from './plugins/store';
+ import { publishPluginCommands } from './plugins/commands';
++import { installDesktopDrop } from './net/desktopDrop';
+ 
+ // The safe-mode key is heard before anything else on the page (ADR-0114); then the theme, then the plugins this browser loaded (none in
+ // safe mode).
+@@ -20,6 +21,8 @@ initAgentNamesSync();
+ void pluginStore.start();
+ // The commands of the plugins loaded and allowed `commands.add` (ADR-0114 Amendment B), in the palette and Settings > Keyboard.
+ publishPluginCommands();
++// Inside the desktop app: a file dropped on a terminal or a chat of an agent on this machine (docs/design/file-drop.md).
++installDesktopDrop();
+ 
+ const root = document.getElementById('root');
+ if (root) createRoot(root).render(<StrictMode><App /></StrictMode>);
+diff --git a/apps/web/src/pages/Focus.tsx b/apps/web/src/pages/Focus.tsx
+index 250a84986..087daa109 100644
+--- a/apps/web/src/pages/Focus.tsx
++++ b/apps/web/src/pages/Focus.tsx
+@@ -21,7 +21,7 @@ import { demoSource, type TerminalSource } from '../terminal/source';
+ import { Suspense, lazy, useMemo } from 'react';
+ import { visible } from '../net/hidden';
+ import { t } from '../i18n';
+-import { endedWithError, shownExitCode, type AgentTileModel } from '../model';
++import { endedWithError, machineKey, shownExitCode, type AgentTileModel } from '../model';
+ 
+ // The terminal emulator is the heaviest part of the client; load it only when a Focus view needs it.
+ const TerminalView = lazy(() => import('../terminal/TerminalView').then((m) => ({ default: m.TerminalView })));
+@@ -89,7 +89,7 @@ export function Focus({ agent, approvals = [], onResolve, notice, stale = false,
+         <div className="pane min-h-0 flex-1 bg-surface-0 p-1.5" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
+           {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} approvals={mine.length ? <div className="grid gap-2"><ApprovalBanners approvals={mine} agent={agent} guard={guard} onResolve={onResolve} pinned /></div> : undefined} /> : (
+             <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+-              <TerminalView source={source} label={t('focus-terminal')} />
++              <TerminalView source={source} label={t('focus-terminal')} dropMachine={live ? machineKey(agent) : undefined} />
+             </Suspense>
+           )}
+         </div>
+diff --git a/apps/web/src/phone/Phone.tsx b/apps/web/src/phone/Phone.tsx
+index f95cda932..836de396a 100644
+--- a/apps/web/src/phone/Phone.tsx
++++ b/apps/web/src/phone/Phone.tsx
+@@ -6,7 +6,7 @@ import type { ActionResult } from '../net/refusal';
+ import { SkipApproval } from '../components/SkipApproval';
+ import { approvalName } from '../net/approvalText';
+ import { t } from '../i18n';
+-import { endedWithError, type AgentTileModel } from '../model';
++import { endedWithError, machineKey, type AgentTileModel } from '../model';
+ import { diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
+ import { DiskAlertsBlock } from '../components/MachineGauges';
+ import { demoSource, type TerminalSource } from '../terminal/source';
+@@ -469,7 +469,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
+           : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
+             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
+               <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
+-                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} />
++                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} />
+               </Suspense>
+             )}
+           </div>}
+diff --git a/apps/web/src/terminal/TerminalFloat.tsx b/apps/web/src/terminal/TerminalFloat.tsx
+index d8eb2e873..f79cb24d8 100644
+--- a/apps/web/src/terminal/TerminalFloat.tsx
++++ b/apps/web/src/terminal/TerminalFloat.tsx
+@@ -2,16 +2,17 @@ import { t } from '../i18n';
+ import { Icon } from '../components/Icon';
+ import { offerLines } from './clipboard';
+ 
+-// What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", and the
+-// address of the link under the pointer (last, nearest the edge). It never reaches into the text above: the column is only as tall as
+-// what it holds.
+-export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link }: {
++// What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", a note
++// about a file dropped on it that was not pasted (net/desktopDrop.ts), and the address of the link under the pointer (last, nearest the
++// edge). It never reaches into the text above: the column is only as tall as what it holds.
++export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link, note }: {
+   atBottom: boolean;
+   onJump: () => void;
+   offer?: string;
+   onCopy: () => void;
+   onIgnore: () => void;
+   link?: string;
++  note?: string;
+ }) {
+   return (
+     <div className="terminal-float">
+@@ -23,6 +24,7 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link
+       {offer !== undefined && (
+         <OfferCard offer={offer} onCopy={onCopy} onIgnore={onIgnore} />
+       )}
++      {note !== undefined && <p className="terminal-offer m-0 pointer-events-none" role="status" data-drop-note="">{note}</p>}
+       {link !== undefined && <p className="terminal-link" dir="ltr">{link}</p>}
+     </div>
+   );
+diff --git a/apps/web/src/terminal/TerminalView.tsx b/apps/web/src/terminal/TerminalView.tsx
+index b0f7d076b..3fd505005 100644
+--- a/apps/web/src/terminal/TerminalView.tsx
++++ b/apps/web/src/terminal/TerminalView.tsx
+@@ -12,6 +12,8 @@ import { TerminalSizing } from './sizing';
+ import { isTerminalReply } from './replies';
+ import { pasteLines } from './paste';
+ import { PasteConfirm } from './PasteConfirm';
++import { t } from '../i18n';
++import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
+ 
+ interface PendingPaste {
+   id: number;
+@@ -24,7 +26,9 @@ interface PendingPaste {
+ 
+ // Binds a renderer to a source. Input goes straight to the source (it outranks output, ADR-0022); output is
+ // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
+-export function TerminalView({ source, label }: { source: TerminalSource; label: string }) {
++// `dropMachine`, an agent's machine: inside the desktop app a file dropped on the terminal is pasted when the agent runs on this
++// machine (net/desktopDrop.ts), through the same paste as ⌘V.
++export function TerminalView({ source, label, dropMachine }: { source: TerminalSource; label: string; dropMachine?: string }) {
+   const host = useRef<HTMLDivElement>(null);
+   const touch = useTouch();
+   const renderer = useRef<TerminalRenderer | undefined>(undefined);
+@@ -57,6 +61,18 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
+   const pendingOffer = useRef(false);
+   const [link, setLink] = useState<string | undefined>(undefined);
+   const offerRef = (v: string | undefined) => { pendingOffer.current = v !== undefined; setOffer(v); };
++  const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
++  useEffect(() => {
++    const el = host.current;
++    if (!el || dropMachine === undefined) return;
++    let timer: number | undefined;
++    const off = registerDropPane(el, {
++      machine: dropMachine,
++      take: (text) => { const r = renderer.current; if (!r) return; r.paste(text); r.focus(); },
++      note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
++    });
++    return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
++  }, [dropMachine, source, touch]);
+ 
+   useEffect(() => {
+     const el = host.current;
+@@ -161,7 +177,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
+         }} />}
+       <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer}
+         onCopy={() => { if (offer !== undefined) void navigator.clipboard?.writeText(offer).catch(() => undefined); offerRef(undefined); renderer.current?.focus(); }}
+-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} />
++        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={dropNote && t(dropNoteKey(dropNote))} />
+     </div>
+   );
+   if (!touch) return view;
+diff --git a/docs/backlog/decisions.md b/docs/backlog/decisions.md
+index efc0e567a..769a91fce 100644
+--- a/docs/backlog/decisions.md
++++ b/docs/backlog/decisions.md
+@@ -10,6 +10,7 @@ or roadmap line) and its line here is removed in the same commit.
+ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
+ Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
+ and ADR-0151 option (a) accepted.
++Decided 2026-12-04 (to agent-113): a file dropped on a terminal or a chat, option (a) ([the note](../design/file-drop.md)).
+ 
+ - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
+   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
+@@ -120,22 +121,6 @@ and ADR-0151 option (a) accepted.
+   (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
+   desktop app shows no preview".
+ 
+-- **A file dropped on a terminal or a chat (t-395, mac, 2026-12-04; [the note](../design/file-drop.md)).** Today the desktop app
+-  swallows the drop (Tauri's native handler is on, and nothing listens), and a browser gives no path. The pane may be on another
+-  machine, where a local path means nothing. Options (none widens who may type or write; the hub cannot widen a node's policy,
+-  ADR-0020):
+-  (a) **the path, on this machine only** (recommended): in the desktop app, a drop on a pane whose agent runs on this machine (the
+-  shell asks the local node over `node.sock`) pastes the shell-quoted path with no Enter. On a chat it goes into the message box.
+-  Elsewhere the pane says files drop only on this machine's agents. Security: it is typing, gated as typing, and nothing is read from
+-  the file. Cost: small (the shell, the web, en and tr; no schema).
+-  (b) **upload to the node and paste its path**: works across machines and in browsers. The node picks the folder (one per agent under
+-  its data folder, cleaned when the agent ends), never the hub or the page. The folder joins a confined agent's read set (an ADR-0050
+-  amendment). 512 KiB a file today; larger files need chunks (schema). It needs an ADR exposing a narrow `files.drop` in place of the
+-  disabled `files.write` (ADR-0080), signable by a project-limited device. Cost: large, plus a risky-change review.
+-  (c) **chat attachments only**: `AgentPrompt` carries content beyond text (schema and ADR), and terminals get nothing. Cost: large.
+-  (a) now, (b) only if people ask to drop files on other machines' agents. Unblocks: the follow-up "Dragging in the desktop app"
+-  (its file-drop line).
+-
+ Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
+ ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
+ seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
+diff --git a/docs/design/file-drop.md b/docs/design/file-drop.md
+index 5b59049d3..431038cac 100644
+--- a/docs/design/file-drop.md
++++ b/docs/design/file-drop.md
+@@ -1,7 +1,11 @@
+ # A file dropped on a terminal or a chat
+ 
+-Status: design note for the maintainer's decision (t-395, mac, 2026-12-04). Nothing is built. The line in
+-[decisions](../backlog/decisions.md) carries the choice; the follow-up "Dragging in the desktop app" points here.
++Status: decided by the maintainer 2026-12-04, option (a), to agent-113 (t-395, mac). Built: the shell takes the native drop and
++hands the page the paths, the point and this machine's node id (`apps/desktop/src-tauri/src/drop.rs`). The page pastes the quoted paths
++into a pane of this machine (`apps/web/src/net/desktopDrop.ts`; quoting and the note as below, [desktop README](../../apps/desktop/README.md)).
++How the app knows this machine, as built: the node in `$AGORA_HOME` (default `~/.agora`) whose `link/ca.pem` is the CA the app pinned
++names it in `link/node-id`. Reading those two files needs no socket and no control token, and it also checks the node is joined to the
++same hub (`node.sock` would say neither). Options (b) and (c) are not built.
+ 
+ ## The question
+ 
+diff --git a/docs/reviews/2026-12-03-desktop-macos.md b/docs/reviews/2026-12-03-desktop-macos.md
+index c136f429c..3f5abb230 100644
+--- a/docs/reviews/2026-12-03-desktop-macos.md
++++ b/docs/reviews/2026-12-03-desktop-macos.md
+@@ -253,6 +253,17 @@ high. A script read the bytes the program got, in a fake agent's terminal.
+ | 25 | With mouse reporting on (1000 and SGR 1006), the same swipes gave 0, 0 and 4 wheel reports: finding 8. With the fix (the page built from it, served by the same hub), they gave 1, 4 and 17 at the pointer's cell, each the right way. `scripts/e2e-terminal-wheel.mjs` checks the same swipes in Chrome and WebKit: red before the fix, green after. | ok (fixed) |
+ | 26 | Over the main screen's history the same swipes moved the view 2, 5 and 21 lines, about 1.2 times the rows they cover. xterm.js's own scroll bar does this. It was left as it is. | ok |
+ 
++## A file dropped on the window (2026-12-04, tenth run)
++
++Built after the maintainer chose option (a) of [the design note](../design/file-drop.md): the path of a file dropped on a terminal or a
++chat of an agent on this machine is pasted, quoted, with no Enter; elsewhere the pane says why. Checked without a real drop:
++`scripts/e2e-desktop-drop.mjs` makes the shell's call in Chrome and WebKit, and a probe on the node's PTY read the bytes. The shell's
++part (the native drop, this machine's node id, the point) is tested in `apps/desktop/src-tauri/src/drop.rs`.
++
++| # | What happened | Result |
++|---|---|---|
++| 27 | A real drop from Finder needs an unlocked screen: one file and two files with spaces and a `'` in their names, on a terminal of this machine's agent, at 100% and 120% zoom and on a second display; on a chat; on a pane of another machine. Expected: the quoted paths at the cursor with no Enter (a terminal, a chat's message box), and the note on the other machine's pane ([screenshots](../screenshots/desktop-drop-note-light.png), [dark](../screenshots/desktop-drop-note-dark.png)). | needs a person at an unlocked Mac |
++
+ ## Screenshots
+ 
+ WebKit's own snapshots of the page.
+@@ -274,6 +285,7 @@ taking Control keys from terminals.
+ 
+ Still open, for a person at the Mac:
+ - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
++- a file dropped from Finder on a terminal, a chat and another machine's pane (row 27);
+ - momentum on a real trackpad (rows 4 and 24 to 26 had no momentum);
+ - a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
+ - <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd> and **File → Close Window** pressed at an unlocked Mac (closing hides the window since
+diff --git a/apps/desktop/src-tauri/src/drop.rs b/apps/desktop/src-tauri/src/drop.rs
+new file mode 100644
+index 000000000..96fe246b5
+--- /dev/null
++++ b/apps/desktop/src-tauri/src/drop.rs
+@@ -0,0 +1,212 @@
++//! A file dropped on the window (the maintainer's choice, 2026-12-04: option (a) of `docs/design/file-drop.md`). Pure, so it is tested
++//! on every system; `main.rs` takes the native drop and calls into the hub's page.
++//!
++//! The shell hands the page what it alone knows: the dropped paths, the drop point in the webview's own (logical) pixels with the
++//! webview's logical width, and which machine this one is on the window's hub: the node this user runs here, when it is joined to the
++//! same hub (its `link/ca.pem` is the CA the window pinned). The page finds the pane under the point and pastes the quoted paths only
++//! into a pane of that machine (`apps/web/src/net/desktopDrop.ts`); a pane on another machine gets a note, and nothing is sent.
++
++use std::ffi::OsString;
++use std::path::{Path, PathBuf};
++
++use serde::Serialize;
++
++/// Most paths one drop hands the page; a drop of more names only these (a whole folder's contents is still one line to read).
++pub const MAX_PATHS: usize = 64;
++
++/// What the page is given for one drop (`window.__agoraDrop`).
++#[derive(Serialize, Debug, PartialEq)]
++pub struct Dropped<'a> {
++    pub paths: Vec<&'a str>,
++    /// Paths that are not text (not UTF-8) or over [`MAX_PATHS`]: left out, and the page says so instead of pasting part of the drop.
++    pub left_out: usize,
++    /// The drop point and the webview's width, in its logical pixels (the page scales them to its CSS pixels, which its zoom changes).
++    pub x: f64,
++    pub y: f64,
++    pub width: f64,
++    /// This machine's node id on the window's hub, when the node here is joined to it.
++    pub local: Option<String>,
++    /// Windows quotes paths its own way (`desktopDrop.ts`).
++    pub windows: bool,
++}
++
++/// The node's home, by the same rule as `agora` (`crates/agora/src/main.rs`, `home`): `$AGORA_HOME`, else `.agora` in the user's home.
++/// An app started from the Dock, the Start menu or a desktop file has no `AGORA_HOME`, so it finds the default one.
++pub fn agora_home(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
++    if let Some(h) = var("AGORA_HOME").filter(|h| !h.is_empty()) {
++        return PathBuf::from(h);
++    }
++    var("HOME").or_else(|| var("USERPROFILE")).map_or_else(
++        || PathBuf::from(".agora"),
++        |h| PathBuf::from(h).join(".agora"),
++    )
++}
++
++/// This machine's node id on the hub the window pinned: the node's `link/node-id`, when its `link/ca.pem` is that same CA (compared by
++/// fingerprint, so line endings and spacing do not matter). A node joined to another hub, or none, gives `None`: then no pane is this
++/// machine's, and a drop pastes nothing. Read only; the link's lock is not taken, as nothing is written.
++pub fn local_node(home: &Path, pinned_ca: &str) -> Option<String> {
++    let link = home.join("link");
++    let ca = std::fs::read_to_string(link.join("ca.pem")).ok()?;
++    let same = agora_desktop_tunnel::fingerprint(&ca).ok()?
++        == agora_desktop_tunnel::fingerprint(pinned_ca).ok()?;
++    let id = std::fs::read_to_string(link.join("node-id")).ok()?;
++    let id = id.trim();
++    (same && !id.is_empty()).then(|| id.to_string())
++}
++
++/// The drop point in the webview's logical pixels. The native handler reports it in the webview's logical pixels on macOS (AppKit's
++/// points) and Linux (GTK's), and in physical pixels on Windows (client coordinates of a DPI-aware window), though Tauri types it as
++/// physical everywhere (wry 0.57 `wkwebview/drag_drop.rs`, `webkitgtk/drag_drop.rs`, `webview2/drag_drop.rs`).
++pub fn logical_point(x: f64, y: f64, scale: f64, physical: bool) -> (f64, f64) {
++    let s = if physical && scale > 0.0 { scale } else { 1.0 };
++    (x / s, y / s)
++}
++
++impl<'a> Dropped<'a> {
++    pub fn new(
++        paths: &'a [PathBuf],
++        (x, y): (f64, f64),
++        width: f64,
++        local: Option<String>,
++        windows: bool,
++    ) -> Self {
++        let text: Vec<&str> = paths
++            .iter()
++            .filter_map(|p| p.to_str())
++            .take(MAX_PATHS)
++            .collect();
++        Self {
++            left_out: paths.len() - text.len(),
++            paths: text,
++            x,
++            y,
++            width,
++            local,
++            windows,
++        }
++    }
++
++    /// The call into the page. The value is JSON, which is a JavaScript expression: names with quotes, backslashes or line breaks stay
++    /// data. A page without the function (an older hub) ignores the drop.
++    pub fn script(&self) -> Option<String> {
++        let json = serde_json::to_string(self).ok()?;
++        Some(format!(
++            "typeof window.__agoraDrop === 'function' && window.__agoraDrop({json});"
++        ))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // `fingerprint` reads the PEM's bytes only, so two short bodies stand for two hubs' CAs.
++    const CA: &str =
++        "-----BEGIN CERTIFICATE-----\nAQIDBAUGBwgJCgsMDQ4PEA==\n-----END CERTIFICATE-----\n";
++    const OTHER_CA: &str =
++        "-----BEGIN CERTIFICATE-----\nEA8ODQwLCgkIBwYFBAMCAQ==\n-----END CERTIFICATE-----\n";
++
++    /// A node home with a `link` folder holding what is given, removed when dropped.
++    struct Home(PathBuf);
++    impl std::ops::Deref for Home {
++        type Target = Path;
++        fn deref(&self) -> &Path {
++            &self.0
++        }
++    }
++    impl Drop for Home {
++        fn drop(&mut self) {
++            let _ = std::fs::remove_dir_all(&self.0);
++        }
++    }
++    fn home(ca: Option<&str>, id: Option<&str>) -> Home {
++        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++        let dir = Home(std::env::temp_dir().join(format!("agora-drop-{}-{n}", std::process::id())));
++        std::fs::create_dir_all(dir.join("link")).unwrap();
++        if let Some(ca) = ca {
++            std::fs::write(dir.join("link").join("ca.pem"), ca).unwrap();
++        }
++        if let Some(id) = id {
++            std::fs::write(dir.join("link").join("node-id"), id).unwrap();
++        }
++        dir
++    }
++
++    #[test]
++    fn the_home_follows_agora_s_own_rule() {
++        let env = |pairs: &'static [(&'static str, &'static str)]| {
++            move |k: &str| {
++                pairs
++                    .iter()
++                    .find(|(n, _)| *n == k)
++                    .map(|(_, v)| OsString::from(v))
++            }
++        };
++        assert_eq!(
++            agora_home(env(&[("AGORA_HOME", "/x/h"), ("HOME", "/u")])),
++            PathBuf::from("/x/h")
++        );
++        assert_eq!(
++            agora_home(env(&[("AGORA_HOME", ""), ("HOME", "/u")])),
++            PathBuf::from("/u/.agora")
++        );
++        assert_eq!(
++            agora_home(env(&[("USERPROFILE", "C:/Users/p")])),
++            PathBuf::from("C:/Users/p/.agora")
++        );
++        assert_eq!(agora_home(env(&[])), PathBuf::from(".agora"));
++    }
++
++    #[test]
++    fn this_machine_is_the_node_joined_to_the_pinned_hub_only() {
++        let joined = home(Some(&CA.replace('\n', "\r\n")), Some("mac\n"));
++        assert_eq!(local_node(&joined, CA).as_deref(), Some("mac"));
++        let other = home(Some(OTHER_CA), Some("mac"));
++        assert_eq!(local_node(&other, CA), None, "a node joined to another hub");
++        assert_eq!(local_node(&joined, "not a certificate"), None);
++        assert_eq!(local_node(&home(None, Some("mac")), CA), None);
++        assert_eq!(local_node(&home(Some(CA), None), CA), None);
++        assert_eq!(local_node(&home(Some(CA), Some("  \n")), CA), None);
++        assert_eq!(local_node(&home(Some("garbage"), Some("mac")), CA), None);
++    }
++
++    #[test]
++    fn the_point_is_scaled_only_where_the_handler_reports_physical_pixels() {
++        assert_eq!(logical_point(300.0, 200.0, 2.0, false), (300.0, 200.0));
++        assert_eq!(logical_point(300.0, 200.0, 2.0, true), (150.0, 100.0));
++        assert_eq!(logical_point(300.0, 200.0, 1.5, true), (200.0, 400.0 / 3.0));
++        assert_eq!(logical_point(300.0, 200.0, 0.0, true), (300.0, 200.0));
++    }
++
++    #[test]
++    fn the_page_gets_the_text_paths_and_is_told_how_many_were_left_out() {
++        let mut paths = vec![
++            PathBuf::from("/Users/p/My File.txt"),
++            PathBuf::from("/tmp/a'b\"c\\d\n"),
++        ];
++        let d = Dropped::new(&paths, (10.0, 20.0), 1200.0, Some("mac".into()), false);
++        assert_eq!(d.paths, ["/Users/p/My File.txt", "/tmp/a'b\"c\\d\n"]);
++        assert_eq!(d.left_out, 0);
++        let s = d.script().unwrap();
++        assert!(s.starts_with("typeof window.__agoraDrop === 'function' && window.__agoraDrop({"));
++        assert!(
++            s.contains(r#""paths":["/Users/p/My File.txt","/tmp/a'b\"c\\d\n"]"#),
++            "{s}"
++        );
++        assert!(
++            s.contains(r#""local":"mac""#)
++                && s.contains(r#""windows":false"#)
++                && s.contains(r#""width":1200.0"#)
++        );
++        assert!(
++            !s.contains('\n'),
++            "a line break in a name stays inside the JSON string"
++        );
++        paths.extend((0..MAX_PATHS).map(|i| PathBuf::from(format!("/f{i}"))));
++        let d = Dropped::new(&paths, (0.0, 0.0), 1.0, None, true);
++        assert_eq!((d.paths.len(), d.left_out), (MAX_PATHS, 2));
++        assert!(d.script().unwrap().contains(r#""local":null"#));
++    }
++}
+diff --git a/apps/web/src/components/promptBoxDrop.test.tsx b/apps/web/src/components/promptBoxDrop.test.tsx
+new file mode 100644
+index 000000000..21c1ec14a
+--- /dev/null
++++ b/apps/web/src/components/promptBoxDrop.test.tsx
+@@ -0,0 +1,53 @@
++// @vitest-environment jsdom
++// A file dropped on a chat in the desktop app (net/desktopDrop.ts): the quoted path goes into the message box and is not sent; a chat of
++// another machine says so; a closed chat takes no drop.
++import { act } from 'react';
++import { createRoot, type Root } from 'react-dom/client';
++import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { setLanguage, t } from '../i18n';
++import type { AgentTileModel } from '../model';
++import type { ChatSource } from '../net/chat';
++import { handleDrop } from '../net/desktopDrop';
++import { PromptBox } from './PromptBox';
++
++(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
++(globalThis as { ResizeObserver?: unknown }).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
++
++let host: HTMLElement;
++let root: Root;
++beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
++afterEach(() => { act(() => root.unmount()); host.remove(); });
++
++const agent = (over: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: 'mac/agent-1', name: 'a', accent: '#fff', machine: 'Mac', machineId: 'mac', workspace: '/w', state: 'idle', preview: '', terminal: false, ...over });
++const empty: ChatSource = { connect(on) { on([], true); return { close() {} }; } };
++const call = (local: string | null, paths = ['/Users/p/My File.txt']) => ({ paths, left_out: 0, x: 1, y: 1, width: 100, local, windows: false });
++const box = () => host.querySelector('textarea') as HTMLTextAreaElement;
++
++describe('a file dropped on a chat', () => {
++  it("of this machine's agent goes into the message box, quoted, and is not sent", () => {
++    const send = vi.fn(async () => ({ ok: true as const }));
++    act(() => root.render(<PromptBox agent={agent()} source={empty} send={send} />));
++    let result = '';
++    act(() => { result = handleDrop(call('mac'), () => box(), 100); });
++    expect(result).toBe('pasted');
++    expect(box().value).toBe(`'/Users/p/My File.txt' `);
++    act(() => { handleDrop(call('mac', ['/tmp/b.txt']), () => box(), 100); });
++    expect(box().value).toBe(`'/Users/p/My File.txt' /tmp/b.txt `);
++    expect(send).not.toHaveBeenCalled();
++    expect(host.querySelector('[data-drop-note]')).toBeNull();
++  });
++
++  it('of another machine gets a note, and the box stays as it was', () => {
++    act(() => root.render(<PromptBox agent={agent()} source={empty} send={async () => ({ ok: true as const })} />));
++    act(() => { handleDrop(call('laptop'), () => box(), 100); });
++    expect(box().value).toBe('');
++    expect(host.querySelector('[data-drop-note]')?.textContent).toBe(t('drop-elsewhere'));
++  });
++
++  it('that is closed takes no drop', () => {
++    act(() => root.render(<PromptBox agent={agent({ closed: true })} source={empty} send={async () => ({ ok: true as const })} />));
++    let result = '';
++    act(() => { result = handleDrop(call('mac'), () => host.firstElementChild, 100); });
++    expect(result).toBe('none');
++  });
++});
+diff --git a/apps/web/src/net/desktopDrop.test.ts b/apps/web/src/net/desktopDrop.test.ts
+new file mode 100644
+index 000000000..17ba82af5
+--- /dev/null
++++ b/apps/web/src/net/desktopDrop.test.ts
+@@ -0,0 +1,139 @@
++// @vitest-environment jsdom
++// A file dropped on the desktop app's window, pure: the shell's call checked, the quoting, the point and the pane (net/desktopDrop.ts).
++import { describe, expect, it, vi } from 'vitest';
++import { MAX_DROP_PATHS, cssPoint, dropText, handleDrop, installDesktopDrop, paneAt, parseDrop, quotePath, registerDropPane, type DropPane } from './desktopDrop';
++
++const call = (over: Record<string, unknown> = {}) => ({ paths: ['/Users/p/a.txt'], left_out: 0, x: 10, y: 20, width: 1000, local: 'mac', windows: false, ...over });
++
++describe("the shell's call", () => {
++  it('is read as sent', () => {
++    expect(parseDrop(call())).toEqual({ paths: ['/Users/p/a.txt'], leftOut: 0, x: 10, y: 20, width: 1000, local: 'mac', windows: false });
++    expect(parseDrop(call({ local: null }))?.local).toBeUndefined();
++    expect(parseDrop(call({ local: '' }))?.local).toBeUndefined();
++  });
++  it('is no drop at all when anything is malformed', () => {
++    for (const bad of [undefined, null, 'x', [], call({ paths: '/a' }), call({ paths: [1] }), call({ x: 'a' }), call({ y: Number.NaN }),
++      call({ width: undefined }), call({ left_out: -1 }), call({ local: 5 }), call({ windows: 'no' }),
++      call({ paths: Array.from({ length: MAX_DROP_PATHS + 1 }, (_, i) => `/f${i}`) })]) {
++      expect(parseDrop(bad)).toBeUndefined();
++    }
++  });
++});
++
++describe('quoting for a POSIX shell', () => {
++  it('leaves a plain path as it is', () => {
++    expect(quotePath('/Users/p/notes-2026_v1.2.txt', false)).toBe('/Users/p/notes-2026_v1.2.txt');
++  });
++  it('puts anything else in single quotes, where nothing expands', () => {
++    expect(quotePath('/Users/p/My File.txt', false)).toBe(`'/Users/p/My File.txt'`);
++    expect(quotePath('/tmp/$HOME `id` $(id) *.txt', false)).toBe(`'/tmp/$HOME \`id\` $(id) *.txt'`);
++    expect(quotePath('/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n', false)).toBe(`'/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n'`);
++    expect(quotePath('/tmp/şğü ç.txt', false)).toBe(`'/tmp/şğü ç.txt'`);
++  });
++  it("ends the quotes around a single quote in the name and escapes it", () => {
++    expect(quotePath("/tmp/it's", false)).toBe(`'/tmp/it'\\''s'`);
++  });
++  it('refuses a name with a line break or any other control character', () => {
++    for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
++  });
++});
++
++describe('quoting on Windows', () => {
++  it('leaves a plain path as it is', () => {
++    expect(quotePath('C:\\Users\\p\\notes-2026_v1.2.txt', true)).toBe('C:\\Users\\p\\notes-2026_v1.2.txt');
++  });
++  it('puts a path with spaces, & and the like in double quotes, which cmd and PowerShell both read as one word', () => {
++    expect(quotePath('C:\\Users\\p\\My Files & More (1)\\a;b^c\'d.txt', true)).toBe(`"C:\\Users\\p\\My Files & More (1)\\a;b^c'd.txt"`);
++    expect(quotePath('D:\\New folder\\', true)).toBe(`"D:\\New folder\\\\"`);
++  });
++  it('refuses what cmd or PowerShell would still expand inside double quotes', () => {
++    for (const p of ['C:\\a %PATH% b', 'C:\\Hi!', 'C:\\$env:USERPROFILE', 'C:\\a`b', 'C:\\a"b', 'C:\\a\nb']) expect(quotePath(p, true)).toBeUndefined();
++  });
++});
++
++describe('the pasted text', () => {
++  it('is every path quoted, each followed by a space, and never a line break', () => {
++    expect(dropText(['/a/b.txt', '/My File'], false)).toBe(`/a/b.txt '/My File' `);
++    expect(dropText(['C:\\x y'], true)).toBe(`"C:\\x y" `);
++    expect(dropText(['/a', "/b'c"], false)).not.toMatch(/[\r\n]/);
++  });
++  it('is nothing at all when one name cannot be pasted, or the shell left a path out', () => {
++    expect(dropText(['/ok', '/bad\nname'], false)).toBeUndefined();
++    expect(dropText(['/ok'], false, 1)).toBeUndefined();
++    expect(dropText([], false)).toBeUndefined();
++  });
++});
++
++describe('the point', () => {
++  it("is scaled from the webview's logical pixels to the page's CSS pixels by its zoom", () => {
++    expect(cssPoint({ x: 300, y: 200, width: 1200 }, 1200)).toEqual({ x: 300, y: 200 });
++    expect(cssPoint({ x: 300, y: 200, width: 1200 }, 1000)).toEqual({ x: 250, y: 200 * (1000 / 1200) });
++    expect(cssPoint({ x: 300, y: 200, width: 0 }, 1000)).toEqual({ x: 300, y: 200 });
++  });
++});
++
++const pane = (machine: string): DropPane & { taken: string[]; notes: string[] } => {
++  const taken: string[] = [], notes: string[] = [];
++  return { machine, taken, notes, take: (t) => taken.push(t), note: (n) => notes.push(n) };
++};
++
++describe('the pane under the drop', () => {
++  it('is the registered element holding the point, until it is unregistered', () => {
++    const host = document.createElement('div'), inner = document.createElement('span'), outside = document.createElement('p');
++    host.append(inner);
++    const p = pane('mac');
++    const off = registerDropPane(host, p);
++    expect(paneAt(inner)).toBe(p);
++    expect(paneAt(outside)).toBeUndefined();
++    off();
++    expect(paneAt(inner)).toBeUndefined();
++  });
++
++  it("on this machine takes the quoted paths; on another one, or with no node of this hub here, gets a note and nothing else", () => {
++    const local = pane('mac'), remote = pane('laptop');
++    const a = document.createElement('div'), b = document.createElement('div');
++    const offs = [registerDropPane(a, local), registerDropPane(b, remote)];
++    const at = (el: Element) => vi.fn(() => el);
++    expect(handleDrop(call({ paths: ['/My File'] }), at(a), 1000)).toBe('pasted');
++    expect(local.taken).toEqual([`'/My File' `]);
++    expect(handleDrop(call(), at(b), 1000)).toBe('elsewhere');
++    expect(handleDrop(call({ local: null }), at(a), 1000)).toBe('elsewhere');
++    expect(remote.taken).toEqual([]);
++    expect(remote.notes).toEqual(['elsewhere']);
++    expect(local.notes).toEqual(['elsewhere']);
++    expect(local.taken).toHaveLength(1);
++    offs.forEach((f) => f());
++  });
++
++  it('gets a note and nothing else for a name that cannot be pasted or a path left out', () => {
++    const p = pane('mac'), el = document.createElement('div');
++    const off = registerDropPane(el, p);
++    expect(handleDrop(call({ paths: ['/a\nrm -rf ~'] }), () => el, 1000)).toBe('unsafe');
++    expect(handleDrop(call({ left_out: 1 }), () => el, 1000)).toBe('unsafe');
++    expect(p.taken).toEqual([]);
++    expect(p.notes).toEqual(['unsafe', 'unsafe']);
++    off();
++  });
++
++  it('does nothing over no pane, or for a malformed call', () => {
++    expect(handleDrop(call(), () => null, 1000)).toBe('none');
++    expect(handleDrop({ paths: 'x' }, () => document.body, 1000)).toBe('none');
++  });
++
++  it('is asked at the point in CSS pixels', () => {
++    const at = vi.fn(() => null);
++    handleDrop(call({ x: 600, y: 300, width: 1200 }), at, 1000);
++    expect(at).toHaveBeenCalledWith(500, 250);
++  });
++});
++
++describe('installing', () => {
++  it('happens only inside the desktop app', () => {
++    const browser = { document } as unknown as Window & { __agoraDrop?: (raw: unknown) => void };
++    installDesktopDrop(browser);
++    expect(browser.__agoraDrop).toBeUndefined();
++    const app = { document, innerWidth: 1000, isTauri: true, __TAURI_INTERNALS__: { invoke: () => Promise.resolve() } } as unknown as Window & { __agoraDrop?: (raw: unknown) => void };
++    installDesktopDrop(app);
++    expect(typeof app.__agoraDrop).toBe('function');
++  });
++});
+diff --git a/apps/web/src/net/desktopDrop.ts b/apps/web/src/net/desktopDrop.ts
+new file mode 100644
+index 000000000..50506d1ca
+--- /dev/null
++++ b/apps/web/src/net/desktopDrop.ts
+@@ -0,0 +1,132 @@
++// A file dropped on the desktop app's window (docs/design/file-drop.md, option (a), the maintainer's choice of 2026-12-04).
++//
++// Only the desktop app's shell knows a dropped file's path (a browser gives none), and only it knows which machine this one is. On a
++// drop it calls `window.__agoraDrop` with the paths, the drop point in the webview's logical pixels, the webview's logical width and
++// this machine's node id on this hub (apps/desktop/src-tauri/src/drop.rs). Here the page finds the pane under the point:
++// - a terminal or a chat of an agent on this machine gets the paths, quoted for a shell, separated and followed by a space as a Mac
++//   terminal pastes them, never with Enter: a terminal through its paste (the same gate as ⌘V and typing), a chat into its message box;
++// - a pane on another machine, or a name that cannot be pasted safely, gets a note and nothing is sent;
++// - anywhere else nothing happens.
++// A browser gets nothing new: nothing calls the function there, and it is only installed inside the desktop app.
++import { inDesktopApp } from './desktopNotify';
++
++export interface DropEvent {
++  paths: string[];
++  leftOut: number; // paths the shell could not hand over as text, or over its limit
++  x: number;
++  y: number;
++  width: number; // the webview's logical width, to scale the point to CSS pixels
++  local?: string; // this machine's node id on this hub; absent when its node is not joined to this hub
++  windows: boolean;
++}
++
++export type DropNote = 'elsewhere' | 'unsafe';
++export type DropResult = 'pasted' | DropNote | 'none';
++
++// What a pane registers: its machine (`machineKey` of its agent), how it takes text, and how it shows a note.
++export interface DropPane {
++  machine: string;
++  take(text: string): void;
++  note(note: DropNote): void;
++}
++
++// Most paths one drop pastes; the shell sends no more than this either.
++export const MAX_DROP_PATHS = 64;
++// How long a pane shows a drop's note.
++export const DROP_NOTE_MS = 6000;
++// The words of a note (locales/<lang>/web.ftl).
++export const dropNoteKey = (n: DropNote): 'drop-elsewhere' | 'drop-unsafe' => (n === 'elsewhere' ? 'drop-elsewhere' : 'drop-unsafe');
++
++const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
++
++// The shell's call, checked: anything malformed is no drop at all.
++export function parseDrop(raw: unknown): DropEvent | undefined {
++  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
++  const o = raw as Record<string, unknown>;
++  const x = num(o.x), y = num(o.y), width = num(o.width), leftOut = num(o.left_out);
++  if (x === undefined || y === undefined || width === undefined || leftOut === undefined || leftOut < 0) return undefined;
++  if (!Array.isArray(o.paths) || o.paths.length > MAX_DROP_PATHS || !o.paths.every((p) => typeof p === 'string')) return undefined;
++  if (o.local !== null && o.local !== undefined && typeof o.local !== 'string') return undefined;
++  if (typeof o.windows !== 'boolean') return undefined;
++  return { paths: o.paths as string[], leftOut, x, y, width, local: typeof o.local === 'string' && o.local ? o.local : undefined, windows: o.windows };
++}
++
++// A control character (a line break above all: it would submit) is never pasted; neither is an empty name.
++const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
++// POSIX shells (sh, bash, zsh): a name of only these characters needs no quotes; anything else goes in single quotes, where nothing
++// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. fish reads it the same, except that it
++// takes `\\` inside single quotes as one backslash.
++const POSIX_PLAIN = /^[A-Za-z0-9_+:,./-]+$/;
++// Windows: double quotes, which both cmd and PowerShell read as one word with spaces, `&`, `^`, `(`, `)`, `'` and `;` inside. What
++// either still expands there is refused rather than escaped, since the pane's shell may be either: `%` (cmd's variables, which no
++// escape stops on a command line), `!` (cmd's delayed expansion), `$` and the backtick (PowerShell's variables and escapes). `"` is
++// not allowed in a Windows name anyway.
++const WINDOWS_PLAIN = /^[A-Za-z0-9_.:\\/-]+$/;
++const WINDOWS_REFUSED = /["%!$`]/;
++
++// One path quoted for the pane's shell, or undefined when it cannot be pasted safely.
++export function quotePath(path: string, windows: boolean): string | undefined {
++  if (!path || CONTROL.test(path)) return undefined;
++  if (windows) {
++    if (WINDOWS_REFUSED.test(path)) return undefined;
++    if (WINDOWS_PLAIN.test(path)) return path;
++    // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
++    return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
++  }
++  if (POSIX_PLAIN.test(path)) return path;
++  return `'${path.replace(/'/g, `'\\''`)}'`;
++}
++
++// The text a drop pastes: every path quoted, each followed by a space. All or nothing: one name that cannot be pasted, or a path the
++// shell had to leave out, and nothing is pasted (half a drop would read as all of it).
++export function dropText(paths: readonly string[], windows: boolean, leftOut = 0): string | undefined {
++  if (paths.length === 0 || leftOut > 0 || paths.length > MAX_DROP_PATHS) return undefined;
++  const quoted = paths.map((p) => quotePath(p, windows));
++  if (quoted.some((q) => q === undefined)) return undefined;
++  return quoted.map((q) => `${q} `).join('');
++}
++
++// The drop point in the page's CSS pixels: the shell's logical pixels, scaled by the page's zoom (its CSS width over the webview's
++// logical width).
++export function cssPoint(e: Pick<DropEvent, 'x' | 'y' | 'width'>, innerWidth: number): { x: number; y: number } {
++  const ratio = e.width > 0 && innerWidth > 0 ? innerWidth / e.width : 1;
++  return { x: e.x * ratio, y: e.y * ratio };
++}
++
++const panes = new WeakMap<Element, DropPane>();
++
++// A pane's element takes drops while it is registered; the returned function ends that.
++export function registerDropPane(el: Element, pane: DropPane): () => void {
++  panes.set(el, pane);
++  return () => { if (panes.get(el) === pane) panes.delete(el); };
++}
++
++// The registered pane that holds this element, if any.
++export function paneAt(el: Element | null): DropPane | undefined {
++  for (let e: Element | null = el; e; e = e.parentElement) {
++    const p = panes.get(e);
++    if (p) return p;
++  }
++  return undefined;
++}
++
++export function handleDrop(raw: unknown, at: (x: number, y: number) => Element | null, innerWidth: number): DropResult {
++  const e = parseDrop(raw);
++  if (!e) return 'none';
++  const point = cssPoint(e, innerWidth);
++  const pane = paneAt(at(point.x, point.y));
++  if (!pane) return 'none';
++  if (!e.local || pane.machine !== e.local) { pane.note('elsewhere'); return 'elsewhere'; }
++  const text = dropText(e.paths, e.windows, e.leftOut);
++  if (text === undefined) { pane.note('unsafe'); return 'unsafe'; }
++  pane.take(text);
++  return 'pasted';
++}
++
++interface DropWindow { __agoraDrop?: (raw: unknown) => void }
++
++// Inside the desktop app only: the function the shell calls on a drop.
++export function installDesktopDrop(w: (Window & DropWindow) | undefined = typeof window !== 'undefined' ? window : undefined): void {
++  if (!w || !inDesktopApp(w)) return;
++  w.__agoraDrop = (raw: unknown) => { handleDrop(raw, (x, y) => w.document.elementFromPoint(x, y), w.innerWidth); };
++}
+diff --git a/changelog.d/desktop-file-drop.md b/changelog.d/desktop-file-drop.md
+new file mode 100644
+index 000000000..4dd23880d
+--- /dev/null
++++ b/changelog.d/desktop-file-drop.md
+@@ -0,0 +1 @@
++- In the desktop app, a file dropped on the terminal or the chat of an agent on this machine pastes its path, quoted for the shell, at the cursor (with no Enter); on another machine's pane it says why nothing was pasted.
+# binary docs/screenshots/desktop-drop-note-dark.png (12271 bytes)
+# binary docs/screenshots/desktop-drop-note-light.png (13209 bytes)
+diff --git a/scripts/e2e-desktop-drop.mjs b/scripts/e2e-desktop-drop.mjs
+new file mode 100644
+index 000000000..1533d4f64
+--- /dev/null
++++ b/scripts/e2e-desktop-drop.mjs
+@@ -0,0 +1,125 @@
++// A file dropped on the desktop app's window (docs/design/file-drop.md, option (a)), from the page's side: the shell's call
++// `window.__agoraDrop` is made here as the shell makes it (apps/desktop/src-tauri/src/drop.rs), and a probe program on the node's real PTY
++// reads the bytes the terminal sends.
++//   D1  on a terminal of this machine's agent, the paths arrive quoted for the shell, each followed by a space, and with no Enter;
++//   D2  on a pane of another machine nothing is sent and the pane says why;
++//   D3  a name with a line break is not pasted, and the pane says why;
++//   D4  in a plain browser (no shell) the page installs nothing.
++// The page is told it runs in the desktop app as the shell tells it (`isTauri` and Tauri's `invoke`); the shell's own part (the native
++// drop, this machine's node id, the point) is tested in its crate, and a real drop from Finder needs a person (the review's row 27).
++//
++//   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
++//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-desktop-drop.mjs   (E2E_ENGINE=webkit runs it in WebKit;
++//   AGORA_SCREENSHOTS=<dir> saves the note in both themes)
++//
++// Needs sh and python3 on the node's machine (Linux or macOS). Uses a throw-away folder; changes nothing else.
++import assert from 'node:assert/strict';
++import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
++import { join, resolve } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { startStack } from './browser-harness.mjs';
++
++const probePy = join(resolve(fileURLToPath(new URL('./terminal-repaint', import.meta.url))), 'probe.py');
++const engine = process.env.E2E_ENGINE ?? 'chromium';
++const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
++async function until(what, ok, ms = 30000) {
++  for (const end = Date.now() + ms; ;) {
++    const v = await ok();
++    if (v) return v;
++    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
++    await sleep(50);
++  }
++}
++const hex = (s) => Buffer.from(s, 'latin1').toString('hex');
++const visible = (page) => page.evaluate(() => [...document.querySelectorAll('.terminal')].find((e) => e.getBoundingClientRect().width > 0)?.querySelector('.xterm-rows')?.innerText ?? '');
++// The words of a note, as the page shows them in English.
++const en = readFileSync(resolve(fileURLToPath(new URL('../locales/en/web.ftl', import.meta.url))), 'utf8');
++const words = (id) => en.match(new RegExp(`^${id} = (.*)$`, 'm'))?.[1];
++
++let stack;
++try {
++  stack = await startStack({ viewport: { width: 1280, height: 800 } });
++  const { page, start, work } = stack;
++  // D4 first, in this plain page: no shell, so nothing to call.
++  assert.equal(await page.evaluate(() => typeof window.__agoraDrop), 'undefined', 'D4 a browser installs no drop function');
++  console.log('ok   D4 a plain browser installs nothing');
++  // From here on the page runs as in the desktop app: the shell puts `isTauri` and Tauri's `invoke` in the page before its scripts.
++  await page.addInitScript(() => {
++    window.isTauri = true;
++    window.__TAURI_INTERNALS__ = { invoke: () => Promise.reject(new Error('no shell in this test')) };
++  });
++  await page.reload();
++  await until('the page to take drops', () => page.evaluate(() => typeof window.__agoraDrop === 'function'));
++  await start('Shell');
++  await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 15000 });
++  await page.waitForFunction(() => /\$\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trim()), null, { timeout: 30000 });
++  await page.focus('.xterm-helper-textarea');
++
++  const log = join(work, 'drop.log'), ctl = join(work, 'drop.ctl');
++  await page.keyboard.type(`python3 ${probePy} ${log} --ctl ${ctl}\n`, { delay: 2 });
++  const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
++  await until('the probe to start', () => lines().some((l) => l.event === 'ready'));
++  await until('the terminal to show the probe', async () => (await visible(page)).includes('PROBE READY'));
++  const input = (from) => lines().slice(from).filter((l) => l.hex).map((l) => l.hex).join('');
++  // A key typed after an action arrives after everything the action sent: the bytes between two marks are the action's.
++  const mark = async (key, from) => {
++    await page.focus('.xterm-helper-textarea');
++    await page.keyboard.type(key);
++    const k = hex(key);
++    return until(`the probe to receive ${key}`, () => {
++      const h = input(from);
++      for (let i = 0; i < h.length; i += 2) if (h.startsWith(k, i)) return { before: h.slice(0, i), at: lines().length };
++      return null;
++    });
++  };
++  // The shell's call, at the middle of the terminal: the point in the webview's logical pixels, which are the page's CSS pixels here.
++  const drop = (paths, local) => page.evaluate(({ paths, local }) => {
++    const r = [...document.querySelectorAll('.terminal-host')].find((e) => e.getBoundingClientRect().width > 0).getBoundingClientRect();
++    window.__agoraDrop({ paths, left_out: 0, x: r.x + r.width / 2, y: r.y + r.height / 2, width: window.innerWidth, local, windows: false });
++  }, { paths, local });
++  const measure = async (action) => {
++    const { at } = await mark('Y', lines().length);
++    await action();
++    await sleep(300);
++    return Buffer.from((await mark('Z', at)).before, 'hex').toString('latin1');
++  };
++  const note = () => page.evaluate(() => document.querySelector('[data-drop-note]')?.textContent ?? '');
++
++  // D1: this machine's node is `laptop` (the harness enrolls it so).
++  const pasted = await measure(() => drop(["/tmp/My File's.txt", '/tmp/plain.txt'], 'laptop'));
++  assert.equal(pasted, `'/tmp/My File'\\''s.txt' /tmp/plain.txt `, `D1 the quoted paths and nothing else (${JSON.stringify(pasted)})`);
++  assert.equal(await note(), '', 'D1 no note');
++  console.log('ok   D1 a drop on this machine\'s terminal pastes the quoted paths, with no Enter');
++
++  // D2: the same pane, as if it were another machine's.
++  const elsewhere = await measure(() => drop(['/tmp/plain.txt'], 'desk'));
++  assert.equal(elsewhere, '', `D2 nothing sent (${JSON.stringify(elsewhere)})`);
++  await until('the note', async () => (await note()) === words('drop-elsewhere'));
++  console.log('ok   D2 a pane on another machine gets a note and nothing else');
++  const screenshots = process.env.AGORA_SCREENSHOTS;
++  if (screenshots) {
++    mkdirSync(screenshots, { recursive: true });
++    for (const theme of ['dark', 'light']) {
++      await page.emulateMedia({ colorScheme: theme });
++      await page.waitForFunction((mode) => document.documentElement.dataset.theme === mode, theme);
++      await page.waitForTimeout(300);
++      // The bottom of the terminal, where the note is: the probe's command line above it names this machine's folders.
++      const box = await page.locator('.terminal-frame').filter({ has: page.locator('[data-drop-note]') }).first().boundingBox();
++      const clip = { x: box.x, y: box.y + box.height - 140, width: box.width, height: 140 };
++      await page.screenshot({ path: join(screenshots, `desktop-drop-note-${theme}.png`), clip, animations: 'disabled' });
++    }
++  }
++
++  // D3: a name with a line break would submit what follows it.
++  const unsafe = await measure(() => drop(['/tmp/a\nrm -rf ~'], 'laptop'));
++  assert.equal(unsafe, '', `D3 nothing sent (${JSON.stringify(unsafe)})`);
++  await until('the note', async () => (await note()) === words('drop-unsafe'));
++  console.log('ok   D3 a name that cannot be pasted safely gets a note and nothing else');
++
++  appendFileSync(ctl, 'quit\n');
++  await until('the probe to exit', () => lines().some((l) => l.event === 'exit'));
++  assert.deepEqual(stack.errors, [], 'no page errors');
++  console.log(`PASS: in ${engine}, a file dropped in the desktop app pastes its quoted path only into this machine's terminal.`);
++} finally {
++  await stack?.close();
++}
