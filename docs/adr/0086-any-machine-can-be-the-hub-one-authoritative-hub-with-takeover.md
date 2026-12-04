@@ -413,8 +413,8 @@ without it: a person removed, a role lowered or a device forgotten would be back
    standby gets the change once the hub runs and feeds it. A hub that answers but is not this one (the pin does not match) or refuses
    the token is never reported as "not running": the command warns with the reason, and the change still stands.
 
-**Messages** (additive; numbers proposed from `main`, confirmed by agent-113 before the schema change): `CommandRequest.standby_flush
-= 184` and `CommandOk.standby_flush = 82`; `StandbyFlush { StandbyFlushAction action = 1; }`, `StandbyFlushResult {
+**Messages** (additive; numbers reserved by agent-113, 2026-12-04): `CommandRequest.standby_flush = 184` and
+`CommandOk.standby_flush_result = 82`; `StandbyFlush { StandbyFlushAction action = 1; }`, `StandbyFlushResult {
 StandbyFlushOutcome outcome = 1; }`, each enum with an `UNSPECIFIED = 0` that the hub refuses. Answered by the hub itself, never sent
 to a node; under the capability `hub.standby.v1` it already has.
 
