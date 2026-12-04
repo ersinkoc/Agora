@@ -380,6 +380,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   forever, and the person is told nothing. The hub should answer with a stable error code that the node shows in its status and the
   doctor, and then the node should hold off. That needs a protocol decision, since an error frame on the uplink may be a schema matter.
   No path on `main` reaches the divergence today (the audit's R0).
+- **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
+  agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
+  from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
+  built; build it only if the maintainer wants it.
+- A confined ACP start end to end with the fake agent (macOS, `AGORA_FAKE_ACP_SIGN_IN=agent`): today only `sign_ins::plan` and the
+  refusal's parameters are tested (t-606 after T16, d371950e9; F2460). A harness that starts a confined adapter in `agora-node`'s tests
+  would cover the start refusing as `agent.sign_in_confined` and keeping nothing.
+- `agora node run --data DIR` still reads the hub link from `~/.agora/link` (the machine's hub identity) unless `AGORA_HOME` is set, so a
+  test node started with only `--data` dials the hub as that machine and replaces its live link (gmktec-ubuntu, 2026-12-05). `--data`
+  could imply a link folder of its own, or the node could say at start which link it uses.
 
 ## Windows (**win**)
 
@@ -590,10 +600,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and published under the mesh lock. No repro on 2026-11-30 (64 runs alone, 8 at a time; 24 runs of the whole file, 4 at a time). Left:
   the run hook binding the inbox again (the shell ended, or another run). The failure now prints the files and the shell's events.
 
-- `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592).
-  It used to share an entry with the hub_link shared-board scene (`agent.not_found`), whose cause was a start through
-  `systemd-run --user --scope` failing at once (fixed in the scene, see its commit); whether this one is the same was not traced.
-  Reproduce under load before changing it.
+- A start through `systemd-run --user --scope` that fails at once leaves the agent not running until its restart; it bit two tests
+  (6f40e075b, 343d16c62, the second being `agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper`). If CI runners see it
+  often, the supervisor could retry such a start once, without `systemd-run`, before counting it a restart.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
