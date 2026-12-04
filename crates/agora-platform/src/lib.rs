@@ -3016,6 +3016,10 @@ pub struct Bound {
 ///
 /// The child's whole group ends on *any* end of this process, a clean one included. Its one caller is the shared MCP server launcher
 /// (`crates/agora/src/mcplaunch.rs`); agents and the terminal holder, which must outlive the node, never use it.
+///
+/// Its watcher is forked in the child before `exec`, so the child holds copies of every descriptor of this process for two more
+/// forks and a wait. In the small launcher that is about 1.5 ms; at the node's size (measured on blackview, 120 MB resident, 35
+/// threads) it is about 15 ms per spawn, 31 to 36 ms at p99, against about 6.5 ms for a plain fork. So it stays out of the node.
 pub fn end_with_parent(cmd: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(target_os = "linux")]
     linux::end_with_parent(cmd);

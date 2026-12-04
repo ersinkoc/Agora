@@ -22,6 +22,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
   head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
   so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
+- **The node's fork-path spawns hold its descriptors for milliseconds** (agent-86, 2026-12-04, measured on blackview at the live node's
+  size: 120 MB resident, 35 threads). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
+  locks and files open for writing included, until it execs: about 6.5 ms median, 13 to 14 ms p99, up to about 20 ms, against 0.3 ms
+  for a plain spawn (git). The callers are the PTY start (fchdir, setsid, the terminal ioctl), landlock confinement, the L3 adapter
+  start (`keep_only_standard_streams`), and update/doctor's tests. F2451 removed the exposure that failed in practice. The larger design:
+  start them through posix_spawn attributes for setsid and the process group, where landlock and fchdir are the parts with no
+  posix_spawn form. `end_with_parent` would double the window in the node (about 15 ms median), so it stays out of it.
 - **Flaky: `server::tests::takeover_tests::the_record_is_fetched_only_with_the_groups_tag_and_once_per_nonce`** (2026-12-04, seen
   once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
   `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
