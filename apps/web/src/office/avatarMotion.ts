@@ -3,6 +3,7 @@ import type { Blocks } from './scenery';
 
 type Part = Parameters<Blocks['figure']>[0][number];
 export type AvatarPose = 'rest' | 'stride' | 'work' | 'board';
+export const WORK_LEAN = -0.05;
 const CYCLE = Math.PI * 2;
 const SHOULDER_Y = 0.78;
 const HIP_Y = 0.49;

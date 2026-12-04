@@ -1,0 +1,1 @@
+- In the 3D Office, agents and the cat walk around furniture. The floors have standing desks, a more detailed coffee bar and meeting area, and a planted garden path (ADR-0129).

@@ -1,7 +1,9 @@
 import type { Color, Vector3 } from 'three';
-import { PARK_D, PARK_W, type GardenPlot } from './campusPlan';
-import { BASE_FLOOR_Y } from './floorPlan';
-import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_Y, GARDEN_Z, LIFT_X, LIFT_Z } from './garden';
+import {
+  PARK_D, PARK_W, PAVILION_BASE, PAVILION_BENCHES, PAVILION_DECK, PAVILION_LANTERNS, PAVILION_POSTS, type GardenPlot,
+} from './campusPlan';
+import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z } from './garden';
+import { BASE_FLOOR_Y, FLOOR_DOOR } from './floorPlan';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
 
 export function houseStyle(p: Palette, identity: string, online: boolean) {
@@ -61,8 +63,10 @@ export function plaza(b: Blocks, p: Palette, lots: readonly Vector3[], width: nu
     b.add(x, 0.016, z + 5.84, 11.84, 0.023, 1.42, p.slab);
     for (const edge of [-0.63, 0.63]) b.add(x, 0.038, z + 5.84 + edge, 11.75, 0.038, 0.12, trim);
     for (let i = -4; i <= 4; i++) b.add(x + i * 0.8, 0.035, z + 6.43, 0.47, 0.022, 0.095, p.porcelain);
+    b.roundProp(x + LIFT_TREE.x, -0.07, z + LIFT_TREE.z, 1.52, 0.19, 1.52, trim);
+    plants(b, p, x + LIFT_TREE.x, 0.022, z + LIFT_TREE.z, LIFT_TREE.scale);
+    plants(b, p, x + 6.76, 0.032, z + 5.85, 1.45);
     for (const side of [-1, 1]) {
-      plants(b, p, x + side * 6.76, 0.032, z + 5.85, 1.45);
       lantern(b, p, x + side * 6.76, 0.033, z + 2.45);
       if (!close) {
         b.add(x + side * 6.79, 0.06, z - 2.45, 0.92, 0.16, 3.2, p.stone);
@@ -150,25 +154,29 @@ export function courtyard(b: Blocks, p: Palette, hub: Vector3, post: Vector3) {
     b.add(path, -0.145, z + 0.87, 3.38, 0.086, 1.19, paving);
     for (let i = 0; i < 4; i++) b.add(path - 1.16 + i * 0.76, -0.097, z + 0.87, 0.039, 0.026, 1.08, p.line);
   }
-  b.add(x, -0.048, z + 0.19, 9.2, 0.25, 5.8, p.line);
-  b.add(x, 0.095, z + 0.19, 8.86, 0.11, 5.46, p.stone);
+  const deck = PAVILION_DECK;
+  b.add(x, -0.048, z + deck.z, deck.width + 0.34, 0.25, deck.depth + 0.16, p.line);
+  b.add(x, 0.095, z + deck.z, deck.width, 0.11, deck.depth, p.stone);
+  b.add(x, 0.15, z + 2.69, 7.72, 0.008, 1.03, paving);
+  for (let joint = -6; joint <= 6; joint++)
+    b.add(x + joint * 0.55, 0.155, z + 2.69, 0.022, 0.006, 1.02, p.stone);
   for (const side of [-1, 1]) {
     plants(b, p, x + side * 3.46, 0.16, z - 1.75, 1.25);
-    lantern(b, p, x + side * 3.8, 0.15, z + 1.31, 1.20);
-    bench(b, p, x + side * 2.29, 0.15, z + 1.77);
   }
+  for (const lamp of PAVILION_LANTERNS) lantern(b, p, x + lamp.x, 0.15, z + lamp.z, 1.20);
+  for (const seat of PAVILION_BENCHES) bench(b, p, x + seat.x, 0.15, z + seat.z);
   // The overhang and its slender columns give the sorting pavilion a visible entrance.
   const canopy = p.houses[1]!.clone().lerp(p.wood, 0.31);
   b.add(x, 1.58, z + 1.0, 4.23, 0.15, 1.6, canopy);
   for (let slat = -5; slat <= 5; slat++) {
     b.add(x + slat * 0.345, 1.67, z + 1.20, 0.088, 0.092, 1.14, p.stone);
   }
-  for (const side of [-1, 1]) {
-    b.roundProp(x + side * 1.94, 0.84, z + 1.64, 0.105, 1.40, 0.105, p.muted);
-    b.add(x + side * 1.28, 1.493, z + 1.51, 0.58, 0.025, 0.043, p.porcelain, true);
+  for (const column of PAVILION_POSTS) {
+    b.roundProp(x + column.x, 0.84, z + column.z, column.width, 1.40, column.depth, p.muted);
+    b.add(x + Math.sign(column.x) * 1.28, 1.493, z + 1.51, 0.58, 0.025, 0.043, p.porcelain, true);
   }
   b.shade(x + 0.44, 0.159, z + 0.44, 6.12, 4.63, p.shadow);
-  b.roundProp(x, 0.245, z - 0.18, 4.35, 0.21, 3.1, p.stone);
+  b.roundProp(x, 0.245, z + PAVILION_BASE.z, PAVILION_BASE.width, 0.21, PAVILION_BASE.depth, p.stone);
   b.roundProp(x, 0.95, z - 0.18, 3.16, 1.37, 2.21, p.houses[1]!);
   for (const side of [-1, 1]) {
     b.add(x + side * 1.54, 0.94, z - 0.12, 0.09, 1.1, 1.7, p.back);
@@ -280,29 +288,40 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
   b.add(x - 3.14, -0.035, garden, 5.32, 0.25, 2.67, p.line);
   b.add(x + GARDEN_DECK_X, 0.098, garden, GARDEN_DECK_W, 0.043, GARDEN_DECK_D, p.stone);
   b.add(x - 3.14, 0.137, garden, 2.89, 0.057, 0.72, tint);
-  plants(b, p, x - 4.32, GARDEN_Y, garden, 0.89);
-  plants(b, p, x - 1.97, GARDEN_Y, garden, 0.83);
+  for (const { x: dx, scale } of GARDEN_PLANTS) plants(b, p, x + dx, GARDEN_Y, garden, scale);
+  for (const side of [-1, 1]) {
+    const path = garden + side * GARDEN_PATH_OFFSET;
+    for (let tile = 0; tile < 8; tile++)
+      b.add(x - 4.93 + tile * 0.51, 0.122, path, 0.49, 0.012, 0.49, p.wood.clone().lerp(p.stone, tile % 3 ? 0.62 : 0.50));
+    b.add(x - 3.14, 0.159, garden + side * 0.365, 2.89, 0.063, 0.038, p.wood);
+    for (const dx of [-4.02, -3.78, -2.52, -2.29]) {
+      b.crown(x + dx, 0.211, garden + side * 0.247, 0.18, 0.13, 0.142, p.foliage);
+      b.crown(x + dx - 0.027, 0.271, garden + side * 0.24, 0.08, 0.069, 0.086, p.houses[1]!.clone().lerp(p.porcelain, 0.28));
+    }
+  }
   bench(b, p, x - 3.14, GARDEN_Y, garden);
   for (const end of [-5.47, -0.84]) {
     const bx = x + end;
     b.add(bx, GARDEN_Y, garden - 1.15, 0.42, 0.035, 0.10, facade, true);
     b.add(bx, GARDEN_Y, garden + 1.15, 0.42, 0.035, 0.10, facade, true);
   }
-  const height = 1.84 + BASE_FLOOR_Y + (levels - 1) * LEVEL_H;
+  const height = 2.12 + BASE_FLOOR_Y + (levels - 1) * LEVEL_H;
   const lift = x + LIFT_X;
   const entranceZ = z + LIFT_Z;
-  for (const dx of [-0.52, 0.52]) {
-    b.add(lift + dx, height / 2, entranceZ - 0.40, 0.14, height, 0.14, facade);
-    b.add(lift + dx, height / 2, entranceZ - 0.35, 0.045, height - 0.3, 0.046, p.porcelain, true);
+  for (const dx of [-0.58, 0.58]) {
+    b.add(lift + dx, height / 2, entranceZ, 0.14, height, 0.14, facade);
+    b.add(lift + dx, height / 2, entranceZ + 0.052, 0.045, height - 0.3, 0.046, p.porcelain, true);
   }
   b.add(lift, height, entranceZ, 1.21, 0.15, 1.10, facade);
-  b.add(lift, 0.025, entranceZ, 1.26, 0.14, 1.16, p.stone);
-  b.add(x - 5.96, 0.016, z + 5.78, 1.03, 0.045, 2.43, p.stone);
+  b.add(lift, GARDEN_Y - 0.06, entranceZ, 1.26, 0.12, 1.17, p.stone);
+  b.add(x - 6.31, GARDEN_Y - 0.048, z + 6.42, 1.80, 0.09, 1.74, p.stone);
   for (let level = 0; level < levels; level++) {
     const y = BASE_FLOOR_Y + level * LEVEL_H;
-    const floorEntrance = z + 4.55 - level * 0.9;
-    b.add(lift - 0.24, y - 0.14, floorEntrance, 1.58, 0.28, 1.17, facade);
-    b.add(lift, y - 0.12, (floorEntrance + entranceZ) / 2, 1.21, 0.21, entranceZ - floorEntrance + 0.67, p.stone);
+    const floorEntrance = z + FLOOR_DOOR.z - level * 0.9;
+    const end = z + LIFT_BRIDGE_END;
+    b.add(lift - 0.24, y - 0.14, floorEntrance, 1.58, 0.28, 0.84, facade);
+    b.add(lift, y - 0.12, (floorEntrance + end) / 2, 1.21, 0.21, end - floorEntrance, p.stone);
+    b.add(lift, y - 0.006, end - 0.071, 1.15, 0.025, 0.072, p.porcelain);
   }
 }
 

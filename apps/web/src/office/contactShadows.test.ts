@@ -2,7 +2,8 @@ import { Color, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { ContactShadows, contactSurfaces, overGardenDeck } from './contactShadows';
 import { DESK_MAT_TOP } from './floorPlan';
-import { GARDEN_Y, GARDEN_Z, gardenRoutes, placeInGarden } from './garden';
+import { GARDEN_Y, GARDEN_Z, gardenRoutes } from './garden';
+import { placeOnRoute } from './navigation';
 import { Blocks } from './scenery';
 
 function sample() {
@@ -37,9 +38,9 @@ describe('Office contact shadows', () => {
     shadows.place(0, edge + 0.05, GARDEN_Y, lot.z + GARDEN_Z, surface);
     const garden = values(0);
     expect(garden[12]! - garden[0]! / 2).toBeCloseTo(edge);
-    const home = floor.clone().add(new Vector3(-2, 0, 0));
-    const routes = gardenRoutes(home, floor, lot, floor.clone());
-    const point = placeInGarden(routes, { commute: (routes.commute.ends[4]! + routes.commute.ends[5]!) / 2, loop: 0 }, new Vector3());
+    const { commute } = gardenRoutes(floor, lot, 2, 1);
+    const lift = commute.points.findIndex((point, index) => index > 0 && point.y < commute.points[index - 1]!.y);
+    const point = placeOnRoute(commute, (commute.ends[lift - 2]! + commute.ends[lift - 1]!) / 2, new Vector3());
     expect(point.y).toBeGreaterThan(GARDEN_Y);
     expect(point.y).toBeLessThan(floor.y);
     expect(overGardenDeck(point.x, point.y, point.z, surface)).toBe(false);

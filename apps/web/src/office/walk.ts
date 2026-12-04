@@ -1,9 +1,8 @@
-import { FLOOR_D, FLOOR_W, type WalkObstacle } from './floorPlan';
+import { hasClearance, insideFloor, VISITOR_RADIUS, type WalkObstacle } from './floorPlan';
 
 export type WalkInput = 'forward' | 'back' | 'left' | 'right' | 'turn-left' | 'turn-right';
 export interface WalkPose { x: number; z: number; yaw: number; pitch: number }
 
-const RADIUS = 0.19;
 const SPEED = 2.75;
 const TURN_SPEED = 1.65;
 const LOOK_LIMIT = Math.PI / 2 - 0.05;
@@ -11,9 +10,7 @@ const LOOK_LIMIT = Math.PI / 2 - 0.05;
 export const entrance = (): WalkPose => ({ x: 0.92, z: 4.18, yaw: 0, pitch: -0.10 });
 
 export function canStand(x: number, z: number, obstacles: readonly WalkObstacle[]): boolean {
-  if (Math.abs(x) > FLOOR_W / 2 - RADIUS || Math.abs(z) > FLOOR_D / 2 - RADIUS) return false;
-  return !obstacles.some((item) => Math.abs(x - item.x) < item.width / 2 + RADIUS
-    && Math.abs(z - item.z) < item.depth / 2 + RADIUS);
+  return insideFloor(x, z, VISITOR_RADIUS) && hasClearance(x, z, obstacles, VISITOR_RADIUS);
 }
 
 export function walkStep(pose: WalkPose, keys: ReadonlySet<WalkInput>, seconds: number, obstacles: readonly WalkObstacle[]) {

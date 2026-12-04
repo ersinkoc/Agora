@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { BASE_FLOOR_Y, deskPosition } from './floorPlan';
+import { AGENT_RADIUS, BASE_FLOOR_Y, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, floorObstacles, hasClearance } from './floorPlan';
+import { clearSegment } from './navigation';
 import { LEVEL_H } from './scenery';
-import { gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall } from './garden';
+import { GARDEN_PLANTS, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, gardenPosition, gardenRoutes, moveInGarden, placeInGarden, placeOnBoardWalk, placeOnRecall, projectTrip, remainingRecall } from './garden';
 import type { AgentTileModel } from '../model';
 import type { BoardModel, MachineModel } from '../net/view';
 import { officePlan, onBreak } from './model';
@@ -11,9 +12,9 @@ describe('the garden', () => {
   const lot = new Vector3(12, 0, 7);
   const floor = new Vector3(lot.x, BASE_FLOOR_Y + LEVEL_H, lot.z - 0.9);
   const desk = deskPosition(2);
-  const home = new Vector3(floor.x + desk.x, floor.y, floor.z + desk.z);
-  const board = floor.clone().add(new Vector3(3.4, 0, -3.55));
-  const routes = gardenRoutes(home, floor, lot, board);
+  const home = new Vector3(floor.x + desk.x, floor.y, floor.z + desk.z + DESK_STANDING_Z);
+  const board = floor.clone().add(new Vector3(BOARD_STOP.x, 0, BOARD_STOP.z));
+  const routes = gardenRoutes(floor, lot, 3, 2);
   const point = new Vector3();
 
   it('walks on the garden path at ground level and can return to an upstairs desk', () => {
@@ -43,19 +44,63 @@ describe('the garden', () => {
       const distance = remainingRecall(routes, position);
       const gate = routes.loop.points[0];
       expect(placeOnRecall(routes, position, 0, point)).toEqual(placeInGarden(routes, position, new Vector3()));
-      expect(placeOnRecall(routes, position, distance - routes.commute.length, point)).toEqual(gate);
-      expect(placeOnRecall(routes, position, distance, point)).toEqual(home);
+      expect(placeOnRecall(routes, position, distance - routes.commute.length, point).distanceTo(gate!)).toBeLessThan(1e-8);
+      expect(placeOnRecall(routes, position, distance, point).distanceTo(home)).toBeLessThan(1e-8);
     }
     expect(placeOnBoardWalk(routes, routes.board.length, point)).toEqual(board);
   });
 
   it('keeps the walker on the trail when the scene zooms into a floor', () => {
     const translation = new Vector3(-lot.x, 0, -lot.z);
-    const shifted = gardenRoutes(home.clone().add(translation), floor.clone().add(translation), new Vector3(), board.clone().add(translation));
+    const shifted = gardenRoutes(floor.clone().add(translation), new Vector3(), 3, 2);
     const position = gardenPosition(routes, true, 3);
     const projected = projectTrip(position, routes, shifted);
     expect(projected.commute).toBe(shifted.commute.length);
     expect(placeInGarden(shifted, projected, point).distanceTo(placeInGarden(routes, position, new Vector3()).add(translation))).toBeLessThan(1e-8);
+  });
+
+  it('connects every visible desk to the lift and board without walking through furniture', () => {
+    for (let desks = 1; desks <= 9; desks++) {
+      const obstacles = floorObstacles(desks);
+      for (let seat = 0; seat < desks; seat++) {
+        const { commute, board } = gardenRoutes(floor, lot, desks, seat);
+        const door = commute.points.findIndex((point) =>
+          Math.abs(point.x - floor.x - FLOOR_DOOR.x) < 1e-8 && Math.abs(point.z - floor.z - FLOOR_DOOR.z) < 1e-8);
+        expect(door, `lift for seat ${seat + 1} of ${desks}`).toBeGreaterThan(0);
+        expect(board.length, `board for seat ${seat + 1} of ${desks}`).toBeGreaterThan(0);
+        for (const route of [commute.points.slice(0, door + 1), board.points]) {
+          const local = route.map((point) => point.clone().sub(floor));
+          for (const [index, point] of local.entries()) {
+            expect(hasClearance(point.x, point.z, obstacles, AGENT_RADIUS)).toBe(true);
+            if (index > 0) expect(clearSegment(local[index - 1]!, point, obstacles, AGENT_RADIUS)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('descends clear of lower landings and goes around the tree outside the lift', () => {
+    const { points } = routes.commute;
+    const descent = points.findIndex((point, index) => index > 0 && point.y < points[index - 1]!.y);
+    expect(points[descent]!.z - lot.z - LIFT_BRIDGE_END).toBeGreaterThan(AGENT_RADIUS);
+    const { x, z, scale } = LIFT_TREE;
+    const tree = { x, z, width: 1.10 * scale, depth: 1.05 * scale };
+    const outside = points.slice(descent).map((point) => point.clone().sub(lot));
+    for (let i = 1; i < outside.length; i++) {
+      expect(clearSegment(outside[i - 1]!, outside[i]!, [tree], AGENT_RADIUS)).toBe(true);
+    }
+  });
+
+  it('keeps the garden loop clear of the planter and bench, including its turns', () => {
+    const furniture = [
+      { x: -3.14, z: 0, width: 2.89, depth: 0.77 },
+      ...GARDEN_PLANTS.map(({ x, scale }) => ({ x, z: 0, width: 1.10 * scale, depth: 1.05 * scale })),
+    ];
+    const garden = new Vector3(lot.x, 0, lot.z + GARDEN_Z);
+    const loop = routes.loop.points.map((point) => point.clone().sub(garden));
+    for (let i = 1; i < loop.length; i++) {
+      expect(clearSegment(loop[i - 1]!, loop[i]!, furniture, AGENT_RADIUS)).toBe(true);
+    }
   });
 
   it('uses the same idle signal for ACP and terminal agents and recalls only the real owner of a claimed task', () => {

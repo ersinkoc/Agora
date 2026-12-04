@@ -1,6 +1,7 @@
 import { BoxGeometry, Color, InstancedMesh, Matrix4, MeshStandardMaterial, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { avatarMotion } from './avatarMotion';
+import { DESK_STANDING_Z, DESK_TOP } from './floorPlan';
+import { avatarMotion, WORK_LEAN } from './avatarMotion';
 
 const color = new Color();
 const limbs = [-1, 1].flatMap((side) => [
@@ -66,6 +67,25 @@ describe('Office figure motion', () => {
     expect(position(2)).toEqual(leftHand);
     expect(position(6).y).toBeGreaterThan(rightHand.y);
     expect([position(4), position(8)]).toEqual(feet);
+  });
+
+  it('keeps the working hands clear of the standing desk', () => {
+    const { mesh, pose } = sample();
+    const world = new Matrix4().makeRotationX(WORK_LEAN).setPosition(0, 0, DESK_STANDING_Z);
+    const hand = new Matrix4();
+    const point = new Vector3();
+    const front = DESK_TOP.z + DESK_TOP.depth / 2;
+    for (let step = 0; step < 32; step++) {
+      pose('work', (step / 32) * Math.PI * 2 / 13);
+      for (const index of [2, 6]) {
+        mesh.getMatrixAt(index, hand);
+        hand.premultiply(world);
+        for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+          point.set(x, y, z).applyMatrix4(hand);
+          expect(point.z >= front || point.y >= 0.782).toBe(true);
+        }
+      }
+    }
   });
 
   it('holds a working posture with no repeated uploads when motion is paused', () => {

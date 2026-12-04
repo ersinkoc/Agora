@@ -1,5 +1,13 @@
 import { Box3, Vector3 } from 'three';
 
+export const PAVILION_DECK = { x: 0, z: 0.39, width: 8.86, depth: 5.86 };
+export const PAVILION_BENCHES = [-2.73, 2.73].map((x) => ({ x, z: 1.66, width: 1.72, depth: 0.56 }));
+export const PAVILION_BASE = { x: 0, z: -0.18, width: 4.35, depth: 3.1 };
+export const PAVILION_POSTS = [-1.94, 1.94].map((x) => ({ x, z: 1.64, width: 0.105, depth: 0.105 }));
+export const PAVILION_LANTERNS = [-3.8, 3.8].map((x) => ({ x, z: 1.31, width: 0.45, depth: 0.45 }));
+export const pavilionFurniture = [PAVILION_BASE, ...PAVILION_BENCHES, ...PAVILION_POSTS, ...PAVILION_LANTERNS];
+export const pavilionFront = PAVILION_DECK.z + PAVILION_DECK.depth / 2;
+
 export function campusGrid(count: number, active: boolean, floor: boolean) {
   const columns = Math.max(1, Math.min(4, Math.ceil(Math.sqrt(count))));
   const rows = Math.max(1, Math.ceil(count / columns));

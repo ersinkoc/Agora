@@ -93,30 +93,31 @@ decision. Use `agora manual github` for binding setup and poll timing.
 The board mirrors the project's shared tasks. New direct messages fly as paper planes within
 a building or travel in pneumatic capsules through the hub between buildings. New task assignments
 and delivered handoffs move as cards. A task delivery brings the recipient
-to the board. The approval marker comes from the same state as **Needs you**. The cat and iguana
-are scenery. Offline machines stay in the directory. In dense scenes, use the directory to visit
+to the board. The approval marker comes from the same state as **Needs you**. The cat walks through
+the office and across the sorting pavilion's forecourt. The iguana rests in a habitat on the meeting
+table. Offline machines stay in the directory. In dense scenes, use the directory to visit
 buildings, floors and desks beyond the ones displayed at first.
 
 The campus has cutaway buildings around a sorting pavilion, planted paths and a reflecting pool.
 The default view fits the buildings and grounds to the available space, including narrow panes.
 The layout groups buildings into compact blocks as machines are added.
 A building's roofline and materials help tell it apart from the others. Zoom into a floor to see
-its oak flooring, fitted furniture and individual desks. The agent figures have different
-silhouettes by tool family. Their status markers and names show who is working or needs you.
+its oak flooring, standing desks, coffee bar, equipment cabinet and furnished meeting and reading
+areas. The agent figures have different silhouettes by tool family. Their status markers and names show who is working or needs you.
 Terminal, chat and Shell agents have different monitors and equipment at their desks. The scene
 shows schematic screens and live status indicators. Open the agent to read its output.
 See `docs/ux/screens/office-workstations-dark.png` and `docs/ux/screens/office-workstations-light.png`
 for both themes.
 Select an agent to see its figure up close. On a floor, figures move their arms and legs as they
-walk, reach toward the keyboard while working, and raise a hand when they reach the task board.
+walk around furniture, reach toward the keyboard while working, and raise a hand when they reach the task board.
 Soft shadows follow the figures across the office floor and garden terrace. On the terrace,
 their height follows the lower foot as they walk.
 Pausing motion or using the system's reduced-motion setting keeps the figures still.
 The screens `docs/ux/screens/office-agent-work-dark.png` (a figure at work) and
 `docs/ux/screens/office-agent-contact-light.png` (a figure in the garden) show them.
 
-Idle agents with no active claim walk in their machine's garden. On the floor overview, their
-names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
+Idle agents with no active claim walk around the planters and bench in their machine's garden.
+On the floor overview, their names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
 handoff, or change to a working state brings them back to their floor. Agents waiting
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a
 break in the directory. The gardens use the same reported state for terminal and

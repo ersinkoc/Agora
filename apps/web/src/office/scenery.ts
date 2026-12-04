@@ -6,7 +6,10 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import type { UiState } from '../model';
 import { taskColumns, type OfficeAgent, type OfficeFloor } from './model';
 import { workstation } from './workstation';
-import { BASE_FLOOR_Y, DESK_MAT_TOP, FLOOR_D, FLOOR_W } from './floorPlan';
+import {
+  BASE_FLOOR_Y, DESK_MAT_TOP, DESK_TOP, FLOOR_D, FLOOR_W, coffeeTable, draftingStools, draftingTable,
+  equipmentCabinet, floorPlants, kitchenette, meetingChairs, meetingTable, readingChairs, readingTable, sideWalls, sofa, taskBoard,
+} from './floorPlan';
 export { FLOOR_D, FLOOR_W } from './floorPlan';
 
 export type Palette = ReturnType<typeof officePalette>;
@@ -296,7 +299,7 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
 
   // Kanban cards retain their real status and counts at every zoom.
   const taskColors = [p.muted, p.states.working, p.accent, p.states.finished];
-  block(3.42, 0.94, -4.51, 4.46, 1.7, 0.21, p.stone);
+  block(taskBoard.x, 0.94, -4.51, taskBoard.width, 1.7, 0.21, p.stone);
   block(3.42, 0.99, -4.374, 4.29, 1.49, 0.07, p.panel);
   block(3.42, 0.24, -4.313, 4.33, 0.10, 0.22, facade);
   taskColumns.forEach((status, i) => {
@@ -316,26 +319,23 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   // Furnish the lounge, meeting area and kitchenette even when the room has no agent.
   b.shade(x + 4.06, y + 0.12, z + 0.58, 4.19, 3.45, p.shadow);
   for (const dx of [3.2, 4.71]) block(dx, 0.39, 0.4, 0.21, 0.64, 0.95, p.line);
-  block(3.95, 0.715, 0.4, 2.73, 0.15, 1.52, p.wood);
+  block(meetingTable.x, 0.715, meetingTable.z, meetingTable.width, 0.15, meetingTable.depth, p.wood);
   block(3.95, 0.793, 0.4, 2.63, 0.027, 1.42, p.wood.clone().lerp(p.porcelain, 0.18));
-  for (const side of [-1, 1]) {
-    for (const chair of [3.3, 4.6]) {
-      const cz = 0.4 + side * 1.22;
-      block(chair, 0.42, cz, 0.59, 0.18, 0.59, facade);
-      block(chair, 0.67, cz + side * 0.23, 0.57, 0.43, 0.13, facade);
-      block(chair, 0.21, cz, 0.15, 0.32, 0.15, p.muted);
-      block(chair, 0.115, cz, 0.52, 0.065, 0.11, p.line);
-    }
+  for (const { x: chair, z: cz, side } of meetingChairs) {
+    block(chair, 0.42, cz, 0.59, 0.18, 0.59, facade);
+    block(chair, 0.67, cz + side * 0.23, 0.57, 0.43, 0.13, facade);
+    block(chair, 0.21, cz, 0.15, 0.32, 0.15, p.muted);
+    block(chair, 0.115, cz, 0.52, 0.065, 0.11, p.line);
   }
-  block(4.37, 0.227, 3.90, 2.67, 0.32, 0.95, facade);
+  block(sofa.x, 0.227, sofa.z, 2.67, 0.32, 0.95, facade);
   block(4.37, 0.633, 4.24, 2.67, 0.57, 0.25, facade);
   for (const dx of [3.14, 5.60]) block(dx, 0.474, 3.86, 0.24, 0.58, 0.99, facade);
   for (const dx of [3.62, 4.37, 5.12]) block(dx, 0.438, 3.845, 0.7, 0.18, 0.76, facade.clone().lerp(p.porcelain, 0.24));
-  b.roundProp(x + 4.32, y + 0.35, z + 2.68, 0.95, 0.10, 0.75, p.wood);
+  b.roundProp(x + coffeeTable.x, y + 0.35, z + coffeeTable.z, coffeeTable.width, 0.10, coffeeTable.depth, p.wood);
   b.roundProp(x + 4.32, y + 0.187, z + 2.68, 0.16, 0.23, 0.16, p.muted);
 
   block(-3.66, 0.48, -4.36, 4.48, 0.88, 0.85, facade);
-  block(-3.66, 0.949, -4.35, 4.59, 0.11, 0.93, p.wood);
+  block(kitchenette.x, 0.949, kitchenette.z, kitchenette.width, 0.11, 0.93, p.wood);
   for (let i = 0; i < 5; i++) {
     block(-5.43 + i * 0.89, 0.48, -3.917, 0.81, 0.73, 0.035, facade.clone().lerp(p.stone, 0.42));
     block(-5.41 + i * 0.89, 0.72, -3.881, 0.25, 0.048, 0.04, p.porcelain);
@@ -351,49 +351,118 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
       block(dx, 0.40, -2.45, 0.14, 0.64, 0.58, p.muted);
       block(dx, 0.082, -2.45, 0.52, 0.081, 0.52, p.line);
     }
-    block(-3.48, 0.758, -2.45, 3.04, 0.16, 0.86, p.wood);
+    block(draftingTable.x, 0.758, draftingTable.z, draftingTable.width, 0.16, draftingTable.depth, p.wood);
     block(-3.48, 0.846, -2.42, 1.42, 0.026, 0.58, p.porcelain);
     for (const note of [-0.42, -0.14, 0.26, 0.49]) block(-3.48 + note, 0.869, -2.43 + (note % 0.21), 0.134, 0.025, 0.17, facade);
-    for (const dx of [-4.23, -2.73]) {
-      b.roundProp(x + dx, y + 0.469, z - 1.71, 0.54, 0.11, 0.54, facade);
-      b.roundProp(x + dx, y + 0.263, z - 1.71, 0.14, 0.38, 0.14, p.muted);
+    for (const stool of draftingStools) {
+      b.roundProp(x + stool.x, y + 0.469, z + stool.z, stool.width, 0.11, stool.depth, facade);
+      b.roundProp(x + stool.x, y + 0.263, z + stool.z, 0.14, 0.38, 0.14, p.muted);
     }
   }
   if (deskCount <= 3) {
     // The vacant middle row becomes a place to read without changing anyone's desk location.
     block(-3.9, 0.081, 0.23, 3.63, 0.021, 1.68, facade.clone().lerp(p.slab, 0.62));
-    for (const dx of [-5.0, -2.88]) {
+    for (const { x: dx } of readingChairs) {
       block(dx, 0.343, 0.19, 0.78, 0.36, 0.81, facade);
       block(dx, 0.615, -0.12, 0.83, 0.51, 0.22, facade);
       block(dx, 0.555, 0.14, 0.56, 0.12, 0.57, facade.clone().lerp(p.porcelain, 0.25));
     }
-    b.roundProp(x - 3.94, y + 0.35, z + 0.38, 0.65, 0.09, 0.65, p.wood);
+    b.roundProp(x + readingTable.x, y + 0.35, z + readingTable.z, readingTable.width, 0.09, readingTable.depth, p.wood);
     b.roundProp(x - 3.94, y + 0.205, z + 0.38, 0.15, 0.29, 0.15, p.muted);
     block(-3.93, 0.408, 0.39, 0.28, 0.045, 0.23, p.porcelain);
   }
-  if (selected) {
-    for (const dx of [-5.37, -4.31, -3.94]) b.roundProp(x + dx, y + 1.10, z - 4.1, 0.17, 0.19, 0.17, p.porcelain);
-    block(-3.67, 1.577, -4.647, 2.31, 0.115, 0.47, p.wood);
-    for (let i = 0; i < 6; i++) block(-4.51 + i * 0.27, 1.78, -4.62, 0.16, 0.29, 0.19, p.houses[i % p.houses.length]!);
-    // Keep accessories on their furniture so they stay clear of walk paths.
-    for (const dx of [3.15, 3.80, 4.93, 5.57]) {
-      block(dx, 0.852, 3.544, 0.19, 0.29, 0.11, p.wood);
-      block(dx, 0.78, 3.544, 0.16, 0.022, 0.114, p.porcelain);
-    }
-    block(3.43, 0.819, 0.79, 0.53, 0.026, 0.33, p.porcelain);
-    block(3.35, 0.84, 0.81, 0.21, 0.017, 0.027, p.lane);
-    b.roundProp(x + 4.77, y + 0.865, z + 0.85, 0.13, 0.122, 0.13, p.porcelain);
-    // A small habitat on the table gives the iguana a place to perch.
-    block(4.44, 0.826, 0.15, 1.04, 0.05, 0.76, p.foliage.clone().lerp(p.stone, 0.47));
-    block(4.65, 0.887, 0.27, 0.30, 0.09, 0.29, p.stone);
-  }
-  plants(b, p, x + 5.57, y + 0.09, z + 2.91, 0.83);
-  plants(b, p, x - 5.53, y + 0.08, z + 4.32, 0.72);
+  const cabinet = equipmentCabinet;
+  block(cabinet.x, 0.535, cabinet.z, cabinet.width, 0.94, cabinet.depth, p.lane);
+  block(cabinet.x, 1.023, cabinet.z, cabinet.width, 0.055, cabinet.depth, p.wood);
+  if (selected) roomDetails(b, p, origin, block, facade, deskCount, online);
+  for (const plant of floorPlants) plants(b, p, x + plant.x, y + 0.08, z + plant.z, plant.scale);
   return (next, dimmed) => {
     if (!online) return;
     const color = next === 'needs-you' && dimmed ? shadedAmber : signalColor(next);
     for (const slot of strips) b.paint(slot, color);
   };
+}
+
+function roomDetails(
+  b: Blocks, p: Palette, { x, y, z }: Vector3,
+  block: (x: number, y: number, z: number, w: number, h: number, d: number, color: Color, glow?: boolean) => void,
+  facade: Color, deskCount: number, online: boolean,
+) {
+  const wool = facade.clone().lerp(p.porcelain, 0.22);
+  const groove = p.wood.clone().lerp(p.line, 0.44);
+  const hardware = p.muted.clone().lerp(p.porcelain, 0.23);
+
+  // Runners, rug borders, and the lift threshold stay flush with the floor.
+  for (const edge of [-1, 1]) {
+    block(3.96 + edge * 1.67, 0.119, 0.46, 0.047, 0.008, 3.15, wool);
+    block(3.96, 0.119, 0.46 + edge * 1.55, 3.34, 0.008, 0.046, wool);
+  }
+  block(-2.87, 0.074, 4.54, 5.94, 0.012, 0.42, facade.clone().lerp(p.stone, 0.55));
+  for (const end of [-1, 1]) block(-2.87, 0.084, 4.54 + end * 0.19, 5.94, 0.01, 0.024, hardware);
+  for (let i = 0; i < 7; i++) block(-5.84 + i * 0.085, 0.091, 4.54, 0.039, 0.014, 0.36, p.porcelain);
+
+  // Workroom equipment, patch panels and books.
+  for (let bay = 0; bay < 2; bay++) {
+    const bx = equipmentCabinet.x + (bay - 0.5) * 0.62;
+    block(bx, 0.537, -4.314, 0.55, 0.75, 0.025, p.back);
+    for (let row = 0; row < 4; row++) {
+      const by = 0.285 + row * 0.142;
+      block(bx, by, -4.298, 0.51, 0.104, 0.023, p.stone);
+      for (let slot = 0; slot < 4; slot++) block(bx - 0.13 + slot * 0.073, by, -4.28, 0.037, 0.021, 0.013, p.line);
+      block(bx + 0.17, by, -4.278, 0.029, 0.03, 0.012, online ? p.mint : p.muted, online);
+    }
+  }
+  for (let book = 0; book < 4; book++)
+    block(-0.88 + book * 0.132, 1.205 - (book % 3) * 0.026, -4.52, 0.098, 0.30 - (book % 3) * 0.051, 0.235, p.houses[book % p.houses.length]!);
+
+  // Coffee bar, tiled backsplash, gooseneck tap and open shelf.
+  for (let tile = 0; tile < 13; tile++) {
+    for (let row = 0; row < 2; row++)
+      block(-5.70 + tile * 0.335, 1.102 + row * 0.182, -4.796, 0.32, 0.166, 0.035, row ? p.stone : p.panel);
+  }
+  block(-4.76, 1.24, -4.068, 0.43, 0.21, 0.051, p.lane);
+  block(-4.76, 1.086, -4.04, 0.50, 0.035, 0.25, hardware);
+  b.roundProp(x - 4.78, y + 1.165, z - 4.01, 0.13, 0.139, 0.13, p.porcelain);
+  for (const dx of [-5.46, -4.19, -3.92])
+    b.roundProp(x + dx, y + 1.10, z - 4.15, 0.16, 0.19, 0.16, wool);
+  block(-2.52, 1.253, -4.36, 0.077, 0.058, 0.225, p.porcelain);
+  block(-2.52, 1.221, -4.245, 0.077, 0.078, 0.065, p.porcelain);
+  block(-3.67, 1.577, -4.647, 2.31, 0.115, 0.47, p.wood);
+  block(-3.67, 1.515, -4.53, 2.17, 0.024, 0.026, p.porcelain, online);
+  for (let i = 0; i < 6; i++)
+    block(-4.53 + i * 0.255, 1.75 + (i % 3) * 0.04, -4.62, 0.153, 0.23 + (i % 3) * 0.08, 0.19, p.houses[i % p.houses.length]!);
+
+  // Upholstery, cups and paper around the meeting table.
+  for (const dx of [3.15, 3.80, 4.93, 5.57]) {
+    block(dx, 0.814, 3.65, 0.23, 0.27, 0.16, wool);
+    block(dx, 0.80, 3.566, 0.18, 0.020, 0.014, p.porcelain);
+  }
+  for (const dx of [3.78, 4.05, 4.32, 4.59, 4.86])
+    block(dx, 0.272, 4.34, 0.076, 0.29, 0.055, groove);
+  block(4.21, 0.417, 2.67, 0.35, 0.032, 0.29, p.houses[1]!);
+  block(4.23, 0.442, 2.68, 0.33, 0.021, 0.26, p.porcelain);
+  b.roundProp(x + 4.57, y + 0.474, z + 2.71, 0.105, 0.148, 0.105, wool);
+  block(3.42, 0.825, 0.79, 0.54, 0.034, 0.34, p.porcelain);
+  block(3.35, 0.849, 0.81, 0.21, 0.017, 0.027, p.lane);
+  b.roundProp(x + 4.77, y + 0.865, z + 0.85, 0.13, 0.12, 0.13, p.porcelain);
+
+  // Keep the iguana on the sand, beside the rocks.
+  block(4.24, 0.828, 0.18, 1.48, 0.05, 0.72, p.foliage.clone().lerp(p.stone, 0.47));
+  block(4.24, 0.856, 0.18, 1.37, 0.014, 0.64, p.wood.clone().lerp(p.porcelain, 0.45));
+  b.roundProp(x + 4.85, y + 0.899, z - 0.065, 0.24, 0.093, 0.22, p.stone);
+  b.roundProp(x + 4.86, y + 0.881, z + 0.40, 0.18, 0.067, 0.19, p.stone);
+  if (deskCount <= 6) {
+    for (const dx of [-4.65, -2.41]) {
+      block(dx, 0.88, -2.50, 0.41, 0.07, 0.40, p.houses[1]!);
+      block(dx + 0.021, 0.921, -2.50, 0.35, 0.024, 0.36, p.porcelain);
+    }
+  }
+  if (deskCount <= 3) {
+    for (const { x: dx } of readingChairs) {
+      block(dx, 0.56, 0.36, 0.50, 0.046, 0.34, wool);
+      block(dx, 0.73, 0.015, 0.61, 0.30, 0.095, wool);
+    }
+  }
 }
 
 /** The cutaway closes overhead only when the visitor is inside it. */
@@ -412,13 +481,10 @@ export function roomInterior(b: Blocks, p: Palette) {
       b.add(x, y + 2.688, z, 0.18, 0.047, 1.48, p.porcelain, true);
     }
   }
-  for (const side of [-1, 1]) {
-    const x = side * (FLOOR_W / 2 - 0.14);
-    const center = side < 0 ? -0.58 : 0;
-    const length = FLOOR_D - (side < 0 ? 1.30 : 0.14);
-    b.add(x, y + 0.31, center, 0.15, 0.55, length, frame);
-    b.add(x, y + 2.48, 0, 0.16, 0.74, FLOOR_D - 0.14, frame);
-    b.add(x, y + 1.36, center, 0.09, 1.52, length - 0.06, p.back.clone().lerp(p.lane, 0.38));
+  for (const { x, z, width, depth, side } of sideWalls) {
+    b.add(x, y + 0.31, z, 0.15, 0.55, depth, frame);
+    b.add(x, y + 2.48, 0, width, 0.74, FLOOR_D - 0.14, frame);
+    b.add(x, y + 1.36, z, 0.09, 1.52, depth - 0.06, p.back.clone().lerp(p.lane, 0.38));
     for (const z of [-4.77, -2.35, 0.02, 2.37, side < 0 ? 3.78 : 4.76]) b.add(x, y + 1.38, z, 0.16, 1.65, 0.12, frame);
   }
   b.add(0, y + 2.65, 4.87, FLOOR_W - 0.19, 0.24, 0.21, frame);
@@ -430,26 +496,29 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   const status = online ? p.states[agent.state] : p.states.idle;
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
   const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
-  b.add(x, y + 0.69, z - 0.72, 1.77, 0.14, 0.96, p.wood);
-  b.add(x, y + 0.767, z - 0.72, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
+  b.add(x, y + 0.69, z + DESK_TOP.z, DESK_TOP.width, 0.14, DESK_TOP.depth, p.wood);
+  b.add(x, y + 0.767, z + DESK_TOP.z, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
   b.add(x + 0.61, y + 0.50, z - 0.333, 0.35, 0.04, 0.045, p.muted);
   b.add(x - 0.70, y + 0.34, z - 0.72, 0.09, 0.68, 0.73, p.line);
   const lines = workstation(b, p, at, agent, status, online, detail);
-  b.add(x - 0.12, y + 0.805, z - 0.50, 0.58, 0.047, 0.199, p.line);
-  b.add(x + 0.33, y + 0.815, z - 0.49, 0.12, 0.058, 0.16, p.porcelain);
+  b.add(x - 0.11, y + 0.806, z - 0.33, 0.56, 0.047, 0.171, p.line);
+  b.add(x + 0.34, y + 0.81, z - 0.335, 0.108, 0.056, 0.14, p.porcelain);
   b.roundProp(x + 0.64, y + 0.895, z - 0.63, 0.14, 0.19, 0.14, p.porcelain);
   b.roundProp(x + 0.64, y + 0.995, z - 0.63, 0.12, 0.022, 0.12, p.wood);
-  b.add(x, y + 0.43, z + 0.16, 0.65, 0.15, 0.61, p.lane);
-  b.add(x, y + 0.70, z + 0.437, 0.67, 0.52, 0.135, p.lane);
-  b.add(x, y + 0.237, z + 0.16, 0.15, 0.39, 0.15, p.muted);
-  b.add(x, y + 0.086, z + 0.16, 0.58, 0.076, 0.13, p.line);
-  b.add(x, y + 0.088, z + 0.16, 0.13, 0.075, 0.59, p.line);
+  // A low stool tucks under the standing desk and leaves its approach free.
+  b.roundProp(x - 0.19, y + 0.386, z - 0.535, 0.53, 0.12, 0.53, p.lane);
+  b.roundProp(x - 0.19, y + 0.225, z - 0.535, 0.12, 0.29, 0.12, p.muted);
+  b.roundProp(x - 0.19, y + 0.113, z - 0.535, 0.47, 0.062, 0.47, p.line);
   if (detail) {
     for (let i = 0; i < 7; i++) {
-      b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.53, 0.046, 0.016, 0.045, p.muted);
-      b.add(x - 0.34 + i * 0.072, y + 0.834, z - 0.467, 0.046, 0.016, 0.045, p.muted);
+      b.add(x - 0.32 + i * 0.069, y + 0.835, z - 0.366, 0.043, 0.016, 0.039, p.muted);
+      b.add(x - 0.32 + i * 0.069, y + 0.835, z - 0.305, 0.043, 0.016, 0.039, p.muted);
     }
+    for (const row of [0.26, 0.38, 0.59])
+      b.add(x + 0.61, y + row, z - 0.356, 0.37, 0.017, 0.024, p.muted);
+    b.add(x + 0.65, y + 0.797, z - 0.866, 0.19, 0.033, 0.37, p.litGlass);
+    b.add(x + 0.64, y + 0.819, z - 0.873, 0.166, 0.022, 0.31, p.porcelain);
   }
   return (state) => {
     if (!online) return;
@@ -459,20 +528,16 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   };
 }
 
-export function pet(b: Blocks, p: Palette, type: 'cat' | 'iguana') {
-  const color = type === 'cat' ? p.suit[1]! : p.mint;
-  const silhouette = type === 'cat' ? [
-    [0, 0.21, 0, 0.41, 0.26, 0.61, color], [0, 0.33, -0.32, 0.33, 0.29, 0.26, color],
-    [-0.116, 0.51, -0.33, 0.072, 0.16, 0.09, color], [0.116, 0.51, -0.33, 0.072, 0.16, 0.09, color],
-    [0, 0.33, 0.35, 0.095, 0.096, 0.32, color], [0, 0.48, 0.48, 0.095, 0.29, 0.095, color],
-  ] as const : [
-    [0, 0.13, 0, 0.32, 0.16, 0.68, color], [0, 0.16, -0.37, 0.25, 0.16, 0.25, color],
-    [0, 0.12, 0.46, 0.14, 0.09, 0.45, color], [0.032, 0.09, 0.77, 0.075, 0.065, 0.25, color],
-    [0, 0.25, -0.02, 0.066, 0.12, 0.35, p.muted], [-0.22, 0.075, 0.05, 0.21, 0.09, 0.37, color],
-    [0.22, 0.075, 0.05, 0.21, 0.09, 0.37, color],
-  ] as const;
-  const feet = [-1, 1].flatMap((side) => [-1, 1].map((end) => [side * 0.137, 0.09, end * 0.21, 0.11, 0.175, 0.13, color] as const));
-  return b.figure(type === 'cat' ? [...silhouette, ...feet] : silhouette);
+export function iguana(b: Blocks, p: Palette) {
+  const color = p.mint;
+  const stripe = p.foliage.clone().lerp(p.ink, 0.18);
+  return b.figure([
+    [0, 0.13, 0, 0.32, 0.16, 0.66, color], [0, 0.16, -0.34, 0.25, 0.16, 0.25, color],
+    [0, 0.106, 0.424, 0.132, 0.088, 0.40, color], [0.032, 0.061, 0.68, 0.075, 0.064, 0.19, stripe],
+    [0, 0.23, -0.03, 0.055, 0.11, 0.32, stripe],
+    [-0.119, 0.193, -0.381, 0.041, 0.047, 0.050, p.ink], [0.119, 0.193, -0.381, 0.041, 0.047, 0.050, p.ink],
+    [-0.18, 0.045, 0.08, 0.149, 0.09, 0.34, color], [0.18, 0.045, 0.08, 0.149, 0.09, 0.34, color],
+  ]);
 }
 
 export function paper(b: Blocks, p: Palette, kind: 'message' | 'task'): Group {
