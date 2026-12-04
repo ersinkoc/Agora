@@ -45,7 +45,7 @@ program may run on another machine, where that path names nothing or something e
 None of them changes who may open, type into or write to anything. The hub stays unable to widen a node's policy (ADR-0020).
 
 **(a) The path, on this machine only (recommended).** In the desktop app, a file dropped on a pane whose agent runs on this machine
-pastes its path at the cursor, quoted for the pane's shell (POSIX single quotes; on Windows double quotes), several files separated by
+pastes its path at the cursor, quoted for the pane's shell (as built: double quotes on every system, see "Quoting, as built"), several files separated by
 spaces, with no Enter. On a chat it goes into the message box the same way. The shell takes the native `Drop`, asks the local node
 whether it runs the pane's agent, and hands the page the quoted text and the drop point. The page finds the pane under the point and
 pastes through the existing paste guard.
@@ -81,17 +81,22 @@ and the same node-side storage question as (b). Cost: large, and it leaves the t
 people ask to drop files on agents on other machines; then as an ADR with `files.drop` as above. (c) with a later ADR for rich chat
 prompts, if ACP attachments are wanted for their own sake.
 
-## Quoting, as built (F2424)
+## Quoting, as built (F2424, F2425)
 
-The page cannot know a pane's shell, so it uses one form per system that no shell it may be reads as more than the dropped names.
-- **POSIX** (sh, bash, zsh, fish): single quotes, a `'` in the name as `'\''`. A name with a backslash is not pasted: fish reads `\'` and
-  `\\` inside single quotes as escapes, so a name like `a\';cmd #` ran `cmd` in fish once the person pressed Enter (found in CI run
-  47424308369 on real shells). A typographic apostrophe (`John’s file`) is pasted: no POSIX shell treats it as a quote.
+The page cannot know a pane's shell, so it uses one form per system that every shell it may be reads as the dropped names and nothing
+more.
+- **macOS and Linux** (sh, bash, zsh, fish, pwsh): a name of letters, digits and `_ + : . / -` as it is; anything else in double quotes. A
+  name with what any of those shells still reads inside double quotes is not pasted: `$`, a backtick, `\`, `!` (bash and zsh history),
+  `"` or a typographic double quote (U+201C to U+201E, which pwsh reads as `"`). `'` and the typographic single quotes are plain inside
+  double quotes in all of them, so `it's` and `John’s file` are pasted. History: single quotes were the first form, and real shells
+  in CI broke it twice. fish reads `\'` inside them as an escape, so `a\';cmd #` ran `cmd` (F2424, run 47424308369). pwsh closes them
+  at U+2018 to U+201B and reads `'\''` as more words, so `a’; echo PWNED; ’b` and `a'; echo PWNED #` ran `echo` (F2425, run
+  47428475394).
 - **Windows** (cmd, PowerShell 5.1, pwsh): double quotes. A name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to
   U+201E, which PowerShell reads as quotes, so `”` closed ours) is not pasted.
-- **Residual, open:** pwsh as the pane's shell on macOS or Linux gets the POSIX form, which it does not read as one word (it takes
-  `''` inside single quotes as a quote, and U+2018 to U+201B as closing quotes). Whether a name with `'` or a typographic single quote
-  can then run a command in pwsh is not settled; until it is, do not use pwsh as a pane's shell there with dropped files.
+- **Not built:** quoting for the pane's actual shell, which would paste names with `$` or `!` too. The window does not know a pane's
+  shell (the node starts `$SHELL` or `%ComSpec%`, and reads the foreground program, but reports only agent kinds), so it needs a schema
+  field: a maintainer decision (docs/backlog/decisions.md).
 
 ## Not measured
 

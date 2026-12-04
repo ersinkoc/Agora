@@ -42,11 +42,12 @@ now (a display that is gone) opens the window as before, centred at 1200 × 800,
 
 **A file dropped on the window** (`src-tauri/src/drop.rs`, `apps/web/src/net/desktopDrop.ts`; the maintainer's choice in
 [the design note](../../docs/design/file-drop.md)): dropped on the terminal or the chat of an agent that runs on this machine, its
-path is pasted at the cursor, quoted for the shell and followed by a space, with no Enter. Several files go on one line. A terminal
+path is pasted at the cursor, in double quotes that every shell reads as one word, and followed by a space, with no Enter. Several files go on one line. A terminal
 takes it through the same paste as <kbd>⌘</kbd><kbd>V</kbd>, and a chat puts it in the message box. "This machine" is the node in
 `$AGORA_HOME` (default `~/.agora`) when its `link/ca.pem` is the hub CA the app pinned: then its `link/node-id` names this machine. A
-pane on another machine, or a name that cannot be pasted safely (a line break, or a bidi or other invisible format character; on Windows `%`, `!`, `$` or a backtick, which cmd or
-PowerShell would still expand), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
+pane on another machine, or a name that cannot be pasted safely (a line break, or a bidi or other invisible format character; `$`, `!`, a
+backtick or a double quote, which some shell would still read inside the quotes; on macOS and Linux also `\`, on Windows also `%` and the
+typographic quotes), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
 
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.

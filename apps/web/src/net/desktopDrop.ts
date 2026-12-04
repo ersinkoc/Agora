@@ -3,7 +3,7 @@
 // Only the desktop app's shell knows a dropped file's path (a browser gives none), and only it knows which machine this one is. On a
 // drop it calls `window.__agoraDrop` with the paths, the drop point in the webview's logical pixels, the webview's logical width and
 // this machine's node id on this hub (apps/desktop/src-tauri/src/drop.rs). Here the page finds the pane under the point:
-// - a terminal or a chat of an agent on this machine gets the paths, quoted for a shell, separated and followed by a space as a Mac
+// - a terminal or a chat of an agent on this machine gets the paths, quoted for any shell, separated and followed by a space as a Mac
 //   terminal pastes them, never with Enter: a terminal through its paste (the same gate as ⌘V and typing), a chat into its message box;
 // - a pane on another machine, or a name that cannot be pasted safely, gets a note and nothing is sent;
 // - anywhere else nothing happens.
@@ -55,11 +55,15 @@ export function parseDrop(raw: unknown): DropEvent | undefined {
 // (bidi controls such as U+202E, zero-width ones) or a line or paragraph separator: the pasted line would read differently from what
 // runs once the person presses Enter.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/u;
-// POSIX shells (sh, bash, zsh): a name of only these characters needs no quotes; anything else goes in single quotes, where nothing
-// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. A name with a backslash is refused:
-// fish takes `\'` and `\\` inside single quotes as escapes, so `a\';cmd #` would end the quotes there and run `cmd` (F2424). Without
-// a backslash, sh, bash, zsh and fish read the quoted name alike.
-const POSIX_PLAIN = /^[A-Za-z0-9_+:,./-]+$/;
+// macOS and Linux: the page does not know the pane's shell, so it pastes one form that sh, bash, zsh, fish and pwsh all read as one word
+// (F2425; single quotes are not that form: fish reads `\'` inside them as an escape, and pwsh closes them at U+2018 to U+201B and reads
+// `'\''` as more words). A name of only these characters needs no quotes (no `,`: pwsh reads `a,b` as two words); anything else goes
+// in double quotes. A name with what any of them still reads inside double quotes is refused rather than escaped: `$` (every shell's
+// variables), the backtick (sh, bash and zsh's commands; pwsh's escape), `\` (an escape in all of them), `!` (bash and zsh's history),
+// `"` and the typographic double quotes U+201C to U+201E (which pwsh reads as `"`). `'`, `’` and the other single quotes are plain
+// inside double quotes everywhere.
+const POSIX_PLAIN = /^[A-Za-z0-9_+:./-]+$/;
+const POSIX_REFUSED = /["$`\\!\u201c-\u201e]/;
 // Windows: double quotes, which both cmd and PowerShell read as one word with spaces, `&`, `^`, `(`, `)`, `'` and `;` inside. What
 // either still expands there is refused rather than escaped, since the pane's shell may be either: `%` (cmd's variables, which no
 // escape stops on a command line), `!` (cmd's delayed expansion), `$` and the backtick (PowerShell's variables and escapes). `"` is
@@ -77,9 +81,9 @@ export function quotePath(path: string, windows: boolean): string | undefined {
     // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
     return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
   }
-  if (path.includes('\\')) return undefined;
+  if (POSIX_REFUSED.test(path)) return undefined;
   if (POSIX_PLAIN.test(path)) return path;
-  return `'${path.replace(/'/g, `'\\''`)}'`;
+  return `"${path}"`;
 }
 
 // The text a drop pastes: every path quoted, each followed by a space. All or nothing: one name that cannot be pasted, or a path the

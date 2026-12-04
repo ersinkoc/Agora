@@ -1,7 +1,7 @@
 // A file dropped on the desktop app's window (docs/design/file-drop.md, option (a)), from the page's side: the shell's call
 // `window.__agoraDrop` is made here as the shell makes it (apps/desktop/src-tauri/src/drop.rs), and a probe program on the node's real PTY
 // reads the bytes the terminal sends.
-//   D1  on a terminal of this machine's agent, the paths arrive quoted for the shell, each followed by a space, and with no Enter;
+//   D1  on a terminal of this machine's agent, the paths arrive quoted for any shell, each followed by a space, and with no Enter;
 //   D2  on a pane of another machine nothing is sent and the pane says why;
 //   D3  a name with a line break is not pasted, and the pane says why;
 //   D4  in a plain browser (no shell) the page installs nothing.
@@ -87,7 +87,7 @@ try {
 
   // D1: this machine's node is `laptop` (the harness enrolls it so).
   const pasted = await measure(() => drop(["/tmp/My File's.txt", '/tmp/plain.txt'], 'laptop'));
-  assert.equal(pasted, `'/tmp/My File'\\''s.txt' /tmp/plain.txt `, `D1 the quoted paths and nothing else (${JSON.stringify(pasted)})`);
+  assert.equal(pasted, `"/tmp/My File's.txt" /tmp/plain.txt `, `D1 the quoted paths and nothing else (${JSON.stringify(pasted)})`);
   assert.equal(await note(), '', 'D1 no note');
   console.log('ok   D1 a drop on this machine\'s terminal pastes the quoted paths, with no Enter');
 

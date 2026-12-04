@@ -30,9 +30,9 @@ describe('a file dropped on a chat', () => {
     let result = '';
     act(() => { result = handleDrop(call('mac'), () => box(), 100); });
     expect(result).toBe('pasted');
-    expect(box().value).toBe(`'/Users/p/My File.txt' `);
+    expect(box().value).toBe(`"/Users/p/My File.txt" `);
     act(() => { handleDrop(call('mac', ['/tmp/b.txt']), () => box(), 100); });
-    expect(box().value).toBe(`'/Users/p/My File.txt' /tmp/b.txt `);
+    expect(box().value).toBe(`"/Users/p/My File.txt" /tmp/b.txt `);
     expect(send).not.toHaveBeenCalled();
     expect(host.querySelector('[data-drop-note]')).toBeNull();
   });

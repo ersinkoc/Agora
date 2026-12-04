@@ -128,6 +128,15 @@ seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0
 WrongStack first), ADR-0086 B, ADR-0028 A, ADR-0041 A, ADR-0050 C, ADR-0119 A, ADR-0142 B (release key; release plus hub). Each
 ADR's status line says so. ADR-0146 stays deferred ("Ertele", 2026-12-02).
 
+- **A dropped file's name quoted for the pane's actual shell? (F2425, 2026-12-04, mac/agent-40 and agent-113; schema.)** The desktop
+  app pastes one double-quoted form that sh, bash, zsh, fish and pwsh all read as one word, so a name with `$`, a backtick, `\`, `!` or a
+  double quote is refused with a note ([the note](../design/file-drop.md#quoting-as-built-f2424-f2425)). The window cannot do better
+  because it does not know a pane's shell: the node starts `$SHELL` or `%ComSpec%` and reads the terminal's foreground program, but reports
+  only agent kinds (`AgentRunsInside`). Options: (a) add the shell's program name for a shell-kind terminal, and a known shell found in the
+  foreground (pwsh started in zsh), to a message (a schema field), and quote per shell: single quotes for sh, bash and zsh, fish's rules,
+  PowerShell's doubled `''` refusing U+2018 to U+201B, cmd's double quotes; an unknown shell keeps today's form; (b) keep today's form
+  (recommended until people miss names with `$` or `!`). Unblocks pasting those names.
+
 ## Decided from follow-ups and the roadmap (2026-12-03, K13 to K21)
 
 Recorded here until each is built or closed in its own line:

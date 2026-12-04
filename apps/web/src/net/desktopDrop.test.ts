@@ -20,27 +20,35 @@ describe("the shell's call", () => {
   });
 });
 
-describe('quoting for a POSIX shell', () => {
+describe('quoting on macOS and Linux, one form for sh, bash, zsh, fish and pwsh (F2425)', () => {
   it('leaves a plain path as it is', () => {
     expect(quotePath('/Users/p/notes-2026_v1.2.txt', false)).toBe('/Users/p/notes-2026_v1.2.txt');
   });
-  it('puts anything else in single quotes, where nothing expands', () => {
-    expect(quotePath('/Users/p/My File.txt', false)).toBe(`'/Users/p/My File.txt'`);
-    expect(quotePath('/tmp/$HOME `id` $(id) *.txt', false)).toBe(`'/tmp/$HOME \`id\` $(id) *.txt'`);
-    expect(quotePath('/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n', false)).toBe(`'/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n'`);
-    expect(quotePath('/tmp/şğü ç.txt', false)).toBe(`'/tmp/şğü ç.txt'`);
+  it('puts anything else in double quotes', () => {
+    expect(quotePath('/Users/p/My File.txt', false)).toBe(`"/Users/p/My File.txt"`);
+    expect(quotePath('/tmp/a;b&c|d>e<f(g)#h~i=j%k@l*m?n[o]{p}^q', false)).toBe(`"/tmp/a;b&c|d>e<f(g)#h~i=j%k@l*m?n[o]{p}^q"`);
+    expect(quotePath('/tmp/şğü ç.txt', false)).toBe(`"/tmp/şğü ç.txt"`);
   });
-  it("ends the quotes around a single quote in the name and escapes it", () => {
-    expect(quotePath("/tmp/it's", false)).toBe(`'/tmp/it'\\''s'`);
+  it('quotes a comma, which pwsh would read as two words', () => {
+    expect(quotePath('/tmp/a,b.txt', false)).toBe(`"/tmp/a,b.txt"`);
   });
-  it('refuses any name with a backslash, which fish reads as an escape inside single quotes (F2424)', () => {
+  it("pastes a single quote of any kind as it is, plain inside double quotes in every shell", () => {
+    expect(quotePath("/tmp/it's", false)).toBe(`"/tmp/it's"`);
+    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`"/Users/p/John’s file.txt"`);
+    for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) expect(quotePath(`/tmp/f2424/a${q}b`, false)).toBe(`"/tmp/f2424/a${q}b"`);
+    // The F2425 cases, now one word with nothing run.
+    expect(quotePath('/tmp/a’; echo PWNED; ’b', false)).toBe(`"/tmp/a’; echo PWNED; ’b"`);
+    expect(quotePath("/tmp/a'; echo PWNED #", false)).toBe(`"/tmp/a'; echo PWNED #"`);
+  });
+  it('refuses what any of those shells still reads inside double quotes', () => {
+    for (const p of ['/tmp/$HOME', '/tmp/a$(id)', '/tmp/a`id`', '/tmp/Hi!', '/tmp/a"b', '/tmp/a“b', '/tmp/a” ; echo PWNED ; “b', '/tmp/a„b']) {
+      expect(quotePath(p, false)).toBeUndefined();
+    }
+  });
+  it('refuses any name with a backslash (F2424)', () => {
     for (const p of ["/tmp/a\\';echo PWNED #", '/tmp/a\\', '/tmp/a\\\\b', '/tmp/a\\nb', '/tmp/plain\\name']) expect(quotePath(p, false)).toBeUndefined();
     expect(dropText(['/tmp/a\\', '/tmp/;echo PWNED #'], false)).toBeUndefined();
     expect(dropText(['/ok', "/tmp/x\\';echo PWNED #"], false)).toBeUndefined();
-  });
-  it('still quotes a typographic apostrophe, which no POSIX shell treats as a quote', () => {
-    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`'/Users/p/John’s file.txt'`);
-    expect(quotePath('/tmp/“quoted” ‘name’', false)).toBe(`'/tmp/“quoted” ‘name’'`);
   });
   it('refuses a name with a line break or any other control character', () => {
     for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
@@ -76,7 +84,7 @@ describe('quoting on Windows', () => {
 
 describe('the pasted text', () => {
   it('is every path quoted, each followed by a space, and never a line break', () => {
-    expect(dropText(['/a/b.txt', '/My File'], false)).toBe(`/a/b.txt '/My File' `);
+    expect(dropText(['/a/b.txt', '/My File'], false)).toBe(`/a/b.txt "/My File" `);
     expect(dropText(['C:\\x y'], true)).toBe(`"C:\\x y" `);
     expect(dropText(['/a', "/b'c"], false)).not.toMatch(/[\r\n]/);
   });
@@ -118,7 +126,7 @@ describe('the pane under the drop', () => {
     const offs = [registerDropPane(a, local), registerDropPane(b, remote)];
     const at = (el: Element) => vi.fn(() => el);
     expect(handleDrop(call({ paths: ['/My File'] }), at(a), 1000)).toBe('pasted');
-    expect(local.taken).toEqual([`'/My File' `]);
+    expect(local.taken).toEqual([`"/My File" `]);
     expect(handleDrop(call(), at(b), 1000)).toBe('elsewhere');
     expect(handleDrop(call({ local: null }), at(a), 1000)).toBe('elsewhere');
     expect(remote.taken).toEqual([]);
