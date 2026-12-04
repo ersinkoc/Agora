@@ -44,7 +44,37 @@ jobs:
       # the test binary; the step after this one lists what was left running when the hang was a process holding the step's output.
       # Windows runs every test binary even after one fails (t-817), so a run shows each failure, not only the first.
       - run: cargo test --workspace ${{ runner.os == 'Windows' && '--no-fail-fast' || '' }}
+        id: workspace_rust_tests
         timeout-minutes: 40
+      # t-1110: the confinement test uses the runner's default profile. Report only fixed group rules, never registry values or
+      # account-specific ACL entries, so a failed assertion can be compared with the token's restricting groups.
+      - name: Windows registry ACL context (t-1110)
+        if: failure() && runner.os == 'Windows' && steps.workspace_rust_tests.outcome == 'failure'
+        shell: pwsh
+        run: |
+          $groups = [ordered]@{
+            Everyone = 'S-1-1-0'
+            Users = 'S-1-5-32-545'
+            Restricted = 'S-1-5-12'
+          }
+          foreach ($key in @('Software', 'Environment', 'Control Panel\International')) {
+            try {
+              $acl = Get-Acl -LiteralPath "HKCU:\$key" -ErrorAction Stop
+              $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+              foreach ($group in $groups.GetEnumerator()) {
+                $matching = @($rules | Where-Object { $_.IdentityReference.Value -eq $group.Value })
+                if ($matching.Count -eq 0) {
+                  Write-Output ("{0}: {1}: no matching rule" -f $key, $group.Key)
+                }
+                foreach ($rule in $matching) {
+                  Write-Output ("{0}: {1}: {2} {3}; inherited={4}; propagation={5}" -f $key, $group.Key,
+                    $rule.AccessControlType, $rule.RegistryRights, $rule.IsInherited, $rule.PropagationFlags)
+                }
+              }
+            } catch {
+              Write-Output ("{0}: ACL metadata unavailable ({1})" -f $key, $_.Exception.GetType().Name)
+            }
+          }
       - name: Processes left running (after a failure or a hang)
         if: failure()
         shell: bash
