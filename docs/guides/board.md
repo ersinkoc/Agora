@@ -38,13 +38,21 @@ An agent can also take a task by itself (`task_claim`): the card moves to **Doin
 
 ## 4. Follow and finish
 
-When the agent is done, it reports (`task_complete`) and the card moves to **Done**, with the agent's name, machine and branch.
+When the agent is done, it reports (`task_complete`). On a board with **Review**, the report waits there for you; otherwise the card
+moves to **Done**, with the agent's name, machine and branch.
 
-**Review before Done.** On a project that is on two machines or more, you can have reports wait for you instead: run
-`agora hub task-review enable PROJECT_ID` on the hub's machine (the **Project identity** the start window shows for the folder,
-such as `id:b7cd6c7e-...`). It says `Review will be used for the shared board of ...`. The board then has a **Review** column: choose
-**Read report** on a card to see the agent's summary and references (commits, files), then **Accept** (to **Done**) or
-**Return to Backlog** (the task is open again).
+**Review before Done.** Choose **Read report** on a card to see the agent's summary and references (commits, files), then **Accept**
+(to **Done**) or **Return to Backlog** (the task is open again).
+
+For a **shared board**, enable Review on the hub's machine with `agora hub task-review enable PROJECT_ID`. Find `PROJECT_ID` in the
+window: **Projects** > the project > **Workspaces** > **Project identity**. Copy the whole value exactly, including any prefix.
+If you cannot read it there, ask an agent working in that project to call `workspace_status` and give you its `project` value.
+The start window shows **Project identity** only for folders with a shared project identity, so it is not the general lookup.
+The command says `Review will be used for the shared board of ...`, and that board gains the **Review** column.
+
+A board kept on one machine can use Review too. With local Review enabled, its reports already wait in **Review**; its header
+names the machine that keeps it. The machine's owner enables this in its node policy ([local Review setup](../manual/mesh.md)),
+rather than with the hub's command.
 
 More (dependencies and subtasks, idle agents taking marked tasks, handoffs between agents, held files, the terminal client's keys) is
 in [the board manual](../manual/board.md).
@@ -57,4 +65,4 @@ in [the board manual](../manual/board.md).
 | The agent says it has no board tool | It is a kind that does not use Agora's tools (a **Shell**): start a coding agent in the project from the window |
 | **Give to an agent** lists no agent | No running agent of this project can take tasks. Start one with **Start a new agent for this task** |
 | Giving is refused | The task waits on another task that is not done, or an agent already took it |
-| There is no **Review** column | Review is only for a project on two machines or more, after `agora hub task-review enable PROJECT_ID` |
+| There is no **Review** column | Check which board you opened. For a shared board, enable Review on the hub with the project identity from step 4. For a board kept on one machine, its owner enables local Review on that machine ([setup](../manual/mesh.md)); the hub command configures shared boards |
