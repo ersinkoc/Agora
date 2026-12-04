@@ -757,6 +757,195 @@ fn with_links<T>(dir: &Path, f: impl FnOnce() -> Result<T, GitError>) -> Result<
     out
 }
 
+/// [`with_links`] for a read that compares the work tree (`status`, `diff`): git then resolves the HEAD of each checked-out submodule
+/// through that submodule's `.git`, a path the agent writes. So every submodule must also pass [`submodules_contained`], before the
+/// read and once it has run (G019, F2410: the node's diff printed another repository's HEAD, or the text of any file a ref there
+/// linked to that is as long as an object name).
+fn with_work_tree_links<T>(
+    dir: &Path,
+    f: impl FnOnce() -> Result<T, GitError>,
+) -> Result<T, GitError> {
+    let pinned = pin(dir);
+    verify_pin(&pinned, dir)?;
+    submodules_contained(dir, &pinned)?;
+    let out = f();
+    verify_pin(&pinned, dir)?;
+    submodules_contained(dir, &pinned)?;
+    out
+}
+
+/// The gitlinks of a Git folder's index, by the index's contents ([`gitlinks`]); one entry per Git folder.
+type GitlinkCache = std::collections::HashMap<PathBuf, (u64, Vec<String>)>;
+static GITLINKS: Mutex<Option<GitlinkCache>> = Mutex::new(None);
+
+/// The most of an index file [`gitlinks`] reads to know whether it changed; a larger index is listed by git every time.
+const MAX_CACHED_INDEX: u64 = 64 * 1024 * 1024;
+
+/// The paths (from the checkout's root) of every submodule in the index of the checkout `pinned` names. The status poller asks this
+/// for every running workspace on every round, so git lists them again only when the index's contents changed: the cache is keyed by a
+/// hash of the whole file, with a key random to this node run, never by its size or times, which the agent that writes the index can
+/// set back. And git lists exactly the bytes that were hashed, from a private copy in the node's data folder, which no confined agent
+/// can write: an index swapped for another and back while git reads it (timed with inotify) can never put another index's list under
+/// this one's hash (review of F2410). Without a data folder (a command-line process) or an index too large to copy, git lists the live
+/// index and nothing is kept.
+fn gitlinks(dir: &Path, pinned: &Pin, admin: &Path) -> Result<Vec<String>, GitError> {
+    use std::hash::BuildHasher;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static KEY: std::sync::OnceLock<std::collections::hash_map::RandomState> =
+        std::sync::OnceLock::new();
+    static COPY: AtomicU64 = AtomicU64::new(0);
+    let index = match agora_platform::read_small_regular_file_no_follow(
+        &admin.join("index"),
+        MAX_CACHED_INDEX,
+    ) {
+        Ok(bytes) => Some(bytes),
+        // No index yet (a checkout with nothing added) lists nothing; not kept, so the next call reads it again.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => None,
+    };
+    let Some((bytes, data)) = index.zip(trusted_alternates::data_dir()) else {
+        return list_gitlinks(dir, pinned, None);
+    };
+    let digest = KEY.get_or_init(Default::default).hash_one(&bytes);
+    let cached = GITLINKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .and_then(|cache| cache.get(admin))
+        .filter(|(d, _)| *d == digest)
+        .map(|(_, links)| links.clone());
+    if let Some(links) = cached {
+        return Ok(links);
+    }
+    let copy = data.join(format!(
+        "git-index-{}-{}",
+        std::process::id(),
+        COPY.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Removed on every way out, an error or a panic included.
+    let copy = RemovedOnDrop(copy);
+    agora_platform::write_private(&copy.0, &bytes).map_err(|e| GitError::Io(e.to_string()))?;
+    #[cfg(test)]
+    around_listing(false);
+    let listed = list_gitlinks(dir, pinned, Some(&copy.0));
+    drop(copy);
+    #[cfg(test)]
+    around_listing(true);
+    let links = listed?;
+    let mut cache = GITLINKS.lock().unwrap_or_else(PoisonError::into_inner);
+    let cache = cache.get_or_insert_with(Default::default);
+    // Bounded: one entry per Git folder ever read; workspaces come and go.
+    if cache.len() >= 256 {
+        cache.clear();
+    }
+    cache.insert(admin.to_path_buf(), (digest, links.clone()));
+    Ok(links)
+}
+
+/// A file of the node's own, removed when this is dropped.
+struct RemovedOnDrop(PathBuf);
+
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A test's hook around [`gitlinks`]'s listing: called with `false` just before git lists the index and with `true` once it has.
+#[cfg(test)]
+type AroundListing = Box<dyn FnMut(bool)>;
+#[cfg(test)]
+thread_local! {
+    static AROUND_LISTING: std::cell::RefCell<Option<AroundListing>> = const { std::cell::RefCell::new(None) };
+}
+#[cfg(test)]
+fn around_listing(after: bool) {
+    AROUND_LISTING.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(after);
+        }
+    });
+}
+
+/// The submodules git lists in an index: the checkout's own, or `copy` of it ([`gitlinks`]). `ls-files --stage` reads only the index,
+/// no file and no submodule, so it needs no filter question.
+fn list_gitlinks(dir: &Path, pinned: &Pin, copy: Option<&Path>) -> Result<Vec<String>, GitError> {
+    let mut command = plain_hardened(dir, pinned.clone());
+    if let Some(copy) = copy {
+        command.command.env("GIT_INDEX_FILE", copy);
+    }
+    let out = command
+        .args(["ls-files", "--stage", "-z", "--full-name", "--", ":/"])
+        .output()?;
+    if !out.status.success() {
+        return Err(GitError::Command {
+            args: "ls-files --stage".into(),
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        });
+    }
+    let mut links = Vec::new();
+    // `mode oid stage<TAB>name` entries; a submodule's mode is 160000.
+    for entry in out.stdout.split(|b| *b == 0) {
+        let Some(rest) = entry.strip_prefix(b"160000 ") else {
+            continue;
+        };
+        let name = rest
+            .iter()
+            .position(|b| *b == b'\t')
+            .and_then(|tab| std::str::from_utf8(&rest[tab + 1..]).ok());
+        // A name that is not UTF-8 cannot be looked at here: refused, never skipped.
+        let Some(name) = name else {
+            return Err(GitError::LinksMoved(dir.to_path_buf()));
+        };
+        links.push(name.to_owned());
+    }
+    Ok(links)
+}
+
+/// Whether every checked-out submodule of the checkout keeps its Git data where git itself puts it (G019, F2410). A submodule's `.git`
+/// is a plain file naming a folder below the pinned admin folder's `modules` (`.git/modules/<name>` in a checkout,
+/// `.git/worktrees/<name>/modules/<name>` in a linked worktree), or a plain folder of its own; either Git folder must pass
+/// [`self_contained`] (no `commondir`, alternates or link at its refs, `HEAD`, `config` and the rest). A `.git` that is a link or
+/// anything else, or a name git would follow elsewhere, is a refusal. A submodule that is not checked out (no `.git`) is not looked at:
+/// git does not look either.
+fn submodules_contained(dir: &Path, pinned: &Pin) -> Result<(), GitError> {
+    let (admin, work) = match pinned {
+        Pin::Dirs(admin, _, work, _) => (admin, work),
+        Pin::Plain(git_dir, work, _, _) => (git_dir, work),
+        Pin::Refused => return Err(GitError::NotARepository(dir.to_path_buf())),
+        Pin::Moved => return Err(GitError::LinksMoved(dir.to_path_buf())),
+    };
+    let links = gitlinks(dir, pinned, admin)?;
+    if links.is_empty() {
+        return Ok(());
+    }
+    let modules = admin.join("modules");
+    let modules = std::fs::symlink_metadata(&modules)
+        .ok()
+        .filter(|meta| meta.is_dir() && !is_link(meta))
+        .and_then(|_| agora_platform::canonicalize_plain(&modules).ok());
+    let held = |name: &String| {
+        let dotgit = work.join(name).join(".git");
+        match std::fs::symlink_metadata(&dotgit) {
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+            Ok(meta) if is_link(&meta) => false,
+            Ok(meta) if meta.is_dir() => self_contained(&dotgit),
+            Ok(meta) if meta.is_file() => match (gitfile_target(&dotgit), &modules) {
+                (Some(git_dir), Some(modules)) => {
+                    git_dir != *modules && git_dir.starts_with(modules) && self_contained(&git_dir)
+                }
+                _ => false,
+            },
+            Ok(_) => false,
+        }
+    };
+    if links.iter().all(held) {
+        Ok(())
+    } else {
+        Err(GitError::LinksMoved(dir.to_path_buf()))
+    }
+}
+
 pub(crate) struct GitCommand {
     command: Command,
     pinned: Pin,
@@ -1235,7 +1424,7 @@ pub enum Keeps {
 /// What removing `worktree` without force would lose (`None`: nothing), with the checks [`remove_worktree`] makes: pinned and
 /// link-checked like every read ([`with_links`]). Any answer git could not give is an error, never "nothing".
 pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, GitError> {
-    with_links(worktree, || {
+    with_work_tree_links(worktree, || {
         if is_dirty(worktree)? {
             return Ok(Some(Keeps::Changes));
         }
@@ -1264,7 +1453,7 @@ pub fn keeps_work(checkout: &Path, worktree: &Path) -> Result<Option<Keeps>, Git
 /// entry ending in `/`; a file matched by its own rule is listed by itself, wherever it is). Pinned and link-checked like every read; an
 /// answer git could not give is an error.
 pub fn ignored_paths(worktree: &Path) -> Result<Vec<String>, GitError> {
-    with_links(worktree, || {
+    with_work_tree_links(worktree, || {
         let out = git(
             worktree,
             &[
@@ -1386,7 +1575,7 @@ fn parse_shortstat(s: &str) -> (u32, u32) {
 }
 
 pub fn status(worktree: &Path) -> Result<GitStatus, GitError> {
-    with_links(worktree, || status_unchecked(worktree))
+    with_work_tree_links(worktree, || status_unchecked(worktree))
 }
 
 fn status_unchecked(worktree: &Path) -> Result<GitStatus, GitError> {
@@ -1668,7 +1857,7 @@ pub fn changed_paths(
     worktree: &Path,
     path: Option<&str>,
 ) -> Result<(Vec<ChangedFile>, bool), GitError> {
-    with_links(worktree, || changed_paths_unchecked(worktree, path))
+    with_work_tree_links(worktree, || changed_paths_unchecked(worktree, path))
 }
 
 fn changed_paths_unchecked(
@@ -1759,7 +1948,7 @@ pub fn diff_with(
     path: Option<&str>,
     show_secret: bool,
 ) -> Result<(String, Vec<SecretChange>), GitError> {
-    with_links(worktree, || diff_unchecked(worktree, path, show_secret))
+    with_work_tree_links(worktree, || diff_unchecked(worktree, path, show_secret))
 }
 
 fn diff_unchecked(
@@ -3644,6 +3833,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             &["commit", "-q", "-m", "update submodule fixture"],
         );
         let next = agent_git(&submodule, &["rev-parse", "HEAD"]);
+        let st = status(&checkout.dir).expect("status");
+        assert_eq!((st.files_changed, st.insertions, st.deletions), (1, 1, 1));
 
         for format in ["log", "diff"] {
             checkout.git(&["config", "diff.submodule", format]);
@@ -3737,6 +3928,259 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             .output();
         assert!(mark.exists(), "the plant itself did not work");
         let _ = fs::remove_dir_all(&lib);
+    }
+
+    /// G019 (F2410): an agent's index may name a submodule whose Git data is somewhere else, and git resolves a checked-out submodule's
+    /// HEAD through it for every work-tree comparison. The node's diff then printed another repository's HEAD, or, as a commit, the
+    /// text of any file a ref there links to that is as long as an object name (a token the agent cannot read; a 64-digit one whole in
+    /// a SHA-256 checkout). The node's work-tree reads refuse such a submodule.
+    #[test]
+    fn a_submodule_whose_git_data_is_elsewhere_shows_nothing_of_it() {
+        let outside = Repo::new(None);
+        fs::write(outside.dir.join("a.txt"), "two\n").expect("write");
+        outside.commit("second");
+        let theirs = outside.git(&["rev-parse", "HEAD"]).trim().to_string();
+        let token = outside.dir.with_file_name(format!(
+            "{}-token",
+            outside.dir.file_name().expect("name").to_string_lossy()
+        ));
+        // As long as this repository's object names (the whole of a 64-digit token in a SHA-256 checkout): git reads a ref of
+        // another length as broken.
+        let secret = "7052e07874482a68812d7f492afa9386ae988e6e";
+        fs::write(&token, format!("{secret}\n")).expect("token");
+        for case in ["gitdir-file", "commondir", "linked-ref"] {
+            let r = Repo::new(None);
+            let first = r.git(&["rev-parse", "HEAD"]).trim().to_string();
+            // Asked once before: the list kept for the index then must not stand for the one with the submodule.
+            assert!(status(&r.dir).is_ok());
+            r.git(&[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{first},lib"),
+            ]);
+            r.git(&["commit", "-q", "-m", "gitlink"]);
+            let lib = r.dir.join("lib");
+            let init_lib = || {
+                assert!(raw_git()
+                    .arg("-C")
+                    .arg(&r.dir)
+                    .args(["init", "-q", "-b", "main", "lib"])
+                    .status()
+                    .expect("git init")
+                    .success());
+            };
+            let shown = match case {
+                "gitdir-file" => {
+                    // As after a real `submodule add`: only where the `.git` file points is wrong.
+                    fs::create_dir_all(r.dir.join(".git/modules")).expect("modules");
+                    fs::create_dir(&lib).expect("lib");
+                    let named = format!("gitdir: {}\n", outside.dir.join(".git").display());
+                    fs::write(lib.join(".git"), named).expect(".git");
+                    theirs.clone()
+                }
+                "commondir" => {
+                    init_lib();
+                    let common = format!("{}\n", outside.dir.join(".git").display());
+                    fs::write(lib.join(".git/commondir"), common).expect("commondir");
+                    theirs.clone()
+                }
+                _ => {
+                    init_lib();
+                    let main = lib.join(".git/refs/heads/main");
+                    if agora_platform::symlink(&token, &main).is_err() {
+                        // Windows without the right to make links: nothing to show.
+                        continue;
+                    }
+                    secret.to_string()
+                }
+            };
+            // Control: plain git prints it, so the plant works here.
+            let plain = raw_git()
+                .arg("-C")
+                .arg(&r.dir)
+                .args(["diff", "--ignore-submodules=dirty", "HEAD"])
+                .output()
+                .expect("git diff");
+            let plain = String::from_utf8_lossy(&plain.stdout);
+            assert!(
+                plain.contains(&format!("+Subproject commit {shown}")),
+                "{case}: control: {plain}"
+            );
+            // The node's reads of the work tree refuse, so nothing of it reaches an answer.
+            let moved = |what: &str, refused: bool| assert!(refused, "{case}: {what} answered");
+            moved(
+                "diff",
+                matches!(diff(&r.dir, None), Err(GitError::LinksMoved(_))),
+            );
+            moved(
+                "status",
+                matches!(status(&r.dir), Err(GitError::LinksMoved(_))),
+            );
+            moved(
+                "changed_paths",
+                matches!(changed_paths(&r.dir, None), Err(GitError::LinksMoved(_))),
+            );
+            moved(
+                "keeps_work",
+                matches!(keeps_work(&r.dir, &r.dir), Err(GitError::LinksMoved(_))),
+            );
+            moved(
+                "ignored_paths",
+                matches!(ignored_paths(&r.dir), Err(GitError::LinksMoved(_))),
+            );
+            // Taken away again, the folder reads as before.
+            fs::remove_dir_all(&lib).expect("remove lib");
+            assert!(status(&r.dir).is_ok(), "{case}: status after");
+        }
+        let _ = fs::remove_file(&token);
+    }
+
+    /// A repository with a commit `lib` gitlink whose checked-out `.git` names `outside`'s Git folder, and a data folder for
+    /// [`gitlinks`]'s private copies. Returns the index before and after the gitlink.
+    fn plant_outside_submodule(r: &Repo, outside: &Repo, data: &Path) -> (Vec<u8>, Vec<u8>) {
+        fs::create_dir_all(data).expect("data");
+        trusted_alternates::set_test_data(data);
+        let before = fs::read(r.dir.join(".git/index")).expect("index");
+        let first = r.git(&["rev-parse", "HEAD"]).trim().to_string();
+        r.git(&[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{first},lib"),
+        ]);
+        r.git(&["commit", "-q", "-m", "gitlink"]);
+        fs::create_dir_all(r.dir.join(".git/modules")).expect("modules");
+        fs::create_dir(r.dir.join("lib")).expect("lib");
+        let named = format!("gitdir: {}\n", outside.dir.join(".git").display());
+        fs::write(r.dir.join("lib/.git"), named).expect(".git");
+        let after = fs::read(r.dir.join(".git/index")).expect("index");
+        (before, after)
+    }
+
+    /// Review of F2410: the index swapped for the one without the submodule while git lists it, and back once it has (an agent can
+    /// time both with inotify), must not leave "no submodule" kept for the index that has one. Hashing the index before and after the
+    /// listing does not see it; git listing a private copy of the hashed bytes does.
+    #[test]
+    fn an_index_swapped_while_git_lists_it_keeps_no_wrong_submodule_list() {
+        let outside = Repo::new(None);
+        let r = Repo::new(None);
+        let data = r.wt("w2");
+        let (without, with) = plant_outside_submodule(&r, &outside, &data);
+        let index = r.dir.join(".git/index");
+        AROUND_LISTING.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |after| {
+                fs::write(&index, if after { &with } else { &without }).expect("swap");
+            }));
+        });
+        let first = status(&r.dir);
+        AROUND_LISTING.with(|hook| *hook.borrow_mut() = None);
+        assert!(matches!(first, Err(GitError::LinksMoved(_))), "{first:?}");
+        assert!(matches!(status(&r.dir), Err(GitError::LinksMoved(_))));
+        assert!(matches!(diff(&r.dir, None), Err(GitError::LinksMoved(_))));
+        let left: Vec<_> = fs::read_dir(&data)
+            .expect("data")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name())
+            .collect();
+        assert!(left.is_empty(), "copies left behind: {left:?}");
+    }
+
+    /// A split index keeps its entries in `sharedindex.<hash>` in the Git folder, which git checks against the hash the index names:
+    /// the private copy still lists a submodule kept there.
+    #[test]
+    fn a_split_index_still_lists_its_submodule_through_the_copy() {
+        let outside = Repo::new(None);
+        let r = Repo::new(None);
+        let data = r.wt("w2");
+        plant_outside_submodule(&r, &outside, &data);
+        r.git(&["update-index", "--split-index"]);
+        let shared = fs::read_dir(r.dir.join(".git"))
+            .expect("git folder")
+            .filter_map(Result::ok)
+            .any(|e| e.file_name().to_string_lossy().starts_with("sharedindex."));
+        assert!(shared, "no split index was made");
+        assert!(matches!(status(&r.dir), Err(GitError::LinksMoved(_))));
+        // Not checked out any more: listed, and nothing to refuse.
+        fs::remove_dir_all(r.dir.join("lib")).expect("remove lib");
+        assert!(status(&r.dir).is_ok());
+    }
+
+    /// The scope ruling with F2410: a ref of the checkout's own Git folder linked to a file elsewhere is already refused for every
+    /// read (`links_free`), so plain git's answer (that file's text as the commit) never reaches the node's.
+    #[test]
+    fn a_linked_ref_of_the_checkout_itself_shows_nothing_of_its_target() {
+        let r = Repo::new(None);
+        let token = r.wt("token");
+        // As long as this repository's object names: git reads a ref of another length as broken.
+        let secret = "7052e07874482a68812d7f492afa9386ae988e6e";
+        fs::write(&token, format!("{secret}\n")).expect("token");
+        let linked = agora_platform::symlink(&token, &r.dir.join(".git/refs/heads/leak")).is_ok();
+        if linked {
+            let plain = raw_git()
+                .arg("-C")
+                .arg(&r.dir)
+                .args(["rev-parse", "leak"])
+                .output()
+                .expect("rev-parse");
+            assert!(String::from_utf8_lossy(&plain.stdout).starts_with(secret));
+            assert!(status(&r.dir).is_err());
+            assert!(diff(&r.dir, None).is_err());
+            assert!(log(&r.dir, 5).is_err());
+        }
+        let _ = fs::remove_file(&token);
+    }
+
+    /// G019 (F2410): a normal submodule of a worktree the node made keeps its Git folder in the worktree's admin folder
+    /// (`.git/worktrees/<name>/modules`), and the node still shows its commit change, counted and diffed as before.
+    #[test]
+    fn a_normal_submodule_of_a_node_made_worktree_still_shows_its_commit_change() {
+        let source = Repo::new(None);
+        let checkout = Repo::new(None);
+        agent_git(
+            &checkout.dir,
+            &[
+                "submodule",
+                "-q",
+                "add",
+                "--",
+                &source.dir.to_string_lossy(),
+                "sub",
+            ],
+        );
+        checkout.commit("add local submodule");
+        let wt = checkout.wt("w1");
+        create_worktree(&checkout.dir, &wt, "t-sub", None).expect("worktree");
+        agent_git(&wt, &["submodule", "-q", "update", "--init"]);
+        let named = fs::read_to_string(wt.join("sub/.git")).expect("sub .git");
+        assert!(named.contains("worktrees"), "{named}");
+        let submodule = wt.join("sub");
+        let previous = agent_git(&submodule, &["rev-parse", "HEAD"]);
+        assert_eq!(status(&wt).expect("status").files_changed, 0);
+        fs::write(submodule.join("a.txt"), "new fixture content\n").expect("change");
+        agent_git(&submodule, &["add", "a.txt"]);
+        agent_git(&submodule, &["commit", "-q", "-m", "update submodule"]);
+        let next = agent_git(&submodule, &["rev-parse", "HEAD"]);
+
+        let st = status(&wt).expect("status");
+        assert_eq!((st.files_changed, st.insertions, st.deletions), (1, 1, 1));
+        let patch = diff(&wt, Some("sub")).expect("diff");
+        assert!(
+            patch.contains(&format!("-Subproject commit {previous}")),
+            "{patch}"
+        );
+        assert!(
+            patch.contains(&format!("+Subproject commit {next}")),
+            "{patch}"
+        );
+        let (changed, _) = changed_paths(&wt, None).expect("changed");
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].path, b"sub".to_vec());
+        assert_eq!(
+            keeps_work(&checkout.dir, &wt).expect("keeps"),
+            Some(Keeps::Changes)
+        );
+        assert!(ignored_paths(&wt).is_ok());
     }
 
     #[test]

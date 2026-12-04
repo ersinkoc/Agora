@@ -233,6 +233,15 @@ fn read_record(path: &Path) -> io::Result<Baseline> {
     Ok(record)
 }
 
+/// The node's data folder, once [`configure`]d: where `super::gitlinks` puts its private copy of an index for git to list (F2410).
+pub(super) fn data_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(data) = TEST_DATA.with(|slot| slot.get().cloned()) {
+        return Some(data);
+    }
+    DATA.get().cloned()
+}
+
 /// A missing record keeps the old plain-checkout policy. An unreadable or stale
 /// record refuses the pin even if the alternates file has since been deleted.
 pub(super) fn verified(checkout: &Path) -> io::Result<Option<Baseline>> {
