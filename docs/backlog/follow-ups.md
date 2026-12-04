@@ -46,8 +46,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
   skipped by the resync are outside replay.
 
-- **Scoped IPv6 listener URLs need an encoded zone delimiter** (t-966). A local listener such as `[fe80::1%2]:7443` keeps the
-  raw `%` when it becomes the node's URL. Encode the delimiter as `%25` for the URL.
 - **Listener moves after a takeover can require a node restart** (t-966). A node that has been running since before a hub takeover
   picks up a later change to the local listener on its own next start.
 

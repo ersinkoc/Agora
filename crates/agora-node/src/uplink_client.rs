@@ -835,7 +835,7 @@ impl From<UplinkError> for LinkError {
     }
 }
 
-fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
+pub(crate) fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
     let (tls, rest) = if let Some(r) = url.strip_prefix("wss://") {
         (true, r)
     } else if let Some(r) = url.strip_prefix("ws://") {
@@ -850,32 +850,44 @@ fn split_url(url: &str) -> Result<(bool, String, String), LinkError> {
     let valid_port = |port: &str| {
         port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0)
     };
-    let (host, has_port) = match host_port.strip_prefix('[') {
-        Some(r) => match r.split_once(']') {
-            Some((h, "")) if h.parse::<std::net::Ipv6Addr>().is_ok() => (h, false),
-            Some((h, after))
-                if h.parse::<std::net::Ipv6Addr>().is_ok()
-                    && after.strip_prefix(':').is_some_and(valid_port) =>
-            {
-                (h, true)
+    // t-966, RFC 6874: a scoped address is `[v6%25zone]`. The host (the TLS name) is the bare address, the address to dial carries
+    // the zone as the system reads it (`[v6%zone]`): the URL's own text would dial zone `25…`. A `%` anywhere else is refused.
+    let default_port = if tls { "443" } else { "80" };
+    let no_host = || LinkError::Bad("url has no host".into());
+    let (host, dial) = match host_port.strip_prefix('[') {
+        Some(r) => {
+            let (inside, after) = r.split_once(']').ok_or_else(no_host)?;
+            let (address, zone) =
+                agora_protocol::dial::url_ipv6_host(inside).ok_or_else(no_host)?;
+            // Only a numeric zone is dialled: the system resolves no interface name in `[v6%eth0]:port` (it would end as
+            // "unreachable"), and every URL of ours comes from a socket address's text, whose zone is the interface's number.
+            if zone.is_some_and(|z| z.parse::<u32>().is_err()) {
+                return Err(no_host());
             }
-            _ => return Err(LinkError::Bad("url has no host".into())),
-        },
+            let port = match after {
+                "" => default_port,
+                a => a
+                    .strip_prefix(':')
+                    .filter(|p| valid_port(p))
+                    .ok_or_else(no_host)?,
+            };
+            let dial = match zone {
+                Some(zone) => format!("[{address}%{zone}]:{port}"),
+                None => format!("[{address}]:{port}"),
+            };
+            (address, dial)
+        }
+        None if host_port.contains('%') => return Err(no_host()),
         None => match host_port.rsplit_once(':') {
-            Some((h, port)) if !h.contains(':') && valid_port(port) => (h, true),
-            Some(_) => return Err(LinkError::Bad("url has no host".into())),
-            None => (host_port, false),
+            Some((h, port)) if !h.contains(':') && valid_port(port) => (h, host_port.to_string()),
+            Some(_) => return Err(no_host()),
+            None => (host_port, format!("{host_port}:{default_port}")),
         },
     };
     if host.is_empty() {
-        return Err(LinkError::Bad("url has no host".into()));
+        return Err(no_host());
     }
-    let with_port = if has_port {
-        host_port.to_string()
-    } else {
-        format!("{host_port}:{}", if tls { 443 } else { 80 })
-    };
-    Ok((tls, host.to_string(), with_port))
+    Ok((tls, host.to_string(), dial))
 }
 
 fn connector(link: &HubLink) -> Result<tokio_rustls::TlsConnector, LinkError> {
@@ -3252,6 +3264,70 @@ mod tests {
                 agora_protocol::handshake::TASK_HANDOFF_V1.into()
             ))
         );
+    }
+
+    /// t-966, RFC 6874: a scoped IPv6 hub is written `[v6%25zone]` in a URL. The TLS name is the bare address (a certificate names no
+    /// zone); the address to dial carries the zone as the system reads it (`%zone`), never the `%25` (which std would read as zone 25…).
+    #[test]
+    fn a_scoped_ipv6_url_dials_its_zone_and_names_the_bare_address() {
+        assert_eq!(
+            split_url("wss://[fe80::1%252]:7443/x").unwrap(),
+            (true, "fe80::1".into(), "[fe80::1%2]:7443".into())
+        );
+        assert_eq!(
+            split_url("wss://[fe80::1%253]").unwrap(),
+            (true, "fe80::1".into(), "[fe80::1%3]:443".into())
+        );
+        // An interface by name is refused here as no host: the system would not resolve `[fe80::1%eth0]:443`.
+        assert!("[fe80::1%eth0]:443"
+            .parse::<std::net::SocketAddr>()
+            .is_err());
+        assert!(split_url("wss://[fe80::1%25eth0]:7443").is_err());
+        let (_, host, _) = split_url("wss://[fe80::1%252]:7443").unwrap();
+        assert!(matches!(
+            ServerName::try_from(host),
+            Ok(ServerName::IpAddress(_))
+        ));
+        // The round trip of a scoped listener: its URL dials the very same socket address, zone included.
+        let listener: std::net::SocketAddr =
+            std::net::SocketAddrV6::new("fe80::1".parse().unwrap(), 7443, 0, 2).into();
+        let url = format!(
+            "wss://{}",
+            agora_protocol::dial::url_authority(&listener.to_string())
+        );
+        assert_eq!(url, "wss://[fe80::1%252]:7443");
+        let (_, _, dial) = split_url(&url).unwrap();
+        assert_eq!(dial.parse::<std::net::SocketAddr>().unwrap(), listener);
+        for bad in [
+            // The raw delimiter, an empty zone, a zone with characters RFC 6874 does not allow unencoded.
+            "wss://[fe80::1%2]:7443",
+            "wss://[fe80::1%25]:7443",
+            "wss://[fe80::1%25e/0]:7443",
+            "wss://[fe80::1%25e%300]:7443",
+            "wss://[fe80::1%25e:0]:7443",
+            // A zone outside brackets, or on an IPv4 address or a name.
+            "wss://127.0.0.1%252:7443",
+            "wss://hub%252:7443",
+            "wss://hub%25:7443",
+        ] {
+            assert!(split_url(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// t-966 point 4: the WebSocket upgrade (`ws::connect`, which the node gives the link's URL after dialling) takes the scoped URL
+    /// as it is.
+    #[tokio::test]
+    async fn the_websocket_upgrade_takes_a_scoped_url() {
+        use tokio::net::{TcpListener, TcpStream};
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (s, _) = l.accept().await.unwrap();
+            ws::accept(s).await.is_ok()
+        });
+        let c = TcpStream::connect(addr).await.unwrap();
+        assert!(ws::connect(c, "ws://[fe80::1%252]:7443/").await.is_ok());
+        assert!(server.await.unwrap());
     }
 
     #[test]

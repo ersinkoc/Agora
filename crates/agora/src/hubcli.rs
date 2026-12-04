@@ -138,13 +138,19 @@ pub(crate) fn own_hub_addr(dir: &Path) -> Option<String> {
 }
 
 pub(crate) fn local_dial_addr(listen: &str) -> Option<String> {
-    let addr: std::net::SocketAddr = listen.parse().ok()?;
-    let ip = match addr.ip() {
-        std::net::IpAddr::V4(ip) if ip.is_unspecified() => std::net::Ipv4Addr::LOCALHOST.into(),
-        std::net::IpAddr::V6(ip) if ip.is_unspecified() => std::net::Ipv6Addr::LOCALHOST.into(),
-        ip => ip,
-    };
-    Some(std::net::SocketAddr::new(ip, addr.port()).to_string())
+    let mut addr: std::net::SocketAddr = listen.parse().ok()?;
+    match &mut addr {
+        std::net::SocketAddr::V4(a) if a.ip().is_unspecified() => {
+            a.set_ip(std::net::Ipv4Addr::LOCALHOST)
+        }
+        // t-966: any other address keeps its zone, so a link-local listener is dialled on its own interface.
+        std::net::SocketAddr::V6(a) if a.ip().is_unspecified() => {
+            a.set_ip(std::net::Ipv6Addr::LOCALHOST);
+            a.set_scope_id(0);
+        }
+        _ => {}
+    }
+    Some(addr.to_string())
 }
 
 pub(crate) fn hub_dir(o: &Opts) -> PathBuf {
@@ -4572,6 +4578,15 @@ mod listen_file_tests {
         );
         assert_eq!(local_dial_addr("not an address"), None);
         assert_eq!(local_dial_addr(""), None);
+    }
+
+    /// t-966: a link-local listener is reached only through its interface, so the zone is kept.
+    #[test]
+    fn a_scoped_listener_is_dialled_on_its_own_interface() {
+        assert_eq!(
+            local_dial_addr("[fe80::1%2]:7449").as_deref(),
+            Some("[fe80::1%2]:7449")
+        );
     }
 }
 

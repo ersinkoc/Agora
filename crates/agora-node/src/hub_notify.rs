@@ -88,27 +88,25 @@ pub async fn notify_once(
     key_pem: &str,
     record: &HubRecord,
 ) -> Outcome {
-    let Some(rest) = url.strip_prefix("wss://") else {
+    // The link's own parse (t-966): the TLS name is the bare address, a scoped address is dialled with its zone.
+    let Ok((true, host, host_port)) = crate::uplink_client::split_url(url) else {
         return Outcome::Unreachable;
     };
-    let host_port = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host_port
-        .rsplit_once(':')
-        .map_or(host_port, |(h, _)| h)
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
     let (Some(connector), Ok(name)) = (
         proof_connector(before_ca_pem, cert_pem, key_pem),
         ServerName::try_from(host),
     ) else {
         return Outcome::Unreachable;
     };
-    let tcp =
-        match tokio::time::timeout(READ_WITHIN, tokio::net::TcpStream::connect(host_port)).await {
-            Ok(Ok(t)) => t,
-            _ => return Outcome::Unreachable,
-        };
+    let tcp = match tokio::time::timeout(
+        READ_WITHIN,
+        tokio::net::TcpStream::connect(host_port.as_str()),
+    )
+    .await
+    {
+        Ok(Ok(t)) => t,
+        _ => return Outcome::Unreachable,
+    };
     let tls = match tokio::time::timeout(READ_WITHIN, connector.connect(name, tcp)).await {
         Ok(Ok(t)) => t,
         Ok(Err(e)) if certificate_refused(&format!("{e:?}")) => return Outcome::CertificateRefused,
@@ -168,7 +166,12 @@ pub fn targets(
     previous_url: Option<&str>,
 ) -> Vec<String> {
     let mut out: Vec<String> = before
-        .map(|r| r.addresses.iter().map(|a| format!("wss://{a}")).collect())
+        .map(|r| {
+            r.addresses
+                .iter()
+                .map(|a| format!("wss://{}", agora_protocol::dial::url_authority(a)))
+                .collect()
+        })
         .unwrap_or_default();
     for url in previous_url.into_iter().chain(std::iter::once(link_url)) {
         if url.starts_with("wss://") && !out.iter().any(|u| u == url) {
@@ -449,6 +452,14 @@ pub(crate) mod tests {
         );
         assert_eq!(targets("wss://old:1", None, None), ["wss://old:1"]);
         assert!(targets("ws://test:1", None, None).is_empty());
+        // t-966: a scoped address of the record (kept and signed as the system writes it) is dialled through its URL form.
+        let mut scoped = record(1);
+        scoped.addresses = vec!["[fe80::1%2]:7443".into()];
+        assert_eq!(
+            targets("wss://old:1", Some(&scoped), None),
+            ["wss://[fe80::1%252]:7443", "wss://old:1"]
+        );
+        assert_eq!(scoped.addresses, ["[fe80::1%2]:7443"]);
         // After a restart the link's URL is the new hub's: the folder's address from before the takeover is still dialled.
         assert_eq!(
             targets(

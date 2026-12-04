@@ -86,6 +86,43 @@ pub async fn connect_bounded(host_port: &str) -> io::Result<tokio::net::TcpStrea
     Err(last)
 }
 
+/// t-966, RFC 6874: the URL form of a `host:port` as the system writes it (a `SocketAddr`'s text, or an address of a hub record): a
+/// scoped IPv6 address `[v6%zone]` writes its zone delimiter `%25`. Anything without a zone comes back unchanged. The inverse for
+/// dialling is [`url_ipv6_host`]. Give it the raw form only: text already in URL form would be encoded twice.
+pub fn url_authority(authority: &str) -> String {
+    match authority
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .and_then(|(inside, after)| inside.split_once('%').map(|z| (z, after)))
+    {
+        Some(((address, zone), after)) => format!("[{address}%25{zone}]{after}"),
+        None => authority.to_string(),
+    }
+}
+
+/// t-966, RFC 6874: what is inside the brackets of a URL's IPv6 host, as the address and its zone: `fe80::1%25eth0` is
+/// (`fe80::1`, `Some("eth0")`), `fd00::5` is (`fd00::5`, `None`). `None` for anything else: no IPv6 address, a raw `%`, an empty
+/// zone, or a zone with a character that is not unreserved (letters, digits, `-`, `.`, `_`, `~`; a percent-encoded zone is not
+/// taken either). The address is the name a certificate gives, the zone is what the system dials with (`[fe80::1%2]:443`):
+/// never dial the URL's own text, since `[fe80::1%252]` reads as zone 252. This is RFC 6874's general rule; a caller that dials
+/// narrows it to the zones the system resolves (the node's link takes a numeric zone only).
+pub fn url_ipv6_host(inside: &str) -> Option<(&str, Option<&str>)> {
+    let (address, zone) = match inside.split_once('%') {
+        None => (inside, None),
+        Some((address, rest)) => {
+            let zone = rest.strip_prefix("25")?;
+            let unreserved =
+                |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~');
+            if zone.is_empty() || !zone.chars().all(unreserved) {
+                return None;
+            }
+            (address, Some(zone))
+        }
+    };
+    address.parse::<std::net::Ipv6Addr>().ok()?;
+    Some((address, zone))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -93,6 +130,53 @@ mod tests {
 
     fn a(s: &str) -> SocketAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_scoped_ipv6_address_writes_its_zone_delimiter_encoded_in_a_url() {
+        assert_eq!(url_authority("[fe80::1%2]:7443"), "[fe80::1%252]:7443");
+        assert_eq!(url_authority("[fe80::1%eth0]"), "[fe80::1%25eth0]");
+        for same in [
+            "hub.local:7443",
+            "192.168.1.20:7443",
+            "[fd00::5]:7443",
+            "[::1]",
+            "hub",
+            "",
+        ] {
+            assert_eq!(url_authority(same), same);
+        }
+        assert_eq!(url_ipv6_host("fe80::1%252"), Some(("fe80::1", Some("2"))));
+        assert_eq!(
+            url_ipv6_host("fe80::1%25e-t.h_0~"),
+            Some(("fe80::1", Some("e-t.h_0~")))
+        );
+        assert_eq!(url_ipv6_host("fd00::5"), Some(("fd00::5", None)));
+        for bad in [
+            "fe80::1%2",
+            "fe80::1%25",
+            "fe80::1%25e/0",
+            "fe80::1%25e%300",
+            "fe80::1%25e:0",
+            "fe80::1%25e 0",
+            "127.0.0.1",
+            "hub",
+            "",
+            "%252",
+        ] {
+            assert_eq!(url_ipv6_host(bad), None, "{bad}");
+        }
+        // The round trip: a scoped socket address, its URL form, and back to the address the system dials.
+        let listener: SocketAddr =
+            std::net::SocketAddrV6::new("fe80::1".parse().unwrap(), 7443, 0, 2).into();
+        let url = url_authority(&listener.to_string());
+        let inside = url
+            .strip_prefix('[')
+            .and_then(|r| r.split_once(']'))
+            .unwrap()
+            .0;
+        let (address, zone) = url_ipv6_host(inside).unwrap();
+        assert_eq!(a(&format!("[{address}%{}]:7443", zone.unwrap())), listener);
     }
 
     #[test]

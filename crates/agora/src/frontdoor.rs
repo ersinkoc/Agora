@@ -1033,7 +1033,10 @@ fn own_hub_url(listen: SocketAddr) -> String {
     if listen.ip().is_unspecified() || listen.ip() == IpAddr::V4(Ipv4Addr::LOCALHOST) {
         format!("wss://localhost:{}", listen.port())
     } else {
-        format!("wss://{listen}")
+        format!(
+            "wss://{}",
+            agora_protocol::dial::url_authority(&listen.to_string())
+        )
     }
 }
 
@@ -2446,6 +2449,19 @@ mod tests {
         assert_eq!(
             own_hub_url(m.hub_listen.parse().unwrap()),
             "wss://localhost:7445"
+        );
+        // t-966, RFC 6874: a scoped listener's zone delimiter is `%25` in the URL; addresses without a zone are as they were.
+        assert_eq!(
+            own_hub_url("[fe80::1%2]:7443".parse().unwrap()),
+            "wss://[fe80::1%252]:7443"
+        );
+        assert_eq!(
+            own_hub_url("192.168.1.5:7443".parse().unwrap()),
+            "wss://192.168.1.5:7443"
+        );
+        assert_eq!(
+            own_hub_url("[fd00::5]:7443".parse().unwrap()),
+            "wss://[fd00::5]:7443"
         );
         // Unknown keys are ignored; a hub without an address is not a usable file.
         let text = format!("{}future = \"x\"\n", m.to_toml());

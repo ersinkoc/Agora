@@ -386,7 +386,9 @@ pub fn reconcile(
 /// ADR-0086 step 3: the `wss://` URL of a record's first address: what the link folder's own address becomes when a takeover's
 /// record moves the pin.
 pub fn first_url(r: &HubRecord) -> Option<String> {
-    r.addresses.first().map(|a| format!("wss://{a}"))
+    r.addresses
+        .first()
+        .map(|a| format!("wss://{}", agora_protocol::dial::url_authority(a)))
 }
 
 /// ADR-0086 step 3: the epoch of the hub this node last completed a handshake with (`Welcome.hub_epoch`), in its data folder, so
@@ -446,7 +448,7 @@ pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
     }
     if let Some(r) = &record {
         for a in r.addresses.iter().take(MAX_ADDRESSES) {
-            let url = format!("wss://{a}");
+            let url = format!("wss://{}", agora_protocol::dial::url_authority(a));
             if !out.contains(&url) {
                 out.push(url);
             }
@@ -694,6 +696,31 @@ mod tests {
         );
         assert_eq!(read(&d), Some(fourth), "the kept record stays");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-966, RFC 6874: a record's scoped address (kept, and signed, as the system writes it: `[v6%zone]:port`) becomes a URL with
+    /// the delimiter written `%25`; every other address is the URL it always was.
+    #[test]
+    fn a_records_scoped_address_becomes_a_url_with_an_encoded_zone() {
+        let mut r = HubRecord {
+            addresses: vec!["[fe80::1%2]:7443".into()],
+            ..Default::default()
+        };
+        assert_eq!(first_url(&r).as_deref(), Some("wss://[fe80::1%252]:7443"));
+        assert_eq!(
+            r.addresses,
+            ["[fe80::1%2]:7443"],
+            "the signed record is not touched"
+        );
+        for plain in [
+            "hub.local:7443",
+            "192.168.1.20:7443",
+            "[fd00::5]:7443",
+            "[::1]:7443",
+        ] {
+            r.addresses = vec![plain.into()];
+            assert_eq!(first_url(&r), Some(format!("wss://{plain}")));
+        }
     }
 
     /// The link's own address first, then the record's, each once; a plain `ws://` link (a local test hub) only itself.
