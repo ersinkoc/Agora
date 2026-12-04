@@ -232,8 +232,24 @@ and fails above:
 Plus a stall case (B paused with SIGSTOP for 70 s: detached at 60 s, machines' acknowledgements and completions stop waiting, B catches
 up after SIGCONT) and a cold start (B with an empty folder takes the snapshot, then the stream).
 
-It runs with the other tests (Linux; macOS and Windows on the by-hand CI, ADR-0086's Windows notes apply), and its numbers go in the
-commit message.
+**Built, part A (t-947 4f, on asynchronous replication, before 4d).** Every test is `#[ignore]`d (each runs for a minute or more) and
+Unix only (a fake `systemctl` keeps the real login service out of reach). They run by name, one at a time, under a scratch `TMPDIR`:
+`TMPDIR=$HOME/.cache/agt-tests-drill cargo test --release -p agora --test takeover_drill -- --ignored --test-threads=1 --nocapture`.
+- `stream_and_feed_lag`: 45 s of load against a following standby.
+- `stall_and_detach`: the standby stopped with SIGSTOP and continued with SIGCONT, always through the test's own child.
+- `cold_start`: a hub of blackview's size, synthesized; events are written as the hub stores them and audit rows are linked as late.
+- `full_takeover`: the takeover above, A killed right after the revocation.
+- `lose_nothing_with_semi_sync`: `#[ignore]` until 4d. It asserts that no node-produced event is lost and that the revocation holds.
+
+How part A differs from the plan above:
+- The board's load comes from an agent's mesh endpoint (`task_create`, then `task_claim`, tried every 100 ms) rather than a window
+  client, and the mesh's own rate limit (`mesh.rate_limited`) holds it to about 60 edits per run.
+- The machines follow B by `agora node follow FILE`; discovery is not exercised here.
+- B listens where its host name resolves, since a record never carries a loopback address.
+- The machine forgotten with `--refuse-return` is stopped first, because an online machine cannot be forgotten.
+- `AGORA_DRILL_KILL_AFTER_MS` sets how long A lives on after the revocation (0 by default, the worst moment).
+
+Its numbers go in section 10 and the commit message.
 
 ## 10. Measurements (to fix ADR-0086's numbers)
 
@@ -342,6 +358,38 @@ private 0700 folder and deleted afterwards; blackview at load 1.9 to 2.4.
 
 What they add: the copy is the hub's own size (the export's tables; the hub's WAL aside), a new standby is ready in about a second
 at blackview's size, and the lag a machine's buffer has to cover (section 6) is the hub's 50 ms look plus the standby's commit.
+
+**Measured with the drill (2026-12-04, t-947 4f part A: async, before 4d).** `crates/agora/tests/takeover_drill.rs` with real
+processes (release build) on blackview. The load average is given for each run; the release builds between runs raised it.
+
+| | |
+|---|---|
+| Stream lag under load (45 s: 57 positions/s from 3 machines' agents, the board and users; load average 1.6 → 2.6) | median 20 ms, p99 60 ms, slowest 1.8 s (an earlier run at 1.7 → 12.5: median 20 ms, p99 63 ms, slowest 0.6 s) |
+| Feed lag, a user added on the hub until it is in the copy (90 users) | median 2.6 s, p99 4.8 s, slowest 4.8 s; the earlier run: median 2.7 s, p99 **5.08 s**, slowest **5.4 s**, above the proposed 5 s |
+| Stall (load average 1.7 → 1.3) | detached 66 s after SIGSTOP; the hub's writes went on (70 users, median 5 ms each); caught up 1.4 s after SIGCONT |
+| Cold standby of a hub of blackview's size (150,000 events, 330,000 linked audit rows, 57 MB; load average 1.3) | snapshot made, sent, checked and installed 1.1 s after the standby started; `standby.db` 56.8 MB; the next table change 4.8 s later (one feed round) |
+| Takeover (A killed 0.1–1 s after the revocation; load average 2–3; three runs) | RTO (the command until both machines are online on B with their agents) 1.0–1.8 s; hub-produced events lost 0; table changes lost 0; node-produced events lost 0; `hub audit verify` links across the epoch; the old hub, started again, stepped down on a machine's proof 9.8–17 s later and serves nobody |
+| The revocation (a machine forgotten and refused its return) | **lost when A died within the feed round after it** (the refused machine came online on B); **held** when A lived 7 s on (`AGORA_DRILL_KILL_AFTER_MS=7000`) |
+
+What they say:
+- **The feed's worst case is one period plus the transfer.** A table change waits for the next round, every 5 s, and then for its
+  transfer, so the slowest change lands just above 5 s, and one run measured 5.4 s. The drill allows 5 s plus 1 s until the bound is
+  decided. Two options, for agent-113 (and the maintainer: they are ADR-0086 Amendment B's numbers):
+  - **(a)** Shorten the period, for example to 4 s. A round costs about 1 ms idle (slice 4b's measurement), so a 4 s period adds
+    about 0.25 ms of hub CPU a second and no I/O beyond the reads of the tables that changed.
+  - **(b)** Restate the bound as "one feed period plus transfer", 5 s plus well under a second here.
+- **A revocation goes by the feed, so asynchronously it can be lost.** Removing or refusing a machine is a change to a fed table, not
+  to the stream. A hub that dies within the round after it loses it, and the removed machine comes back on B. This is section 2's
+  "revocations lost: 0 while a standby is attached", which needs 4d's completion that waits for the standby (and the feed at once after
+  a security change, not built yet). The drill's `lose_nothing_with_semi_sync` asserts it, `#[ignore]`d until then.
+- **The drill found a bug, fixed with it.** The copy kept the events but not each producer's numbering (`producers` came only by the
+  feed). A copy taken over under load numbered its machines behind their events, so every machine's resent events failed on the copy's
+  UNIQUE (producer, seq) and no machine came back. Three changes fix it, and the takeover now completes in about 1.5 s:
+  - `append_replica` raises the numbering with the events, once per producer and batch;
+  - a feed round never lowers it;
+  - an import raises it to its events and never lowers it.
+- **Asynchronously nothing a machine produced was lost** in these runs: each machine's buffer resent what B lacked. 4d makes that a
+  guarantee rather than an outcome.
 
 **Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
 Accepted section stays as it is until then:
