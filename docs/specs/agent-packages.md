@@ -29,8 +29,10 @@ accepted no first-party list yet (a fresh install, or its record removed) takes 
   the kept one runs out (`--check` takes nothing). A list that does not open, or that is there without a signature that can be
   fetched (`no_signature`), is reported and not kept, and the command itself still succeeds; a release without one changes nothing.
 - `agora hub releases add` keeps the list beside the manifest when the release has one, checked under the hub's pin; one that does not
-  open, or that is there without its signature, refuses the release (`update.signature`, `what` = `agent_list`). The hub does not
-  offer it to its nodes yet (Amendment B's second part needs a schema addition).
+  open, or that is there without its signature, refuses the release (`update.signature`, `what` = `agent_list`). The hub offers it to
+  its nodes in their `ReleaseList` answer (`ReleaseEntry.agent_list`, `agent_list_sig`; `docs/specs/protocol.md`, "Node updates from
+  the hub"): a node asks once a day and keeps it exactly as above, so the hub can withhold a newer list or offer an older one, but
+  cannot forge, change or roll one back.
 - The node keeps it as one file, `<AGORA_HOME>/agent-list-first-party.json` (`{"payload", "sshsig"}`, owner-only), written only when the
   list opens, so a refused list never replaces a kept one. Its own version record is `agents/first-party-list-state.json`, under the
   same rules as the owner's (`list-state.json`): it only goes up, and a record that cannot be read refuses every first-party list. The

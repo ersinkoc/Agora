@@ -269,6 +269,8 @@ fn project_metadata_matches_additive_fixtures() {
         // `AGORA-FIND1` request with the hub's epoch.
         ("hub-takeover", "Hello", "record"),
         ("hub-takeover", "HubAnnouncement", "find"),
+        // ADR-0142 Amendment B (t-948): a node's `ReleaseListResult` with the first-party agent list on its newest entry.
+        ("agent-list-hub", "CommandResponse", "release-list"),
         ("task-anchor", "CommandRequest", "claim"),
         ("task-anchor", "CommandRequest", "conversation"),
         ("task-anchor", "Event", "capture"),

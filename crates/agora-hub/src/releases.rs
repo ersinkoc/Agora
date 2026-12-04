@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agora_protocol::release::{
-    channel_of, order, version_shape, MANIFEST_FILE, MAX_MANIFEST_BYTES,
+    channel_of, order, version_shape, AGENT_LIST_FILE, MANIFEST_FILE, MAX_MANIFEST_BYTES,
 };
 use agora_protocol::v1;
 use agora_protocol::{Error, ErrorCode};
@@ -57,9 +57,17 @@ pub fn prune(dir: &Path) {
     }
 }
 
-/// At most `max` bytes of `path`; `None` when it is longer or cannot be read.
+/// At most `max` bytes of `path`; `None` when it is longer or cannot be read, and when it is not a regular file of its own: a link is
+/// never followed (looked at without following it first) and the opened handle must itself be a regular file, so a FIFO is never
+/// waited on (as `proxy::read_from`; this crate has no platform code of its own).
 fn read_bounded(path: &Path, max: usize) -> Option<Vec<u8>> {
+    if !std::fs::symlink_metadata(path).ok()?.file_type().is_file() {
+        return None;
+    }
     let file = std::fs::File::open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut out = Vec::new();
     file.take(u64::try_from(max).ok()?.saturating_add(1))
         .read_to_end(&mut out)
@@ -117,6 +125,7 @@ pub fn entry(dir: &Path, version: &str) -> Option<v1::ReleaseEntry> {
         targets,
         manifest,
         manifest_sig,
+        ..Default::default()
     })
 }
 
@@ -128,6 +137,46 @@ pub fn list(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
         .filter(|v| channel.is_empty() || channel_of(v) == channel)
         .filter_map(|v| entry(dir, v))
         .collect()
+}
+
+/// The most of a first-party agent list a hub hands on (the node's own cap, `agent_packages::MAX_LIST_BYTES`).
+const MAX_AGENT_LIST_BYTES: usize = 1 << 20;
+/// The most a node's `ReleaseListResult` with an agent list may encode to: a frame's payload, less room for the response around it.
+pub const NODE_ANSWER_BUDGET: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD - 64 * 1024;
+
+/// ADR-0142 Amendment B: the releases kept in `dir` for a node of `channel` ([`list`]), with the first-party agent list
+/// (`agora-agent-list.json` and its `.sig`, as `agora hub releases add` kept them) on the newest entry that has one. Left out when the
+/// answer with it would encode to more than [`NODE_ANSWER_BUDGET`], so the list never costs a node its releases; the node then gets it
+/// from `agora update`. Only handed on: the node checks it under its own pin and record.
+pub fn list_for_node(dir: &Path, channel: &str) -> Vec<v1::ReleaseEntry> {
+    use prost::Message;
+    let mut all = list(dir, channel);
+    let with_list = all
+        .iter()
+        .position(|e| dir.join(&e.version).join(AGENT_LIST_FILE).is_file());
+    if let Some(i) = with_list {
+        let at = dir.join(&all[i].version);
+        let payload = read_bounded(&at.join(AGENT_LIST_FILE), MAX_AGENT_LIST_BYTES);
+        let sig = read_bounded(
+            &at.join(format!("{AGENT_LIST_FILE}.sig")),
+            agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+        )
+        .and_then(|b| String::from_utf8(b).ok());
+        if let (Some(payload), Some(sig)) = (payload, sig) {
+            all[i].agent_list = payload;
+            all[i].agent_list_sig = sig;
+            let size = v1::ReleaseListResult {
+                releases: all.clone(),
+                hub_version: env!("CARGO_PKG_VERSION").to_string(),
+            }
+            .encoded_len();
+            if size > NODE_ANSWER_BUDGET {
+                all[i].agent_list = Vec::new();
+                all[i].agent_list_sig = String::new();
+            }
+        }
+    }
+    all
 }
 
 // ---- ReleaseFetch -------------------------------------------------------------------------------------------------------
@@ -465,6 +514,63 @@ mod tests {
         assert_eq!(list(&dir, "preview").len(), 1);
         // No folder at all: nothing kept.
         assert!(list(&dir.join("none"), "").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// ADR-0142 Amendment B: a node's answer carries the first-party agent list on the newest entry that has one, never the window's,
+    /// and leaves it out when it would not fit a frame (the releases always go).
+    #[test]
+    fn a_nodes_answer_carries_the_newest_agent_list_when_it_fits() {
+        let dir = temp("releases-agent-list");
+        for v in ["0.3.50", "0.3.51", "0.3.52"] {
+            keep(&dir, v, &manifest(v, "stable"));
+        }
+        let put = |v: &str, payload: &[u8], sig: Option<&str>| {
+            std::fs::write(dir.join(v).join(AGENT_LIST_FILE), payload).unwrap();
+            if let Some(sig) = sig {
+                std::fs::write(dir.join(v).join(format!("{AGENT_LIST_FILE}.sig")), sig).unwrap();
+            }
+        };
+        // No release has one: nothing carried.
+        assert!(list_for_node(&dir, "stable")
+            .iter()
+            .all(|e| e.agent_list.is_empty() && e.agent_list_sig.is_empty()));
+        // 0.3.52 has a list without its signature, 0.3.51 a whole one, 0.3.50 an older one: the newest with a list is 0.3.52, which is
+        // not whole, so nothing is carried (never an older list in its place).
+        put("0.3.52", b"{\"v\":52}", None);
+        put("0.3.51", b"{\"v\":51}", Some("SIG51"));
+        put("0.3.50", b"{\"v\":50}", Some("SIG50"));
+        let got = list_for_node(&dir, "stable");
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|e| e.agent_list.is_empty()));
+        // Whole on the newest: carried there only.
+        put("0.3.52", b"{\"v\":52}", Some("SIG52"));
+        let got = list_for_node(&dir, "stable");
+        assert_eq!(
+            (got[0].agent_list.as_slice(), got[0].agent_list_sig.as_str()),
+            (&b"{\"v\":52}"[..], "SIG52")
+        );
+        assert!(got[1..].iter().all(|e| e.agent_list.is_empty()));
+        // The window's list never carries it.
+        assert!(list(&dir, "").iter().all(|e| e.agent_list.is_empty()));
+        // A list that is a link (to a file the hub's folder does not hold) is never read: nothing carried.
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere.json");
+            std::fs::write(&elsewhere, b"{\"v\":0}").unwrap();
+            std::fs::remove_file(dir.join("0.3.52").join(AGENT_LIST_FILE)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join("0.3.52").join(AGENT_LIST_FILE))
+                .unwrap();
+            assert!(list_for_node(&dir, "stable")
+                .iter()
+                .all(|e| e.agent_list.is_empty()));
+            std::fs::remove_file(dir.join("0.3.52").join(AGENT_LIST_FILE)).unwrap();
+        }
+        // Too large for a frame with the rest of the answer: left out, the releases still listed.
+        put("0.3.52", &vec![b' '; NODE_ANSWER_BUDGET], Some("SIG52"));
+        let got = list_for_node(&dir, "stable");
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|e| e.agent_list.is_empty()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -17,6 +17,11 @@ message ReleaseEntry {
   repeated ReleaseTarget targets = 5;
   bytes manifest = 6;      // agora-manifest.json as published
   string manifest_sig = 7; // its armoured signature
+  // ADR-0142 Amendment B (t-948): the release's first-party agent list, `agora-agent-list.json` as published, and its armoured SSHSIG
+  // by the release key under the namespace `agora-agent-list`. Sent only to a node (never to a window), on the newest entry that has
+  // one, and only when the answer stays well inside a frame; empty otherwise. The node checks it under its own pin and record.
+  bytes agent_list = 8;
+  string agent_list_sig = 9;
 }
 // client or node -> hub: the releases the hub keeps (a node asks only for its channel).
 message ReleaseList { string channel = 1; }

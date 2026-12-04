@@ -2152,7 +2152,16 @@ targets and the published `agora-manifest.json` and its signature as they are, n
 answers it from `<hub dir>/releases` (`agora hub releases add`): to the owner's window for `channel` `stable`, `preview` or empty
 (every channel), refusing a member or a viewer (`auth.forbidden`) and a request that names a node; to a node only for `stable` or
 `preview` (the channel it follows), never every channel. A hub that keeps no releases folder answers `protocol.capability_missing`
-(`hub.releases.v1`). What the hub hands on is checked on the node again under its own pin before anything is used. `ReleaseFetch` (164:
+(`hub.releases.v1`). What the hub hands on is checked on the node again under its own pin before anything is used. ADR-0142
+Amendment B (t-948): in a node's answer, never the window's, the newest entry that has a first-party agent list (kept by `agora hub
+releases add`) carries it whole in `agent_list` (8, `agora-agent-list.json` as published) and `agent_list_sig` (9, its SSHSIG under
+`agora-agent-list`); the hub leaves both empty when the answer with them would encode to more than the frame's payload less 64 KiB.
+A node asks `ReleaseList` for this about two minutes after it starts and then every 24 h (every 5 min while the hub cannot be reached),
+each wait lengthened by an offset of up to 10 min from its node id so a hub's nodes do not ask at once (`update.auto`'s own rounds take
+it too) and keeps the list only when it opens under its own pin and first-party record
+(`docs/specs/agent-packages.md`, "The first-party list"); a refusal is a line in the node's log (once for each release and reason) and
+never touches an update. The hub reads a kept release's files only as regular files of their own, never through a link.
+Fixture: `schema/fixtures/agent-list-hub/`. `ReleaseFetch` (164:
 `version`, `target`), from a node, answers `ReleaseFetchResult` (72: the dynamic `stream`, `size`, `sha256`) and sends the binary on
 that stream with credits: frame kinds `RELEASE_DATA` (23, raw bytes), `RELEASE_CREDIT` (24, an encoded `PreviewCredit`) and
 `RELEASE_END` (25, an encoded `PreviewEnd`), never as events. The hub opens the stream on the node's link and sends nothing on it

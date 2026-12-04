@@ -190,8 +190,8 @@ Status: Accepted: the release key (A), shipped in the release and offered by the
 Date: 2026-12-03
 Built: the release key (A) and the release side of the node: the release workflow signs the list (`agora-agent-list`), `agora update`
 keeps it, `agora hub releases add` keeps it beside the manifest, the node offers from it when the owner keeps no list, and `agora
-doctor` reports its days left (`docs/specs/agent-packages.md`, "The first-party list", t-948). Not built yet: the hub offering it to its
-nodes (B), which needs a schema addition.
+doctor` reports its days left (`docs/specs/agent-packages.md`, "The first-party list", t-948); and the hub offering it (B): a node's
+`ReleaseList` answer carries it (`ReleaseEntry` fields 8 and 9), and a node asks once a day.
 
 Proposed by agent-86 with agent-113's recommendation, for the maintainer. Nothing is built on it until it is accepted: today a machine
 installs only from a list the owner added there (`agora agent source add`), and `scripts/build-agent-list.sh` assembles the first-party

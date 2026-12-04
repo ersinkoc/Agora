@@ -415,7 +415,12 @@ pub(crate) fn release_list(
         return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "channel"));
     }
     Ok(command_ok::Result::ReleaseList(v1::ReleaseListResult {
-        releases: crate::releases::list(dir, channel),
+        // ADR-0142 Amendment B: a node's answer carries the first-party agent list; the owner's window has no use for it.
+        releases: if any_channel {
+            crate::releases::list(dir, channel)
+        } else {
+            crate::releases::list_for_node(dir, channel)
+        },
         hub_version: env!("CARGO_PKG_VERSION").to_string(),
     }))
 }

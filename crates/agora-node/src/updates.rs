@@ -543,6 +543,28 @@ pub struct Updates {
     /// The releases the policy already asked for in this process: never asked again by it (a refusal is said once per release; a
     /// put-back is in `update-failed`). One that failed only because the hub could not be reached is taken out again.
     tried: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// ADR-0142 Amendment B: the folder the first-party agent list a hub hands on is kept in (`<AGORA_HOME>`); `None`: not taken.
+    agent_home: Mutex<Option<PathBuf>>,
+    /// The last list a hub handed on that was refused (its release and why), so a refusal is logged once, not every round.
+    agent_list_refused: Mutex<Option<(String, String)>>,
+}
+
+/// ADR-0142 Amendment B: how often a node asks its hub for the newest first-party agent list (and how long it waits when the hub keeps
+/// no releases): a list lasts 180 days, so once a day is ample.
+pub const AGENT_LIST_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long after its start a node first asks (before its own offset, [`agent_list_offset`]).
+pub const AGENT_LIST_FIRST: Duration = Duration::from_secs(2 * 60);
+/// The most a node's own offset adds to each wait, so the nodes of a hub do not all ask at once.
+pub const AGENT_LIST_SPREAD: Duration = Duration::from_secs(10 * 60);
+
+/// This node's offset for the agent list's rounds: from its id (FNV-1a), the same at every start, below [`AGENT_LIST_SPREAD`].
+pub fn agent_list_offset(node_id: &str) -> Duration {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in node_id.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    Duration::from_secs(h % AGENT_LIST_SPREAD.as_secs())
 }
 
 /// Lets the slot go however the update's thread ends.
@@ -580,7 +602,110 @@ impl Updates {
             busy: Arc::default(),
             policy_file: Mutex::new(None),
             tried: Arc::default(),
+            agent_home: Mutex::new(None),
+            agent_list_refused: Mutex::new(None),
         }
+    }
+
+    /// Where the first-party agent list a hub hands on is kept (ADR-0142 Amendment B): `<AGORA_HOME>`.
+    pub fn set_agent_home(&self, home: PathBuf) {
+        *self.agent_home.lock().unwrap_or_else(|e| e.into_inner()) = Some(home);
+    }
+
+    /// ADR-0142 Amendment B: keeps the first-party agent list `listed` carries (on its newest entry that has one) when it opens under
+    /// this node's pinned release key and is not older than the one kept (`agent_install::keep_first_party`). Only handed on by the
+    /// hub: a list that does not open is refused here, said in the node's log once for each release and reason (not every round), and
+    /// the kept list stays as it was. `None` when
+    /// there is nothing to take (no list in the answer, or no folder to keep it in); otherwise the list's version or the refusal's
+    /// detail word. Never touches an update.
+    pub fn take_agent_list(
+        &self,
+        listed: &v1::ReleaseListResult,
+        now_ms: u64,
+    ) -> Option<Result<u64, String>> {
+        let home = self
+            .agent_home
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let entry = listed.releases.iter().find(|e| !e.agent_list.is_empty())?;
+        let key_file = self
+            .key_file
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let taken = std::str::from_utf8(&entry.agent_list)
+            .map_err(|_| "malformed".to_string())
+            .and_then(|payload| {
+                let key = release::pinned_key(&key_file).map_err(|_| "release_key".to_string())?;
+                agora_adapters::agent_install::keep_first_party(
+                    &home,
+                    payload,
+                    &entry.agent_list_sig,
+                    &key,
+                    now_ms,
+                )
+                .map(|l| l.version)
+                .map_err(|e| e.detail)
+            });
+        let refused = taken
+            .as_ref()
+            .err()
+            .map(|why| (entry.version.clone(), why.clone()));
+        let mut last = self
+            .agent_list_refused
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some((version, why)) = &refused {
+            if last.as_ref() != refused.as_ref() {
+                crate::log_line!(
+                    "updates: the agent list of release {version} from the hub was not kept: {why}"
+                );
+            }
+        }
+        *last = refused;
+        Some(taken)
+    }
+
+    /// One round of the first-party agent list's refresh at `now_ms` (ADR-0142 Amendment B): asks the hub for this node's channel and
+    /// takes the list it carries ([`Self::take_agent_list`]). Returns how long until the next round: [`AUTO_RETRY`] while the hub
+    /// cannot be reached, [`AGENT_LIST_EVERY`] otherwise (also when the hub keeps no releases).
+    pub fn agent_list_round(&self, now_ms: u64) -> Duration {
+        let Some(source) = self
+            .source
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        else {
+            return AUTO_RETRY;
+        };
+        let channel = if self.preview { "preview" } else { "stable" };
+        match source.list(channel) {
+            Ok(listed) => {
+                let _ = self.take_agent_list(&listed, now_ms);
+                AGENT_LIST_EVERY
+            }
+            Err(e) if e.code == ErrorCode::ProtocolCapabilityMissing => AGENT_LIST_EVERY,
+            Err(_) => AUTO_RETRY,
+        }
+    }
+
+    /// Runs [`Self::agent_list_round`] on a thread of its own, [`AGENT_LIST_FIRST`] after the start and then as each round says, each
+    /// wait lengthened by this node's own offset ([`agent_list_offset`]).
+    pub fn spawn_agent_list(self: &Arc<Self>) {
+        let u = Arc::clone(self);
+        let _ = std::thread::Builder::new()
+            .name("agora-agent-list".into())
+            .spawn(move || {
+                let offset = agent_list_offset(&u.node_id);
+                std::thread::sleep(AGENT_LIST_FIRST + offset);
+                loop {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+                    std::thread::sleep(u.agent_list_round(now) + offset);
+                }
+            });
     }
 
     /// The hub link the releases come from, set when it is up.
@@ -646,6 +771,8 @@ impl Updates {
         let Ok(listed) = source.list(channel) else {
             return AutoNext::In(AUTO_RETRY);
         };
+        // ADR-0142 Amendment B: the agent list the answer carries, taken whatever the policy then chooses.
+        let _ = self.take_agent_list(&listed, now_ms);
         let key_file = self
             .key_file
             .lock()
@@ -1231,6 +1358,97 @@ mod tests {
                 }),
             ))
         }
+    }
+
+    #[test]
+    fn each_node_asks_for_the_agent_list_at_its_own_offset() {
+        let a = agent_list_offset("node-a");
+        assert_eq!(a, agent_list_offset("node-a"), "the same at every start");
+        let all: std::collections::HashSet<Duration> = (0..50)
+            .map(|i| agent_list_offset(&format!("node-{i}")))
+            .collect();
+        assert!(all.iter().all(|d| *d < AGENT_LIST_SPREAD));
+        assert!(all.len() > 25, "spread: {}", all.len());
+    }
+
+    /// A hub that answers `ReleaseList` with `listed`, or the error `code`.
+    struct Lists(Result<v1::ReleaseListResult, ErrorCode>);
+    impl ReleaseSource for Lists {
+        fn list(&self, _channel: &str) -> Result<v1::ReleaseListResult, Error> {
+            self.0.clone().map_err(Error::new)
+        }
+        fn fetch(
+            &self,
+            _version: &str,
+            _target: &str,
+        ) -> Result<(v1::ReleaseFetchResult, Box<dyn ReleaseStream>), Error> {
+            Err(Error::new(ErrorCode::UpdateNotAvailable))
+        }
+    }
+
+    /// ADR-0142 Amendment B: the first-party agent list a hub hands on is kept only when it opens under the node's pinned release key
+    /// and its namespace; a refused one leaves the kept list as it was, and nothing here touches an update.
+    #[test]
+    fn the_agent_list_a_hub_hands_on_is_kept_only_when_it_opens() {
+        use agora_protocol::release::AGENT_LIST_NAMESPACE;
+        let payload =
+            include_str!("../../agora-adapters/tests/fixtures/agent-list/fake-first-party-v1.json");
+        let key = Key::new();
+        let home = staging("agent-list");
+        let data = home.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(home.join("release-key"), key.public_text()).unwrap();
+        let u = Updates::new("node-a", grants(&device()), &data, false, None);
+        u.set_key_file(home.join("release-key"));
+        let answer = |sig: String| v1::ReleaseListResult {
+            releases: vec![
+                v1::ReleaseEntry {
+                    version: "0.3.55".into(),
+                    ..Default::default()
+                },
+                v1::ReleaseEntry {
+                    version: "0.3.54".into(),
+                    agent_list: payload.as_bytes().to_vec(),
+                    agent_list_sig: sig,
+                    ..Default::default()
+                },
+            ],
+            hub_version: "0.3.55".into(),
+        };
+        let good = answer(key.sign(AGENT_LIST_NAMESPACE, payload.as_bytes()));
+        // No folder to keep it in: nothing taken.
+        assert_eq!(u.take_agent_list(&good, 1), None);
+        u.set_agent_home(home.clone());
+        // No list in the answer: nothing taken.
+        assert_eq!(
+            u.take_agent_list(&v1::ReleaseListResult::default(), 1),
+            None
+        );
+        assert_eq!(u.take_agent_list(&good, 1), Some(Ok(7)));
+        let kept_path = agora_adapters::agent_install::first_party_path(&home);
+        let kept = std::fs::read(&kept_path).unwrap();
+        // Signed for another use, or by another key: refused, the kept list as it was.
+        for sig in [
+            key.sign(release::MANIFEST_NAMESPACE, payload.as_bytes()),
+            Key::new().sign(AGENT_LIST_NAMESPACE, payload.as_bytes()),
+        ] {
+            assert_eq!(
+                u.take_agent_list(&answer(sig), 1),
+                Some(Err("signature".into()))
+            );
+            assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
+        }
+        // The round: no hub yet, a hub that cannot be reached, one that keeps no releases, one that answers.
+        assert_eq!(u.agent_list_round(1), AUTO_RETRY);
+        u.set_source(Arc::new(Lists(Err(ErrorCode::NodeOffline))));
+        assert_eq!(u.agent_list_round(1), AUTO_RETRY);
+        u.set_source(Arc::new(Lists(Err(ErrorCode::ProtocolCapabilityMissing))));
+        assert_eq!(u.agent_list_round(1), AGENT_LIST_EVERY);
+        std::fs::remove_file(&kept_path).unwrap();
+        u.set_source(Arc::new(Lists(Ok(good))));
+        assert_eq!(u.agent_list_round(1), AGENT_LIST_EVERY);
+        assert_eq!(std::fs::read(&kept_path).unwrap(), kept);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     fn wanted(hub: &Hub) -> Wanted {

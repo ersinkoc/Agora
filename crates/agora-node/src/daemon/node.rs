@@ -588,6 +588,9 @@ impl Node {
             Some(Arc::clone(&events)),
         ));
         updates.set_key_file(agora_adapters::package::agora_home().join("release-key"));
+        // ADR-0142 Amendment B: the first-party agent list the hub hands on, asked for once a day and kept beside the release key.
+        updates.set_agent_home(agora_adapters::package::agora_home());
+        updates.spawn_agent_list();
         // ADR-0019 Amendment A decision 4 (t-645 step 4): `update.auto`'s schedule, when the policy sets it at this start.
         updates.set_policy_file(cfg.data_dir.join(POLICY_FILE));
         if policy.update_auto != UpdateAuto::Off {
