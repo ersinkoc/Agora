@@ -107,6 +107,21 @@ fn has_row(status: &str, start: &str) -> bool {
     status.lines().any(|l| l.trim_start().starts_with(start))
 }
 
+/// Waits until `agora status` says this machine's node is connected to `url`.
+fn wait_for_link(home: &Path, url: &str) {
+    let row = format!("connected to {url}");
+    let mut status = String::new();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !has_row(&status, &row) {
+        assert!(
+            Instant::now() < end,
+            "timed out waiting for the node's link to {url}:\n{status}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        status = run(home, &["status"]).1;
+    }
+}
+
 fn wait_for(what: &str, limit: Duration, mut f: impl FnMut() -> bool) {
     let end = Instant::now() + limit;
     while !f() {
@@ -338,10 +353,10 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     let (code, out, err) = run(&home, &[]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
-    let (_, status, _) = run(&home, &["status"]);
     let url = std::fs::read_to_string(link.join("url")).unwrap();
     assert_ne!(url, old_url);
-    assert!(has_row(&status, &format!("connected to {url}")), "{status}");
+    // The front door returns once both run; the node may still be dialling, so wait for its link as the other tests do.
+    wait_for_link(&home, &url);
     assert_eq!(std::fs::read(link.join("cert.pem")).unwrap(), cert);
 
     // Login services have separate supervisors, so the node can still be running when the hub restarts.
@@ -358,11 +373,7 @@ fn the_local_node_follows_the_hubs_listener_after_a_restart() {
     let (code, out, err) = run(&home, &[]);
     assert_eq!(code, 0, "{out}{err}{}", logs(&home));
     assert_eq!(lock_pid(&home, "node"), Some(node));
-    let (_, status, _) = run(&home, &["status"]);
-    assert!(
-        has_row(&status, &format!("connected to {old_url}")),
-        "{status}"
-    );
+    wait_for_link(&home, &old_url);
     assert_eq!(std::fs::read_to_string(link.join("url")).unwrap(), old_url);
     assert_eq!(std::fs::read(link.join("cert.pem")).unwrap(), cert);
 

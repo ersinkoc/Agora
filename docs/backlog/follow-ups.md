@@ -416,9 +416,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - `crates/agora/tests/front_door.rs` with `--test-threads=4` on gmktec (Linux, 2026-12-04, at 07187e9d, also without K19's hook):
   `a_service_started_supervisor_finds_its_folder_and_writes_its_log` fails about one run in three at `:778` with an empty
-  `logs/node.log` (the wait at `:766` passes once `agent list` answers, before "Node is running" is in the log), once together with
-  `the_local_node_follows_the_hubs_listener_after_a_restart` (`:362`). Each passes alone (5 of 5) and the file passes with
-  `--test-threads=1`. Likely the test reading the log before the supervisor's `--log` writer flushed it under load: wait for the line.
+  `logs/node.log` (the wait at `:766` passes once `agent list` answers, before "Node is running" is in the log). It passes alone
+  (5 of 5) and the file passes with `--test-threads=1`. Likely the test reading the log before the supervisor's `--log` writer flushed it under load: wait for the line.
 - `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
   [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
   `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a
