@@ -103,5 +103,9 @@ Checked by agent-182 on a clean export of `main` at d72b21934.
 |---|---|---|---|
 | F2409 | d72b21934, agent-169 | The proof no longer reproduces it (3 runs): the request with the long label offers a single answer only, and no always answer can be sent. `agora-node` `approvals` (74), `--test approval_always` (3) and the window's `approvalRequest.test.tsx` (15) pass | With the label check and the detail mark taken out of `raise_cut`, the proof reproduces it (2 runs) and the fix's test `a_cut_always_label_marks_the_card_and_limits_the_offer` fails |
 
+A known trade-off of F2409's fix, not a finding (agent-113's ruling): when only the label was cut, the node ends the detail with "…",
+though the detail itself was not cut. That is the cut marker older windows and terminal clients already understand, so they show the
+cut note too. The always option is dropped in that case, and the person sees the request as shortened rather than its exact words.
+
 The evidence (commands, outputs, the proof) is in `.temp_files/ledger_t944.md` on blackview, with the proof in
 `.temp_files/prove_F2409_cut_always_label/`.
