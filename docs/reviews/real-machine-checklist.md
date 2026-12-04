@@ -167,7 +167,8 @@ then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"nam
 ### RM-01 Node on Linux and macOS: terminals, agents, git, files
 - **OS:** Linux, macOS.
 - **Do:** S0, S1, S2. In the window: Start an agent > Where: this machine, Working folder `$RM/proj` > Which agent: Shell > Start.
-  In its terminal run `pwd`, `echo hello > a.txt`, `git status`. Open its Files and Changes tabs. Close agent.
+  In its terminal run `pwd`, `echo hello > a.txt`, `git status`. Return to Home and inspect its Files and Changes panes.
+  Close agent.
 - **See:** the terminal echoes at once; `pwd` is `$RM/proj`; Files lists `a.txt`; Changes shows `a.txt` as Added; the agent goes to
   Closed with "Left behind" naming the change.
 - **Evidence so far:** [LAN run 2026-11-11](../backlog/lan-test-findings.md): Linux and macOS nodes;
@@ -210,8 +211,8 @@ then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"nam
 - **Do:** S1, S3. Stop `rm-two`'s node. Old means not seen for 24 hours: either leave it 24 h, or only check Offline now. Then Your
   machines > the machine > Forget…; and `agora hub machines` and `agora hub machines forget --old` with `--hub-dir $RM/home/hub`.
 - **See:** after 24 h the machine is in its own folded section, "One old machine" ("N old machines" for more), with "Clean up…"
-  under it, and is not offered in the start window; Forget… asks "Forget <machine>?" with Keep and Forget; Clean up… asks "Clean up
-  one old machine?"; then the machine is gone from the window and from `agora hub machines`; a machine that is Online again is not
+  under it, and is not offered in the start window; Forget… asks "Forget <machine>?" with Keep and "Forget <machine>";
+  Clean up… asks "Clean up one old machine?"; then the machine is gone from the window and from `agora hub machines`; a machine that is Online again is not
   forgotten ("It is connected again, so it was not forgotten.").
 - **Evidence so far:** [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass, without the 24-hour section.
 
@@ -237,7 +238,8 @@ then calls such as `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"nam
 - **Do:** on the hub machine S1 with `y`, then `agora pair open` (in a terminal). On a second machine (or a second `AGORA_HOME` on the
   same one) `agora join`, then `agora join HUB-ADDRESS`. Answer on the hub's terminal once. The hub closes itself after one approval,
   so for the second answer run `agora pair open` again and join from another disposable machine (its own `AGORA_HOME` and `--id`), then
-  answer that one in the window (A new machine wants to join > Numbers match… > "Do the two numbers match exactly?" > Yes, the numbers match).
+  answer that one in the window (A new machine wants to join > Review and decide > Numbers match… >
+  "Do the two numbers match exactly?" > Yes, the numbers match).
   Wait a second or two before each answer: a key
   typed right after a question is refused ("That key came too soon after the question to be an answer. …"). Join by a name the
   hub's certificate holds (the hub's own suggestion, `agora join <hub name>:PORT`); then join once by an address the certificate does
@@ -317,7 +319,8 @@ not built: nothing to check.
 - **Do:** Start an agent > Working folder > Browse folders > `$RM/proj` > Use this folder > Shell > Start; run `pwd` and `git branch
   --show-current`. Again with "Create an isolated working copy" checked. Close agent on both.
 - **See:** the first runs in `$RM/proj` on `main` (the start window: "main · The agent will work in this folder. Existing files and
-  the current branch are kept."; the Changes panel: "Shared folder · changes belong to the workspace"); the second in
+  the current branch are kept."; a shared-folder icon beside the branch has the tooltip "Shared folder · changes belong to the
+  workspace"); the second in
   `$AGORA_HOME/worktrees/<kind>-<id>` on an `agent/<kind>-<id>` branch; after Close both worktrees and branches stay: removing a
   never-changed one is ADR-0064 (RM-22, not built), the node removes a worktree only to roll back a failed start (macOS 2026-11-21: an unchanged and a changed worktree
   both stayed after `agora agent stop`).
@@ -369,8 +372,9 @@ not built: nothing to check.
 ### RM-19 A missing agent kind says why
 - **OS:** Linux, macOS, Windows.
 - **Do:** add a manifest whose `launch` names a program that does not exist (`["rm-no-such-program"]`). Open Start an agent; open
-  Settings > Agents; run `agora agent start` for that kind; open `agora tui` and its start list.
-- **See:** the kind is shown as "not installed"; Settings > Agents says "This machine cannot find rm-no-such-program in its PATH."; the
+  Settings > Agents and open that kind's card; run `agora agent start` for that kind; open `agora tui` and its start list.
+- **See:** the kind is shown as "not installed"; its opened Settings > Agents card says "This machine cannot find rm-no-such-program
+  in its PATH."; the
   CLI and the terminal client say why in words, not a code: `agora agent start` prints `Error agent.program_missing: rm-missing did not
   start: this machine cannot find rm-no-such-program in its PATH. ...` (#903; also for an ACP kind such as `opencode-acp` without
   `opencode`).
@@ -378,16 +382,18 @@ not built: nothing to check.
 
 ### RM-20 Resume after the node restarts (session ledger)
 - **OS:** Linux, macOS, Windows.
-- **Do:** start `rm-acp` (and on Windows the Shell too). End the node in a way that ends its agents: `kill -9` (Windows: `Stop-Process -Force`)
-  of the run's node and of its holder (by the process ids the run's `agora status` gives; since M2.6 `agora down` keeps them on
-  Windows too), or a confined agent
-  with RM-23's policy (only in a disposable OS account or VM, #900). Start again with `agora`; then `agora down` and start again
-  with `agora --resume auto` (given while Agora already runs, `--resume auto` changes nothing and says nothing; it applies to a
-  start).
-- **See:** the agents are under "Stopped when the machine shut down" (the Agents list: "Stopped") with Resume or Start again; Resume starts the same agent in
-  the same folder (the conversation comes back only for an agent that can load a session: not the fake, which says
-  `loadSession: false`, and the window keeps no chat history of its own, RM-43); with `--resume auto` they come back by themselves (asked once), except an agent the node brought back by itself less than 10
-  minutes ago (ADR-0062: a second restart within 10 minutes offers it with Resume instead); one still running from before says "Stop it".
+- **Do:** start `rm-acp` (and on Windows the Shell too). End the run's supervisor, node and holder with `kill -9` (Windows:
+  `Stop-Process -Force`), using the supervisor and node process ids from the run's `agora status` and the holder pid (the first field)
+  from that scratch home's `run/hold.pid`. Before ending a process, check its command names the scratch home; never use the live
+  installation's process ids. Plain `agora down` keeps the agents on all three systems. Alternatively use a confined agent with RM-23's policy (only in a disposable OS account or VM, #900). Start again with
+  `agora --resume ask`; then `agora down` and start again with `agora --resume auto` (given while Agora already runs, `--resume auto`
+  changes nothing and says nothing; it applies to a start).
+- **See:** the Agents list groups the interrupted agents under "Stopped", with Resume or Start again. Resume starts the same agent
+  in the same folder; a chat agent's pane says it asks the agent to load its conversation, and an agent that cannot starts a new one
+  (the basic fake says `loadSession: false`; `rm-acp-resume` can load its session). The node keeps the earlier displayed transcript
+  separately (RM-43). With `--resume auto`, resumable agents come back by themselves (asked once), except an agent the node brought
+  back by itself less than 10 minutes ago (ADR-0062: a second restart within 10 minutes offers it with Resume instead); one still
+  running from before says "Stop it".
 - **Evidence so far:** [macOS 2026-11-14](2026-11-14-macos-confinement-and-terminal-client.md): a confined agent resumed after `kill
   -9` with `resume = auto`; [supervisor 2026-11-14](2026-11-14-supervisor-and-login-service.md): on Windows a crashed node marks its
   agents interrupted. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass.
@@ -412,9 +418,9 @@ not built: nothing to check.
 - **OS:** Linux, macOS, Windows.
 - **Do:** S2, S4. Start `rm-acp`; send `mcp agent_start {"kind":"rm-screen","prompt":"hello"}` and answer Allow (`rm-screen` is a
   plain terminal program: its card says "Only this one can be allowed: this kind runs any program it is given, …"); send it again
-  and answer Deny. Then `mcp agent_start {"kind":"rm-helper"}` (S2): its card offers "What to allow: Only this one / Up to 3
-  rm-helper agents in this folder while rm-acp runs, without asking again"; choose the second, Allow, and send it once more (it
-  starts without a card); then Revoke under Helper permissions ("Can still start N rm-helper without asking in …"), which is in the
+  and answer Deny. Then `mcp agent_start {"kind":"rm-helper"}` (S2): its card offers "What to allow: Only this one / More like this",
+  with "Up to 3 rm-helper agents in this folder while rm-acp runs, without asking again" under More like this; choose More like this,
+  Allow, and send it once more (it starts without a card); then Revoke under Helper permissions ("Can still start N rm-helper without asking in …"), which is in the
   parent's pane on Home under its agent address (not in the full view), and send it again. An agent has at most 3 helpers at once
   (a fourth gets `mesh.helper_limit`): stop one first. The "An agent needs you" window may open over the card a moment after it
   appears and take the click: answer through its Review.
@@ -494,9 +500,9 @@ not built: nothing to check.
 ### RM-27 Agents message each other across machines (mesh)
 - **OS:** Linux, macOS, Windows, in every direction.
 - **Do:** S3; a Shell on each machine. With S5 as the first agent call `send_message` to `rm-two/<agent id>`; as the second call
-  `inbox`. Open the Messages tab in the window.
-- **See:** the message arrives once with `provenance.node`; the window lists it under "Recent messages", marked "between machines"; a message to an offline machine
-  fails with a reason.
+  `inbox`. Open Team chat in the window.
+- **See:** the message arrives once with `provenance.node`; Team chat lists it once, marked "between machines"; a message to an
+  offline machine fails with a reason.
 - **Evidence so far:** LAN run 2026-11-11, L12 (lan-test-findings): six directions over the LAN hub; R3.
   [Linux](2026-11-21-real-machine-linux.md) and [Windows](2026-11-21-real-machine-windows.md) 2026-11-21: delivery and `node.offline` passed, but Messages listed each
   message twice, once with a doubly qualified sender (#905: both machines record the message; the window now folds the two copies).
@@ -585,16 +591,22 @@ not built: nothing to check.
 - **OS:** Linux, macOS, Windows.
 - **Do:** in `$RM/proj` make `.env` (`KEY=rm-fake`) and `id_rsa` (any text). Open Files; open Changes; in `agora tui` open the file
   browser (`o`) and the diff (`r`).
-- **See:** in the window both are listed as "…, kept private" and opening one says "Kept private: it may hold a secret"; the terminal
-  client marks them "private" with the same sentence; Changes says "Changed, content hidden"; their content is never shown.
+- **See:** in the window both are listed as "…, kept private" and cannot be opened; hovering a row shows "Kept private: it may hold
+  a secret"; the terminal client marks them "private" with the same sentence; Changes says "Changed, content hidden"; their content is never shown.
 - **Evidence so far:** [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass (#940: UTF-16 text shown as not text; #941: `r` on a repository with no commit).
 
 ### RM-36 A replayed revocation does not undo the owner's re-trust
 - **OS:** Linux, macOS, Windows.
-- **Do:** RM-25 up to Remove of browser B; then trust B again on the machine with `agora node trust <device id> <key>`, the command
-  B's Settings > This device shows (`agora node trust --from-hub` does not offer a removed device again); restart the node.
-  (The replay itself is checked by the node tests; by hand only the order is checked.)
-- **See:** after the restart B is still trusted on that machine (Settings > This device in B: "trusts this browser").
+- **Do:** RM-25, recording B's device id and public key from its approval request or trust command **before** Remove. Remove B,
+  then explicitly trust it again on the machine with `agora node trust <device id> <key>` using those saved values, and restart
+  the node. B's Settings no longer supplies the command after Remove, and `agora node trust --from-hub` does not offer a removed
+  device again. (The replay itself is checked by the node tests; by hand only the order is checked.)
+- **See:** the run node's `data/trusted-devices` still contains B's explicit local trust after the restart. B's Settings may keep
+  showing the removed-browser banner; do not treat that banner as the result of the node's local re-trust check. The macOS run below
+  records that difference.
+- **Current evidence:** [macOS 2026-12-03](2026-12-03-real-machine-macos.md), RM-36: explicit local re-trust survived the restart,
+  while Settings kept the removed-browser banner; [Windows 2026-12-03](2026-12-03-real-machine-windows.md), RM-36: local re-trust survived
+  and Settings showed "trusts this browser".
 - **Evidence so far:** [Linux 2026-11-21](2026-11-21-real-machine-linux.md): pass. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass.
 
 ### RM-37 A confined agent cannot use the node's control socket
@@ -639,13 +651,44 @@ not built: nothing to check.
   It renews itself …"; a renewal itself: none recorded. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass for the days left.
 
 ### RM-41 Any machine can be the hub, with takeover
-not built: nothing to check.
+- **OS:** Linux, macOS, Windows.
+- **Builds:** manual takeover from an export is built (ADR-0086 step 3); continuous standby replication is a later step.
+- **Do:** **disposable machines and hub folders only:** follow the "As built (`agora hub takeover`)" procedure in
+  [the manual takeover design](../design/hub-takeover.md), including its owner-device prerequisites. Take over from the run hub's
+  export on the second machine, then start the new hub and follow its signed record using the commands the takeover prints.
+  The design's partition scenarios specify the separate checks for a returning old hub.
+- **See:** the new hub has a higher signed epoch and its own CA; the nodes follow without stopping their agents. Once the old hub
+  receives the valid newer record, it steps down and refuses further service. Record the export's age: work after that export is
+  outside this manual takeover's copy.
+- **Evidence so far:** built scope and real-process partition scenarios are recorded in [the takeover design](../design/hub-takeover.md)
+  and [ADR-0086](../adr/0086-any-machine-can-be-the-hub-one-authoritative-hub-with-takeover.md). The 2026-12-03 macOS and Windows
+  checklist runs skipped this entry under its obsolete "not built" label; those skips are not a real-machine takeover result.
 
 ### RM-42 Preview an agent's local web server
-not built (schema only): nothing to check.
+- **OS:** Linux, macOS, Windows (the web window).
+- **Builds:** the node, hub and window steps of ADR-0088 are built.
+- **Do:** S1, S2, with a disposable HTTP server on an unused loopback port of at least 1024 on the run's node. Open a Preview pane
+  ([layouts](../manual/layouts.md)), choose its Machine and Port, then Open. Try Reload, Full / Tablet / Phone, Open in a new tab,
+  then Close. The disposable-stack scenario and its prerequisites are in `scripts/e2e-preview.mjs` and `scripts/browser-harness.mjs`.
+- **See:** the server's page appears in the pane, reached through the hub's separate preview origin rather than the node's local port;
+  Close ends that forward. A node's own ports and ports its policy denies are refused, as [the preview rules](../specs/preview.md)
+  specify.
+- **Evidence so far:** the browser scenario is `scripts/e2e-preview.mjs`; the 2026-12-03 macOS and Windows checklist runs skipped this
+  entry under its obsolete "schema only" label, so no result for those real-machine runs is claimed here.
 
 ### RM-43 A structured agent's chat history survives the node, read in pages
-not built: nothing to check.
+- **OS:** Linux, macOS, Windows (the web window and the terminal client).
+- **Builds:** ADR-0089 paging and its terminal-client reader are built (M3.3, 2026-12-01 and 2026-12-02).
+- **Do:** S1, S2; send distinct prompts to `rm-acp`, then do RM-47's node restart and reload the window. For more than one page,
+  follow the disposable-stack scenario in `scripts/e2e-chat-history.mjs` (prerequisites in `scripts/browser-harness.mjs`): its 40 long,
+  numbered turns exceed the live snapshot and one history page. Use Load earlier messages in the window; in the terminal client
+  scroll the chat pane back to its top to request older entries.
+- **See:** the earlier turns remain available once, in order; older pages appear above the current page without moving the reading
+  position. A short conversation has no Load earlier messages button. Continuing the agent's own session is a separate capability
+  from displaying the node's saved transcript.
+- **Evidence so far:** [ADR-0089's build status](../adr/0089-the-chat-history-survives-the-node-and-is-read-in-pages.md) records the
+  writer and both readers; `scripts/e2e-chat-history.mjs` checks browser paging. The Windows 2026-12-03 RM-47 run saw earlier turns
+  after restart, but both 2026-12-03 checklist runs skipped this separate paging entry under its obsolete "not built" label.
 
 ### RM-44 A structured agent's conversation is complete (thinking, tools, plan, effort)
 - **OS:** Linux, macOS, Windows (the window; the terminal client's view is not built).
@@ -676,11 +719,12 @@ not built: nothing to check.
 - **OS:** Linux, macOS, Windows (unconfined agents through a holder of link version 2 or later; Windows since M2.6).
 - **Do:** start `rm-acp`; send `hello`; `agora down`; `agora`; send `hello again`.
 - **See:** the same agent and session, shown running in the window and the terminal client (not "Finished", #907) with the mode
-  and settings it had (#932), not under
-  "Stopped when the machine shut down"; the second prompt is answered; the earlier turns are not shown again (the chat history is in
-  memory until ADR-0089, #931); a confined `rm-acp` (only in a disposable OS account or VM, #900) instead ends with the node and comes back
-  only as the resume policy allows.
-- **Evidence so far:** none for the built steps (the 2026-11-20 run on `blackview` in ADR-0093 "Origin" is the case that led to it).
+  and settings it had (#932), not under "Stopped"; the second prompt is answered; the earlier turns remain available once, in
+  order (RM-43), without replayed duplicates. A confined `rm-acp` (only in a disposable OS account or VM, #900) instead ends with the
+  node and comes back only as the resume policy allows.
+- **Evidence so far:** [macOS 2026-12-03](2026-12-03-real-machine-macos.md), RM-47: the same ACP processes, mode and model kept, next
+  prompt answered, no new divider or duplicate turns; [Windows 2026-12-03](2026-12-03-real-machine-windows.md), RM-47: the same agent
+  and session, settings kept and earlier turns shown after restart.
 
 ### RM-48 A plain terminal shows the agent program running in it
 not built: nothing to check.
@@ -832,17 +876,17 @@ not built (the window says how many files are not shown): nothing to check.
 - **Do:** S1, S2; `agora tui` at 80×24 and at a large size. Open the list, an agent's tab (Enter), its files (`o`) and its changes
   (`r`); answer an approval of `rm-chat` (`ask`): `y` in the list, Alt+Y in the agent's tab (there `y` goes into the draft); resize;
   Ctrl-] back to the list; `s` lists every installed kind (on 0.3.33 only the first 9, #910).
-- **See:** agents named by kind and colour; "<agent> is waiting for you" and "N waiting" while it asks; the tab redraws after a
-  resize; readers say when they wait.
+- **See:** agents named by kind and colour; the requesting row says "Needs you" and the footer says "N need you"; the tab redraws
+  after a resize; readers say when they wait.
 - **Evidence so far:** [macOS 2026-11-14](2026-11-14-macos-confinement-and-terminal-client.md): list, tabs, readers, a real Claude Code
   agent; LAN run L3 (`agora tui` by IP address, fixed). [Windows 2026-11-21](2026-11-21-real-machine-windows.md): pass (a pseudoconsole).
 
 ### RM-60 Desktop app
 - **OS:** Linux, macOS, Windows. Partly built (P7-06); builds are unsigned CI artifacts (`desktop.yml`: the NSIS installer, the disk
   image).
-- **Do:** install the newest `desktop` workflow artifact (it is built on `main` and on pull requests, not on tags: note its commit;
-  unverified); connect it to the run's hub (S1 with `y`) from the same machine and from another on
-  the LAN; on macOS allow the local network when asked.
+- **Do:** install the newest successful, manually started `desktop` workflow artifact (`desktop.yml` runs only through
+  `workflow_dispatch`, not on each push or pull request; record the run's exact commit). Connect it to the run's hub (S1 with `y`)
+  from the same machine and from another on the LAN; on macOS allow the local network when asked.
 - **See:** the app opens the window signed in; it refuses a hub it cannot verify and says so; on macOS it reaches a hub on the LAN.
 - **Evidence so far:** LAN run 2026-11-11, L1 and L2 (lan-test-findings): the macOS app on the LAN and the desktop shell's hub check,
   both fixed. [Windows 2026-11-21](2026-11-21-real-machine-windows.md): the app (unpacked from the 0.3.33 installer, not installed:

@@ -240,14 +240,18 @@ All were sent to agent-113 with their RM numbers.
   window's give list and confirmation cannot tell them apart, the terminal client adds the id ("teal 10") (RM-49).
 - **F8:** the project shows as "proj2" on this machine's agents too: it is named from `rm-two`'s folder, the clone (RM-49).
 - **F9:** the SSH install's failure names a code, not words: "Stopped at step "binary" on rm-ssh: update.signature" (RM-08).
-- **F10:** rm-acp's stopped pane says "Resume continues its conversation", but that kind cannot load a session, so a resume starts a
-  new conversation (RM-20).
+- **F10 (fixed on `main`, da26b72f4):** rm-acp's stopped pane says "Resume continues its conversation", but that kind cannot load a
+  session, so a resume starts a new conversation (RM-20). The fix makes the chat pane say that Resume asks the agent to load its
+  conversation and that an agent that cannot starts a new one; it does not change this run's observed result.
 - **F11:** `agora down` leaves the hub's SSH tunnel running: after the run hub stopped, its `ssh -N … -R 127.0.0.1:17443:…` (started
   by the hub, now with parent 1) and the far side's session were still up and holding the port, until killed by hand (RM-08, found at
   the clean-up). The tunnel's `ssh` is killed only when the hub's `Dialer` is dropped (`crates/agora-hub/src/ssh.rs`, `supervise`);
   a hub ended by a signal does not get there. The next hub start then finds the far port still held (as the 2026-11-09 run saw).
 
 ## Checklist lines out of date (0.3.52)
+
+These observations describe the checklist used for this run. Its wording was corrected on 2026-12-04, including the built
+manual takeover, preview and history checks (RM-41 to RM-43); the skips recorded above remain skips, with no later run claimed here.
 
 - RM-01: Files and Changes are in the Home layout's panes, not in the full-page agent view.
 - RM-05: the Forget dialog's buttons are "Keep" and "Forget <machine>".
