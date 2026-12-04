@@ -56,6 +56,16 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   additive, owner-only, no new port); (b) route these through new hub commands (four or five new people and role commands); (c) leave
   the 4 s window, stated in T109. Unblocks closing T109's last gap.
 
+- **ADR-0086 Amendment D (Proposed 2026-12-04, F2401 (ii) and F2403 (a)): the standby proves the hub continues its copy, and learns the
+  hub's head on the stream.** A hub restored from an older export continues a standby's copy whose log is not its own, and a copy that
+  is following live can never prove how far behind it is (the head comes only at a welcome), so an unattended takeover needs
+  `--accept-unknown-lag` today (495c64263). Proposal: `ReplicaHello.last_event_hash` (8), a hash of the copy's event at its last
+  position that the hub must match or send a snapshot; `ReplicaEvents.head_pos` (2), the hub's head with each events frame; both only
+  when both sides offer `hub.replica.head.v1` (old peers keep today's behaviour). Then the lag is known at the last contact,
+  `--max-behind-positions` bounds a takeover again, and `--accept-unknown-lag` does nothing for such a copy. Options: (a) approve
+  (recommended: additive, closes F2401's events-only case and F2403); (b) keep the interim (a lower bound and the flag) and part (i)'s
+  chain check only. Unblocks the rest of F2401 and F2403.
+
 - **ADR-0049 Amendment B addendum (Proposed 2026-12-04, t-945).** A scoped shared board should show that a card is held even when
   the owner is hidden. Options are (a) add `TaskSnapshot.owner_redacted` (13), `TaskChanged.owner_redacted` (6) and
   `Subscribe.scoped_shared_boards` (4), or (b) reserve a display marker in the owner ID. Recommend (a) to preserve task status and

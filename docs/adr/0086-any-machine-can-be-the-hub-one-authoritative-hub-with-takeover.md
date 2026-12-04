@@ -430,6 +430,62 @@ about 2 s and its audit row, no running hub gives the note and exit 0, and a wro
 
 **Threat model.** T109's "Not covered" sentence becomes covered, with the window above as what remains.
 
+## Amendment D. The standby proves the hub continues its copy, and learns the hub's head on the stream (step 4)
+
+Status: Proposed
+Date: 2026-12-04
+
+Proposed by linux/agent-86 with agent-113's technical agreement, after agent-182's replication audit (F2401 (ii), F2403 (a)). The
+maintainer decides; nothing is built until then. It adds two protocol fields and a capability, so it needs the maintainer's explicit
+OK.
+
+**The gaps.**
+1. *F2401 (ii).* A hub restored from an older export keeps its group and epoch, and continues a standby's copy whenever none of the
+   copy's positions is ahead of its own. The positions between the export and the copy's end then hold events the restored hub never
+   had, and the restored hub's own events at those positions never reach the copy; a takeover from it answers a machine's resend of such
+   an event as a duplicate. 057f6a487 (part (i)) makes the copy refuse a hub whose audit chain diverges from its own, but a restored hub
+   that wrote only events (no audit link past the copy's chain) is not caught (agent-182's f2401 still reproduces).
+2. *F2403 (a).* The standby learns the hub's head only from `ReplicaWelcome`, so a copy following live passes that head within seconds,
+   and how far behind it is can never be proven. 495c64263 (the interim) reports the lag as a lower bound only, and an unattended
+   takeover needs `--accept-unknown-lag`.
+
+**What changes.**
+1. **The copy proves the hub continues it.** `ReplicaHello.last_event_hash = 8` (bytes): SHA-256 over the domain
+   `agora-replica-last-event-v1`, then `after_pos`, the event's producer (length-prefixed), seq, `at_ms` and stored payload, of the
+   event the copy holds at `after_pos` (empty when it holds none). The hub computes the same over its own event at that position. It
+   continues the copy only when they are equal; otherwise (another event there, no event there, or one retention removed) the copy
+   is not a prefix of the hub's log and gets a snapshot, as a copy ahead of the hub does today. The hash covers the producer and seq
+   with the payload, so no separate (pos, producer, seq) triple is needed: field 9, reserved as a spare, stays unused.
+2. **The hub's head comes with the events.** `ReplicaEvents.head_pos = 2`: the hub's last position when it read that page (at least
+   the page's last position). The standby keeps it with when it arrived (the `head` file, as the welcome's head is kept today). With
+   the stream sending each write promptly, the copy's lag at its last contact is `head_pos - committed`, exact up to the stream's
+   latency (target 5 s). The writes that latency holds are what section 8 already counts as lost. An idle hub sends nothing, and the last
+   head stays exact. `ReplicaTable.head_pos = 10` (reserved) is not used: the head concerns events, and the events frames already
+   carry it whenever there are any; the reservation can be released.
+3. **Who checks and who sends: a capability.** Both sides offer `hub.replica.head.v1` in `Hello`. Only when both agreed does the hub
+   check `last_event_hash` and send `head_pos`, and does the standby record in its files that this run's head came on the stream. A
+   proto3 `head_pos` of 0 cannot tell "absent" from "position 0", so the agreement, not the field, says the head is carried.
+4. **Old peers.** An old standby sends no hash and does not offer the capability: the hub continues its copy as today (it cannot check)
+   and sends no head; the old standby keeps today's behaviour. An old hub ignores field 8 and offers no capability: the new standby
+   keeps 495c64263's interim (a lower bound, `--accept-unknown-lag`) for runs against it. Append-only: no field changes meaning.
+5. **The takeover.** For a copy whose last run had the head on the stream, the lag is known (`head_pos - committed` at its last
+   contact): `--max-behind-positions N` is again a bound that lets a takeover through, and `--accept-unknown-lag` does nothing for it.
+   For a copy of a run without it (an old hub, or no run all along since), the interim stays. Once every supported hub has the
+   capability, the flag goes away.
+
+**Not covered, stated.** A restored hub whose event at the copy's last position happens to be byte-identical (the same machine's same
+event) continues the copy rightly, since up to there the logs are the same. A copy that never connected after the hub was restored
+holds no claim to check. The stream's latency stays the lag a takeover can lose.
+
+**Tests.** The hub refuses to continue a copy whose last event differs (agent-182's f2401 with the capability: welcome `snapshot =
+true`, and the copy ends equal to the restored hub's log) and continues one whose hash matches; an old standby without the hash is
+continued as today. Each events frame carries `head_pos` at least its last position. A standby against an old hub keeps the interim. A
+takeover from a copy whose head came on the stream passes `--max-behind-positions` without `--accept-unknown-lag`. Golden fixtures for
+the two fields; `scripts/check-schema.sh`.
+
+**Threat model.** T109's statement that the standby's chain verifies as the hub's extends to the log: a standby continues only a hub
+that proves the copy's last event is its own.
+
 ## 9. Open questions, with the proposed answer
 1. **Automatic or manual takeover first?** Manual first (steps 1 to 4); automatic (step 5) only after the manual path has run for a release and only with three machines.
 2. **Who may promote?** An owner, signing from a device already trusted on that machine; never a member or viewer.
