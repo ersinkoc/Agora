@@ -3281,6 +3281,88 @@ mod tests {
         assert_eq!(got, want);
     }
 
+    /// t-1110: compare both tokens against one in-memory descriptor that grants a read right only to the current user.
+    #[test]
+    fn a_user_only_access_rule_refuses_the_confined_token() {
+        use windows_sys::Win32::Security::{
+            AccessCheck, DuplicateToken, SecurityIdentification, GENERIC_MAPPING,
+        };
+
+        let mut normal = Token(null_mut());
+        // SAFETY: this process's pseudo handle and an out parameter owned by Token on success.
+        assert!(
+            unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE, &mut normal.0) } != 0,
+            "{}",
+            last_error()
+        );
+        let agent = Sid::from_string(&random_sid_string().unwrap()).unwrap();
+        let confined = restricted_token(&agent).unwrap();
+
+        let user = current_user_sid_text().unwrap();
+        let sddl = format!("O:{user}G:{user}D:P(A;;0x1;;;{user})");
+        let mut descriptor = null_mut();
+        // SAFETY: a NUL-terminated SDDL string and a writable descriptor out parameter.
+        assert!(
+            unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    wide(sddl.as_ref()).as_ptr(),
+                    SDDL_REVISION_1,
+                    &mut descriptor,
+                    null_mut(),
+                )
+            } != 0,
+            "{}",
+            last_error()
+        );
+
+        let can_read = |primary| -> io::Result<bool> {
+            let mut identity = Token(null_mut());
+            // SAFETY: a live token with TOKEN_DUPLICATE and a writable output owned by Token on success.
+            if unsafe { DuplicateToken(primary, SecurityIdentification, &mut identity.0) } == 0 {
+                return Err(last_error());
+            }
+            const READ: u32 = 1;
+            let mapping = GENERIC_MAPPING {
+                GenericRead: READ,
+                GenericWrite: 0,
+                GenericExecute: 0,
+                GenericAll: READ,
+            };
+            let mut privileges = [0u32; 16];
+            let mut size = std::mem::size_of_val(&privileges) as u32;
+            let (mut granted, mut allowed) = (0, 0);
+            // SAFETY: the descriptor and identification token live through this call. The aligned privilege buffer and outputs are writable.
+            if unsafe {
+                AccessCheck(
+                    descriptor,
+                    identity.0,
+                    READ,
+                    &mapping,
+                    privileges.as_mut_ptr().cast(),
+                    &mut size,
+                    &mut granted,
+                    &mut allowed,
+                )
+            } == 0
+            {
+                return Err(last_error());
+            }
+            Ok(allowed != 0)
+        };
+        let ordinary_access = can_read(normal.0);
+        let confined_access = can_read(confined.0);
+        // SAFETY: allocated once by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+        unsafe { LocalFree(descriptor) };
+        assert!(
+            ordinary_access.unwrap(),
+            "the user-only rule must allow its owner to read"
+        );
+        assert!(
+            !confined_access.unwrap(),
+            "the user-only rule must refuse the confined token"
+        );
+    }
+
     /// Whether the window station and desktop this process starts agents on hold an entry for `sid`: `(station, desktop)`.
     fn window_entries(sid: &str) -> (bool, bool) {
         let (station, desktop) = own_window_names().unwrap();

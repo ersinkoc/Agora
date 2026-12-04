@@ -383,6 +383,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **CI HKCU read by the confined token, cause unproven (t-1110).** On Windows run `47406773627` at `4888a896f`, the confined CMD
+  token had the restricting groups in [ADR-0050 Amendment C](../adr/0050-windows-agent-confinement.md#amendment-c-2026-12-03-t-817-restricted-in-place-of-the-logon-sid-in-the-restricting-list),
+  but the profile assertion failed. The runner's separate ACL step reported no matching `Everyone` or `Users` entries on the sampled
+  key. Which hive the confined query reached remains unverified.
+
 - **The standby e2e tests run on Unix only** (t-947 4e, agent-113's review): `crates/agora/tests/hub_standby_replica.rs` and
   `crates/agora/tests/hub_takeover_standby.rs` are `#![cfg(unix)]`, because their fake `systemctl` first on `PATH` keeps the real login
   service out of reach. They need a fake for the Windows logon task before they can run on WHITE.
