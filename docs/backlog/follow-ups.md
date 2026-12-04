@@ -16,7 +16,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
   head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
   so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
-- **Replication-state test can time out under parallel load** (F2402 gate, 2026-12-04). On Blackview, `the_replication_state_follows_what_the_attached_standby_holds` timed out once in the default hub suite and passed in isolation and in the four-thread hub suite.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
   and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as

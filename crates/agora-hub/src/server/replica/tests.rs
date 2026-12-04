@@ -609,6 +609,19 @@ async fn the_replication_state_follows_what_the_attached_standby_holds() {
     s.ack(holding(pos0)).await;
     eventually("the standby attached", || r.attached()).await;
     assert_eq!(r.held_pos(), Some(pos0));
+    // The hub records the standby's state as its own event at the conversation's next tick (t-947 4d-4). Waited for and acknowledged as
+    // a standby would, so the rounds below hold only what the test adds (a loaded machine let that event into them).
+    eventually("the standby's state recorded", || {
+        hub.view().0.standby_following.get("laptop").map(|s| s.0)
+            == Some(v1::StandbyFollowing::UpToDate as i32)
+    })
+    .await;
+    let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+    let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+    let pos0 = events.events.last().map_or(0, |e| e.pos);
+    assert!(pos0 > max_of(&copy, "SELECT MAX(pos) FROM events"));
+    s.ack(holding(pos0)).await;
+    eventually("the state's event held", || r.held_pos() == Some(pos0)).await;
     // A flush with nothing new in its round: held as soon as the round is out.
     let g = r.flush();
     assert_eq!(
