@@ -4,7 +4,8 @@ An agent session (Claude Code) on the macOS machine went through the
 [ten-minute checklist](2026-12-01-macos-desktop-checklist.md) on the desktop app built from `main` at `f74be9a6` (release
 **0.3.52**; the second and third runs, on 2026-12-04, with the shell built from `6c8d8bfec`, whose desktop code is the same and
 has neither t-967 nor the fix for finding 3), packed as `Agora.app` and signed ad hoc. It builds on mac/agent-59's automated t-830 run (build, Clippy and tests on
-0.3.51), which could not drive the app's window.
+0.3.51), which could not drive the app's window. A fourth run, on 2026-12-04 at about 03:15, rechecked the fixes: the hub and its
+page built from `534d3c46e`, and the shell from the code of `534d3c46e` (t-967 and the fixes for findings 4 and 5).
 
 How it was run, and where that differs from a person at a Mac:
 
@@ -43,8 +44,12 @@ How it was run, and where that differs from a person at a Mac:
   - A click on a link in an agent's reply opens nothing (finding 4).
   - After full screen, keys go nowhere until a click (finding 5).
   - A click on a notification does nothing (finding 6).
-- All went to agent-113 for the board. Findings 1 and 2 are fixed by t-967 and finding 3 by `9720525dc`, all three still to be
-  seen in the app. The two wording notes go to the window-polish batch.
+- All went to agent-113 for the board. The two wording notes go to the window-polish batch.
+- **Fixed, and seen fixed in the app in the fourth run:**
+  - findings 1 and 2 by t-967 (`38e21f2b9`);
+  - finding 3 by `9720525dc`;
+  - findings 4 and 5 by `534d3c46e`.
+- Finding 6 is investigated, not fixed: see [follow-ups](../backlog/follow-ups.md).
 
 ## Terminal
 
@@ -55,7 +60,7 @@ How it was run, and where that differs from a person at a Mac:
 | 3 | `にほん` marked shows inline at the cursor, underlined as a composition. Choosing `日本` puts it in once and does not run the line. Not tried: the candidate window's place and the confirming Enter (a real input method). | ok (in part) |
 | 4 | After `seq 1 400`, a two-finger swipe (began, changed, ended) scrolled up through the history, and a typed key brought the view back to the bottom. Momentum could not be seen: WebKit makes its own momentum from the display's frames, and the page got no wheel events from it behind the lock. | ok (in part) |
 | 5 | A drag over a line of output and <kbd>⌘</kbd><kbd>C</kbd> put exactly that text on the clipboard. Two lines on the clipboard, pasted with <kbd>⌘</kbd><kbd>V</kbd>, waited in the line as one paste: nothing ran until Enter, which then ran both. Behind the lock screen neither a drag nor the clipboard had reached the page. | ok |
-| 6 | <kbd>⌃</kbd><kbd>C</kbd> stopped `sleep 30` at once. <kbd>⌥</kbd><kbd>←</kbd> did not move by word in zsh: it printed `;3D` into the line. Finding 3. | no |
+| 6 | <kbd>⌃</kbd><kbd>C</kbd> stopped `sleep 30` at once. <kbd>⌥</kbd><kbd>←</kbd> did not move by word in zsh: it printed `;3D` into the line. Finding 3. Fourth run: in `cat -v`, <kbd>⌥</kbd><kbd>←</kbd> twice and <kbd>⌥</kbd><kbd>→</kbd> once gave `^[b^[b^[f`, the word keys zsh binds. | ok (fixed) |
 
 ## Chat and page
 
@@ -63,8 +68,8 @@ How it was run, and where that differs from a person at a Mac:
 |---|---|---|
 | 7 | In the composer, a word from the input method (`日本語`) did not send; a second Enter sent it. The composer also holds an Enter that comes within 80 ms of the word ending (as WebKit orders it), so it does not send. The real input method's Enter is still to be tried. | ok (in part) |
 | 8 | <kbd>⌘</kbd><kbd>K</kbd> opened the command palette, from the page and from inside the terminal. | ok |
-| 9 | <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd> and <kbd>⌘</kbd><kbd>0</kbd> changed nothing (the page's size and scale stayed the same), and nothing said why. The View menu has only **Toggle Full Screen**, and the window's zoom keys are off (`zoomHotkeysEnabled` is not set). Finding 2. | no |
-| 10 | A link opened by the page with `window.open`, which is how terminal links open, went to `open https://example.org/…`; the app stayed on its own page. A real click on a link in the fake agent's reply reached the link, and nothing opened. Finding 4. | no |
+| 9 | <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd> and <kbd>⌘</kbd><kbd>0</kbd> changed nothing (the page's size and scale stayed the same), and nothing said why. The View menu has only **Toggle Full Screen**, and the window's zoom keys are off (`zoomHotkeysEnabled` is not set). Finding 2. Fourth run: View has **Zoom In ⌘=**, **Zoom Out ⌘-** and **Actual Size ⌘0**. The keys, sent as AppKit routes them and with the terminal focused, and the menu items, changed the page in steps of 10% (1200, then 1090 and 999 CSS pixels wide; 1333 at 90%), and Actual Size went back to 100%. The terminal took the new size (62×31 at 100%, 113×10 at 120%, where the page takes its narrow layout). The zoom stayed across Forget and reconnect, and a restart opened at 100%. | ok (fixed) |
+| 10 | A link opened by the page with `window.open`, which is how terminal links open, went to `open https://example.org/…`; the app stayed on its own page. A real click on a link in the fake agent's reply reached the link, and nothing opened. Finding 4. With the fix, the same click went to `open https://example.org/t395-link` and the window stayed on the hub's page. | ok (fixed) |
 
 ## Menu, keys and window
 
@@ -72,8 +77,8 @@ How it was run, and where that differs from a person at a Mac:
 |---|---|---|
 | 11 | Menu bar: **Agora** (About Agora, Services, Hide Agora ⌘H, Hide Others ⌥⌘H, Quit Agora ⌘Q), **File** (Close Window ⌘W, Close All ⌥⌘W), **Edit** (Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Select All, AutoFill, Dictation, Emoji & Symbols), **View** (Toggle Full Screen ⌃⌘F), **Window** (Minimize ⌘M, Zoom, Close Window, Agora), **Help** (Open in Safe Mode). A binary started outside its bundle names the app menu after the program (`agora-desktop`); the bundle says **Agora**. | ok |
 | 12 | <kbd>⌘</kbd><kbd>M</kbd>, then the app's reopen event, which is the one a Dock click sends: the window came back. <kbd>⌘</kbd><kbd>H</kbd>, then making the app active as <kbd>⌘</kbd><kbd>Tab</kbd> does: back as well. Each time it came back at the same place and size, still connected. | ok |
-| 13 | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> went to full screen and back. The terminal redrew at each size: in full screen the shell's `tput cols; tput lines` said 207 and 60, and after resizing to 900×600 they said 106 and 28. Back from full screen, though, typing went nowhere until a click in the page. Finding 5. | no |
-| 14 | Resized to 900×600 and back. Quitting (the same `terminate:` as <kbd>⌘</kbd><kbd>Q</kbd>, sent as an Apple event) ended the app in 0.1 s. Started again, it opened on the same hub, signed in, without asking. The size was not kept, as expected. Finding 1 is the case where this fails. | ok |
+| 13 | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> went to full screen and back. The terminal redrew at each size: in full screen the shell's `tput cols; tput lines` said 207 and 60, and after resizing to 900×600 they said 106 and 28. Back from full screen, though, typing went nowhere until a click in the page. Finding 5. With the fix, six turns in and out of full screen (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> and the window's own toggle) each left the keys working in the terminal, and the composer kept its focus too. | ok (fixed) |
+| 14 | Resized to 900×600 and back. Quitting (the same `terminate:` as <kbd>⌘</kbd><kbd>Q</kbd>, sent as an Apple event) ended the app in 0.1 s. Started again, it opened on the same hub, signed in, without asking. The size was not kept, as expected. Finding 1 is the case where this fails. Fourth run, with its saved port held by another program: the app opened on a new port for that run (signed out there, as a new origin is) and kept the saved port in `hub.json`. With the port free again, the next start was back on it, signed in. | ok |
 | 15 | Help → **Open in Safe Mode** ended the app and macOS started it again with `--safe`. Started with `--safe`, the page's address has `?safe`, and the page says "Safe mode: no plugins, the built-in theme." with **Leave safe mode**. At 1200×800 that notice covers the composer's hint and its send button. | ok |
 
 ## Notifications
@@ -135,6 +140,10 @@ Notes, no change asked:
   the person knows by that name.
 - The home page's project filter says "1 machine(s)" (`filter-project-machines` in `locales/en/web.ftl`), without Fluent's plural.
 - Safe mode's notice covers the composer's hint and send button at 1200×800 (row 15).
+- At 120% the page is 999 CSS pixels wide and takes its narrow layout. There, an open **Needs you** panel lies over the right part of the
+  agent list and the terminal, which keep their full width under it (the terminal stays 113 columns wide); closing the panel shows
+  them. The same holds in a browser window that narrow.
+- The shell's Forget is granted to its connect screen, but no screen offers it; the fourth run called it from that screen's script.
 
 ## Screenshots
 
@@ -143,20 +152,19 @@ WebKit's own snapshots of the page.
   [a Japanese word being composed (row 3)](../screenshots/t395-desktop-ime-light.png),
   [the command palette (row 8)](../screenshots/t395-desktop-palette-light.png),
   [the terminal in full screen (row 13)](../screenshots/t395-desktop-fullscreen-light.png),
-  [safe mode (row 15)](../screenshots/t395-desktop-safe-mode-light.png).
+  [safe mode (row 15)](../screenshots/t395-desktop-safe-mode-light.png),
+  [zoom at 120%, with finding 3's fix in `cat -v` (rows 6 and 9)](../screenshots/t395-desktop-zoom-light.png).
 - Dark theme: [the terminal, with the stray `3DX` of finding 3 above](../screenshots/t395-desktop-terminal-dark.png),
-  [the command palette](../screenshots/t395-desktop-palette-dark.png).
+  [the command palette](../screenshots/t395-desktop-palette-dark.png),
+  [zoom at 120% (row 9)](../screenshots/t395-desktop-zoom-dark.png).
 
 ## Still to do
 
-After t-967's port and native zoom fixes land, check **View → Zoom In, Zoom Out, Actual Size** and
-<kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>, <kbd>⌘</kbd><kbd>0</kbd> in the app on the unlocked Mac. The code review and
-Rust tests do not establish native shortcut delivery, menu activation or the terminal's redraw at the new size. Record the result
-in both themes. Zoom should stay across Forget and reconnect and return to 100% after a restart. The shifted <kbd>⌘</kbd><kbd>+</kbd>
-alias and focus-aware zoom keys on Windows/Linux are deferred; those systems use View without taking Control keys from terminals.
+t-967's zoom and saved port, and the fixes for findings 3 to 5, were seen in the app in the fourth run (rows 6, 9, 10, 13 and 14).
+The shifted <kbd>⌘</kbd><kbd>+</kbd> alias and focus-aware zoom keys on Windows/Linux are deferred; those systems use View without
+taking Control keys from terminals.
 
-At an unlocked Mac, with an app built after t-967 and `9720525dc`:
+Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
 - momentum on a real trackpad (row 4);
-- <kbd>⌥</kbd><kbd>←</kbd> / <kbd>⌥</kbd><kbd>→</kbd> moving by word (finding 3);
-- findings 4 to 6 once fixed.
+- a click on a notification's banner while it is still on screen (finding 6, follow-ups).
