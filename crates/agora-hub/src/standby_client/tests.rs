@@ -862,6 +862,102 @@ fn a_table_with_a_wrong_digest_leaves_the_copy_unchanged() {
     assert_eq!(keys, vec!["keep".to_string()]);
 }
 
+/// A producer's numbering moves with its streamed events in the copy (one upsert per producer and batch), and a feed round never
+/// lowers it: two rounds, the second with a lower number, leave the copy not diverged and the numbering at the highest (the drill: a copy
+/// taken over with a numbering behind its events took a machine's resent numbers as new and failed on them).
+#[test]
+fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
+    let dir = Scratch::new("producers");
+    let mut copy = copy_in(&dir.0.join("c"));
+    let last = |copy: &Copy, p: &str| -> Option<i64> {
+        copy.store_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT last_seq FROM producers WHERE producer = ?1",
+                [p],
+                |r| r.get(0),
+            )
+            .ok()
+    };
+    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents { events: e };
+    assert_eq!(
+        copy.events(&events(vec![
+            event(1, "n1", 1),
+            event(2, "n1", 2),
+            event(3, "n2", 1),
+            event(4, "n1", 3)
+        ]))
+        .unwrap(),
+        Ok(())
+    );
+    assert_eq!((last(&copy, "n1"), last(&copy, "n2")), (Some(3), Some(1)));
+    // The hub's producers table as it read it a round ago, and its digest (from a store holding just those rows).
+    let round = |copy: &Copy, rows: &[(&str, i64)]| -> v1::ReplicaTable {
+        let hub = Scratch::new(&format!(
+            "producers-hub-{}",
+            rows.len() + rows[0].1 as usize
+        ));
+        let store = crate::store::SqliteStore::open(&hub.0.join("hub.db")).unwrap();
+        let conn = store.lock().unwrap();
+        for (p, s) in rows {
+            conn.execute(
+                "INSERT INTO producers (producer, last_seq) VALUES (?1, ?2)",
+                rusqlite::params![p, s],
+            )
+            .unwrap();
+        }
+        let f = crate::replica::read_table(&conn, "producers").unwrap();
+        let columns = {
+            let c = copy.store_ref().unwrap().lock().unwrap();
+            crate::replica::columns(&c, "producers").unwrap()
+        };
+        assert_eq!(f.columns, columns);
+        v1::ReplicaTable {
+            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            feed_seq: 1,
+            name: "producers".into(),
+            digest: f.digest,
+            columns: f.columns,
+            rows: f.rows,
+            append: false,
+            last: true,
+        }
+    };
+    let t = round(&copy, &[("n1", 2), ("n2", 1)]);
+    assert_eq!(copy.table(t).unwrap(), Ok(true), "not diverged");
+    assert_eq!((last(&copy, "n1"), last(&copy, "n2")), (Some(3), Some(1)));
+    let t = round(&copy, &[("n1", 1)]);
+    assert_eq!(copy.table(t).unwrap(), Ok(true), "not diverged");
+    assert_eq!(
+        (last(&copy, "n1"), last(&copy, "n2")),
+        (Some(3), Some(1)),
+        "a lower round lowers nothing and drops nothing"
+    );
+    let t = round(&copy, &[("n1", 9), ("n2", 1)]);
+    assert_eq!(copy.table(t).unwrap(), Ok(true));
+    assert_eq!(last(&copy, "n1"), Some(9), "a higher one raises it");
+    // A producer the hub dropped, with no events in the copy, stays dropped (agent-113's review).
+    copy.store_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO producers (producer, last_seq) VALUES ('gone', 5)",
+            [],
+        )
+        .unwrap();
+    let t = round(&copy, &[("n1", 9), ("n2", 1)]);
+    assert_eq!(copy.table(t).unwrap(), Ok(true));
+    assert_eq!(
+        last(&copy, "gone"),
+        None,
+        "a dropped producer without events stays dropped"
+    );
+    assert_eq!((last(&copy, "n1"), last(&copy, "n2")), (Some(9), Some(1)));
+}
+
 /// What a hub can make the copy hold is bounded: a table's parts past the limit, a snapshot larger than allowed or than the free space
 /// leaves room for, one that grows past its size or changes it; each refused, and nothing of it kept (agent-113's review).
 #[test]

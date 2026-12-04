@@ -589,11 +589,32 @@ impl Copy {
         {
             let mut conn = self.store()?.lock()?;
             let tx = crate::store::write_tx(&mut conn)?;
+            // A producer's numbering never goes down in the copy (agent-113's ruling): the events streamed since the hub read this
+            // table may have raised it past the rows sent. What the copy held is kept to raise them again below.
+            let held: Vec<(String, i64)> = if p.name == "producers" {
+                tx.prepare("SELECT producer, last_seq FROM producers")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?
+            } else {
+                Vec::new()
+            };
             tx.execute(&format!("DELETE FROM {}", quoted(&p.name)), [])?;
             insert_rows(&tx, &p.name, &p.columns, &p.rows)?;
-            // Checked before the commit: a table whose digest does not match is never kept (the transaction rolls back).
+            // Checked before the commit, on exactly the hub's rows: a table whose digest does not match is never kept (the transaction
+            // rolls back).
             if replica::table_digest(&tx, &p.name)? != t.digest {
                 return Ok(Err(Problem::Digest(p.name)));
+            }
+            // Then raised, never lowered: a producer in the rows sent, or one with events in the copy (agent-113's review: a row the
+            // hub removed, with nothing behind it here, stays removed). Nothing compares the copy's own table with the hub's later: the
+            // hub sends a table when its own digest changes, and the copy checks only the rows sent, as above.
+            for (producer, last_seq) in held {
+                tx.execute(
+                    "INSERT INTO producers (producer, last_seq) SELECT ?1, ?2
+                     WHERE EXISTS (SELECT 1 FROM producers WHERE producer = ?1) OR EXISTS (SELECT 1 FROM events WHERE producer = ?1)
+                     ON CONFLICT(producer) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
+                    rusqlite::params![producer, last_seq],
+                )?;
             }
             tx.commit()?;
         }

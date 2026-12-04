@@ -99,6 +99,15 @@ struct Machine {
     laptop: PathBuf,
 }
 
+/// A failed test still ends the standby role it started (its supervisor is no child of the test's): `agora down` in the scratch home.
+impl Drop for Machine {
+    fn drop(&mut self) {
+        if self.laptop.exists() {
+            let _ = self.agora(&["down"]);
+        }
+    }
+}
+
 impl Machine {
     /// A command on the standby machine, with no login service anywhere.
     fn agora(&self, args: &[&str]) -> (bool, String) {

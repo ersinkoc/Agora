@@ -982,6 +982,7 @@ impl SqliteStore {
                 r.get::<_, i64>(0)
             })
             .map(to_u64)?;
+        let mut top: std::collections::BTreeMap<&str, i64> = std::collections::BTreeMap::new();
         for e in events {
             if e.pos != last.saturating_add(1) {
                 return Ok(Err(ReplicaRefusal::NotNext {
@@ -1007,7 +1008,20 @@ impl SqliteStore {
                 "INSERT INTO events (pos, producer, seq, at_ms, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![to_i64(e.pos)?, e.producer, to_i64(e.seq)?, to_i64(e.at_ms)?, e.payload],
             )?;
+            let seq = to_i64(e.seq)?;
+            top.entry(e.producer.as_str())
+                .and_modify(|s| *s = (*s).max(seq))
+                .or_insert(seq);
             last = e.pos;
+        }
+        // Each producer's numbering moves with its events, in the same transaction, as the hub's own appends do: once per producer in
+        // the batch, never lowered (a copy taken over must not accept a machine's old numbers as new; the drill found it).
+        for (producer, seq) in top {
+            tx.execute(
+                "INSERT INTO producers (producer, last_seq) VALUES (?1, ?2)
+                 ON CONFLICT(producer) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
+                params![producer, seq],
+            )?;
         }
         tx.commit()?;
         Ok(Ok(last))
@@ -1257,11 +1271,25 @@ pub fn copy_for_import(src: &Path, out: &Path) -> Result<(), StoreError> {
         .map_err(StoreError::from)
         .and_then(|_| {
             check_import(out).map_err(|r| StoreError(format!("the copy is refused: {r:?}")))
-        });
+        })
+        .and_then(|()| repair_producers(out));
     if copied.is_err() {
         let _ = std::fs::remove_file(out);
     }
     copied
+}
+
+/// ADR-0086 step 4 (the drill): raises each producer's numbering to at least the highest number its events hold, never lowers it. A
+/// standby's copy made before `append_replica` kept the numbering could hold events past it; a hub opened on such a copy would take a
+/// machine's resent numbers as new and fail on them. Never derived from the events alone: retention prunes old events, so a quiet
+/// producer's highest event can be below its numbering.
+fn repair_producers(path: &Path) -> Result<(), StoreError> {
+    Connection::open(path)?.execute(
+        "INSERT INTO producers (producer, last_seq) SELECT producer, MAX(seq) FROM events WHERE true GROUP BY producer
+         ON CONFLICT(producer) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
+        [],
+    )?;
+    Ok(())
 }
 
 /// ADR-0086 step 1: whether the hub database at `path` holds state worth keeping (an event, a person or a machine). Read only; a file
@@ -2335,6 +2363,45 @@ mod tests {
             check_import(&newer),
             Err(ImportRefusal::Newer(SCHEMA_VERSION + 1))
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0086 step 4 (the drill): a copy whose producers' numbering fell behind its events (a standby's copy made before
+    /// `append_replica` kept it) is raised at import to the highest number each producer's events hold, and never lowered: a quiet
+    /// producer whose old events retention pruned keeps its numbering.
+    #[test]
+    fn an_import_raises_a_numbering_behind_its_events_and_never_lowers_one() {
+        let d = tmpdir("import-producers");
+        let src = d.join("hub.db");
+        drop(SqliteStore::open(&src).unwrap());
+        {
+            let conn = Connection::open(&src).unwrap();
+            conn.execute_batch(
+                "INSERT INTO events (producer, seq, at_ms, payload) VALUES ('n1', 1, 1, X''), ('n1', 2, 1, X''), ('n1', 3, 1, X''),
+                     ('quiet', 4, 1, X''), ('fresh', 1, 1, X'');
+                 INSERT INTO producers (producer, last_seq) VALUES ('n1', 1), ('quiet', 9);",
+            )
+            .unwrap();
+        }
+        let out = d.join("copy.db");
+        copy_for_import(&src, &out).unwrap();
+        let conn = Connection::open(&out).unwrap();
+        let last = |p: &str| -> i64 {
+            conn.query_row(
+                "SELECT last_seq FROM producers WHERE producer = ?1",
+                [p],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(last("n1"), 3, "raised to its events");
+        assert_eq!(last("quiet"), 9, "never lowered");
+        assert_eq!(
+            last("fresh"),
+            1,
+            "a producer with events and no numbering gets one"
+        );
+        drop(conn);
         let _ = std::fs::remove_dir_all(&d);
     }
 
