@@ -1974,6 +1974,8 @@ machine-away-agents = { $count ->
 }
 machine-away-explain = They keep going on { $name }. What they did appears here when it connects again.
 machine-not-back = Not coming back?
+machine-local-network-title = macOS may be keeping { $name } off the local network
+machine-local-network-explain = It has not come back since it restarted to update. On that Mac, allow “agora” in System Settings › Privacy & Security › Local Network, then restart Agora on that Mac.
 machine-clean-up = Clean up workspaces
 fleet-update-open = Update machines…
 fleet-update-title = { $count ->

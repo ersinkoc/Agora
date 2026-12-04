@@ -583,8 +583,12 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
 
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).
-- t-601: after a hub-driven update on macOS, an ad hoc signed node that lost the Local Network permission says so only in `agora status`
-  (`status-node-link-unreachable-macos`); the window should say it too once the node is linked again (mac/agent-40's answer, 2026-12-01).
+- t-601 B (deferred): a node that was cut off (`link.unreachable`, macOS Local Network) could say so when it links again (the outage's
+  code and length), so the window can explain a past gap. A new hello field or event: ADR and schema first. Low value once the link is
+  back; the window's hint (below) covers the time it matters.
+- t-601: the window's Local Network hint (a Mac out of reach after `restarting` into an update) needs that stage seen live. A window
+  opened or reloaded after the restart shows the plain Offline card: the hub keeps no update progress in its projection or `Snapshot`.
+  No protocol for it until it is needed.
 - M7.8 (2026-12-02): the first real update of each OS from a published release, through the window, once the release after 0.3.50 is
   cut (the rehearsal used test keys and loopback): on macOS whether an ad hoc program swapped in asks for Local Network again on a LAN
   hub address; a put-back is reported only by programs from that release on.

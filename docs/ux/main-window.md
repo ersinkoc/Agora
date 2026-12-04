@@ -168,6 +168,14 @@ plain words, a put-back, a release the hub no longer keeps, or, when the hub run
 node would refuse for its size (a manifest over 64 KiB, a program over 200 MiB) is never offered. Screens:
 `screens/machine-update-{dark,light}.png`, `screens/machine-update-sent-{dark,light}.png`.
 
+**A Mac that does not come back** (t-601): a new Agora program on a Mac may need macOS's Local Network permission again, and until it
+has it the machine cannot reach a hub on the local network, so it says nothing. The window only infers it: a Mac that is out of reach,
+whose last word was *restarting* into a version it has not come back with, for longer than the supervisor's start wait plus 30 s
+(90 s). Its card, and the update dialog when it is open, then say "macOS may be keeping it off the local network" and where to allow
+"agora" (System Settings › Privacy & Security › Local Network), then to restart Agora on that Mac. It goes as soon as the machine is
+back. A window opened after the restart knows no stage (the hub's snapshot carries none), so it shows the plain offline card. Screens:
+`screens/machine-local-network-{dark,light}.png` (the demo machines page with `?demo-update&demo-lan`).
+
 **Updates itself** (t-645 step 4): a machine whose settings say `update.auto` shows one short line on its card under its gauges:
 "Updates itself (Stable)", or, set but doing nothing, why ("that is not the channel it follows", "it does not run as a service that
 restarts into an update", "its settings file could not be read"), and how its latest update by itself goes ("Updating itself to X…",

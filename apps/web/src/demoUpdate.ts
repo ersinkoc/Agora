@@ -5,6 +5,8 @@ import type { UpdateActions } from './net/nodeUpdate';
 import type { MachineModel } from './net/view';
 
 export const demoUpdate = () => { try { return new URLSearchParams(location.search).has('demo-update'); } catch { return false; } };
+/** t-601, with `?demo-lan` as well: one more Mac, out of reach for two and a half minutes since its update said `restarting`. */
+const demoLan = () => { try { return new URLSearchParams(location.search).has('demo-lan'); } catch { return false; } };
 
 const TARGETS: Record<string, string> = { linux: 'x86_64-unknown-linux-gnu', macos: 'aarch64-apple-darwin', windows: 'x86_64-pc-windows-msvc' };
 
@@ -17,7 +19,14 @@ export function withDemoUpdates(ms: readonly MachineModel[]): MachineModel[] {
     const auto = i === 0 ? { updateAuto: 'stable' } : i === 1 ? { updateAuto: 'stable', updateAutoOff: 'supervisor' } : {};
     i += 1;
     return { ...m, build: '0.3.49', takesUpdates: true, releaseTarget: TARGETS[m.os], updateChannel: 'stable', ...auto };
-  });
+  }).concat(demoLan() ? [lanMac(Date.now())] : []);
+}
+
+/** The Mac `?demo-lan` adds: it restarted into 0.3.50 and has not come back (the window's Local Network hint, t-601). */
+function lanMac(now: number): MachineModel {
+  const atMs = now - 150_000;
+  return { id: 'studio', name: 'Studio Mac', os: 'macos', online: false, agentsRunning: 1, lastSeenMs: atMs, build: '0.3.49', takesUpdates: true,
+    releaseTarget: TARGETS.macos, updateChannel: 'stable', update: { version: '0.3.50', stage: 'restarting', code: '', atMs } };
 }
 
 const enc = new TextEncoder();

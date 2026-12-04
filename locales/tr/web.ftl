@@ -1915,6 +1915,8 @@ machine-away-agents = { $count ->
 }
 machine-away-explain = { $name } üzerinde çalışmaya devam ederler. Yaptıkları, makine yeniden bağlandığında burada görünür.
 machine-not-back = Geri gelmeyecek mi?
+machine-local-network-title = macOS, { $name } makinesini yerel ağdan uzak tutuyor olabilir
+machine-local-network-explain = Güncellemek için yeniden başladığından beri geri gelmedi. O Mac'te Sistem Ayarları › Gizlilik ve Güvenlik › Yerel Ağ'da “agora”ya izin verin, sonra o Mac'te Agora'yı yeniden başlatın.
 machine-clean-up = Çalışma alanlarını temizle
 fleet-update-open = Makineleri güncelle…
 fleet-update-title = { $count ->

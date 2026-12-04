@@ -163,3 +163,21 @@ export interface UpdateActions {
 export function updatable(m: MachineModel): boolean {
   return m.online && !!m.takesUpdates && !!m.releaseTarget && !!m.updateChannel && !!m.build && versionShape(m.build);
 }
+
+/** How long the supervisor waits for a new release to start before it puts the previous one back (`UPDATE_START_WAIT` in
+ *  `crates/agora/src/supervise.rs`): change both together. */
+export const UPDATE_START_WAIT_MS = 60_000;
+
+/** t-601: how long a Mac may stay out of reach after its update said `restarting` before the window says why that may be: the
+ *  supervisor's start wait, then a margin for the new release to reach the hub. */
+export const LOCAL_NETWORK_HINT_AFTER_MS = UPDATE_START_WAIT_MS + 30_000;
+
+/** t-601: whether to tell the person that macOS may be keeping a Mac off the local network. A new Agora program on a Mac may need the
+ *  Local Network permission again, and until it has it the machine cannot reach a hub on the local network, so it says nothing more. The
+ *  window only infers it: a Mac, out of reach, whose last word was `restarting` into a version it has not come back with, for longer than
+ *  [`LOCAL_NETWORK_HINT_AFTER_MS`]. Pure: `nowMs` is the window's clock. */
+export function localNetworkHint(m: Pick<MachineModel, 'os' | 'online' | 'build' | 'update'>, nowMs: number): boolean {
+  const u = m.update;
+  return m.os === 'macos' && !m.online && u?.stage === 'restarting' && m.build !== u.version
+    && nowMs - u.atMs >= LOCAL_NETWORK_HINT_AFTER_MS;
+}

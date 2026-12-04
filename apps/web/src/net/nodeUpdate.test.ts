@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES, channelOf, compareVersions, nodeUpdateMessage, offerFor, signUpdate, updatable, updateErrorKey, versionShape } from './nodeUpdate';
+import { LOCAL_NETWORK_HINT_AFTER_MS, MAX_MANIFEST_BYTES, MAX_PROGRAM_BYTES, channelOf, compareVersions, localNetworkHint, nodeUpdateMessage, offerFor, signUpdate, updatable, updateErrorKey, versionShape } from './nodeUpdate';
 import { toHex } from './approval';
 
 interface Case {
@@ -87,5 +87,39 @@ describe('node updates (ADR-0019 Amendment A)', () => {
     for (const over of [{ online: false }, { takesUpdates: false }, { releaseTarget: '' }, { updateChannel: '' }, { build: 'dev' }]) {
       expect(updatable({ ...m, ...over }), JSON.stringify(over)).toBe(false);
     }
+  });
+
+  // t-601: a Mac that stays out of reach after restarting into an update may lack the Local Network permission.
+  describe('the Local Network hint', () => {
+    const at = 1_000_000;
+    const mac = { os: 'macos', online: false, build: '0.3.52', update: { version: '0.3.53', stage: 'restarting', code: '', atMs: at } };
+    const later = at + LOCAL_NETWORK_HINT_AFTER_MS;
+
+    it('shows for a Mac still out of reach after restarting into an update, once the wait is over', () => {
+      expect(localNetworkHint(mac, later)).toBe(true);
+      expect(localNetworkHint(mac, later + 3_600_000)).toBe(true);
+    });
+
+    it('waits for the supervisor start check and its margin', () => {
+      expect(LOCAL_NETWORK_HINT_AFTER_MS).toBe(90_000);
+      expect(localNetworkHint(mac, later - 1)).toBe(false);
+      expect(localNetworkHint(mac, at)).toBe(false);
+    });
+
+    it('is only for a Mac', () => {
+      for (const os of ['linux', 'windows', '']) expect(localNetworkHint({ ...mac, os }, later), os).toBe(false);
+    });
+
+    it('goes once the machine is back, also when it came back with the new version and left again', () => {
+      expect(localNetworkHint({ ...mac, online: true }, later)).toBe(false);
+      expect(localNetworkHint({ ...mac, build: '0.3.53' }, later)).toBe(false);
+    });
+
+    it('needs the machine to have said it was restarting', () => {
+      expect(localNetworkHint({ ...mac, update: undefined }, later)).toBe(false);
+      for (const stage of ['downloading', 'verifying', 'done', 'refused', 'put_back']) {
+        expect(localNetworkHint({ ...mac, update: { ...mac.update, stage } }, later), stage).toBe(false);
+      }
+    });
   });
 });

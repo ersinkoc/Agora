@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
-import { compareVersions, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { compareVersions, localNetworkHint, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import type { MachineModel } from '../net/view';
 import { Icon } from './Icon';
 import { Button } from './kit';
@@ -75,6 +75,15 @@ export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions,
         : t(`machine-update-stage-${(progress?.stage ?? 'sent').replace('_', '-')}`);
   // Away while it restarts is expected; before that, the machine went out of reach with the update asked.
   const away = sent && !machine.online && !updated && !refused && progress?.stage !== 'restarting';
+  // t-601: a Mac that stays away after `restarting` may lack the Local Network permission. The clock ticks only while that can still come.
+  const restartingAway = sent && !machine.online && progress?.stage === 'restarting';
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!restartingAway) return;
+    const id = setInterval(() => setNow(Date.now()), 5000);
+    return () => clearInterval(id);
+  }, [restartingAway]);
+  const localNetwork = restartingAway && localNetworkHint({ ...machine, update: progress }, now);
   return (
     <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
       <Dialog.Portal>
@@ -105,6 +114,10 @@ export function MachineUpdate({ machine, offer, hubVersion, hubMachine, actions,
             : hubMachine === undefined && <p className="muted m-0">{t('machine-update-hub-note', { version: offer.version })}</p>}
           {sent && <p role={refused ? 'alert' : 'status'} className={refused ? 'm-0 text-danger' : 'm-0'}>{stageText}</p>}
           {away && <p className="muted m-0">{t('machine-update-away')}</p>}
+          {localNetwork && <div className="grid gap-1">
+            <p className="m-0 font-medium">{t('machine-local-network-title', { name: isolated(machine.name) })}</p>
+            <p className="muted m-0">{t('machine-local-network-explain')}</p>
+          </div>}
           {failure && <p role="alert" className="m-0 text-danger">{failureText(failure)}</p>}
           {stale && <p className="muted m-0">{t('machine-update-stale')}</p>}
           <div className="flex flex-wrap justify-end gap-2">

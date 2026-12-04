@@ -1,0 +1,1 @@
+- When a Mac does not come back after restarting into an update, its card (and the update dialog) says macOS may be keeping it off the local network, and where to allow Agora there.

@@ -47,6 +47,17 @@ for (const scheme of ['dark', 'light']) {
   await fleet.getByText('Waiting for its turn.').first().waitFor({ timeout: 5000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(out, `fleet-update-running-${scheme}.png`) });
+  // t-601: a Mac that has not come back from restarting into an update (`?demo-lan`): its card says macOS may be keeping it off the
+  // local network.
+  await page.goto(`${base}?demo-update&demo-lan#/machines`);
+  await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  await page.keyboard.press('Escape');
+  const lanCard = page.locator('#machine-studio');
+  await lanCard.getByText(/macOS may be keeping .*Studio Mac.* off the local network/).waitFor({ timeout: 15000 });
+  await lanCard.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(300);
+  await lanCard.screenshot({ path: join(out, `machine-local-network-${scheme}.png`) });
   await ctx.close();
 }
 await browser.close();

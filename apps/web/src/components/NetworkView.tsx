@@ -7,7 +7,7 @@ import { canCleanWorkspaces } from '../net/workspaces';
 import { WorkspaceCleanup, type WorkspaceActions } from './WorkspaceCleanup';
 import { FleetUpdate } from './FleetUpdate';
 import { MachineUpdate } from './MachineUpdate';
-import { offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
+import { localNetworkHint, offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
 import { Menu, type MenuItem } from '../layout/Menu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
@@ -237,6 +237,10 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       </div>
     </> : <>
       {m.machine && <MachineGauges figures={m.machine} online={false} now={now} />}
+      {/* t-601: a Mac that has not come back from restarting into an update may lack the Local Network permission; the window can only guess. */}
+      {localNetworkHint(m, now) && <Callout tone="info" icon="warn" title={t('machine-local-network-title', { name: isolated(m.name) })}>
+        <span className="text-xs">{t('machine-local-network-explain')}</span>
+      </Callout>}
       {/* Offline is not finished: what ran there keeps running (nodes are autonomous) and reports back when the machine connects. */}
       {m.agentsRunning > 0 && <Callout tone="info" icon="clock" title={t('machine-away-agents', { count: m.agentsRunning })}>
         <span className="text-xs">{t('machine-away-explain', { name: isolated(m.name) })}</span>
