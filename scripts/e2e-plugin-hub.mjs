@@ -31,6 +31,9 @@ try {
   stack = await startStack({ ...(process.env.AGORA_BIN ? { binary: process.env.AGORA_BIN } : {}) });
   const { page, run, hubDir, work, proj, errors } = stack;
   page.setDefaultTimeout(15000);
+  // The window's console errors and warnings, for a failure's message (a frame's CSP notice about `webrtc` is left out: every frame says it).
+  const consoleLines = [];
+  page.on('console', (m) => { if ((m.type() === 'error' || m.type() === 'warning') && !m.text().includes("directive 'webrtc'")) consoleLines.push(`${m.type()}: ${m.text().slice(0, 200)}`); });
   run(['agent', 'start', 'shell', '--cwd', proj]);
   const file = join(work, 'sample-agents.json');
   writeFileSync(file, pack(join(root, 'apps/web/plugins/sample')));
@@ -64,11 +67,23 @@ try {
   await page.locator('input[data-cap="agents.read"]').check();
   await page.locator('[data-plugin-save]').click();
   await row.getByText('It sees one thing you allowed').waitFor();
+  const granted = (await row.innerText()).replace(/\s+/g, ' ');
   await done();
+  // The frame itself first (CI run 47248835085: the dialog said it was allowed, and in 30 s no frame came): when it does not come, the
+  // failure says what the pane shows instead (the unknown-panel placeholder, a stopped frame), what the dialog said, the layout and the
+  // window's errors, so the next one can be told apart.
+  const shown = page.locator('iframe[data-plugin-frame="sample-agents"]');
+  await shown.waitFor({ timeout: 15000 }).catch(async (e) => {
+    const pane = (await page.locator('[data-layout-root]').innerText().catch(() => '?')).replace(/\s+/g, ' ').slice(0, 400);
+    const stopped = await page.locator('[data-plugin-stopped]').count();
+    const kept = await page.evaluate(() => localStorage.getItem('agora.workspace.v1'));
+    throw new Error(`${e.message.split('\n')[0]}; the pane: ${pane}; stopped frames: ${stopped}; the dialog said: ${granted}; the layout: ${kept}; `
+      + `console: ${consoleLines.slice(-10).join(' | ') || 'nothing'}; page errors: ${errors.join('; ') || 'none'}`);
+  });
   const frame = page.frameLocator('iframe[data-plugin-frame="sample-agents"]');
   await frame.locator('li').first().waitFor({ timeout: 15000 }).catch(() => {});
   const rows = await frame.locator('li').count();
-  const dev = await page.locator('iframe[data-plugin-frame="sample-agents"]').getAttribute('data-plugin-dev');
+  const dev = await shown.getAttribute('data-plugin-dev');
   check(rows > 0 && dev === null, `once shown, its pane draws the real agents (${rows}), not marked development`);
 
   // The grant is the hub's, not this browser's: a reload draws it at once, and nothing about it is in this browser's storage.
