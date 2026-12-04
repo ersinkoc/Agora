@@ -211,6 +211,16 @@ them; row 20 reads what they do to a line in the default zsh (`/etc/zshrc`, `TER
 nor **File → Close Window** reached the window. The shell does not handle a window's close, so by the code the app ends with its
 window rather than staying in the Dock; that is for the person to see.
 
+## Performance gates (2026-12-04, seventh run)
+
+The app's start and idle use were measured in a release build from `aa40f2361`: [performance.md, "The desktop app on macOS"](../design/performance.md#the-desktop-app-on-macos-m25-performance-gates-2026-12-04).
+- The first useful paint came 420 ms after launch with the web cache (worst 445 ms), and 443 ms without it (worst 448 ms). The budget
+  is 500 ms and 1.5 s: ok.
+- Idle, the app and its WebKit processes used 0.55% of a core with one pane and 0.50% with six (worst 0.73%). They held 413 MB and
+  475 MB resident, added up.
+- Seen in the six-pane screenshot: in a pane about 355 px wide and 345 px tall, a chat's message box is taller than the room left to it.
+  It reaches over the bar of the pane below, and the line above it ("Nothing said yet") is cut under the state chip. Sent to agent-113.
+
 ## Screenshots
 
 WebKit's own snapshots of the page.

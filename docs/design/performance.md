@@ -153,6 +153,45 @@ are tracked on #1150.
 Not measured yet: binary size with web assets and process start (exec) in the cold-start figure. Real-browser frame times with
 many panes (M1.3) are in "Many panes in a real browser" below.
 
+### The desktop app on macOS (M2.5 performance gates, 2026-12-04)
+
+The app is a release build of the shell from `aa40f2361` with a test bundle id. Its hub and node are a scratch hub and node from a
+release `agora` built from `4e36b824b`, whose web and crates are the same; the window is served from `apps/web/dist`. Three shell and
+three fake chat agents ran on that node. The machine was an Apple M4 (10 cores, 24 GB, macOS 27.2.1), its screen locked, with a
+load average of 1.7 to 5.7 (the other session on the Mac was idle; the numbers name the load of each run).
+
+The app ran with a window driver that is built in for local checks only and is never committed: it reads the page with WebKit's own
+`evaluateJavaScript` and needs no OS permission. "Cold" is a fresh launch after quitting the app with the app's web cache deleted
+(`~/Library/Caches/<id>/WebKit`); the file cache was not purged, since that needs sudo. "Cached" is a fresh launch after quitting,
+with the web cache kept.
+
+**Start: launch → first useful paint.** The first useful paint is the hub page's last largest-contentful-paint, counted from the
+moment the program was started. The page records it while the screen is locked. Nine launches each:
+
+| Measure | Cold: median / worst (best) | Cached: median / worst (best) | Budget |
+| --- | --- | --- | --- |
+| launch → the hub page starts loading (shell, tunnel, the hub's certificate checked) | 255 / 276 ms (249) | 251 / 256 ms (248) | — |
+| first contentful paint | 352 / 376 ms (347) | 348 / 353 ms (344) | — |
+| **first useful paint** (last largest-contentful-paint) | **443 / 448 ms** (413) | **420 / 445 ms** (409) | ≤ 1.5 s cold, ≤ 500 ms cached: ok |
+| the agent list seen by the driver (a poll every ~170 ms, so coarse) | 461 / 509 ms | 435 / 514 ms | — |
+
+The cache saves little here, because the hub is on loopback. Most of the time is before the hub page loads: the app's start, its own
+screen, and the tunnel's check of the hub's certificate.
+
+**Idle: CPU and memory.** The window was made visible behind the lock: WebKit's occlusion detection was off, the window was hidden and
+shown again, and `document.visibilityState` was `visible`. The layout was seeded, then 15 s of settling, then 60 s measured. CPU is the
+CPU time of the app and of the WebKit processes it started (page, GPU, network), over the wall time, as a share of one core. Memory
+is their resident sizes added up; that counts shared framework pages more than once, so it is an upper bound. Three launches:
+
+| Layout | CPU: median / worst (runs) | Resident memory: median / worst | Of which |
+| --- | --- | --- | --- |
+| 1 pane, a shell terminal | 0.55 / 0.60% (0.45, 0.55, 0.60) | 413 / 414 MB (389) | app 103 MB, page 180–202 MB, GPU 31–34 MB, network 24 MB, two small WebContent processes 32 and 17 MB |
+| 6 panes: 3 terminals, 3 chats ([screenshot](../screenshots/desktop-perf-six-panes-light.png)) | 0.50 / 0.73% (0.42, 0.50, 0.73) | 475 / 510 MB (445) | app 120 MB, page 209–273 MB, GPU 39 MB, network 26 MB |
+
+There is no budget for the client's idle CPU or memory. The node's budget (≤ 1% idle) is met here by the app with six panes, cursors
+blinking. Nothing was missed, so nothing goes to follow-ups. Not measured: frame times in the app (the "Many panes" figures are
+Chromium's), and a first launch after a reboot.
+
 ### A write into a terminal whose program ended (t-814 follow-up, 2026-12-03, Linux 7.0)
 
 A prompt, a paste or a person's keys are written to the terminal's master on the terminal's input line (or the caller's thread for
