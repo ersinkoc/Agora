@@ -182,25 +182,45 @@ export class XtermRenderer implements TerminalRenderer {
     };
   }
 
-  private apply(a: WheelAction) {
+  private apply(a: WheelAction, from?: WheelEvent) {
     if (a.kind === 'scroll') this.term.scrollLines(a.lines);
     else if (a.kind === 'arrows') {
       const arrow = `${this.term.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b['}${a.up ? 'A' : 'B'}`;
       this.term.input(arrow.repeat(a.count), false);
+    } else if (a.kind === 'reports' && from) this.reportWheel(a.count, a.up, from);
+  }
+
+  // Wheel events this terminal made itself (`reportWheel`): `onWheel` lets them through to xterm.js untouched.
+  private readonly ownWheel = new WeakSet<Event>();
+
+  // The program gets `count` wheel reports at the pointer: xterm.js sends one report for each wheel event of one line, in the encoding
+  // the program asked for (SGR, SGR pixels, urxvt through mouse.ts, or the classic one), so it is handed that many, made from `from`.
+  private reportWheel(count: number, up: boolean, from: WheelEvent) {
+    const target = from.target ?? this.term.element;
+    if (!target) return;
+    for (let i = 0; i < count; i++) {
+      const step = new WheelEvent('wheel', {
+        deltaY: up ? -1 : 1, deltaMode: WheelEvent.DOM_DELTA_LINE, clientX: from.clientX, clientY: from.clientY,
+        screenX: from.screenX, screenY: from.screenY, altKey: from.altKey, metaKey: from.metaKey, bubbles: true, cancelable: true,
+      });
+      this.ownWheel.add(step);
+      target.dispatchEvent(step);
     }
   }
 
   // Every wheel event over the terminal is decided here (wheel.ts) before xterm.js or its scroll bar see it: the scroll bar counts a notch
   // by the legacy `wheelDeltaY / 120`, which is 2.5 in Firefox and WebKit (7 history lines a notch there, 3 in Chromium), and xterm.js
-  // asks a custom wheel handler only when its scroll bar did not take the event. Left to xterm.js: a report for a program that has the
-  // mouse, and a trackpad's pixels over the main screen (its scroll bar scrolls them smoothly). Ctrl+wheel and a pinch are the browser's
+  // asks a custom wheel handler only when its scroll bar did not take the event. Left to xterm.js: a notch's report for a program that has
+  // the mouse (a trackpad's are handed to it a line at a time, `reportWheel`), and a trackpad's pixels over the main screen (its scroll
+  // bar scrolls them smoothly). Ctrl+wheel and a pinch are the browser's
   // (zoom): xterm.js would cancel them.
   private onWheel(e: WheelEvent): void {
+    if (this.ownWheel.has(e)) return;
     const a = this.wheel.decide(e, this.wheelState());
     if (a.kind === 'pass') return;
     e.stopPropagation();
     if (a.kind === 'browser') return;
-    this.apply(a);
+    this.apply(a, e);
     // Nothing else may act on it: the terminal's own scroll bar would scroll by its own measure as well.
     e.preventDefault();
   }

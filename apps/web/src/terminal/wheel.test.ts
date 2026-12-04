@@ -67,9 +67,42 @@ describe('the wheel in a terminal', () => {
 
   it('does not flood a program with a trackpad swipe: one report per line covered', () => {
     const w = new Wheel();
-    const kinds = gesture(Array(6).fill(-6)).map((e) => w.decide(e, state({ mouse: true })).kind);
-    // 6 px events, 18 px rows: every third event completes a line.
-    expect(kinds).toEqual(['ignore', 'ignore', 'pass', 'ignore', 'ignore', 'pass']);
+    const as = gesture(Array(6).fill(-6)).map((e) => w.decide(e, state({ mouse: true })));
+    // 6 px events, 18 px rows: every third event completes a line, and that line is one report.
+    const one = { kind: 'reports', count: 1, up: true };
+    expect(as).toEqual([{ kind: 'ignore' }, { kind: 'ignore' }, one, { kind: 'ignore' }, { kind: 'ignore' }, one]);
+  });
+
+  // The swipes a Mac trackpad sends (t-395, measured in the desktop app): 16 px rows.
+  const reports = (as: WheelAction[]) => as.reduce((n, a) => n + (a.kind === 'reports' ? (a.up ? -a.count : a.count) : 0), 0);
+  it.each([
+    ['slow', [1, 2, 3, 4, 4, 4, 3, 2, 1], 1],
+    ['medium', [3, 6, 10, 14, 14, 10, 6, 3], 4],
+    ['fast', [8, 25, 50, 70, 60, 40, 20], 17],
+  ])('sends a program with the mouse one report per row height of a %s swipe', (_name, steps, lines) => {
+    for (const [dir, altScreen] of [[1, false], [-1, false], [1, true], [-1, true]] as const) {
+      const w = new Wheel();
+      const as = gesture(steps.map((d) => d * dir)).map((e) => w.decide(e, state({ mouse: true, altScreen, cellHeight: 16 })));
+      expect(reports(as)).toBe(lines * dir);
+      // Only reports or nothing: never arrows or the history while the program has the mouse.
+      expect(as.every((a) => a.kind === 'reports' || a.kind === 'ignore')).toBe(true);
+    }
+  });
+
+  it('sends at most a screen of reports for one event, however large', () => {
+    const w = new Wheel();
+    const s = state({ mouse: true, rows: 24 });
+    // A huge step inside a trackpad's gesture (a huge one after a pause would be a notch: one report, left to the terminal).
+    expect(w.decide(pad(-2, { timeStamp: 1000 }), s)).toEqual({ kind: 'ignore' });
+    expect(w.decide(pad(-1_000_000, { timeStamp: 1016 }), s)).toEqual({ kind: 'reports', count: 24, up: true });
+    // The rest is not kept for later: the next small step sends nothing.
+    expect(w.decide(pad(-1, { timeStamp: 1032 }), s)).toEqual({ kind: 'ignore' });
+  });
+
+  it('leaves a notch and a line or page step to the terminal, one report each, with the mouse on', () => {
+    expect(new Wheel().decide(notch(1), state({ mouse: true }))).toEqual({ kind: 'pass' });
+    expect(new Wheel().decide(pad(3, { deltaMode: 1 }), state({ mouse: true }))).toEqual({ kind: 'pass' });
+    expect(new Wheel().decide(pad(1, { deltaMode: 2 }), state({ mouse: true }))).toEqual({ kind: 'pass' });
   });
 
   it('scrolls the window own history with Shift even when the program has the mouse', () => {

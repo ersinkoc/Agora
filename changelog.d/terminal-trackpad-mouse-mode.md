@@ -1,0 +1,1 @@
+- A trackpad swipe over a terminal program that has the mouse on (tmux with its mouse on, vim with `mouse=a`, htop) now scrolls it by as many rows as the swipe covers; a slow swipe did nothing and a fast one moved only a few rows.

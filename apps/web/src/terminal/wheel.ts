@@ -2,7 +2,8 @@
 // what the program asked for and the event, and does what this says.
 //
 //   Ctrl held (or a trackpad pinch)   the browser's own zoom; nothing reaches the terminal
-//   mouse reporting on, plain wheel   the program gets the wheel as mouse buttons 4 and 5 (xterm sends them)
+//   mouse reporting on, plain wheel   the program gets the wheel as mouse buttons 4 and 5 (xterm sends them): one report a notch, and
+//                                     for a trackpad one report for each row height the swipe covers
 //   mouse reporting on, Shift held    the window scrolls its own history (Shift is the "ignore the program's mouse" key)
 //   alternate screen, no mouse        arrow keys (xterm's alternateScroll, DEC mode 1007): `less` and `man` scroll with the wheel
 //   otherwise                         the history scrolls
@@ -45,7 +46,9 @@ export type WheelAction =
   /** Scroll the history by this many lines (negative: towards older lines). */
   | { kind: 'scroll'; lines: number }
   /** Send this many arrow keys. */
-  | { kind: 'arrows'; count: number; up: boolean };
+  | { kind: 'arrows'; count: number; up: boolean }
+  /** Have the terminal send this many wheel reports to the program, at the pointer (the renderer hands xterm.js one line step each). */
+  | { kind: 'reports'; count: number; up: boolean };
 
 export const LINES_PER_NOTCH = 3;
 /** Wheel events closer together than this are one gesture: a swipe and its momentum, or a wheel spun fast. */
@@ -115,10 +118,15 @@ export class Wheel {
       : e.deltaY / Math.max(1, s.cellHeight);
     this.carry += exact;
     const whole = Math.trunc(this.carry);
-    // Report mouse wheel events only when a whole line of swipe has gone by, so a trackpad does not flood the program.
     if (mouseMode) {
-      if (n || e.deltaMode !== 0 || whole !== 0) { this.carry -= whole; return { kind: 'pass' }; }
-      return { kind: 'ignore' };
+      // A notch, or a line or page step: the terminal's own report, one for the event, as xterm sends it.
+      if (n || e.deltaMode !== 0) { this.carry -= whole; return { kind: 'pass' }; }
+      // A trackpad: one report for each whole line of swipe, never more than a screen of them for one event, so it does not flood the
+      // program. Handing xterm.js the event itself sent at most one report, and xterm.js shrinks a small pixel step to a third of it
+      // besides: a slow swipe sent none, and a fast one of 17 rows sent 4 (t-395).
+      if (whole === 0) return { kind: 'ignore' };
+      this.carry -= whole;
+      return { kind: 'reports', count: Math.min(Math.abs(whole), s.rows), up: whole < 0 };
     }
     if (whole === 0) return { kind: 'ignore' };
     this.carry -= whole;

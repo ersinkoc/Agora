@@ -167,6 +167,15 @@ How it was run, and where that differs from a person at a Mac:
      (`macLineKey` in `apps/web/src/terminal/keys.ts`). Elsewhere in the page the keys stay the browser's (Back and Forward), and Windows
      and Linux are not changed. Home and End stay as xterm sends them.
 
+8. **A trackpad swipe barely reaches a program that has the mouse on.** (Ninth run, row 25.)
+   - With mouse reporting on (tmux with its mouse on, vim with `mouse=a`, htop), a slow swipe sent no wheel report and a fast one 4,
+     where the swipe covered 17 rows. Chrome and WebKit in a browser gave the same counts, so it is the page, not the app.
+   - xterm.js sends at most one report for each wheel event, and only for a third of a pixel event's rows. The terminal passed each
+     trackpad event on to it as it came.
+   - Fixed (approved by agent-113, 2026-12-04): with the mouse on, the terminal counts a trackpad's pixels into rows itself
+     (`wheel.ts`). For each whole row it hands xterm.js one event of one line, never more than the terminal has rows. A wheel's notch
+     is passed on as before.
+
 Notes, no change asked:
 
 - The desktop app's device is listed as **Browser · macOS** when the node is asked to trust it. It is the app's WebKit, not a browser
@@ -232,6 +241,18 @@ app's own language only (`-AppleLanguages (tr)`, `LANG=en` as a Dock start has n
 | 22 | Closing the window (`performClose:`, what ⌘W and the close button send; 466ebaaa6) hid it and the app ran on. The reopen event a Dock click sends (`open -b`) showed it again, also from minimized; closed in full screen, macOS left full screen and hid it. Hidden, with App notifications on, a fake agent's finished turn brought the shell's notice ("… finished."). Quit (`terminate:`, as ⌘Q) ended the app in 0.3 s with status 0. The keys themselves need a key window, which a locked Mac never gives (roadmap M2.5). | ok (in part) |
 | 23 | The window's size and place (3930c38df): moved and resized to 900 × 600, then quit, it opened there again; after a move and `kill -9`, the last place came back (saved 0.5 s after the move). A saved place on no display, and a file cut short, opened it centred at 1200 × 800. A size larger than the display opened at the display's work area. Maximized, quit and started again, it opened maximized, and unmaximized went back to its earlier size. Closed and quit at once, it opened where it was closed. | ok |
 
+## Trackpad swipes in the terminal (2026-12-04, ninth run)
+
+The driver build `perf8` on the scratch hub, behind the locked screen. Each swipe was posted as a Mac trackpad sends it: a began
+phase, small pixel steps 16 ms apart, then ended. The steps were slow (24 px in all), medium (66 px) and fast (273 px), at rows 16 px
+high. A script read the bytes the program got, in a fake agent's terminal.
+
+| # | What happened | Result |
+|---|---|---|
+| 24 | On the alternate screen without the mouse (a pager), each swipe gave one arrow key per row it covered: 1, 4 and 17, up or down as swiped. | ok |
+| 25 | With mouse reporting on (1000 and SGR 1006), the same swipes gave 0, 0 and 4 wheel reports: finding 8. With the fix (the page built from it, served by the same hub), they gave 1, 4 and 17 at the pointer's cell, each the right way. `scripts/e2e-terminal-wheel.mjs` checks the same swipes in Chrome and WebKit: red before the fix, green after. | ok (fixed) |
+| 26 | Over the main screen's history the same swipes moved the view 2, 5 and 21 lines, about 1.2 times the rows they cover. xterm.js's own scroll bar does this. It was left as it is. | ok |
+
 ## Screenshots
 
 WebKit's own snapshots of the page.
@@ -253,7 +274,7 @@ taking Control keys from terminals.
 
 Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
-- momentum on a real trackpad (row 4);
+- momentum on a real trackpad (rows 4 and 24 to 26 had no momentum);
 - a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
 - <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd> and **File → Close Window** pressed at an unlocked Mac (closing hides the window since
   the eighth run, row 22).

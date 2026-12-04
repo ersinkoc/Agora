@@ -1,0 +1,144 @@
+// A trackpad swipe in a terminal program, measured in the bytes the program gets (t-395). The same swipes as a Mac trackpad sends them
+// (small pixel steps about 16 ms apart: slow 24 px, fast 273 px) go to a probe program on the node's real PTY:
+//   W1  with mouse reporting on (1000 + SGR 1006, as tmux with its mouse on, vim with mouse=a, htop): one wheel report for each row
+//       height the swipe covers, at the pointer's cell, up or down as the swipe went. A slow swipe once sent none, and a fast one 4
+//       where it covers 17 rows (xterm.js sends at most one report per event and the terminal passed it one event per line);
+//   W2  a wheel notch with mouse reporting on is still one report;
+//   W3  on the alternate screen without mouse reporting (less, man) the same swipes are one arrow key per row height, as before;
+//   and no event ever sends more reports or arrows than the terminal has rows.
+//
+//   cargo build -p agora -p agora-fake-agent && (cd apps/web && npm ci && npm run build)
+//   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-terminal-wheel.mjs   (E2E_ENGINE=webkit runs it in WebKit)
+//
+// Needs sh and python3 on the node's machine (Linux or macOS). Uses a throw-away folder; changes nothing else.
+import assert from 'node:assert/strict';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startStack } from './browser-harness.mjs';
+
+const probePy = join(resolve(fileURLToPath(new URL('./terminal-repaint', import.meta.url))), 'probe.py');
+const engine = process.env.E2E_ENGINE ?? 'chromium';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(what, ok, ms = 30000) {
+  for (const end = Date.now() + ms; ;) {
+    const v = await ok();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(50);
+  }
+}
+const hex = (s) => Buffer.from(s, 'latin1').toString('hex');
+const visible = (page) => page.evaluate(() => [...document.querySelectorAll('.terminal')].find((e) => e.getBoundingClientRect().width > 0)?.querySelector('.xterm-rows')?.innerText ?? '');
+// Pixel steps of one swipe, as a Mac trackpad gives them (measured in the desktop app, t-395 review rows 24 to 26).
+const SWIPES = { slow: [1, 2, 3, 4, 4, 4, 3, 2, 1], fast: [8, 25, 50, 70, 60, 40, 20] };
+
+let stack;
+try {
+  stack = await startStack({ viewport: { width: 1280, height: 800 } });
+  const { page, start, work } = stack;
+  await start('Shell');
+  await page.waitForSelector('.xterm-helper-textarea', { state: 'attached', timeout: 15000 });
+  await page.waitForFunction(() => /\$\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trim()), null, { timeout: 30000 });
+  await page.focus('.xterm-helper-textarea');
+  const g = await until('the terminal to be laid out', () => page.evaluate(() => {
+    const t = [...document.querySelectorAll('[data-cols]')].find((e) => e.getBoundingClientRect().width > 0);
+    const s = t?.querySelector('.xterm-screen')?.getBoundingClientRect();
+    const cols = Number(t?.dataset.cols), rows = Number(t?.dataset.rows);
+    return s && s.height > 0 && rows > 0 ? { x: s.x, y: s.y, cw: s.width / cols, ch: s.height / rows, rows } : null;
+  }));
+  // The pointer over cell (col 10, row 6), counted from 0; SGR names it from 1.
+  const pointer = { x: g.x + 10.5 * g.cw, y: g.y + 6.5 * g.ch };
+  await page.evaluate(() => { window.__wheel = []; addEventListener('wheel', (e) => { if (e.isTrusted) window.__wheel.push(e.deltaY); }, { capture: true, passive: true }); });
+
+  let n = 0;
+  const probe = async (args) => {
+    n += 1;
+    const log = join(work, `w${n}.log`), ctl = join(work, `w${n}.ctl`);
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.type(`python3 ${probePy} ${log} --ctl ${ctl} ${args}\n`, { delay: 2 });
+    const lines = () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    await until('the probe to start', () => lines().some((l) => l.event === 'ready'));
+    await until('the terminal to show the probe', async () => (await visible(page)).includes('PROBE READY'));
+    const input = (from) => lines().slice(from).filter((l) => l.hex).map((l) => l.hex).join('');
+    // A key typed after an action arrives after everything the action sent (input keeps its order): the bytes between two marks are
+    // the action's, with no guess at how long to wait.
+    const mark = async (key, from) => {
+      await page.keyboard.type(key);
+      const k = hex(key);
+      return until(`the probe to receive ${key}`, () => {
+        const h = input(from);
+        for (let i = 0; i < h.length; i += 2) if (h.startsWith(k, i)) return { before: h.slice(0, i), at: lines().length };
+        return null;
+      });
+    };
+    return {
+      measure: async (action) => {
+        await page.focus('.xterm-helper-textarea');
+        const { at } = await mark('Y', lines().length);
+        await page.evaluate(() => { window.__wheel.length = 0; });
+        await action();
+        const bytes = Buffer.from((await mark('Z', at)).before, 'hex').toString('latin1');
+        return { bytes, px: (await page.evaluate(() => window.__wheel)).reduce((s, d) => s + Math.abs(d), 0) };
+      },
+      quit: async () => { appendFileSync(ctl, 'quit\n'); await until('the probe to exit', () => lines().some((l) => l.event === 'exit')); },
+    };
+  };
+  const swipe = (steps, dir) => async () => {
+    await page.mouse.move(pointer.x, pointer.y);
+    // A pause first, so the swipe is a gesture of its own.
+    await sleep(300);
+    if (engine === 'chromium') {
+      // Chromium answers each synthetic wheel only after its scroll, about 200 ms later, and stamps the event with that time; the
+      // terminal then rightly reads a big step after such a gap as a mouse-wheel notch. A trackpad's events carry the system's times,
+      // 16 ms apart however busy the page is, so the swipe goes in with those times.
+      const cdp = await page.context().newCDPSession(page);
+      const t0 = Date.now() / 1000;
+      for (const [i, d] of steps.entries()) {
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: pointer.x, y: pointer.y, deltaX: 0, deltaY: dir * d, timestamp: t0 + i * 0.016 });
+      }
+      await cdp.detach();
+    } else {
+      for (const d of steps) { await page.mouse.wheel(0, dir * d); await sleep(16); }
+    }
+  };
+  const count = (s, re) => (s.match(re) ?? []).length;
+  // The lines a swipe covers, as the terminal counts them: its pixels over the row height, the remainder carried; within one of that.
+  const covers = (got, px, what) => {
+    const want = px / g.ch;
+    assert.ok(got >= Math.max(1, Math.floor(want) - 1) && got <= Math.ceil(want) + 1 && got <= g.rows, `${what}: ${got} for a swipe of ${px} px over ${g.ch.toFixed(1)} px rows (${want.toFixed(1)} rows)`);
+    console.log(`ok   ${what}: ${got} (${want.toFixed(1)} rows covered)`);
+  };
+
+  // W1, W2: mouse reporting on.
+  const mouse = await probe('--alt --modes 1000,1006');
+  const cell = `${10 + 1};${6 + 1}M`;
+  for (const [name, steps] of Object.entries(SWIPES)) {
+    for (const [dir, button, other] of [[-1, 64, 65], [1, 65, 64]]) {
+      const { bytes, px } = await mouse.measure(swipe(steps, dir));
+      const reports = count(bytes, new RegExp(`\\x1b\\[<${button};${cell}`, 'g'));
+      assert.equal(count(bytes, new RegExp(`\\x1b\\[<${other};`, 'g')), 0, `W1 ${name} ${dir < 0 ? 'up' : 'down'}: no report the other way`);
+      assert.equal(count(bytes, /\x1b\[</g), reports, `W1 ${name}: every report is the wheel's at the pointer's cell (${JSON.stringify(bytes)})`);
+      covers(reports, px, `W1 mouse reporting, ${name} swipe ${dir < 0 ? 'up' : 'down'}: wheel reports`);
+    }
+  }
+  const notch = await mouse.measure(async () => { await page.mouse.move(pointer.x, pointer.y); await sleep(300); await page.mouse.wheel(0, -100); });
+  assert.equal(notch.bytes, `\x1b[<64;${cell}`, 'W2 a wheel notch is one report');
+  console.log('ok   W2 a wheel notch is one report');
+  await mouse.quit();
+
+  // W3: the alternate screen without mouse reporting.
+  const alt = await probe('--alt');
+  for (const [name, steps] of Object.entries(SWIPES)) {
+    for (const [dir, arrow] of [[-1, /\x1b(\[|O)A/g], [1, /\x1b(\[|O)B/g]]) {
+      const { bytes, px } = await alt.measure(swipe(steps, dir));
+      const arrows = count(bytes, arrow);
+      assert.equal(bytes.length, arrows * 3, `W3 ${name}: only arrow keys (${JSON.stringify(bytes)})`);
+      covers(arrows, px, `W3 alternate screen, ${name} swipe ${dir < 0 ? 'up' : 'down'}: arrow keys`);
+    }
+  }
+  await alt.quit();
+  console.log(`PASS: in ${engine}, a trackpad swipe reaches a program with the mouse on as one report per row it covers, and the alternate screen still gets arrows.`);
+} finally {
+  await stack?.close();
+}
