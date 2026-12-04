@@ -89,6 +89,18 @@ pub fn starts_turn(line: &str, spec: &ReplySpec) -> bool {
     selected(&record, spec).is_some_and(|(role, content)| person_turn(&record, role, content, spec))
 }
 
+/// ADR-0154: the person's text in `line` when it holds a message that starts a turn (by [`starts_turn`]'s rules), its text parts
+/// joined by a space; a session's first such message is its title.
+pub fn person_text(line: &str, spec: &ReplySpec) -> Option<String> {
+    let record = serde_json::from_str::<Value>(line).ok()?;
+    let (role, content) = selected(&record, spec)?;
+    if !person_turn(&record, role, content, spec) {
+        return None;
+    }
+    let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
+    Some(text_parts(content, person_text_type, &spec.text).join(" "))
+}
+
 /// The last reply in a session's lines (oldest first), or whether there is a pending turn or no turn.
 pub fn last_reply<S: AsRef<str>>(
     lines: impl IntoIterator<Item = S>,

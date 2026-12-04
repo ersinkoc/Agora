@@ -57,6 +57,7 @@ pub mod release;
 pub mod runner_folders;
 pub mod sandbox;
 pub mod session_files;
+pub mod session_list;
 pub mod shared_items;
 pub mod sign_ins;
 pub mod spawn;

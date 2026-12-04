@@ -153,6 +153,16 @@ state = "working"                       # working | blocked | idle | done
 [resume]
 argv = ["example-agent", "--resume", "{session_id}"]
 
+[sessions]                              # ADR-0154: where the tool keeps its earlier sessions, offered in the start window
+glob = "{config_dir}/sessions/*.jsonl"   # {home}/... or {config_dir}/...; an account's folder replaces config_dir
+config_dir = "{home}/.example"
+id = "sessionId"                        # dotted paths in the first line (that `select`, if set, names) with both
+cwd = "cwd"
+time = "timestamp"                      # optional: that line's RFC 3339 start
+title = true                            # optional: the person's first message (by [reply]) is the title
+title_skip = ["<"]                      # optional: not a title when it starts so
+launch_args = true                      # optional: launch options and settings follow [resume] argv on a picked session
+
 [session]                               # ADR-0060: how the node learns the agent's own session id (one of the two ways)
 id_args = ["--session-id", "{session_id}"]   # the node chooses the id (a v4 UUID) and adds these to the first launch
 # [session.file]                        # or: read it from the first line of the session file the agent writes
@@ -600,6 +610,27 @@ The table is new in this engine version; older nodes ignore it. When the node it
 `CLAUDECODE` or `CLAUDE_CODE_CHILD_SESSION`), it leaves `CLAUDECODE` and every `CLAUDE_CODE_*` variable out of the terminal agents it
 starts: Claude Code that inherits them takes itself for a child session and saves no transcript, so `--resume` would have nothing to
 load. A node started normally passes them on.
+
+## `[sessions]` (ADR-0154)
+
+The start window offers a kind's earlier sessions in the chosen folder; a kind without `[sessions]` offers only a new one. Each session
+is one file the glob matches (`*` within one path component), one JSON object per line. The glob starts with `{home}/`, or with
+`{config_dir}/` and then `config_dir` (`{home}/...`) says the tool's own folder; when the agent starts in an account of the node's
+(ADR-0134) the account's folder replaces it, so no session is listed or resumed across accounts. No `..` and no NUL, in either.
+
+The node reads only the head of each file (64 KiB), newest file first: the first whole line that `select` names (any line when unset)
+and that has a string at `id` and at `cwd` names the session and the folder it ran in. Only a session whose `cwd` is the chosen folder
+(compared as written, then with links resolved) and whose id passes the command line check below is listed. `time` (optional) is that
+line's RFC 3339 start. With `title = true` (needs `[reply]`), the first message of the person's in the head, by the `[reply]` rules,
+is the title, with control characters and runs of white space made one space and cut to 80 characters; a message that then starts with
+one of `title_skip` (at most 4, each at most 64 bytes) is text the tool wrote in the person's role, and the next one is looked for.
+At most 50 sessions are listed, from at most 1000 files read, in at most 2 s; one row per session id, its newest file. Paths are
+dotted keys of letters, digits and `_`, at most 128 bytes. A `[sessions]` needs `[resume] argv` with `{session_id}`.
+
+A picked session starts with `[resume] argv` and the session id, then what a new launch adds for the run (hooks, MCP and skills
+flags, status line). With `launch_args = true` the launch options and settings the start window chose follow it as they follow the
+launch command; only declare it for a tool checked to take them with its resume command. `[session] id_args` is never added to it.
+Older engines ignore the table.
 
 ## `[sandbox]` (ADR-0047)
 

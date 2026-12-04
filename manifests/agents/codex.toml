@@ -2,7 +2,7 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.04.4"
+version = "2026.12.04.5"
 min_engine = 15
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
@@ -76,6 +76,22 @@ argv = ["codex", "resume", "--no-daemon", "{session_id}"]
 # ADR-0060 Amendment A: as for Claude Code (checked on codex-cli 0.169.0: `codex resume <id> "<prompt>"`).
 continue_argv = ["codex", "resume", "--no-daemon", "{session_id}", "{continue}"]
 continue = "This session was cut off by a restart of the machine or of Agora. Before anything else, check the state of what you were doing (the files, the running tasks, git status), then carry on where you stopped."
+
+# ADR-0154: the start window offers the earlier sessions in the chosen folder, from the same files: the first `session_meta` line names
+# the file's session (a later one can name the session it was resumed from). Codex writes its instructions and environment in the
+# person's role before the person speaks (`<environment_context>`, `# AGENTS.md instructions ...`), so those are not a title.
+# Checked on codex-cli 0.174.0 with `codex resume --help`: `-m`, `-c` and `--dangerously-bypass-approvals-and-sandbox` are taken by
+# `codex resume`, so `launch_args`.
+[sessions]
+glob = "{config_dir}/sessions/*/*/*/rollout-*.jsonl"
+config_dir = "{home}/.codex"
+select = { path = "type", equals = "session_meta" }
+id = "payload.id"
+cwd = "payload.cwd"
+time = "payload.timestamp"
+title = true
+title_skip = ["<", "# AGENTS.md"]
+launch_args = true
 
 [session.file]
 # ADR-0060: no flag sets Codex's session id. The first line of ~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl is

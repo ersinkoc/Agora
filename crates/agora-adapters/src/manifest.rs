@@ -664,6 +664,54 @@ pub struct Manifest {
     pub skills: Option<SkillsSpec>,
     /// ADR-0091 step 4: a status line reporter the node gives the tool, through which it reports its plan limits (`min_engine` 10).
     pub status_line: Option<StatusLineSpec>,
+    /// ADR-0154: where the tool keeps its earlier sessions, so the start window can offer one. Older engines ignore it, and a kind
+    /// without it offers only a new session.
+    pub sessions: Option<SessionsSpec>,
+}
+
+/// The longest dotted path a `[sessions]` names, the most `title_skip` prefixes and the longest one.
+pub const MAX_SESSIONS_PATH: usize = 128;
+pub const MAX_SESSIONS_TITLE_SKIP: usize = 4;
+pub const MAX_SESSIONS_TITLE_SKIP_BYTES: usize = 64;
+
+/// ADR-0154 `[sessions]`: the files in which the tool keeps its sessions, one per session, one JSON object per line. The node reads only
+/// the head of each file: the first line that `select` names (every line when unset) and that has a string at `id` and at `cwd` names
+/// the session and the folder it ran in; `time`, when set, is that line's RFC 3339 start time. With `title`, the first message of the
+/// person's in the head (by the kind's `[reply]` rules) is the session's title, unless it starts with one of `title_skip` (text the tool
+/// writes in the person's role before the person speaks). A picked session is started with `[resume] argv`; with `launch_args` the
+/// chosen launch options and settings follow it, as they follow the launch command (only for a tool checked to take them there).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionsSpec {
+    /// Starts with `{home}/`, or with `{config_dir}/` and then `config_dir` is set; `*` matches within one path component.
+    pub glob: String,
+    /// `{home}/...`: the tool's own folder when the agent starts in no account of the node's (ADR-0134); an account's folder replaces it.
+    pub config_dir: Option<String>,
+    pub select: Option<UsageSelect>,
+    pub id: String,
+    pub cwd: String,
+    #[serde(default)]
+    pub time: String,
+    #[serde(default)]
+    pub title: bool,
+    #[serde(default)]
+    pub title_skip: Vec<String>,
+    #[serde(default)]
+    pub launch_args: bool,
+}
+
+impl SessionsSpec {
+    /// The glob with `{home}` and `{config_dir}` replaced: `config_dir` is the account's folder when the agent starts in one.
+    pub fn expanded_glob(&self, home: &str, account_dir: Option<&str>) -> Option<String> {
+        if let Some(rest) = self.glob.strip_prefix("{config_dir}/") {
+            let dir = match account_dir {
+                Some(d) => d.to_string(),
+                None => self.config_dir.as_deref()?.replacen("{home}", home, 1),
+            };
+            return Some(format!("{}/{rest}", dir.trim_end_matches(['/', '\\'])));
+        }
+        Some(self.glob.replacen("{home}", home, 1))
+    }
 }
 
 /// Most `[[status_line.window]]` entries, the longest JSON path in one, and the longest window (365 days, in minutes, as `[quota]`).
@@ -1343,6 +1391,40 @@ impl Manifest {
                 || m.format.as_deref().is_some_and(|f| f != "json")
             {
                 return Err(invalid("mcp"));
+            }
+        }
+        if let Some(sp) = &self.sessions {
+            let plain = |g: &str| !g.split(['/', '\\']).any(|c| c == "..") && !g.contains('\0');
+            let path_ok = |p: &str| {
+                p.len() <= MAX_SESSIONS_PATH
+                    && p.split('.').all(|k| {
+                        !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    })
+            };
+            let glob_ok = plain(&sp.glob)
+                && match (sp.glob.starts_with("{config_dir}/"), &sp.config_dir) {
+                    (true, Some(dir)) => dir.starts_with("{home}/") && plain(dir),
+                    (true, None) => false,
+                    (false, dir) => sp.glob.starts_with("{home}/") && dir.is_none(),
+                };
+            let ok = glob_ok
+                && path_ok(&sp.id)
+                && path_ok(&sp.cwd)
+                && (sp.time.is_empty() || path_ok(&sp.time))
+                && sp
+                    .select
+                    .as_ref()
+                    .is_none_or(|s| path_ok(&s.path) && !s.equals.is_empty())
+                && (!sp.title || self.reply.is_some())
+                && sp.title_skip.len() <= MAX_SESSIONS_TITLE_SKIP
+                && sp.title_skip.iter().all(|t| {
+                    !t.is_empty() && t.len() <= MAX_SESSIONS_TITLE_SKIP_BYTES && !t.contains('\0')
+                })
+                && self.resume.as_ref().is_some_and(|r| {
+                    r.argv.len() > 1 && r.argv.iter().any(|a| a.contains("{session_id}"))
+                });
+            if !ok {
+                return Err(invalid("sessions"));
             }
         }
         if let Some(sp) = &self.session {
@@ -3453,6 +3535,43 @@ mod usage_tests {
         let with_at =
             Manifest::parse(&quota(5, true, &format!("at = \"timestamp\"\n{QUOTA}"))).unwrap();
         assert_eq!(with_at.quota.unwrap().at.as_deref(), Some("timestamp"));
+    }
+
+    /// ADR-0154: `[sessions]` reads a folder under the home (or the tool's own, which an account's replaces), names plain paths, needs
+    /// a resume command with the session id, and a title needs `[reply]`.
+    #[test]
+    fn sessions_need_a_home_glob_plain_paths_and_a_resume() {
+        let base = "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"k\"]\n";
+        let resume = "[resume]\nargv = [\"k\", \"--resume\", \"{session_id}\"]\n";
+        let good = "[sessions]\nglob = \"{config_dir}/p/*/*.jsonl\"\nconfig_dir = \"{home}/.k\"\nid = \"sessionId\"\ncwd = \"cwd\"\n";
+        let m = Manifest::parse(&format!("{base}{resume}{good}")).expect("valid sessions");
+        let sp = m.sessions.expect("sessions");
+        assert!(!sp.title && !sp.launch_args);
+        assert_eq!(
+            sp.expanded_glob("/h", None).as_deref(),
+            Some("/h/.k/p/*/*.jsonl")
+        );
+        for bad in [
+            // No resume command: nothing to start a picked session with.
+            format!("{base}{good}"),
+            format!("{base}{resume}{}", good.replace("{config_dir}/", "/etc/")),
+            format!(
+                "{base}{resume}{}",
+                good.replace("config_dir = \"{home}/.k\"\n", "")
+            ),
+            format!("{base}{resume}{}", good.replace("{home}/.k", "/tmp/.k")),
+            format!("{base}{resume}{}", good.replace("/p/", "/../")),
+            format!("{base}{resume}{}", good.replace("sessionId", "a b")),
+            format!("{base}{resume}{}", good.replace("\"cwd\"", "\"a..b\"")),
+            // A title needs the kind's `[reply]` rules.
+            format!("{base}{resume}{good}title = true\n"),
+            format!("{base}{resume}{good}title_skip = [\"\"]\n"),
+        ] {
+            assert!(
+                matches!(Manifest::parse(&bad), Err(ManifestError::Invalid { field }) if field == "sessions"),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
