@@ -83,7 +83,11 @@ The checks and the proof, on a clean export of `main` at dfb59ca0c:
 
 ## Fixes verified
 
-Not yet: agent-182 checks F2415's fix red then green when it lands, and adds the result here.
+Checked by agent-182 on a clean export of `main` at 8b33a99c5, with the proof put into the export's own test module.
+
+| Finding | Fix | Green | Red without the fix |
+|---|---|---|---|
+| F2415 | 0dd49ecb8, agora-86 | The proof no longer reproduces it (3 runs): the record with the appended certificate is refused for its `ca_cert_pem`, one root stays pinned, and the hub of the third CA is not reached. The fix's tests pass: `takeover_pem` (2), `a_record_whose_ca_pem_holds_anything_beside_its_certificate_is_refused_everywhere`, `hub_record` (8), and `agora` `--test hub_find` (3), whose `a_record_fetched_over_the_link_with_an_extra_certificate_is_refused` is the LAN carrier through a real hub and the untrusted fetch | With both parts put back to the old behavior (the record checked by its first certificate, a pin matched anywhere in the PEM, every certificate a root), the proof reproduces it (2 runs) and all four of the fix's tests fail. Each part also holds on its own. With only the record's check put back, the record is taken and both certificates are pinned, but the dial still trusts only the first, so the third CA's hub is refused; the record test and the LAN test fail. With only the dial put back, the record is refused; the test of a bundle pinned before the fix fails |
 
 The evidence (commands, outputs, the checks and the proof) is in `.temp_files/ledger_t966-depth.md` on blackview, with the checks in
 `.temp_files/prove_E1_E4_t966_fuzz/` and the proof in `.temp_files/prove_F2415_takeover_pem_extra_root/`.
