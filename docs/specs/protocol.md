@@ -1409,7 +1409,7 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   run` makes `replica/` private itself (0700, an owner-only ACL) and clears what a hub that stopped while sending one left, at its
   start only, never while it serves.
 - **Tables.** `ReplicaTable` carries one exported table (its name is checked against the export's list) as typed rows
-  (`ReplicaCell`: null, integer, real, text, blob) with its columns (`PRAGMA table_info` order): every 5 s, whole when its digest
+  (`ReplicaCell`: null, integer, real, text, blob) with its columns (`PRAGMA table_info` order): every 4 s, whole when its digest
   changed since the standby last had it (the digest computed as the rows go by, the rows read, in one statement, only for a table
   that changed), in parts that each fit half a frame, the digest on the part with `last`, and replaced in one
   transaction once that part arrived; a standby refuses a name outside the list or columns that differ from its own. The digest is

@@ -372,12 +372,15 @@ processes (release build) on blackview. The load average is given for each run; 
 | The revocation (a machine forgotten and refused its return) | **lost when A died within the feed round after it** (the refused machine came online on B); **held** when A lived 7 s on (`AGORA_DRILL_KILL_AFTER_MS=7000`) |
 
 What they say:
-- **The feed's worst case is one period plus the transfer.** A table change waits for the next round, every 5 s, and then for its
-  transfer, so the slowest change lands just above 5 s, and one run measured 5.4 s. The drill allows 5 s plus 1 s until the bound is
-  decided. Two options, for agent-113 (and the maintainer: they are ADR-0086 Amendment B's numbers):
-  - **(a)** Shorten the period, for example to 4 s. A round costs about 1 ms idle (slice 4b's measurement), so a 4 s period adds
-    about 0.25 ms of hub CPU a second and no I/O beyond the reads of the tables that changed.
-  - **(b)** Restate the bound as "one feed period plus transfer", 5 s plus well under a second here.
+- **The feed's worst case is one period plus the transfer.** A table change waits for the next round and then for its transfer: at a
+  5 s period the slowest change landed just above 5 s (one run measured 5.4 s). Two options were weighed: (a) a shorter period, or
+  (b) a bound restated as "one feed period plus transfer". **Decided (agent-113): (a), a 4 s period**, which keeps Amendment B's
+  "small tables at most 5 s" true. Measured at 4 s on blackview, release build:
+  - the drill's feed lag (90 users, load average 1.2 → 1.1): median 2.2 s, p99 3.8 s, slowest 3.8 s. Stream lag unchanged: median
+    20 ms, p99 60 ms. The drill now fails above 5 s.
+  - The hub's CPU with one standby following and nothing else happening (`standby_cost`, 60 s each): 0.38 % of a core at 5 s (load
+    average 4.5 at the start), 0.40 % at 4 s (load average 1.0). The difference is one clock tick in 60 s, within the method's
+    resolution and in line with a round's 1 ms (slice 4b) four times a minute more. Without a standby: 0.17 % both times.
 - **A revocation goes by the feed, so asynchronously it can be lost.** Removing or refusing a machine is a change to a fed table, not
   to the stream. A hub that dies within the round after it loses it, and the removed machine comes back on B. This is section 2's
   "revocations lost: 0 while a standby is attached", which needs 4d's completion that waits for the standby (and the feed at once after
@@ -395,8 +398,8 @@ What they say:
 Accepted section stays as it is until then:
 - RPO: node-produced events 0; revocations, device removals and approval decisions 0 while a standby is attached (2 s wait), as the
   ADR says; other hub-produced events at most **5 s** (expected under 1 s; the drill fails above 5 s); the small tables at most **5 s**
-  instead of 30 s: a feed round costs under a millisecond once `audit` goes by its tail, so it runs every 5 s, and at once after a
-  security change.
+  instead of 30 s: a feed round costs under a millisecond once `audit` goes by its tail, so it runs every 4 s (built: one period plus
+  the transfer stays under 5 s, measured by the drill), and at once after a security change (4d).
 - First copy (a new standby, or one past its detach): under 10 s for a hub ten times blackview's.
 - RTO (manual): unchanged at about 60 s until the drill measures it.
 - Detach after 60 s without an acknowledgement: unchanged.

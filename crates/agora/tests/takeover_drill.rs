@@ -893,12 +893,10 @@ fn stream_and_feed_lag() {
         feed.len()
     );
     assert!(s99 <= 5000.0, "the stream's p99 {s99:.0} ms is above 5 s");
-    // A table change waits for the next feed round (every 5 s) and then its transfer, so the worst case is one period plus that
-    // latency: measured just above 5 s (section 10). Whether the bound becomes "one feed period plus transfer" or the period shorter is
-    // agent-113's decision (ADR-0086 Amendment B's numbers); until then the check allows 1 s over the period.
+    // A table change waits for the next feed round (every 4 s) and then its transfer: within ADR-0086 Amendment B's 5 s.
     assert!(
-        fmax <= 6000.0,
-        "a table change took {fmax:.0} ms, above the 5 s feed plus 1 s"
+        fmax <= 5000.0,
+        "a table change took {fmax:.0} ms, above Amendment B's 5 s"
     );
 }
 

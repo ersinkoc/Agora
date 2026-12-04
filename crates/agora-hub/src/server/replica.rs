@@ -2,7 +2,7 @@
 //!
 //! The connection proved a machine's own node certificate; its `Hello` says `ROLE_STANDBY`. After the hub's `Welcome`, the standby says
 //! what it holds (`ReplicaHello`) and the hub answers `ReplicaWelcome` (or `ReplicaRefused`), then sends a snapshot when the copy cannot
-//! be continued, the events after its position, and every 5 s the tables whose digest changed and the audit trail's tails. The standby
+//! be continued, the events after its position, and every 4 s the tables whose digest changed and the audit trail's tails. The standby
 //! acknowledges what it committed (`ReplicaAck`).
 //!
 //! Everything read comes from a producer thread with a read-only connection of its own to the hub's database (`crate::replica`), never
@@ -31,7 +31,8 @@ pub struct ReplicaTiming {
     pub silence: Duration,
     /// [`STANDBY_STALL`].
     pub stall: Duration,
-    /// The table feed's period (ADR-0086 Amendment B, change 3: 5 s).
+    /// The table feed's period: 4 s, so a table change (which waits for the next round, then its transfer) reaches the standby within
+    /// ADR-0086 Amendment B's 5 s (agent-113's decision after the drill measured 5.4 s at a 5 s period).
     pub feed: Duration,
     /// The longest the producer goes without checking the machine's grant (1 s).
     pub recheck: Duration,
@@ -42,7 +43,7 @@ impl Default for ReplicaTiming {
         Self {
             silence: NODE_SILENCE,
             stall: STANDBY_STALL,
-            feed: Duration::from_secs(5),
+            feed: Duration::from_secs(4),
             recheck: Duration::from_secs(1),
         }
     }
