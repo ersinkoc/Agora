@@ -14,10 +14,12 @@ pub enum Top {
     Help,
 }
 
-/// One item. `Zoom` stands for the page-zoom items (`zoom::ITEMS`) and `SafeMode` for the shell's own item; the rest are the system's.
+/// One item. `Zoom` stands for the page-zoom items (`zoom::ITEMS`), and `Settings` and `SafeMode` for the shell's own items; the rest are
+/// the system's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Entry {
     About,
+    Settings,
     Services,
     Hide,
     HideOthers,
@@ -46,7 +48,8 @@ pub const MAC: &[(Top, &[Entry])] = &[
     (
         Top::App,
         &[
-            About, Separator, Services, Separator, Hide, HideOthers, ShowAll, Separator, Quit,
+            About, Separator, Settings, Separator, Services, Separator, Hide, HideOthers, ShowAll,
+            Separator, Quit,
         ],
     ),
     (Top::File, &[CloseWindow]),
@@ -71,6 +74,11 @@ pub fn safe_mode_accelerator(command: bool) -> Option<&'static str> {
     command.then_some("Cmd+Alt+Shift+KeyS")
 }
 
+/// "Settings…" takes the Mac's ⌘, (only the Mac bar has the item).
+pub fn settings_accelerator(command: bool) -> Option<&'static str> {
+    command.then_some("Cmd+Comma")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,6 +101,11 @@ mod tests {
             "Show All follows Hide Others"
         );
         assert_eq!(app.last(), Some(&Quit));
+        assert_eq!(
+            app[..at(Settings) + 2],
+            [About, Separator, Settings, Separator],
+            "Settings has its own group after About"
+        );
         assert!(items(MAC, Top::Window).contains(&BringAllToFront));
         let closes: Vec<Top> = MAC
             .iter()
@@ -122,5 +135,8 @@ mod tests {
         );
         assert_eq!(safe_mode_accelerator(false), None);
         assert_eq!(safe_mode_accelerator(true), Some("Cmd+Alt+Shift+KeyS"));
+        assert!(!OTHER.iter().any(|(_, e)| e.contains(&Settings)));
+        assert_eq!(settings_accelerator(false), None);
+        assert_eq!(settings_accelerator(true), Some("Cmd+Comma"));
     }
 }

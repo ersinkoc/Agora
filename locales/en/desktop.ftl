@@ -2,6 +2,7 @@
 
 desktop-menu-help = Help
 desktop-menu-safe-mode = Open in Safe Mode
+desktop-menu-settings = Settings…
 desktop-menu-view = View
 desktop-menu-zoom-in = Zoom In
 desktop-menu-zoom-out = Zoom Out

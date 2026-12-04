@@ -1,0 +1,1 @@
+- On a Mac the desktop app's menu has Settings… with ⌘, which opens the hub's Settings.

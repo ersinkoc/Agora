@@ -25,8 +25,8 @@ identity, so the permission the user grants never applies to it.
 
 The window's title follows the page's, so the number of approvals waiting that the hub's page puts in its title shows in the taskbar.
 
-**The menu bar** (`src-tauri/src/menu.rs`): on macOS the app builds the standard menus itself (the app's menu with Hide, Hide Others,
-Show All and Quit; File with Close Window; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
+**The menu bar** (`src-tauri/src/menu.rs`): on macOS the app builds the standard menus itself (the app's menu with Settings… <kbd>⌘</kbd><kbd>,</kbd>,
+which opens the hub page's Settings, then Hide, Hide Others, Show All and Quit; File with Close Window; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
 the window has a menu bar of its own with View and Help only, and no menu accelerators.
 
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,

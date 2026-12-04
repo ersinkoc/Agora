@@ -63,6 +63,7 @@ struct SafeStart(AtomicBool);
 /// Native menu handles; their words follow the language the local connect screen reports (`use_locale`).
 struct AppMenu {
     item: MenuItem<tauri::Wry>,
+    settings: MenuItem<tauri::Wry>,
     help: Submenu<tauri::Wry>,
     view: Submenu<tauri::Wry>,
     zoom: Vec<MenuItem<tauri::Wry>>,
@@ -71,8 +72,12 @@ struct AppMenu {
 #[derive(Default)]
 struct PageZoom(Mutex<zoom::Level>);
 
-/// The menu item's id.
+/// The menu items' ids.
 const SAFE_ITEM: &str = "open-safe-mode";
+const SETTINGS_ITEM: &str = "open-settings";
+
+/// The hub page's Settings (`apps/web/src/net/paletteExtras.ts`, `isSettingsHash`).
+const SETTINGS_ROUTE: &str = "#/device";
 
 /// The app's notifications: what waits for the next one (`notify::Gate`), and the agent each shown one opens when clicked.
 #[derive(Default)]
@@ -166,6 +171,13 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
         true,
         menu::safe_mode_accelerator(command),
     )?;
+    let settings = MenuItem::with_id(
+        app,
+        SETTINGS_ITEM,
+        word(&tag, "desktop-menu-settings"),
+        true,
+        menu::settings_accelerator(command),
+    )?;
     let mut zoom = Vec::new();
     for (id, label) in zoom::ITEMS {
         zoom.push(MenuItem::with_id(
@@ -211,6 +223,10 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
                     sub.append(&item)?;
                     continue;
                 }
+                Settings => {
+                    sub.append(&settings)?;
+                    continue;
+                }
                 About => PredefinedMenuItem::about(app, None, Some(about.clone()))?,
                 Services => PredefinedMenuItem::services(app, None)?,
                 Hide => PredefinedMenuItem::hide(app, None)?,
@@ -237,11 +253,27 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
     app.set_menu(bar)?;
     app.manage(AppMenu {
         item,
+        settings,
         help,
         view,
         zoom,
     });
     Ok(())
+}
+
+/// "Settings…" (⌘, on a Mac) brings the window forward and opens the hub page's Settings, the way a notification's click opens its
+/// agent (`clicked`): the shell sets the page's route and reads nothing back. On the connect screen there is no hub page and no
+/// Settings yet, so it only brings the window forward.
+fn open_settings(app: &tauri::AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    if window.url().is_ok_and(|u| on_hub_page(app, &u)) {
+        let _ = window.eval(format!("window.location.hash = '{SETTINGS_ROUTE}';"));
+    }
 }
 
 fn change_zoom(app: &tauri::AppHandle, id: &str) {
@@ -488,6 +520,7 @@ fn notify_agents<R: Runtime>(
 #[tauri::command]
 fn use_locale(locale: State<'_, Locale>, item: State<'_, AppMenu>, tag: String) {
     let _ = item.item.set_text(word(&tag, "desktop-menu-safe-mode"));
+    let _ = item.settings.set_text(word(&tag, "desktop-menu-settings"));
     let _ = item.help.set_text(word(&tag, "desktop-menu-help"));
     let _ = item.view.set_text(word(&tag, "desktop-menu-view"));
     for (menu_item, (_, label)) in item.zoom.iter().zip(zoom::ITEMS) {
@@ -590,6 +623,8 @@ fn main() {
         .on_menu_event(|app, event| {
             if event.id() == SAFE_ITEM {
                 open_safe(app);
+            } else if event.id() == SETTINGS_ITEM {
+                open_settings(app);
             } else {
                 change_zoom(app, event.id().as_ref());
             }
@@ -1070,6 +1105,7 @@ mod tests {
         for id in [
             "desktop-menu-help",
             "desktop-menu-safe-mode",
+            "desktop-menu-settings",
             "desktop-menu-view",
         ]
         .into_iter()

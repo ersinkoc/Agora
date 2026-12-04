@@ -2,6 +2,7 @@
 
 desktop-menu-help = Yardım
 desktop-menu-safe-mode = Güvenli kipte aç
+desktop-menu-settings = Ayarlar…
 desktop-menu-view = Görünüm
 desktop-menu-zoom-in = Yakınlaştır
 desktop-menu-zoom-out = Uzaklaştır
