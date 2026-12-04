@@ -45,12 +45,14 @@ try {
   await page.reload();
   await page.waitForSelector('[data-layout-root]');
   const pane = page.locator('[data-layout-root]');
-  await pane.getByRole('form', { name: 'Open a port' }).waitFor();
+  await pane.getByText('Open a port manually', { exact: true }).click();
+  const form = pane.getByRole('form', { name: 'Open a port manually' });
+  await form.waitFor();
   await pane.waitFor();
   console.log('ok   the Preview panel offers to open a port');
 
-  await pane.getByRole('textbox', { name: 'Port' }).fill(String(port));
-  await pane.getByRole('button', { name: 'Open', exact: true }).click();
+  await form.getByRole('textbox', { name: 'Port' }).fill(String(port));
+  await form.getByRole('button', { name: 'Open', exact: true }).click();
   const frame = pane.frameLocator('iframe');
   await frame.locator('#mark').waitFor({ timeout: 30_000 });
   assert.equal(await frame.locator('#mark').innerText(), MARK);
