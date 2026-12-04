@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). The current web caller (`apps/web/src/app/usePreviews.ts`)
+  waits until the Preview pane is shown and remembers requested machines; its test covers repeated views without new requests.
+  No periodic `PreviewList` timer was found there. Watch Activity after this build is served to check whether rows still recur every
+  few seconds, and identify the requesting client or reconnect pattern before changing polling or audit behavior. The live cause is
+  unconfirmed.
+
 - **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). Repeated local task upserts and removals can
   cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
   or a longer interval may be needed when many older windows are open.
