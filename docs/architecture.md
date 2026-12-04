@@ -244,7 +244,8 @@ offered to Resume (resumed at once with `--resume auto`). On Linux the node also
 the node writes the agents' inboxes, the usage, the ledger and the event log, then lets the lock go once that is done or 3 s passed (logind
 waits at most `InhibitDelayMaxSec`, 5 s by default); a shutdown called off, a logind that started again or a bus connection made
 again (tried every 30 s, off the start) takes a new lock. The node keeps running until the stop
-request that follows. A sleep is not held back. Not built: a macOS power-off notice; under the systemd service the node is stopped
+request that follows. A sleep is not held back. Where no logind answers (a container, a distribution without systemd) there is no lock,
+and `agora doctor` says so (`shutdown-notice-missing`, a probe of at most a second). Not built: a macOS power-off notice; under the systemd service the node is stopped
 before its agents are (`KillMode=process`).
 
 On Linux with a user systemd manager, each terminal agent the node does not confine runs in a scope of its own

@@ -3531,6 +3531,25 @@ pub(crate) fn watch_os_shutdown(
     Ok(())
 }
 
+/// How long `agora doctor` waits, in all, for the system bus to say whether logind is there (a hung bus never holds the doctor up).
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(800);
+
+/// See [`crate::shutdown_notice_available`]: whether logind's name has an owner on the system bus, asked on a thread of its own and
+/// waited for at most [`PROBE_WAIT`] (no answer by then is no).
+pub(crate) fn shutdown_notice_available() -> bool {
+    let path = system_bus_path();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("agora-logind-probe".into())
+        .spawn(move || {
+            let present = std::os::unix::net::UnixStream::connect(&path)
+                .and_then(|s| logind::present_over(s, PROBE_WAIT))
+                .unwrap_or(false);
+            let _ = tx.send(present);
+        });
+    spawned.is_ok() && rx.recv_timeout(PROBE_WAIT).unwrap_or(false)
+}
+
 /// The system bus's socket: `DBUS_SYSTEM_BUS_ADDRESS` when it names a `unix:path=`, else the standard path.
 fn system_bus_path() -> PathBuf {
     bus_path_of(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").ok().as_deref())
@@ -4108,6 +4127,24 @@ mod logind {
         why: String,
     }
 
+    /// Whether logind's name has an owner on the bus over `stream` (`agora doctor`'s probe): authentication, `Hello`, `GetNameOwner`,
+    /// each read and write bounded by `wait`. The bus's `NameHasNoOwner` is no; any other failure an error.
+    pub fn present_over(stream: UnixStream, wait: Duration) -> io::Result<bool> {
+        stream.set_read_timeout(Some(wait))?;
+        stream.set_write_timeout(Some(wait))?;
+        let mut conn = Conn::open(stream)?;
+        let hello = conn.call(BUS, BUS_PATH, BUS, "Hello", "", &[])?;
+        conn.reply(hello)?;
+        let mut name = Out(Vec::new());
+        name.string(LOGIND);
+        let serial = conn.call(BUS, BUS_PATH, BUS, "GetNameOwner", "s", &name.0)?;
+        match conn.reply(serial) {
+            Ok(m) => Ok(m.first_string().is_some_and(|owner| !owner.is_empty())),
+            Err(e) if e.to_string().ends_with(".NameHasNoOwner") => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     impl Watch {
         /// Connects to the system bus at `path` and sets the watch up.
         pub fn connect(path: &Path, who: &str, why: &str) -> io::Result<Self> {
@@ -4454,8 +4491,8 @@ mod shutdown_notice_tests {
             send_with_fd(&self.s, &r, lock);
         }
 
-        /// The watch's set-up, up to its first lock.
-        fn set_up(&mut self, lock: &OwnedFd) {
+        /// Authentication and `Hello`, as every connection starts.
+        fn greet(&mut self) {
             let auth = self.line();
             assert!(auth.starts_with("\0AUTH EXTERNAL "), "{auth:?}");
             self.s.write_all(b"OK 0123456789abcdef\r\n").unwrap();
@@ -4465,6 +4502,11 @@ mod shutdown_notice_tests {
             let hello = self.read_msg().unwrap();
             assert_eq!(hello.member.as_deref(), Some("Hello"));
             self.ret(hello.serial, "s", &strings(&[":1.42"]));
+        }
+
+        /// The watch's set-up, up to its first lock.
+        fn set_up(&mut self, lock: &OwnedFd) {
+            self.greet();
             let add = self.read_msg().unwrap();
             let rule = add.first_string().unwrap();
             assert!(
@@ -4948,6 +4990,60 @@ mod shutdown_notice_tests {
         let e = Watch::over(client, WHO, WHY).err().expect("refused");
         assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
         fake.join().unwrap();
+    }
+
+    /// K19 (`agora doctor`): the probe says yes when logind's name has an owner, no on the bus's `NameHasNoOwner`, and gives up on a
+    /// bus that does not answer within its wait instead of holding the doctor up.
+    #[test]
+    fn the_doctor_probe_says_whether_logind_is_on_the_bus_and_gives_up_on_a_silent_one() {
+        for (owner, expected) in [(Some(":1.7"), true), (None, false)] {
+            let (client, mut bus) = pair();
+            let fake = std::thread::spawn(move || {
+                bus.greet();
+                let m = bus.read_msg().unwrap();
+                assert_eq!(m.member.as_deref(), Some("GetNameOwner"));
+                assert_eq!(m.first_string().as_deref(), Some("org.freedesktop.login1"));
+                match owner {
+                    Some(owner) => bus.ret(m.serial, "s", &strings(&[owner])),
+                    None => bus
+                        .s
+                        .write_all(&error_reply(
+                            m.serial,
+                            "org.freedesktop.DBus.Error.NameHasNoOwner",
+                        ))
+                        .unwrap(),
+                }
+            });
+            assert_eq!(
+                logind::present_over(client, Duration::from_secs(5)).unwrap(),
+                expected,
+                "{owner:?}"
+            );
+            fake.join().unwrap();
+        }
+        // Another error is not a no: the probe does not know.
+        let (client, mut bus) = pair();
+        let fake = std::thread::spawn(move || {
+            bus.greet();
+            let m = bus.read_msg().unwrap();
+            bus.s
+                .write_all(&error_reply(
+                    m.serial,
+                    "org.freedesktop.DBus.Error.AccessDenied",
+                ))
+                .unwrap();
+        });
+        assert!(logind::present_over(client, Duration::from_secs(5)).is_err());
+        fake.join().unwrap();
+        // A bus that never answers: given up after the wait.
+        let (client, _silent) = pair();
+        let started = std::time::Instant::now();
+        assert!(logind::present_over(client, Duration::from_millis(200)).is_err());
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     /// An error reply with its name (field 4) and reply serial (field 5), no body.

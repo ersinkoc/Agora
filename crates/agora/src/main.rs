@@ -849,6 +849,130 @@ fn bridge_stdio(say: &Say, path: &std::path::Path) -> ExitCode {
 }
 
 /// `agora doctor`: checks that explain most "it does not work" reports.
+/// The locale key of a doctor check's sentence, by its id (and, for some, its status or detail); `None` for an id without one.
+fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
+    use agora_node::doctor::Status;
+    Some(match (c.id, c.status) {
+        ("version", _) => key!("doctor-version"),
+        ("pty", Status::Ok) => key!("doctor-pty"),
+        ("pty", _) => key!("doctor-pty-unsupported"),
+        ("local-sockets", Status::Ok) => key!("doctor-local-sockets"),
+        ("local-sockets", _) => key!("doctor-local-sockets-unsupported"),
+        ("sandbox", Status::Ok) => key!("doctor-sandbox"),
+        ("sandbox", _) => key!("doctor-sandbox-unsupported"),
+        ("sandbox-line", _) => key!("doctor-sandbox-line"),
+        ("sockets-profile", _) => key!("doctor-sockets-profile"),
+        ("sockets-token", _) => key!("doctor-sockets-token"),
+        ("confined-powershell", _) => key!("doctor-confined-powershell"),
+        ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
+        ("shutdown-notice-missing", _) => key!("doctor-shutdown-notice-missing"),
+        ("show-secret", _) => key!("doctor-show-secret"),
+        ("agent-install-dir-refused", _) => key!("doctor-agent-install-dir-refused"),
+        ("manifest-invalid", _) => key!("doctor-manifest-invalid"),
+        ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
+        ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
+        ("confined-namespaces-profile-moved", _) => {
+            key!("doctor-confined-namespaces-profile-moved")
+        }
+        ("confined-namespaces-profile-writable", _) => {
+            key!("doctor-confined-namespaces-profile-writable")
+        }
+        ("store-alias", _) => key!("doctor-store-alias"),
+        ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
+        ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
+        ("sockets-none", _) => key!("doctor-sockets-none"),
+        ("env-scrubbed", _) => key!("doctor-env-scrubbed"),
+        ("env-passed", _) => key!("doctor-env-passed"),
+        ("git-identity-missing", _) => key!("doctor-git-identity-missing"),
+        ("github-key-readable", _) => key!("doctor-github-key-readable"),
+        ("control-token-reachable", _) => key!("doctor-control-token-reachable"),
+        ("protected-path-reachable", _) => key!("doctor-protected-path-reachable"),
+        ("git", Status::Ok) => key!("doctor-git"),
+        ("git", _) => key!("doctor-git-missing"),
+        ("trusted-alternates", Status::Ok) => key!("doctor-trusted-alternates"),
+        ("trusted-alternates", _) => key!("doctor-trusted-alternates-unreadable"),
+        ("data-dir", Status::Ok) => key!("doctor-data-dir"),
+        ("data-dir", _) => key!("doctor-data-dir-unwritable"),
+        ("node", Status::Ok) => key!("doctor-node"),
+        ("node", _) => key!("doctor-node-not-running"),
+        ("manifests", _) => key!("doctor-manifests"),
+        ("agent-installed", _) => key!("doctor-agent-installed"),
+        ("agent-missing", _) => key!("doctor-agent-missing"),
+        ("agent-broken", _) => key!("doctor-agent-broken"),
+        ("agent-unsafe", _) => key!("doctor-agent-unsafe"),
+        ("registry-kinds", _) => key!("doctor-registry-kinds"),
+        ("registry-off", _) => key!("doctor-registry-off"),
+        ("registry-denied", _) => key!("doctor-registry-denied"),
+        ("runner-folders-left", _) => key!("doctor-runner-folders-left"),
+        ("manifest-older", _) => key!("doctor-manifest-older"),
+        ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
+        ("policy-path-missing", _) => key!("doctor-policy-path-missing"),
+        ("policy-write-terminals", _) => key!("doctor-policy-write-terminals"),
+        ("policy-restart", _) => key!("doctor-policy-restart"),
+        ("policy-changed", _) => key!("doctor-policy-changed"),
+        ("signed-commands", _) => key!("doctor-signed-commands"),
+        ("signed-commands-team", _) => key!("doctor-signed-commands-team"),
+        ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
+        ("signed-detail", _) => key!("doctor-signed-detail"),
+        ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
+        ("standby-revoked", _) => key!("doctor-standby-revoked"),
+        ("standby-schema", _) => key!("doctor-standby-schema"),
+        ("standby-copy-broken", _) => key!("doctor-standby-copy-broken"),
+        ("cert-node", Status::Ok) => key!("doctor-cert-node"),
+        ("cert-node", Status::Warn) => key!("doctor-cert-node-soon"),
+        ("cert-node", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-node-unusable"),
+        ("cert-node", _) => key!("doctor-cert-node-expired"),
+        ("cert-renew-join-again", _) => key!("doctor-cert-renew-join-again"),
+        ("cert-renew-superseded", _) => key!("doctor-cert-renew-superseded"),
+        ("cert-renew-rejected", _) => key!("doctor-cert-renew-rejected"),
+        ("cert-renew-clock", _) => key!("doctor-cert-renew-clock"),
+        ("cert-renew-hub-old", _) => key!("doctor-cert-renew-hub-old"),
+        ("cert-renew-pending", _) => key!("doctor-cert-renew-pending"),
+        ("cert-hub", Status::Ok) => key!("doctor-cert-hub"),
+        ("cert-hub", Status::Warn) => key!("doctor-cert-hub-soon"),
+        ("cert-hub", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-hub-unusable"),
+        ("cert-hub", _) => key!("doctor-cert-hub-expired"),
+        ("devices", _) => key!("doctor-devices"),
+        ("devices-none", _) => key!("doctor-devices-none"),
+        ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
+        ("skip-permissions", _) => key!("doctor-skip-permissions"),
+        ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
+        ("policy-problems", _) => key!("doctor-policy-problems"),
+        ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
+        ("remote-password-set", _) => key!("doctor-remote-password-set"),
+        ("remote-password-missing", _) => key!("doctor-remote-password-missing"),
+        ("remote-password-missing-tailnet", _) => {
+            key!("doctor-remote-password-missing-tailnet")
+        }
+        ("remote-public-listen", _) => key!("doctor-remote-public-listen"),
+        ("remote-funnel", _) => key!("doctor-remote-funnel"),
+        ("remote-tailnet", _) => key!("doctor-remote-tailnet"),
+        ("remote-tailnet-unreachable", _) => key!("doctor-remote-tailnet-unreachable"),
+        ("remote-names-missing", _) => key!("doctor-remote-names-missing"),
+        ("remote-proxy-on", _) => key!("doctor-remote-proxy-on"),
+        ("remote-proxy-listen", _) => key!("doctor-remote-proxy-listen"),
+        ("remote-proxy-damaged", _) => key!("doctor-remote-proxy-damaged"),
+        ("firewall-allowed", _) => key!("doctor-firewall-allowed"),
+        ("firewall-not-allowed", _) => key!("doctor-firewall-not-allowed"),
+        ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
+        ("holder-old", _) => key!("doctor-holder-old"),
+        ("agent-list", _) => key!("doctor-agent-list"),
+        ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
+        ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
+        ("agent-list-refused", _) => key!("doctor-agent-list-refused"),
+        ("agent-list-record", _) => key!("doctor-agent-list-record"),
+        ("credential", _) => key!("doctor-credential"),
+        ("credential-none", _) => key!("doctor-credential-none"),
+        ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
+        ("credential-refused", _) => key!("doctor-credential-refused"),
+        ("credential-malformed", _) => key!("doctor-credential-malformed"),
+        ("manifest-parse", _) => key!("doctor-manifest-parse"),
+        ("manifest-field", _) => key!("doctor-manifest-field"),
+        ("manifest-engine", _) => key!("doctor-manifest-engine"),
+        _ => return None,
+    })
+}
+
 fn doctor(say: &Say, o: &Opts) -> ExitCode {
     use agora_node::doctor::{healthy, run, Inputs, Status};
     let h = home();
@@ -879,121 +1003,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
     ));
     for c in &checks {
-        let sentence = match (c.id, c.status) {
-            ("version", _) => key!("doctor-version"),
-            ("pty", Status::Ok) => key!("doctor-pty"),
-            ("pty", _) => key!("doctor-pty-unsupported"),
-            ("local-sockets", Status::Ok) => key!("doctor-local-sockets"),
-            ("local-sockets", _) => key!("doctor-local-sockets-unsupported"),
-            ("sandbox", Status::Ok) => key!("doctor-sandbox"),
-            ("sandbox", _) => key!("doctor-sandbox-unsupported"),
-            ("sandbox-line", _) => key!("doctor-sandbox-line"),
-            ("sockets-profile", _) => key!("doctor-sockets-profile"),
-            ("sockets-token", _) => key!("doctor-sockets-token"),
-            ("confined-powershell", _) => key!("doctor-confined-powershell"),
-            ("confined-shared-shm", _) => key!("doctor-confined-shared-shm"),
-            ("confined-namespaces", _) => key!("doctor-confined-namespaces"),
-            ("confined-namespaces-off", _) => key!("doctor-confined-namespaces-off"),
-            ("confined-namespaces-profile-moved", _) => {
-                key!("doctor-confined-namespaces-profile-moved")
-            }
-            ("confined-namespaces-profile-writable", _) => {
-                key!("doctor-confined-namespaces-profile-writable")
-            }
-            ("store-alias", _) => key!("doctor-store-alias"),
-            ("sockets-pipes-ignored", _) => key!("doctor-sockets-pipes-ignored"),
-            ("sockets-abstract", _) => key!("doctor-sockets-abstract"),
-            ("sockets-none", _) => key!("doctor-sockets-none"),
-            ("env-scrubbed", _) => key!("doctor-env-scrubbed"),
-            ("env-passed", _) => key!("doctor-env-passed"),
-            ("git-identity-missing", _) => key!("doctor-git-identity-missing"),
-            ("github-key-readable", _) => key!("doctor-github-key-readable"),
-            ("control-token-reachable", _) => key!("doctor-control-token-reachable"),
-            ("protected-path-reachable", _) => key!("doctor-protected-path-reachable"),
-            ("git", Status::Ok) => key!("doctor-git"),
-            ("git", _) => key!("doctor-git-missing"),
-            ("trusted-alternates", Status::Ok) => key!("doctor-trusted-alternates"),
-            ("trusted-alternates", _) => key!("doctor-trusted-alternates-unreadable"),
-            ("data-dir", Status::Ok) => key!("doctor-data-dir"),
-            ("data-dir", _) => key!("doctor-data-dir-unwritable"),
-            ("node", Status::Ok) => key!("doctor-node"),
-            ("node", _) => key!("doctor-node-not-running"),
-            ("manifests", _) => key!("doctor-manifests"),
-            ("agent-installed", _) => key!("doctor-agent-installed"),
-            ("agent-missing", _) => key!("doctor-agent-missing"),
-            ("agent-broken", _) => key!("doctor-agent-broken"),
-            ("agent-unsafe", _) => key!("doctor-agent-unsafe"),
-            ("registry-kinds", _) => key!("doctor-registry-kinds"),
-            ("registry-off", _) => key!("doctor-registry-off"),
-            ("registry-denied", _) => key!("doctor-registry-denied"),
-            ("runner-folders-left", _) => key!("doctor-runner-folders-left"),
-            ("manifest-older", _) => key!("doctor-manifest-older"),
-            ("policy-path-dropped", _) => key!("doctor-policy-path-dropped"),
-            ("policy-path-missing", _) => key!("doctor-policy-path-missing"),
-            ("policy-write-terminals", _) => key!("doctor-policy-write-terminals"),
-            ("policy-restart", _) => key!("doctor-policy-restart"),
-            ("policy-changed", _) => key!("doctor-policy-changed"),
-            ("signed-commands", _) => key!("doctor-signed-commands"),
-            ("signed-commands-team", _) => key!("doctor-signed-commands-team"),
-            ("signed-commands-none", _) => key!("doctor-signed-commands-none"),
-            ("signed-detail", _) => key!("doctor-signed-detail"),
-            ("signed-detail-optional", _) => key!("doctor-signed-detail-optional"),
-            ("standby-revoked", _) => key!("doctor-standby-revoked"),
-            ("standby-schema", _) => key!("doctor-standby-schema"),
-            ("standby-copy-broken", _) => key!("doctor-standby-copy-broken"),
-            ("cert-node", Status::Ok) => key!("doctor-cert-node"),
-            ("cert-node", Status::Warn) => key!("doctor-cert-node-soon"),
-            ("cert-node", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-node-unusable"),
-            ("cert-node", _) => key!("doctor-cert-node-expired"),
-            ("cert-renew-join-again", _) => key!("doctor-cert-renew-join-again"),
-            ("cert-renew-superseded", _) => key!("doctor-cert-renew-superseded"),
-            ("cert-renew-rejected", _) => key!("doctor-cert-renew-rejected"),
-            ("cert-renew-clock", _) => key!("doctor-cert-renew-clock"),
-            ("cert-renew-hub-old", _) => key!("doctor-cert-renew-hub-old"),
-            ("cert-renew-pending", _) => key!("doctor-cert-renew-pending"),
-            ("cert-hub", Status::Ok) => key!("doctor-cert-hub"),
-            ("cert-hub", Status::Warn) => key!("doctor-cert-hub-soon"),
-            ("cert-hub", _) if c.detail == certs::UNUSABLE => key!("doctor-cert-hub-unusable"),
-            ("cert-hub", _) => key!("doctor-cert-hub-expired"),
-            ("devices", _) => key!("doctor-devices"),
-            ("devices-none", _) => key!("doctor-devices-none"),
-            ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
-            ("skip-permissions", _) => key!("doctor-skip-permissions"),
-            ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
-            ("policy-problems", _) => key!("doctor-policy-problems"),
-            ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
-            ("remote-password-set", _) => key!("doctor-remote-password-set"),
-            ("remote-password-missing", _) => key!("doctor-remote-password-missing"),
-            ("remote-password-missing-tailnet", _) => {
-                key!("doctor-remote-password-missing-tailnet")
-            }
-            ("remote-public-listen", _) => key!("doctor-remote-public-listen"),
-            ("remote-funnel", _) => key!("doctor-remote-funnel"),
-            ("remote-tailnet", _) => key!("doctor-remote-tailnet"),
-            ("remote-tailnet-unreachable", _) => key!("doctor-remote-tailnet-unreachable"),
-            ("remote-names-missing", _) => key!("doctor-remote-names-missing"),
-            ("remote-proxy-on", _) => key!("doctor-remote-proxy-on"),
-            ("remote-proxy-listen", _) => key!("doctor-remote-proxy-listen"),
-            ("remote-proxy-damaged", _) => key!("doctor-remote-proxy-damaged"),
-            ("firewall-allowed", _) => key!("doctor-firewall-allowed"),
-            ("firewall-not-allowed", _) => key!("doctor-firewall-not-allowed"),
-            ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
-            ("holder-old", _) => key!("doctor-holder-old"),
-            ("agent-list", _) => key!("doctor-agent-list"),
-            ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
-            ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
-            ("agent-list-refused", _) => key!("doctor-agent-list-refused"),
-            ("agent-list-record", _) => key!("doctor-agent-list-record"),
-            ("credential", _) => key!("doctor-credential"),
-            ("credential-none", _) => key!("doctor-credential-none"),
-            ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
-            ("credential-refused", _) => key!("doctor-credential-refused"),
-            ("credential-malformed", _) => key!("doctor-credential-malformed"),
-            ("manifest-parse", _) => key!("doctor-manifest-parse"),
-            ("manifest-field", _) => key!("doctor-manifest-field"),
-            ("manifest-engine", _) => key!("doctor-manifest-engine"),
-            _ => key!("doctor-manifest-invalid"),
-        };
+        // An id without an arm of its own is a bug (`every_doctor_id_of_the_node_has_its_own_sentence`); its fallback stays visible.
+        let sentence = doctor_sentence(c).unwrap_or(key!("doctor-manifest-invalid"));
         let detail: Arg = match (c.id, c.detail.parse::<i64>()) {
             (
                 "manifests"
@@ -2213,6 +2224,72 @@ mod agent_list_tests {
         assert_eq!(
             parse(&[s("--port"), s("8443")]).and_then(|o| o.port),
             Some(8443)
+        );
+    }
+}
+
+/// Every check the node's doctor can make (`check("<id>", …)` in `agora_node::doctor`) has a sentence of its own: an id without an arm
+/// fell back to the sentence of an invalid manifest (found with K19's `shutdown-notice-missing`).
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod doctor_sentence_tests {
+    use super::*;
+    use agora_node::doctor::{Check, Status};
+
+    /// The literal ids `check(` is called with in `source`, in order of first appearance.
+    fn check_ids(source: &str) -> Vec<String> {
+        let mut ids = Vec::new();
+        for (at, _) in source.match_indices("check(") {
+            // Only the function itself, not `shm_check(`, `store_alias_check(` or `.check(`.
+            let before = source[..at].chars().next_back();
+            if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                continue;
+            }
+            let rest = source[at + "check(".len()..].trim_start();
+            let Some(rest) = rest.strip_prefix('"') else {
+                continue;
+            };
+            let Some(end) = rest.find('"') else { continue };
+            let id = &rest[..end];
+            if !id.is_empty()
+                && id
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                && !ids.iter().any(|known| known == id)
+            {
+                ids.push(id.to_string());
+            }
+        }
+        ids
+    }
+
+    #[test]
+    fn every_doctor_id_of_the_node_has_its_own_sentence() {
+        let ids = check_ids(include_str!("../../agora-node/src/doctor.rs"));
+        assert!(ids.len() > 30, "{ids:?}");
+        assert!(
+            ids.iter().any(|id| id == "shutdown-notice-missing"),
+            "{ids:?}"
+        );
+        let missing: Vec<&String> = ids
+            .iter()
+            .filter(|id| {
+                [Status::Ok, Status::Warn, Status::Fail]
+                    .iter()
+                    .all(|&status| {
+                        doctor_sentence(&Check {
+                            id: Box::leak(id.to_string().into_boxed_str()),
+                            status,
+                            detail: String::new(),
+                            args: Vec::new(),
+                        })
+                        .is_none()
+                    })
+            })
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "doctor ids without a sentence: {missing:?}"
         );
     }
 }

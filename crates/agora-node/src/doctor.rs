@@ -234,6 +234,10 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
     }
     // Whatever the confinement: an unconfined terminal is the one a Store `pwsh` leaves (a confined one does not start it).
     out.extend(store_alias_check());
+    // K19: a note where a shutdown is not announced to the node (Linux without logind); nothing off Linux, which has no such notice.
+    out.extend(shutdown_notice_check(
+        agora_platform::shutdown_notice_available(),
+    ));
     if level != crate::sandbox::Level::Off {
         // ADR-0151: whether confined agents get namespaces of their own here (a private /dev/shm, their own terminal space).
         let namespaces = agora_platform::prepare_agent_namespaces();
@@ -671,6 +675,13 @@ fn shm_check(namespaces: agora_platform::NamespaceSupport) -> Option<Check> {
     (agora_platform::confined_agents_share_shm()
         && namespaces != agora_platform::NamespaceSupport::Yes)
         .then(|| check("confined-shared-shm", Status::Warn, ""))
+}
+
+/// K19: a note (`shutdown-notice-missing`) when this machine does not announce a shutdown or reboot to the node (Linux with no logind on
+/// the system bus, as in a container or a distribution without systemd), so the node writes its state only once it is told to stop.
+/// No line where logind answers, nor off Linux (`None`).
+fn shutdown_notice_check(available: Option<bool>) -> Option<Check> {
+    (available == Some(false)).then(|| check("shutdown-notice-missing", Status::Warn, ""))
 }
 
 /// ADR-0151 (Linux): whether confined agents get a user and mount namespace of their own here (`confined-namespaces`), or why not
@@ -1230,6 +1241,14 @@ mod tests {
         let yes = namespaces_check("linux", N::Yes).unwrap();
         assert_eq!((yes.id, yes.status), ("confined-namespaces", Status::Ok));
         assert!(namespaces_check("macos", N::Unavailable).is_none());
+        // K19: the shutdown note only where Linux has no logind; none where it answers or off Linux.
+        let missing = shutdown_notice_check(Some(false)).unwrap();
+        assert_eq!(
+            (missing.id, missing.status),
+            ("shutdown-notice-missing", Status::Warn)
+        );
+        assert!(shutdown_notice_check(Some(true)).is_none());
+        assert!(shutdown_notice_check(None).is_none());
         assert!(namespaces_check("windows", N::Unavailable).is_none());
     }
 

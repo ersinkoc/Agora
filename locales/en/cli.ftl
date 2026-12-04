@@ -186,6 +186,8 @@ doctor-sockets-token = Agents confined on this machine reach only the pipes and 
 doctor-confined-powershell = A confined agent on this machine cannot start Windows PowerShell 5.1: it reads your user registry (HKCU), which a confined agent is not given. A confined Shell runs { $detail } instead. Measured on a Windows machine on 2026-12-03; PowerShell 7 (pwsh) is not measured.
 doctor-confined-shared-shm = Confined agents on this machine share /dev/shm (POSIX shared memory), which Chromium and Python's multiprocessing need: one confined agent can read or replace another's shared-memory objects there. Run agents that must not see each other as different users.
 doctor-confined-namespaces = Each confined agent gets a /dev/shm of its own here, and a terminal space of its own when it may make terminals.
+# K19: Linux without logind: no shutdown notice reaches the node.
+doctor-shutdown-notice-missing = This machine does not tell the node when it shuts down or restarts (no logind on the system bus, as in a container or a system without systemd): the node saves its state only when it is told to stop, so what it was writing at that moment can be cut short.
 doctor-confined-namespaces-off = Confined agents get no namespaces of their own here ({ $detail ->
     [userns_restricted] Ubuntu lets a program have user namespaces only under an AppArmor profile that allows them; `sudo agora confinement enable-namespaces` writes one for Agora
     [userns_disabled] unprivileged user namespaces are switched off: kernel.unprivileged_userns_clone = 0

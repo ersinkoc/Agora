@@ -3423,6 +3423,21 @@ pub fn watch_os_shutdown(
     }
 }
 
+/// K19 (`agora doctor`): whether this machine announces a shutdown to the node ([`watch_os_shutdown`] can take its lock): on Linux,
+/// whether logind answers on the system bus within a second (`Some(false)`: no logind, as in a container or a distribution without
+/// systemd, so a shutdown is not announced and the node writes its state only when it is signalled). `None` off Linux, where there is
+/// no such notice to miss.
+pub fn shutdown_notice_available() -> Option<bool> {
+    #[cfg(target_os = "linux")]
+    {
+        Some(linux::shutdown_notice_available())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Whether [`watch_os_shutdown`] heard an OS shutdown announced and not called off since; `false` where there is no such notice.
 pub fn os_shutdown_coming() -> bool {
     #[cfg(target_os = "linux")]
