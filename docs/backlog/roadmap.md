@@ -49,6 +49,8 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   agent on another machine. Acceptance notices and automatic pickup follow the steps below.
   Manual dispatch to a second node and the existing Done transition were verified in a browser on Blackview.
   Shared-board Review is implemented under [ADR-0125](../adr/0125-review-a-task-before-accepting-it.md).
+  Promotion allows up to 500 source tasks within the shared board's 1,000-active-task cap. A hub regression test checks that
+  archiving a Done card frees a slot for promotion while preserving the archived card's ID (`fcd7c83c6`).
   The owner's web window shows recently accepted tasks ([ADR-0127](../adr/0127-show-accepted-task-notices.md)).
   [ADR-0128](../adr/0128-notify-the-parent-agent-on-task-acceptance.md) delivers durable opt-in acceptance notices to a
   cross-machine helper's verified parent agent. Notices to the project channel

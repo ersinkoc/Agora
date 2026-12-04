@@ -157,9 +157,10 @@ same report revision. The node, web and terminal tests share
 
 Phase B enables local Review through node configuration and keeps the task graph and reports on the node.
 Phase C carries every row, including completed tasks and their latest reports, when the full graph and
-lease batches fit within one frame and the destination has room within the 500-task promotion limit.
-Done tasks also count. A shared board at the limit can receive another board once
-[ADR-0148 task archiving](0148-people-shape-the-board-and-agents-can-give-a-task-back.md) frees space.
+lease batches fit within one frame. A promotion carries at most 500 source tasks. The shared board has
+room for up to 1,000 active tasks, including unarchived Done cards. A shared board at capacity can receive
+more tasks once [ADR-0148 task archiving](0148-people-shape-the-board-and-agents-can-give-a-task-back.md)
+frees enough space. Archived rows retain their IDs.
 Both ends keep an accepted receipt and the most recent refusal per source and project. A newer source
 revision can start a fresh attempt at least 60 seconds after a refusal. A source that follows a replacement
 authority without the previous outcome remains readable and frozen pending reconciliation with that outcome.

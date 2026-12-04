@@ -38,10 +38,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
   or a longer interval may be needed when many older windows are open.
 
-- **Archiving frees space for board promotion** (ADR-0125 Amendment A, t-803). A shared board at the 500-task promotion
-  limit counts Done cards and cannot receive another board. Use
-  [ADR-0148 task archiving](../adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md) to free space.
-
 - **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
   skipped by the resync are outside replay.
@@ -103,9 +99,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (32 still opening, an IPv6 address by its /64; loopback and addresses signed in within 24 h exempt; threat model T111), but many
   addresses together can still hold the hub's descriptors (a 1024 soft limit when started by hand) while a flood lasts, each
   connection up to about 75 s (F880). Not decided: a global cap that spares the exempt addresses.
-- **`Files::watch` counts only files toward its bound** (t-812, 2026-12-03). Its walk stops at `MAX_ENTRIES` files, but folders do
-  not count, so a workspace of many empty folders is walked whole on every poll. Dormant: nothing calls it today. Count every entry
-  (as `disk_usage` does) before it is wired up.
 - **A single approval's words are not signed** (t-832 approvals audit, 2026-12-03, **decision**): ADR-0028 Amendment A (Proposed)
   binds the action and detail of a ONCE decision in `agora-approval-v2`, behind a node policy line. Waits for the maintainer.
 - **The scripts' hub token is not listed** (t-832 session audit, 2026-12-03; K15). `agora hub token rotate` replaces it now (ending
