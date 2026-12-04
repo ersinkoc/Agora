@@ -1,0 +1,1 @@
+- Overlapping updates to the signed first-party agent list preserve the newest accepted list and its version record (F2411).

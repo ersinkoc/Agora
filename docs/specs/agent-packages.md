@@ -36,7 +36,8 @@ accepted no first-party list yet (a fresh install, or its record removed) takes 
 - The node keeps it as one file, `<AGORA_HOME>/agent-list-first-party.json` (`{"payload", "sshsig"}`, owner-only), written only when the
   list opens, so a refused list never replaces a kept one. Its own version record is `agents/first-party-list-state.json`, under the
   same rules as the owner's (`list-state.json`): it only goes up, and a record that cannot be read refuses every first-party list. The
-  file is written (durably) before the record moves, so a write that fails leaves the record where it was and the kept list usable.
+  install lock covers reading the preceding list, writing its durable replacement and advancing the version record. A failed
+  write leaves the record where it was. If the record write fails, the node tries to restore the preceding file under the same lock.
 - The list the node offers from: the owner's own list when the owner added one (`agora agent source add` stays the machine's choice),
   else the first-party list, opened again at each use, so one that expired, whose pin changed, or that is older than its record offers
   nothing (`agent.install.index_invalid`).

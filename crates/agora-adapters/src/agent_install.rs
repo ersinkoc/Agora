@@ -794,16 +794,26 @@ pub fn open_first_party(
 
 /// Keeps a first-party list the node was handed (a release's two files, or its hub's copy): only when it opens
 /// ([`check_first_party`]), so a list that is unsigned, signed by another key or for another use, expired, ahead of the clock,
-/// malformed or older than the one kept is refused and the kept one stays as it was. The file is written first (owner-only, replaced
-/// at once and made durable), and only then is the record moved to its version: a write that fails (a full disk) leaves the record
-/// where it was, so the list kept before still opens. If the record cannot be moved (another keep moved it past this list meanwhile),
-/// the file kept before is put back.
+/// malformed or older than the one kept is refused and the kept one stays as it was. The install lock covers the version check,
+/// the durable file write and the version record. A failed write leaves the record where it was. If recording the new version fails,
+/// the preceding file is put back before releasing the lock.
 pub fn keep_first_party(
     home: &Path,
     payload: &str,
     sig: &str,
     key: &agora_protocol::sshsig::PublicKey,
     now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    keep_first_party_with(home, payload, sig, key, now_ms, || {})
+}
+
+fn keep_first_party_with(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+    written: impl FnOnce(),
 ) -> Result<AgentList, InstallError> {
     let list = check_first_party(home, payload, sig, key, now_ms)?;
     let file = serde_json::to_string(&FirstPartyFile {
@@ -814,10 +824,20 @@ pub fn keep_first_party(
         code: Code::IndexInvalid,
         detail: "malformed".into(),
     })?;
+    let (root, agents) = open_agents(home)?;
+    let _lock = Lock::acquire(&root, &agents)?;
+    let seen = read_held_list_state(&root, FIRST_PARTY_STATE_NAME)?;
+    rolled_back(seen, list.version)?;
     let path = first_party_path(home);
     let before = read_first_party(home).ok();
     agora_platform::write_private_durable(&path, file.as_bytes()).map_err(|e| io_err(&e))?;
-    if let Err(e) = remember_list_version_with(home, FIRST_PARTY_STATE_NAME, list.version, &|| {}) {
+    written();
+    let record = if list.version == seen {
+        Ok(())
+    } else {
+        replace_held_list_state(&root, FIRST_PARTY_STATE_NAME, list.version)
+    };
+    if let Err(e) = record {
         // Best effort: the list kept before, or none, as it was.
         let _ = match before {
             Some(b) => serde_json::to_string(&b)
@@ -825,7 +845,7 @@ pub fn keep_first_party(
                 .and_then(|t| agora_platform::write_private(&path, t.as_bytes())),
             None => std::fs::remove_file(&path),
         };
-        return Err(e);
+        return Err(io_err(&e));
     }
     Ok(list)
 }
@@ -2349,6 +2369,83 @@ mod rollback_launcher_tests {
 #[allow(clippy::unwrap_used)]
 mod list_state_handle_tests {
     use super::*;
+
+    #[test]
+    fn overlapping_first_party_keeps_preserve_the_newest_signed_list() {
+        use agora_protocol::{release::AGENT_LIST_NAMESPACE, sshsig};
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+
+        let home =
+            std::env::temp_dir().join(format!("agora-first-party-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let signer = Ed25519KeyPair::from_seed_unchecked(&[9; 32]).unwrap();
+        let mut blob = Vec::new();
+        for part in [sshsig::KEY_TYPE.as_bytes(), signer.public_key().as_ref()] {
+            blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
+            blob.extend_from_slice(part);
+        }
+        let key = sshsig::PublicKey::parse(&format!(
+            "{} {}",
+            sshsig::KEY_TYPE,
+            sshsig::base64_encode(&blob)
+        ))
+        .unwrap();
+        let signed = |version| {
+            let mut list: serde_json::Value = serde_json::from_str(include_str!(
+                "../tests/fixtures/agent-list/fake-first-party-v1.json"
+            ))
+            .unwrap();
+            list["version"] = serde_json::json!(version);
+            let payload = list.to_string();
+            let bytes = sshsig::signed_data(
+                AGENT_LIST_NAMESPACE,
+                b"",
+                b"sha512",
+                &sshsig::sha512(payload.as_bytes()),
+            );
+            let sig = sshsig::armour(
+                &key.blob(),
+                AGENT_LIST_NAMESPACE,
+                signer.sign(&bytes).as_ref(),
+            );
+            (payload, sig)
+        };
+        let (p8, s8) = signed(8);
+        let (p10, s10) = signed(10);
+        let (p12, s12) = signed(12);
+        keep_first_party(&home, &p8, &s8, &key, 1_000).unwrap();
+        assert_eq!(peek_first_party(&home, &key, 1_000).unwrap().version, 8);
+
+        let keep_newer = || keep_first_party(&home, &p12, &s12, &key, 1_000).unwrap();
+        let mut overlapped = false;
+        let first = keep_first_party_with(&home, &p10, &s10, &key, 1_000, || {
+            let (root, _) = open_agents(&home).unwrap();
+            let probe = root.open_lock(OsStr::new(".lock")).unwrap();
+            match probe.try_lock() {
+                Ok(()) => {
+                    // Finish the other writer at this exact point if the first writer left the lock free.
+                    drop(probe);
+                    keep_newer();
+                    overlapped = true;
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {}
+                Err(e) => panic!("could not probe the install lock: {e}"),
+            }
+        });
+        if !overlapped {
+            assert_eq!(first.unwrap().version, 10);
+            keep_newer();
+        }
+        let kept = peek_first_party(&home, &key, 1_000).map(|list| list.version);
+        let stale = keep_first_party(&home, &p10, &s10, &key, 1_000);
+        std::fs::remove_dir_all(&home).unwrap();
+        assert_eq!(
+            kept.map_err(|e| e.detail),
+            Ok(12),
+            "the newest signed list must still open"
+        );
+        assert_eq!(stale.unwrap_err().detail, "rollback");
+    }
 
     /// #1000: the lock, the read and the replace of `list-state.json` all go through the one `agents` folder held open, so a folder
     /// put in its place after it was opened is neither locked, read nor written. Here the real record says 2, an empty decoy `agents`
