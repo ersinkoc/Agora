@@ -440,7 +440,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     - Anything started and ended between two sweeps, or orphaned by an ended parent, is missed.
   - **Options left** (no code change for now, agent-113 2026-12-04): build that sweep (with the 1 s process snapshot `foreground_pid`
     already reads; it misses what starts and ends between two sweeps), or keep the gap documented as a limit of the job on Windows
-    (`design/resource-limits.md` says so). Later: `agora doctor` could say when `pwsh` on `PATH` is a Store alias, so the gap is visible.
+    (`design/resource-limits.md` says so, and `agora doctor` notes a Store alias first on `PATH` for `pwsh`: `store-alias`).
 - **Performance budgets missed on Windows 11** (ADR-0022, tracked, not relaxed): the node's first start after a boot, 2 760 ms against
   200 ms (warm it is 65–79 ms since 2026-11-30, `docs/design/performance.md`; the first start after a boot needs a reboot to measure
   again); keystroke → echo p95 18.21 / 17.45 ms against 16 ms: conhost's own paint throttle (measured alone on WHITE 2026-12-04,

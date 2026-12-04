@@ -232,6 +232,8 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
             format!("{line} = {}", l.name()),
         ));
     }
+    // Whatever the confinement: an unconfined terminal is the one a Store `pwsh` leaves (a confined one does not start it).
+    out.extend(store_alias_check());
     if level != crate::sandbox::Level::Off {
         out.extend(policy_paths(&policy_file));
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.
@@ -665,6 +667,29 @@ fn protected_path_reachable(
 fn shm_check() -> Option<Check> {
     agora_platform::confined_agents_share_shm()
         .then(|| check("confined-shared-shm", Status::Warn, ""))
+}
+
+/// A note when the `pwsh` a shell would start (the first `PATH` folder holding one) is a Microsoft Store App Execution Alias: it runs
+/// in its package's own job, and what it starts in none, so a terminal's job, its memory and CPU limits and its end do not reach them
+/// (follow-ups "Store PowerShell leaves the terminal's job"; confined terminals do not start it at all). Detail: that path;
+/// `$program`: `pwsh`. Never on other systems.
+fn store_alias_check() -> Option<Check> {
+    store_alias_in(
+        &std::env::var_os("PATH")?,
+        agora_platform::is_app_execution_alias,
+    )
+}
+
+fn store_alias_in(paths: &std::ffi::OsStr, is_alias: impl Fn(&Path) -> bool) -> Option<Check> {
+    let name = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
+    let first = std::env::split_paths(paths)
+        .map(|dir| dir.join(name))
+        .find(|p| std::fs::symlink_metadata(p).is_ok())?;
+    is_alias(&first).then(|| {
+        let mut c = check("store-alias", Status::Warn, first.display().to_string());
+        c.args.push(("program", "pwsh".to_string()));
+        c
+    })
 }
 
 fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
@@ -1164,6 +1189,31 @@ mod tests {
         if let Some(c) = c {
             assert_eq!((c.id, c.status), ("confined-shared-shm", Status::Warn));
         }
+    }
+
+    /// Follow-ups "Store PowerShell leaves the terminal's job": the doctor names the `pwsh` a shell would start when that one is a Store
+    /// alias, as a note; a later alias behind a plain `pwsh`, or no `pwsh` at all, says nothing.
+    #[test]
+    fn a_store_alias_first_on_the_path_is_a_note() {
+        let root = std::env::temp_dir().join(format!("agora-doctor-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (empty, plain, alias) = (root.join("empty"), root.join("plain"), root.join("alias"));
+        let name = if cfg!(windows) { "pwsh.exe" } else { "pwsh" };
+        for d in [&empty, &plain, &alias] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(plain.join(name), "x").unwrap();
+        std::fs::write(alias.join(name), "x").unwrap();
+        let is_alias = |p: &Path| p.starts_with(&alias);
+        let path = |dirs: &[&PathBuf]| std::env::join_paths(dirs).unwrap();
+
+        let c = store_alias_in(&path(&[&empty, &alias, &plain]), is_alias).expect("a note");
+        assert_eq!((c.id, c.status), ("store-alias", Status::Warn));
+        assert_eq!(c.detail, alias.join(name).display().to_string());
+        assert_eq!(c.args, vec![("program", "pwsh".to_string())]);
+        assert_eq!(store_alias_in(&path(&[&plain, &alias]), is_alias), None);
+        assert_eq!(store_alias_in(&path(&[&empty]), is_alias), None);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// A home with no installed agents.

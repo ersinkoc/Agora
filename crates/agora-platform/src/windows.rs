@@ -1359,6 +1359,83 @@ pub(crate) fn opened_path(file: &std::fs::File) -> io::Result<PathBuf> {
     }
 }
 
+/// `IO_REPARSE_TAG_APPEXECLINK`: an App Execution Alias, the file a Microsoft Store app puts on `PATH` (under
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps`).
+const APPEXECLINK: u32 = 0x8000_001B;
+
+/// See [`crate::is_app_execution_alias`]: the reparse tag of `path` itself (opened as the reparse point, never followed), read with
+/// attribute access only. Anything that cannot be opened or read is not an alias.
+pub(crate) fn is_app_execution_alias(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileAttributeTagInfo, GetFileInformationByHandleEx, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES,
+    };
+    let Ok(file) = std::fs::OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+    else {
+        return false;
+    };
+    // SAFETY: an all-zero FILE_ATTRIBUTE_TAG_INFO is a valid out-buffer.
+    let mut info: FILE_ATTRIBUTE_TAG_INFO = unsafe { std::mem::zeroed() };
+    // SAFETY: a live handle owned by `file`; `info` is the structure the class names, with its size.
+    let ok = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&mut info as *mut FILE_ATTRIBUTE_TAG_INFO).cast(),
+            std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
+    ok != 0
+        && info.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && info.ReparseTag == APPEXECLINK
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod alias_tests {
+    use super::*;
+
+    /// A plain file, a folder, a missing path and a junction (a reparse point of another kind) are not aliases: the check reads the
+    /// tag, not only the reparse attribute.
+    #[test]
+    fn only_an_app_execution_alias_counts() {
+        let dir = std::env::temp_dir().join(format!("agora-alias-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        let file = dir.join("pwsh.exe");
+        std::fs::write(&file, b"MZ").unwrap();
+        let junction = dir.join("junction");
+        crate::link_dir(&dir.join("target"), &junction).unwrap();
+        assert!(crate::is_reparse_point(
+            &std::fs::symlink_metadata(&junction).unwrap()
+        ));
+        for p in [&file, &dir, &dir.join("missing.exe"), &junction] {
+            assert!(!is_app_execution_alias(p), "{}", p.display());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Store's own alias, where this machine has one (`pwsh` from the Microsoft Store on WHITE).
+    #[test]
+    #[ignore = "a probe: needs a Store app's alias, e.g. PowerShell from the Microsoft Store"]
+    fn a_store_alias_is_one() {
+        let local = std::env::var_os("LOCALAPPDATA").expect("LOCALAPPDATA");
+        let alias = Path::new(&local).join(r"Microsoft\WindowsApps\pwsh.exe");
+        println!(
+            "ALIAS {}: {}",
+            alias.display(),
+            is_app_execution_alias(&alias)
+        );
+        assert!(is_app_execution_alias(&alias));
+    }
+}
+
 /// See [`crate::link_dir`]: a junction, made by `cmd`'s own `mklink /J` (no privilege needed, unlike a symbolic link). Both paths
 /// are spelled with `\\`: `mklink` reads a `/` inside one (`h/link`) as a switch. `cmd` also parses `&`, `^` and `%…%` in its
 /// arguments, so this serves test folders only; a real path would need `FSCTL_SET_REPARSE_POINT` instead.

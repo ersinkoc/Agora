@@ -1073,6 +1073,21 @@ pub fn is_reparse_point(m: &std::fs::Metadata) -> bool {
     }
 }
 
+/// Whether `path` is a Windows App Execution Alias, the file a Microsoft Store app puts on `PATH` (under
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps`). A program started through one runs in its package's own job, outside a terminal's job and
+/// its limits (follow-ups "Store PowerShell leaves the terminal's job"); `agora doctor` says so. Read only; always false elsewhere.
+pub fn is_app_execution_alias(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        windows::is_app_execution_alias(path)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 /// Creates a link at `link` to the folder `target` that any user may make: a symbolic link on Unix, a junction on Windows (where a
 /// symbolic link needs a privilege). Tests that swap a folder for a link use it, so they run on every system instead of skipping.
 pub fn link_dir(target: &std::path::Path, link: &std::path::Path) -> io::Result<()> {
