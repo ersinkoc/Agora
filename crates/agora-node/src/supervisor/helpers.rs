@@ -69,10 +69,11 @@ pub(super) fn bridge_program() -> PathBuf {
 /// program itself; an ACP bridge's is `<agora> acp-bridge -- <program> ...`.
 pub(super) fn driver_of(
     m: &agora_adapters::manifest::Manifest,
+    node_paths: &[PathBuf],
 ) -> Option<agora_adapters::manifest::AdapterSpec> {
     let mut spec = m.driver(&bridge_program())?;
     let at = if m.adapter.is_some() { 0 } else { 3 };
-    let dirs = crate::manifests::install_dirs(m);
+    let dirs = crate::manifests::install_dirs(m, node_paths);
     if let Some(program) = spec.command.get_mut(at).filter(|_| !dirs.is_empty()) {
         if crate::doctor::locate_in(&agora_adapters::package::agora_home(), program).is_none() {
             *program = crate::doctor::start_program_with(

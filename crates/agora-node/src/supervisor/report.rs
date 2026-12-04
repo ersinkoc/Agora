@@ -530,7 +530,7 @@ impl Supervisor {
                         crate::doctor::locate_with(
                             &agora_adapters::package::agora_home(),
                             p,
-                            &crate::manifests::install_dirs(m),
+                            &crate::manifests::install_dirs(m, &self.sandbox.node_paths()),
                         )
                         .is_some()
                     }),

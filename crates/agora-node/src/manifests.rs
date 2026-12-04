@@ -462,13 +462,28 @@ impl RegistryPolicy {
 }
 
 /// #1262: the kind's install folders (its manifest's `install_dirs`) under the user's home; none without a home. A folder whose real
-/// path is (or holds) a secret one is left out ([`crate::sandbox::install_dir_refused`]).
-pub fn install_dirs(m: &Manifest) -> Vec<PathBuf> {
+/// path is (or holds) a secret one, or is, lies in or holds one of the node's own paths (`node_paths`, the sandbox's
+/// [`crate::sandbox::SandboxPolicy::node_paths`]), is left out ([`crate::sandbox::install_dir_refused`]).
+pub fn install_dirs(m: &Manifest, node_paths: &[PathBuf]) -> Vec<PathBuf> {
     crate::usage_files::home_dir()
         .map(|home| {
             m.install_dirs_in(&home)
                 .into_iter()
-                .filter(|d| !crate::sandbox::install_dir_refused(d, &home))
+                .filter(|d| !crate::sandbox::install_dir_refused(d, &home, node_paths))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The install folders [`install_dirs`] leaves out, each with why (`secret` or `node`): what `agora doctor` says.
+pub fn refused_install_dirs(m: &Manifest, node_paths: &[PathBuf]) -> Vec<(PathBuf, &'static str)> {
+    crate::usage_files::home_dir()
+        .map(|home| {
+            m.install_dirs_in(&home)
+                .into_iter()
+                .filter_map(|d| {
+                    crate::sandbox::install_dir_refusal(&d, &home, node_paths).map(|why| (d, why))
+                })
                 .collect()
         })
         .unwrap_or_default()

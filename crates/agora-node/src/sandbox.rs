@@ -108,6 +108,11 @@ impl Sandboxes {
     }
 
     /// Whether the policy file could not be read: then no agent is started ([`Self::unreadable`]).
+    /// The node's own paths ([`SandboxPolicy::node_paths`]).
+    pub fn node_paths(&self) -> Vec<PathBuf> {
+        self.policy.node_paths()
+    }
+
     pub fn is_unreadable(&self) -> bool {
         self.unreadable
     }
@@ -502,14 +507,34 @@ pub fn refused_directory(
 }
 
 /// #1262: a kind's install folder the node does not search: one whose real path is a secret folder of the home, a folder in one or one
-/// that holds one (a link from `~/.tool/bin` to `~/.ssh`), as [`SandboxPolicy::program_folder_opened`] judges a program's folder.
+/// that holds one (a link from `~/.tool/bin` to `~/.ssh`), or is, lies in or holds one of the node's own paths (a link to its data), as
+/// [`SandboxPolicy::program_folder_opened`] judges a program's folder.
 /// The manifest's words were checked at load; this checks where they really lead.
-pub fn install_dir_refused(dir: &Path, home: &Path) -> bool {
+pub fn install_dir_refused(dir: &Path, home: &Path, node_paths: &[PathBuf]) -> bool {
+    install_dir_refusal(dir, home, node_paths).is_some()
+}
+
+/// Why [`install_dir_refused`] leaves `dir` out: `secret` (it is, holds or leads into a secret folder of the home) or `node` (it is,
+/// lies in or holds one of the node's own paths, [`SandboxPolicy::node_paths`]), judged by where the paths really are, as
+/// [`SandboxPolicy::program_folder_opened`] judges a program's folder: a program found there opens its folder to a confined agent.
+pub fn install_dir_refusal(
+    dir: &Path,
+    home: &Path,
+    node_paths: &[PathBuf],
+) -> Option<&'static str> {
     let (real, home) = (canonical(dir), canonical(home));
-    SECRET_HOME_FOLDERS.iter().any(|f| {
+    let secret = SECRET_HOME_FOLDERS.iter().any(|f| {
         let secret = f.split('/').fold(home.clone(), |p, c| p.join(c));
         real.starts_with(&secret) || secret.starts_with(&real)
-    })
+    });
+    if secret {
+        return Some("secret");
+    }
+    node_paths
+        .iter()
+        .map(|p| canonical(p))
+        .any(|p| p.starts_with(&real) || real.starts_with(&p))
+        .then_some("node")
 }
 
 /// A folder kept from agents and from folder listings (ADR-0052, ADR-0053): a secret folder below the home folder or a folder below
@@ -528,6 +553,18 @@ pub fn private_folder(
 }
 
 impl SandboxPolicy {
+    /// The node's own paths a folder opened to agents must neither be, lie in, nor hold: its protected folders and sockets, its data
+    /// folder and its control token. One list for a program's folder ([`Self::program_folder_opened`]) and a kind's install folders
+    /// ([`install_dir_refused`]).
+    pub fn node_paths(&self) -> Vec<PathBuf> {
+        self.protect
+            .iter()
+            .chain(self.data_dir.iter())
+            .chain(self.control_token.iter())
+            .cloned()
+            .collect()
+    }
+
     /// The folder of the file a bare program name starts from (`agora_platform::program_file`: Windows only), opened for reading as a
     /// program named by path is: a confined `codex` found on `PATH` gets its folder as `C:\...\codex.exe` would. `None` elsewhere, where
     /// no folder has it, and where [`Self::program_folder_opened`] refuses the folder. The tests' view of
@@ -592,10 +629,8 @@ impl SandboxPolicy {
             return None;
         }
         let node = self
-            .protect
+            .node_paths()
             .iter()
-            .chain(self.data_dir.iter())
-            .chain(self.control_token.iter())
             .map(|p| canonical(p))
             .any(|p| p.starts_with(&real) || real.starts_with(&p));
         let opens_home = home.as_ref().is_some_and(|h| h.starts_with(&real));
@@ -1869,11 +1904,83 @@ mod tests {
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::create_dir_all(home.join(".tool/bin")).unwrap();
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("link")).unwrap();
-        assert!(!install_dir_refused(&home.join(".tool/bin"), &home));
+        assert!(!install_dir_refused(&home.join(".tool/bin"), &home, &[]));
         // A link to the secret folder, the secret folder itself, and the home that holds them all.
-        assert!(install_dir_refused(&home.join("link"), &home));
-        assert!(install_dir_refused(&home.join(".ssh"), &home));
-        assert!(install_dir_refused(&home, &home));
+        assert!(install_dir_refused(&home.join("link"), &home, &[]));
+        assert!(install_dir_refused(&home.join(".ssh"), &home, &[]));
+        assert!(install_dir_refused(&home, &home, &[]));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The follow-up of #1262's review: an install folder is never searched when it is one of the node's own paths, lies inside one, or
+    /// holds one, judged where it really leads (a link from `~/.tool/bin` to the node's data), as a program's folder is
+    /// (`program_folder_opened`); an unrelated folder is kept. No link needed for the direct cases, so they run everywhere.
+    #[test]
+    fn an_install_folder_in_or_around_the_nodes_own_paths_is_not_searched() {
+        let root = std::env::temp_dir().join(format!("agora-install-node-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, agora) = (root.join("home"), root.join("home/agora-home"));
+        let (data, token) = (agora.join("data"), root.join("run/token"));
+        for d in [
+            &data,
+            &home.join(".tool/bin"),
+            &token.parent().unwrap().to_path_buf(),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(&token, b"t").unwrap();
+        let node = SandboxPolicy {
+            protect: vec![agora.clone()],
+            data_dir: Some(data.clone()),
+            control_token: Some(token.clone()),
+            ..Default::default()
+        }
+        .node_paths();
+        let why = |d: &Path| install_dir_refusal(d, &home, &node);
+        assert_eq!(
+            why(&home.join(".tool/bin")),
+            None,
+            "an unrelated folder is kept"
+        );
+        assert_eq!(why(&data), Some("node"), "the node's data itself");
+        assert_eq!(why(&data.join("bin")), Some("node"), "a folder inside it");
+        assert_eq!(
+            why(&agora),
+            Some("node"),
+            "the node's home, which holds the data"
+        );
+        assert_eq!(
+            why(&root.join("run")),
+            Some("node"),
+            "a folder that holds the control token"
+        );
+        assert_eq!(
+            why(&home.join(".ssh")),
+            Some("secret"),
+            "the secret-folder reason stays"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_install_folder_that_links_into_the_nodes_data_is_not_searched() {
+        let root = std::env::temp_dir().join(format!("agora-install-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, data) = (root.join("home"), root.join("agora/data"));
+        std::fs::create_dir_all(home.join(".tool")).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+        std::os::unix::fs::symlink(&data, home.join(".tool/bin")).unwrap();
+        let node = SandboxPolicy {
+            data_dir: Some(data.clone()),
+            ..Default::default()
+        }
+        .node_paths();
+        assert_eq!(
+            install_dir_refusal(&home.join(".tool/bin"), &home, &node),
+            Some("node")
+        );
+        assert!(install_dir_refused(&home.join(".tool/bin"), &home, &node));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

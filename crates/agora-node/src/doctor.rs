@@ -299,6 +299,8 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         &inputs.manifests_dir,
         &inputs.agora_home,
         &policy.registry,
+        // The node's own paths as far as they are known here: its data and manifests folders (`protected_path_reachable` too).
+        &[inputs.data_dir.clone(), inputs.manifests_dir.clone()],
     ));
     out.extend(credential_checks(
         &inputs.manifests_dir,
@@ -794,6 +796,7 @@ fn manifests(
     dir: &Path,
     home: &Path,
     registry_policy: &crate::manifests::RegistryPolicy,
+    node_paths: &[PathBuf],
 ) -> Vec<Check> {
     let (loaded, problems) = crate::manifests::load_problems(dir);
     let mut out = vec![check("manifests", Status::Ok, loaded.len().to_string())];
@@ -813,7 +816,11 @@ fn manifests(
         let found = if program.is_empty() {
             None
         } else {
-            locate_with(home, &program, &crate::manifests::install_dirs(&l.manifest))
+            locate_with(
+                home,
+                &program,
+                &crate::manifests::install_dirs(&l.manifest, node_paths),
+            )
         };
         // Found but not runnable is "broken": the program is there and starting it would fail (ADR-0087 rung 1). Nothing is run to
         // find out, so a program that starts and then fails its own checks is not caught here.
@@ -851,6 +858,16 @@ fn manifests(
         }
         if !from_registry || broken {
             out.push(c);
+        }
+        // An install folder the node does not search says so, and why: the kind may read "not installed" because of it.
+        for (dir, why) in crate::manifests::refused_install_dirs(&l.manifest, node_paths) {
+            let mut r = check(
+                "agent-install-dir-refused",
+                Status::Warn,
+                l.manifest.kind.clone(),
+            );
+            r.args = vec![("dir", dir.display().to_string()), ("why", why.to_string())];
+            out.push(r);
         }
         if !program.is_empty() && install_unsafe(home, &program) {
             let mut u = check("agent-unsafe", Status::Warn, l.manifest.kind);
@@ -1139,14 +1156,14 @@ mod tests {
             off: true,
             ..Default::default()
         };
-        let checks_off = manifests(&d.join("manifests"), &none_home(), &off);
+        let checks_off = manifests(&d.join("manifests"), &none_home(), &off, &[]);
         assert_eq!(find(&checks_off, "registry-off").len(), 1);
         assert!(find(&checks_off, "registry-kinds").is_empty());
         let deny = crate::manifests::RegistryPolicy {
             off: false,
             deny: ["registry-gemini".to_string(), "registry-goose".to_string()].into(),
         };
-        let checks_deny = manifests(&d.join("manifests"), &none_home(), &deny);
+        let checks_deny = manifests(&d.join("manifests"), &none_home(), &deny, &[]);
         assert_eq!(find(&checks_deny, "registry-denied")[0].detail, "2");
         assert_eq!(
             find(&checks_deny, "registry-kinds")[0]
@@ -1443,7 +1460,7 @@ mod tests {
             "kind = \"mine\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"mine\"]\n",
         )
         .unwrap();
-        let checks = manifests(&dir, &none_home(), &Default::default());
+        let checks = manifests(&dir, &none_home(), &Default::default(), &[]);
         let older = find(&checks, "manifest-older");
         assert_eq!(older.len(), 1, "{checks:?}");
         assert_eq!(older[0].detail, "claude-code");
@@ -1458,7 +1475,7 @@ mod tests {
         // A newer folder copy is not warned about.
         std::fs::write(dir.join("claude-code.toml"), with("2099.01.01.1")).unwrap();
         assert!(find(
-            &manifests(&dir, &none_home(), &Default::default()),
+            &manifests(&dir, &none_home(), &Default::default(), &[]),
             "manifest-older"
         )
         .is_empty());
@@ -1509,7 +1526,7 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(m.join("f.toml")).unwrap();
-        let checks = manifests(&m, &none_home(), &Default::default());
+        let checks = manifests(&m, &none_home(), &Default::default(), &[]);
         assert_eq!(checks[0].id, "manifests");
         assert_eq!(
             checks[0].detail,
@@ -1567,17 +1584,17 @@ mod tests {
         std::fs::write(m.join("a.toml"), &text).unwrap();
         let of = |checks: &[Check]| checks.iter().find(|c| c.detail == "demo").unwrap().id;
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default())),
+            of(&manifests(&m, &none_home(), &Default::default(), &[])),
             "agent-broken"
         );
         agora_platform::set_executable(&prog, true).unwrap();
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default())),
+            of(&manifests(&m, &none_home(), &Default::default(), &[])),
             "agent-installed"
         );
         std::fs::remove_file(&prog).unwrap();
         assert_eq!(
-            of(&manifests(&m, &none_home(), &Default::default())),
+            of(&manifests(&m, &none_home(), &Default::default(), &[])),
             "agent-missing"
         );
         let _ = std::fs::remove_dir_all(&d);
@@ -1597,11 +1614,11 @@ mod tests {
         let of = |checks: Vec<Check>| checks.into_iter().find(|c| c.detail == "demo").unwrap();
         // Nothing installed and nothing on PATH.
         assert_eq!(
-            of(manifests(&m, &home, &Default::default())).id,
+            of(manifests(&m, &home, &Default::default(), &[])).id,
             "agent-missing"
         );
         installed_layout(&home, "1.2.3", "installed-by-agora-xyz");
-        let c = of(manifests(&m, &home, &Default::default()));
+        let c = of(manifests(&m, &home, &Default::default(), &[]));
         assert_eq!(c.id, "agent-installed");
         assert!(c.args.contains(&("by", "agora".to_string())));
         assert!(c.args.contains(&("version", "1.2.3".to_string())));
@@ -1622,7 +1639,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let dir = home.join("agents");
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
-            let checks = manifests(&m, &home, &Default::default());
+            let checks = manifests(&m, &home, &Default::default(), &[]);
             assert_eq!(of(checks.clone()).id, "agent-missing");
             assert_eq!(find(&checks, "agent-unsafe").len(), 1);
             assert_eq!(
@@ -1641,7 +1658,7 @@ mod tests {
             MANIFEST.replace("LAUNCH", &own.display().to_string().replace('\\', "/")),
         )
         .unwrap();
-        let c = of(manifests(&m, &home, &Default::default()));
+        let c = of(manifests(&m, &home, &Default::default(), &[]));
         assert_eq!(c.id, "agent-installed");
         assert!(c.args.contains(&("by", "you".to_string())));
         let _ = std::fs::remove_dir_all(&d);

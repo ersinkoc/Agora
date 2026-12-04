@@ -24,7 +24,7 @@ impl Supervisor {
         let spec = self
             .kinds
             .get(kind)
-            .and_then(|k| driver_of(&k.manifest))
+            .and_then(|k| driver_of(&k.manifest, &self.sandbox.node_paths()))
             .filter(|s| !s.command.is_empty())
             .ok_or_else(|| SupervisorError::UnknownKind(kind.to_string()))?;
         // The account's confinement hold is written as for the start (the sign-in runs confined as the start will). It also notes the
@@ -98,7 +98,10 @@ impl Supervisor {
             .get(kind)
             .and_then(|k| {
                 let acp = k.manifest.structured.as_ref()?.acp.as_ref()?;
-                Some((acp, crate::manifests::install_dirs(&k.manifest)))
+                Some((
+                    acp,
+                    crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()),
+                ))
             })
             .filter(|(acp, _)| !acp.argv.is_empty())
             .map(|(acp, dirs)| (acp.argv.clone(), acp.env.clone(), dirs))

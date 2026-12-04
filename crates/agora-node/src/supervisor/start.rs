@@ -160,7 +160,7 @@ impl Supervisor {
             .kinds
             .get(&req.kind)
             .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
-        let driver = driver_of(&kind.manifest);
+        let driver = driver_of(&kind.manifest, &self.sandbox.node_paths());
         self.refuse_unconfinable(&pid, &req.kind)?;
         if let Some(spec) = driver {
             if let Some(p) = spec.command.first().and_then(|c| {
@@ -363,7 +363,7 @@ impl Supervisor {
             .kinds
             .get(&req.kind)
             .ok_or_else(|| SupervisorError::UnknownKind(req.kind.clone()))?;
-        let driver = driver_of(&kind.manifest).map(|mut spec| {
+        let driver = driver_of(&kind.manifest, &self.sandbox.node_paths()).map(|mut spec| {
             spec.command.extend(choice.args.iter().cloned());
             spec
         });

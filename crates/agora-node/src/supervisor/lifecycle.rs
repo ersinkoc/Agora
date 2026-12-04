@@ -26,7 +26,7 @@ impl Supervisor {
         let dirs = self
             .kinds
             .get(kind)
-            .map(|k| crate::manifests::install_dirs(&k.manifest))
+            .map(|k| crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()))
             .unwrap_or_default();
         if let Some(first) = argv.first_mut() {
             *first = crate::doctor::start_program_with(
@@ -782,7 +782,7 @@ impl Supervisor {
             .get(&r.kind)
             .ok_or_else(|| SupervisorError::UnknownKind(r.kind.clone()))?;
         let worktree = (!r.directory).then(|| WorktreeId::new(r.folder.to_string_lossy()));
-        if let Some(spec) = driver_of(&kind.manifest) {
+        if let Some(spec) = driver_of(&kind.manifest, &self.sandbox.node_paths()) {
             let mut agent = Agent::new(
                 r.id.clone(),
                 r.project,
@@ -906,8 +906,12 @@ impl Supervisor {
             return e;
         };
         let Some((program, dirs)) = self.kinds.get(kind).and_then(|k| {
-            crate::manifests::program(&k.manifest)
-                .map(|p| (p, crate::manifests::install_dirs(&k.manifest)))
+            crate::manifests::program(&k.manifest).map(|p| {
+                (
+                    p,
+                    crate::manifests::install_dirs(&k.manifest, &self.sandbox.node_paths()),
+                )
+            })
         }) else {
             return e;
         };
