@@ -113,6 +113,36 @@ listed above. Only the hub may produce it. The maintainer approved the schema on
 Test the two-node join with three remapped tasks, completion of one shared task, and replay. Cover a colliding ID on a different
 writer or on the shared board, a local Done card and an event from the source arriving late.
 
+## Amendment D (Proposed, 2026-12-04) — Keep legacy retirements through same-process resync
+
+A full resync can repeat `NodeOnline` for the process that is already running ([ADR-0055](0055-resync-keeps-running-agents-board-work.md)).
+The hub currently clears the writer's legacy retirements on every `NodeOnline`. On the next local update from that process the
+already imported card can reappear beside its shared copy (t-962).
+
+Add `string process_run_id = 11` to `NodeOnline`. Generate 128 random bits once at node process startup and encode them as 32
+lowercase hexadecimal characters. Send the same value at startup and in every resync announcement that repeats `NodeOnline`.
+A new daemon process generates a new value. The ID carries no host, process ID, time or agent information. It is evidence only for
+the authenticated event producer in its ordered stream. Keep it in the hub's event history for rebuild and standby replay.
+Strip it from window events alongside `retained_agent_runs` and omit it from snapshots.
+
+In the projection, remember the last observed run ID per writer. Repeating that ID keeps the writer's retirements. A different
+valid ID after a known one lets the new run use the same local task IDs. A missing or malformed ID leaves the run unknown and keeps
+the retirements. The first valid ID after an unknown run establishes a baseline without clearing them. Use the same rule during
+log replay. Other effects of `NodeOnline` keep their existing meaning.
+
+Legacy `BoardJoin` can be asked as soon as the link opens, before the hub has applied the startup event. An identified node must
+wait until the hub acknowledges its current run's `NodeOnline` before making that run's import available. Event delivery and
+acknowledgements must continue while the join waits. Verify this ordering before using an ID transition to release a fence.
+
+**Trade-off.** An older node can keep a fence when it reuses an imported task's ID after a real restart. An identified restart
+after a known baseline frees it. Keeping the old reset rule for nodes without an ID preserves their immediate reuse but also
+keeps the resync bug on those nodes. The proposal keeps the fences when the evidence is unknown.
+
+**Acceptance.** The same-process announcement followed by another local update leaves the original retired, both live and on
+replay. A proven new process can reuse the local ID. An absent, invalid or first-seen ID keeps the retirement. A join that races
+startup keeps its new retirement when that startup is applied. Test a mixed-version node and confirm the field stays out
+of window events.
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only

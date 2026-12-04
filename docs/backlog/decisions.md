@@ -9,6 +9,11 @@ or roadmap line) and its line here is removed in the same commit.
 
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 
+- **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
+  Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
+  can reuse local IDs. Keep fences when the run is unknown (recommended), or keep the legacy reset rule and its same-process
+  resync bug for older nodes. Approval unblocks the hub projection change and its regression test.
+
 - **ADR-0147 Amendment A (Proposed 2026-12-04): the window shows an agent's unread messages.** When the idle notice's guarded Enter
   is refused, or a kind has no rules to type it, the agent keeps unread mesh messages and the window shows nothing; reading is
   node-local, so the window cannot count it. Proposal: the node sends a content-free `AgentUnreadChanged` (`Event` 124: agent, count,
