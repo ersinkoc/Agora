@@ -14,6 +14,13 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   can reuse local IDs. Keep fences when the run is unknown (recommended), or keep the legacy reset rule and its same-process
   resync bug for older nodes. Approval unblocks the hub projection change and its regression test.
 
+- **[ADR-0039 Amendment E](../adr/0039-shared-project-board.md#amendment-e-proposed-2026-12-04--the-owner-recovers-one-damaged-shared-board) (Proposed 2026-12-04, t-942).**
+  A saved shared board the hub cannot read stays unavailable, and today the only way out is restoring the whole hub. Proposal: an
+  owner-only window command `BoardRecover` (`CommandRequest` 185, `CommandOk` 83, capability `board.recover.v1`) that, only for a
+  damaged board, exports its saved record as kept (in chunks, with its SHA-256) and, given that hash back, sets the record aside (at
+  most 3 per project, never deleted) so the project starts an empty board; linked audit rows, confirmed by a standby. Options: (a)
+  approve (recommended); (b) export only, leaving the reset to a whole-hub restore; (c) leave it. Unblocks the t-942 follow-up.
+
 - **ADR-0147 Amendment A (Proposed 2026-12-04): the window shows an agent's unread messages.** When the idle notice's guarded Enter
   is refused, or a kind has no rules to type it, the agent keeps unread mesh messages and the window shows nothing; reading is
   node-local, so the window cannot count it. Proposal: the node sends a content-free `AgentUnreadChanged` (`Event` 124: agent, count,

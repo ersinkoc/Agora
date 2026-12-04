@@ -143,6 +143,73 @@ replay. A proven new process can reuse the local ID. An absent, invalid or first
 startup keeps its new retirement when that startup is applied. Test a mixed-version node and confirm the field stays out
 of window events.
 
+## Amendment E (Proposed, 2026-12-04) — The owner recovers one damaged shared board
+
+Not to be built until accepted. Origin: follow-up "Recover one damaged shared board" (t-942); field numbers given by agent-113.
+
+**Context.** Since 85d50b2ca a saved shared board the hub cannot read is refused when it is restored: the board shows as unavailable
+(`board.unavailable`) and the hub keeps its bytes (`board.<project>` in its settings) untouched. Today the only way out is to restore
+or import the whole hub from a backup, which throws away everything else since that backup. The owner needs to take the damaged
+record out for recovery and start that one project's board afresh, leaving the rest of the hub as it is.
+
+**Decision.**
+
+1. **A new window command** (`commands.proto`, additive): `CommandRequest.board_recover = 185`, a `BoardRecover`:
+   - `string project_id = 1`;
+   - `BoardRecoverAction action = 2`, the enum `BoardRecoverAction { BOARD_RECOVER_ACTION_UNSPECIFIED = 0; EXPORT = 1; RESET = 2; }`;
+   - `uint64 offset = 3` (EXPORT: where the chunk starts);
+   - `string expected_sha256 = 4` (RESET: the SHA-256 of the kept record, lowercase hex, as EXPORT gave it).
+
+   Its answer, `CommandOk.board_recover = 83`, a `BoardRecoverResult`:
+   - `uint64 total_bytes = 1` and `string sha256 = 2` (of the whole kept record);
+   - `bytes chunk = 3` (EXPORT: at most 512 KiB from `offset`, since a frame carries at most 1 MiB) and `uint64 next_offset = 4` (0 when
+     the chunk ends the record);
+   - `uint32 kept_copies = 5` and `uint64 set_aside_at_ms = 6` (RESET: how many set-aside copies of this project's board the hub now
+     keeps, and when this one was set aside). The internal names under which the hub keeps them are never sent.
+
+   The hub offers the capability `board.recover.v1`; a window that does not see it shows no recovery buttons.
+
+2. **Owner only, and only for a damaged board.** The person must be the owner of the whole hub: a scoped owner, a member or a viewer gets
+   `auth.forbidden`. The command is taken only while that project's saved board is refused (its restore fails as in 85d50b2ca); for a
+   board that reads, or a project with no saved board, it is refused with the new code `board.recover_not_needed` (`project_id`).
+
+3. **EXPORT is read only.** It reads the canonical `board.<project>` bytes exactly as kept, from `offset`, and never parses them. The
+   window joins the chunks, checks the total length and the SHA-256, and saves the file on the owner's device.
+
+4. **RESET sets the record aside, never deletes it.** `expected_sha256` must equal the kept record's SHA-256, or the command is refused
+   with the new code `board.recover_mismatch` (`project_id`), so a stale click or another window cannot set aside a record the owner
+   did not export. In one store transaction the hub moves the bytes to a set-aside entry of that project (at most 3 kept per project;
+   the oldest is removed when a fourth is set aside, which the confirmation says), removes `board.<project>` so the project's next board
+   use starts with an empty board, and writes the audit row. Legacy spellings already marked as merged stay as they are. RESET answers
+   only once a standby holds the change, as other owner writes do (`after_standby`).
+
+5. **The audit trail.** Linked rows, each with its outcome: `BoardRecoverExport[project=<id>,bytes=<n>]` once per export (at offset 0),
+   and `BoardRecoverReset[project=<id>,sha256=<first 12 hex digits>]`.
+
+6. **What the window shows.** The Board panel of an unavailable board says the board's saved copy could not be read and nothing on it was
+   changed. The owner sees two buttons, "Download the saved copy" and "Start a new board…". The confirmation says that the board starts
+   empty, that its saved copy stays on the hub (it is the file just downloaded), that the tasks and leases on that board are not
+   restored, and that machines join it as a new board. Everyone else sees the first sentence and that the owner can recover it.
+
+7. **Nodes.** No change: a fresh board is joined as any empty one, and Amendment B's rules for local work apply.
+
+`docs/specs/error-codes.md` gains `board.recover_mismatch` and `board.recover_not_needed` (param `project_id`), and the
+`board.unavailable` row names this command as the way to recover one board.
+
+**Consequences.** One damaged board no longer costs the whole hub a restore, and the damaged record is kept, twice (on the owner's
+device and set aside on the hub), for anyone who can repair it by hand. The work on that board (its tasks, leases and history) is not
+brought back by RESET: that is the owner's informed choice, made after the download. The hub keeps up to three set-aside copies per
+project in its database (and in exports and standbys) until a later reset pushes them out.
+
+**Alternatives.** Repair the record automatically (parse what can be parsed): it guesses at damaged data and could invent tasks;
+refused. A command-line tool instead of a window command: works only on the hub's machine and is not audited the same way; the window
+command reaches the owner wherever they are. Delete the record on reset: loses the only copy if the download failed; refused.
+
+**Tests (when built).** A hub with one damaged board and one healthy one: EXPORT in chunks gives the exact bytes and hash; RESET with a
+wrong hash is refused and changes nothing; RESET with the right hash sets the record aside, the board starts empty, the other board and
+the rest of the hub are untouched, the audit rows are linked and the standby holds the change before the answer; a member, a viewer and
+a scoped owner are refused; a healthy board is `board.recover_not_needed`; a fourth reset keeps three copies.
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only
