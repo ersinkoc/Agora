@@ -25,5 +25,8 @@ export default defineConfig({
   plugins: [longWithoutWasm, react(), tailwindcss()],
   define: { __AGORA_VERSION__: JSON.stringify(version) },
   server: { fs: { allow: ['../..'] } },
-  test: { environment: 'node', setupFiles: ['src/testSetup.ts'] },
+  // Windows: the default (one worker per logical CPU but one) starts so many jsdom forks that tests hit the 5 s limit under load.
+  // Measured on WHITE (32 threads, 2026-12-05), full run: default 31 workers 164 s with 25-27 failures, 16 → 14, 8 → 6, 6 → 0 in
+  // 122 s, 4 → 0 in 109-114 s over three runs. Each failing file passes alone. Other systems keep the default.
+  test: { environment: 'node', setupFiles: ['src/testSetup.ts'], maxWorkers: process.platform === 'win32' ? 4 : undefined },
 });
