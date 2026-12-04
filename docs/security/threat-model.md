@@ -235,7 +235,9 @@ terminal client's, `agora approve`); a key in a page the hub serves (T55) gains 
 bytes) end in "…" on the card, so the person cannot read all of them. The node then never offers "always" for that request (an answer
 the agent would remember for words nobody read): a request that offers a single answer offers only that, and one that offers only
 "always" is answered denied at once (`adapter.permission_unanswerable`). A request whose own words end with "…" counts as cut too, the
-cautious reading. The web window and the terminal client say on the card that the request was cut and can only be allowed this once.
+cautious reading. The web window and the terminal client say on the card that the request was cut and can only be allowed this once. A cut
+"Always" label follows the same rule (F2409, d72b21934): the node removes the remembered option and, if the action and detail were
+otherwise intact, adds the existing cut marker within the detail's 4 KiB bound before recording the request for signing.
 
 ### Signed grants for routed commands (ADR-0041)
 `agora-node::grants` gates the commands a hub routes to the node (the uplink path only; the node's own control socket is never gated).
