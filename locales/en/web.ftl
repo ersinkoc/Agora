@@ -3472,6 +3472,7 @@ start-session-go = Go to it
 start-session-not-found = That conversation is no longer in this folder on the machine. Nothing was started; choose again.
 start-session-in-use = An agent on this machine already has that conversation open. Nothing was started.
 start-session-unsupported = This machine cannot continue an earlier conversation yet. Update Agora there, or start a new conversation.
+start-session-own-folder = An earlier conversation continues in its own folder, so it does not start in a separate worktree.
 agent-account = Account: { $label }
 agent-account-unnamed = An account of this machine
 

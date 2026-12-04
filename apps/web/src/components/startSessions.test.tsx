@@ -90,6 +90,27 @@ describe('the start window, earlier conversations (ADR-0154)', () => {
     expect(onStart.mock.calls[1]![5].session).toBe('s-old');
   });
 
+  it('starts a picked conversation in its own folder, never in a separate worktree', async () => {
+    const onStart = await open({ loadKinds: async () => withSessions, loadSessions: async () => rows });
+    const box = () => [...win().querySelectorAll<HTMLInputElement>('input[type=checkbox]')].find((b) => b.parentElement?.textContent?.includes(t('start-separate-worktree')))!;
+    click(box());
+    expect(box().checked).toBe(true);
+    click(row('Add tests'));
+    expect(box().checked).toBe(false);
+    expect(box().disabled).toBe(true);
+    expect(win().querySelector('[data-start-session-folder]')?.textContent).toBe(t('start-session-own-folder'));
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[0]![3]).toBe(false);
+    expect(onStart.mock.calls[0]![5].session).toBe('s-hot');
+    click(radios('Conversation')[0]);
+    expect(box().checked).toBe(true);
+    expect(win().querySelector('[data-start-session-folder]')).toBeNull();
+    click(button('Start'));
+    await flush();
+    expect(onStart.mock.calls[1]![3]).toBe(true);
+  });
+
   it('has no list for a kind that keeps none, for a window that may not list them, or when the folder has none', async () => {
     const loadSessions = vi.fn(async () => rows);
     await open({ loadKinds: async () => withSessions, loadSessions });

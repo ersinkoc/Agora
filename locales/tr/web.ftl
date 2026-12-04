@@ -3357,6 +3357,7 @@ start-session-go = Ona git
 start-session-not-found = O konuşma artık makinede bu klasörde değil. Hiçbir şey başlatılmadı; yeniden seçin.
 start-session-in-use = Bu makinedeki bir ajan o konuşmayı zaten açık tutuyor. Hiçbir şey başlatılmadı.
 start-session-unsupported = Bu makine henüz önceki bir konuşmayı sürdüremiyor. Oradaki Agora'yı güncelleyin ya da yeni bir konuşma başlatın.
+start-session-own-folder = Önceki bir konuşma kendi klasöründe sürer; bu yüzden ayrı bir çalışma ağacında başlamaz.
 agent-account = Hesap: { $label }
 agent-account-unnamed = Bu makinenin bir hesabı
 

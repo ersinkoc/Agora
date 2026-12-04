@@ -183,6 +183,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   const [listedAt, setListedAt] = useState(0);
   const kindTakesSessions = kinds !== 'loading' && kinds !== 'failed' && !!kinds.find((k) => k.kind === kind && k.installed)?.sessions;
   const sessionFolder = info?.path ?? '';
+  // An earlier conversation continues in the folder it was held in, never in a separate worktree (whose folder has no such conversation).
+  const resuming = !!session && kindTakesSessions;
   const loadSessionRows = () => {
     const gen = ++sessionGen.current;
     setSession('');
@@ -303,7 +305,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     const gen = chooseGen.current;
     setBusy(true);
     try {
-      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending, ...(account && kindTakesAccounts ? { account } : {}), ...(session && kindTakesSessions ? { session } : {}) }, first);
+      const failure = await onStart(node, info, kind, separate && !resuming, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending, ...(account && kindTakesAccounts ? { account } : {}), ...(session && kindTakesSessions ? { session } : {}) }, first);
       if (chooseGen.current !== gen) return;
       if (!failure) { remember(node, kind, sending, takes); if (ready) rememberKind(ready.id, node, kind); }
       setError(failure);
@@ -433,7 +435,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
             </div>
             {!missing && (info.gitRoot || info.previousProjectId) && <div className="grid gap-2">
               <h2 className={H}>{t('ide-options')}</h2>
-              {info.gitRoot && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={separate} disabled={busy} onChange={e => setSeparate(e.target.checked)} />{t('start-separate-worktree')}</label>}
+              {info.gitRoot && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={separate && !resuming} disabled={busy || resuming} onChange={e => setSeparate(e.target.checked)} />{t('start-separate-worktree')}</label>}
+              {info.gitRoot && resuming && <p className="m-0 text-caption text-muted" data-start-session-folder="">{t('start-session-own-folder')}</p>}
               {info.previousProjectId && <label className="flex items-center gap-2 text-body"><input type="checkbox" checked={acceptIdentityChange} disabled={busy} onChange={e => setAcceptIdentityChange(e.target.checked)} />{t('start-identity-change')}</label>}
             </div>}
             {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
