@@ -1,0 +1,1 @@
+- A shared board stays usable when an older hub left a damaged copy of it under another spelling of the project's address: that copy is left out and kept as it was.

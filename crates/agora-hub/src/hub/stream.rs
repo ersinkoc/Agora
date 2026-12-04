@@ -71,6 +71,9 @@ impl Hub {
         // ADR-0115: boards an older hub stored under the project's spellings in another case (one per spelling it saw). Each is
         // merged into the folded project's board once (`board-merged.<spelling>` remembers it, so a restart does not add it twice)
         // and the result is stored under the folded id; the old records are left for a downgrade.
+        // F2420: a spelling's board that the restore would refuse on its own is left out, kept as stored, and remembered as
+        // skipped (`board-skipped.<spelling>`), so one damaged old record never makes the folded board unavailable, a restart
+        // does not read it again, and a recovery can still find it.
         let spellings: std::collections::BTreeSet<String> = g
             .view
             .spellings_of(project)
@@ -78,13 +81,20 @@ impl Hub {
             .map(str::to_string)
             .collect();
         let mut merged = Vec::new();
+        let mut skipped = Vec::new();
         for spelling in spellings {
             let marker = format!("board-merged.{spelling}");
+            let skip_marker = format!("board-skipped.{spelling}");
             if self
                 .store
                 .setting(&marker)
                 .map_err(|_| unavailable())?
                 .is_some()
+                || self
+                    .store
+                    .setting(&skip_marker)
+                    .map_err(|_| unavailable())?
+                    .is_some()
             {
                 continue;
             }
@@ -93,8 +103,29 @@ impl Hub {
                 .setting(&format!("board.{spelling}"))
                 .map_err(|_| unavailable())?
             {
-                parts.push(bytes);
-                merged.push(marker);
+                match refused_spelling(project, &bytes, now_ms, &g.view.node_starts) {
+                    None => {
+                        parts.push(bytes);
+                        merged.push(marker);
+                    }
+                    Some(reason) => {
+                        // Operational log, not UI text; it names no task.
+                        crate::log_line!(
+                            "board merge: {project}: the board stored under {spelling} is left out: {reason}"
+                        );
+                        skipped.push(skip_marker);
+                    }
+                }
+            }
+        }
+        if !skipped.is_empty() {
+            let rows: Vec<(&str, &[u8])> = skipped
+                .iter()
+                .map(|marker| (marker.as_str(), project.as_bytes()))
+                .collect();
+            // Not written: the part is still left out now, and checked again at the next restore.
+            if let Err(error) = self.store_hub_events(g, Vec::new(), &rows, None, now_ms) {
+                crate::log_line!("board merge: {project}: skipped markers not stored: {error}");
             }
         }
         let runs = BoardRuns::for_project(g, project);
@@ -113,19 +144,40 @@ impl Hub {
                 return Err(unavailable());
             }
         }
-        let merged_board = (!merged.is_empty()).then(|| {
+        let mut merged_board = (!merged.is_empty()).then(|| {
             self.boards
                 .merge_snapshots(&parts, now_ms, |a| runs_in(&g.view, a, project))
         });
-        let did_merge = merged_board.is_some();
+        let mut did_merge = merged_board.is_some();
         let checkpoint = self.boards.checkpoint(project);
-        let restore_notices = self.boards.load_retaining(
+        let mut restore_notices = self.boards.load_retaining(
             project,
             merged_board.as_ref().map_or(first, |m| &m.bytes),
             now_ms,
             runs.retained.clone(),
             &g.view.node_starts,
         );
+        // F2420: boards that each load alone can still be refused together (two live leases under one id, which the merge
+        // keeps). The folded board is then used alone, as before the merge, and no merged marker is written, so the merge is
+        // tried again at the next restore. With no folded board there is nothing to fall back to.
+        if did_merge && !self.boards.has(project) {
+            // Operational log, not UI text; it names no task.
+            crate::log_line!(
+                "board merge: {project}: the merged board is refused; the folded board is used alone until the next restore"
+            );
+            if let Some(bytes) = &own {
+                restore_notices = self.boards.load_retaining(
+                    project,
+                    bytes,
+                    now_ms,
+                    runs.retained.clone(),
+                    &g.view.node_starts,
+                );
+            }
+            merged_board = None;
+            merged.clear();
+            did_merge = false;
+        }
         if !self.boards.has(project) {
             return Err(unavailable());
         }
@@ -466,4 +518,26 @@ impl Hub {
     pub fn subscriber_count(&self) -> usize {
         self.lock().subs.len()
     }
+}
+
+/// F2420: why the restore would refuse `bytes`, a board an older hub stored under another spelling of `project`, on its own, or
+/// `None` when it would take it. It is judged by the restore itself, on a scratch board, so the rules are the same.
+fn refused_spelling(
+    project: &str,
+    bytes: &[u8],
+    now_ms: u64,
+    node_starts: &std::collections::BTreeMap<String, u64>,
+) -> Option<&'static str> {
+    if !serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|v| v.is_object()) {
+        return Some("unreadable");
+    }
+    let probe = crate::board::Boards::new();
+    probe.load_retaining(
+        project,
+        bytes,
+        now_ms,
+        std::collections::BTreeMap::new(),
+        node_starts,
+    );
+    (!probe.has(project)).then_some("refused")
 }

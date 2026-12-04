@@ -60,6 +60,14 @@ silent split rather than adding a silent merge; any other change of identity sti
 - **Leave it and document it:** the failure is silent; the window shows two projects and nobody is told why.
 - **Fold only on new nodes, without the hub:** mixed versions would stay split until every node updates.
 
+## Implementation notes
+
+- The hub merges a board an older hub stored under another spelling into the folded board once. It leaves out a board it would refuse
+  to restore on its own, keeps that board's bytes and records it as skipped (`board-skipped.<spelling>`, beside `board-merged.<spelling>`),
+  so a damaged old record never makes the folded board unavailable. Boards that each restore but are refused together leave the
+  folded board alone, nothing is marked, and the merge is tried again at the next restore (F2420,
+  `docs/reviews/2026-12-04-board-restore-refusal-audit.md`).
+
 ## Open questions for the maintainer
 
 - The host list (proposed: the four above). Should self-hosted GitLab/Gitea instances be addable by the hub owner?

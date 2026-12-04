@@ -2657,6 +2657,128 @@ mod hub_tests {
         remove_db(&path);
     }
 
+    /// F2420: a board an older hub stored under another spelling, which the restore refuses on its own, is left out of the merge:
+    /// the folded board loads and takes changes, the old record stays as stored, it is remembered as skipped (not as merged), and a
+    /// restart does not take it in. An unreadable one is left out the same way. Two boards that each load but are refused together
+    /// (two live leases under one id) leave the folded board alone, nothing marked, and the merge is tried again later: no task is
+    /// lost or added twice.
+    #[test]
+    fn a_damaged_board_of_another_spelling_is_left_out_and_the_folded_board_works() {
+        let board = |title: &str, extra: serde_json::Value, leases: serde_json::Value| {
+            let mut t = serde_json::json!({"id": "t-1", "title": title, "detail": "", "depends_on": [],
+                "done": false, "summary": ""});
+            t.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            serde_json::json!({"next": 2, "tasks": [t], "leases": leases})
+                .to_string()
+                .into_bytes()
+        };
+        let none = serde_json::json!({});
+        let lease = |holder: &str, path: &str| serde_json::json!([{"path": path, "holder": holder, "expires_at_ms": 4_000_000_000_000u64, "lease_id": "l-1"}]);
+        let folded_board = board("folded one", none.clone(), serde_json::json!([]));
+        let cases: [(&str, Vec<u8>, Vec<u8>, bool); 4] = [
+            (
+                "f2420-fields",
+                folded_board.clone(),
+                board(
+                    "cased one",
+                    serde_json::json!({"fields": [256]}),
+                    serde_json::json!([]),
+                ),
+                true,
+            ),
+            // An agent id with a `/`, which hubs took and stored before bdbd12928.
+            (
+                "f2420-owner",
+                folded_board.clone(),
+                board(
+                    "cased one",
+                    serde_json::json!({"owner": "old/x/y"}),
+                    serde_json::json!([]),
+                ),
+                true,
+            ),
+            (
+                "f2420-unreadable",
+                folded_board.clone(),
+                b"not json".to_vec(),
+                true,
+            ),
+            (
+                "f2420-together",
+                board("folded one", none.clone(), lease("new/a", "a.rs")),
+                board("cased one", none.clone(), lease("old/a", "b.rs")),
+                false,
+            ),
+        ];
+        for (name, folded_bytes, legacy, skipped) in cases {
+            let (hub, path) = hub_on_file(name);
+            let (old, folded) = two_spellings(&hub);
+            hub.store()
+                .set_setting(&format!("board.{folded}"), &folded_bytes)
+                .unwrap();
+            hub.store()
+                .set_setting(&format!("board.{old}"), &legacy)
+                .unwrap();
+            drop(hub);
+            for round in 0..2 {
+                let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
+                let links: Vec<_> = ["old", "new"]
+                    .iter()
+                    .map(|n| hub.node_link_opened(n, Vec::new(), 5).unwrap().0)
+                    .collect();
+                for n in ["old", "new"] {
+                    hub.board_join_settled(n, &folded);
+                }
+                let setting = |key: String| hub.store().setting(&key).unwrap();
+                let titles = listed_titles(&hub, &folded);
+                // Once the folded board changed, the lease that kept the two apart may have ended, and the merge may then
+                // take the old board in, once.
+                let merged_now = setting(format!("board-merged.{old}")).is_some();
+                let mut expected = vec!["folded one"];
+                if round == 1 {
+                    expected.push("made after");
+                }
+                if merged_now {
+                    expected.insert(0, "cased one");
+                }
+                assert_eq!(titles, expected, "{name} {round}");
+                assert!(!merged_now || (!skipped && round == 1), "{name} {round}");
+                if round == 0 {
+                    let made = hub.board_call(
+                        "new",
+                        &board_call_0115(&folded, "task_create", r#"{"title": "made after"}"#),
+                        7,
+                    );
+                    assert!(
+                        matches!(
+                            made.verdict,
+                            crate::board::Verdict::Done {
+                                is_error: false,
+                                ..
+                            }
+                        ),
+                        "{name}: {:?}",
+                        made.verdict
+                    );
+                }
+                assert_eq!(
+                    setting(format!("board.{old}")),
+                    Some(legacy.clone()),
+                    "{name}"
+                );
+                assert_eq!(
+                    setting(format!("board-skipped.{old}")),
+                    skipped.then(|| folded.as_bytes().to_vec()),
+                    "{name}"
+                );
+                drop(links);
+            }
+            remove_db(&path);
+        }
+    }
+
     /// A hub on a file, another connection to the same file (what another process is: `agora hub login`, the front door, `agora hub
     /// code`), and a cleanup.
     fn hub_on_file(name: &str) -> (Hub, std::path::PathBuf) {
