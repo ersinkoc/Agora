@@ -175,6 +175,19 @@ lose nothing** in a takeover. The cost is a machine's buffer holding up to the r
 at once, the audit says so, and the owner's window says "the standby is behind" (UI words: "standby machine", never "hub" or "node").
 It reattaches by itself when it catches up.
 
+**How the standby machine follows** (hub side built, t-947 4d-4; the window's words come with its web side). The hub records each standby
+machine's state as its own event, `StandbyFollowingChanged`, on a change only:
+- **States.** *Up to date* from its attach (it acknowledged what was sent), *behind* once data waited 10 s unacknowledged, *detached* at
+  its 60 s stall, *not connected* when its conversation ends otherwise. A machine that never attached gets no record.
+- **Bounds.** At most one record per machine and state in 10 s, and one a second for the whole hub: a flapping standby makes about two
+  events per 10 s at worst. A conversation's end is recorded past the bound, once, so the log never keeps a stale "up to date".
+- **Restart.** When a hub starts serving, every machine its log last recorded up to date or behind is recorded not connected, once,
+  before anyone is served; a hub that stepped down writes nothing. A window's snapshot also shows not connected for a machine the hub
+  serves no conversation now.
+- **Visibility.** The owner's full window only, as the standby grant: the event, and `NodeSnapshot.standby_following` and
+  `standby_following_since_ms`. A member's, viewer's or scoped window gets neither. Only the hub produces the event; a machine's is
+  refused.
+
 ## 7. The takeover from the standby
 
 `agora hub takeover --from-standby [--listen ADDR] [--name N]… [--yes --old-hub NAME [--max-behind-positions N]]` on the
@@ -481,7 +494,7 @@ Accepted section stays as it is until then:
      last frame is committed) (built; the flush wakes the producers at once);
    - 4d-2: a machine's acknowledgements wait for a standby (built);
    - 4d-3: a security change completes once a standby holds it (built);
-   - 4d-4: the window says how the standby machine follows (schema approved: `StandbyFollowingChanged`, in progress).
+   - 4d-4: the window says how the standby machine follows (`StandbyFollowingChanged`: hub side built, section 6; the web side next).
 7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).
 8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed. **Built** (t-947 4f part A and
    4d-5: `takeover_drill.rs`, section 9; the numbers in section 10). ADR-0086's "Built" section and its fixed numbers wait for the

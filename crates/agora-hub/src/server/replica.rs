@@ -106,6 +106,9 @@ impl Drop for Slot {
     }
 }
 
+/// When each machine's state was last recorded (by machine and state), and the last record at all (t-947 4d-4).
+type Recorded = (HashMap<(String, i32), Instant>, Option<Instant>);
+
 /// One attached standby: the position it acknowledged, and the last flush whose round it acknowledged ([`Replication::flush`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Held {
@@ -139,6 +142,9 @@ pub(crate) struct Replication {
     /// Wakes the producers' idle wait when a flush is asked ([`Replication::idle`]). The mutex guards nothing but the wait itself: no
     /// producer holds it during a round.
     woken: (std::sync::Mutex<()>, std::sync::Condvar),
+    /// t-947 4d-4: when each machine's state was last recorded (by machine and state) and the last record at all, for the bound on
+    /// `StandbyFollowingChanged` ([`Replication::may_record`]).
+    recorded: std::sync::Mutex<Recorded>,
 }
 
 impl Default for Replication {
@@ -147,6 +153,7 @@ impl Default for Replication {
             held: tokio::sync::watch::Sender::new(BTreeMap::new()),
             asked: std::sync::atomic::AtomicU64::new(0),
             woken: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
+            recorded: std::sync::Mutex::new((HashMap::new(), None)),
         }
     }
 }
@@ -160,6 +167,11 @@ impl Replication {
     /// Whether a standby is attached now.
     pub fn attached(&self) -> bool {
         !self.held.borrow().is_empty()
+    }
+
+    /// Whether `node`'s standby is attached now (t-947 4d-4).
+    pub(crate) fn holds(&self, node: &str) -> bool {
+        self.held.borrow().contains_key(node)
     }
 
     /// The highest position an attached standby acknowledged; `None` without one.
@@ -176,6 +188,27 @@ impl Replication {
         drop(self.woken.0.lock().unwrap_or_else(|p| p.into_inner()));
         self.woken.1.notify_all();
         generation
+    }
+
+    /// Whether a machine's new state may be recorded now (agent-113's bound): at most one record per machine and state in
+    /// [`FOLLOWING_PER_STATE`], and one in [`FOLLOWING_IN_ALL`] for the whole hub. Takes the place when it may.
+    pub(crate) fn may_record(&self, node: &str, state: i32, now: Instant) -> bool {
+        let mut g = self.recorded.lock().unwrap_or_else(|p| p.into_inner());
+        if g.1
+            .is_some_and(|t| now.duration_since(t) < FOLLOWING_IN_ALL)
+        {
+            return false;
+        }
+        let key = (node.to_string(), state);
+        if g.0
+            .get(&key)
+            .is_some_and(|t| now.duration_since(*t) < FOLLOWING_PER_STATE)
+        {
+            return false;
+        }
+        g.0.insert(key, now);
+        g.1 = Some(now);
+        true
     }
 
     /// A producer's idle wait: returns after `at_most`, or as soon as a flush past `done` is asked.
@@ -259,6 +292,119 @@ pub(crate) enum Answer {
     Now(Box<v1::CommandResponse>),
     /// It comes on this, once a standby holds the change (or the wait ran out).
     Later(tokio::sync::oneshot::Receiver<v1::CommandResponse>),
+}
+
+/// t-947 4d-4: a standby that has acknowledged nothing sent for this long is said to be behind (well before its detach at
+/// [`STANDBY_STALL`]).
+pub(crate) const BEHIND_AFTER: Duration = Duration::from_secs(10);
+/// At most one `StandbyFollowingChanged` per machine and state in this long.
+pub(crate) const FOLLOWING_PER_STATE: Duration = Duration::from_secs(10);
+/// At most one `StandbyFollowingChanged` for the whole hub in this long.
+pub(crate) const FOLLOWING_IN_ALL: Duration = Duration::from_secs(1);
+
+/// t-947 4d-4: one standby conversation's state as the window is told it (`StandbyFollowingChanged`): announced from its attach, moved
+/// only on a change, and only as often as [`Replication::may_record`] allows (a change it refuses is tried again at the next look).
+#[derive(Debug, Default)]
+pub(crate) struct Following {
+    /// The state last recorded for this conversation; `None` before its attach.
+    published: Option<v1::StandbyFollowing>,
+}
+
+impl Following {
+    /// What to record now: up to date while attached and acknowledging, behind once data waited unacknowledged [`BEHIND_AFTER`];
+    /// nothing before the attach, nothing unchanged, nothing the bound refuses.
+    pub(crate) fn look(
+        &mut self,
+        replication: &Replication,
+        node: &str,
+        attached: bool,
+        waiting: Option<Duration>,
+        now: Instant,
+    ) -> Option<v1::StandbyFollowing> {
+        if !attached {
+            return None;
+        }
+        let state = if waiting.is_some_and(|w| w >= BEHIND_AFTER) {
+            v1::StandbyFollowing::Behind
+        } else {
+            v1::StandbyFollowing::UpToDate
+        };
+        self.change(replication, node, state, now)
+    }
+
+    /// What to record when the conversation ends: detached for a stall, otherwise not connected; nothing for one never announced. Past
+    /// the bound (agent-113's review: an end held back would leave the log saying "up to date" for good); it follows a state already
+    /// recorded, and those are bounded.
+    pub(crate) fn end(&mut self, detached: bool) -> Option<v1::StandbyFollowing> {
+        self.published?;
+        let state = if detached {
+            v1::StandbyFollowing::Detached
+        } else {
+            v1::StandbyFollowing::NotConnected
+        };
+        if self.published == Some(state) {
+            return None;
+        }
+        self.published = Some(state);
+        Some(state)
+    }
+
+    fn change(
+        &mut self,
+        replication: &Replication,
+        node: &str,
+        state: v1::StandbyFollowing,
+        now: Instant,
+    ) -> Option<v1::StandbyFollowing> {
+        if self.published == Some(state) || !replication.may_record(node, state as i32, now) {
+            return None;
+        }
+        self.published = Some(state);
+        Some(state)
+    }
+}
+
+/// A conversation's [`Following`] with what it needs to record a change as the hub's own fact; its end is recorded when it is dropped,
+/// whatever ends the conversation.
+struct Announce {
+    hub: Arc<Hub>,
+    node: String,
+    following: Following,
+    /// The conversation ends with the standby detached for a stall.
+    detached: bool,
+}
+
+impl Announce {
+    fn look(&mut self, attached: bool, waiting: Option<Duration>) {
+        let now = Instant::now();
+        if let Some(state) =
+            self.following
+                .look(self.hub.replication(), &self.node, attached, waiting, now)
+        {
+            record_following(&self.hub, &self.node, state, now_ms());
+        }
+    }
+}
+
+impl Drop for Announce {
+    fn drop(&mut self) {
+        if let Some(state) = self.following.end(self.detached) {
+            record_following(&self.hub, &self.node, state, now_ms());
+        }
+    }
+}
+
+/// Records `state` for `node` off the runtime, not waited for (the hub's lock and store are never taken on the conversation's task).
+/// `at_ms` is when it was decided, so a late run of the blocking task never moves its time.
+fn record_following(hub: &Arc<Hub>, node: &str, state: v1::StandbyFollowing, at_ms: u64) {
+    let (hub, node) = (Arc::clone(hub), node.to_string());
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        drop(rt.spawn_blocking(move || {
+            if let Err(e) = hub.record_standby_following(&node, state, at_ms) {
+                crate::log_line!("standby {node}: its state not recorded: {}", e.0);
+            }
+        }));
+    }
 }
 
 /// How long a security change's confirmation waits for a standby (ADR-0086 section 2: 2 s), then goes anyway, audited.
@@ -613,6 +759,13 @@ where
     let mut attachment: Option<Attachment<'_>> = None;
     // A round's frames are out but not its last one: not attached on an acknowledgement until it is (agent-113's review).
     let mut mid_round = false;
+    // t-947 4d-4: how this standby follows, as the owner's window is told it.
+    let mut announce = Announce {
+        hub: Arc::clone(hub),
+        node: node_id.to_string(),
+        following: Following::default(),
+        detached: false,
+    };
     let mut tick = tokio::time::interval(Duration::from_millis(250).min(stall));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -644,7 +797,13 @@ where
                     if acked.as_ref().is_some_and(|a| marks.covered_by(a)) {
                         flushed = flushed.max(generation);
                         if let (Some(a), Some(_)) = (acked.as_ref(), attachment.as_ref()) {
-                            replication.set(node_id, Some(Held { pos: a.pos, flushed }));
+                            replication.set(
+                                node_id,
+                                Some(Held {
+                                    pos: a.pos.min(sent.pos),
+                                    flushed,
+                                }),
+                            );
                         }
                     } else {
                         flushes.push_back((generation, marks));
@@ -674,8 +833,15 @@ where
                                 flushed = flushed.max(g);
                             }
                         }
+                        // What it holds is never more than what was sent to it (an acknowledgement past that says nothing more).
                         if attachment.is_some() {
-                            replication.set(node_id, Some(Held { pos: ack.pos, flushed }));
+                            replication.set(
+                                node_id,
+                                Some(Held {
+                                    pos: ack.pos.min(sent.pos),
+                                    flushed,
+                                }),
+                            );
                         }
                         acked = Some(ack);
                     }
@@ -686,7 +852,9 @@ where
                 }
             }
             _ = tick.tick() => {
+                announce.look(attachment.is_some(), waiting_since.map(|t| t.elapsed()));
                 if waiting_since.is_some_and(|t| t.elapsed() >= stall) {
+                    announce.detached = true;
                     audit(hub, node_id, "standby.detached".into(), "standby.stalled".into()).await;
                     let _ = tokio::time::timeout(Duration::from_secs(1), conn.close()).await;
                     return Ok(());

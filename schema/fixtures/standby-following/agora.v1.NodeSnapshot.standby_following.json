@@ -1,0 +1,7 @@
+{
+  "nodeId": "laptop",
+  "hostname": "laptop",
+  "online": true,
+  "standbyFollowing": "STANDBY_FOLLOWING_UP_TO_DATE",
+  "standbyFollowingSinceMs": "1700000000000"
+}

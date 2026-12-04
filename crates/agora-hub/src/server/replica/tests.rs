@@ -220,13 +220,17 @@ async fn a_cold_standby_gets_a_snapshot_then_the_stream_the_tables_and_the_tails
     crate::store::verify(&copy).unwrap();
     let pos = max_of(&copy, "SELECT MAX(pos) FROM events");
     assert_eq!(pos, w.last_pos);
-    s.ack(v1::ReplicaAck {
+    let held = v1::ReplicaAck {
         pos,
         feed_seq: 0,
         audit_id: max_of(&copy, "SELECT MAX(id) FROM audit"),
         chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
-    })
-    .await;
+    };
+    s.ack(held).await;
+    // Attached, the hub records its state as its own event (t-947 4d-4), which comes and is acknowledged as a standby would.
+    let pos = keep_acking(&mut s, held, Duration::from_millis(1500))
+        .await
+        .pos;
 
     // A new event: it comes next, at the next position, with its producer, number and time as stored.
     hub.emit_for_test(online("build"), 77).unwrap();
@@ -499,7 +503,8 @@ async fn a_standby_that_stalls_is_detached_and_one_that_acknowledges_stays() {
         chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
     };
     s.ack(ack).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    // It goes on acknowledging what it is sent (the hub's own record of its state among it).
+    keep_acking(&mut s, ack, Duration::from_millis(1500)).await;
     s.conn
         .send(&frame(STREAM_CONTROL, kinds::PING, b"p".to_vec()))
         .await
@@ -530,6 +535,38 @@ async fn a_standby_that_stalls_is_detached_and_one_that_acknowledges_stays() {
     assert!(audit_rows(&hub)
         .iter()
         .any(|(a, n, _)| a == "standby.detached" && n == "laptop"));
+}
+
+/// Acknowledges for `within` what a standby commits, as one would: an events frame by its last position, a round's last frame by its
+/// round (the rest of `held` kept). Returns what it acknowledged last (t-947 4d-4: the hub's own record of the standby's state is an event
+/// that follows its attach).
+async fn keep_acking(
+    s: &mut Standby,
+    mut held: v1::ReplicaAck,
+    within: Duration,
+) -> v1::ReplicaAck {
+    let end = std::time::Instant::now() + within;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        let Ok(Ok(Some(f))) = tokio::time::timeout(left, s.conn.recv()).await else {
+            return held;
+        };
+        match (f.stream_id, f.kind) {
+            (STREAM_EVENTS, kinds::REPLICA_EVENTS) => {
+                let e = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+                held.pos = e.events.last().map_or(held.pos, |e| e.pos);
+                s.ack(held).await;
+            }
+            (STREAM_EVENTS, kinds::REPLICA_TABLE) => {
+                let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+                if t.round_last {
+                    held.feed_seq = t.feed_seq;
+                    s.ack(held).await;
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// An acknowledgement of everything the hub could have sent but events past `pos` (t-947 4d tests).
@@ -621,21 +658,28 @@ async fn a_flush_is_held_only_once_its_whole_round_is_acknowledged() {
     s.ask(cold()).await;
     welcome_of(&s.next().await.unwrap());
     let copy = s.snapshot(&dir.0).await;
-    let pos = max_of(&copy, "SELECT MAX(pos) FROM events");
-    let ack = |feed_seq: u64| v1::ReplicaAck {
+    let mut pos = max_of(&copy, "SELECT MAX(pos) FROM events");
+    let ack = |pos: u64, feed_seq: u64| v1::ReplicaAck {
         pos,
         feed_seq,
         audit_id: u64::MAX,
         chain_seq: u64::MAX,
     };
     // Nothing changed since the snapshot: attached on the position alone, and an empty flush is held at once.
-    s.ack(ack(0)).await;
+    s.ack(ack(pos, 0)).await;
     eventually("the standby attached", || r.attached()).await;
+    // The hub records the standby's state as its own event (t-947 4d-4): acknowledged as a standby would.
+    pos = keep_acking(&mut s, ack(pos, 0), Duration::from_millis(1500))
+        .await
+        .pos;
+    // A flush now: its round carries what that event changed in the tables, acknowledged as a standby would.
     let g = r.flush();
-    assert_eq!(
-        r.wait(pos, g, Duration::from_secs(5)).await,
-        Waited::Replicated
+    let (waited, held) = tokio::join!(
+        r.wait(pos, g, Duration::from_secs(5)),
+        keep_acking(&mut s, ack(pos, 0), Duration::from_millis(1500))
     );
+    assert_eq!(waited, Waited::Replicated);
+    pos = held.pos;
     // Rounds until one whose last frame says so: (its frames, the round).
     async fn round(s: &mut Standby) -> (Vec<v1::ReplicaTable>, u64) {
         let mut frames = Vec::new();
@@ -666,13 +710,13 @@ async fn a_flush_is_held_only_once_its_whole_round_is_acknowledged() {
         names.contains(&"settings") && names.contains(&"users"),
         "{names:?}"
     );
-    s.ack(ack(n - 1)).await;
+    s.ack(ack(pos, n - 1)).await;
     assert_eq!(
         r.wait(pos, g, Duration::from_millis(500)).await,
         Waited::TimedOut,
         "the round before does not hold it"
     );
-    s.ack(ack(n)).await;
+    s.ack(ack(pos, n)).await;
     assert_eq!(
         r.wait(pos, g, Duration::from_secs(5)).await,
         Waited::Replicated
@@ -689,12 +733,12 @@ async fn a_flush_is_held_only_once_its_whole_round_is_acknowledged() {
     let last = frames.last().unwrap();
     assert!(last.append && last.name == "audit_chain", "{}", last.name);
     assert!(frames[..frames.len() - 1].iter().all(|t| !t.round_last));
-    s.ack(ack(n - 1)).await;
+    s.ack(ack(pos, n - 1)).await;
     assert_eq!(
         r.wait(pos, g, Duration::from_millis(500)).await,
         Waited::TimedOut
     );
-    s.ack(ack(n)).await;
+    s.ack(ack(pos, n)).await;
     assert_eq!(
         r.wait(pos, g, Duration::from_secs(5)).await,
         Waited::Replicated
@@ -944,6 +988,153 @@ async fn completion_wait_cost() {
     );
     following.abort();
     serving.abort();
+}
+
+/// t-947 4d-4: a standby conversation's state as the window is told it: up to date from its attach, behind after 10 s without an
+/// acknowledgement, up to date again, then detached or not connected at its end; never before its attach, never unchanged, at most one per
+/// machine and state in 10 s and one a second in all (a flapping standby).
+#[test]
+fn a_standbys_state_is_recorded_on_a_change_only_and_within_the_bound() {
+    use v1::StandbyFollowing as S;
+    let r = Replication::default();
+    let t0 = std::time::Instant::now();
+    let at = |s: u64| t0 + Duration::from_millis(s);
+    let mut f = Following::default();
+    // Before the attach: nothing, not even at the end.
+    assert_eq!(f.look(&r, "laptop", false, None, at(0)), None);
+    assert_eq!(Following::default().end(true), None);
+    // Attached: up to date, once.
+    assert_eq!(f.look(&r, "laptop", true, None, at(0)), Some(S::UpToDate));
+    assert_eq!(
+        f.look(&r, "laptop", true, Some(Duration::from_secs(3)), at(3_000)),
+        None
+    );
+    // Ten seconds without an acknowledgement: behind.
+    assert_eq!(
+        f.look(
+            &r,
+            "laptop",
+            true,
+            Some(Duration::from_secs(10)),
+            at(10_500)
+        ),
+        Some(S::Behind)
+    );
+    // Caught up within 10 s of the last "up to date": held back, tried again at the next look past it.
+    assert_eq!(f.look(&r, "laptop", true, None, at(10_900)), None);
+    assert_eq!(
+        f.look(&r, "laptop", true, None, at(11_600)),
+        Some(S::UpToDate)
+    );
+    // Flapping every 2 s: behind again only 10 s after the last "behind".
+    assert_eq!(
+        f.look(
+            &r,
+            "laptop",
+            true,
+            Some(Duration::from_secs(10)),
+            at(13_600)
+        ),
+        None
+    );
+    assert_eq!(
+        f.look(
+            &r,
+            "laptop",
+            true,
+            Some(Duration::from_secs(12)),
+            at(20_600)
+        ),
+        Some(S::Behind)
+    );
+    // One a second in all: another machine's change in the same second waits.
+    let mut g = Following::default();
+    assert_eq!(g.look(&r, "desktop", true, None, at(20_900)), None);
+    assert_eq!(
+        g.look(&r, "desktop", true, None, at(21_700)),
+        Some(S::UpToDate)
+    );
+    // The end goes past the bound (agent-113's review): another machine recorded within the second, and still the end is recorded.
+    let mut h = Following::default();
+    assert_eq!(
+        h.look(&r, "third", true, None, at(23_000)),
+        Some(S::UpToDate)
+    );
+    assert_eq!(
+        f.end(true),
+        Some(S::Detached),
+        "within a second of another's record"
+    );
+    assert_eq!(g.end(false), Some(S::NotConnected));
+    assert_eq!(f.end(true), None, "once");
+}
+
+/// t-947 4d-4: a hub that starts serving records every standby machine last recorded as following "not connected", once (no conversation
+/// survives a stop); one that stepped down records nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_starting_hub_settles_what_its_log_says_of_the_standbys() {
+    let dir = Scratch::new("settle");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    let following = |node: &str, state: v1::StandbyFollowing| {
+        Body::StandbyFollowingChanged(v1::StandbyFollowingChanged {
+            node_id: node.into(),
+            state: state as i32,
+        })
+    };
+    hub.emit_for_test(following("laptop", v1::StandbyFollowing::UpToDate), 10)
+        .unwrap();
+    hub.emit_for_test(following("desktop", v1::StandbyFollowing::Behind), 11)
+        .unwrap();
+    hub.emit_for_test(following("old", v1::StandbyFollowing::Detached), 12)
+        .unwrap();
+    assert_eq!(hub.settle_standby_following(20).unwrap(), 2);
+    let view = hub.view().0;
+    for node in ["laptop", "desktop"] {
+        assert_eq!(
+            view.standby_following.get(node),
+            Some(&(v1::StandbyFollowing::NotConnected as i32, 20)),
+            "{node}"
+        );
+    }
+    assert_eq!(
+        view.standby_following.get("old").map(|s| s.0),
+        Some(v1::StandbyFollowing::Detached as i32)
+    );
+    assert_eq!(hub.settle_standby_following(30).unwrap(), 0, "once");
+    // A hub that stepped down writes nothing new.
+    hub.emit_for_test(following("laptop", v1::StandbyFollowing::UpToDate), 40)
+        .unwrap();
+    step_down(&hub, &owner);
+    assert_eq!(hub.settle_standby_following(50).unwrap(), 0);
+}
+
+/// t-947 4d-4: a live standby conversation records the hub's own `StandbyFollowingChanged`: up to date once it acknowledged everything,
+/// not connected when it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standby_conversation_records_how_it_follows() {
+    let dir = Scratch::new("following");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let state = |hub: &Hub| hub.view().0.standby_following.get("laptop").map(|s| s.0);
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    assert_eq!(state(&hub), None, "nothing before the attach");
+    s.ack(holding(max_of(&copy, "SELECT MAX(pos) FROM events")))
+        .await;
+    eventually("up to date recorded", || {
+        state(&hub) == Some(v1::StandbyFollowing::UpToDate as i32)
+    })
+    .await;
+    // Past the bound of one record a second, then the end.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    s.end().await;
+    eventually("not connected recorded", || {
+        state(&hub) == Some(v1::StandbyFollowing::NotConnected as i32)
+    })
+    .await;
+    std::fs::remove_file(copy).unwrap();
 }
 
 /// What a feed round costs on an unchanged database, before and after the `data_version` look (agent-113's review of t-947 4d-1):

@@ -109,6 +109,8 @@ message Event {
     // ADR-0086 Amendment B (t-947): the owner gave or withdrew a machine's standby grant (producer `hub`); the owner's full windows only.
     StandbyGrantChanged standby_grant_changed = 120;
     LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
+    // ADR-0086 step 4 (t-947 4d-4): how a standby machine's copy follows, on a change only (producer `hub`); the owner's full windows only.
+    StandbyFollowingChanged standby_following_changed = 123;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -786,6 +788,22 @@ enum SignInOutcome {
 // the owner's full window only.
 message StandbyGrantChanged {
   StandbyGrant grant = 1;
+}
+
+// ADR-0086 step 4 (t-947 4d-4): how a standby machine's copy follows, as the hub sees it.
+enum StandbyFollowing {
+  STANDBY_FOLLOWING_UNSPECIFIED = 0;    // not a standby, or not known (an older hub)
+  STANDBY_FOLLOWING_UP_TO_DATE = 1;     // attached: it has acknowledged what was sent
+  STANDBY_FOLLOWING_BEHIND = 2;         // attached, but nothing sent has been acknowledged for 10 s
+  STANDBY_FOLLOWING_DETACHED = 3;       // detached after 60 s without an acknowledgement; it may dial again
+  STANDBY_FOLLOWING_NOT_CONNECTED = 4;  // allowed, no replication conversation now
+}
+
+// ADR-0086 step 4 (t-947 4d-4): the hub's own event (producer `hub`) on a change of a standby machine's state only, at most one per machine
+// and state in 10 s and about one a second in all. Sent to the owner's full window only.
+message StandbyFollowingChanged {
+  string node_id = 1;
+  StandbyFollowing state = 2;
 }
 
 // ADR-0086 step 2 (M3.9): the hub record now in force. Sent to the owner's full window only (its addresses are internal facts).

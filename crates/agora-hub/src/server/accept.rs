@@ -504,6 +504,14 @@ pub(super) async fn run_with(
     state: Arc<ServerState>,
     tls: impl Fn() -> Chosen,
 ) {
+    // ADR-0086 step 4 (t-947 4d-4): no standby conversation survives a stop; what the log says of them is settled before anyone is served
+    // (a failure is logged, never a reason not to serve).
+    let hub = Arc::clone(&state.hub);
+    match tokio::task::spawn_blocking(move || hub.settle_standby_following(now_ms())).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => crate::log_line!("standby states not settled: {}", e.0),
+        Err(e) => crate::log_line!("standby states not settled: {e}"),
+    }
     tokio::select! {
         () = crate::handoff::run(&state.hub) => {}
         () = crate::task_notice::run(&state.hub) => {}

@@ -471,6 +471,8 @@ impl Scope {
             Body::HubRecordPublished(_) => false,
             // ADR-0086 Amendment B: which machine may take over the hub is the owner's.
             Body::StandbyGrantChanged(_) => false,
+            // ADR-0086 step 4 (t-947 4d-4): how the standby machine follows is the owner's, as its grant is.
+            Body::StandbyFollowingChanged(_) => false,
             // ADR-0095: a dispatch is about one agent of the producer; it is theirs when that agent is.
             Body::TaskDispatched(e) => self.granted(self.agents.get(&q(&e.agent_id))),
         }
@@ -713,6 +715,32 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    /// ADR-0086 step 4 (t-947 4d-4): how the standby machine follows is the owner's to see, as its grant is: a member's window, even one
+    /// granted every project of that machine, never gets it, and neither does any other scoped window.
+    #[test]
+    fn how_the_standby_follows_reaches_no_scoped_window() {
+        let following = ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::StandbyFollowingChanged(v1::StandbyFollowingChanged {
+                node_id: "laptop".into(),
+                state: v1::StandbyFollowing::Behind as i32,
+            }),
+        );
+        for granted in [
+            &[][..],
+            &["laptop/p"][..],
+            &["laptop/p", "laptop/q", "n1/x"][..],
+        ] {
+            assert!(!scope(granted).admit(&following), "{granted:?}");
+        }
+        // As the grant, its neighbour, is.
+        let grant = ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::StandbyGrantChanged(v1::StandbyGrantChanged::default()),
+        );
+        assert!(!scope(&["laptop/p"]).admit(&grant));
     }
 
     #[test]

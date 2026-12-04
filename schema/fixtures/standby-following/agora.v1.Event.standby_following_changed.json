@@ -1,0 +1,9 @@
+{
+  "producerId": "hub",
+  "seq": "9",
+  "atMs": "1700000060000",
+  "standbyFollowingChanged": {
+    "nodeId": "laptop",
+    "state": "STANDBY_FOLLOWING_BEHIND"
+  }
+}

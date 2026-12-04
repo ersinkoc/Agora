@@ -310,6 +310,17 @@ fn fitted_window_snapshot(
                 } else {
                     None
                 },
+                // ADR-0086 step 4 (t-947 4d-4): the owner's only (a member's or scoped window's cut never holds it).
+                standby_following: view
+                    .standby_following
+                    .get(id)
+                    .filter(|_| owner)
+                    .map_or(0, |s| s.0),
+                standby_following_since_ms: view
+                    .standby_following
+                    .get(id)
+                    .filter(|_| owner)
+                    .map_or(0, |s| s.1),
                 // ADR-0019 Amendment A decision 9: set only for the owner's window, by `mark_hub_local`.
                 hub_local: false,
                 cpu_count: n.machine.cpu_count,
@@ -772,6 +783,21 @@ impl LegacyTasks {
     }
 }
 
+/// ADR-0086 step 4 (t-947 4d-4): a standby machine recorded as following that the hub serves no conversation now (a restarted hub, a
+/// last word the bound held back) is shown not connected, never a stale "up to date".
+fn with_live_standbys(mut view: View, hub: &Hub) -> View {
+    let following = [
+        v1::StandbyFollowing::UpToDate as i32,
+        v1::StandbyFollowing::Behind as i32,
+    ];
+    for (node, state) in view.standby_following.iter_mut() {
+        if following.contains(&state.0) && !hub.replication().holds(node) {
+            *state = (v1::StandbyFollowing::NotConnected as i32, 0);
+        }
+    }
+    view
+}
+
 async fn send_window_snapshot<S>(
     conn: &mut Conn<S>,
     current: &crate::users::Access,
@@ -1138,6 +1164,7 @@ where
     let mut scope = None;
     let mut last_pos = sub.after_pos.unwrap_or(0);
     if let Some((view, pos)) = snapshot {
+        let view = with_live_standbys(view, hub);
         scope = send_window_snapshot(
             &mut conn,
             &current,
@@ -1278,6 +1305,7 @@ where
                 return Err(ServeError::Refused);
             }
             let (view, pos) = hub.view();
+            let view = with_live_standbys(view, hub);
             let hub_local = (owner && !restricted)
                 .then(|| hub.local_mark_for(None).0)
                 .flatten();
@@ -1889,5 +1917,53 @@ mod standby_snapshot_tests {
         };
         assert_eq!(shown(true), Some(grant("laptop", false, 2)));
         assert_eq!(shown(false), None);
+    }
+
+    /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as
+    /// following that the hub serves no conversation now (a restarted hub) is shown not connected, never a stale "up to date".
+    #[test]
+    fn how_the_standby_follows_is_the_owners_to_see_and_never_stale() {
+        let hub =
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap();
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                ..Default::default()
+            })),
+        });
+        view.apply(&v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.into(),
+            seq: 1,
+            at_ms: 700,
+            body: Some(Body::StandbyFollowingChanged(v1::StandbyFollowingChanged {
+                node_id: "laptop".into(),
+                state: v1::StandbyFollowing::UpToDate as i32,
+            })),
+        });
+        let shown = |view: &View, owner: bool| {
+            let n = snapshot_for_client(view, 0, owner)
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap();
+            (n.standby_following(), n.standby_following_since_ms)
+        };
+        assert_eq!(shown(&view, true), (v1::StandbyFollowing::UpToDate, 700));
+        assert_eq!(shown(&view, false), (v1::StandbyFollowing::Unspecified, 0));
+        // Attached now: as recorded.
+        hub.replication().hold_for_test(
+            "laptop",
+            Some(crate::server::replica::Held { pos: 0, flushed: 0 }),
+        );
+        let live = with_live_standbys(view.clone(), &hub);
+        assert_eq!(shown(&live, true), (v1::StandbyFollowing::UpToDate, 700));
+        // No conversation now: not connected, since not known.
+        hub.replication().hold_for_test("laptop", None);
+        let live = with_live_standbys(view, &hub);
+        assert_eq!(shown(&live, true), (v1::StandbyFollowing::NotConnected, 0));
     }
 }

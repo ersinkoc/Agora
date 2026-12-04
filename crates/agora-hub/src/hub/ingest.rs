@@ -502,6 +502,57 @@ impl Hub {
         self.write(g, body, now_ms).map(|_| ())
     }
 
+    /// ADR-0086 step 4 (t-947 4d-4): records how standby machine `node_id` follows now, as the hub's own fact (`StandbyFollowingChanged`,
+    /// the owner's full windows only). Called off the runtime by the replication conversation, on a change only and within its bound.
+    pub(crate) fn record_standby_following(
+        &self,
+        node_id: &str,
+        state: agora_protocol::v1::StandbyFollowing,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let mut g = self.lock();
+        self.emit(
+            &mut g,
+            Body::StandbyFollowingChanged(agora_protocol::v1::StandbyFollowingChanged {
+                node_id: node_id.to_string(),
+                state: state as i32,
+            }),
+            now_ms,
+        )
+    }
+
+    /// ADR-0086 step 4 (t-947 4d-4): at the start of serving, every standby machine last recorded as following (up to date or behind) is
+    /// recorded not connected, once: no conversation survives a hub's stop, and a window replaying the log must not read a stale "up to
+    /// date". A hub that stepped down writes nothing new. Returns how many it recorded.
+    pub(crate) fn settle_standby_following(&self, now_ms: u64) -> Result<usize, StoreError> {
+        if self.superseded().is_some() {
+            return Ok(0);
+        }
+        let mut g = self.lock();
+        let following = [
+            agora_protocol::v1::StandbyFollowing::UpToDate as i32,
+            agora_protocol::v1::StandbyFollowing::Behind as i32,
+        ];
+        let stale: Vec<String> = g
+            .view
+            .standby_following
+            .iter()
+            .filter(|(_, s)| following.contains(&s.0))
+            .map(|(n, _)| n.clone())
+            .collect();
+        for node in &stale {
+            self.emit(
+                &mut g,
+                Body::StandbyFollowingChanged(agora_protocol::v1::StandbyFollowingChanged {
+                    node_id: node.clone(),
+                    state: agora_protocol::v1::StandbyFollowing::NotConnected as i32,
+                }),
+                now_ms,
+            )?;
+        }
+        Ok(stale.len())
+    }
+
     /// A test records the hub's own fact as the hub does.
     #[cfg(test)]
     pub(crate) fn emit_for_test(&self, body: Body, now_ms: u64) -> Result<(), StoreError> {

@@ -359,6 +359,8 @@ pub struct View {
     /// ADR-0086 Amendment B (t-947): each machine's standby grant or withdrawal as the hub took it (its last `StandbyGrantChanged`, and
     /// that event's time), by node id: the only place a grant is kept. The owner's full snapshot only.
     pub standby_grants: BTreeMap<String, crate::standby::Kept>,
+    /// ADR-0086 step 4 (t-947 4d-4): each standby machine's `StandbyFollowing` (as its number) as the hub last recorded it, and since when.
+    pub standby_following: BTreeMap<String, (i32, u64)>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -643,6 +645,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::HubRecordPublished(_) => return Err("hub_record_published"),
         // ADR-0086 Amendment B: a standby grant is the hub's own fact (signed by the owner, checked and kept by the hub).
         Body::StandbyGrantChanged(_) => return Err("standby_grant_changed"),
+        // ADR-0086 step 4 (t-947 4d-4): how a standby machine follows is what the hub sees, never what a machine says.
+        Body::StandbyFollowingChanged(_) => return Err("standby_following_changed"),
         Body::NodeCapabilitiesChanged(_) => return Err("node_capabilities_changed"),
         Body::TaskHandoffDeliveryChanged(_) => return Err("task_handoff_delivery_changed"),
         Body::TaskReviewChanged(_) => return Err("task_review_changed"),
@@ -1777,6 +1781,13 @@ impl View {
                     self.hub_record = e.record.clone();
                 }
             }
+            // ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when; only the hub writes it (`named_node`).
+            Body::StandbyFollowingChanged(e) => {
+                if producer == crate::ca::RESERVED_HUB_ID && !e.node_id.is_empty() {
+                    self.standby_following
+                        .insert(e.node_id.clone(), (e.state, ev.at_ms));
+                }
+            }
             // ADR-0086 Amendment B: the machine's grant as the hub took it; only the hub writes it (`named_node`).
             Body::StandbyGrantChanged(e) => {
                 if let Some(g) = e.grant.as_ref().filter(|_| producer == crate::ca::RESERVED_HUB_ID) {
@@ -1954,6 +1965,42 @@ mod tests {
     use super::*;
     use crate::store::SqliteStore;
     use agora_protocol::v1::*;
+
+    /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows is the hub's fact alone: kept from the hub's event, with its time,
+    /// and never from a machine's (which `named_node` refuses at ingest too).
+    #[test]
+    fn how_a_standby_follows_is_kept_from_the_hubs_event_only() {
+        let following = |producer: &str, state: StandbyFollowing, at_ms: u64| Event {
+            producer_id: producer.into(),
+            seq: 1,
+            at_ms,
+            body: Some(Body::StandbyFollowingChanged(StandbyFollowingChanged {
+                node_id: "laptop".into(),
+                state: state as i32,
+            })),
+        };
+        let mut view = View::default();
+        view.apply(&following("laptop", StandbyFollowing::UpToDate, 5));
+        assert!(
+            view.standby_following.is_empty(),
+            "a machine's word is not kept"
+        );
+        view.apply(&following(
+            crate::ca::RESERVED_HUB_ID,
+            StandbyFollowing::Behind,
+            7,
+        ));
+        assert_eq!(
+            view.standby_following.get("laptop"),
+            Some(&(StandbyFollowing::Behind as i32, 7))
+        );
+        assert_eq!(
+            named_node(&Body::StandbyFollowingChanged(
+                StandbyFollowingChanged::default()
+            )),
+            Err("standby_following_changed")
+        );
+    }
 
     #[test]
     fn legacy_retirements_keep_other_writers_and_done_cards_and_bound_late_events() {

@@ -65,6 +65,10 @@ message NodeSnapshot {
   // ADR-0086 Amendment B (t-947): the machine's standby grant or withdrawal the hub keeps (the newest); the owner's full snapshot only,
   // never set for anyone else.
   StandbyGrant standby_grant = 25;
+  // ADR-0086 step 4 (t-947 4d-4): how the machine's standby copy follows (`StandbyFollowingChanged`, the latest, or not connected when the
+  // hub serves it no conversation now), and since when (0: not known); the owner's full snapshot only, never set for anyone else.
+  StandbyFollowing standby_following = 26;
+  uint64 standby_following_since_ms = 27;
 }
 
 message CheckoutSnapshot {

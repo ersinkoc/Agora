@@ -957,11 +957,15 @@ where
 }
 
 /// ADR-0086 step 2: what only the owner's full window gets of the stream: the hub record, which names internal addresses, and (ADR-0086
-/// Amendment B) a standby grant, which says which machine may take over.
+/// Amendment B) a standby grant, which says which machine may take over, and (t-947 4d-4) how that machine's copy follows.
 pub(super) fn owner_window_only(event: &v1::Event) -> bool {
     matches!(
         event.body,
-        Some(v1::event::Body::HubRecordPublished(_) | v1::event::Body::StandbyGrantChanged(_))
+        Some(
+            v1::event::Body::HubRecordPublished(_)
+                | v1::event::Body::StandbyGrantChanged(_)
+                | v1::event::Body::StandbyFollowingChanged(_)
+        )
     )
 }
 
