@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **A Restart announcement larger than the node's event cap can never be sent** (agora-86, 2026-12-04, found tracing the hub_link
+  flake). On a resync the node states what is true now at the tail of its buffer. If that announcement (about 500 bytes per running
+  agent) is larger than the event cap, it pushes itself out before it is sent: the link ends `Stale`, and each reconnect announces
+  the same oversized set again, so the node never resyncs. Shown under a 16 KiB test cap with about 30 agents. Unreachable at the
+  production cap (`EVENT_BUFFER_BYTES` = 64 MiB, about 120,000 running agents), so no fix now. If smaller caps are ever used, send
+  the announcement before it can be evicted, or keep it out of the cap's eviction.
 - **F2408 (low, docs): rotating the scripts' token does not say what it leaves** ([the t-943 audit](../reviews/2026-12-04-evidence-audit-t943.md),
   2026-12-04). A machine paired with the old token stays paired (by design). `cli-hub-token-rotated` (en, tr) and the protocol spec
   should say so, and how to see and remove such a machine.
@@ -515,6 +521,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 40 alone on blackview; the node records `AgentStarted` before it answers the start, so look at the resync snapshot under the 16 KiB event cap next.
 No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a time, and the whole file 24 times, 6 at a time beside
 16 busy loops, all green.
+  Traced 2026-12-04 (agora-86, cf7c180df): the lead about the resync snapshot under the 16 KiB event cap does not explain it.
+  Padding the node's log past that test cap before the first link makes the hub resync, and the Restart announcement (420–535
+  bytes per running agent; 1,048 for the scene's 2) reaches the hub with every running agent. The hub's board takes an agent from
+  the running agents of that project in its view, so `agent.not_found` also follows from a project other than the scene's or an
+  agent not yet running there. On a refusal the scene now prints the answer, its project, the hub's alpha agents (running,
+  project), the resync count, the node's retained window and the CheckoutDiscovered projects: read them at the next sighting.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
