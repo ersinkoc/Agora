@@ -71,6 +71,13 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   `Subscribe.scoped_shared_boards` (4), or (b) reserve a display marker in the owner ID. Recommend (a) to preserve task status and
   keep the identity field usable for routing and lookup. This unblocks the scoped board projection and client display.
 
+- **ADR-0151 (Proposed 2026-12-04): per-agent namespaces for confined agents on Linux.** A user and mount namespace per confined agent
+  with its own tmpfs `/dev/shm` and `devpts` instance, so confined agents no longer share POSIX shared memory and one that makes
+  terminals reaches only its own. A probe at node start; where the system refuses (stock Ubuntu 24.04+ restricts unprivileged user
+  namespaces) agents start as today. On Ubuntu an opt-in `sudo agora confinement enable-namespaces` writes one AppArmor profile for the
+  agora binary (`userns` only). Options: (a) approve (recommended); (b) without the Ubuntu root step; (c) keep today's documented
+  residual. Unblocks the per-agent namespaces follow-up.
+
 - **The desktop app shows no preview (t-395, mac, 2026-12-04): reopens K21's "keep the desktop preview in its pane".** K21 assumed
   the pane works in the app; it never does. Cause, read on the Mac: the app's page is `http://127.0.0.1:<tunnel>/`, and the tunnel
   passes the page's `Host: 127.0.0.1:<tunnel>` on unchanged (`crates/agora-desktop-tunnel/src/lib.rs:394`, `:411`). The hub enters a
