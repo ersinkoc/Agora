@@ -7,6 +7,13 @@
 //! - catching up: reading every event by `events_after` pages, as the event stream would;
 //! - applying: appending those events one transaction each into an empty store (the slowest a standby can apply them);
 //! - the table feed: a SHA-256 digest over every exported table's rows, as each 30 s round would compute.
+//!
+//! And, from 2026-12-04 (ADR-0086 Amendment B, t-947 slice 3), what the audit hash chain adds:
+//! - migration 26 at the first start of a hub older than the chain (linking every audit row), on a copy made before any store opens it;
+//! - `agora hub audit verify` (the whole chain) and an import's copy and check (`copy_for_import`, which verifies the chain);
+//! - the chain's size, and its feed digest whole (the `audit_chain` row of the table feed).
+//!
+//! The source is only read: copied by `VACUUM INTO` through a read-only connection, never opened as a store (which would migrate it).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use agora_hub::store::{EventStore, SqliteStore, EXPORTED_TABLES};
 use sha2::{Digest, Sha256};
@@ -130,24 +137,28 @@ fn measure(label: &str, db: &Path, dir: &Path) {
 }
 
 /// Adds `factor - 1` times the source's events (new producer names, same payload sizes) and audit rows, so the copy is `factor` times
-/// as large in both.
+/// as large in both. Raw SQL on a file no store has opened yet, so the migrations after it run over all of it.
 fn scale(db: &Path, factor: u64) {
-    let store = SqliteStore::open(db).unwrap();
-    let (events, _) = all_events(&store);
-    drop(store);
     let mut conn = rusqlite::Connection::open(db).unwrap();
     let tx = conn.transaction().unwrap();
     {
+        let events: Vec<(String, i64, i64, Vec<u8>)> = tx
+            .prepare("SELECT producer, seq, at_ms, payload FROM events ORDER BY pos")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
         let mut ins = tx
             .prepare("INSERT INTO events (producer, seq, at_ms, payload) VALUES (?1, ?2, ?3, ?4)")
             .unwrap();
         for k in 1..factor {
-            for e in &events {
+            for (producer, seq, at_ms, payload) in &events {
                 ins.execute(rusqlite::params![
-                    format!("{}-x{k}", e.producer),
-                    e.seq as i64,
-                    e.at_ms as i64,
-                    e.payload
+                    format!("{producer}-x{k}"),
+                    seq,
+                    at_ms,
+                    payload
                 ])
                 .unwrap();
             }
@@ -170,6 +181,81 @@ fn scale(db: &Path, factor: u64) {
     tx.commit().unwrap();
 }
 
+/// A copy of `src` by `VACUUM INTO` through a read-only connection: the source is only read, and no store opens it.
+fn raw_copy(src: &Path, out: &Path) {
+    let _ = std::fs::remove_file(out);
+    rusqlite::Connection::open_with_flags(src, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [out.to_str().unwrap()])
+        .unwrap();
+}
+
+/// This process's peak resident memory so far (`VmHWM`), in bytes; 0 where it cannot be read.
+fn peak_rss() -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("VmHWM:"))
+                .map(str::to_string)
+        })
+        .and_then(|l| {
+            l.split_whitespace()
+                .nth(1)
+                .and_then(|k| k.parse::<u64>().ok())
+        })
+        .map_or(0, |kb| kb * 1024)
+}
+
+/// The audit chain's costs on `db` (a raw copy no store has opened): migration 26, verify, an import's copy and check, the chain's size.
+fn chain(label: &str, db: &Path, dir: &Path) {
+    let before = size(db);
+    let version: i64 = rusqlite::Connection::open(db)
+        .unwrap()
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    let rows: i64 = rusqlite::Connection::open(db)
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM audit", [], |r| r.get(0))
+        .unwrap();
+    let t = Instant::now();
+    let store = SqliteStore::open(db).unwrap();
+    let migrate_s = t.elapsed().as_secs_f64();
+    drop(store);
+    // Checkpointed, so the size is the file's.
+    rusqlite::Connection::open(db)
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    let after = size(db);
+    println!(
+        "MEASURE [{label}] migration from schema {version}: {rows} audit rows linked in {migrate_s:.2} s; {before} -> {after} bytes (+{} bytes, {:.1} bytes per link)",
+        after.saturating_sub(before),
+        after.saturating_sub(before) as f64 / (rows.max(1)) as f64
+    );
+    let peak0 = peak_rss();
+    let t = Instant::now();
+    let (report, _) = agora_hub::audit_chain::verify_file(db, None).unwrap();
+    let verify_s = t.elapsed().as_secs_f64();
+    println!(
+        "MEASURE [{label}] audit verify: {} links in {verify_s:.2} s ({:.0} links/s); peak memory {} -> {} bytes",
+        report.links,
+        report.links as f64 / verify_s.max(1e-9),
+        peak0,
+        peak_rss()
+    );
+    let imported = dir.join(format!("{label}-import.db"));
+    let _ = std::fs::remove_file(&imported);
+    let t = Instant::now();
+    agora_hub::store::copy_for_import(db, &imported).unwrap();
+    println!(
+        "MEASURE [{label}] import copy and check (with the chain's verify): {:.2} s, {} bytes",
+        t.elapsed().as_secs_f64(),
+        size(&imported)
+    );
+    let _ = std::fs::remove_file(&imported);
+}
+
 #[test]
 #[ignore]
 fn replication_costs_against_hub_size() {
@@ -183,13 +269,18 @@ fn replication_costs_against_hub_size() {
         std::env::temp_dir().join(format!("agora-replication-measure-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // Our own copy, by SQLite's backup, so the source is only read.
+    // Our own copies, so the source is only read; each is scaled (raw) before any store opens it, so migration 26 runs over all of it.
     let copy = dir.join("copy.db");
-    SqliteStore::open(&src).unwrap().backup_to(&copy).unwrap();
+    raw_copy(&src, &copy);
+    chain("as is", &copy, &dir);
     measure("as is", &copy, &dir);
     if factor > 1 {
-        scale(&copy, factor);
-        measure(&format!("x{factor}"), &copy, &dir);
+        let big = dir.join("big.db");
+        raw_copy(&src, &big);
+        scale(&big, factor);
+        let label = format!("x{factor}");
+        chain(&label, &big, &dir);
+        measure(&label, &big, &dir);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

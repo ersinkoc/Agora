@@ -102,7 +102,12 @@ The other tables are small and mutable, so they are not log-shipped (ADR-0086 se
 after a security-relevant change made in the hub process (a revocation, an endorsement, an enrolment, a user, role or grant change, a
 device registration or removal), the hub computes a **digest per table** (SHA-256 over its rows in primary-key order) and sends the
 tables whose digest changed since the standby's last acknowledged one, each as its rows, chunked. Changes made by other processes are
-caught by the 30 s round. `audit` is append-only, so it goes by its tail (rows after the standby's last `id`), not whole.
+caught by the 30 s round. `audit` is append-only, so it goes by its tail (rows after the standby's last `id`), not whole. One change
+a row has after it is written (its outcome leaving `sent`) is not in that tail; from schema 26 the audit chain says it: `audit_chain` is
+append-only with no change at all, so it goes by its tail (links after the standby's last `seq`), and each new link names what to send:
+a row link its `audit` row, an outcome link that row's new outcome and signer. The standby applies them in link order, so its copy of
+the chain verifies as the hub's does (t-947 slice 3 measured digesting either table whole at 0.1–0.3 s now and 1.4–2.6 s at ten times
+the history, section 10).
 
 The standby applies one feed message in **one transaction** (delete the table's rows, insert the received ones), so a table is never
 seen half replaced, and acknowledges the feed's sequence number after commit.
@@ -215,6 +220,39 @@ What they say:
   at 50 MB/s).
 - **The copy grows with the hub**: about 2 MB a day on blackview (0.75 GB a year), most of it audit rows of terminal input; nothing
   trims the log or the audit today. That is the hub's own growth (a standby only mirrors it), noted as a follow-up for the audit.
+
+**Measured again (2026-12-04, after t-947 slices 1 and 2: the audit hash chain and the standby grant).** Blackview's live hub copied
+the same way (read only, by SQLite's online backup into a private 0700 folder; the copies were deleted afterwards), then the
+measurement on that copy as it is (schema 25: 325,681 audit rows, 146,350 events, 53.5 MB) and with its events and audit rows made ten
+times as many, each scaled before any store opened it so migration 26 ran over all of it (`replication_measure.rs`, release build;
+blackview at load 3 to 5):
+
+| | blackview's hub (as is) | ten times that |
+|---|---|---|
+| Migration 26 (linking every audit row, once, at the first start of the new version) | 1.27 s | 12.1 s |
+| `hub.db` after it | 71.9 MB (+18.4 MB, 56 bytes per link) | 650 MB (+185 MB) |
+| `agora hub audit verify` (the whole chain) | 0.71 s, 456,000 links/s; no rise of the process's peak memory | 6.8 s, 476,000 links/s |
+| Import's copy and check (`copy_for_import`, which now verifies the chain) | 1.11 s | 10.5 s |
+| First copy (`export_to` + `verify`) | 0.83 s + 0.18 s, 72 MB | 7.05 s + 1.79 s, 646 MB |
+| Catch-up read (`events_after`, pages of 1000) | 2.4 M events/s | 2.1 M events/s |
+| Apply, one transaction per event | 8,650 events/s | 9,400 events/s |
+| Feed digest of `audit` whole / `audit_chain` whole | 259 ms / 135 ms | 2,596 ms / 1,366 ms |
+| Feed digest, every other exported table | under 1 ms | under 1 ms |
+
+What they add:
+- **Both new costs grow with the history, and both are small at blackview's size.** Migration 26 takes a little over a second once,
+  verify under a second; at ten times the history, 12 s once at the hub's start and 7 s for a verify. Nothing needed changing.
+- **The chain makes the hub's file about a third larger** (56 bytes per audit row, and two links for a command that waits for its
+  answer): about 3 MB a day more on blackview at 27,000 audit rows a day, most of them terminal input. K14's roll-up of terminal input
+  (one row per terminal and minute) cuts both the rows and their links.
+- **`audit_chain` goes by its tail too** (section 4): whole, it costs about half of `audit`. With both by their tails, a feed round
+  stays under a millisecond.
+- **The first copy is larger and slower in proportion**: 8.8 s of work for a hub ten times blackview's (it was 5.1 s), still under the
+  10 s proposed below, with less room; the transfer comes on top (about 13 s for 650 MB at 50 MB/s).
+- **The standby grant adds nothing measurable**: one hub event per owner's change.
+- **Still to measure, with step 4's code and drill** (nothing exists to measure yet): the stream's lag (median, p99), a machine's buffer
+  while acknowledgements wait for the standby, the hub's CPU and memory per standby, `standby.db` against `hub.db`, and the snapshot's
+  time on the wire.
 
 **Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
 Accepted section stays as it is until then:
