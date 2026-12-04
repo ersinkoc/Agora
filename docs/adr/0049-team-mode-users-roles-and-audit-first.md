@@ -119,3 +119,28 @@ only the owner sees the board, and a member cannot give, follow or review work o
 - No event, snapshot or report leaks B's agent name, path or branch.
 - A viewer sees the board but cannot act on it.
 - A member without P sees nothing of it.
+
+### Amendment B addendum (2026-12-04): preserve the status of a task with a hidden owner
+
+Status **Proposed** (t-945). Approval would replace point 5 of Amendment B. Decision K3 and the other points continue to govern
+access to the shared board.
+
+The window and TUI infer whether an unfinished card is open from its owner field. If the hub blanks that field to hide the owner's
+identity, a held card can appear in the backlog. The client needs to distinguish an open card from one held by an agent outside the
+person's project grants.
+
+- Add `bool owner_redacted = 13` to `TaskSnapshot` and `bool owner_redacted = 6` to `TaskChanged`. The hub sets it when a scoped
+  window can read the shared task but cannot see its present owner. It clears the owner ID and applies the context and held-path
+  redactions in point 2. Clients preserve the card's status and show the localized “an agent on another machine” label for a hidden
+  owner. When an update hides an owner, clients also discard any previously cached owner context. An absent flag means false.
+- Add `bool scoped_shared_boards = 4` to `Subscribe`. Updated windows and TUIs opt in on each subscription. Subscribers without the
+  flag keep the existing scoped board view. The opted-in projection applies the same rules to initial snapshots, overflow
+  snapshots at the same position, replay, and live updates.
+- The hub derives the flag from grants and task data at the window boundary. Node input cannot assert it. Durable events, replication
+  and the owner's stream keep their current shape and values. The subscription option and projected flag confer no command permission.
+
+The alternative is a reserved string in the owner ID. An older client could show it as an agent name or pass it to agent lookup or
+routing. A separate boolean keeps the identity field available solely for a real agent key and lets the hub require client opt-in.
+
+After approval, add wire fixtures for the three fields and verify that older payloads decode with false defaults. Check open,
+visible-owner and hidden-owner cards across snapshots, replay and live updates, including a change from visible to hidden owner.

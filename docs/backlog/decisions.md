@@ -37,6 +37,11 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   additive, owner-only, no new port); (b) route these through new hub commands (four or five new people and role commands); (c) leave
   the 4 s window, stated in T109. Unblocks closing T109's last gap.
 
+- **ADR-0049 Amendment B addendum (Proposed 2026-12-04, t-945).** A scoped shared board should show that a card is held even when
+  the owner is hidden. Options are (a) add `TaskSnapshot.owner_redacted` (13), `TaskChanged.owner_redacted` (6) and
+  `Subscribe.scoped_shared_boards` (4), or (b) reserve a display marker in the owner ID. Recommend (a) to preserve task status and
+  keep the identity field usable for routing and lookup. This unblocks the scoped board projection and client display.
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
