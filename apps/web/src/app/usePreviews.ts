@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { askEntry, forwardOf, signPreviewOpen, type Forward } from '../net/preview';
+import { BOUND_PREVIEW_FEEDBACK, previewFeedbackApi, sameRun } from '../net/previewFeedback';
 import { ownsMachines, type PersonRole } from '../net/role';
 import type { Live } from '../net/live';
 import type { View } from '../net/view';
@@ -11,13 +12,30 @@ import type { HubConnection } from '../net/session';
 // `onlineNodes` as for `useKnownKinds`. Undefined while previews are not allowed here (not an owner, not connected, no hub).
 // The machines are asked only once the Preview pane is shown in this window (`want`): every `PreviewList` is a row in Activity, and a
 // window that never shows the pane has no use for the answer (real-machine run 2026-12-03: the rows crowded out real actions).
-export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string) {
+export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string, hubBoundFeedback = false) {
   const viewed = live !== undefined;
   const [listedForwards, setListedForwards] = useState<Forward[]>([]);
   const askedForwards = useRef<Set<string> | undefined>(undefined);
   const [wanted, setWanted] = useState(false);
   const want = useCallback(() => setWanted(true), []);
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
+  const canSend = mayPreview && role === 'owner' && hubBoundFeedback;
+  const feedbackAuthority = useRef({ api, canSend, device, live });
+  useLayoutEffect(() => { feedbackAuthority.current = { api, canSend, device, live }; });
+  const feedback = useMemo(() => {
+    if (!canSend || !api || !device) return undefined;
+    const canRead = (node: string) => {
+      const current = feedbackAuthority.current;
+      const machine = current.live?.nodes.get(node);
+      return current.canSend && current.api === api && current.device === device
+        && !!machine?.online && !!machine.capabilities?.includes(BOUND_PREVIEW_FEEDBACK);
+    };
+    return previewFeedbackApi(api.command, device, (destination) => {
+      const agent = feedbackAuthority.current.live?.agents.get(`${destination.node}/${destination.agentId}`);
+      return canRead(destination.node) && !!agent?.running && !!agent.kind && agent.kind !== 'shell'
+        && agent.nodeId === destination.node && sameRun(agent.runId, destination.runId);
+    }, canRead);
+  }, [api, canSend, device]);
   // Lookups belong to this client and its preview access. A different set of online machines can start more lookups
   // while earlier ones are still pending.
   useEffect(() => {
@@ -72,9 +90,10 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
         },
         enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
         want,
+        feedback,
       },
     };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback]); // eslint-disable-line react-hooks/exhaustive-deps
   const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
   useEffect(() => {
     if (!Number.isFinite(nextPreviewEnd)) return;

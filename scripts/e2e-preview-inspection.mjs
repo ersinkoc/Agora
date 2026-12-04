@@ -1,4 +1,5 @@
 // Synthetic Preview app served through the disposable hub and node. See browser-harness.mjs for prerequisites.
+// AGORA_PREVIEW_SEND_PROOF=1 also sends reviewed feedback through the current node to agora-fake-agent.
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -48,6 +49,9 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 try {
   stack = await startStack();
   const { page, origin, errors } = stack;
+  const proveSend = process.env.AGORA_PREVIEW_SEND_PROOF === '1';
+  const agentId = proveSend ? stack.run(['agent', 'start', 'fake-adapter', '--cwd', stack.proj]).match(/agent-\d+/)?.[0] : undefined;
+  if (proveSend) assert.ok(agentId, 'the synthetic adapter starts');
   const port = server.address().port;
   await page.goto(`${origin}/#/`);
   await page.evaluate((value) => localStorage.setItem('agora.workspace.v1', value), layout);
@@ -112,14 +116,11 @@ try {
     await capture('wide');
     await page.setViewportSize({ width: 390, height: 844 });
     // The width change invalidates the first review. On phones the Preview tool is a full-screen panel.
-    const tools = page.getByRole('button', { name: 'Tools', exact: true });
-    const phonePreview = page.getByRole('menuitem', { name: 'Preview', exact: true });
-    if (!(await select.isVisible())) {
-      await tools.click();
-      await phonePreview.click();
-      await pane.getByRole('button', { name: 'View', exact: true }).click();
-      await app.waitFor();
-    }
+    const tools = page.locator('.phone__nav').filter({ hasText: 'Tools' });
+    await tools.click();
+    await page.getByRole('menuitem', { name: 'Preview', exact: true }).click();
+    await pane.getByRole('button', { name: 'View', exact: true }).click();
+    await app.waitFor();
     await arm();
     await button.click();
     await exact.waitFor();
@@ -156,6 +157,11 @@ try {
   assert.equal(await frame.locator('#save-count').innerText(), previous);
   assert.match(await exact.inputValue(), /"path": "\/changed"/);
   assert.doesNotMatch(await exact.inputValue(), /q=fixture|#fragment/);
+  await pane.getByRole('button', { name: 'Switch app', exact: true }).click();
+  assert.equal(await instruction.inputValue(), retained);
+  assert.equal(await exact.count(), 0);
+  await pane.getByRole('button', { name: 'View', exact: true }).click();
+  await app.waitFor();
   await pane.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await arm();
@@ -176,6 +182,40 @@ try {
   assert.equal(await frame.locator('#save-count').innerText(), '1');
   assert.deepEqual(errors, []);
   console.log('PASS: cross-origin Preview selection, exact review, Copy, navigation, keyboard, visibility and disposal.');
+
+  if (agentId) {
+    await address.fill('/');
+    await address.press('Enter');
+    await app.waitFor();
+    await arm();
+    await button.click();
+    await instruction.fill('Use the short button label.\nKeep the existing layout.');
+    const destination = pane.getByRole('combobox', { name: 'Destination agent' });
+    await destination.waitFor();
+    const send = pane.getByRole('button', { name: 'Send to agent' });
+    assert.equal(await send.isDisabled(), true);
+    const option = destination.locator('option').filter({ hasText: /fake.adapter/i }).first();
+    await option.waitFor({ state: 'attached' });
+    const value = await option.getAttribute('value');
+    assert.ok(value);
+    await destination.selectOption(value);
+    const exactNote = await exact.inputValue();
+    await send.click();
+    const delivered = pane.getByText('Delivered to the agent.', { exact: true });
+    const check = pane.getByRole('button', { name: 'Check delivery' });
+    await delivered.or(check).waitFor();
+    if (await check.isVisible()) await check.click();
+    await delivered.waitFor();
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agentId}`)}`);
+    const reply = page.locator('[data-role=agent]').filter({ hasText: 'Keep the existing layout.' });
+    await reply.waitFor();
+    assert.equal(await reply.count(), 1);
+    // The fake echoes the submitted note. Playwright's text normalization only changes runs of whitespace.
+    const normalize = (value) => value.replace(/\s+/gu, ' ').trim();
+    assert.ok(normalize(await reply.innerText()).includes(normalize(exactNote)));
+    assert.deepEqual(errors, []);
+    console.log('PASS: an explicit review sends the exact note once to the synthetic agent and reads its receipt.');
+  }
 } catch (error) {
   if (stack) console.error((await stack.page.locator('body').innerText().catch(() => '')).slice(-2000));
   throw error;

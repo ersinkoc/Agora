@@ -21,6 +21,7 @@ import type { PairingUi } from '../components/Pairing';
 import type { StartChoice } from '../components/StartApproval';
 import type { AnswerGuard, AnswerResult } from '../components/useAnswerGuard';
 import type { Bind } from './tree';
+import type { PreviewFeedback } from '../net/previewFeedback';
 import type { EntryResult, Forward, PreviewSuggestion } from '../net/preview';
 
 /** Where a panel is offered and what it is about:
@@ -126,6 +127,7 @@ export interface PreviewActions {
   readonly enter: (forward: Forward) => Promise<EntryResult>;
   /** The pane is shown: the window asks the machines for the forwards they hold (once), not before. */
   readonly want?: () => void;
+  readonly feedback?: PreviewFeedback;
 }
 
 /** Reading what a node holds for an agent, each undefined when this window cannot (no hub, an older one). Reads only. */

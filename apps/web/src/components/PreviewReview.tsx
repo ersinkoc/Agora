@@ -1,19 +1,28 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { PreviewFeedback } from '../net/previewFeedback';
+import type { MachineModel } from '../net/view';
 import { escapePreviewHint, type InspectionState } from '../net/previewInspection';
+import { PreviewFeedbackDelivery } from './PreviewFeedbackDelivery';
 import { Button } from './kit';
 
 type Review = Extract<InspectionState, { phase: 'review' }>;
 
 const MAX_INSTRUCTION = 8192;
 
-export function PreviewReview({ review, instruction, changeInstruction, machineName, isCurrent, cancel }: {
+export function PreviewReview({ review, instruction, changeInstruction, machineName, isCurrent, cancel, agents, machines, feedback, hidden, inline }: {
   review?: Review;
   instruction: string;
   changeInstruction: (value: string) => void;
   machineName: string;
   isCurrent: (target: Review['target']) => boolean;
   cancel: () => void;
+  agents: readonly AgentTileModel[];
+  machines: readonly MachineModel[];
+  feedback?: PreviewFeedback;
+  hidden: boolean;
+  inline: boolean;
 }) {
   const title = useId();
   const field = useId();
@@ -21,18 +30,25 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
   const [includeText, setIncludeText] = useState(true);
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   const reviewedText = review && formatFeedback(review, instruction, includeText, machineName);
-  useLayoutEffect(() => { if (review) textarea.current?.focus(); }, [review]);
+  const currentText = useRef(reviewedText);
+  useLayoutEffect(() => { currentText.current = reviewedText; }, [reviewedText]);
+  const target = review?.target;
+  const source = useMemo(() => target && ({ nodeId: target.node, forwardId: target.forward }), [target]);
+  useLayoutEffect(() => {
+    setCopy(undefined);
+    if (review) textarea.current?.focus();
+  }, [review]);
   const copyText = async () => {
     if (!reviewedText || !review || !isCurrent(review.target)) return;
     try {
       await navigator.clipboard.writeText(reviewedText);
-      if (isCurrent(review.target)) setCopy('copied');
+      if (currentText.current === reviewedText && isCurrent(review.target)) setCopy('copied');
     } catch {
-      if (isCurrent(review.target)) setCopy('failed');
+      if (currentText.current === reviewedText && isCurrent(review.target)) setCopy('failed');
     }
   };
 
-  return <section className="preview-review" aria-labelledby={title} onKeyDown={(event) => {
+  return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden} aria-labelledby={title} onKeyDown={(event) => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel(); }
   }}>
     <h2 id={title}>{t('preview-review-title')}</h2>
@@ -41,6 +57,7 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
     <textarea id={field} ref={textarea} value={instruction} maxLength={MAX_INSTRUCTION} rows={2}
       onChange={(event) => { setCopy(undefined); changeInstruction(event.target.value); }} />
     {review && <>
+      <p className="preview-review-selected">{t('preview-review-element')} <code>{review.element.tag}</code></p>
       <p className="muted">{t('preview-review-untrusted')}</p>
       {review.element.text !== null && <label className="preview-review-include">
         <input type="checkbox" checked={includeText}
@@ -49,8 +66,9 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
       </label>}
       <label htmlFor={`${field}-context`}>{t('preview-review-exact')}</label>
       <textarea id={`${field}-context`} className="preview-review-context" readOnly rows={6} value={reviewedText} />
-      <p className="muted">{t('preview-review-copy-only')}</p>
     </>}
+    <PreviewFeedbackDelivery agents={agents} machines={machines} feedback={feedback} source={source} text={reviewedText}
+      instruction={instruction} stillReviewed={() => !!target && isCurrent(target)} />
     <div className="preview-review-actions">
       <Button size="sm" onClick={cancel}>{t('preview-review-cancel')}</Button>
       <Button size="sm" variant="primary" disabled={!reviewedText} onClick={() => void copyText()}>{t('preview-review-copy')}</Button>

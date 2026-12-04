@@ -56,6 +56,7 @@ export interface AgentTileModel {
   filesChanged?: number; // files with uncommitted changes in the agent's workspace
   closed?: boolean; // its process is gone; the list keeps it until the user clears it
   exitCode?: number;
+  runId?: Uint8Array; // From the machine, for commands tied to this live run.
   startedMs?: number;
   endedMs?: number;
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it

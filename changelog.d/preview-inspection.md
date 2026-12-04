@@ -1,1 +1,1 @@
-- Select an element in a Preview app that enables the development inspector, review its context, and copy the exact feedback.
+- Select an element in a Preview app that enables the development inspector, review its context, and copy the exact feedback or send it to a chosen agent where run-bound delivery is available.

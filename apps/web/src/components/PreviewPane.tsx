@@ -71,10 +71,11 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const frame = useRef<HTMLIFrameElement>(null);
   const getTarget = useRef<() => InspectionTarget | undefined>(() => undefined);
   const [inspection, setInspection] = useState<InspectionState>({ phase: 'idle' });
-  const [instruction, setInstruction] = useState('');
+  const [draft, setDraft] = useState<{ device: string; instruction: string }>();
   const [bridge] = useState(() => new PreviewInspection(() => getTarget.current(), setInspection));
   const inspectionOrigin = src ? new URL(src.url).origin : undefined;
   const device = state?.device;
+  const instruction = draft && draft.device === device ? draft.instruction : '';
   const frameKey = src?.key === currentKey && src ? `${src.key}:${src.n}` : undefined;
   useLayoutEffect(() => {
     getTarget.current = () => {
@@ -113,7 +114,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     ? inspection.phase : inspection.phase === 'ended' && inspection.reason !== 'cancelled' ? inspection.reason : undefined;
   const selectElement = () => selecting ? bridge.cancel() : bridge.start();
   const cancelReview = () => {
-    setInstruction('');
+    setDraft(undefined);
     bridge.cancel();
     document.getElementById(`${id}-inspect`)?.focus();
   };
@@ -137,6 +138,13 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
 
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
   const agentName = (key: string) => visible(fleet.find((a) => a.id === key)?.name ?? '');
+  const feedbackReview = (inline = false) => (review || instruction) && <PreviewReview
+    review={review} hidden={selecting} inline={inline} instruction={instruction}
+    changeInstruction={(instruction) => { if (device) setDraft({ device, instruction }); }}
+    machineName={current ? machineName(current.node) : ''}
+    isCurrent={(target) => bridge.reviewIsCurrent(target)} cancel={cancelReview}
+    agents={fleet} machines={machines} feedback={actions.feedback} />;
+
   const choose = (key?: string) => {
     bridge.invalidate();
     setChosen(key);
@@ -291,6 +299,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
           {form}
         </details> : <p className="muted m-0">{t(chosenOffline ? 'preview-error-offline' : 'machines-empty')}</p>}
         {elsewhere}
+        {feedbackReview(true)}
       </div>
     );
   }
@@ -328,9 +337,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
             {t(`preview-inspect-${inspectionMessage}`)}
           </p>
         )}
-        {(review || !selecting && instruction) && <PreviewReview key={review?.target ? 'review' : 'stale'} review={review}
-          instruction={instruction} changeInstruction={setInstruction} machineName={machineName(current.node)}
-          isCurrent={(target) => bridge.reviewIsCurrent(target)} cancel={cancelReview} />}
+        {feedbackReview()}
       </div>
     </div>
   );

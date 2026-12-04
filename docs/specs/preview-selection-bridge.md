@@ -169,3 +169,8 @@ if (import.meta.env.DEV) {
 Set `parentOrigin` to the actual origin of the window that hosts the preview. The guard keeps the inspector out of the application's
 production bundle. Open the app in Preview, choose **Select an element**, then pick an element in the frame. Review the exact feedback
 outside the frame, omit the page's text if needed, and use **Copy feedback** to copy what is shown.
+
+When the hub and the destination machine support run-bound feedback, choose a running agent in the review and use **Send to agent**.
+The window keeps the selected run fixed while you review. If the run changes, choose a destination again. A queued receipt means the
+machine is holding the feedback. Use **Check delivery** to get its current status. Delivered feedback becomes part of the agent's
+conversation. Copy remains available when the current preview can be reviewed and agent delivery is unavailable.

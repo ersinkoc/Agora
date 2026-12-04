@@ -13,6 +13,7 @@ import { detailLaunchOptions, type StartOption } from './approval';
 import { ALWAYS_LIST_MAX, alwaysOffer, type AlwaysOffer } from './always';
 import { type AgentTileModel, type CommandModel, type ConfigCategory, type ConfigOptionModel, type SessionModel, type SessionOptionModel, type UiState, uiState } from '../model';
 import { visible } from './hidden';
+import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
 export { HIDDEN_RANGES, visible } from './hidden';
@@ -20,10 +21,10 @@ export { HIDDEN_RANGES, visible } from './hidden';
 type Ev = agora.v1.Event.$Properties;
 type Num = number | bigint | { toString(): string } | null | undefined;
 
-// Keep the two opt-ins for replacing a claim even on a machine that advertises many features.
+// Keep these negotiated opt-ins even on a machine that advertises many features.
 function nodeCapabilities(names: readonly string[]): string[] {
   const first = names.slice(0, 16);
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1'].filter(cap => !first.includes(cap) && names.includes(cap))];
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
@@ -121,6 +122,7 @@ export interface AgentV {
   nodeId: string; worktreeId: string; kind: string; state: number; reported: boolean; running: boolean;
   sinceMs: number;
   tokens: number; // input + output so far
+  runId?: Uint8Array; // Node-authored identity of the live run, when known.
   startedMs?: number; // when this window saw it start (not known for agents that were already running)
   exitCode?: number; // how it ended, once it has
   session?: SessionModel; // ADR-0058: options, context and its own cost, once reported
@@ -408,6 +410,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     v.agents.set(a.agentId ?? '', {
       nodeId: a.nodeId ?? '', worktreeId: a.worktreeId ?? '', kind: a.kind ?? '', state: a.state ?? 0,
       reported: !!a.reported, running: !!a.running, sinceMs: 0,
+      ...(a.running && a.runId?.length === 16 ? { runId: a.runId } : {}),
       tokens: num(a.inputTokens) + num(a.outputTokens),
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
       ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) } : {}),
@@ -588,7 +591,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.nodeOnline;
       // The node's process started: what it ran before is gone, and its waiting approvals are lost.
       // F1421: an ended agent can be asked nothing; its settings and commands go, as after `agentExited` (a later snapshot has none).
-      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
+      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
       // t-606: its pending sign-ins lived in that process only.
       for (const k of [...(v.signIns?.keys() ?? [])]) if (k.startsWith(`${b.nodeId}/`)) v.signIns?.delete(k);
@@ -738,6 +741,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       v.agents.set(q(b.agentId), {
         nodeId: b.nodeId ?? '', worktreeId: q(b.worktreeId), kind: b.kind ?? '', state: 3 /* idle */,
         reported: false, running: true, sinceMs: at, tokens: kept ? kept.tokens : 0, startedMs: kept ? kept.startedMs : at,
+        runId: b.runId?.length === 16 ? b.runId : kept?.runId,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
         skipsPermissions: !!b.skipsPermissions,
         ...confinementFields(b.confinement, b.confinementOnRestart),
@@ -855,6 +859,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
       };
       a.running = false;
+      a.runId = undefined;
       a.state = 4 /* done */;
       a.alwaysAllowed = undefined; // ADR-0101: the hub clears it too
       a.runsInside = undefined; // ADR-0094: the same
@@ -869,7 +874,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       dropSkipCards(v, q(e.agentExited.agentId));
       const a = v.agents.get(q(e.agentExited.agentId));
       if (a) {
-        a.running = false; a.state = 4 /* done */; a.sinceMs = at; a.exitCode = e.agentExited.exitCode ?? 0;
+        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.sinceMs = at; a.exitCode = e.agentExited.exitCode ?? 0;
         // ADR-0101: an always answer lives in the agent's process.
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
@@ -1136,6 +1141,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       branch: branch ? visible(branch) : undefined,
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,
       closed: !a.running,
+      ...(a.running && a.runId ? { runId: a.runId } : {}),
       exitCode: a.exitCode,
       startedMs: a.startedMs,
       endedMs: a.running ? undefined : a.sinceMs || undefined,

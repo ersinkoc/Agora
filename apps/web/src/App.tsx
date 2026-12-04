@@ -86,6 +86,7 @@ import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { sharedSourceFor } from './net/share';
 import { useKnownKinds } from './app/useKnownKinds';
 import { usePreviews } from './app/usePreviews';
+import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
@@ -601,7 +602,7 @@ export function App() {
     for (const p of live ? projectChoices(live) : []) if (!byId.has(p.projectId)) byId.set(p.projectId, (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId);
     return [...byId].map(([projectId, label]) => ({ projectId, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [live]);
-  const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes);
+  const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK));
   const previews = livePreviews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions, machines: demoMachines });
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same

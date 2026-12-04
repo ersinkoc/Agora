@@ -322,6 +322,10 @@
     max-height: calc(100% - 1.5rem);
     font-size: var(--text-caption);
   }
+  .preview-review--inline { @apply static max-w-full; box-shadow: none; }
+  .preview-review[hidden] { display: none; }
+  .preview-review-selected { @apply text-ink; }
+  .preview-delivery { @apply grid gap-2 border-t border-line pt-2; }
   .preview-review h2 { @apply m-0 font-semibold; font-size: var(--text-strong); }
   .preview-review p { @apply m-0; }
   .preview-review textarea { @apply w-full resize-y; }
