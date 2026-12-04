@@ -1,7 +1,8 @@
 // A chat's message box stays inside its pane. Six agent panes (three fake chats, three shells, two rows of three) in a 1200 x 800 window:
-// each chat pane is about 330 px tall, and its header, the Agent address card and the message box once took more than that, so the box
-// drew over the pane below and the chat log got no room. Every pane must keep what it draws inside itself (the point under the box is
-// the pane's own), and the chat log must keep some height. No real agent or account: `agora-fake-agent --adapter` and `sh`.
+// each chat pane is about 330 px tall, and its header, the Agent address card and the message box with its Enter hint once took more
+// than that, so the box drew over the pane below and the chat log got no room. Every pane must keep what it draws inside itself (the
+// point under the box is the pane's own), and the chat log must keep room for two lines of its own text, whatever the fonts (CI's are
+// not a Mac's). No real agent or account: `agora-fake-agent --adapter` and `sh`.
 // Needs the browser-harness prerequisites; E2E_ENGINE=webkit runs it in WebKit. AGORA_SCREENSHOTS=<dir> also saves the window in both themes.
 import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
@@ -33,12 +34,18 @@ try {
   const measure = () => page.evaluate(() => [...document.querySelectorAll('[data-pane][data-agent]')].filter((p) => p.querySelector('form textarea')).map((p) => {
     const pr = p.getBoundingClientRect();
     const f = p.querySelector('form').getBoundingClientRect();
-    const log = p.querySelector('[role=log]')?.getBoundingClientRect();
+    const logEl = p.querySelector('[role=log]');
+    const log = logEl?.getBoundingClientRect();
+    // The log's room for text: its height less its own padding, in lines of its own text (font-independent: CI's fonts are not these).
+    const cs = logEl && getComputedStyle(logEl);
+    const line = cs ? (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5) : 0;
+    const room = cs ? log.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) : -1;
     // What a click on the box's lower edge reaches: the pane's own box, or whatever lies there (the pane below).
     const hit = document.elementFromPoint(f.left + 8, Math.min(f.bottom - 2, innerHeight - 1));
     return {
       agent: p.dataset.agent, pane: [Math.round(pr.width), Math.round(pr.height)], form: [Math.round(f.top - pr.top), Math.round(f.bottom - pr.top)],
       below: Math.round(f.bottom - pr.bottom), own: !!hit && p.contains(hit), log: log ? Math.round(log.height) : -1,
+      lines: line > 0 ? Math.round((room / line) * 10) / 10 : -1,
       address: !!p.querySelector('[data-agent-address]') && getComputedStyle(p.querySelector('[data-agent-address]')).display !== 'none',
     };
   }));
@@ -59,7 +66,7 @@ try {
   for (const s of shown) {
     assert.ok(s.below <= 0, `${s.agent}: the message box ends ${s.below} px below its pane (${JSON.stringify(s)})`);
     assert.ok(s.own, `${s.agent}: the point under the message box belongs to another pane (${JSON.stringify(s)})`);
-    assert.ok(s.log >= 48, `${s.agent}: the chat log keeps room for a line or two, not ${s.log} px (${JSON.stringify(s)})`);
+    assert.ok(s.lines >= 2, `${s.agent}: the chat log keeps room for two lines of its text, not ${s.lines} (${JSON.stringify(s)})`);
     assert.ok(!s.address, `${s.agent}: a pane this short leaves the Agent address card out (${JSON.stringify(s)})`);
   }
 

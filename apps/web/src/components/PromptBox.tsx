@@ -536,7 +536,8 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
           <span className="flex-1" />
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
-          {(send || agent.closed) && <span className="hidden text-xs text-muted md:inline">{t(agent.closed ? 'prompt-closed' : 'prompt-hint')}</span>}
+          {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}
+          {(send || agent.closed) && <span className="hidden text-xs text-muted md:inline" data-prompt-hint>{t(agent.closed ? 'prompt-closed' : 'prompt-hint')}</span>}
         </div>
           {/* One round button at the end, as in other coding tools: an arrow up sends (while the agent works it queues), and while the agent
               works with nothing typed it is a square that stops the turn. Stop turn ends this turn only: the agent stays and can be asked

@@ -541,8 +541,8 @@ online status. Two machines with the same host name stay separate. Their IDs app
 and machine details. A project shared by two enrolled IDs counts as two machines even when both host names match.
 
 Each live agent pane and focused view shows its hub-qualified **Agent address** (`<node>/<agent>`) with an explicit copy action.
-A pane less than 28rem tall (six panes in a 1200 x 800 window) leaves the card out so its chat or terminal keeps the room; the
-agent's full-size view always shows it. Nothing in an agent pane draws below its lower edge; a menu from its header may reach over
+A pane less than 28rem tall (six panes in a 1200 x 800 window) leaves the card out so its chat or terminal keeps the room, and a
+chat's message box leaves out its Enter hint there too; the agent's full-size view always shows both. Nothing in an agent pane draws below its lower edge; a menu from its header may reach over
 the pane beside it, and the terminal settings scroll inside themselves in a short pane.
 Copy the actual routing identifier, never construct it from the host name. The address remains selectable when clipboard access
 is unavailable and the UI explains manual copying. Demo tiles without an enrolled identity offer no fictitious address.

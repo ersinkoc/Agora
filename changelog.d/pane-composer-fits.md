@@ -1,1 +1,1 @@
-- A chat's message box stays inside its pane when the window holds many panes: a short pane leaves the Agent address card out (the full-size view keeps it), and nothing in an agent pane draws over the pane below.
+- A chat's message box stays inside its pane when the window holds many panes: a short pane leaves the Agent address card and the Enter hint out (the full-size view keeps both), and nothing in an agent pane draws over the pane below.
