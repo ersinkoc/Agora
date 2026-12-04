@@ -53,6 +53,24 @@ pub fn app_protocol(url: &Url) -> bool {
         }
 }
 
+/// The app's origin from the address the window reports when it is made: only an address of the shell's own forms
+/// ([`app_protocol`]). WebView2 (Windows) reports `about:blank` until its first load; kept as the origin, that would refuse the shell's
+/// own screen and leave the window blank (t-939).
+pub fn reported_origin(url: &Url) -> Option<Url> {
+    app_protocol(url).then(|| url.clone())
+}
+
+/// What becomes of `url` ([`decide`]), and the app's origin after it. Before the origin is known, the shell's own screen is a place and
+/// becomes the origin; anything else is decided as always, so then only the hub's page through the tunnel is a place. The origin
+/// therefore only ever becomes an address of the shell's own forms: the hub's page is a place through `tunnel` alone (the tunnel to
+/// the hub the person confirmed), never through the origin.
+pub fn place(url: &Url, tunnel: Option<u16>, origin: Option<&Url>) -> (Nav, Option<Url>) {
+    if origin.is_none() && app_protocol(url) {
+        return (Nav::Allow, Some(url.clone()));
+    }
+    (decide(url, tunnel, origin), origin.cloned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +185,58 @@ mod tests {
         ] {
             assert!(!app_protocol(&url(other)), "{other}");
         }
+    }
+
+    #[test]
+    fn a_window_that_reports_about_blank_still_loads_the_shells_screen() {
+        // Windows: the window reports `about:blank` when it is made, then loads the shell's screen from `http://tauri.localhost`.
+        let blank = url("about:blank");
+        let origin = reported_origin(&blank);
+        assert_eq!(origin, None);
+        let shell = url("http://tauri.localhost/");
+        let (nav, origin) = place(&shell, None, origin.as_ref());
+        assert_eq!(nav, Nav::Allow);
+        assert_eq!(origin, Some(shell.clone()));
+        // Kept as the origin, `about:blank` would have refused that first load (a navigation goes only where it is `Allow`): the
+        // blank window of t-939.
+        assert_ne!(place(&shell, None, Some(&blank)).0, Nav::Allow);
+        // From then on the origin is fixed: the other form of the shell's screen is no place, the tunnel's page is.
+        let (nav, after) = place(&url("tauri://localhost/"), Some(4100), origin.as_ref());
+        assert_eq!((nav, after.as_ref()), (Nav::Drop, origin.as_ref()));
+        assert_eq!(
+            place(&url("http://127.0.0.1:4100/"), Some(4100), origin.as_ref()).0,
+            Nav::Allow
+        );
+        // Where the window reports the shell's screen itself (macOS, Linux), that is the origin.
+        assert_eq!(
+            reported_origin(&url("tauri://localhost/index.html")),
+            Some(url("tauri://localhost/index.html"))
+        );
+    }
+
+    #[test]
+    fn before_the_first_load_only_the_shells_screen_becomes_the_origin() {
+        for (other, tunnel) in [
+            ("https://example.org/", None),
+            ("https://example.org/", Some(4100)),
+            ("http://127.0.0.1:4100/", None),
+            ("http://127.0.0.1:4101/", Some(4100)),
+            ("http://localhost:4100/", Some(4100)),
+            ("http://tauri.localhost:8080/", None),
+            ("http://x.tauri.localhost/", None),
+            ("file:///C:/Windows/win.ini", None),
+            ("about:blank", None),
+            ("javascript:alert(1)", None),
+        ] {
+            let (nav, origin) = place(&url(other), tunnel, None);
+            assert_ne!(nav, Nav::Allow, "{other}");
+            assert_eq!(origin, None, "{other}");
+            assert_eq!(reported_origin(&url(other)), None, "{other}");
+        }
+        // The hub's page through the open tunnel is a place before the first load too, and still not the origin.
+        assert_eq!(
+            place(&url("http://127.0.0.1:4100/"), Some(4100), None),
+            (Nav::Allow, None)
+        );
     }
 }

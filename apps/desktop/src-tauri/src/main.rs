@@ -283,25 +283,22 @@ fn on_hub_page<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> bool {
         && url.port() == port
 }
 
-/// The shell's own screen's address, as the window reported it when it was made (`nav::decide`'s app origin).
+/// The shell's own screen's address (`nav::decide`'s app origin): only ever an address of the shell's own forms (`nav::app_protocol`),
+/// taken from the window's report when it was made (`nav::reported_origin`) or else from the first load of the shell's screen
+/// (`nav::place`; WebView2 reports `about:blank` when the window is made).
 #[derive(Default)]
 struct AppOrigin(Mutex<Option<Url>>);
 
-/// What `url` is for the window now (`nav::decide`): the tunnel as it is open now, and the shell's own origin; before the window has
-/// reported that origin, only Tauri's own forms of it count as the shell's screen (its first load).
+/// What `url` is for the window now (`nav::place`): the tunnel as it is open now, and the shell's own origin; before the origin is
+/// known, only Tauri's own forms of it count as the shell's screen (its first load), and the first of them becomes the origin.
 fn place<R: Runtime>(app: &tauri::AppHandle<R>, url: &Url) -> nav::Nav {
-    let origin = app
-        .state::<AppOrigin>()
-        .0
-        .lock()
-        .ok()
-        .and_then(|o| o.clone());
-    match nav::decide(url, tunnel_port(app), origin.as_ref()) {
-        nav::Nav::Drop | nav::Nav::Open if origin.is_none() && nav::app_protocol(url) => {
-            nav::Nav::Allow
-        }
-        other => other,
-    }
+    let tunnel = tunnel_port(app);
+    let state = app.state::<AppOrigin>();
+    // A lock poisoned by a panic elsewhere still holds a plain address.
+    let mut origin = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let (nav, next) = nav::place(url, tunnel, origin.as_ref());
+    *origin = next;
+    nav
 }
 
 /// Safe mode for this run (`--safe`, the menu) or for the page (`?safe` in its address, as the page reads it): no notification the
@@ -618,9 +615,12 @@ fn main() {
                     }
                 })
                 .build()?;
-            // The shell's own screen is the first page the window loads, so its address now is the app's origin.
+            // The shell's own screen is the first page the window loads, so its address now is the app's origin where the window
+            // reports it already; WebView2 reports `about:blank` here, and then `place` takes the origin from the first load.
             if let (Ok(url), Ok(mut origin)) = (window.url(), app.state::<AppOrigin>().0.lock()) {
-                *origin = Some(url);
+                if let Some(o) = nav::reported_origin(&url) {
+                    *origin = Some(o);
+                }
             }
             Ok(())
         })
@@ -1004,10 +1004,18 @@ mod tests {
             .unwrap();
         let h = app.handle();
         let place = |s: &str| super::place(h, &url(s));
-        assert_eq!(place("tauri://localhost/index.html"), Nav::Allow);
-        assert_eq!(place("http://tauri.localhost/"), Nav::Allow);
+        // Before the first load (WebView2 reports `about:blank` when the window is made): no tunnel, no page; nothing else is the origin.
         assert_eq!(place("http://127.0.0.1:4100/"), Nav::Open);
         assert_eq!(place("javascript:alert(1)"), Nav::Drop);
+        assert_eq!(*app.state::<super::AppOrigin>().0.lock().unwrap(), None);
+        // The first load of the shell's own screen is a place and becomes the origin; the other form is then no place.
+        assert_eq!(place("http://tauri.localhost/"), Nav::Allow);
+        assert_eq!(
+            *app.state::<super::AppOrigin>().0.lock().unwrap(),
+            Some(url("http://tauri.localhost/"))
+        );
+        assert_eq!(place("http://tauri.localhost/index.html"), Nav::Allow);
+        assert_eq!(place("tauri://localhost/index.html"), Nav::Drop);
         *app.state::<super::AppOrigin>().0.lock().unwrap() =
             Some(url("tauri://localhost/index.html"));
         assert_eq!(place("tauri://localhost/"), Nav::Allow);
