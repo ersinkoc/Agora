@@ -231,12 +231,12 @@ checkpoint and retention decision.
     first message to a chat agent once it is between turns)
   - [x] a first message for terminal agents: [ADR-0145](../adr/0145-a-first-message-for-a-terminal-agent-waits-for-its-ready-screen.md)
     point 1 (the node's startup rule, capability `prompt.startup`, t-602) and point 2 (the window and the terminal client, t-602, t-612)
-- [ ] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
+- [x] **M3.2 The board's Review column and subtasks** (ADR-0095 steps 4–5, **schema**)
   - [x] shared-board Review with a person accepting a report into Done or returning the task to Backlog (ADR-0125)
   - [x] shared-board subtasks and parent progress ([ADR-0126](../adr/0126-subtasks-on-the-shared-board.md))
   - [x] web shared-board cards show the current owner’s workspace and branch and open the available conversation, Files and Git history
   - [x] shared-board task-time conversation, workspace and branch anchors (t-803 A)
-  - [ ] node-local Review and subtasks, and durable promotion to the shared board
+  - [x] node-local Review, subtasks and task-time anchors, with durable promotion to the shared board (t-803)
 - [x] **M3.3 Chat history survives the node** (ADR-0089, **schema**): node writer and paging, resume and purge, pages in the window
   - [x] node writer, bounds, purge, resume (ADR-0104 C1); `chat.history` paging and the window's "Load earlier messages" (t-639, 2026-12-01)
   - [x] the "resumed" and "started again" markers in the conversation (decision 5, 2026-12-02)

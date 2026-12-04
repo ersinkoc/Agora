@@ -965,6 +965,8 @@ async fn talk_at(
     url: &str,
     stream: Dialled,
 ) -> Result<(), LinkError> {
+    let promotion_ca = matches!(&stream, Dialled::Tls(_))
+        .then(|| ring::digest::digest(&ring::digest::SHA256, link.ca_pem.as_bytes()));
     macro_rules! talk {
         ($conn:expr) => {
             converse(
@@ -987,6 +989,7 @@ async fn talk_at(
                     ca_pem: link.ca_pem.clone(),
                     pin: link.certs.clone(),
                 }),
+                promotion_ca,
             )
             .await
         };
@@ -1117,6 +1120,7 @@ async fn converse<S>(
     certs: Option<&Arc<dyn CertSource>>,
     installs: bool,
     record: Option<crate::hub_record::Place>,
+    promotion_ca: Option<ring::digest::Digest>,
 ) -> Result<(), LinkError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -1196,6 +1200,14 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
     }
+    let promotion_offered = promotion_ca.is_some()
+        && mesh
+            .as_ref()
+            .is_some_and(|mesh| mesh.has_local_boards() && mesh.remote_allowed());
+    let promotion_capability = agora_protocol::handshake::BOARD_JOIN_V2;
+    if promotion_offered {
+        capabilities.push(promotion_capability);
+    }
     // ADR-0131: offered only while the node's policy allows it (`mesh.take_next`) and its mesh reaches the hub.
     if mesh.as_ref().is_some_and(|mesh| mesh.take_next_offered()) {
         capabilities.push(agora_protocol::handshake::BOARD_TAKE_NEXT_V1);
@@ -1261,6 +1273,24 @@ where
             slots: Arc::new(tokio::sync::Semaphore::new(4)),
         });
     }
+    let promotion_authority = promotion_ca
+        .filter(|_| {
+            promotion_offered
+                && welcome
+                    .capabilities
+                    .iter()
+                    .any(|c| c == promotion_capability)
+        })
+        .map(|ca| {
+            let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+            context.update(b"agora-board-join-authority-v1\0");
+            context.update(ca.as_ref());
+            context.update(&welcome.hub_epoch.max(1).to_be_bytes());
+            let mut authority = [0; 32];
+            authority.copy_from_slice(context.finish().as_ref());
+            authority
+        });
+    let promotion_slot = Arc::new(tokio::sync::Semaphore::new(1));
     let handoffs_negotiated = has_handoffs
         && welcome
             .capabilities
@@ -1555,6 +1585,61 @@ where
                             };
                             drop(permit);
                             let _ = tx.send(handoff_answer(req.request_id, answer));
+                        });
+                        continue;
+                    }
+                    if matches!(
+                        &req.command,
+                        Some(
+                            command_request::Command::BoardJoinV2(_)
+                                | command_request::Command::BoardJoinCommit(_)
+                        )
+                    ) {
+                        let (Some(authority), Some(mesh)) = (promotion_authority, mesh.as_ref())
+                        else {
+                            let error =
+                                agora_protocol::Error::new(ErrorCode::ProtocolCapabilityMissing)
+                                    .with("capability", promotion_capability);
+                            let _ = answers_tx.send(promotion_answer(req.request_id, Err(error)));
+                            continue;
+                        };
+                        let Ok(permit) = promotion_slot.clone().try_acquire_owned() else {
+                            let error = agora_protocol::Error::new(ErrorCode::NodeResourceLimit)
+                                .with("resource", "requests")
+                                .with("limit", 1_i64);
+                            let _ = answers_tx.send(promotion_answer(req.request_id, Err(error)));
+                            continue;
+                        };
+                        let (mesh, sink, tx) =
+                            (Arc::clone(mesh), Arc::clone(sink), answers_tx.clone());
+                        let grants = grants.clone();
+                        tokio::task::spawn_blocking(move || {
+                            let allowed = match (grants.as_deref(), req.command.as_ref()) {
+                                (Some(grants), Some(command)) => {
+                                    grants.gate(command, crate::grants::now_ms())
+                                }
+                                _ => Ok(()),
+                            };
+                            let result = allowed.and_then(|()| match req.command {
+                                Some(command_request::Command::BoardJoinV2(prepare)) => mesh
+                                    .prepare_local_promotion(&prepare, authority, |text, cap| {
+                                        sink.redact_task_text(text, cap)
+                                    })
+                                    .map(|work| {
+                                        Some(agora_protocol::v1::command_ok::Result::BoardJoinV2(
+                                            work,
+                                        ))
+                                    }),
+                                Some(command_request::Command::BoardJoinCommit(commit)) => mesh
+                                    .commit_local_promotion(&commit, authority)
+                                    .map(|()| None),
+                                _ => Err(agora_protocol::Error::new(
+                                    ErrorCode::ProtocolInvalidMessage,
+                                )
+                                .with("field", "command")),
+                            });
+                            drop(permit);
+                            let _ = tx.send(promotion_answer(req.request_id, result));
                         });
                         continue;
                     }
@@ -2131,6 +2216,19 @@ fn handoff_not_taken(request_id: &str) -> CommandResponse {
                 .with("capability", agora_protocol::handshake::TASK_HANDOFF_V1)
                 .to_info(),
         )),
+    }
+}
+
+fn promotion_answer(
+    request_id: String,
+    result: Result<Option<agora_protocol::v1::command_ok::Result>, agora_protocol::Error>,
+) -> CommandResponse {
+    CommandResponse {
+        request_id,
+        result: Some(match result {
+            Ok(result) => command_response::Result::Ok(agora_protocol::v1::CommandOk { result }),
+            Err(error) => command_response::Result::Err(error.to_info()),
+        }),
     }
 }
 
@@ -3268,6 +3366,7 @@ mod tests {
                     None,
                     false,
                     Some(place),
+                    None,
                 );
                 let r = tokio::time::timeout(Duration::from_secs(5), talk)
                     .await
@@ -3548,6 +3647,7 @@ mod tests {
                 &AtomicBool::new(false),
                 None,
                 false,
+                None,
                 None,
             )
             .await;
@@ -4122,7 +4222,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, live, None, &none, None,
-                false, None,
+                false, None, None,
             );
             let r = tokio::time::timeout(live.deadline * 10, talk).await;
             hub.abort();
@@ -4290,7 +4390,7 @@ mod tests {
             let none = AtomicBool::new(false);
             let talk = converse(
                 conn, &sink, &stop, None, None, None, None, None, None, SLOW_LIVE, None, &none,
-                None, false, None,
+                None, false, None, None,
             );
             let stopper = async {
                 if seen_rx.await.is_ok() {

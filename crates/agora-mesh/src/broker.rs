@@ -414,6 +414,14 @@ struct LeaseBatch {
     paths: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveLeaseBatch {
+    pub id: String,
+    pub holder: AgentId,
+    pub paths: Vec<String>,
+    pub expires_at_ms: u64,
+}
+
 /// A message for an agent on another node, waiting for the node's uplink to carry it to the hub (ADR-0031).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Outbound {
@@ -462,6 +470,7 @@ pub struct Mesh {
     review_projects: BTreeSet<String>,
     leases: BTreeMap<String, LeaseTable>,
     batches: BTreeMap<String, LeaseBatch>,
+    pinned_shared_board: bool,
     next: u64,
     deferred_ids: u64,
     events: Vec<Body>,
@@ -497,6 +506,7 @@ impl Mesh {
             review_projects: BTreeSet::new(),
             leases: BTreeMap::new(),
             batches: BTreeMap::new(),
+            pinned_shared_board: false,
             next: 1,
             deferred_ids: 0,
             events: Vec::new(),
@@ -905,6 +915,106 @@ impl Mesh {
             .into_iter()
             .filter(|(_, _, e)| *e > now_ms)
             .collect()
+    }
+
+    /// Keeps the batch identity of each live lease for durable board promotion.
+    /// Leases from an older flat store have no granted ID and travel individually.
+    pub fn live_lease_batches(&self, project: &str, now_ms: u64) -> Vec<LiveLeaseBatch> {
+        let mut live: BTreeMap<_, _> = self
+            .live_leases(project, now_ms)
+            .into_iter()
+            .map(|(path, holder, end)| ((holder, fold_path(&path).into_owned()), (path, end)))
+            .collect();
+        let mut groups = Vec::new();
+        for (id, batch) in self
+            .batches
+            .iter()
+            .filter(|(_, batch)| batch.project == project)
+        {
+            let mut paths = Vec::new();
+            let mut expiry = u64::MAX;
+            for path in &batch.paths {
+                if let Some((path, end)) =
+                    live.remove(&(batch.holder.clone(), fold_path(path).into_owned()))
+                {
+                    expiry = expiry.min(end);
+                    paths.push(path);
+                }
+            }
+            if !paths.is_empty() {
+                groups.push(LiveLeaseBatch {
+                    id: id.clone(),
+                    holder: batch.holder.clone(),
+                    paths,
+                    expires_at_ms: expiry,
+                });
+            }
+        }
+        groups.extend(live.into_iter().enumerate().map(
+            |(index, ((holder, _), (path, expiry)))| LiveLeaseBatch {
+                id: format!("legacy-{index}"),
+                holder,
+                paths: vec![path],
+                expires_at_ms: expiry,
+            },
+        ));
+        groups
+    }
+
+    /// Restores a complete validated grant after a restart. The caller owns a
+    /// disposable staging broker until storage validation and commit succeed.
+    pub fn restore_lease_batch(
+        &mut self,
+        project: &str,
+        grant: &LiveLeaseBatch,
+        now_ms: u64,
+    ) -> bool {
+        if grant.expires_at_ms <= now_ms {
+            return true;
+        }
+        if self.batches.contains_key(&grant.id) || grant.paths.is_empty() {
+            return false;
+        }
+        let table = self.leases.entry(project.to_owned()).or_default();
+        let mut staged = table.clone();
+        let ttl = grant.expires_at_ms - now_ms;
+        if !grant
+            .paths
+            .iter()
+            .all(|path| staged.acquire(path, &grant.holder, now_ms, ttl).is_ok())
+        {
+            return false;
+        }
+        *table = staged;
+        self.batches.insert(
+            grant.id.clone(),
+            LeaseBatch {
+                holder: grant.holder.clone(),
+                project: project.to_owned(),
+                paths: grant.paths.clone(),
+            },
+        );
+        true
+    }
+
+    pub fn pin_shared_board(&mut self) {
+        self.pinned_shared_board = true;
+    }
+
+    pub fn pinned_shared_board(&self) -> bool {
+        self.pinned_shared_board
+    }
+
+    /// Finishes moving a Review board to the hub. Its local rows and grants
+    /// disappear only once the node has committed the hub's acceptance.
+    pub fn retire_review_board(&mut self, project: &str) {
+        self.review_projects.remove(project);
+        self.tasks.retain(|_, row| row.project != project);
+        self.retained_claims
+            .retain(|id, _| self.tasks.contains_key(id));
+        self.leases.remove(project);
+        self.batches.retain(|_, batch| batch.project != project);
+        self.task_revision = self.task_revision.wrapping_add(1);
     }
 
     /// The task claims kept now while their owners wait to reannounce on the shared board.

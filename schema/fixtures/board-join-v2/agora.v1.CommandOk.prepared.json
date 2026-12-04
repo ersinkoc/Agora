@@ -1,0 +1,9 @@
+{
+  "boardJoinV2": {
+    "transferId": "AQEBAQEBAQEBAQEBAQEBAQ==",
+    "sourceNodeId": "n",
+    "projectId": "p",
+    "boardRevision": "2",
+    "tasks": [{"taskId": "t-1", "title": "Check", "state": "BOARD_JOIN_TASK_STATE_OPEN"}]
+  }
+}

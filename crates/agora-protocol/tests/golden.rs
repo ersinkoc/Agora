@@ -348,3 +348,32 @@ fn an_old_hub_cannot_decode_an_earlier_request_as_current_history() {
     let old = OldRequest::decode(bytes.as_slice()).expect("legacy request");
     assert!(old.command.is_none());
 }
+
+#[test]
+fn board_promotion_wrapper_tags_match_the_fixtures() {
+    let root = dir().join("../board-join-v2");
+    let pool = pool();
+    for (message, variant, tag) in [
+        ("CommandRequest", "prepare", 174),
+        ("CommandRequest", "commit", 175),
+        ("CommandOk", "prepared", 77),
+    ] {
+        let name = format!("agora.v1.{message}");
+        let json =
+            std::fs::read_to_string(root.join(format!("{name}.{variant}.json"))).expect("JSON");
+        let desc = pool.get_message_by_name(&name).expect("message");
+        let field = desc.get_field(tag).expect("union tag");
+        let mut reader = serde_json::Deserializer::from_str(&json);
+        let value =
+            DynamicMessage::deserialize(desc.clone(), &mut reader).expect("promotion fixture");
+        assert!(value.has_field(&field));
+        let bytes = value.encode_to_vec();
+        let file = root.join(format!("{name}.{variant}.bin"));
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !file.exists() {
+            std::fs::write(&file, &bytes).expect("new fixture");
+        }
+        assert_eq!(std::fs::read(file).expect("binary fixture"), bytes);
+        let wire = DynamicMessage::decode(desc, bytes.as_slice()).expect("decode fixture");
+        assert!(wire.has_field(&field));
+    }
+}

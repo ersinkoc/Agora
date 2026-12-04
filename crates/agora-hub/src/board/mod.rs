@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
 use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
-use agora_mesh::broker::{AgentInfo, Limits, Mesh, ReviewReport};
+use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport};
 use agora_mesh::mcp::{
     board_tool, channel_text, protocol_error_result, send_message_args, SendMessageArgs,
     BOARD_TOOLS, SUBTASK_TOOL,
@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use crate::projection::View;
 
 mod fleet;
+mod promotion;
 
 use fleet::*;
 pub use fleet::{
@@ -649,6 +650,9 @@ impl Boards {
         let Some(mesh) = g.get(project) else {
             return false;
         };
+        if mesh.pinned_shared_board() {
+            return true;
+        }
         let (_, tasks) = mesh.export_tasks();
         tasks
             .iter()
@@ -699,10 +703,25 @@ impl Boards {
             });
         let through = loaded.map_or(through, |l| through.min(l.through));
         let (next, tasks) = mesh.export_tasks();
+        let mut lease_ids = BTreeMap::new();
+        if mesh.pinned_shared_board() {
+            for grant in mesh.live_lease_batches(project, now_ms) {
+                if grant.id.starts_with("l-") {
+                    lease_ids.extend(grant.paths.into_iter().map(|path| (path, grant.id.clone())));
+                }
+            }
+        }
         let leases: Vec<Value> = mesh
             .export_leases(project, now_ms)
             .iter()
-            .map(|(path, holder, exp)| json!({"path": path, "holder": holder.as_str(), "expires_at_ms": exp}))
+            .map(|(path, holder, exp)| {
+                let mut row =
+                    json!({"path": path, "holder": holder.as_str(), "expires_at_ms": exp});
+                if let Some(id) = lease_ids.get(path) {
+                    row["lease_id"] = json!(id);
+                }
+                row
+            })
             .collect();
         let tasks: Vec<Value> = tasks
             .iter()
@@ -714,6 +733,7 @@ impl Boards {
                     "parent_task_id": t.parent_task_id.as_ref().map(TaskId::as_str),
                     "done": t.status == TaskStatus::Done,
                     "owner": t.owner.as_ref().map(AgentId::as_str),
+                    "creator": t.creator.as_ref().map(AgentId::as_str),
                     "summary": t.summary,
                     "review": t.review.as_ref().map(review_json),
                 })
@@ -721,6 +741,9 @@ impl Boards {
             .collect();
         let mut stored =
             json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        if mesh.pinned_shared_board() {
+            stored["durable_writer"] = json!(true);
+        }
         if let Some(positions) = positions {
             stored["positions"] = json!(positions);
         }
@@ -951,6 +974,12 @@ impl Boards {
         }
         let mut stored =
             json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        if boards
+            .iter()
+            .any(|board| board["durable_writer"].as_bool() == Some(true))
+        {
+            stored["durable_writer"] = json!(true);
+        }
         if !positions.is_empty() {
             stored["positions"] = json!(positions);
         }
@@ -1127,7 +1156,10 @@ impl Boards {
                     (Some(_), false) => TaskStatus::Claimed,
                 },
                 owner,
-                creator: None,
+                creator: t["creator"]
+                    .as_str()
+                    .filter(|id| qualified_agent(id))
+                    .map(AgentId::new),
                 summary: t["summary"].as_str().map(str::to_string),
                 review,
             });
@@ -1236,6 +1268,7 @@ impl Boards {
         let mut legacy_paths: Vec<(String, AgentId)> = Vec::new();
         let mut live_paths = BTreeSet::new();
         let mut restored_leases = Vec::with_capacity(lease_values.len());
+        let mut lease_ids = BTreeMap::new();
         for lease in lease_values {
             let (Some(path), Some(holder), Some(expires)) = (
                 lease["path"].as_str(),
@@ -1281,6 +1314,18 @@ impl Boards {
                     Err(_) => return Vec::new(),
                 }
             }
+            if end > now_ms {
+                if let Some(id) = lease["lease_id"].as_str() {
+                    if id
+                        .strip_prefix("l-")
+                        .and_then(|n| n.parse::<u64>().ok())
+                        .is_none_or(|n| n == 0 || n >= next || id != format!("l-{n}"))
+                    {
+                        return Vec::new();
+                    }
+                    lease_ids.insert(path, id);
+                }
+            }
             restored_leases.push((path.to_string(), holder, end));
         }
         // An event ending an old alias would erase the live row kept by the same holder.
@@ -1299,6 +1344,32 @@ impl Boards {
         if next.checked_add(live_lease_count).is_none() {
             return Vec::new();
         }
+        let mut grants = BTreeMap::<String, LiveLeaseBatch>::new();
+        let mut flat = Vec::new();
+        let mut ended = Vec::new();
+        for (path, holder, expires) in restored_leases {
+            if expires <= now_ms {
+                ended.push((path, holder, expires));
+            } else if let Some(id) = lease_ids.get(path.as_str()) {
+                let grant = grants
+                    .entry((*id).to_owned())
+                    .or_insert_with(|| LiveLeaseBatch {
+                        id: (*id).to_owned(),
+                        holder: holder.clone(),
+                        paths: Vec::new(),
+                        expires_at_ms: expires,
+                    });
+                if grant.holder != holder
+                    || grant.expires_at_ms != expires
+                    || grant.paths.len() == Limits::default().max_lease_paths
+                {
+                    return Vec::new();
+                }
+                grant.paths.push(path);
+            } else {
+                flat.push((path, holder, expires));
+            }
+        }
         let restarted = self
             .restarted
             .lock()
@@ -1306,17 +1377,21 @@ impl Boards {
             .clone();
         let mut g = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = g
-            .entry(project.to_string())
+            .entry(project.to_owned())
             .or_insert_with(|| Mesh::new(Limits::default()));
         let _ = mesh.retain_claims(retained);
         mesh.import_tasks(next, &tasks);
-        let (leases, ended): (Vec<(String, AgentId, u64)>, Vec<_>) = restored_leases
-            .into_iter()
-            .partition(|(_, _, expires)| *expires > now_ms);
-        // A restored lease is granted again to its holder, so it belongs to a grant: when the holder ends, `sync` (or a restart of
-        // its node) frees it like any other. A holder that is not registered yet is, until the next `sync` keeps or removes it.
-        for (path, holder, expires) in leases {
-            if !mesh.agent_ids().contains(&holder) {
+        if v["durable_writer"].as_bool() == Some(true) {
+            mesh.pin_shared_board();
+        }
+        // A holder that has not reannounced is registered until the next sync
+        // confirms its run or releases its leases.
+        for holder in flat
+            .iter()
+            .map(|row| &row.1)
+            .chain(grants.values().map(|grant| &grant.holder))
+        {
+            if mesh.agent_info(holder).is_none() {
                 mesh.register(AgentInfo {
                     id: holder.clone(),
                     kind: String::new(),
@@ -1327,6 +1402,11 @@ impl Boards {
                     state: "idle".into(),
                 });
             }
+        }
+        for grant in grants.values() {
+            let _ = mesh.restore_lease_batch(project, grant, now_ms);
+        }
+        for (path, holder, expires) in flat {
             let _ = mesh.lease_acquire(
                 &holder,
                 std::slice::from_ref(&path),

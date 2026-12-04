@@ -959,6 +959,10 @@ impl Router {
                 command_request::Command::LocalTaskReviewRead(_)
                 | command_request::Command::LocalTaskReviewDecide(_),
             ) => Some(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1),
+            Some(
+                command_request::Command::BoardJoinV2(_)
+                | command_request::Command::BoardJoinCommit(_),
+            ) => Some(agora_protocol::handshake::BOARD_JOIN_V2),
             Some(command_request::Command::TaskAnchorConversationRead(_)) => {
                 Some(agora_protocol::handshake::BOARD_TASK_ANCHORS_V1)
             }
@@ -1328,6 +1332,8 @@ pub fn forwardable(req: &v1::CommandRequest) -> Result<&str, Error> {
             | command_request::Command::MeshPost(_)
             | command_request::Command::BoardCall(_)
             | command_request::Command::BoardJoin(_)
+            | command_request::Command::BoardJoinV2(_)
+            | command_request::Command::BoardJoinCommit(_)
             // ADR-0109: the hub's own durable handoff delivery; a client forwarding one would place work in an agent's inbox.
             | command_request::Command::DeliverTaskHandoff(_)
             | command_request::Command::DeliverTaskAcceptanceNotice(_)
@@ -2721,6 +2727,14 @@ mod tests {
         e.command = Some(command_request::Command::BoardCall(v1::BoardCall::default()));
         assert!(forwardable(&e).is_err());
         e.command = Some(command_request::Command::BoardJoin(v1::BoardJoin::default()));
+        assert!(forwardable(&e).is_err());
+        e.command = Some(command_request::Command::BoardJoinV2(
+            v1::BoardJoinV2::default(),
+        ));
+        assert!(forwardable(&e).is_err());
+        e.command = Some(command_request::Command::BoardJoinCommit(
+            v1::BoardJoinCommit::default(),
+        ));
         assert!(forwardable(&e).is_err());
         e.command = Some(command_request::Command::DeliverTaskHandoff(
             v1::DeliverTaskHandoff::default(),

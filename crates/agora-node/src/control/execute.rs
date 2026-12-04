@@ -185,6 +185,7 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0039 amendment B: only the hub asks for this, and the uplink answers it where the hub's commands enter; from the
         // local socket it would hand this node's board work to nobody.
         Cmd::BoardJoin(_) => Err(capability_missing("board.join.local")),
+        Cmd::BoardJoinV2(_) | Cmd::BoardJoinCommit(_) => Err(capability_missing("board.join.v2")),
         Cmd::LocalTaskReviewRead(q) => {
             let mesh = ctx.mesh.as_ref().ok_or_else(|| {
                 capability_missing(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1)

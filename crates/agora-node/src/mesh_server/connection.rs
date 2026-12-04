@@ -665,52 +665,79 @@ pub(super) fn route(
         return Step::Reply(msg);
     }
     let sent_at_ms = mono_ms();
-    let durable_call = if local_review && s.conn.initialized() {
-        match agora_protocol::jsonrpc::parse_line(text) {
-            Ok(Message::Request { id, method, params }) if method == "tools/call" => {
-                match params["name"].as_str() {
-                    Some("task_create" | SUBTASK_TOOL | "task_complete") => Some((id, false, None)),
-                    Some("task_claim") => {
-                        let assignment = params["arguments"]["task_id"].as_str().and_then(|task| {
-                            let owner = s.conn.agent();
-                            mesh.lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .check_task_claim(owner, task)
-                                .ok()?;
-                            Some((task.to_owned(), owner.clone()))
-                        });
-                        Some((id, false, assignment))
-                    }
-                    Some("handoff") if params["arguments"]["task_id"].is_string() => {
-                        let assignment = agora_mesh::mcp::handoff_args(&params["arguments"])
-                            .and_then(|args| {
-                                let task = args.task_id?;
-                                let owner = mesh
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .task_handoff_recipient(
-                                        s.conn.agent(),
-                                        args.to,
-                                        task,
-                                        args.summary,
-                                        &args.refs,
-                                        now_ms(),
-                                    )?;
-                                Some((task.to_owned(), owner))
-                            });
-                        Some((id, true, assignment))
-                    }
-                    _ => None,
-                }
-            }
-            _ => None,
+    let local_request = (local_review && s.conn.initialized())
+        .then(|| agora_protocol::jsonrpc::parse_line(text).ok())
+        .flatten();
+    let lease_id = local_request.as_ref().and_then(|request| match request {
+        Message::Request { id, method, params }
+            if method == "tools/call"
+                && matches!(
+                    params["name"].as_str(),
+                    Some("lease_acquire" | "lease_release")
+                ) =>
+        {
+            Some(id.clone())
         }
-    } else {
-        None
+        _ => None,
+    });
+    let durable_call = match local_request {
+        Some(Message::Request { id, method, params }) if method == "tools/call" => {
+            match params["name"].as_str() {
+                Some("task_create" | SUBTASK_TOOL | "task_complete") => Some((id, false, None)),
+                Some("task_claim") => {
+                    let assignment = params["arguments"]["task_id"].as_str().and_then(|task| {
+                        let owner = s.conn.agent();
+                        mesh.lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .check_task_claim(owner, task)
+                            .ok()?;
+                        Some((task.to_owned(), owner.clone()))
+                    });
+                    Some((id, false, assignment))
+                }
+                Some("handoff") if params["arguments"]["task_id"].is_string() => {
+                    let assignment =
+                        agora_mesh::mcp::handoff_args(&params["arguments"]).and_then(|args| {
+                            let task = args.task_id?;
+                            let owner = mesh
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .task_handoff_recipient(
+                                    s.conn.agent(),
+                                    args.to,
+                                    task,
+                                    args.summary,
+                                    &args.refs,
+                                    now_ms(),
+                                )?;
+                            Some((task.to_owned(), owner))
+                        });
+                    Some((id, true, assignment))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
     };
     let agent = s.conn.agent().clone();
     let mut run = |m: &mut Mesh| s.conn.handle(text, m, now_ms());
-    let outcome = if let Some((id, handoff, assignment)) = durable_call {
+    let outcome = if let Some(id) = lease_id {
+        let boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let mut mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+        let project = mesh
+            .agent_info(&agent)
+            .map_or("", |info| info.project.as_str());
+        if !boards
+            .as_ref()
+            .is_some_and(|board| board.project_writable(project))
+        {
+            return Step::Reply(tool_reply(
+                &id,
+                agora_mesh::mcp::protocol_error_result(&board_unavailable(project)),
+            ));
+        }
+        run(&mut mesh)
+    } else if let Some((id, handoff, assignment)) = durable_call {
         let project = {
             let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.agent_info(&agent)

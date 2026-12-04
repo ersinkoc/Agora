@@ -3,6 +3,16 @@
 use super::*;
 
 impl EventSink {
+    pub(crate) fn redact_task_text(&self, text: &mut String, cap: usize) {
+        if let Some(store) = self.secrets.get() {
+            let secrets = store.current();
+            if !secrets.is_empty() {
+                *text = crate::transcript::redact_text(text, &secrets);
+            }
+        }
+        text.truncate(text.floor_char_boundary(cap));
+    }
+
     /// The ID the hub projects for this workspace, hashed under the task-anchor domain.
     pub(crate) fn task_workspace_digest(&self, view: &AgentView) -> String {
         use ring::digest::{Context, SHA256};

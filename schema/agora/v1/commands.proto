@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package agora.v1;
 
+import "agora/v1/board_join.proto";
 import "agora/v1/common.proto";
 import "agora/v1/github.proto";
 import "agora/v1/devices.proto";
@@ -197,6 +198,8 @@ message CommandRequest {
     // ADR-0125 Amendment A: a local Review board, routed to its writer via target_node.
     LocalTaskReviewRead local_task_review_read = 172;
     LocalTaskReviewDecide local_task_review_decide = 173;
+    BoardJoinV2 board_join_v2 = 174; // ADR-0125 Amendment A, authenticated hub only.
+    BoardJoinCommit board_join_commit = 175;
     // ADR-0095: page the saved conversation identified by a task-time anchor.
     TaskAnchorConversationRead task_anchor_conversation_read = 176;
     // ADR-0149: owner-only default subscription login, capability agent.default_login.v1.
@@ -312,6 +315,7 @@ message CommandOk {
     HubRecordDraftResult hub_record_draft = 75;
     // ADR-0149: sent only in the response to the requesting owner.
     AgentDefaultLoginResult agent_default_login = 76;
+    BoardJoinV2Result board_join_v2 = 77;
     // ADR-0150: the answer to AgentLastReply.
     AgentLastReplyResult agent_last_reply = 78;
     // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.

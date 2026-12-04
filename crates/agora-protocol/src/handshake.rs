@@ -24,6 +24,8 @@ pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
 pub const FLEET_STATUS_V1: &str = "mesh.fleet_status.v1";
 /// ADR-0126: the link carries subtask creation on Review-enabled shared boards.
 pub const BOARD_LOCAL_REVIEW_V1: &str = "board.local_review.v1";
+/// ADR-0125 Amendment A: a durable node-local Review board promotion.
+pub const BOARD_JOIN_V2: &str = "board.join.v2";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
 pub const BOARD_TASK_ANCHORS_V1: &str = "board.task_anchors.v1";
 /// ADR-0131: the link carries `BoardCall { tool: "task_take_next" }` (an idle agent's automatic pickup) with the node's run id and
@@ -63,6 +65,7 @@ pub const NAMED: &[&str] = &[
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
     BOARD_LOCAL_REVIEW_V1,
+    BOARD_JOIN_V2,
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,

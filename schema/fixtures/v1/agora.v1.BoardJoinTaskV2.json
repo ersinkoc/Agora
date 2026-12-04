@@ -1,0 +1,36 @@
+{
+  "taskId": "x",
+  "title": "x",
+  "detail": "x",
+  "creatorAgentId": "x",
+  "state": "BOARD_JOIN_TASK_STATE_OPEN",
+  "ownerAgentId": "x",
+  "ownerRunId": "AQID",
+  "parentTaskId": "x",
+  "dependsOn": [
+    "x"
+  ],
+  "review": {
+    "reportRevision": "1",
+    "reportingAgentId": "x",
+    "reportedAtMs": "1",
+    "state": "TASK_REVIEW_STATE_PENDING",
+    "reviewerId": "x",
+    "decidedAtMs": "1"
+  },
+  "reportSummary": "x",
+  "reportRefs": [
+    "x"
+  ],
+  "anchor": {
+    "agentId": "x",
+    "capturedAtMs": "1",
+    "context": {
+      "runId": "AQID",
+      "conversationId": "AQID",
+      "workspaceId": "x",
+      "branch": "x",
+      "head": "x"
+    }
+  }
+}

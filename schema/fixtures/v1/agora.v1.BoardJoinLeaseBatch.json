@@ -1,0 +1,9 @@
+{
+  "leaseId": "x",
+  "agentId": "x",
+  "runId": "AQID",
+  "paths": [
+    "x"
+  ],
+  "expiresAtMs": "1"
+}

@@ -6,7 +6,13 @@ use super::*;
 /// the hub cannot be reached; one not known to be shared keeps working on the node's own broker.
 #[derive(Default)]
 pub(super) struct Shares {
-    pub(super) shared: Mutex<HashMap<String, (bool, Instant)>>,
+    shared: Mutex<HashMap<String, Share>>,
+}
+
+struct Share {
+    shared: bool,
+    at: Instant,
+    promoted: Option<std::collections::BTreeMap<String, (AgentId, String)>>,
 }
 
 impl Shares {
@@ -15,24 +21,77 @@ impl Shares {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(project)
-            .copied()
+            .map(|s| (s.shared, s.at))
     }
 
     pub(super) fn set(&self, project: &str, shared: bool) {
+        let mut states = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        if !states.get(project).is_some_and(|s| s.promoted.is_some()) {
+            states.insert(
+                project.to_owned(),
+                Share {
+                    shared,
+                    at: Instant::now(),
+                    promoted: None,
+                },
+            );
+        }
+    }
+
+    pub(super) fn promote(
+        &self,
+        project: &str,
+        lease_ids: std::collections::BTreeMap<String, (AgentId, String)>,
+    ) {
         self.shared
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(project.to_string(), (shared, Instant::now()));
+            .insert(
+                project.to_owned(),
+                Share {
+                    shared: true,
+                    at: Instant::now(),
+                    promoted: Some(lease_ids),
+                },
+            );
+    }
+
+    pub(super) fn is_promoted(&self, project: &str) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(project)
+            .is_some_and(|s| s.promoted.is_some())
+    }
+
+    pub(super) fn promoted_lease_id(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        id: &str,
+    ) -> Option<String> {
+        let states = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+        let (holder, shared) = states.get(project)?.promoted.as_ref()?.get(id)?;
+        (holder == agent).then(|| shared.clone())
     }
 
     /// "Not shared", from an answer to a question asked at `asked`: ignored when something newer (a `BoardJoin`) said it is shared
     /// meanwhile, so a late answer cannot send the project back to the local broker.
     pub(super) fn set_not_shared_since(&self, project: &str, asked: Instant) {
         let mut g = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        if matches!(g.get(project), Some((true, at)) if *at >= asked) {
+        if g.get(project)
+            .is_some_and(|s| s.promoted.is_some() || (s.shared && s.at >= asked))
+        {
             return;
         }
-        g.insert(project.to_string(), (false, Instant::now()));
+        g.insert(
+            project.to_owned(),
+            Share {
+                shared: false,
+                at: Instant::now(),
+                promoted: None,
+            },
+        );
     }
 }
 

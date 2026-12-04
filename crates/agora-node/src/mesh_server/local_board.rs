@@ -14,6 +14,9 @@ use agora_protocol::v1::{
 use prost::Message;
 use serde::{Deserialize, Serialize};
 
+mod promotion;
+use promotion::Transfer;
+
 const FILE: &str = "local-task-boards.json";
 const VERSION: u32 = 1;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
@@ -32,6 +35,11 @@ pub(super) struct LocalBoards {
     row_sizes: BTreeMap<String, usize>,
     row_bytes: usize,
     dirty_rows: BTreeSet<String>,
+    transfers: Vec<Transfer>,
+    transfer_bytes: usize,
+    transfer_reserve: usize,
+    transfer_states: BTreeMap<String, (LocalTaskBoardState, u64)>,
+    dirty_projects: BTreeSet<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -43,6 +51,8 @@ struct Stored {
     next: u64,
     projects: BTreeSet<String>,
     tasks: Vec<Row>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    transfers: Vec<Transfer>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -275,6 +285,11 @@ impl LocalBoards {
             row_sizes: BTreeMap::new(),
             row_bytes: 0,
             dirty_rows: BTreeSet::new(),
+            transfers: Vec::new(),
+            transfer_bytes: 0,
+            transfer_reserve: 0,
+            transfer_states: BTreeMap::new(),
+            dirty_projects: BTreeSet::new(),
         };
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
@@ -298,6 +313,7 @@ impl LocalBoards {
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
+                boards.restore_transfers(stored.transfers, mesh)?;
                 mesh.import_tasks(stored.next, &tasks);
             }
             Err(e)
@@ -311,7 +327,9 @@ impl LocalBoards {
             Err(e) => return Err(e),
         }
         for project in &boards.projects {
-            mesh.enable_review(project);
+            if boards.board_state(project) != LocalTaskBoardState::Promoted {
+                mesh.enable_review(project);
+            }
         }
         boards.commit(mesh)?;
         Ok(Some(boards))
@@ -398,7 +416,7 @@ impl LocalBoards {
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
         commit: impl FnOnce(&mut Self, &Mesh) -> io::Result<()>,
     ) -> Result<T, agora_protocol::Error> {
-        if self.failed {
+        if !self.project_writable(project) {
             return Err(super::board_unavailable(project));
         }
         let (candidate, answer) = {
@@ -428,7 +446,7 @@ impl LocalBoards {
         anchor: Option<&AnchorEdit>,
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
     ) -> Result<T, agora_protocol::Error> {
-        if self.failed {
+        if !self.project_writable(project) {
             return Err(super::board_unavailable(project));
         }
         let (candidate, answer) = {
@@ -488,10 +506,12 @@ impl LocalBoards {
             next,
             projects: self.projects.clone(),
             tasks: Vec::new(),
+            transfers: Vec::new(),
         };
         let empty = serde_json::to_vec(&header).map_err(unavailable)?.len();
         // The header includes the two brackets delimiting the empty rows.
-        let total = empty + bytes + count.saturating_sub(1);
+        let total =
+            empty + bytes + count.saturating_sub(1) + self.transfer_bytes + self.transfer_reserve;
         if count > MAX_TASKS || total as u64 > MAX_BYTES {
             Err(full())
         } else {
@@ -588,39 +608,66 @@ impl LocalBoards {
     }
 
     pub(super) fn take_public_events(&mut self, full: bool) -> Vec<Body> {
-        if !full && self.dirty_rows.is_empty() {
+        if !full && self.dirty_rows.is_empty() && self.dirty_projects.is_empty() {
             return Vec::new();
         }
         let mut events = Vec::new();
-        let event = |project: &str, state: LocalTaskBoardState, task| {
+        let event = |project: &str, revision: u64, state: LocalTaskBoardState, task| {
             Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
                 project_id: project.to_owned(),
-                revision: self.revision,
+                revision,
                 state: state as i32,
                 task,
             })
         };
-        if full {
-            // Until the durable handover is implemented, every enabled
-            // project retains its local writer. An uncertain disk write
-            // must not advertise a new, uncommitted board revision.
-            for project in &self.projects {
-                events.push(event(project, LocalTaskBoardState::Writable, None));
+        for project in &self.projects {
+            if !full && !self.dirty_projects.contains(project) {
+                continue;
             }
+            let (state, revision) = self
+                .transfer_states
+                .get(project)
+                .copied()
+                .unwrap_or((LocalTaskBoardState::Writable, self.revision));
+            if state == LocalTaskBoardState::Frozen {
+                // A frozen board can only restate cards that were committed
+                // before the freeze. Send those at the preceding revision.
+                events.extend(
+                    self.committed_rows
+                        .values()
+                        .filter(|row| row.project == *project)
+                        .map(|row| {
+                            event(
+                                project,
+                                revision - 1,
+                                LocalTaskBoardState::Unspecified,
+                                Some(Task::Upsert(row.public(&self.node))),
+                            )
+                        }),
+                );
+            }
+            events.push(event(project, revision, state, None));
         }
         events.extend(
             self.committed_rows
                 .values()
-                .filter(|row| full || self.dirty_rows.contains(&row.id))
+                .filter(|row| {
+                    self.board_state(&row.project) == LocalTaskBoardState::Writable
+                        && (full
+                            || self.dirty_projects.contains(&row.project)
+                            || self.dirty_rows.contains(&row.id))
+                })
                 .map(|row| {
                     event(
                         &row.project,
+                        self.revision,
                         LocalTaskBoardState::Unspecified,
                         Some(Task::Upsert(row.public(&self.node))),
                     )
                 }),
         );
         self.dirty_rows.clear();
+        self.dirty_projects.clear();
         events
     }
 
@@ -682,12 +729,13 @@ impl LocalBoards {
             next,
             projects: self.projects.clone(),
             tasks: rows,
+            transfers: self.transfers.clone(),
         };
         if stored.tasks.len() > MAX_TASKS {
             return Err(io::Error::other("local board is full"));
         }
         let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
-        if bytes.len() as u64 > MAX_BYTES {
+        if (bytes.len() + self.transfer_reserve) as u64 > MAX_BYTES {
             return Err(io::Error::other("local board is full"));
         }
         let row_sizes: BTreeMap<_, _> = stored
@@ -824,6 +872,7 @@ mod tests {
             next,
             projects: ["p".into()].into(),
             tasks: tasks.into_iter().map(Row::from_entry).collect(),
+            transfers: Vec::new(),
         };
         let canonical_bytes = board.row_bytes;
         // Model already-encoded rows of the rest of the board taking nearly

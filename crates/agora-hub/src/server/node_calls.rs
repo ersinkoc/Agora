@@ -385,6 +385,80 @@ pub(super) fn helper_for_node(
     });
 }
 
+/// ADR-0125 Amendment A: bounded reconciliation of node-local Review boards.
+pub(super) async fn promote_local_boards(hub: &Arc<Hub>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut in_flight = std::collections::BTreeSet::new();
+    let mut workers = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {
+                for pair in hub.local_promotion_candidates() {
+                    if in_flight.len() == 8 { break; }
+                    if !in_flight.insert(pair.clone()) { continue; }
+                    let hub = hub.clone();
+                    workers.spawn(async move {
+                        let (source, project) = &pair;
+                        if let Err(error) = promote_one(&hub, source, project).await {
+                            crate::log_line!("board promotion: {error}");
+                        }
+                        pair
+                    });
+                }
+            }
+            finished = workers.join_next(), if !workers.is_empty() => {
+                if let Some(Ok(pair)) = finished {
+                    in_flight.remove(&pair);
+                }
+            }
+        }
+    }
+}
+
+async fn promote_one(hub: &Hub, source: &str, project: &str) -> Result<(), StoreError> {
+    use command_request::Command::{BoardJoinCommit, BoardJoinV2};
+    let ask = |command| async move {
+        let answer = hub
+            .router()
+            .send(
+                source,
+                v1::CommandRequest {
+                    command: Some(command),
+                    ..Default::default()
+                },
+            )
+            .ok()?;
+        tokio::time::timeout(Duration::from_secs(10), answer)
+            .await
+            .ok()?
+            .ok()
+    };
+    let Some(plan) = hub.begin_local_promotion(source, project, now_ms())? else {
+        return Ok(());
+    };
+    let commit = match plan {
+        Ok(prepare) => {
+            let Some(v1::CommandResponse {
+                result:
+                    Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(v1::command_ok::Result::BoardJoinV2(snapshot)),
+                    })),
+                ..
+            }) = ask(BoardJoinV2(prepare)).await
+            else {
+                return Ok(());
+            };
+            hub.record_local_promotion(source, project, &snapshot, now_ms())?
+        }
+        Err(outcome) => outcome,
+    };
+    if hub.superseded().is_none() {
+        let _ = ask(BoardJoinCommit(commit)).await;
+    }
+    Ok(())
+}
+
 /// ADR-0039 amendment B: asks `node` to hand over its local work for `project`, which just became shared, and puts the answer on
 /// the board whenever it comes: the node let the work go when it answered, so a late answer is still applied (only the hold on
 /// grants ends after `JOIN_WAIT_MS`). A node that is gone or too old to know `BoardJoin` is simply not waited for.

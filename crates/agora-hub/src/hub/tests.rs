@@ -521,6 +521,292 @@ mod hub_tests {
     }
 
     #[test]
+    fn local_review_promotion_is_atomic_and_its_receipt_and_grant_survive_restart() {
+        use agora_protocol::handshake::BOARD_JOIN_V2;
+        use agora_protocol::v1::{
+            BoardJoinLeaseBatch, BoardJoinOutcome, BoardJoinTaskState, BoardJoinTaskV2,
+            BoardJoinV2Result, LocalTaskBoardChanged, LocalTaskBoardState, TaskAnchor,
+            TaskOwnerContext, TaskReview, TaskReviewState,
+        };
+        let (hub, path) = hub_on_file("local-promotion");
+        let sup = support();
+        let mut source = open_session(&hub, &sup, "source");
+        let mut peer = open_session(&hub, &sup, "peer");
+        let run = vec![7; 16];
+        for (node, session) in [("source", &mut source), ("peer", &mut peer)] {
+            hub.ingest(session, &online(node, 1)).unwrap();
+            for bytes in in_project(node, 2, "p") {
+                let mut event = Event::decode(bytes.as_slice()).unwrap();
+                if let Some(Body::AgentStarted(agent)) = &mut event.body {
+                    agent.run_id.clone_from(&run);
+                }
+                hub.ingest(session, &event.encode_to_vec()).unwrap();
+            }
+        }
+        let (_link, _commands, _) = hub
+            .node_link_opened("source", vec![BOARD_JOIN_V2.into()], 4)
+            .unwrap();
+        let publish = |hub: &Hub, session: &mut _, seq, revision, state: LocalTaskBoardState| {
+            hub.ingest(
+                session,
+                &Event {
+                    producer_id: "source".into(),
+                    seq,
+                    at_ms: seq,
+                    body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                        project_id: "p".into(),
+                        revision,
+                        state: state as i32,
+                        task: None,
+                    })),
+                }
+                .encode_to_vec(),
+            )
+            .unwrap();
+        };
+        publish(&hub, &mut source, 4, 1, LocalTaskBoardState::Writable);
+        assert!(hub
+            .begin_local_promotion("source", "p", 5)
+            .unwrap()
+            .is_none());
+        hub.store().enable_task_review("p").unwrap();
+        hub.refresh_task_review_projects(6).unwrap();
+        let prepare = hub
+            .begin_local_promotion("source", "p", 6)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            hub.begin_local_promotion("source", "p", 6).unwrap(),
+            Some(Ok(prepare.clone()))
+        );
+        let anchor = TaskAnchor {
+            agent_id: "source/a".into(),
+            captured_at_ms: 2,
+            context: Some(TaskOwnerContext {
+                run_id: run.clone(),
+                head: "a".repeat(40),
+                ..Default::default()
+            }),
+        };
+        let first = BoardJoinTaskV2 {
+            task_id: "t-1".into(),
+            title: "parent".into(),
+            creator_agent_id: "a".into(),
+            owner_agent_id: "a".into(),
+            state: BoardJoinTaskState::Review as i32,
+            report_summary: Some("review the result".into()),
+            report_refs: vec!["a.rs".into()],
+            review: Some(TaskReview {
+                report_revision: 3,
+                reporting_agent_id: "a".into(),
+                reported_at_ms: 2,
+                state: TaskReviewState::Pending as i32,
+                ..Default::default()
+            }),
+            anchor: Some(anchor.clone()),
+            ..Default::default()
+        };
+        let second = BoardJoinTaskV2 {
+            task_id: "t-2".into(),
+            title: "child".into(),
+            state: BoardJoinTaskState::Open as i32,
+            parent_task_id: Some("t-1".into()),
+            depends_on: vec!["t-1".into()],
+            ..Default::default()
+        };
+        let mut snapshot = BoardJoinV2Result {
+            transfer_id: prepare.transfer_id,
+            source_node_id: "source".into(),
+            project_id: "p".into(),
+            board_revision: 2,
+            tasks: vec![second, first],
+            leases: vec![BoardJoinLeaseBatch {
+                lease_id: "l-20".into(),
+                agent_id: "a".into(),
+                run_id: run,
+                paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+                expires_at_ms: 300_000,
+            }],
+        };
+        // A bad graph cannot leave behind even part of the task tree or lease.
+        snapshot.tasks[0].depends_on[0] = "t-999".into();
+        let refused = hub
+            .record_local_promotion("source", "p", &snapshot, 7)
+            .unwrap();
+        assert_eq!(refused.outcome(), BoardJoinOutcome::Refused);
+        assert!(hub.view().0.tasks.is_empty());
+        assert!(hub.view().0.leases.is_empty());
+        publish(&hub, &mut source, 5, 2, LocalTaskBoardState::Frozen);
+        assert_eq!(
+            hub.begin_local_promotion("source", "p", 8).unwrap(),
+            Some(Err(refused.clone()))
+        );
+        let refused_snapshot = snapshot.clone();
+        publish(&hub, &mut source, 6, 4, LocalTaskBoardState::Writable);
+        assert!(hub
+            .begin_local_promotion("source", "p", 60_006)
+            .unwrap()
+            .is_none());
+        let prepare = hub
+            .begin_local_promotion("source", "p", 60_007)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        snapshot.transfer_id = prepare.transfer_id;
+        snapshot.board_revision = 5;
+        snapshot.tasks[0].depends_on[0] = "t-1".into();
+        let held = hub.board_call(
+            "peer",
+            &board_call_0115(
+                "p",
+                "lease_acquire",
+                r#"{"paths":["src/b.rs"],"ttl_s":120}"#,
+            ),
+            60_007,
+        );
+        let crate::board::Verdict::Done {
+            result,
+            is_error: false,
+        } = held.verdict
+        else {
+            panic!("{:?}", held.verdict);
+        };
+        let lease = agora_mesh::mcp::tool_result_value(&result).unwrap();
+        let conflict = hub
+            .record_local_promotion("source", "p", &snapshot, 60_008)
+            .unwrap();
+        assert_eq!(conflict.outcome(), BoardJoinOutcome::Refused);
+        let latest_refusal = snapshot.clone();
+        assert!(hub.view().0.tasks.is_empty());
+        assert_eq!(hub.view().0.leases.len(), 1);
+        let released = hub.board_call(
+            "peer",
+            &board_call_0115(
+                "p",
+                "lease_release",
+                &serde_json::json!({"lease_id":lease["lease_id"]}).to_string(),
+            ),
+            60_009,
+        );
+        assert!(matches!(
+            released.verdict,
+            crate::board::Verdict::Done {
+                is_error: false,
+                ..
+            }
+        ));
+        publish(&hub, &mut source, 7, 7, LocalTaskBoardState::Writable);
+        let prepare = hub
+            .begin_local_promotion("source", "p", 120_008)
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        snapshot.transfer_id = prepare.transfer_id;
+        snapshot.board_revision = 8;
+        *hub.superseded.lock().unwrap() = Some(Some((
+            agora_protocol::v1::HubRecord::default(),
+            std::time::Instant::now(),
+        )));
+        assert!(hub
+            .record_local_promotion("source", "p", &snapshot, 120_009)
+            .is_err());
+        assert!(hub.view().0.tasks.is_empty() && hub.view().0.leases.is_empty());
+        *hub.superseded.lock().unwrap() = Some(None);
+        hub.store().lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_promotion BEFORE INSERT ON settings WHEN NEW.key = 'board.p' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+        ).unwrap();
+        assert!(hub
+            .record_local_promotion("source", "p", &snapshot, 120_010)
+            .is_err());
+        assert!(hub.view().0.tasks.is_empty());
+        assert!(hub.view().0.leases.is_empty());
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER fail_promotion;")
+            .unwrap();
+        let accepted = hub
+            .record_local_promotion("source", "p", &snapshot, 120_011)
+            .unwrap();
+        assert_eq!(accepted.outcome(), BoardJoinOutcome::Accepted);
+        assert_eq!(accepted.task_ids.len(), 2);
+        assert_eq!(accepted.lease_ids.len(), 1);
+        assert_ne!(accepted.lease_ids[0].shared_lease_id, "l-20");
+        let shared_parent = &accepted.task_ids[0].shared_task_id;
+        let shared_child = &accepted.task_ids[1].shared_task_id;
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{shared_parent}")].anchor,
+            Some(anchor)
+        );
+        assert_eq!(
+            hub.view().0.tasks[&format!("p/{shared_child}")]
+                .parent_task_id
+                .as_deref(),
+            Some(shared_parent.as_str())
+        );
+        assert_eq!(hub.view().0.leases.len(), 2);
+        publish(&hub, &mut source, 8, 9, LocalTaskBoardState::Promoted);
+        drop(hub);
+        let hub = Hub::open_at(SqliteStore::open(&path).unwrap(), 120_012).unwrap();
+        assert!(hub
+            .record_local_promotion("source", "p", &refused_snapshot, 120_013)
+            .is_err());
+        assert_eq!(
+            hub.record_local_promotion("source", "p", &latest_refusal, 120_013)
+                .unwrap(),
+            conflict
+        );
+        assert_eq!(
+            hub.record_local_promotion("source", "p", &snapshot, 120_011)
+                .unwrap(),
+            accepted
+        );
+        let (_link, _commands, _) = hub
+            .node_link_opened("source", vec![BOARD_JOIN_V2.into()], 120_012)
+            .unwrap();
+        let rows = hub.board_call("source", &board_call_0115("p", "task_list", "{}"), 120_013);
+        let crate::board::Verdict::Done {
+            result,
+            is_error: false,
+        } = rows.verdict
+        else {
+            panic!("{:?}", rows.verdict)
+        };
+        let list = agora_mesh::mcp::tool_result_value(&result).unwrap();
+        assert_eq!(list.as_array().unwrap().len(), 2);
+        let report = hub
+            .task_review_read(
+                &agora_protocol::v1::TaskReviewRead {
+                    project_id: "p".into(),
+                    task_id: shared_parent.clone(),
+                    report_revision: 3,
+                },
+                120_013,
+            )
+            .unwrap();
+        assert_eq!(report.summary, "review the result");
+        assert_eq!(report.refs, ["a.rs"]);
+        let release =
+            serde_json::json!({"lease_id":accepted.lease_ids[0].shared_lease_id}).to_string();
+        let released = hub.board_call(
+            "source",
+            &board_call_0115("p", "lease_release", &release),
+            14,
+        );
+        assert!(matches!(
+            released.verdict,
+            crate::board::Verdict::Done {
+                is_error: false,
+                ..
+            }
+        ));
+        assert!(hub.view().0.leases.is_empty());
+        drop(hub);
+        remove_db(&path);
+    }
+
+    #[test]
     fn one_nodes_checkout_cannot_authorize_another_nodes_local_board() {
         let (hub, support) = (hub(), support());
         let mut a = open_session(&hub, &support, "a");

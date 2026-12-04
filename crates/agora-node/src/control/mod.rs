@@ -460,6 +460,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TaskDispatch(_) => "task.dispatch",
         Cmd::BoardCall(_) => "board.call",
         Cmd::BoardJoin(_) => "board.join",
+        Cmd::BoardJoinV2(_) | Cmd::BoardJoinCommit(_) => "board.join.v2",
         Cmd::DeliverTaskHandoff(_) => agora_protocol::handshake::TASK_HANDOFF_V1,
         Cmd::DeliverTaskAcceptanceNotice(_) => agora_protocol::handshake::TASK_ACCEPTANCE_NOTICE_V1,
         Cmd::NodePolicyGet(_) => "node.policy.get",

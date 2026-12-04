@@ -93,6 +93,12 @@ impl MeshServer {
         match local_board::LocalBoards::open(data, node, projects, &mut candidate) {
             Ok(opened) => {
                 let available = opened.is_some();
+                if let Some(board) = &opened {
+                    for project in board.promoted_projects() {
+                        self.shares
+                            .promote(project, board.promoted_lease_ids(project));
+                    }
+                }
                 *boards = opened;
                 *self.mesh.lock().unwrap_or_else(|e| e.into_inner()) = candidate;
                 self.local_review_available
@@ -135,6 +141,93 @@ impl MeshServer {
 
     pub(crate) fn has_local_boards(&self) -> bool {
         self.local_review_available.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn prepare_local_promotion(
+        &self,
+        command: &agora_protocol::v1::BoardJoinV2,
+        authority: [u8; 32],
+        redact: impl Fn(&mut String, usize),
+    ) -> Result<agora_protocol::v1::BoardJoinV2Result, agora_protocol::Error> {
+        let project = &command.project_id;
+        if !self.remote_allowed() {
+            return Err(board_unavailable(project));
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        boards
+            .as_mut()
+            .ok_or_else(|| board_unavailable(project))?
+            .prepare_transfer(
+                command,
+                authority,
+                &self.mesh,
+                |agent| match self.take_next.reporting_run(agent) {
+                    Ok(run) => Ok(Some(run)),
+                    Err("supervisor_busy") => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                    Err(_) => Ok(None),
+                },
+                redact,
+                now_ms(),
+            )
+            .map_err(|_| board_unavailable(project))
+    }
+
+    pub(crate) fn commit_local_promotion(
+        &self,
+        commit: &agora_protocol::v1::BoardJoinCommit,
+        authority: [u8; 32],
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::v1::BoardJoinOutcome;
+        let project = &commit.project_id;
+        if !self.remote_allowed() {
+            return Err(board_unavailable(project));
+        }
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let completed = boards
+            .as_mut()
+            .ok_or_else(|| board_unavailable(project))?
+            .commit_transfer(commit, authority, &self.mesh)
+            .map_err(|_| board_unavailable(project))?;
+        if let Some(completed) =
+            completed.filter(|_| commit.outcome() == BoardJoinOutcome::Accepted)
+        {
+            self.shares.promote(project, completed.lease_ids(commit));
+            self.mesh
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retire_review_board(project);
+            let moved: Vec<_> = completed
+                .snapshot
+                .leases
+                .iter()
+                .flat_map(|batch| {
+                    batch
+                        .paths
+                        .iter()
+                        .map(|path| (path.clone(), AgentId::new(&batch.agent_id)))
+                })
+                .collect();
+            self.renewals
+                .lock()
+                .moved_to_board(project, &moved, mono_ms());
+            self.renewals.changed();
+            for entry in &completed.snapshot.tasks {
+                if entry.owner_agent_id.is_empty()
+                    || entry.state() == agora_protocol::v1::BoardJoinTaskState::Done
+                {
+                    continue;
+                }
+                if let Some(id) = commit
+                    .task_ids
+                    .iter()
+                    .find(|pair| pair.source_task_id == entry.task_id)
+                {
+                    let _ = self.deliver_remote("hub", "board", &AgentId::new(&entry.owner_agent_id),
+                        &json!({"board":"task_moved","from": id.source_task_id, "to": id.shared_task_id}).to_string(), &[]);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Full restatements and live deltas use the same event-log writer order.
@@ -966,7 +1059,7 @@ impl MeshServer {
         let (tasks, leases, any_agent) = {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             // ADR-0125 Amendment A: a Review board needs a durable handover that can carry its reports and links.
-            if mesh.review_enabled(project) {
+            if mesh.review_enabled(project) || self.shares.is_promoted(project) {
                 return Err(board_unavailable(project));
             }
             // Shared first: a board call from now on goes to the hub.
@@ -1122,6 +1215,9 @@ impl MeshServer {
                     .map_or(BoardRoute::Unavailable, BoardRoute::Shared)
             }
             Ok(Ok(_)) => {
+                if self.shares.is_promoted(project) {
+                    return BoardRoute::Unavailable;
+                }
                 self.shares.set_not_shared_since(project, asked);
                 BoardRoute::Local
             }

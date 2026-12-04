@@ -409,6 +409,7 @@ pub(super) async fn run_with(
         () = crate::handoff::run(&state.hub) => {}
         () = crate::task_notice::run(&state.hub) => {}
         () = refresh_review_projects(&state.hub) => {}
+        () = promote_local_boards(&state.hub) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
     }
 }

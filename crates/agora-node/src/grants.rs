@@ -247,6 +247,8 @@ fn subject(c: &Cmd) -> Subject {
         Cmd::ChatEarlierHistory(c) => s.agent = Some(c.agent_id.clone()),
         Cmd::TaskAnchorConversationRead(c) => s.agent = Some(c.agent_id.clone()),
         Cmd::LocalTaskReviewDecide(c) => s.project = Some(c.project_id.clone()),
+        Cmd::BoardJoinV2(c) => s.project = Some(c.project_id.clone()),
+        Cmd::BoardJoinCommit(c) => s.project = Some(c.project_id.clone()),
         // Commands about a worktree or a new terminal name no agent: only a `node` grant covers them.
         _ => {}
     }

@@ -20,6 +20,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
   or a longer interval may be needed when many older windows are open.
 
+- **Archiving frees space for board promotion** (ADR-0125 Amendment A, t-803). A shared board at the 500-task promotion
+  limit counts Done cards and cannot receive another board. Use
+  [ADR-0148 task archiving](../adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md) to free space.
+
 - **Scoped IPv6 listener URLs need an encoded zone delimiter** (t-966). A local listener such as `[fe80::1%2]:7443` keeps the
   raw `%` when it becomes the node's URL. Encode the delimiter as `%25` for the URL.
 - **Listener moves after a takeover can require a node restart** (t-966). A node that has been running since before a hub takeover

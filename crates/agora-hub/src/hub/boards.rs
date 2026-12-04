@@ -1,8 +1,270 @@
 //! Project boards on the hub: membership, owed notices, board calls, dispatch provenance and take-next.
 
 use super::*;
+use agora_protocol::v1::{
+    BoardJoinCommit, BoardJoinOutcome, BoardJoinV2, BoardJoinV2Result, LocalTaskBoardState,
+};
+
+use agora_protocol::handshake::BOARD_JOIN_V2;
+
+const PROMOTION_REFUSAL_BACKOFF_MS: u64 = 60_000;
+
+struct PromotionRecord {
+    transfer_id: [u8; 16],
+    prepared_revision: u64,
+    result: Option<Vec<u8>>,
+}
+
+fn promotion_error() -> StoreError {
+    StoreError("invalid local board promotion record".into())
+}
+
+fn promotion_key(node: &str, project: &str) -> String {
+    // Both names can contain punctuation; their length keeps distinct pairs disjoint.
+    format!("board_join_v2.{}:{node}{project}", node.len())
+}
+
+fn promotion_receipt_key(key: &str, id: &[u8]) -> String {
+    let id: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("board_join_receipt.{id}.{key}")
+}
+
+fn promotion_refusal_key(key: &str) -> String {
+    format!("board_join_refusal.{key}")
+}
+
+impl PromotionRecord {
+    fn read(store: &dyn EventStore, key: &str) -> Result<Option<Self>, StoreError> {
+        let Some(record) = store.setting(key)? else {
+            return Ok(None);
+        };
+        let [1, id @ ..] = record.as_slice() else {
+            return Err(promotion_error());
+        };
+        let Some((id, tail)) = id.split_first_chunk::<16>() else {
+            return Err(promotion_error());
+        };
+        let Some((revision, result)) = tail.split_first_chunk::<8>() else {
+            return Err(promotion_error());
+        };
+        Ok(Some(Self {
+            transfer_id: *id,
+            prepared_revision: u64::from_be_bytes(*revision),
+            result: (!result.is_empty()).then(|| result.to_vec()),
+        }))
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![1];
+        bytes.extend(self.transfer_id);
+        bytes.extend(self.prepared_revision.to_be_bytes());
+        bytes.extend_from_slice(self.result.as_deref().unwrap_or_default());
+        bytes
+    }
+
+    fn outcome(&self, project: &str) -> Result<Option<BoardJoinCommit>, StoreError> {
+        self.result
+            .as_deref()
+            .map(|bytes| {
+                let result = BoardJoinCommit::decode(bytes).map_err(|_| promotion_error())?;
+                if result.project_id != project
+                    || result.transfer_id != self.transfer_id
+                    || result.outcome() == BoardJoinOutcome::Unspecified
+                {
+                    return Err(promotion_error());
+                }
+                Ok(result)
+            })
+            .transpose()
+    }
+}
 
 impl Hub {
+    /// Only opted-in Review boards with a negotiated, connected writer can
+    /// promote. The scheduler retries the same durable attempt after a lost reply.
+    pub(crate) fn local_promotion_candidates(&self) -> Vec<(String, String)> {
+        if self.superseded().is_some() {
+            return Vec::new();
+        }
+        let g = self.lock();
+        g.view
+            .local_boards
+            .iter()
+            .filter(|((node, project), board)| {
+                g.view.review_projects.contains(project)
+                    && matches!(
+                        board.state,
+                        LocalTaskBoardState::Writable | LocalTaskBoardState::Frozen
+                    )
+                    && self.router.has_capability(node, BOARD_JOIN_V2)
+            })
+            .map(|((node, project), _)| (node.clone(), project.clone()))
+            .collect()
+    }
+
+    pub(crate) fn begin_local_promotion(
+        &self,
+        node: &str,
+        project: &str,
+        now_ms: u64,
+    ) -> Result<Option<Result<BoardJoinV2, BoardJoinCommit>>, StoreError> {
+        use ring::rand::{SecureRandom, SystemRandom};
+        let g = self.lock();
+        if self.superseded().is_some() {
+            return Ok(None);
+        }
+        let Some(board) = g
+            .view
+            .local_boards
+            .get(&(node.to_owned(), project.to_owned()))
+        else {
+            return Ok(None);
+        };
+        if !matches!(
+            board.state,
+            LocalTaskBoardState::Writable | LocalTaskBoardState::Frozen
+        ) || !self.router.has_capability(node, BOARD_JOIN_V2)
+        {
+            return Ok(None);
+        }
+        let key = promotion_key(node, project);
+        if let Some(record) = PromotionRecord::read(self.store(), &key)? {
+            if let Some(outcome) = record.outcome(project)? {
+                if outcome.outcome() == BoardJoinOutcome::Accepted
+                    || board.state == LocalTaskBoardState::Frozen
+                {
+                    return Ok(Some(Err(outcome)));
+                }
+                // Refusal itself advances the node's revision by one. Try a
+                // new transfer only when the source board subsequently changes.
+                if board.revision <= record.prepared_revision.saturating_add(1)
+                    || now_ms.saturating_sub(outcome.decided_at_ms) < PROMOTION_REFUSAL_BACKOFF_MS
+                {
+                    return Ok(None);
+                }
+            } else {
+                return Ok(Some(Ok(BoardJoinV2 {
+                    project_id: project.to_owned(),
+                    transfer_id: record.transfer_id.to_vec(),
+                })));
+            }
+        }
+        let nodes = crate::board::nodes_with(&g.view, project);
+        if board.state != LocalTaskBoardState::Writable
+            || !g.view.review_projects.contains(project)
+            || nodes.len() < 2
+            || !nodes.iter().any(|member| member == node)
+        {
+            return Ok(None);
+        }
+        let mut transfer_id = [0; 16];
+        SystemRandom::new()
+            .fill(&mut transfer_id)
+            .map_err(|_| StoreError("could not create board transfer id".into()))?;
+        let record = PromotionRecord {
+            transfer_id,
+            prepared_revision: board.revision,
+            result: None,
+        };
+        self.store.set_setting(&key, &record.bytes())?;
+        Ok(Some(Ok(BoardJoinV2 {
+            project_id: project.to_owned(),
+            transfer_id: transfer_id.to_vec(),
+        })))
+    }
+
+    /// Store the outcome, imported board and events before sending Commit.
+    /// On transactional failure the earlier phase is still pending.
+    pub(crate) fn record_local_promotion(
+        &self,
+        source: &str,
+        project: &str,
+        snapshot: &BoardJoinV2Result,
+        now_ms: u64,
+    ) -> Result<BoardJoinCommit, StoreError> {
+        let mut g = self.lock();
+        if self.superseded().is_some() {
+            return Err(StoreError("hub stepped down during board promotion".into()));
+        }
+        let key = promotion_key(source, project);
+        if snapshot.transfer_id.len() != 16 {
+            return Err(promotion_error());
+        }
+        let receipt_key = promotion_receipt_key(&key, &snapshot.transfer_id);
+        let refusal_key = promotion_refusal_key(&key);
+        if let Some(record) = PromotionRecord::read(self.store(), &receipt_key)? {
+            return record.outcome(project)?.ok_or_else(promotion_error);
+        }
+        if let Some(record) = PromotionRecord::read(self.store(), &refusal_key)?
+            .filter(|record| snapshot.transfer_id == record.transfer_id)
+        {
+            return record.outcome(project)?.ok_or_else(promotion_error);
+        }
+        let mut record = PromotionRecord::read(self.store(), &key)?.ok_or_else(promotion_error)?;
+        if snapshot.transfer_id != record.transfer_id {
+            return Err(promotion_error());
+        }
+        if let Some(outcome) = record.outcome(project)? {
+            return Ok(outcome);
+        }
+        let mut outcome = BoardJoinCommit {
+            project_id: project.to_owned(),
+            transfer_id: record.transfer_id.to_vec(),
+            outcome: BoardJoinOutcome::Refused as i32,
+            task_ids: Vec::new(),
+            lease_ids: Vec::new(),
+            decided_at_ms: now_ms,
+        };
+        record.prepared_revision = record.prepared_revision.max(snapshot.board_revision);
+        let nodes = crate::board::nodes_with(&g.view, project);
+        if nodes.len() >= 2
+            && nodes.iter().any(|member| member == source)
+            && g.view.review_projects.contains(project)
+            && self.router.has_capability(source, BOARD_JOIN_V2)
+        {
+            let (board_key, notices) = self.restore_board(&mut g, project, now_ms);
+            for notice in &notices {
+                crate::server::board_notice(self, notice);
+            }
+            self.reconcile_board_runs(&mut g, project, &board_key, now_ms)?;
+            let checkpoint = self.boards.checkpoint(project);
+            if let Some(import) = self
+                .boards
+                .stage_promotion(&g.view, source, project, snapshot, now_ms)
+            {
+                outcome.outcome = BoardJoinOutcome::Accepted as i32;
+                outcome.task_ids = import.task_ids;
+                outcome.lease_ids = import.lease_ids;
+                record.result = Some(outcome.encode_to_vec());
+                let bytes = record.bytes();
+                let result = self.store_board(
+                    &mut g,
+                    project,
+                    &board_key,
+                    import.events,
+                    (&[(key, bytes.clone()), (receipt_key, bytes)], None),
+                    now_ms,
+                );
+                if let Err(error) = result {
+                    self.boards.restore(project, checkpoint);
+                    return Err(error);
+                }
+                return Ok(outcome);
+            }
+            self.boards.restore(project, checkpoint);
+        }
+        record.result = Some(outcome.encode_to_vec());
+        let bytes = record.bytes();
+        self.store_hub_events(
+            &mut g,
+            Vec::new(),
+            &[(&key, &bytes), (&refusal_key, &bytes)],
+            None,
+            now_ms,
+        )?;
+        Ok(outcome)
+    }
+
     /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).
     ///
     /// #1036: a node the log took offline since the last look is no longer a remembered member, even if it is online again now

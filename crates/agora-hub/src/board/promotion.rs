@@ -1,0 +1,402 @@
+//! Validation and staging of a frozen node-local Review board (ADR-0125 Amendment A).
+
+use super::{Boards, MAX_JOIN_LEASES, MAX_JOIN_LEASE_MS, MAX_JOIN_TASKS};
+use crate::projection::View;
+use agora_core::{lease, AgentId, TaskId};
+use agora_mesh::broker::{
+    Limits, Mesh, ReviewReport, TaskEntry, TaskStatus, MAX_TASK_CHILDREN, MAX_TASK_TREE_LEVELS,
+};
+use agora_protocol::v1::{
+    event::Body, BoardJoinLeaseMapping, BoardJoinTaskMapping, BoardJoinTaskState, BoardJoinTaskV2,
+    BoardJoinV2Result, TaskAnchor, TaskChanged, TaskParentLinked, TaskReviewChanged,
+    TaskReviewState,
+};
+use prost::Message;
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) fn task_number(id: &str) -> Option<u64> {
+    let number: u64 = id.strip_prefix("t-")?.parse().ok()?;
+    (number != 0 && id == format!("t-{number}")).then_some(number)
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.contains('/') && !id.chars().any(char::is_control)
+}
+
+fn live_run(view: &View, source: &str, project: &str, agent: &AgentId, run_id: &[u8]) -> bool {
+    view.agents.get(agent.as_str()).is_some_and(|agent| {
+        agent.running
+            && !agent.forgotten
+            && !agent.awaiting_restart_start
+            && agent.node_id == source
+            && agora_core::same_project(&agent.project_id, project)
+            && agent
+                .run_id
+                .as_ref()
+                .is_some_and(|current| current == run_id)
+    })
+}
+
+fn valid_anchor(source: &str, anchor: &TaskAnchor) -> bool {
+    let local_agent = anchor.agent_id.split_once('/');
+    let lower_hex = |s: &str| {
+        s.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    };
+    local_agent.is_some_and(|(node, agent)| node == source && valid_id(agent))
+        && anchor.captured_at_ms != 0
+        && anchor.context.as_ref().is_some_and(|context| {
+            context.run_id.len() == 16
+                && matches!(context.conversation_id.len(), 0 | 16)
+                && context.branch.len() <= 256
+                && !context.branch.chars().any(char::is_control)
+                && (context.workspace_id.is_empty()
+                    || (context.workspace_id.len() == 64 && lower_hex(&context.workspace_id)))
+                && (context.head.is_empty()
+                    || (matches!(context.head.len(), 40 | 64) && lower_hex(&context.head)))
+        })
+}
+
+fn entry(
+    row: &BoardJoinTaskV2,
+    source: &str,
+    project: &str,
+    limits: Limits,
+    view: &View,
+    mapping: &BTreeMap<String, String>,
+) -> Option<TaskEntry> {
+    let qualify = |id: &str| AgentId::new(format!("{source}/{id}"));
+    let (mut owner, mut status) = match row.state() {
+        BoardJoinTaskState::Open if row.owner_agent_id.is_empty() => (None, TaskStatus::Open),
+        BoardJoinTaskState::Claimed if valid_id(&row.owner_agent_id) => {
+            (Some(qualify(&row.owner_agent_id)), TaskStatus::Claimed)
+        }
+        BoardJoinTaskState::Review if valid_id(&row.owner_agent_id) => {
+            (Some(qualify(&row.owner_agent_id)), TaskStatus::Review)
+        }
+        BoardJoinTaskState::Done if valid_id(&row.owner_agent_id) => {
+            (Some(qualify(&row.owner_agent_id)), TaskStatus::Done)
+        }
+        _ => return None,
+    };
+    if row.title.len() > limits.max_title_bytes
+        || row.detail.len() > limits.max_body_bytes
+        || row.depends_on.len() > limits.max_depends_on
+        || (!row.creator_agent_id.is_empty() && !valid_id(&row.creator_agent_id))
+        || row
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !valid_anchor(source, anchor))
+        || limits
+            .check_content(
+                row.report_summary.as_deref().unwrap_or_default(),
+                &row.report_refs,
+            )
+            .is_err()
+    {
+        return None;
+    }
+    let review = match &row.review {
+        Some(metadata) => {
+            let valid_state = match metadata.state() {
+                TaskReviewState::Pending => {
+                    status == TaskStatus::Review
+                        && metadata.reporting_agent_id == row.owner_agent_id
+                        && metadata.reviewer_id.is_empty()
+                        && metadata.decided_at_ms == 0
+                }
+                TaskReviewState::Accepted => {
+                    status == TaskStatus::Done
+                        && metadata.reporting_agent_id == row.owner_agent_id
+                        && !metadata.reviewer_id.is_empty()
+                }
+                TaskReviewState::Returned => {
+                    matches!(status, TaskStatus::Open | TaskStatus::Claimed)
+                        && !metadata.reviewer_id.is_empty()
+                }
+                TaskReviewState::Unspecified => false,
+            };
+            if !valid_state
+                || metadata.report_revision == 0
+                || !valid_id(&metadata.reporting_agent_id)
+                || metadata.reviewer_id.len() > 256
+                || metadata.reviewer_id.chars().any(char::is_control)
+                || row.report_summary.is_none()
+            {
+                return None;
+            }
+            let mut metadata = metadata.clone();
+            metadata.reporting_agent_id = qualify(&metadata.reporting_agent_id).as_str().to_owned();
+            Some(ReviewReport {
+                metadata,
+                refs: row.report_refs.clone(),
+                parent: None,
+            })
+        }
+        None if status != TaskStatus::Review && row.report_refs.is_empty() => None,
+        None => return None,
+    };
+    if status == TaskStatus::Claimed {
+        if !matches!(row.owner_run_id.len(), 0 | 16) {
+            return None;
+        }
+        if !owner
+            .as_ref()
+            .is_some_and(|agent| live_run(view, source, project, agent, &row.owner_run_id))
+        {
+            owner = None;
+            status = TaskStatus::Open;
+        }
+    } else if !row.owner_run_id.is_empty() {
+        return None;
+    }
+    let link = |id: &String| TaskId::new(mapping[id].as_str());
+    Some(TaskEntry {
+        id: TaskId::new(mapping[&row.task_id].as_str()),
+        project: project.to_owned(),
+        title: row.title.clone(),
+        detail: row.detail.clone(),
+        depends_on: row.depends_on.iter().map(link).collect(),
+        parent_task_id: row.parent_task_id.as_ref().map(link),
+        status,
+        owner,
+        creator: (!row.creator_agent_id.is_empty()).then(|| qualify(&row.creator_agent_id)),
+        summary: row.report_summary.clone(),
+        review,
+    })
+}
+
+pub(crate) struct Promoted {
+    pub(crate) task_ids: Vec<BoardJoinTaskMapping>,
+    pub(crate) lease_ids: Vec<BoardJoinLeaseMapping>,
+    pub(crate) events: Vec<Body>,
+}
+
+impl Boards {
+    /// Validate the complete graph and stage all imported rows and leases. The hub holds
+    /// its own lock; the caller restores its checkpoint unless board/events/receipt commit.
+    pub(crate) fn stage_promotion(
+        &self,
+        view: &View,
+        source: &str,
+        project: &str,
+        snapshot: &BoardJoinV2Result,
+        now_ms: u64,
+    ) -> Option<Promoted> {
+        if snapshot.source_node_id != source
+            || snapshot.project_id != project
+            || snapshot.board_revision == 0
+            || snapshot.tasks.len() > MAX_JOIN_TASKS
+            || snapshot
+                .leases
+                .iter()
+                .map(|lease| lease.paths.len())
+                .sum::<usize>()
+                > MAX_JOIN_LEASES
+            || snapshot.encoded_len()
+                > agora_protocol::frame::DEFAULT_MAX_PAYLOAD.saturating_sub(4096)
+        {
+            return None;
+        }
+        let mut rows = BTreeMap::new();
+        for row in &snapshot.tasks {
+            if rows.insert(task_number(&row.task_id)?, row).is_some() {
+                return None;
+            }
+        }
+        let mut levels = BTreeMap::new();
+        let mut children = BTreeMap::<u64, usize>::new();
+        for (&number, row) in &rows {
+            let mut deps = BTreeSet::new();
+            for id in &row.depends_on {
+                let id = task_number(id)?;
+                if id >= number || !rows.contains_key(&id) || !deps.insert(id) {
+                    return None;
+                }
+            }
+            let level = if let Some(parent) = &row.parent_task_id {
+                let parent = task_number(parent)?;
+                let parent_level = *levels.get(&parent)?;
+                let count = children.entry(parent).or_default();
+                *count += 1;
+                if parent_level >= MAX_TASK_TREE_LEVELS || *count > MAX_TASK_CHILDREN {
+                    return None;
+                }
+                parent_level + 1
+            } else {
+                1
+            };
+            levels.insert(number, level);
+        }
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let board = boards
+            .entry(project.to_owned())
+            .or_insert_with(|| Mesh::new(Limits::default()));
+        self.sync(board, view, project, now_ms);
+        let limits = board.limits();
+        let (before, existing) = board.export_tasks();
+        if existing.len().saturating_add(rows.len()) > MAX_JOIN_TASKS {
+            return None;
+        }
+        // Future shared grants must not reuse a source alias that agents still hold.
+        let mut first = before;
+        for batch in &snapshot.leases {
+            if let Some(raw) = batch.lease_id.strip_prefix("l-") {
+                let number: u64 = raw.parse().ok()?;
+                if number == 0 || number >= u64::MAX / 2 || batch.lease_id != format!("l-{number}")
+                {
+                    return None;
+                }
+                first = first.max(number + 1);
+            } else if !batch.lease_id.starts_with("legacy-") {
+                return None;
+            }
+        }
+        let next = first.checked_add(rows.len().try_into().ok()?)?;
+        let mapping: BTreeMap<String, String> = rows
+            .values()
+            .zip(first..next)
+            .map(|(row, id)| (row.task_id.clone(), format!("t-{id}")))
+            .collect();
+        if existing
+            .iter()
+            .any(|entry| task_number(entry.id.as_str()).is_some_and(|id| id >= before))
+        {
+            return None;
+        }
+        let entries = rows
+            .values()
+            .map(|row| entry(row, source, project, limits, view, &mapping))
+            .collect::<Option<Vec<_>>>()?;
+        let mut paths = BTreeSet::new();
+        let held = board.live_leases(project, now_ms);
+        let old_grants = board.live_lease_batches(project, now_ms);
+        let mut batches = BTreeSet::new();
+        let mut lease_ids = Vec::new();
+        board.import_tasks(next, &entries);
+        for batch in &snapshot.leases {
+            if !valid_id(&batch.lease_id)
+                || !valid_id(&batch.agent_id)
+                || !batches.insert(&batch.lease_id)
+                || batch.run_id.len() != 16
+                || batch.paths.is_empty()
+                || batch.paths.len() > limits.max_lease_paths
+            {
+                return None;
+            }
+            if batch.expires_at_ms <= now_ms {
+                continue;
+            }
+            let holder = AgentId::new(format!("{source}/{}", batch.agent_id));
+            let ttl = batch.expires_at_ms - now_ms;
+            if ttl > MAX_JOIN_LEASE_MS || !live_run(view, source, project, &holder, &batch.run_id) {
+                return None;
+            }
+            for path in &batch.paths {
+                let normalized = lease::normalize_acquire_path(path).ok()?;
+                if held
+                    .iter()
+                    .any(|(held, _, _)| lease::paths_overlap(held, &normalized))
+                    || !paths.insert(lease::fold_path(&normalized).into_owned())
+                {
+                    return None;
+                }
+            }
+            if old_grants
+                .iter()
+                .any(|grant| grant.holder == holder && grant.id == batch.lease_id)
+            {
+                return None;
+            }
+            let shared_lease_id = board
+                .lease_acquire(&holder, &batch.paths, ttl, now_ms)
+                .ok()?;
+            lease_ids.push(BoardJoinLeaseMapping {
+                source_lease_id: batch.lease_id.clone(),
+                shared_lease_id,
+            });
+        }
+        board.pin_shared_board();
+        let mut events = board.take_events();
+        for (row, entry) in rows.values().zip(entries) {
+            let id = entry.id.as_str();
+            events.push(Body::TaskChanged(TaskChanged {
+                task_id: id.to_owned(),
+                project_id: project.to_owned(),
+                title: entry.title,
+                claimed_by_agent_id: entry
+                    .owner
+                    .as_ref()
+                    .map_or_else(String::new, |owner| owner.as_str().to_owned()),
+                done: entry.status == TaskStatus::Done,
+            }));
+            if let Some(parent) = entry.parent_task_id {
+                events.push(Body::TaskParentLinked(TaskParentLinked {
+                    project_id: project.to_owned(),
+                    task_id: id.to_owned(),
+                    parent_task_id: parent.as_str().to_owned(),
+                }));
+            }
+            if let Some(review) = entry.review {
+                events.push(Body::TaskReviewChanged(TaskReviewChanged {
+                    project_id: project.to_owned(),
+                    task_id: id.to_owned(),
+                    review: Some(review.metadata),
+                }));
+            }
+            if let Some(anchor) = &row.anchor {
+                events.push(crate::task_anchor::change(
+                    project,
+                    id,
+                    Some(anchor.clone()),
+                ));
+            }
+        }
+        Some(Promoted {
+            task_ids: mapping
+                .into_iter()
+                .map(|(source_task_id, shared_task_id)| BoardJoinTaskMapping {
+                    source_task_id,
+                    shared_task_id,
+                })
+                .collect(),
+            lease_ids,
+            events,
+        })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn two_full_source_boards_cannot_overfill_the_destination() {
+        let boards = Boards::new();
+        let view = View::default();
+        let mut snapshot = BoardJoinV2Result {
+            source_node_id: "one".into(),
+            project_id: "p".into(),
+            board_revision: 1,
+            tasks: (1..=MAX_JOIN_TASKS)
+                .map(|id| BoardJoinTaskV2 {
+                    task_id: format!("t-{id}"),
+                    state: BoardJoinTaskState::Open as i32,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let moved = boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .unwrap();
+        assert_eq!(moved.task_ids.len(), MAX_JOIN_TASKS);
+        let before = boards.snapshot("p", 1).unwrap();
+        snapshot.source_node_id = "two".into();
+        assert!(boards
+            .stage_promotion(&view, "two", "p", &snapshot, 1)
+            .is_none());
+        assert_eq!(boards.snapshot("p", 1).unwrap(), before);
+    }
+}

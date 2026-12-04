@@ -167,8 +167,12 @@ pub(super) fn board_reply(
         .then(|| args.get("lease_id").and_then(Value::as_str))
         .flatten();
     let mut sent = args.clone();
-    if let Some(current) = released.and_then(|id| renewals.lock().release_target(conn.agent(), id))
-    {
+    if let Some(current) = released.and_then(|id| {
+        renewals
+            .lock()
+            .release_target(conn.agent(), id)
+            .or_else(|| shares.promoted_lease_id(&project, conn.agent(), id))
+    }) {
         sent["lease_id"] = json!(current);
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -225,6 +229,9 @@ pub(super) fn board_reply(
             })
         }
         Ok(Ok(_)) => {
+            if shares.is_promoted(&project) {
+                return Some(unavailable());
+            }
             if !subtask {
                 shares.set_not_shared_since(&project, asked);
             }

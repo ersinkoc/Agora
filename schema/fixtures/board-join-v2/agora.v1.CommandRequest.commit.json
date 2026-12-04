@@ -1,0 +1,11 @@
+{
+  "requestId": "commit-1",
+  "boardJoinCommit": {
+    "projectId": "p",
+    "transferId": "AQEBAQEBAQEBAQEBAQEBAQ==",
+    "outcome": "BOARD_JOIN_OUTCOME_ACCEPTED",
+    "taskIds": [{"sourceTaskId": "t-1", "sharedTaskId": "t-5"}],
+    "leaseIds": [{"sourceLeaseId": "l-2", "sharedLeaseId": "l-6"}],
+    "decidedAtMs": "6"
+  }
+}

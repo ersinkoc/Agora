@@ -1,0 +1,646 @@
+//! A frozen board snapshot and the authenticated destination's durable outcome.
+
+use super::{invalid, LocalBoards, Row, State};
+use agora_core::AgentId;
+use agora_mesh::broker::{LiveLeaseBatch, Mesh, MAX_HANDOVER_LEASES, MAX_HANDOVER_TASKS};
+use agora_protocol::v1::{
+    BoardJoinCommit, BoardJoinLeaseBatch, BoardJoinOutcome, BoardJoinTaskState, BoardJoinTaskV2,
+    BoardJoinV2, BoardJoinV2Result, LocalTaskBoardState, TaskAnchor, TaskReview,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use prost::Message;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeSet, io};
+
+const MAX_SNAPSHOT_BYTES: usize = agora_protocol::frame::DEFAULT_MAX_PAYLOAD - 4096;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Transfer {
+    pub(super) authority: [u8; 32],
+    pub(super) project: String,
+    pub(super) id: [u8; 16],
+    snapshot: String,
+    reserve: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    outcome: Option<String>,
+}
+
+pub(in crate::mesh_server) struct PreparedTransfer {
+    pub(crate) snapshot: BoardJoinV2Result,
+}
+
+impl PreparedTransfer {
+    pub(crate) fn lease_ids(
+        &self,
+        commit: &BoardJoinCommit,
+    ) -> std::collections::BTreeMap<String, (AgentId, String)> {
+        let owners: std::collections::BTreeMap<_, _> = self
+            .snapshot
+            .leases
+            .iter()
+            .map(|batch| (batch.lease_id.as_str(), batch.agent_id.as_str()))
+            .collect();
+        commit
+            .lease_ids
+            .iter()
+            .filter_map(|pair| {
+                let owner = owners.get(pair.source_lease_id.as_str())?;
+                Some((
+                    pair.source_lease_id.clone(),
+                    (AgentId::new(*owner), pair.shared_lease_id.clone()),
+                ))
+            })
+            .collect()
+    }
+}
+
+impl LocalBoards {
+    pub(super) fn board_state(&self, project: &str) -> LocalTaskBoardState {
+        self.transfer_states
+            .get(project)
+            .map_or(LocalTaskBoardState::Writable, |&(state, _)| state)
+    }
+
+    pub(in crate::mesh_server) fn project_writable(&self, project: &str) -> bool {
+        !self.failed
+            && self.projects.contains(project)
+            && self.board_state(project) == LocalTaskBoardState::Writable
+    }
+
+    pub(in crate::mesh_server) fn promoted_projects(&self) -> impl Iterator<Item = &str> {
+        self.transfer_states
+            .iter()
+            .filter(|(_, (state, _))| *state == LocalTaskBoardState::Promoted)
+            .map(|(project, _)| project.as_str())
+    }
+
+    pub(in crate::mesh_server) fn promoted_lease_ids(
+        &self,
+        project: &str,
+    ) -> std::collections::BTreeMap<String, (AgentId, String)> {
+        self.transfers
+            .iter()
+            .rev()
+            .filter(|entry| entry.project == project)
+            .find_map(|entry| {
+                let outcome = entry.outcome().ok()??;
+                (outcome.outcome() == BoardJoinOutcome::Accepted).then(|| {
+                    entry
+                        .snapshot()
+                        .map(|snapshot| PreparedTransfer { snapshot }.lease_ids(&outcome))
+                        .unwrap_or_default()
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    fn account_for_transfers(&mut self) -> io::Result<()> {
+        self.transfer_bytes = if self.transfers.is_empty() {
+            0
+        } else {
+            b",\"transfers\":".len()
+                + serde_json::to_vec(&self.transfers)
+                    .map_err(io::Error::other)?
+                    .len()
+        };
+        self.transfer_reserve = self
+            .transfers
+            .iter()
+            .filter(|entry| entry.outcome.is_none())
+            .map(|entry| entry.reserve)
+            .sum();
+        Ok(())
+    }
+
+    pub(super) fn restore_transfers(
+        &mut self,
+        transfers: Vec<Transfer>,
+        mesh: &mut Mesh,
+    ) -> io::Result<()> {
+        let mut ids = BTreeSet::new();
+        let now = crate::mesh_server::now_ms();
+        for transfer in &transfers {
+            if !self.projects.contains(&transfer.project)
+                || !ids.insert(transfer.id)
+                || self.transfer_states.contains_key(&transfer.project)
+            {
+                return Err(invalid());
+            }
+            transfer.valid(&self.node, self.revision)?;
+            let project = &transfer.project;
+            match transfer.outcome()? {
+                None => {
+                    let snapshot = transfer.snapshot()?;
+                    self.transfer_states.insert(
+                        project.clone(),
+                        (LocalTaskBoardState::Frozen, snapshot.board_revision),
+                    );
+                    for batch in snapshot.leases {
+                        let grant = LiveLeaseBatch {
+                            id: batch.lease_id,
+                            holder: AgentId::new(batch.agent_id),
+                            paths: batch.paths,
+                            expires_at_ms: batch.expires_at_ms,
+                        };
+                        if !mesh.restore_lease_batch(project, &grant, now) {
+                            return Err(invalid());
+                        }
+                    }
+                }
+                Some(outcome) if outcome.outcome() == BoardJoinOutcome::Accepted => {
+                    if self
+                        .committed_rows
+                        .values()
+                        .any(|row| row.project == *project)
+                    {
+                        return Err(invalid());
+                    }
+                    self.transfer_states.insert(
+                        project.clone(),
+                        (LocalTaskBoardState::Promoted, self.revision),
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.transfers = transfers;
+        self.account_for_transfers()
+    }
+
+    pub(in crate::mesh_server) fn prepare_transfer(
+        &mut self,
+        request: &BoardJoinV2,
+        authority: [u8; 32],
+        mesh: &std::sync::Mutex<agora_mesh::broker::Mesh>,
+        active_run: impl Fn(&AgentId) -> io::Result<Option<[u8; 16]>>,
+        redact: impl Fn(&mut String, usize),
+        now_ms: u64,
+    ) -> io::Result<BoardJoinV2Result> {
+        let project = &request.project_id;
+        let id: [u8; 16] = request
+            .transfer_id
+            .as_slice()
+            .try_into()
+            .map_err(|_| invalid())?;
+        if self.failed || !self.projects.contains(project) {
+            return Err(invalid());
+        }
+        if let Some(transfer) = self.transfers.iter().find(|entry| entry.id == id) {
+            return if transfer.authority == authority && transfer.project == *project {
+                transfer.snapshot()
+            } else {
+                Err(invalid())
+            };
+        }
+        if !self.project_writable(project) {
+            return Err(invalid());
+        }
+        let (next, limits, grants) = {
+            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                mesh.next_id(),
+                mesh.limits(),
+                mesh.live_lease_batches(project, now_ms),
+            )
+        };
+        let rows: Vec<_> = self
+            .committed_rows
+            .values()
+            .filter(|row| row.project == *project)
+            .collect();
+        if rows.len() > MAX_HANDOVER_TASKS {
+            return Err(invalid());
+        }
+        let tasks = rows
+            .into_iter()
+            .map(|row| task(row, &active_run, &redact, limits))
+            .collect::<io::Result<_>>()?;
+        let leases = grants
+            .into_iter()
+            .map(|grant| {
+                let run = active_run(&grant.holder)?.ok_or_else(invalid)?;
+                Ok(lease(
+                    grant.id,
+                    &grant.holder,
+                    run,
+                    grant.paths,
+                    grant.expires_at_ms,
+                ))
+            })
+            .collect::<io::Result<_>>()?;
+        let snapshot = BoardJoinV2Result {
+            transfer_id: id.to_vec(),
+            source_node_id: self.node.clone(),
+            project_id: project.clone(),
+            board_revision: self.revision.checked_add(1).ok_or_else(invalid)?,
+            tasks,
+            leases,
+        };
+        let transfer = Transfer::prepare(authority, id, &snapshot)?;
+        self.transfers.push(transfer);
+        let old_accounting = (self.transfer_bytes, self.transfer_reserve);
+        let saved = self
+            .account_for_transfers()
+            .and_then(|()| self.commit_rows(next, self.committed_rows.values().cloned().collect()));
+        if let Err(error) = saved {
+            self.transfers.pop();
+            (self.transfer_bytes, self.transfer_reserve) = old_accounting;
+            return Err(error);
+        }
+        self.transfer_states.insert(
+            project.clone(),
+            (LocalTaskBoardState::Frozen, self.revision),
+        );
+        self.dirty_projects.insert(project.clone());
+        Ok(snapshot)
+    }
+
+    // The returned rows are used for notifications and legacy-lease bookkeeping
+    // solely on the first successful commit of this exact outcome.
+    pub(in crate::mesh_server) fn commit_transfer(
+        &mut self,
+        commit: &BoardJoinCommit,
+        authority: [u8; 32],
+        mesh: &std::sync::Mutex<agora_mesh::broker::Mesh>,
+    ) -> io::Result<Option<PreparedTransfer>> {
+        let project = &commit.project_id;
+        if self.failed {
+            return Err(invalid());
+        }
+        let index = self
+            .transfers
+            .iter()
+            .position(|entry| {
+                entry.authority == authority
+                    && entry.project == *project
+                    && entry.id == commit.transfer_id.as_slice()
+            })
+            .ok_or_else(invalid)?;
+        let transfer = &self.transfers[index];
+        let ready = transfer.record(commit)?;
+        if transfer.outcome()?.is_some() {
+            return Ok(None);
+        }
+        let snapshot = transfer.snapshot()?;
+        let accepted = commit.outcome() == BoardJoinOutcome::Accepted;
+        let (next, mut candidate) = {
+            let active = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            (
+                active.next_id(),
+                (!accepted).then(|| active.stage_project_tasks(project)),
+            )
+        };
+        let mut rows: Vec<_> = self
+            .committed_rows
+            .values()
+            .filter(|row| row.project != *project)
+            .cloned()
+            .collect();
+        if let Some(candidate) = candidate.as_mut() {
+            candidate.release_orphans();
+            rows.extend(
+                candidate
+                    .export_tasks()
+                    .1
+                    .into_iter()
+                    .map(|task| self.row_with_anchor(task, None)),
+            );
+        }
+        let before = self.transfers.clone();
+        self.transfers[index] = ready;
+        if !accepted {
+            self.transfers.retain(|entry| {
+                entry.project != *project
+                    || entry.id.as_slice() == commit.transfer_id.as_slice()
+                    || entry
+                        .outcome()
+                        .ok()
+                        .flatten()
+                        .is_none_or(|outcome| outcome.outcome() != BoardJoinOutcome::Refused)
+            });
+        }
+        let old_accounting = (self.transfer_bytes, self.transfer_reserve);
+        if let Err(error) = self
+            .account_for_transfers()
+            .and_then(|()| self.commit_rows(next, rows))
+        {
+            self.transfers = before;
+            (self.transfer_bytes, self.transfer_reserve) = old_accounting;
+            return Err(error);
+        }
+        if let Some(candidate) = candidate {
+            mesh.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .publish_project_tasks(project, candidate);
+            self.transfer_states.remove(project);
+        } else {
+            self.transfer_states.insert(
+                project.clone(),
+                (LocalTaskBoardState::Promoted, self.revision),
+            );
+        }
+        self.dirty_projects.insert(project.clone());
+        Ok(Some(PreparedTransfer { snapshot }))
+    }
+}
+
+impl Transfer {
+    pub(super) fn prepare(
+        authority: [u8; 32],
+        id: [u8; 16],
+        snapshot: &BoardJoinV2Result,
+    ) -> io::Result<Self> {
+        if snapshot.transfer_id != id
+            || snapshot.tasks.len() > MAX_HANDOVER_TASKS
+            || snapshot
+                .leases
+                .iter()
+                .map(|lease| lease.paths.len())
+                .sum::<usize>()
+                > MAX_HANDOVER_LEASES
+            || snapshot.encoded_len() > MAX_SNAPSHOT_BYTES
+        {
+            return Err(invalid());
+        }
+        Ok(Self {
+            authority,
+            project: snapshot.project_id.clone(),
+            id,
+            snapshot: STANDARD.encode(snapshot.encode_to_vec()),
+            // Room for the mapping and its envelope even if another local
+            // project fills the remaining file before Commit arrives.
+            reserve: 1024 + (snapshot.tasks.len() + snapshot.leases.len()) * 128,
+            outcome: None,
+        })
+    }
+
+    pub(super) fn snapshot(&self) -> io::Result<BoardJoinV2Result> {
+        let bytes = STANDARD.decode(&self.snapshot).map_err(|_| invalid())?;
+        if bytes.len() > MAX_SNAPSHOT_BYTES {
+            return Err(invalid());
+        }
+        BoardJoinV2Result::decode(bytes.as_slice()).map_err(|_| invalid())
+    }
+
+    pub(super) fn outcome(&self) -> io::Result<Option<BoardJoinCommit>> {
+        self.outcome
+            .as_ref()
+            .map(|outcome| {
+                let bytes = STANDARD.decode(outcome).map_err(|_| invalid())?;
+                BoardJoinCommit::decode(bytes.as_slice()).map_err(|_| invalid())
+            })
+            .transpose()
+    }
+
+    pub(super) fn record(&self, commit: &BoardJoinCommit) -> io::Result<Self> {
+        if commit.project_id != self.project
+            || commit.transfer_id != self.id
+            || commit.decided_at_ms == 0
+        {
+            return Err(invalid());
+        }
+        if let Some(recorded) = self.outcome()? {
+            return (recorded == *commit)
+                .then_some(self.clone())
+                .ok_or_else(invalid);
+        }
+        match commit.outcome() {
+            BoardJoinOutcome::Accepted => {
+                let snapshot = self.snapshot()?;
+                let from: BTreeSet<_> = snapshot
+                    .tasks
+                    .iter()
+                    .map(|row| row.task_id.as_str())
+                    .collect();
+                let mut to = BTreeSet::new();
+                let mut mapped = BTreeSet::new();
+                for pair in &commit.task_ids {
+                    if super::task_number(&pair.shared_task_id).is_none()
+                        || !to.insert(pair.shared_task_id.as_str())
+                        || !mapped.insert(pair.source_task_id.as_str())
+                    {
+                        return Err(invalid());
+                    }
+                }
+                if mapped != from {
+                    return Err(invalid());
+                }
+                let source_leases: BTreeSet<_> = snapshot
+                    .leases
+                    .iter()
+                    .map(|batch| batch.lease_id.as_str())
+                    .collect();
+                let mut from_leases = BTreeSet::new();
+                let mut to_leases = BTreeSet::new();
+                for pair in &commit.lease_ids {
+                    if !source_leases.contains(pair.source_lease_id.as_str())
+                        || !from_leases.insert(pair.source_lease_id.as_str())
+                        || !to_leases.insert(pair.shared_lease_id.as_str())
+                        || !lease_id(&pair.shared_lease_id)
+                    {
+                        return Err(invalid());
+                    }
+                }
+                if snapshot.leases.iter().any(|batch| {
+                    batch.expires_at_ms > commit.decided_at_ms
+                        && !from_leases.contains(batch.lease_id.as_str())
+                }) {
+                    return Err(invalid());
+                }
+            }
+            BoardJoinOutcome::Refused
+                if commit.task_ids.is_empty() && commit.lease_ids.is_empty() => {}
+            _ => return Err(invalid()),
+        }
+        let mut transfer = self.clone();
+        transfer.outcome = Some(STANDARD.encode(commit.encode_to_vec()));
+        Ok(transfer)
+    }
+
+    pub(super) fn valid(&self, node: &str, through_revision: u64) -> io::Result<()> {
+        let snapshot = self.snapshot()?;
+        if snapshot.transfer_id != self.id
+            || snapshot.project_id != self.project
+            || snapshot.source_node_id != node
+            || snapshot.board_revision == 0
+            || snapshot.board_revision > through_revision
+        {
+            return Err(invalid());
+        }
+        let verified = Self::prepare(self.authority, self.id, &snapshot)?;
+        if verified.reserve != self.reserve {
+            return Err(invalid());
+        }
+        if let Some(outcome) = self.outcome()? {
+            verified.record(&outcome)?;
+        }
+        Ok(())
+    }
+}
+
+fn lease_id(id: &str) -> bool {
+    id.strip_prefix("l-")
+        .and_then(|n| n.parse::<u64>().ok())
+        .is_some_and(|n| n != 0 && id == format!("l-{n}"))
+}
+
+pub(super) fn task(
+    row: &Row,
+    active_run: impl Fn(&AgentId) -> io::Result<Option<[u8; 16]>>,
+    redact: impl Fn(&mut String, usize),
+    limits: agora_mesh::broker::Limits,
+) -> io::Result<BoardJoinTaskV2> {
+    let anchor = row
+        .anchor
+        .as_ref()
+        .map(|anchor| TaskAnchor::decode(anchor.as_slice()))
+        .transpose()
+        .map_err(|_| invalid())?;
+    let (state, owner_run_id) = match &row.state {
+        State::Open => (BoardJoinTaskState::Open, Vec::new()),
+        State::Claimed => (
+            BoardJoinTaskState::Claimed,
+            row.owner
+                .as_deref()
+                .map(|owner| active_run(&AgentId::new(owner)))
+                .transpose()?
+                .flatten()
+                .filter(|run| {
+                    anchor
+                        .as_ref()
+                        .and_then(|anchor| anchor.context.as_ref())
+                        .is_some_and(|context| context.run_id == *run)
+                })
+                .map_or_else(Vec::new, |run| run.to_vec()),
+        ),
+        State::Review => (BoardJoinTaskState::Review, Vec::new()),
+        State::Done => (BoardJoinTaskState::Done, Vec::new()),
+    };
+    let review = row
+        .review
+        .as_ref()
+        .map(|report| TaskReview::decode(report.metadata.as_slice()))
+        .transpose()
+        .map_err(|_| invalid())?;
+    let mut task = BoardJoinTaskV2 {
+        task_id: row.id.clone(),
+        title: row.title.clone(),
+        detail: row.detail.clone(),
+        creator_agent_id: row.creator.clone().unwrap_or_default(),
+        state: state as i32,
+        owner_agent_id: row.owner.clone().unwrap_or_default(),
+        owner_run_id,
+        parent_task_id: row.parents.clone(),
+        depends_on: row.dependencies.clone(),
+        review,
+        report_summary: row.summary.clone(),
+        report_refs: row
+            .review
+            .as_ref()
+            .map_or_else(Vec::new, |report| report.refs.clone()),
+        anchor,
+    };
+    redact(&mut task.title, limits.max_title_bytes);
+    redact(&mut task.detail, limits.max_body_bytes);
+    if let Some(summary) = &mut task.report_summary {
+        redact(summary, limits.max_body_bytes);
+    }
+    let mut remaining = limits.max_body_bytes;
+    for reference in &mut task.report_refs {
+        redact(reference, remaining);
+        remaining -= reference.len();
+    }
+    if let Some(context) = task
+        .anchor
+        .as_mut()
+        .and_then(|anchor| anchor.context.as_mut())
+    {
+        redact(&mut context.branch, 256);
+    }
+    Ok(task)
+}
+
+pub(super) fn lease(
+    id: String,
+    holder: &AgentId,
+    run: [u8; 16],
+    paths: Vec<String>,
+    expires_at_ms: u64,
+) -> BoardJoinLeaseBatch {
+    BoardJoinLeaseBatch {
+        lease_id: id,
+        agent_id: holder.as_str().to_owned(),
+        run_id: run.to_vec(),
+        paths,
+        expires_at_ms,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_transfer_over_any_of_its_aggregate_bounds_is_refused_whole() {
+        let id = [1; 16];
+        let mut snapshot = BoardJoinV2Result {
+            transfer_id: id.to_vec(),
+            source_node_id: "n".into(),
+            project_id: "p".into(),
+            board_revision: 2,
+            ..Default::default()
+        };
+        assert!(Transfer::prepare([2; 32], id, &snapshot).is_ok());
+        snapshot.tasks = vec![BoardJoinTaskV2::default(); MAX_HANDOVER_TASKS + 1];
+        assert!(Transfer::prepare([2; 32], id, &snapshot).is_err());
+        snapshot.tasks.clear();
+        snapshot.leases.push(BoardJoinLeaseBatch {
+            paths: vec!["x".into(); MAX_HANDOVER_LEASES + 1],
+            ..Default::default()
+        });
+        assert!(Transfer::prepare([2; 32], id, &snapshot).is_err());
+        snapshot.leases.clear();
+        snapshot.tasks.push(BoardJoinTaskV2 {
+            detail: "x".repeat(MAX_SNAPSHOT_BYTES),
+            ..Default::default()
+        });
+        assert!(Transfer::prepare([2; 32], id, &snapshot).is_err());
+    }
+
+    #[test]
+    fn lease_completeness_uses_the_hubs_clock_even_when_the_lease_is_live_here() {
+        let id = [1; 16];
+        let expires_at_ms = crate::mesh_server::now_ms().saturating_add(60_000);
+        let snapshot = BoardJoinV2Result {
+            transfer_id: id.to_vec(),
+            source_node_id: "n".into(),
+            project_id: "p".into(),
+            board_revision: 2,
+            leases: vec![BoardJoinLeaseBatch {
+                lease_id: "l-2".into(),
+                agent_id: "a".into(),
+                run_id: vec![7; 16],
+                paths: vec!["a.rs".into()],
+                expires_at_ms,
+            }],
+            ..Default::default()
+        };
+        let transfer = Transfer::prepare([2; 32], id, &snapshot).unwrap();
+        let mut outcome = BoardJoinCommit {
+            project_id: "p".into(),
+            transfer_id: id.to_vec(),
+            outcome: BoardJoinOutcome::Accepted as i32,
+            decided_at_ms: expires_at_ms - 1,
+            ..Default::default()
+        };
+        assert!(transfer.record(&outcome).is_err());
+        outcome.decided_at_ms = expires_at_ms;
+        assert!(crate::mesh_server::now_ms() < expires_at_ms);
+        assert_eq!(
+            transfer.record(&outcome).unwrap().outcome().unwrap(),
+            Some(outcome)
+        );
+    }
+}

@@ -2336,6 +2336,33 @@ file. The wire `Frozen` state records the durable handover, not a local disk err
 boards refuse the legacy `BoardJoin` before the broker can call `take_unfinished`. The current local
 tools have no task deletion or archive operation.
 
+### Promoting a node-local Review board
+
+The hub starts promotion when at least two nodes are online in the project, the hub owner has enabled
+Review there, and the source node has negotiated `board.join.v2`. Only the authenticated hub/node
+link carries `BoardJoinV2` (174) and `BoardJoinCommit` (175). A local control client, dashboard
+session or node-originated command cannot issue either request. A node with `mesh.remote = false`
+stays local. The node applies its routed-command policy to `board.join.v2` in the named project.
+
+The hub records a random 16-byte transfer ID before asking. The node durably freezes the project
+and binds the snapshot to that ID, the project, its node identity and the destination's pinned
+TLS authority and followed epoch. Every retry returns the saved `BoardJoinV2Result` (77). One
+transfer carries at most 500 task rows and 500 lease paths, within one frame. It includes the full
+task graph, latest reports and decisions, anchors and grouped live leases. The hub validates the
+source, project, links, bounds and live runs. The destination limit for promotion is 500 tasks, including
+Done cards. A shared board already at that limit can receive another board once task archiving is available
+under [ADR-0148](../adr/0148-people-shape-the-board-and-agents-can-give-a-task-back.md) and frees space.
+A claim without a verified live run opens on the shared board. A conflict with a live lease refuses the whole transfer.
+
+The hub stores accepted tasks, remapped links, leases, events and the outcome together. The node
+stays readable and write-frozen until `BoardJoinCommit` changes the durable state. An accepted
+outcome records task and lease ID mappings and switches the writer to the hub. An explicit refusal
+resumes local writes. A restart, dropped reply or timed-out request retries the same transfer. A
+replacement authority without its outcome leaves the source frozen. Lease holders can release
+their grants with their original IDs. The receipt carries the hub time used to exclude expired leases.
+Both ends retain the accepted receipt and the latest refusal per source and project. A fresh attempt
+after refusal waits at least 60 seconds and requires a newer source revision.
+
 ### Shared-board Review (ADR-0125)
 
 A hub operator opts in per shared project with `agora hub task-review enable PROJECT_ID`. The hub confirms the opt-in

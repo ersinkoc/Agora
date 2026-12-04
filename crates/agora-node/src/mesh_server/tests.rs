@@ -2399,6 +2399,210 @@ mod server_tests {
     }
 
     #[test]
+    fn local_review_promotion_is_frozen_across_restart_and_remaps_a_grouped_lease() {
+        use agora_protocol::v1::{
+            BoardJoinCommit, BoardJoinLeaseMapping, BoardJoinOutcome, BoardJoinTaskMapping,
+            BoardJoinV2,
+        };
+        struct Run;
+        impl TakeNextGate for Run {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Ok([7; 16])
+            }
+        }
+        struct Busy;
+        impl TakeNextGate for Busy {
+            fn run(&self, _: &AgentId) -> Result<[u8; 16], &'static str> {
+                Err("supervisor_busy")
+            }
+        }
+        #[derive(Default)]
+        struct ReleaseLink(Mutex<Vec<Value>>);
+        impl RemoteLink for ReleaseLink {
+            fn post(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: &[String],
+                done: Box<dyn FnOnce(Result<(), String>) + Send>,
+            ) {
+                done(Ok(()));
+            }
+            fn board(
+                &self,
+                _: &str,
+                _: &str,
+                tool: &str,
+                args: &str,
+                done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
+            ) {
+                assert_eq!(tool, "lease_release");
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push(serde_json::from_str(args).unwrap());
+                done(Ok(BoardReply {
+                    shared: true,
+                    result_json: agora_mesh::mcp::ok_tool_result(&json!({"ok": true})).to_string(),
+                }));
+            }
+        }
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-promote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            let server = MeshServer::new(&dir, Limits::default()).unwrap();
+            server.open_local_boards(&dir, "n", &["p".into()].into());
+            server.set_take_next_gate(Arc::new(Run));
+            let socket = server
+                .register(AgentInfo {
+                    id: AgentId::new("a"),
+                    node: "n".into(),
+                    project: "p".into(),
+                    kind: "fixture".into(),
+                    label: "a".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap();
+            (server, Client::new(&socket))
+        };
+        let (server, mut client) = open();
+        let task = client.tool("task_create", json!({"title":"local"}))["task_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let lease = client.tool(
+            "lease_acquire",
+            json!({"paths":["src/a.rs","src/b.rs"],"ttl_s":120}),
+        )["lease_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let request = BoardJoinV2 {
+            project_id: "p".into(),
+            transfer_id: vec![1; 16],
+        };
+        let authority = [9; 32];
+        let redact = |_: &mut String, _: usize| {};
+        server.set_remote_allowed(false);
+        assert!(server
+            .prepare_local_promotion(&request, authority, redact)
+            .is_err());
+        server.set_remote_allowed(true);
+        server.set_take_next_gate(Arc::new(Busy));
+        assert!(server
+            .prepare_local_promotion(&request, authority, redact)
+            .is_err());
+        server.set_take_next_gate(Arc::new(Run));
+        let first = server
+            .prepare_local_promotion(&request, authority, redact)
+            .unwrap();
+        assert_eq!(first.tasks[0].task_id, task);
+        assert_eq!(first.leases.len(), 1);
+        assert_eq!(first.leases[0].lease_id, lease);
+        assert_eq!(first.leases[0].paths, ["src/a.rs", "src/b.rs"]);
+        assert!(server.board_join("p").is_err());
+        assert_eq!(
+            client.tool("task_create", json!({"title":"no"}))["error"]["code"],
+            "board.unavailable"
+        );
+        assert_eq!(
+            client.tool("lease_release", json!({"lease_id":lease}))["error"]["code"],
+            "board.unavailable"
+        );
+        assert_eq!(client.tool("task_list", json!({}))[0]["task_id"], task);
+        drop(client);
+        drop(server);
+        let (server, mut client) = open();
+        assert!(server
+            .prepare_local_promotion(&request, [8; 32], redact)
+            .is_err());
+        assert_eq!(
+            server
+                .prepare_local_promotion(&request, authority, redact)
+                .unwrap(),
+            first
+        );
+        let refuse = BoardJoinCommit {
+            project_id: request.project_id.clone(),
+            transfer_id: request.transfer_id.clone(),
+            outcome: BoardJoinOutcome::Refused as i32,
+            decided_at_ms: now_ms(),
+            ..Default::default()
+        };
+        assert!(server.commit_local_promotion(&refuse, [8; 32]).is_err());
+        server.commit_local_promotion(&refuse, authority).unwrap();
+        server.commit_local_promotion(&refuse, authority).unwrap();
+        assert_eq!(client.tool("task_list", json!({}))[0]["task_id"], task);
+        let newer = BoardJoinV2 {
+            transfer_id: vec![2; 16],
+            ..request
+        };
+        let frozen = server
+            .prepare_local_promotion(&newer, authority, redact)
+            .unwrap();
+        assert_eq!(frozen.leases, first.leases);
+        let newer_refusal = BoardJoinCommit {
+            project_id: newer.project_id.clone(),
+            transfer_id: newer.transfer_id.clone(),
+            decided_at_ms: now_ms(),
+            ..refuse.clone()
+        };
+        server
+            .commit_local_promotion(&newer_refusal, authority)
+            .unwrap();
+        assert!(server.commit_local_promotion(&refuse, authority).is_err());
+        let newer = BoardJoinV2 {
+            transfer_id: vec![3; 16],
+            ..newer
+        };
+        server
+            .prepare_local_promotion(&newer, authority, redact)
+            .unwrap();
+        let accept = BoardJoinCommit {
+            project_id: newer.project_id,
+            transfer_id: newer.transfer_id,
+            outcome: BoardJoinOutcome::Accepted as i32,
+            task_ids: vec![BoardJoinTaskMapping {
+                source_task_id: task,
+                shared_task_id: "t-99".into(),
+            }],
+            lease_ids: vec![BoardJoinLeaseMapping {
+                source_lease_id: lease.clone(),
+                shared_lease_id: "l-100".into(),
+            }],
+            decided_at_ms: now_ms(),
+        };
+        let mut partial = accept.clone();
+        partial.task_ids.clear();
+        assert!(server.commit_local_promotion(&partial, authority).is_err());
+        server.commit_local_promotion(&accept, authority).unwrap();
+        drop(client);
+        drop(server);
+        let (server, mut client) = open();
+        server.commit_local_promotion(&accept, authority).unwrap();
+        assert!(server.board_join("p").is_err());
+        assert_eq!(
+            client.tool("task_create", json!({"title":"still shared"}))["error"]["code"],
+            "board.unavailable"
+        );
+        let link = Arc::new(ReleaseLink::default());
+        server.set_remote(link.clone());
+        assert_eq!(
+            client.tool("lease_release", json!({"lease_id":lease}))["ok"],
+            true
+        );
+        assert_eq!(&*link.0.lock().unwrap(), &[json!({"lease_id":"l-100"})]);
+        drop(client);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn legacy_join_cannot_mark_a_review_board_shared_or_remove_its_work() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;

@@ -1,0 +1,18 @@
+{
+  "projectId": "x",
+  "transferId": "AQID",
+  "outcome": "BOARD_JOIN_OUTCOME_ACCEPTED",
+  "taskIds": [
+    {
+      "sourceTaskId": "x",
+      "sharedTaskId": "x"
+    }
+  ],
+  "leaseIds": [
+    {
+      "sourceLeaseId": "x",
+      "sharedLeaseId": "x"
+    }
+  ],
+  "decidedAtMs": "1"
+}

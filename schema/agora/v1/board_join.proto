@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package agora.v1;
+
+import "agora/v1/events.proto";
+
+// ADR-0125 Amendment A. Hub-to-node only, on a negotiated, authenticated link.
+// The destination authority comes from the connection, not the command body.
+message BoardJoinV2 {
+  string project_id = 1;
+  bytes transfer_id = 2;
+}
+
+message BoardJoinV2Result {
+  bytes transfer_id = 1;
+  string source_node_id = 2;
+  string project_id = 3;
+  uint64 board_revision = 4;
+  repeated BoardJoinTaskV2 tasks = 5;
+  repeated BoardJoinLeaseBatch leases = 6;
+}
+
+enum BoardJoinTaskState {
+  BOARD_JOIN_TASK_STATE_UNSPECIFIED = 0;
+  BOARD_JOIN_TASK_STATE_OPEN = 1;
+  BOARD_JOIN_TASK_STATE_CLAIMED = 2;
+  BOARD_JOIN_TASK_STATE_REVIEW = 3;
+  BOARD_JOIN_TASK_STATE_DONE = 4;
+}
+
+// Agent IDs carried by a row or report are local to the authenticated source.
+// TaskAnchor already carries a globally qualified agent ID.
+message BoardJoinTaskV2 {
+  string task_id = 1;
+  string title = 2;
+  string detail = 3;
+  string creator_agent_id = 4;
+  BoardJoinTaskState state = 5;
+  string owner_agent_id = 6;
+  bytes owner_run_id = 7; // Required for a live claim, empty for historical ownership.
+  optional string parent_task_id = 8;
+  repeated string depends_on = 9;
+  TaskReview review = 10;
+  optional string report_summary = 11;
+  repeated string report_refs = 12;
+  TaskAnchor anchor = 13;
+}
+
+// All paths in a live grant transfer together or none of them do.
+message BoardJoinLeaseBatch {
+  string lease_id = 1;
+  string agent_id = 2;
+  bytes run_id = 3;
+  repeated string paths = 4;
+  uint64 expires_at_ms = 5;
+}
+
+enum BoardJoinOutcome {
+  BOARD_JOIN_OUTCOME_UNSPECIFIED = 0;
+  BOARD_JOIN_OUTCOME_ACCEPTED = 1;
+  BOARD_JOIN_OUTCOME_REFUSED = 2;
+}
+
+message BoardJoinTaskMapping {
+  string source_task_id = 1;
+  string shared_task_id = 2;
+}
+
+message BoardJoinLeaseMapping {
+  string source_lease_id = 1;
+  string shared_lease_id = 2;
+}
+
+message BoardJoinCommit {
+  string project_id = 1;
+  bytes transfer_id = 2;
+  BoardJoinOutcome outcome = 3;
+  repeated BoardJoinTaskMapping task_ids = 4;
+  repeated BoardJoinLeaseMapping lease_ids = 5;
+  uint64 decided_at_ms = 6; // The hub's lease cutoff used by the durable outcome.
+}

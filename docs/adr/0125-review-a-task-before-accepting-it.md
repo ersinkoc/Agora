@@ -115,6 +115,7 @@ carry a review report or decision, a complete subtask tree, or a durable receipt
    `TaskSnapshot` 11, and `local_review_boards` as `Snapshot` 17 and `Subscribe` 3. Phase C proposes `BoardJoinV2` and
    `BoardJoinCommit` as `CommandRequest` 174 and 175 and `BoardJoinV2Result` as `CommandOk` 77. The draft's
    76 was assigned to `AgentDefaultLoginResult` (ADR-0149).
+   `BoardJoinCommit` holds task ID mappings in field 4, lease ID mappings in field 5 and the hub's lease cutoff in field 6.
    Use the existing subtask call and review report result. Phase A already owns `CommandRequest` 176,
    `Event` 118, `TaskSnapshot` 10 and `BoardCall` 10. Confirm the numbers on main before editing the
    schema. Add golden fixtures for each new message and leave published fixtures intact.
@@ -154,5 +155,11 @@ same report revision. The node, web and terminal tests share
   replies. Verify one writer, one import, stable remapping, preserved reports and links, and recoverable
   lease conflicts. Check the web window and terminal client against both writers and inspect both themes.
 
-Phase B is local Review and subtasks. Phase C is durable promotion. Both require maintainer acceptance of
-this amendment before implementation.
+Phase B enables local Review through node configuration and keeps the task graph and reports on the node.
+Phase C carries every row, including completed tasks and their latest reports, when the full graph and
+lease batches fit within one frame and the destination has room within the 500-task promotion limit.
+Done tasks also count. A shared board at the limit can receive another board once
+[ADR-0148 task archiving](0148-people-shape-the-board-and-agents-can-give-a-task-back.md) frees space.
+Both ends keep an accepted receipt and the most recent refusal per source and project. A newer source
+revision can start a fresh attempt at least 60 seconds after a refusal. A source that follows a replacement
+authority without the previous outcome remains readable and frozen pending reconciliation with that outcome.

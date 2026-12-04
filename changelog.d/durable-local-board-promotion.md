@@ -1,0 +1,1 @@
+- A node-local Review board can move to a shared project with Review enabled. The move preserves reports, subtasks, task-time anchors and file leases across reconnects and restarts.
