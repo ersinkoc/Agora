@@ -102,7 +102,9 @@ pub enum ReplicaRefusal {
 /// A migration that adds a column to `audit` changes [`crate::audit_chain::COVERED`] (and the link format's version) in the same change:
 /// `agora hub audit verify` takes a column outside it as a reshaped trail (F2413), and a test fails until both agree. A migration that
 /// adds or changes an audit trigger adds its text to [`HUB_TRIGGERS`], newest last ([`SqliteStore::restore_audit_guards`] puts the
-/// newest back, F2414).
+/// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
+/// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
+/// before the migration could no longer be imported (agent-182's verification of F2414).
 pub const SCHEMA_VERSION: i64 = 26;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
