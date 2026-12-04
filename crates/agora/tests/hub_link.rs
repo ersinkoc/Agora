@@ -494,6 +494,33 @@ mod shared_board {
             (format!("alpha/{}", s.agent_id), s.agent_id)
         };
         let (keeper, quitter) = (start(), start());
+        // A start through `systemd-run --user --scope` can fail at once when the user manager stumbles (CI 47400397561: "agent agent-2
+        // ended at once in its own scope"); the supervisor starts it again moments later, under the same id. The board calls below
+        // need both agents running in what the hub is given, so wait until both programs run: each live probe wrote its file, and a
+        // start that failed in systemd-run never ran the program.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let running = std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().into_string().ok()?;
+                    name.strip_prefix("probe-")?
+                        .strip_suffix(".json")?
+                        .parse::<u32>()
+                        .ok()
+                })
+                .filter(|pid| agora_platform::process_exists(*pid))
+                .count();
+            if running >= 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the scene's two agents never both ran: {running} running"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         let project = node
             .events
             .events_after(0)

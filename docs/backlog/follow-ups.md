@@ -580,16 +580,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and published under the mesh lock. No repro on 2026-11-30 (64 runs alone, 8 at a time; 24 runs of the whole file, 4 at a time). Left:
   the run hook binding the inbox again (the shell ended, or another run). The failure now prints the files and the shell's events.
 
-- `crates/agora/tests/hub_link.rs` `a_resync_keeps_a_running_agents_shared_board_work` failed once on Ubuntu CI (c88b1564: a `lease_acquire` for `alpha/agent-1` answered `agent.not_found` right after the links came up), passes locally 3/3; and `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592). Both look like a race between a link coming up and the hub knowing the node's agents; reproduce under load before changing either. The same answer came again in the shared scene of `board_calls_during_a_resync_never_free_a_running_agents_work` (tests/hub_link.rs:532, `lease_acquire` for `alpha/agent-2`, CI run 46215902890 on 9a7d2a33, a TUI-only commit; again, the same line, in CI run 46251759674 on df96be61, a test-only commit), 0 of Again in a full `agora` run on blackview (2026-11-30, round 9 of the shared checkout's audit), 5 of 5 alone. Again `a_resync_keeps_a_running_agents_shared_board_work` in a full `agora` run on blackview (2026-12-01, t-601 N3b-1), 3 of 3 alone and the next full run green.
-40 alone on blackview; the node records `AgentStarted` before it answers the start, so look at the resync snapshot under the 16 KiB event cap next.
-No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a time, and the whole file 24 times, 6 at a time beside
-16 busy loops, all green.
-  Traced 2026-12-04 (agora-86, cf7c180df): the lead about the resync snapshot under the 16 KiB event cap does not explain it.
-  Padding the node's log past that test cap before the first link makes the hub resync, and the Restart announcement (420–535
-  bytes per running agent; 1,048 for the scene's 2) reaches the hub with every running agent. The hub's board takes an agent from
-  the running agents of that project in its view, so `agent.not_found` also follows from a project other than the scene's or an
-  agent not yet running there. On a refusal the scene now prints the answer, its project, the hub's alpha agents (running,
-  project), the resync count, the node's retained window and the CheckoutDiscovered projects: read them at the next sighting.
+- `crates/agora-node/tests/agent_spawn.rs` `a_decision_handled_as_the_node_stops_starts_no_helper` failed once on Ubuntu CI (b6305592).
+  It used to share an entry with the hub_link shared-board scene (`agent.not_found`), whose cause was a start through
+  `systemd-run --user --scope` failing at once (fixed in the scene, see its commit); whether this one is the same was not traced.
+  Reproduce under load before changing it.
 
 - `crates/agora/tests/hub_dial.rs` `a_clients_terminal_is_relayed_through_the_hub_with_input_and_close`: 1 in 1 full
   `agora-platform` + `agora-node` + `agora` run on WHITE (Windows, 2026-11-28, 19094f5d + the M2.6 Hello/watch fix, 6 jobs), then 3 of
