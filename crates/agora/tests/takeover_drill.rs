@@ -775,15 +775,25 @@ impl Load {
     }
 }
 
+/// The stream's lags, the feed's lags (ms), and the machine's buffer depths (events).
+type Lags = (Vec<f64>, Vec<f64>, Vec<f64>);
+
 /// When each position was first seen in the hub's file and in the standby's copy, and when each added user reached the copy: polled
 /// read-only every 20 ms (so each lag is known to ±20 ms).
 struct Lag {
     stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<(Vec<f64>, Vec<f64>)>>,
+    thread: Option<JoinHandle<Lags>>,
 }
 
 impl Lag {
-    fn start(hub_db: PathBuf, copy: PathBuf, users: Arc<Mutex<Done>>) -> Lag {
+    /// `node`: a machine (its id and its home) whose buffer is measured: the events the hub stored that the machine has not had
+    /// acknowledged (the hub's highest number for it against the machine's `data/events/ack`).
+    fn start(
+        hub_db: PathBuf,
+        copy: PathBuf,
+        users: Arc<Mutex<Done>>,
+        node: (String, PathBuf),
+    ) -> Lag {
         let stop = Arc::new(AtomicBool::new(false));
         let s = Arc::clone(&stop);
         let thread = std::thread::spawn(move || {
@@ -791,7 +801,7 @@ impl Lag {
             let mut hub_max = one(&hub, "SELECT MAX(pos) FROM events");
             let mut copy_max = one(&cp, "SELECT MAX(pos) FROM events").max(hub_max);
             let mut seen: HashMap<i64, Instant> = HashMap::new();
-            let (mut stream, mut feed) = (Vec::new(), Vec::new());
+            let (mut stream, mut feed, mut depth) = (Vec::new(), Vec::new(), Vec::new());
             let mut reached: std::collections::HashSet<String> = std::collections::HashSet::new();
             while !s.load(Ordering::Relaxed) {
                 let now = Instant::now();
@@ -829,9 +839,26 @@ impl Lag {
                         reached.insert(name);
                     }
                 }
+                let node_ack = std::fs::read(node.1.join("data").join("events").join("ack"))
+                    .ok()
+                    .and_then(|b| {
+                        b.get(..8)
+                            .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+                    });
+                let stored = hub
+                    .query_row(
+                        "SELECT MAX(seq) FROM events WHERE producer = ?1",
+                        [&node.0],
+                        |r| r.get::<_, Option<i64>>(0),
+                    )
+                    .ok()
+                    .flatten();
+                if let (Some(a), Some(s)) = (node_ack, stored) {
+                    depth.push((s as f64 - a as f64).max(0.0));
+                }
                 std::thread::sleep(Duration::from_millis(20).saturating_sub(now.elapsed()));
             }
-            (stream, feed)
+            (stream, feed, depth)
         });
         Lag {
             stop,
@@ -839,7 +866,7 @@ impl Lag {
         }
     }
 
-    fn stop(mut self) -> (Vec<f64>, Vec<f64>) {
+    fn stop(mut self) -> Lags {
         self.stop.store(true, Ordering::Relaxed);
         self.thread.take().unwrap().join().unwrap()
     }
@@ -861,21 +888,26 @@ fn stream_and_feed_lag() {
         let g = d.lock().unwrap();
         (g.hub_db(), g.copy())
     };
-    let lag = Lag::start(hub_db.clone(), copy, Arc::clone(&load.done));
+    let n1 = {
+        let g = d.lock().unwrap();
+        ("n1".to_string(), g.nodes[0].home.clone())
+    };
+    let lag = Lag::start(hub_db.clone(), copy, Arc::clone(&load.done), n1);
     let load_before = load_average();
     let started = Instant::now();
     std::thread::sleep(Duration::from_secs(45));
     let events_during = max(&hub_db, "SELECT COUNT(*) FROM events");
     let done = load.stop();
     std::thread::sleep(Duration::from_secs(7));
-    let (mut stream, mut feed) = lag.stop();
+    let (mut stream, mut feed, mut depth) = lag.stop();
+    let (b50, b99, bmax) = median_p99(&mut depth);
     let secs = started.elapsed().as_secs_f64();
     let (s50, s99, smax) = median_p99(&mut stream);
     let (f50, f99, fmax) = median_p99(&mut feed);
     println!(
         "DRILL lag: {} positions over {secs:.0} s ({:.1}/s; {}); \
          stream median {s50:.0} ms, p99 {s99:.0} ms, slowest {smax:.0} ms; feed ({} users) median {f50:.0} ms, p99 {f99:.0} ms, slowest {fmax:.0} ms; \
-         {events_during} events in the hub; load average {load_before} at the start, {} at the end",
+         {events_during} events in the hub; load average {load_before} at the start, {} at the end; n1's buffer (stored, not yet acknowledged) median {b50:.0}, p99 {b99:.0}, most {bmax:.0} events",
         stream.len(),
         stream.len() as f64 / 45.0,
         done.summary(),

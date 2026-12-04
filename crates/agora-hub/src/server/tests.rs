@@ -1024,6 +1024,259 @@ mod event_writer_tests {
         peering.await.unwrap().unwrap();
     }
 
+    fn last_pos(hub: &Hub) -> u64 {
+        hub.store()
+            .lock()
+            .unwrap()
+            .query_row("SELECT COALESCE(MAX(pos), 0) FROM events", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap() as u64
+    }
+
+    /// No acknowledgement comes within `within` (other frames are passed over).
+    async fn no_ack_within(node: &mut Conn<DuplexStream>, within: Duration) {
+        let end = tokio::time::Instant::now() + within;
+        while let Ok(f) = tokio::time::timeout_at(end, node.recv()).await {
+            let f = f.unwrap().expect("open node link");
+            assert_ne!(
+                (f.stream_id, f.kind),
+                (STREAM_EVENTS, kinds::EVENT_ACK),
+                "acknowledged before a standby held it"
+            );
+        }
+    }
+
+    async fn ack_of(node: &mut Conn<DuplexStream>) -> u64 {
+        loop {
+            let f = recv(node).await;
+            if (f.stream_id, f.kind) == (STREAM_EVENTS, kinds::EVENT_ACK) {
+                return v1::EventAck::decode(f.payload.as_slice())
+                    .unwrap()
+                    .up_to_seq;
+            }
+        }
+    }
+
+    /// ADR-0086 section 2 (t-947 4d-2): while a standby is attached, a machine's events are acknowledged only once a standby holds their
+    /// position; once it does, and once none is attached, at once as before.
+    #[tokio::test]
+    async fn a_machines_acknowledgement_waits_for_an_attached_standby() {
+        use crate::server::replica::Held;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        let r = hub.replication();
+        r.hold_for_test(
+            "standby",
+            Some(Held {
+                pos: last_pos(&hub),
+                flushed: 0,
+            }),
+        );
+        for seq in [1, 2] {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", seq)))
+                .await
+                .unwrap();
+        }
+        no_ack_within(&mut node, Duration::from_millis(400)).await;
+        r.hold_for_test(
+            "standby",
+            Some(Held {
+                pos: last_pos(&hub),
+                flushed: 0,
+            }),
+        );
+        assert_eq!(
+            ack_of(&mut node).await,
+            2,
+            "released once the standby holds it"
+        );
+        // No standby attached any more: acknowledged at once, as a hub without one does.
+        r.hold_for_test("standby", None);
+        node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", 3)))
+            .await
+            .unwrap();
+        assert_eq!(ack_of(&mut node).await, 3);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// Where the hub holds `n`'s event `seq`, once it is stored.
+    async fn stored_at(hub: &Hub, seq: u64) -> u64 {
+        let end = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let pos: Option<i64> = hub
+                .store()
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT pos FROM events WHERE producer = 'n' AND seq = ?1",
+                    [seq as i64],
+                    |r| r.get(0),
+                )
+                .ok();
+            if let Some(p) = pos {
+                return p as u64;
+            }
+            assert!(tokio::time::Instant::now() < end, "event {seq} not stored");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    fn standby_at(hub: &Hub, pos: u64) {
+        hub.replication().hold_for_test(
+            "standby",
+            Some(crate::server::replica::Held { pos, flushed: 0 }),
+        );
+    }
+
+    /// One event a batch: sent, then waited for until stored (so the next comes in a batch of its own).
+    async fn send_alone(node: &mut Conn<DuplexStream>, hub: &Hub, seq: u64) -> u64 {
+        node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", seq)))
+            .await
+            .unwrap();
+        stored_at(hub, seq).await
+    }
+
+    /// Batches are released in order and only as far as the standby holds: the first while the second is not held yet (agent-113's
+    /// review of t-947 4d-2).
+    #[tokio::test]
+    async fn a_machines_acknowledgement_is_released_as_far_as_the_standby_holds() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        standby_at(&hub, last_pos(&hub));
+        let first = send_alone(&mut node, &hub, 1).await;
+        let second = send_alone(&mut node, &hub, 2).await;
+        assert!(second > first);
+        no_ack_within(&mut node, Duration::from_millis(300)).await;
+        standby_at(&hub, first);
+        assert_eq!(ack_of(&mut node).await, 1, "the first batch alone");
+        no_ack_within(&mut node, Duration::from_millis(300)).await;
+        standby_at(&hub, second);
+        assert_eq!(ack_of(&mut node).await, 2);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// Past 64 batches waiting, the newest are merged: the acknowledgement can come later, never earlier, and the last one names the
+    /// last event.
+    #[tokio::test]
+    async fn waiting_batches_past_the_limit_are_merged_and_only_ever_acknowledged_later() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        standby_at(&hub, last_pos(&hub));
+        let mut at = Vec::new();
+        for seq in 1..=70 {
+            at.push(send_alone(&mut node, &hub, seq).await);
+        }
+        no_ack_within(&mut node, Duration::from_millis(300)).await;
+        // Held as far as event 10: acknowledged as far as 10.
+        standby_at(&hub, at[9]);
+        assert_eq!(ack_of(&mut node).await, 10);
+        // Held as far as event 65: the batches 64..=70 are one now, so no further than 63.
+        standby_at(&hub, at[64]);
+        assert_eq!(
+            ack_of(&mut node).await,
+            63,
+            "merged batches wait for the last of them"
+        );
+        no_ack_within(&mut node, Duration::from_millis(300)).await;
+        standby_at(&hub, at[69]);
+        assert_eq!(ack_of(&mut node).await, 70);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// A standby detached while it holds acknowledgements back: they go at once.
+    #[tokio::test]
+    async fn a_standby_detached_while_acknowledgements_wait_releases_them() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        standby_at(&hub, last_pos(&hub));
+        send_alone(&mut node, &hub, 1).await;
+        send_alone(&mut node, &hub, 2).await;
+        no_ack_within(&mut node, Duration::from_millis(300)).await;
+        hub.replication().hold_for_test("standby", None);
+        assert_eq!(ack_of(&mut node).await, 2);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// Events sent again after a reconnect (held already) while a standby is behind them: acknowledged only once it holds where they
+    /// are held.
+    #[tokio::test]
+    async fn events_sent_again_wait_for_the_standby_to_hold_where_they_are() {
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        let before = last_pos(&hub);
+        send_alone(&mut node, &hub, 1).await;
+        let second = send_alone(&mut node, &hub, 2).await;
+        assert_eq!(ack_of(&mut node).await, 2, "no standby yet: at once");
+        node.close().await;
+        link.await.unwrap().unwrap();
+        // The machine dials again and sends 1 and 2 again (it did not get the acknowledgement, say); a standby is attached, behind them.
+        standby_at(&hub, before);
+        let (mut node, link) = connect(&hub, "n").await;
+        for seq in [1, 2] {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, online("n", seq)))
+                .await
+                .unwrap();
+        }
+        no_ack_within(&mut node, Duration::from_millis(400)).await;
+        standby_at(&hub, second);
+        assert_eq!(ack_of(&mut node).await, 2);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
+    /// The hub dies while it holds a machine's acknowledgement back for a standby: nothing is lost. The machine keeps what was not
+    /// acknowledged and sends it to the next hub (here one that holds none of it, as a standby's copy that never got it), which takes it.
+    #[tokio::test]
+    async fn events_held_back_from_the_acknowledgement_reach_the_next_hub() {
+        use crate::server::replica::Held;
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&hub, "n").await;
+        hub.replication().hold_for_test(
+            "standby",
+            Some(Held {
+                pos: last_pos(&hub),
+                flushed: 0,
+            }),
+        );
+        let buffered: Vec<Vec<u8>> = (1..=3).map(|seq| online("n", seq)).collect();
+        for e in &buffered {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, e.clone()))
+                .await
+                .unwrap();
+        }
+        no_ack_within(&mut node, Duration::from_millis(400)).await;
+        // The hub dies: its link ends without a word.
+        link.abort();
+        drop(node);
+        // The next hub (the standby's copy, which never got these): asked from 1, it takes the machine's buffer.
+        let next = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let (mut node, link) = connect(&next, "n").await;
+        for e in &buffered {
+            node.send(&frame(STREAM_EVENTS, kinds::EVENT, e.clone()))
+                .await
+                .unwrap();
+        }
+        assert_eq!(ack_of(&mut node).await, 3, "every buffered event taken");
+        let held: i64 = next
+            .store()
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE producer = 'n' AND seq BETWEEN 1 AND 3",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(held, 3);
+        node.close().await;
+        link.await.unwrap().unwrap();
+    }
+
     #[tokio::test]
     async fn a_batch_preserves_gap_replies_and_resync_control_frames() {
         let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());

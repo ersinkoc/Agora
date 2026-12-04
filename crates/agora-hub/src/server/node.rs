@@ -350,6 +350,9 @@ where
 #[derive(Default)]
 pub(super) struct PersistedEvents {
     pub(super) acked: Option<u64>,
+    /// The highest log position among the batch's events (an event held already: where it is held), for the acknowledgement that
+    /// waits for a standby (t-947 4d-2).
+    pub(super) pos: u64,
     pub(super) count: u32,
     pub(super) gap: Option<(u64, VecDeque<Vec<u8>>)>,
 }
@@ -416,11 +419,18 @@ pub(super) fn persist_events(
     mut batch: VecDeque<Vec<u8>>,
 ) -> Result<PersistedEvents, ServeError> {
     let mut persisted = PersistedEvents::default();
+    // The highest number among the batch's events held already: where it is held is looked up once, after the loop.
+    let mut duplicate: Option<u64> = None;
     while let Some(payload) = batch.pop_front() {
         match persist_event(hub, session, &payload)? {
-            Ingest::Applied { acked, .. }
-            | Ingest::Resynced { acked, .. }
-            | Ingest::Duplicate { acked } => {
+            Ingest::Applied { acked, pos } | Ingest::Resynced { acked, pos, .. } => {
+                persisted.acked = Some(acked);
+                persisted.pos = persisted.pos.max(pos);
+                persisted.count += 1;
+            }
+            Ingest::Duplicate { acked } => {
+                // Held already, maybe not yet on a standby (sent again after a reconnect): acknowledged once a standby holds where.
+                duplicate = Some(duplicate.map_or(acked, |d| d.max(acked)));
                 persisted.acked = Some(acked);
                 persisted.count += 1;
             }
@@ -431,7 +441,31 @@ pub(super) fn persist_events(
             }
         }
     }
+    if let Some(seq) = duplicate {
+        persisted.pos = persisted.pos.max(held_at(hub, session.producer(), seq)?);
+    }
     Ok(persisted)
+}
+
+/// The most stored-but-unacknowledged batches a node connection keeps apart (t-947 4d-2); past it the newest are merged.
+const PENDING_ACKS: usize = 64;
+
+/// Where the hub holds `producer`'s event `seq`: 0 only when no row has it (retention removed it, long since on any standby); any
+/// other failure is an error, never an acknowledgement given early (agent-113's review).
+fn held_at(hub: &Hub, producer: &str, seq: u64) -> Result<u64, StoreError> {
+    let seq = i64::try_from(seq).map_err(|_| StoreError(format!("seq {seq} out of range")))?;
+    let conn = hub.store().lock()?;
+    match conn.query_row(
+        "SELECT pos FROM events WHERE producer = ?1 AND seq = ?2",
+        rusqlite::params![producer, seq],
+        |r| r.get::<_, i64>(0),
+    ) {
+        Ok(p) => {
+            u64::try_from(p).map_err(|_| StoreError(format!("event position {p} out of range")))
+        }
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(0),
+        Err(e) => Err(e.into()),
+    }
 }
 
 pub(super) fn persist_event(
@@ -543,7 +577,11 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     // Every frame from the node counts as a sign of life; an idle node sends its pings (every 10 s; 15 s before ADR-0070).
-    let mut acked: Option<u64> = None; // highest contiguous seq not yet acknowledged
+    // What is stored and not yet acknowledged, one entry per batch: (the highest contiguous seq, the highest position). While a standby
+    // is attached, an event is acknowledged only once a standby holds its position (ADR-0086 section 2, t-947 4d-2): until then it stays
+    // in the machine's buffer, which keeps working and replays it to whichever hub it reaches next. Bounded: past
+    // `PENDING_ACKS` entries the newest are merged (a later acknowledgement, never an earlier one). Allocated once per connection.
+    let mut pending: VecDeque<(u64, u64)> = VecDeque::with_capacity(PENDING_ACKS);
     let mut since_ack = 0u32;
     let mut frames = NodeFrames::default();
     // Commands sent to this node and not yet answered, by the request id the hub chose.
@@ -600,12 +638,24 @@ where
                 *last_heard = tokio::time::Instant::now();
                 match (f.stream_id, f.kind) {
                     (STREAM_EVENTS, kinds::EVENT) => {
-                        let limit = WRITE_BATCH.min((ACK_BATCH - since_ack) as usize);
+                        // Batches of up to `WRITE_BATCH`, smaller only to reach the next acknowledgement; while acknowledgements wait
+                        // for a standby (`since_ack` past `ACK_BATCH`), whole batches (agent-113's review: not one event each).
+                        let limit = if since_ack >= ACK_BATCH {
+                            WRITE_BATCH
+                        } else {
+                            WRITE_BATCH.min((ACK_BATCH - since_ack) as usize)
+                        };
                         let batch = frames.batch(conn, f.payload, limit);
                         let persisted = events.write(hub, batch).await?;
-                        if persisted.acked.is_some() {
-                            acked = persisted.acked;
-                            since_ack += persisted.count;
+                        if let Some(seq) = persisted.acked {
+                            let full = pending.len() >= PENDING_ACKS;
+                            match pending.back_mut() {
+                                Some(last) if full => {
+                                    *last = (last.0.max(seq), last.1.max(persisted.pos));
+                                }
+                                _ => pending.push_back((seq, persisted.pos)),
+                            }
+                            since_ack = since_ack.saturating_add(persisted.count);
                         }
                         // Not the next event: tell the node where to start again (nothing was stored).
                         if let Some((expected, mut remaining)) = persisted.gap {
@@ -676,8 +726,19 @@ where
             Ok(Err(e)) => return Err(e.into()),
             Err(_) => idle = true,
         }
-        if let Some(a) = acked {
-            if idle || since_ack >= ACK_BATCH {
+        if !pending.is_empty() && (idle || since_ack >= ACK_BATCH) {
+            // Without a standby attached, everything stored (as before); with one, what a standby holds. An idle link looks again
+            // every `ACK_IDLE`.
+            let held = hub.replication().held_pos();
+            let mut up_to = None;
+            while let Some(&(seq, pos)) = pending.front() {
+                if held.is_some_and(|h| pos > h) {
+                    break;
+                }
+                up_to = Some(seq);
+                pending.pop_front();
+            }
+            if let Some(a) = up_to {
                 let ack = v1::EventAck { up_to_seq: a };
                 put(
                     conn,
@@ -685,7 +746,6 @@ where
                     silence,
                 )
                 .await?;
-                acked = None;
                 since_ack = 0;
             }
         }

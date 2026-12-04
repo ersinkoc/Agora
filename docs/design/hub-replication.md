@@ -144,7 +144,9 @@ machine, endorsement), a device removal and an approval decision as done only af
 that carries it, waiting at most **2 s**; then it answers anyway and writes "not replicated" to the audit. Without a standby nothing
 changes. The wait is on the request's own task, never on the store's lock or the node loop.
 
-**Acknowledgements to machines follow replication.** While a standby is attached, the hub acknowledges a machine's events only up to
+**Acknowledgements to machines follow replication** (built, t-947 4d-2: `server/node.rs`; each connection keeps one entry per stored
+batch, at most 64, the newest merged past that; an idle link looks again every 50 ms; a resend already held waits for where it is held;
+the drill measured a machine's buffer at median 1, p99 11, at most 16 events at 56 positions/s). While a standby is attached, the hub acknowledges a machine's events only up to
 the highest `seq` whose stored `pos` the standby acknowledged (per connection, a small queue of `(seq, pos)` since the last ack,
 `server/node.rs`). So an event a machine produced is always on the standby or still in that machine's buffer: **node-produced events
 lose nothing** in a takeover. The cost is a machine's buffer holding up to the replication lag; the drill measures it.
@@ -435,7 +437,7 @@ Accepted section stays as it is until then:
    - 4d-1: the hub's replication state (which standbys are attached and what they acknowledged), a flush that runs a round at once, a
      feed round that reads no table when nothing was committed, and `ReplicaTable.round_last` (a round counts as applied only once its
      last frame is committed);
-   - 4d-2: a machine's acknowledgements wait for a standby;
+   - 4d-2: a machine's acknowledgements wait for a standby (built);
    - 4d-3: a security change completes once a standby holds it;
    - 4d-4: the window says the standby is behind (schema first).
 7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).

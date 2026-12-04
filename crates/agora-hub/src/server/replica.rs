@@ -164,8 +164,6 @@ impl Replication {
         !self.held.borrow().is_empty()
     }
 
-    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
-    #[allow(dead_code)]
     /// The highest position an attached standby acknowledged; `None` without one.
     pub fn held_pos(&self) -> Option<u64> {
         self.held.borrow().values().map(|h| h.pos).max()
@@ -229,6 +227,14 @@ impl Replication {
         })
         .await;
         waited.unwrap_or(Waited::TimedOut)
+    }
+}
+
+#[cfg(test)]
+impl Replication {
+    /// Tests: a standby's entry as if it acknowledged `held` (`None`: gone), without a conversation.
+    pub(crate) fn hold_for_test(&self, node: &str, held: Option<Held>) {
+        self.set(node, held);
     }
 }
 
