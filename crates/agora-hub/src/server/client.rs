@@ -664,11 +664,14 @@ fn fit_legacy_local_tasks(
 }
 
 #[derive(Default)]
-struct LegacyTasks(std::collections::BTreeSet<(String, String, String)>);
+struct LegacyTasks {
+    review: std::collections::BTreeSet<(String, String, String)>,
+    raw: std::collections::BTreeMap<String, String>,
+}
 
 impl LegacyTasks {
-    fn reset(&mut self, view: &View) {
-        self.0 = view
+    fn reset_review(&mut self, view: &View) {
+        self.review = view
             .shown()
             .local_boards
             .iter()
@@ -690,23 +693,68 @@ impl LegacyTasks {
         let writer = &event.producer_id;
         let project = agora_core::fold_project_id(&change.project_id);
         if change.state() == v1::LocalTaskBoardState::Promoted {
-            let before = self.0.len();
-            self.0
+            let before = self.review.len();
+            self.review
                 .retain(|(node, p, _)| node != writer || p != project.as_ref());
-            return self.0.len() != before;
+            return self.review.len() != before;
         }
         match &change.task {
             Some(Task::Upsert(row)) => {
-                self.0
+                self.review
                     .insert((writer.clone(), project.into_owned(), row.task_id.clone()));
                 false
             }
             Some(Task::RemoveTaskId(task)) => {
-                self.0
+                self.review
                     .remove(&(writer.clone(), project.into_owned(), task.clone()))
             }
             None => false,
         }
+    }
+    fn reset_raw(&mut self, view: &View, snapshot: &v1::Snapshot, overflow: &[v1::Event]) {
+        let in_snapshot = snapshot
+            .tasks
+            .iter()
+            .filter(|row| row.local_board_node_id.is_empty())
+            .map(|row| (&row.project_id, &row.task_id));
+        let after_snapshot = overflow
+            .iter()
+            .filter_map(|event| match event.body.as_ref() {
+                Some(v1::event::Body::TaskChanged(row)) => Some((&row.project_id, &row.task_id)),
+                _ => None,
+            });
+        self.raw = in_snapshot
+            .chain(after_snapshot)
+            .filter_map(|(project, task)| {
+                let key = format!("{project}/{task}");
+                let row = view.tasks.get(&key)?;
+                if row.done {
+                    return None;
+                }
+                let writer = row.legacy_writer.clone()?;
+                Some((key, writer))
+            })
+            .collect();
+    }
+
+    fn record_raw_change(&mut self, event: &v1::Event) {
+        let Some(v1::event::Body::TaskChanged(row)) = &event.body else {
+            return;
+        };
+        let project = agora_core::fold_project_id(&row.project_id);
+        let key = format!("{project}/{}", row.task_id);
+        if row.done || event.producer_id == crate::ca::RESERVED_HUB_ID {
+            self.raw.remove(&key);
+        } else {
+            self.raw.insert(key, event.producer_id.clone());
+        }
+    }
+
+    fn saw_raw_card(&self, retirement: &v1::LegacyTaskRetired) -> bool {
+        let project = agora_core::fold_project_id(&retirement.project_id);
+        self.raw
+            .get(&format!("{project}/{}", retirement.source_task_id))
+            == Some(&retirement.source_node_id)
     }
 }
 
@@ -716,7 +764,8 @@ async fn send_window_snapshot<S>(
     view: &View,
     pos: u64,
     hub_local: Option<&str>,
-    legacy_tasks: Option<&mut LegacyTasks>,
+    local_review_boards: bool,
+    legacy_tasks: &mut LegacyTasks,
 ) -> Result<Option<crate::scope::Scope>, ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -727,10 +776,9 @@ where
         .map(|projects| crate::scope::Scope::from_view(projects.clone(), view));
     let cut = scope.as_ref().map(|scope| scope.filter_view(view));
     let owner = current.role == crate::users::Role::Owner;
-    let local_review_boards = legacy_tasks.is_none();
     let scoped_view = cut.as_ref().unwrap_or(view);
-    if let Some(tasks) = legacy_tasks {
-        tasks.reset(scoped_view);
+    if !local_review_boards {
+        legacy_tasks.reset_review(scoped_view);
     }
     let (body, overflow) = fitted_window_snapshot(
         scoped_view,
@@ -739,6 +787,7 @@ where
         hub_local,
         local_review_boards,
     );
+    legacy_tasks.reset_raw(scoped_view, &body, &overflow);
     conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
         .await?;
     // G020: what did not fit follows at the snapshot's position, from the same view.
@@ -790,10 +839,17 @@ async fn send_window_event<S>(
     delivered: &crate::hub::Delivered,
     access: &crate::users::Access,
     local_review_boards: bool,
+    legacy_tasks: &mut LegacyTasks,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    if matches!(
+        delivered.event.body,
+        Some(v1::event::Body::LegacyTaskRetired(_))
+    ) {
+        return Ok(());
+    }
     if !local_review_boards {
         if let Some(v1::event::Body::LocalTaskBoardChanged(change)) = &delivered.event.body {
             if let Some(v1::local_task_board_changed::Task::Upsert(row)) = &change.task {
@@ -816,6 +872,9 @@ where
         }
     }
     let owner = access.role == crate::users::Role::Owner;
+    if hub.shadows_local_task(&delivered.event) {
+        return Ok(());
+    }
     send_shown(
         conn,
         hub,
@@ -824,7 +883,9 @@ where
         owner && access.projects.is_none(),
         &access.user,
     )
-    .await
+    .await?;
+    legacy_tasks.record_raw_change(&delivered.event);
+    Ok(())
 }
 
 /// Keep the writer distinct from the project and task ID, both in the
@@ -1031,14 +1092,17 @@ where
     };
     // A legacy cursor cannot say which local presentation IDs the window knows.
     // Once this hub has projected a local board, a legacy reconnect starts afresh.
+    // A resumed window needs a snapshot to establish which still-open legacy cards it can retire.
     let fresh = restricted
-        || (!sub.local_review_boards && after_pos.is_some() && hub.has_local_review_projection());
+        || (after_pos.is_some()
+            && (hub.has_open_legacy_tasks()
+                || (!sub.local_review_boards && hub.has_local_review_projection())));
     let mut subscription = hub.subscribe(if fresh { None } else { after_pos })?;
     // Taken out of the subscription, which lives as long as the connection, and dropped once it is sent: the view it holds shares the
     // hub's message rings (ADR-0103), and a window that kept it would keep messages the hub has since let go, and make the hub copy the
     // rings at its next message.
     let snapshot = subscription.snapshot.take();
-    let mut legacy_tasks = (!sub.local_review_boards).then(LegacyTasks::default);
+    let mut legacy_tasks = LegacyTasks::default();
     let mut scope = None;
     let mut last_pos = sub.after_pos.unwrap_or(0);
     if let Some((view, pos)) = snapshot {
@@ -1048,7 +1112,8 @@ where
             &view,
             pos,
             hub_local.as_deref(),
-            legacy_tasks.as_mut(),
+            sub.local_review_boards,
+            &mut legacy_tasks,
         )
         .await?;
         last_pos = pos;
@@ -1059,13 +1124,18 @@ where
     let mut refresh_at = None;
     let mut pending_adoption = false;
     for d in &subscription.backlog {
-        if legacy_tasks
-            .as_mut()
-            .is_some_and(|tasks| tasks.observe(&d.event))
-        {
+        if !sub.local_review_boards && legacy_tasks.observe(&d.event) {
             refresh_at.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(1));
         }
-        send_window_event(&mut conn, hub, d, &current, sub.local_review_boards).await?;
+        send_window_event(
+            &mut conn,
+            hub,
+            d,
+            &current,
+            sub.local_review_boards,
+            &mut legacy_tasks,
+        )
+        .await?;
         last_pos = last_pos.max(d.pos);
     }
     let mut checked = tokio::time::Instant::now();
@@ -1126,6 +1196,10 @@ where
                                     &change.project_id,
                                     snapshot_pos,
                                 ),
+                            Some(v1::event::Body::LegacyTaskRetired(retirement)) => {
+                                d.event.producer_id == crate::ca::RESERVED_HUB_ID
+                                    && legacy_tasks.saw_raw_card(retirement)
+                            }
                             _ => false,
                         };
                         if adoption {
@@ -1137,16 +1211,20 @@ where
                             });
                             break;
                         }
-                        if legacy_tasks
-                            .as_mut()
-                            .is_some_and(|tasks| tasks.observe(&d.event))
-                        {
+                        if !sub.local_review_boards && legacy_tasks.observe(&d.event) {
                             refresh_at.get_or_insert_with(|| {
                                 tokio::time::Instant::now() + Duration::from_secs(1)
                             });
                         }
-                        send_window_event(&mut conn, hub, &d, &current, sub.local_review_boards)
-                            .await?;
+                        send_window_event(
+                            &mut conn,
+                            hub,
+                            &d,
+                            &current,
+                            sub.local_review_boards,
+                            &mut legacy_tasks,
+                        )
+                        .await?;
                         last_pos = last_pos.max(d.pos);
                     }
                 }
@@ -1170,7 +1248,8 @@ where
                 &view,
                 pos,
                 hub_local.as_deref(),
-                legacy_tasks.as_mut(),
+                sub.local_review_boards,
+                &mut legacy_tasks,
             )
             .await?;
             last_pos = pos;
@@ -1304,6 +1383,112 @@ mod local_board_snapshot_tests {
             .await
             .expect("window frame timed out")
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_imported_legacy_card_is_replaced_in_both_window_streams() {
+        use crate::session::NodeSession;
+        use crate::store::SqliteStore;
+        use std::sync::Arc;
+        use v1::event::Body;
+
+        let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+        let support = Support {
+            generations: vec![1],
+            capabilities: Vec::new(),
+            required: Vec::new(),
+        };
+        let mut node = NodeSession::new(hub.store(), "writer", &support);
+        node.hello(
+            &v1::Hello {
+                role: v1::Role::Node as i32,
+                protocol_generations: vec![1],
+                ..Default::default()
+            },
+            0,
+        )
+        .unwrap();
+        node.resume(&v1::Resume::default()).unwrap();
+        hub.ingest(
+            &mut node,
+            &v1::Event {
+                producer_id: "writer".into(),
+                seq: 1,
+                body: Some(Body::TaskChanged(v1::TaskChanged {
+                    project_id: "p".into(),
+                    task_id: "t-40".into(),
+                    title: "Local card".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        )
+        .unwrap();
+
+        let mut windows = Vec::new();
+        for modern in [false, true] {
+            let mut window = connect_window(
+                Arc::clone(&hub),
+                v1::Subscribe {
+                    local_review_boards: modern,
+                    ..Default::default()
+                },
+            )
+            .await;
+            let frame = next_window_frame(&mut window).await.unwrap();
+            assert_eq!(frame.kind, kinds::SNAPSHOT);
+            let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+            assert_eq!(snapshot.tasks.len(), 1);
+            assert_eq!(snapshot.tasks[0].task_id, "t-40");
+            windows.push(window);
+        }
+
+        hub.board_joined(
+            "writer",
+            "p",
+            &v1::BoardJoinResult {
+                tasks: vec![v1::BoardJoinTask {
+                    task_id: "t-40".into(),
+                    title: "Local card".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            1000,
+        );
+        for window in &mut windows {
+            let frame = next_window_frame(window).await.unwrap();
+            assert_eq!(frame.kind, kinds::SNAPSHOT);
+            let snapshot = v1::Snapshot::decode(frame.payload.as_slice()).unwrap();
+            assert_eq!(snapshot.tasks.len(), 1);
+            assert_eq!(snapshot.tasks[0].task_id, "t-1");
+            assert_eq!(snapshot.tasks[0].title, "Local card");
+        }
+
+        // The BoardJoin result can arrive before the published local row. A window that never saw it gets an ordinary update.
+        hub.board_joined(
+            "writer",
+            "p",
+            &v1::BoardJoinResult {
+                tasks: vec![v1::BoardJoinTask {
+                    task_id: "t-90".into(),
+                    title: "Unseen local card".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            1001,
+        );
+        for window in &mut windows {
+            let frame = next_window_frame(window).await.unwrap();
+            assert_eq!(frame.kind, kinds::POSITIONED_EVENT);
+            let event = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+            assert!(
+                matches!(event.event.and_then(|event| event.body), Some(Body::TaskChanged(row))
+                if row.task_id == "t-2" && row.title == "Unseen local card")
+            );
+        }
     }
 
     #[tokio::test]

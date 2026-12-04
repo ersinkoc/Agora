@@ -727,9 +727,6 @@ where
     {
         return Ok(());
     }
-    if hub.shadows_local_task(&d.event) {
-        return Ok(());
-    }
     if !owner_window && owner_window_only(&d.event) {
         return Ok(());
     }

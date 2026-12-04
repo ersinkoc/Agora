@@ -1837,6 +1837,7 @@ impl Boards {
             }
         }
         let running: BTreeSet<AgentId> = mesh.agent_ids().into_iter().collect();
+        let mut retirements = Vec::new();
         for t in work.tasks.iter().take(MAX_JOIN_TASKS) {
             let (title, detail) = (cut(&t.title, max_title), cut(&t.detail, max_text));
             // The node already let the task go, so it must land: when its creator is not running (it ended, or the hub has not
@@ -1848,9 +1849,30 @@ impl Boards {
                 Self::board_agent(mesh, project);
                 AgentId::new(BOARD_AGENT)
             };
+            // A shared id must not take the projection key of another local card, including a Done card.
+            let Some(next) = (mesh.next_id()..=u64::MAX)
+                .find(|id| !view.tasks.contains_key(&format!("{project}/t-{id}")))
+            else {
+                continue;
+            };
+            mesh.import_tasks(next, &[]);
             let Ok(id) = mesh.task_create(&creator, title, detail, &[]) else {
                 continue;
             };
+            if !t.task_id.is_empty()
+                && t.task_id.len() <= 128
+                && !t.task_id.contains('/')
+                && !t.task_id.chars().any(char::is_control)
+            {
+                retirements.push(Body::LegacyTaskRetired(
+                    agora_protocol::v1::LegacyTaskRetired {
+                        project_id: project.to_owned(),
+                        source_node_id: node.to_owned(),
+                        source_task_id: t.task_id.clone(),
+                        shared_task_id: id.as_str().to_owned(),
+                    },
+                ));
+            }
             let owner = AgentId::new(format!("{node}/{}", t.owner_agent_id));
             // A task whose owner ended is open on the board, as it would be after any agent ends.
             let told = if !t.owner_agent_id.is_empty() && running.contains(&owner) {
@@ -1866,7 +1888,9 @@ impl Boards {
                 ));
             }
         }
-        (mesh.take_events(), notices)
+        // The hub stores the retirement and the replacement together. Windows see the retirement first and refresh once.
+        retirements.extend(mesh.take_events());
+        (retirements, notices)
     }
 }
 

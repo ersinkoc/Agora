@@ -442,6 +442,7 @@ impl Scope {
             Body::LeaseReleased(e) => self.agent_visible(node, &e.agent_id),
             // The shared board spans machines, so no single grant covers it.
             Body::TaskChanged(_)
+            | Body::LegacyTaskRetired(_)
             | Body::TaskHandoffDeliveryChanged(_)
             | Body::TaskReviewChanged(_)
             | Body::TaskReviewEnabled(_)

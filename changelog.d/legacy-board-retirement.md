@@ -1,0 +1,1 @@
+- The task board removes the old local cards when their tasks move to a shared board.

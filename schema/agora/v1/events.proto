@@ -107,6 +107,7 @@ message Event {
     // ADR-0086 Amendment B (t-947): the owner gave or withdrew a machine's standby grant (producer `hub`); the owner's full windows only.
     // 119 is reserved for ADR-0148.
     StandbyGrantChanged standby_grant_changed = 120;
+    LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -532,6 +533,14 @@ message TaskChanged {
   string title = 3;
   string claimed_by_agent_id = 4;
   bool done = 5;
+}
+
+// ADR-0039 Amendment C: recorded with the shared task that imported this writer's legacy card.
+message LegacyTaskRetired {
+  string project_id = 1;
+  string source_node_id = 2;
+  string source_task_id = 3;
+  string shared_task_id = 4;
 }
 
 // ADR-0095: written by the node that sent the prompt, after the claim and the send. The task's own move is `TaskChanged` as before.

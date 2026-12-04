@@ -279,6 +279,7 @@ impl Hub {
                     .observe(std::time::Duration::from_millis(waited));
             }
         }
+        let retired = g.view.is_retired_legacy_event(&d.event);
         let back = g.view.brings_back(&d.event);
         // #1036: whether this fact takes a node offline, for board membership's next look.
         let presence = presence_of(&d.event).map(|node| {
@@ -292,6 +293,10 @@ impl Hub {
             }
         }
         g.pos = d.pos;
+        if retired {
+            // Keep the stored position for replay, but never queue a retired source row to a live window.
+            return;
+        }
         // ADR-0073: a forgotten machine came back. A client that joined while it was hidden holds none of its folders or agents, and
         // no event will say them again; every client is let go, reconnects from its position and, being before this one, gets a
         // snapshot (see `subscribe_within`).
@@ -346,6 +351,14 @@ impl Hub {
 
     pub(crate) fn has_local_review_projection(&self) -> bool {
         !self.lock().view.local_boards.is_empty()
+    }
+
+    pub(crate) fn has_open_legacy_tasks(&self) -> bool {
+        self.lock()
+            .view
+            .tasks
+            .values()
+            .any(|row| row.legacy_writer.is_some() && !row.done)
     }
 
     pub(crate) fn local_board_adopted_after(

@@ -325,6 +325,10 @@ pub struct TaskView {
 pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
     pub tasks: BTreeMap<String, TaskView>,
+    /// Retired legacy keys by writer for the current source run.
+    pub(crate) legacy_retirements: Arc<LegacyRetirements>,
+    /// Cards sharing a legacy presentation key, oldest replacement first. Most keys need no alternate row.
+    pub(crate) legacy_shadowed: Arc<BTreeMap<String, Vec<TaskView>>>,
     /// Node-local rows keyed by (authenticated writer, project), then by task ID.
     pub(crate) local_boards: Arc<BTreeMap<(String, String), Arc<local_boards::LocalBoardView>>>,
     pub(crate) github: Arc<BTreeMap<(String, String), agora_protocol::v1::GitHubStateReported>>,
@@ -369,7 +373,7 @@ pub struct View {
     /// ADR-0073: the position of the latest event that brought a forgotten machine back. A client that last saw an earlier position
     /// may not hold that machine's records (it joined while they were hidden), so it is given a snapshot, not a replay.
     pub remembered_at: u64,
-    /// A legacy node-origin row was replaced by the corresponding writer-scoped card.
+    /// The last position at which a legacy row was adopted by its writer or retired by the hub.
     pub(crate) local_board_adopted_at: u64,
     /// History stored before the session refused cross-node records holds some (T19). The view reads them safely, but a client that
     /// was connected then may have applied one, and replaying the stored bodies would hand them to a client that did not. So a
@@ -389,6 +393,8 @@ pub struct View {
     /// so every board it stored is found ([`View::spellings_of`]). The view itself holds folded ids only.
     pub spellings: BTreeMap<String, String>,
 }
+
+type LegacyRetirements = BTreeMap<String, BTreeSet<String>>;
 
 /// ADR-0115: the project id an event carries, if it carries one.
 fn project_id_of(body: &Body) -> Option<&String> {
@@ -645,6 +651,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
+        Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
         Body::ShareItemRefused(e) => &e.node_id,
@@ -975,7 +982,7 @@ impl View {
         out
     }
 
-    /// Once a Review-enabled board owns a row, a node-local task with a reused id cannot replace it.
+    /// A node-local event cannot replace an authoritative shared row or an adopted Review row.
     pub(crate) fn shadows_local_task(&self, event: &Event) -> bool {
         let Some(Body::TaskChanged(task)) = &event.body else {
             return false;
@@ -993,10 +1000,89 @@ impl View {
         }
         self.tasks
             .get(&format!("{project}/{}", task.task_id))
-            .is_some_and(|t| {
-                t.board_revision.is_some()
-                    && (self.review_projects.contains(project.as_ref()) || t.anchor.is_some())
+            .is_some_and(|row| row.board_revision.is_some() && row.legacy_writer.is_none())
+    }
+
+    pub(crate) fn is_retired_legacy_event(&self, event: &Event) -> bool {
+        let Some(Body::TaskChanged(task)) = &event.body else {
+            return false;
+        };
+        self.legacy_retirements
+            .get(&event.producer_id)
+            .is_some_and(|rows| {
+                let project = agora_core::fold_project_id(&task.project_id);
+                rows.contains(&format!("{project}/{}", task.task_id))
             })
+    }
+
+    fn retire_legacy_task(&mut self, retirement: &agora_protocol::v1::LegacyTaskRetired, pos: u64) {
+        let project = agora_core::fold_project_id(&retirement.project_id);
+        let key = format!("{project}/{}", retirement.source_task_id);
+        let source = &retirement.source_node_id;
+        let is_source = |row: &TaskView| row.legacy_writer.as_ref() == Some(source);
+        let shown = self.tasks.get(&key).filter(|row| is_source(row));
+        let hidden = self
+            .legacy_shadowed
+            .get(&key)
+            .and_then(|rows| rows.iter().find(|row| is_source(row)));
+        // The reply can overtake the original node event. Fence the source even if its card is absent or Done.
+        Arc::make_mut(&mut self.legacy_retirements)
+            .entry(source.clone())
+            .or_default()
+            .insert(key.clone());
+        self.local_board_adopted_at = self.local_board_adopted_at.max(pos);
+        if shown.or(hidden).is_some_and(|row| row.done) {
+            return;
+        }
+        let removes_shown = shown.is_some();
+        let mut replacement = None;
+        if self.legacy_shadowed.contains_key(&key) {
+            let shadowed = Arc::make_mut(&mut self.legacy_shadowed);
+            if let Some(rows) = shadowed.get_mut(&key) {
+                rows.retain(|row| !is_source(row));
+                if removes_shown {
+                    // A legacy row adopted by its node's Review board is already represented there.
+                    while let Some(row) = rows.pop() {
+                        if row.legacy_writer.as_ref().is_none_or(|writer| {
+                            !self
+                                .local_boards
+                                .contains_key(&(writer.clone(), row.project_id.clone()))
+                        }) {
+                            replacement = Some(row);
+                            break;
+                        }
+                    }
+                }
+                if rows.is_empty() {
+                    shadowed.remove(&key);
+                }
+            }
+        }
+        if removes_shown {
+            match replacement {
+                Some(row) => {
+                    self.tasks.insert(key.clone(), row);
+                }
+                None => {
+                    self.tasks.remove(&key);
+                }
+            }
+        }
+    }
+
+    fn record_task_row(&mut self, key: String, row: TaskView) {
+        let writer = row.legacy_writer.clone();
+        if let Some(previous) = self
+            .tasks
+            .insert(key.clone(), row)
+            .filter(|previous| previous.legacy_writer != writer)
+        {
+            let history = Arc::make_mut(&mut self.legacy_shadowed)
+                .entry(key)
+                .or_default();
+            history.retain(|previous| previous.legacy_writer != writer);
+            history.push(previous);
+        }
     }
 
     pub fn apply(&mut self, ev: &Event) {
@@ -1004,6 +1090,11 @@ impl View {
     }
 
     fn apply_positioned(&mut self, pos: u64, ev: &Event) {
+        if self.is_retired_legacy_event(ev) {
+            // A reconnect from before this suppressed event needs a snapshot even after the source run ends.
+            self.local_board_adopted_at = self.local_board_adopted_at.max(pos);
+            return;
+        }
         if self.shadows_local_task(ev) {
             return;
         }
@@ -1043,6 +1134,10 @@ impl View {
             // the session refused such events is read the same way.
             Body::NodeOnline(e) => {
                 self.node_starts.insert(producer.to_string(), pos);
+                if self.legacy_retirements.contains_key(producer) {
+                    // This authenticated startup comes after the old run's events in the producer's stream.
+                    Arc::make_mut(&mut self.legacy_retirements).remove(producer);
+                }
                 // t-606: a node's pending sign-ins live in its process only; a start forgets them.
                 let prefix = format!("{producer}/");
                 self.sign_ins.retain(|k, _| !k.starts_with(&prefix));
@@ -1693,6 +1788,11 @@ impl View {
                 }
             }
             Body::TaskPickupEligible(_) | Body::TaskPickedUp(_) => {}
+            Body::LegacyTaskRetired(retirement) => {
+                if producer == RESERVED_HUB_ID {
+                    self.retire_legacy_task(retirement, pos);
+                }
+            }
             Body::TaskChanged(t) => {
                 // The hub's own events (the shared board) already carry `<node>/<agent>`; a node's carry its local ids.
                 let owner = match (
@@ -1713,10 +1813,10 @@ impl View {
                     let assigned = producer == RESERVED_HUB_ID && !owner.is_empty() && !t.done && task.owner != owner;
                     if assigned { None } else { task.anchor.clone() }
                 });
-                self.tasks.insert(
+                self.record_task_row(
                     key.clone(),
                     TaskView {
-                        legacy_writer: board_revision.is_none().then(|| producer.to_owned()),
+                        legacy_writer: (producer != RESERVED_HUB_ID).then(|| producer.to_owned()),
                         board_revision,
                         board_position: if producer == RESERVED_HUB_ID { pos } else {
                             self.tasks.get(&key).map_or(0, |task| task.board_position)
@@ -1816,6 +1916,76 @@ mod tests {
     use super::*;
     use crate::store::SqliteStore;
     use agora_protocol::v1::*;
+
+    #[test]
+    fn legacy_retirements_keep_other_writers_and_done_cards_and_bound_late_events() {
+        let mut view = View::default();
+        let row = |writer: &str, seq, key: &str, title: &str, done| Event {
+            producer_id: writer.into(),
+            seq,
+            body: Some(Body::TaskChanged(TaskChanged {
+                project_id: "p".into(),
+                task_id: key.into(),
+                title: title.into(),
+                done,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        let retire = |id: &str| Event {
+            producer_id: RESERVED_HUB_ID.into(),
+            body: Some(Body::LegacyTaskRetired(LegacyTaskRetired {
+                project_id: "p".into(),
+                source_node_id: "alpha".into(),
+                source_task_id: id.into(),
+                shared_task_id: "t-80".into(),
+            })),
+            ..Default::default()
+        };
+        view.apply(&row("beta", 1, "t-40", "other writer", false));
+        view.apply(&row("alpha", 1, "t-40", "legacy source", false));
+        view.apply(&row(
+            RESERVED_HUB_ID,
+            1,
+            "t-41",
+            "existing board card",
+            true,
+        ));
+        view.apply(&row("alpha", 2, "t-41", "legacy source", false));
+        assert_eq!(view.tasks["p/t-41"].title, "existing board card");
+        view.apply(&row("alpha", 3, "t-42", "local history", true));
+        let mut forged = retire("t-40");
+        forged.producer_id = "alpha".into();
+        assert!(is_forged(&forged));
+        view.apply(&forged);
+        assert_eq!(view.tasks["p/t-40"].title, "legacy source");
+
+        for id in ["t-40", "t-41", "t-42", "t-43"] {
+            view.apply(&retire(id));
+        }
+        assert_eq!(view.tasks["p/t-40"].title, "other writer");
+        assert_eq!(view.tasks["p/t-41"].title, "existing board card");
+        assert!(view.tasks["p/t-42"].done);
+        let late = row("alpha", 4, "t-43", "late source", false);
+        view.apply_at(23, &late);
+        view.apply_at(24, &row("alpha", 5, "t-42", "late update", false));
+        assert!(!view.tasks.contains_key("p/t-43"));
+        assert!(view.tasks["p/t-42"].done);
+
+        view.apply(&Event {
+            producer_id: "alpha".into(),
+            seq: 6,
+            body: Some(Body::NodeOnline(NodeOnline::default())),
+            ..Default::default()
+        });
+        assert!(view.legacy_retirements.is_empty());
+        assert_eq!(
+            view.local_board_adopted_at, 24,
+            "replay takes a snapshot past a suppressed event"
+        );
+        view.apply(&row("alpha", 7, "t-43", "new run", false));
+        assert_eq!(view.tasks["p/t-43"].title, "new run");
+    }
 
     /// ADR-0091: a node's plan-limit observation names its own machine, or it is forged; the view keeps nothing of it yet.
     #[test]

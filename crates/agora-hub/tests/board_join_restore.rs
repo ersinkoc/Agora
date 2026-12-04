@@ -4,6 +4,7 @@ use agora_hub::{
     board::{Boards, Verdict},
     hub::Hub,
     projection::View,
+    server::snapshot_of,
     store::{EventStore, SqliteStore},
 };
 use agora_protocol::v1::{self as v1, event::Body};
@@ -69,6 +70,153 @@ fn call(hub: &Hub, node: &str, tool: &str, args: Value) -> (bool, Value) {
         )
         .verdict,
     )
+}
+
+#[test]
+fn a_legacy_board_join_does_not_leave_ghost_cards() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let tasks: Vec<_> = (40..43)
+        .map(|id| v1::BoardJoinTask {
+            task_id: format!("t-{id}"),
+            title: format!("work {id}"),
+            creator_agent_id: "a".into(),
+            ..Default::default()
+        })
+        .collect();
+    let local = tasks.iter().enumerate().map(|(index, task)| v1::Event {
+        producer_id: "alpha".into(),
+        seq: index as u64 + 4,
+        at_ms: 1000,
+        body: Some(Body::TaskChanged(v1::TaskChanged {
+            task_id: task.task_id.clone(),
+            project_id: "p".into(),
+            title: task.title.clone(),
+            ..Default::default()
+        })),
+    });
+    for event in events().into_iter().chain(local) {
+        store
+            .append(
+                &event.producer_id,
+                event.seq,
+                event.at_ms,
+                &event.encode_to_vec(),
+            )
+            .unwrap();
+    }
+    let hub = Hub::open(store).unwrap();
+    let cards = || {
+        let (view, pos) = hub.view();
+        snapshot_of(&view, pos).tasks
+    };
+    let _alpha = hub.node_link_opened("alpha", Vec::new(), 2000).unwrap();
+    assert!(hub.board_membership(2000).is_empty());
+    assert_eq!(cards().len(), 3);
+    let _beta = hub.node_link_opened("beta", Vec::new(), 2001).unwrap();
+    assert_eq!(hub.board_membership(2001).len(), 2);
+    let (_, before_join) = hub.view();
+    hub.board_joined(
+        "alpha",
+        "p",
+        &v1::BoardJoinResult {
+            tasks,
+            leases: Vec::new(),
+        },
+        2001,
+    );
+    hub.board_join_settled("beta", "p");
+
+    let joined = cards();
+    assert_eq!(joined.len(), 3, "{joined:?}");
+    let (failed, listed) = call(&hub, "beta", "task_list", json!({}));
+    assert!(!failed);
+    assert_eq!(listed.as_array().unwrap().len(), 3);
+    let first = joined.iter().find(|row| row.title == "work 40").unwrap();
+    assert_ne!(first.task_id, "t-40");
+    assert!(!call(&hub, "beta", "task_claim", json!({"task_id":first.task_id})).0);
+    assert!(
+        !call(
+            &hub,
+            "beta",
+            "task_complete",
+            json!({"task_id":first.task_id, "summary":"verified"})
+        )
+        .0
+    );
+    let finished = cards();
+    assert_eq!(finished.len(), 3);
+    let matching: Vec<_> = finished
+        .iter()
+        .filter(|row| row.title == "work 40")
+        .collect();
+    assert_eq!(matching.len(), 1);
+    assert!(matching[0].done);
+
+    let (view, pos) = View::rebuild(hub.store()).unwrap();
+    assert_eq!(snapshot_of(&view, pos).tasks, finished);
+    let resumed = hub.subscribe(Some(before_join)).unwrap();
+    let (view, pos) = resumed
+        .snapshot
+        .expect("retirement requires a fresh snapshot");
+    assert_eq!(snapshot_of(&view, pos).tasks, finished);
+}
+
+#[test]
+fn a_legacy_import_keeps_another_writers_done_card_with_the_same_id() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let rows = [
+        ("beta", "local history", true),
+        ("alpha", "moving work", false),
+    ];
+    let local = rows.map(|(writer, title, done)| v1::Event {
+        producer_id: writer.into(),
+        seq: 4,
+        at_ms: 1000,
+        body: Some(Body::TaskChanged(v1::TaskChanged {
+            task_id: "t-1".into(),
+            project_id: "p".into(),
+            title: title.into(),
+            done,
+            ..Default::default()
+        })),
+    });
+    for event in events().into_iter().chain(local) {
+        store
+            .append(
+                &event.producer_id,
+                event.seq,
+                event.at_ms,
+                &event.encode_to_vec(),
+            )
+            .unwrap();
+    }
+    let hub = Hub::open(store).unwrap();
+    let _links =
+        ["alpha", "beta"].map(|node| hub.node_link_opened(node, Vec::new(), 2000).unwrap());
+    hub.board_joined(
+        "alpha",
+        "p",
+        &v1::BoardJoinResult {
+            tasks: vec![v1::BoardJoinTask {
+                task_id: "t-1".into(),
+                title: "moving work".into(),
+                creator_agent_id: "a".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        2001,
+    );
+
+    let (view, pos) = hub.view();
+    let cards = snapshot_of(&view, pos).tasks;
+    assert_eq!(cards.len(), 2);
+    assert!(cards
+        .iter()
+        .any(|row| row.task_id == "t-1" && row.title == "local history" && row.done));
+    assert!(cards
+        .iter()
+        .any(|row| row.task_id == "t-2" && row.title == "moving work" && !row.done));
 }
 
 #[test]

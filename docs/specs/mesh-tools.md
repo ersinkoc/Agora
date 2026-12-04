@@ -544,6 +544,10 @@ first so a refused handoff moves nothing), and cleanup when an agent ends. Limit
 minute per agent, 5 open asks. Every change queues a protocol event for the audit log. The transport (a local socket per agent, `agora mesh stdio`), the injection into each agent's MCP configuration (the manifest's `[mcp]`), routing across nodes (ADR-0031) and the shared board with its persistence (ADR-0039, ADR-0040) are described in the sections above. Not done: delivery fallback to the integration level's input path.
 
 
+After a legacy `BoardJoin` imports a task, the window shows the shared card under its new ID. The original unfinished card is
+retired from the source node's projection in the import transaction. The hub keeps the source node's local Done history
+(ADR-0039 Amendment C).
+
 ### Node-local Review
 
 The machine owner can list project IDs under `board.local_review` in the node's policy, separated by commas.

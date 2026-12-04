@@ -2363,6 +2363,16 @@ their grants with their original IDs. The receipt carries the hub time used to e
 Both ends retain the accepted receipt and the latest refusal per source and project. A fresh attempt
 after refusal waits at least 60 seconds and requires a newer source revision.
 
+### Legacy task retirement (ADR-0039 Amendment C)
+
+The hub records `LegacyTaskRetired` (`Event` 121) in the same transaction as a legacy `BoardJoin` import. It names the project, the
+authenticated source node, the source task ID and the new shared task ID. The hub retires the source node's unfinished local row and
+suppresses late events for that row through the end of the source run. A subsequent run can use the same local ID for a different task.
+The import chooses shared IDs that leave existing local cards reachable under their IDs.
+Windows that showed the retired card replace their board projection from a fresh snapshot at the retirement boundary. Other windows
+receive the shared task update directly. The hub clears the source run's retirements on its next authenticated startup and uses a
+snapshot for a reconnect whose replay would include a suppressed old event.
+
 ### Shared-board Review (ADR-0125)
 
 A hub operator opts in per shared project with `agora hub task-review enable PROJECT_ID`. The hub confirms the opt-in
