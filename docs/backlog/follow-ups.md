@@ -565,23 +565,6 @@ No repro on gmktec-ubuntu either (2026-11-30): the resync tests 36 times, 6 at a
   `Repaint::capture` in `crates/agora-node/src/terminal.rs`. Revisit in an ADR-0100 amendment for stream position and replay,
   wrap-preserving history at the kind 4/live boundary, and the cross-emulator limit.
 
-- `preview::a_connection_carries_bytes_both_ways_unchanged_and_reaches_only_its_port` (tests/preview.rs:570, `accepted == probed + 1`):
-  failed once in CI on ubuntu-latest at a7cb134f (reported by the Windows session, 2026-11-27); later runs on main passed. The count of
-  connections the echo server accepted likely races the node's port probe (a probe that lands after `probed` was read). The same run's
-  `web` job failed at "Install Chromium" (infrastructure).
-
-- `preview::one_connection_over_the_cap_is_answered_then_ended_with_budget` (tests/preview.rs:684): the program observed 33
-  connections against a cap of 32 once on Linux on 2026-11-27. The isolated retry and a second node integration run passed.
-  2026-11-30: neither preview count test failed in 48 runs of the file, 6 at a time. Not the hub re-probe after `REPROBE` (5 s): the
-  test node has no hub CA source, so `is_a_hub` never connects. Unproven candidate for both: the echo listens on an ephemeral port
-  that another test in the process freed, and that test's forward still dials it (one stray accept). If it is seen again, give the echo
-  a port outside the ephemeral range (as `panelcmd`'s `quiet_port`). 2026-11-30 on gmktec-ubuntu: 40 runs of the file, 8 at a time,
-  no failure. The only dial of a freed port in the file is the `not_loopback` open of `silent` (preview.rs:331), and Linux gave a
-  just-freed port to the next `bind(0)` once in 20000 tries there, so a stray dial is unlikely. Another candidate fits both counts:
-  `settled` gives 0 when the probe's accept comes after its 5 s, and that late accept then counts as one more relayed connection.
-  2026-12-03 (t-832 F2290): the stray dial is closed: the `not_loopback` open now uses a quiet port (20000–30000, outside every
-  ephemeral range), which no other test's echo can be given; if either count fails again, only the late-accept candidate is left.
-
 - Windows `control.rs` timing: one more test seen on 0.3.40's main runs, name not recorded (the stuck-write test's 5 s budget is
   now 20 s).
 - t-601 B (deferred): a node that was cut off (`link.unreachable`, macOS Local Network) could say so when it links again (the outage's
