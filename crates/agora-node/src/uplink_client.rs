@@ -80,6 +80,7 @@ pub const CAPABILITIES: &[&str] = &[
     // ADR-0134 decision 4 (M3.10): answers `AgentAccounts` and verifies a launch's account under `directory-action-v5`.
     "agent.accounts",
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
+    agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0150: answers `AgentLastReply` from the agent's own session file.
     agora_protocol::handshake::LAST_REPLY_V1,
     // ADR-0061: verifies the endorsements and revocations the hub carries, and reports `NodeTrustedDevices`.
@@ -2706,6 +2707,11 @@ fn run_local_on(
                 g.revoke(&r.grant_id);
                 return done(Ok(Ok_::Empty(agora_protocol::v1::Empty {})));
             }
+            // ADR-0153: the node control handler verifies the action signature before checking the grant.
+            Some(
+                command_request::Command::AgentPromptBound(_)
+                | command_request::Command::AgentPromptBoundStatus(_),
+            ) => {}
             Some(c) => {
                 if let Err(e) = g.gate(c, now) {
                     return fail(e);
@@ -2746,6 +2752,8 @@ fn run_local_on(
                 | command_request::Command::AgentInstall(_)
                 | command_request::Command::AgentSignIn(_)
                 | command_request::Command::AgentDefaultLogin(_)
+                | command_request::Command::AgentPromptBound(_)
+                | command_request::Command::AgentPromptBoundStatus(_)
         )
     );
     let (attempts, deadline) = match req.command {

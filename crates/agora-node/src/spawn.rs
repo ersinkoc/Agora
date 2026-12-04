@@ -1712,7 +1712,7 @@ impl Helpers for Spawner {
 /// still stand in for it once typed (ADR-0057). Not covered here: a word the input box breaks in its middle reads as two words to the
 /// rules (`Entersend` wrapped after `Enter`), and a marker given only as a regex. For the first, manifest validation makes every
 /// `[[typed]]` rule need a regex (#1150), which sees the rows as they are; the shipped ones need their footer whole on one row.
-fn carries_marker(prompt: &str, markers: &[String]) -> bool {
+pub(crate) fn carries_marker(prompt: &str, markers: &[String]) -> bool {
     let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     // Both with case as written and lowercased: lowercasing is not the same letter by letter everywhere (a final sigma), so the
     // case-kept comparison keeps every match the case-sensitive screen rules can make.

@@ -29,6 +29,7 @@ use crate::launch_options::{LaunchChoice, Refusal, Requested, SkipPermissions};
 use crate::terminal::{TerminalHandle, TerminalOptions};
 
 mod adapter;
+mod bound_input;
 mod config;
 mod helpers;
 mod launch;
@@ -38,6 +39,7 @@ mod sign_in;
 pub use sign_in::{sign_in_terminal_id, SignInRun};
 mod start;
 
+pub(crate) use bound_input::{BoundAdapter, BoundAdapterError, BoundTerminalState};
 pub(crate) use helpers::log_call_failure;
 use helpers::*;
 pub use helpers::{
@@ -45,6 +47,8 @@ pub use helpers::{
     QUOTA_REPORT_RATE, REPORT_RATE, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV,
 };
 use launch::*;
+#[cfg(all(test, unix))]
+pub(crate) use tests::fake_agent_bin;
 
 /// Restart policy for agents that die on their own (crash, non-zero exit, signal). A user stop is never
 /// restarted, and a clean exit (code 0) is a finished agent, not a crash.

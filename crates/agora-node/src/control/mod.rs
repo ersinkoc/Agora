@@ -38,6 +38,10 @@ use crate::supervisor::{
 use crate::terminal::{Output, OutputSubscription, Snapshot};
 
 mod actions;
+mod bound_delivery;
+mod bound_prompt;
+mod bound_receipts;
+mod bound_terminal;
 mod client;
 mod execute;
 mod server;
@@ -94,6 +98,7 @@ pub struct ControlContext {
     pub approvals: Option<Arc<crate::approvals::NodeApprovals>>,
     default_login: Option<crate::accounts::DefaultLoginProbe>,
     pub(crate) local_review_grants: Option<Arc<crate::grants::Grants>>,
+    bound_receipts: bound_receipts::Receipts,
     /// ADR-0150: each live agent's own session files, for `AgentLastReply`. `None`: the command is a missing capability.
     reply_files: Option<Arc<crate::last_reply::ReplyFiles>>,
     github_actions: Option<crate::github::actions::Preparer>,
@@ -191,6 +196,7 @@ impl ControlContext {
             approvals,
             default_login: None,
             local_review_grants: None,
+            bound_receipts: bound_receipts::Receipts::default(),
             reply_files: None,
             chat,
             names: AtomicU64::new(0),

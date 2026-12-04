@@ -24,7 +24,7 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 /// What a node offers that this hub does not agree on yet, so it refuses every command that needs it. Each one names the step that
 /// takes it out of here and adds it to `HUB_CAPABILITIES`.
 #[cfg(test)]
-const NOT_YET_ON_THE_HUB: &[&str] = &[agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1];
+const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -92,6 +92,7 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0134 decision 4 (M3.10)
     "agent.accounts",
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
+    agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0150: the hub routes `AgentLastReply` to nodes that answer it.
     agora_protocol::handshake::LAST_REPLY_V1,
     // ADR-0086 step 2 (M3.9): the hub offers its record to nodes that keep one.

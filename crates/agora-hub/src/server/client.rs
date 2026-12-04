@@ -20,9 +20,8 @@ pub trait ClientAuth {
 /// The protocol generation a window speaks: windows send no `Hello`, and the hub's own is `schema/agora/v1`.
 pub(super) const CLIENT_GENERATION: u32 = 1;
 
-/// ADR-0106: the `Welcome` a window gets first on its connection, naming the role of the person it signed in as. Nothing was negotiated
-/// (a window sends no `Hello`), so it carries no capabilities and no peer id. A hub not in team mode answers for its one person, the
-/// owner ([`ClientAuth::access`]). A hint for the window only: every command is still checked against `access`.
+/// ADR-0106: the `Welcome` a window gets first on its connection, naming the signed-in person's role and available hub features.
+/// A hub outside team mode answers for its owner ([`ClientAuth::access`]). Every command is still checked against `access`.
 pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::Welcome {
     use crate::users::Role;
     let role = match access.role {
@@ -41,6 +40,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_HISTORY_V1.to_owned());
+    if access.role == Role::Owner && access.projects.is_none() {
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1.to_owned());
+    }
     welcome.set_person_role(role);
     welcome
 }

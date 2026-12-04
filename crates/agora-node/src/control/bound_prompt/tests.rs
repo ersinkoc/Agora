@@ -1,0 +1,486 @@
+//! Synthetic PTY and local-control proofs for ADR-0153.
+
+use super::tests::DeviceKey;
+use super::*;
+use crate::approvals::NodeApprovals;
+use crate::grants::{Grants, SignedCommands};
+use crate::supervisor::fake_agent_bin;
+use agora_core::{NodeId, ProjectId};
+use ring::rand::{SecureRandom, SystemRandom};
+use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+use v1::agent_prompt_bound_receipt::State;
+
+const NODE: &str = "fixture-node";
+const TEXT: &str = "Reviewed café\n\tKeep this layout.";
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Fixture {
+    rng: SystemRandom,
+    key: EcdsaKeyPair,
+    directory: Folder,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let rng = SystemRandom::new();
+        let mut id = [0; 8];
+        rng.fill(&mut id).unwrap();
+        let path = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("agora-preview-{}", crate::device_trust::hex(&id)));
+        std::fs::create_dir(&path).unwrap();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap();
+        Self {
+            rng,
+            key,
+            directory: Folder(path),
+        }
+    }
+
+    fn ctx(&self, sup: Arc<Mutex<Supervisor>>) -> Arc<ControlContext> {
+        let approvals = Arc::new(NodeApprovals::new(
+            NODE,
+            Box::new(DeviceKey(self.key.public_key().as_ref().to_vec())),
+        ));
+        let grants = Arc::new(
+            Grants::new(NODE, Arc::clone(&approvals), SignedCommands(Vec::new()))
+                .with_directory_nonce_file(self.directory.0.join("nonces")),
+        );
+        ControlContext::new(
+            sup,
+            Vec::new(),
+            self.directory.0.clone(),
+            NODE.into(),
+            None,
+            None,
+            Some(approvals),
+            Arc::new(crate::chat::ChatBoard::new()),
+        )
+        .with_local_review_grants(grants)
+        .shared()
+    }
+
+    fn terminal(&self, sup: &mut Supervisor, kind: &str, mode: &str) -> (AgentId, PathBuf) {
+        let record = self.directory.0.join(kind);
+        let exe = fake_agent_bin::path_buf();
+        let manifest = format!(
+            r#"
+kind = {kind:?}
+version = "1"
+display_name = "Synthetic composer"
+min_engine = 1
+input_box = '^BEGIN\n>[^\S\n]?((?s:.*?))\nEND$'
+[process]
+launch = [{exe:?}, "--preview-input", {mode:?}, {record:?}]
+[mcp]
+method = "env"
+[mcp.env]
+FIXTURE_ENDPOINT = "{{mcp_command}} mesh stdio"
+[[rules]]
+id = "busy"
+state = "working"
+priority = 2
+region = "bottom_non_empty_lines(12)"
+contains = "BUSY-FIXTURE"
+[[rules]]
+id = "idle"
+state = "idle"
+priority = 1
+region = "bottom_non_empty_lines(12)"
+any = [{{ contains = "READY-FIXTURE" }}, {{ contains = "TYPED-FIXTURE" }}]
+[[ready]]
+id = "ready"
+state = "idle"
+priority = 1
+region = "bottom_non_empty_lines(12)"
+regex = '^READY-FIXTURE\nBEGIN\n>[^\S\n]*\nEND$'
+[[typed]]
+id = "typed"
+state = "idle"
+priority = 1
+region = "bottom_non_empty_lines(12)"
+regex = '^TYPED-FIXTURE\nBEGIN\n>[^\S\n]+\S(?s:.*?)\nEND$'
+all = [{{ contains = "TYPED-FIXTURE" }}]
+"#,
+            exe = exe.to_str().unwrap(),
+            record = record.to_str().unwrap(),
+        );
+        sup.register(agora_adapters::Manifest::parse(&manifest).unwrap());
+        let id = sup
+            .start_in_directory(
+                &StartRequest {
+                    kind: kind.into(),
+                    checkout: self.directory.0.clone(),
+                    worktree_root: self.directory.0.clone(),
+                    name: kind.into(),
+                    base: None,
+                },
+                ProjectId::new(None, &"a".repeat(40)).unwrap(),
+                Instant::now(),
+            )
+            .unwrap();
+        let marker = if mode == "busy" {
+            "BUSY-FIXTURE"
+        } else {
+            "READY-FIXTURE"
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            let terminal = sup.terminal(&id).unwrap();
+            if terminal
+                .snapshot()
+                .lines
+                .iter()
+                .any(|line| line.contains(marker))
+            {
+                assert_eq!(terminal.bracketed_paste(), mode != "unframed");
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "synthetic agent never drew its composer"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (id, record)
+    }
+
+    fn sign(&self, bytes: &[u8]) -> Vec<u8> {
+        self.key.sign(&self.rng, bytes).unwrap().as_ref().to_vec()
+    }
+
+    fn authorization(&self, nonce: &[u8]) -> v1::DirectoryAuthorization {
+        v1::DirectoryAuthorization {
+            device_id: "fixture-device".into(),
+            nonce: crate::device_trust::hex(nonce),
+            expires_at_ms: crate::grants::now_ms() + 60_000,
+            signature: Vec::new(),
+        }
+    }
+
+    fn submit(&self, id: &AgentId, run: [u8; 16], number: u8) -> v1::AgentPromptBound {
+        self.signed_input(id, run, number, TEXT)
+    }
+
+    fn signed_input(
+        &self,
+        id: &AgentId,
+        run: [u8; 16],
+        number: u8,
+        text: &str,
+    ) -> v1::AgentPromptBound {
+        let input_id = vec![number; 16];
+        let mut request = v1::AgentPromptBound {
+            authorization: Some(self.authorization(&input_id)),
+            agent_id: id.as_str().into(),
+            expected_run_id: run.to_vec(),
+            input_id,
+            text: text.into(),
+            source: None,
+        };
+        let hash = digest(&SHA256, request.text.as_bytes())
+            .as_ref()
+            .try_into()
+            .unwrap();
+        let canonical = submit_bytes(NODE, &request, &hash).unwrap();
+        request.authorization.as_mut().unwrap().signature = self.sign(&canonical);
+        request
+    }
+
+    fn status(&self, request: &v1::AgentPromptBound, number: u8) -> Cmd {
+        let mut status = v1::AgentPromptBoundStatus {
+            authorization: Some(self.authorization(&[number; 16])),
+            agent_id: request.agent_id.clone(),
+            expected_run_id: request.expected_run_id.clone(),
+            input_id: request.input_id.clone(),
+        };
+        let canonical = status_bytes(NODE, &status).unwrap();
+        status.authorization.as_mut().unwrap().signature = self.sign(&canonical);
+        Cmd::AgentPromptBoundStatus(status)
+    }
+
+    fn wait(
+        &self,
+        client: &mut Client,
+        request: &v1::AgentPromptBound,
+        first_nonce: u8,
+    ) -> v1::AgentPromptBoundReceipt {
+        for nonce in first_nonce..first_nonce + 32 {
+            let actual = answer(client, self.status(request, nonce)).unwrap();
+            if actual.state != i32::from(State::Queued) {
+                return actual;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        panic!("synthetic input remained queued");
+    }
+}
+
+fn answer(client: &mut Client, command: Cmd) -> Result<v1::AgentPromptBoundReceipt, String> {
+    let answer = client
+        .request(
+            &v1::CommandRequest {
+                request_id: "fixture-request".into(),
+                // Deliberately reuse the key across submits and status checks. Neither command can use the outer cache.
+                idempotency_key: "fixture-key".into(),
+                command: Some(command),
+                ..Default::default()
+            },
+            Duration::from_secs(5),
+        )
+        .unwrap();
+    match answer.result.unwrap() {
+        Res::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::AgentPromptBound(receipt)),
+        }) => Ok(receipt),
+        Res::Err(error) => Err(error.code),
+        other => panic!("unexpected response {other:?}"),
+    }
+}
+
+fn supervisor() -> Supervisor {
+    Supervisor::new(crate::supervisor::SupervisorConfig {
+        node: NodeId::new(NODE),
+        restart: Default::default(),
+        terminal: Default::default(),
+        limits: Default::default(),
+    })
+}
+
+fn wait_for_record(path: &Path, len: usize) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while std::fs::metadata(path).unwrap().len() < len as u64 {
+        assert!(
+            Instant::now() < deadline,
+            "synthetic agent never received the expected bytes"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn exact_terminal_payload_signatures_retries_and_restart_through_local_control() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (agent, record) = fixture.terminal(&mut sup, "preview-ready", "ready");
+    let run = sup.live_run_id(&agent).unwrap();
+    let sup = Arc::new(Mutex::new(sup));
+    let socket = fixture.directory.0.join("control");
+    let server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    let request = fixture.submit(&agent, run, 1);
+    let submit = Cmd::AgentPromptBound(request.clone());
+    assert_eq!(
+        answer(&mut client, submit.clone()).unwrap().state,
+        i32::from(State::Queued)
+    );
+
+    let mut tampered = request.clone();
+    tampered.text.push('!');
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(tampered)).unwrap_err(),
+        ErrorCode::ApprovalSignatureInvalid.as_str()
+    );
+    let conflicting = fixture.signed_input(&agent, run, 1, "A different reviewed note.");
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(conflicting)).unwrap_err(),
+        ErrorCode::AgentInputConflict.as_str(),
+    );
+    assert_eq!(
+        fixture.wait(&mut client, &request, 0x80).state,
+        i32::from(State::Delivered)
+    );
+    assert_eq!(
+        answer(&mut client, submit.clone()).unwrap().state,
+        i32::from(State::Delivered)
+    );
+
+    let nonce_file = fixture.directory.0.join("nonces");
+    let persisted = std::fs::read(&nonce_file).unwrap();
+    std::fs::write(&nonce_file, b"invalid data").unwrap();
+    assert_eq!(
+        answer(&mut client, submit.clone()).unwrap().state,
+        i32::from(State::Delivered),
+        "an authenticated exact retry reads its receipt before the nonce store"
+    );
+    assert_eq!(
+        answer(
+            &mut client,
+            Cmd::AgentPromptBound(fixture.submit(&agent, run, 2))
+        )
+        .unwrap_err(),
+        ErrorCode::Internal.as_str(),
+        "an unavailable nonce file refuses a fresh input"
+    );
+    std::fs::write(nonce_file, persisted).unwrap();
+
+    drop(client);
+    drop(server);
+    let _server = ControlServer::start(&socket, fixture.ctx(sup)).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    assert_eq!(
+        answer(&mut client, submit).unwrap().state,
+        i32::from(State::Unconfirmed)
+    );
+    assert_eq!(
+        answer(&mut client, fixture.status(&request, 0xc0))
+            .unwrap()
+            .state,
+        i32::from(State::Unconfirmed)
+    );
+    let never_submitted = fixture.submit(&agent, run, 0xc0);
+    assert_eq!(
+        answer(&mut client, fixture.status(&never_submitted, 0xc1)).unwrap_err(),
+        ErrorCode::AgentInputUnknown.as_str(),
+    );
+
+    let mut expected = b"\x1b[200~".to_vec();
+    expected.extend_from_slice(TEXT.as_bytes());
+    expected.extend_from_slice(b"\x1b[201~\r");
+    wait_for_record(&record, expected.len());
+    assert_eq!(std::fs::read(record).unwrap(), expected);
+}
+
+#[test]
+fn unsafe_composers_refuse_input_and_a_modal_after_the_paste_prevents_enter() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (busy, busy_record) = fixture.terminal(&mut sup, "preview-busy", "busy");
+    let (unframed, unframed_record) = fixture.terminal(&mut sup, "preview-unframed", "unframed");
+    let (shell, shell_record) = fixture.terminal(&mut sup, "shell", "ready");
+    let (ready, ready_record) = fixture.terminal(&mut sup, "preview-markers", "ready");
+    let (held, held_record) = fixture.terminal(&mut sup, "preview-modal", "dialog");
+    let unframed_request = fixture.submit(&unframed, sup.live_run_id(&unframed).unwrap(), 1);
+    let shell_request = fixture.submit(&shell, sup.live_run_id(&shell).unwrap(), 2);
+    let old_run = sup.live_run_id(&busy).unwrap();
+    let queued = fixture.submit(&busy, old_run, 3);
+    let forged_composer =
+        fixture.signed_input(&ready, sup.live_run_id(&ready).unwrap(), 4, "TYPED-FIXTURE");
+    let modal = fixture.submit(&held, sup.live_run_id(&held).unwrap(), 6);
+    let sup = Arc::new(Mutex::new(sup));
+    let socket = fixture.directory.0.join("control");
+    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    for request in [unframed_request, shell_request, forged_composer] {
+        assert_eq!(
+            answer(&mut client, Cmd::AgentPromptBound(request)).unwrap_err(),
+            ErrorCode::AgentPromptUnsupported.as_str()
+        );
+    }
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(queued.clone()))
+            .unwrap()
+            .state,
+        i32::from(State::Queued)
+    );
+    {
+        let mut sup = sup.lock().unwrap();
+        sup.stop(&busy).unwrap();
+        sup.resume(&busy, Instant::now()).unwrap();
+        assert_ne!(sup.live_run_id(&busy).unwrap(), old_run);
+    }
+    let cancelled = fixture.wait(&mut client, &queued, 0x80);
+    assert_eq!(cancelled.state, i32::from(State::Cancelled));
+    assert_eq!(
+        cancelled.error.unwrap().code,
+        ErrorCode::AgentRunChanged.as_str()
+    );
+    assert_eq!(
+        answer(
+            &mut client,
+            Cmd::AgentPromptBound(fixture.submit(&busy, old_run, 5))
+        )
+        .unwrap_err(),
+        ErrorCode::AgentRunChanged.as_str()
+    );
+    for record in [busy_record, unframed_record, shell_record, ready_record] {
+        assert!(std::fs::read(record).unwrap().is_empty());
+    }
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(modal.clone()))
+            .unwrap()
+            .state,
+        i32::from(State::Queued)
+    );
+    let partial = fixture.wait(&mut client, &modal, 0xa0);
+    assert_eq!(partial.state, i32::from(State::Unconfirmed));
+    let expected = format!("\x1b[200~{TEXT}\x1b[201~");
+    assert_eq!(std::fs::read(held_record).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (agent, record) = fixture.terminal(&mut sup, "preview-interrupted", "interrupted");
+    let request = fixture.submit(&agent, sup.live_run_id(&agent).unwrap(), 1);
+    let socket = fixture.directory.0.join("control");
+    let _server = ControlServer::start(&socket, fixture.ctx(Arc::new(Mutex::new(sup)))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(request.clone()))
+            .unwrap()
+            .state,
+        i32::from(State::Queued)
+    );
+    let framed = format!("\x1b[200~{TEXT}\x1b[201~");
+    wait_for_record(&record, framed.len());
+    client
+        .call(Cmd::TerminalInput(v1::TerminalInput {
+            terminal_id: terminal_id_of(&agent),
+            data: vec![b'x'],
+        }))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fixture.wait(&mut client, &request, 0x80).state,
+        i32::from(State::Unconfirmed)
+    );
+    assert_eq!(
+        std::fs::read(record).unwrap(),
+        format!("{framed}x").as_bytes()
+    );
+}
+
+#[test]
+fn a_replaced_terminal_releases_the_old_pastes_notice_hold() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (agent, record) = fixture.terminal(&mut sup, "preview-restarted", "interrupted");
+    let original = sup.live_run_id(&agent).unwrap();
+    let request = fixture.submit(&agent, original, 1);
+    let sup = Arc::new(Mutex::new(sup));
+    let socket = fixture.directory.0.join("control");
+    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(request.clone()))
+            .unwrap()
+            .state,
+        i32::from(State::Queued)
+    );
+    let framed = format!("\x1b[200~{TEXT}\x1b[201~");
+    wait_for_record(&record, framed.len());
+    {
+        let mut sup = sup.lock().unwrap();
+        assert!(!sup.notice_begin(&agent));
+        sup.stop(&agent).unwrap();
+        sup.resume(&agent, Instant::now()).unwrap();
+        assert_ne!(sup.live_run_id(&agent).unwrap(), original);
+    }
+    assert_eq!(
+        fixture.wait(&mut client, &request, 0x80).state,
+        i32::from(State::Unconfirmed)
+    );
+    assert!(sup.lock().unwrap().notice_begin(&agent));
+    assert_eq!(std::fs::read(record).unwrap(), framed.as_bytes());
+}

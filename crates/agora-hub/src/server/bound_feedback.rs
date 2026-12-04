@@ -77,8 +77,8 @@ pub(super) fn check(
     }
     let message = match &req.command {
         Some(AgentPromptBound(r)) => {
-            if r.text.is_empty()
-                || r.text.len() > 64 * 1024
+            if r.text.len() > 64 * 1024
+                || r.text.trim().is_empty()
                 || r.text
                     .chars()
                     .any(|c| c.is_control() && c != '\n' && c != '\t')
@@ -245,6 +245,24 @@ mod tests {
                 crate::dispatch::Route::Forbidden { .. }
             ));
         }
+    }
+
+    #[test]
+    fn only_an_unscoped_owner_is_offered_the_window_capability() {
+        let offered = |access: &Access| {
+            super::super::client::client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|capability| capability == BOUND_PREVIEW_FEEDBACK_V1)
+        };
+        assert!(offered(&owner()));
+        for role in [Role::Member, Role::Viewer] {
+            assert!(!offered(&Access { role, ..owner() }));
+        }
+        assert!(!offered(&Access {
+            projects: Some(Default::default()),
+            ..owner()
+        }));
     }
 
     #[test]

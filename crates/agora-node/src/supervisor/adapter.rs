@@ -656,11 +656,18 @@ impl Supervisor {
         if !e.running || e.rich.turn != Turn::Idle || !e.rich.queue.is_empty() {
             return Ok(None);
         }
-        // Idle with nothing queued: routed to be sent now, never queued (the closure that names a queued prompt is not called).
-        match self.adapter_submit(id, text, |_| 0)? {
-            Submit::Send(call) => Ok(Some(call)),
-            Submit::Queued { .. } => Ok(None),
+        // Prepare the call directly. This path can reserve a turn but never puts text in the ordinary prompt queue.
+        let turns = e.capabilities.iter().any(|c| c == "turns");
+        let mut call = self.prepare_prompt(id, text, false)?;
+        if turns {
+            let e = self
+                .adapters
+                .get_mut(id)
+                .ok_or_else(|| SupervisorError::NotFound(id.clone()))?;
+            e.rich.busy(Instant::now(), false);
+            call.generation = e.rich.generation;
         }
+        Ok(Some(call))
     }
 
     /// ADR-0090: the call of a [`Submit::Send`] failed: its turn never began, so the agent is free, and a prompt queued behind it while

@@ -1614,13 +1614,14 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     let w = v1::Welcome::decode(first.payload.as_slice()).unwrap();
     // A window sends no Hello. The capabilities are features of the hub.
     assert_eq!((w.chosen_generation, w.peer_id.as_str()), (1, ""));
-    assert_eq!(
-        w.capabilities,
-        [
-            agora_protocol::handshake::BOARD_EDIT_V1,
-            agora_protocol::handshake::BOARD_HISTORY_V1,
-        ]
-    );
+    let mut capabilities = vec![
+        agora_protocol::handshake::BOARD_EDIT_V1,
+        agora_protocol::handshake::BOARD_HISTORY_V1,
+    ];
+    if w.person_role() == v1::PersonRole::Owner {
+        capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
+    }
+    assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);
     assert_eq!(recv(c).await.kind, kinds::SNAPSHOT);
     w.person_role()

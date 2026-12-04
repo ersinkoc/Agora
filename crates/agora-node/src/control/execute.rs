@@ -749,6 +749,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             }
             Ok(ok_empty())
         }
+        Cmd::AgentPromptBound(_) | Cmd::AgentPromptBoundStatus(_) => {
+            super::bound_prompt::execute(ctx, cmd)
+        }
         Cmd::AgentPrompt(a) => {
             let id = AgentId::new(a.agent_id.clone());
             let mut sup = ctx.sup();

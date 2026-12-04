@@ -493,6 +493,32 @@ pub struct InputHandle {
 #[derive(Default)]
 pub struct InputLine {
     state: Mutex<LineState>,
+    writer: Mutex<u64>,
+}
+
+impl InputLine {
+    fn write_generation(&self) -> MutexGuard<'_, u64> {
+        self.writer
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    // Hold the writer for one actual PTY write. Reads of the composer and delays between writes leave it free for keys.
+    fn write<R>(&self, action: impl FnOnce() -> R) -> R {
+        let mut generation = self.write_generation();
+        *generation = generation.wrapping_add(1);
+        action()
+    }
+
+    fn write_if_unchanged<R>(&self, expected: u64, action: impl FnOnce() -> R) -> Option<(u64, R)> {
+        let mut generation = self.write_generation();
+        if *generation != expected {
+            return None;
+        }
+        // A write that fails may have changed what the terminal received, so count attempts before writing.
+        *generation = generation.wrapping_add(1);
+        Some((*generation, action()))
+    }
 }
 
 /// The most writes an input line holds not yet done ([`InputLine`]); the `limit` of `agent.queue_full` for a line that is full.
@@ -586,6 +612,31 @@ impl InputLine {
 impl InputHandle {
     /// Send input to the process (see [`PtyControl::write_input`]), counted once it was written.
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
+        self.line.write(|| self.write_counted(bytes))
+    }
+
+    /// Marks the last write attempt before a look at the live composer.
+    pub(crate) fn write_generation(&self) -> u64 {
+        *self.line.write_generation()
+    }
+
+    /// Send only if no input was attempted since `generation`. The returned generation can guard a following write.
+    /// The writer mutex covers at most one PTY write, so normal keys can proceed while reviewed input verifies its echo.
+    pub(crate) fn write_if_unchanged(
+        &self,
+        generation: u64,
+        bytes: &[u8],
+    ) -> io::Result<Option<u64>> {
+        match self
+            .line
+            .write_if_unchanged(generation, || self.write_counted(bytes))
+        {
+            Some((next, result)) => result.map(|()| Some(next)),
+            None => Ok(None),
+        }
+    }
+
+    fn write_counted(&self, bytes: &[u8]) -> io::Result<()> {
         self.control.write_input(bytes)?;
         self.inputs.note();
         Ok(())
@@ -764,9 +815,7 @@ impl TerminalHandle {
     /// Send input to the process, immediately and on the caller's thread. Blocks only while the process is
     /// not reading and the terminal's input queue is full.
     pub fn send_input(&self, bytes: Vec<u8>) -> io::Result<()> {
-        self.control()?.write_input(&bytes)?;
-        self.inputs.note();
-        Ok(())
+        self.input_handle()?.write_input(&bytes)
     }
 
     /// ADR-0117: how many writes of input reached the process so far.
@@ -1029,6 +1078,29 @@ fn run(mut pty: Box<dyn Pty>, inner: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn a_persons_key_can_interrupt_reviewed_submission_without_waiting_for_its_echo() {
+        let line = Arc::new(InputLine::default());
+        let before = *line.write_generation();
+        let (paste, ()) = line.write_if_unchanged(before, || {}).unwrap();
+        let other = InputLine::default();
+        other.write(|| {});
+        assert_eq!(*line.write_generation(), paste);
+
+        let key_line = Arc::clone(&line);
+        let (wrote, key_written) = std::sync::mpsc::channel();
+        let person = std::thread::spawn(move || key_line.write(|| wrote.send(())));
+        key_written.recv_timeout(Duration::from_secs(2)).unwrap();
+        person.join().unwrap().unwrap();
+
+        assert!(line
+            .write_if_unchanged(paste, || panic!("interleaved Enter"))
+            .is_none());
+        let current = *line.write_generation();
+        assert!(line.write_if_unchanged(current, || {}).is_some());
+    }
 
     /// Agora-ac's review of 06f588351: a terminal's input line holds at most [`LINE_JOBS`] writes or [`LINE_BYTES`] not yet done (the
     /// one being written counts); one more is refused at once with nothing queued, the writes run in order, and once they are done the

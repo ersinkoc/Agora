@@ -9,6 +9,7 @@ import { startStack } from './browser-harness.mjs';
 const sdk = new Map(['inspector.mjs', 'element.mjs', 'protocol.mjs'].map((name) =>
   [`/sdk/${name}`, readFileSync(new URL(`../packages/preview-inspector/${name}`, import.meta.url))]));
 const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'preview', panel: 'preview' } }, focus: 'preview', touched: true });
+const proveSend = process.env.AGORA_PREVIEW_SEND_PROOF === '1';
 let stack;
 const server = createServer((request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
@@ -47,9 +48,8 @@ const server = createServer((request, response) => {
 if (process.env.AGORA_REMOTE_ORIGIN) throw new Error('This proof needs a disposable local stack.');
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 try {
-  stack = await startStack();
+  stack = await startStack(proveSend ? { nodePolicy: 'signed_commands = agent.prompt_bound\n' } : {});
   const { page, origin, errors } = stack;
-  const proveSend = process.env.AGORA_PREVIEW_SEND_PROOF === '1';
   const agentId = proveSend ? stack.run(['agent', 'start', 'fake-adapter', '--cwd', stack.proj]).match(/agent-\d+/)?.[0] : undefined;
   if (proveSend) assert.ok(agentId, 'the synthetic adapter starts');
   const port = server.address().port;
@@ -167,6 +167,7 @@ try {
   await arm();
   await frame.locator('#card').click({ position: { x: 2, y: 2 } });
   await exact.waitFor();
+  await pane.getByRole('checkbox', { name: 'Include the page’s text' }).check();
   assert.match(await exact.inputValue(), /Visible heading/);
   assert.doesNotMatch(await exact.inputValue(), /hidden-fixture|aria-fixture|editable-fixture/);
   await frame.locator('#dispose').click();
@@ -201,20 +202,36 @@ try {
     await destination.selectOption(value);
     const exactNote = await exact.inputValue();
     await send.click();
+    const grant = page.getByRole('dialog', { name: /Allow sending messages to/ });
+    await grant.getByRole('button', { name: 'Allow for 1 hour' }).click();
+    await grant.waitFor({ state: 'hidden' });
+    await pane.getByText('Allow permission for this agent, then review and send the feedback again.').waitFor();
+    await pane.getByRole('button', { name: 'Review another note' }).click();
+    assert.equal(await send.isDisabled(), true);
+    await destination.selectOption(value);
+    assert.equal(await exact.inputValue(), exactNote);
+    await send.click();
     const delivered = pane.getByText('Delivered to the agent.', { exact: true });
     const check = pane.getByRole('button', { name: 'Check delivery' });
     await delivered.or(check).waitFor();
-    if (await check.isVisible()) await check.click();
+    for (let attempt = 0; attempt < 5 && !await delivered.isVisible(); attempt++) {
+      await check.click({ timeout: 1000 }).catch(async (error) => {
+        if (!await delivered.isVisible()) throw error;
+      });
+      await page.waitForTimeout(100);
+    }
     await delivered.waitFor();
     await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agentId}`)}`);
+    const sent = page.locator('[data-role=user]').filter({ hasText: 'Keep the existing layout.' });
     const reply = page.locator('[data-role=agent]').filter({ hasText: 'Keep the existing layout.' });
     await reply.waitFor();
+    assert.equal(await sent.count(), 1);
     assert.equal(await reply.count(), 1);
     // The fake echoes the submitted note. Playwright's text normalization only changes runs of whitespace.
     const normalize = (value) => value.replace(/\s+/gu, ' ').trim();
     assert.ok(normalize(await reply.innerText()).includes(normalize(exactNote)));
     assert.deepEqual(errors, []);
-    console.log('PASS: an explicit review sends the exact note once to the synthetic agent and reads its receipt.');
+    console.log('PASS: granting permission and explicitly sending the reviewed note delivers it once to the synthetic agent.');
   }
 } catch (error) {
   if (stack) console.error((await stack.page.locator('body').innerText().catch(() => '')).slice(-2000));

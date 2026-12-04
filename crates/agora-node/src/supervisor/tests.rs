@@ -2073,7 +2073,7 @@ mod adapter_option_tests {
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "../../../agora-fake-agent/support/mod.rs"]
-mod fake_agent_bin;
+pub(crate) mod fake_agent_bin;
 
 /// M8.4 (ADR-0122 for adapter kinds): an adapter agent taken up from the holder (put back as `adopt_held_pipe` puts it, by `restore`,
 /// with nothing started) restarts with the skills folder kept for it: the restart hook runs first with the kind's layout (it prunes

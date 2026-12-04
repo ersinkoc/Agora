@@ -241,7 +241,8 @@ cautious reading. The web window and the terminal client say on the card that th
 otherwise intact, adds the existing cut marker within the detail's 4 KiB bound before recording the request for signing.
 
 ### Signed grants for routed commands (ADR-0041)
-`agora-node::grants` gates the commands a hub routes to the node (the uplink path only; the node's own control socket is never gated).
+`agora-node::grants` gates the commands a hub routes to the node. A node's own control socket accepts its owner's ordinary commands.
+Reviewed Preview input carries its own device signature and grant checks on both paths.
 Policy line in `<data>/policy`: `signed_commands = agent.start, terminal.*, files.write` (exact names or a prefix ending in `*`; absent or
 empty means none). A listed command with no live grant is refused with `approval.grant_required` and runs nothing. A grant is made by
 `GrantCreate`, signed (ES256, same trusted devices as approvals) over `agora-grant-v1 NUL node_id NUL grant_id NUL scope NUL commands NUL
@@ -250,6 +251,26 @@ restart ends them), refuses a grant id it has seen, a wrong signer, another node
 need no signature. Commands that name a worktree or open a new terminal (`files.write`, `worktree.*`, `terminal.open`) name no agent, so only
 a `node` grant covers them. Watching a terminal or following a conversation (`terminal.subscribe`, `chat.subscribe`) names its agent, so a grant
 for that agent or its project covers it, as it does typing; the node judges it when the stream opens, on the hub's dynamic stream as on stream 1. Recommended for a machine that is not a throwaway: `signed_commands = agent.start, agent.prompt, task.dispatch, terminal.input, files.write` (reading stays free). **The gate follows the effect (ADR-0041 Amendment A):** `terminal.input`, `agent.prompt` to a terminal agent and `task.dispatch` all type into a terminal agent, so a line that names any of them (or a pattern that matches one: `terminal.*`, `agent.*`, `task.*`, `*`) gates all three, and a grant whose commands name any of them covers all three for its scope; a hub cannot type unsigned through another command. A prompt to an adapter agent (its adapter's protocol, not a terminal) is gated by its own name; an agent the node cannot tell is taken as a terminal agent. `agora doctor` and `GrantList` show the class spelled out (t-944; the earlier `signed-commands-typing-gap` warning, t-832 F2240, is gone with the gap). Typos in the line cannot widen anything: an unknown name simply matches no command. Tests: `crates/agora-node/src/grants.rs` and `crates/agora/tests/hub_dial.rs`.
+
+### Reviewed Preview input (ADR-0153, T1)
+
+A Preview frame can offer selection candidates. The owner reviews the exact text and destination in the window before a trusted
+device signs an input for that node, agent and live run. The hub accepts this request only from an unscoped owner and verifies
+that any source forward is still open for the signing device. The node accepts only devices with unscoped access and verifies the
+per-action signature even on its local control socket and even when a grant admits the command. The bound action inherits the
+ordinary prompt policy and, for terminal agents, the terminal-input effect class. The node repeats the trust, policy, run and
+deadline checks before delivery.
+
+Each accepted input reserves a bounded receipt and spends its signed nonce durably. A retry of the signed request reads its
+receipt. A known spent nonce whose receipt was lost reports an unconfirmed outcome. The original signer can explicitly check
+the receipt with a separately signed request. Status nonces use a separate durable store with per-device and per-node limits, so
+status checks leave the nonce capacity for other signed actions available. The hub audits the actor, destination, run, input ID,
+verified source and outcome.
+It keeps neither feedback text nor screenshots in the audit. An acknowledged adapter input follows ordinary conversation
+retention on the node. Terminal input requires a recognized agent, an empty composer and live bracketed-paste framing;
+the node checks the same terminal and the composer again before submitting. Ordinary keys can still reach the terminal during
+this check. Any intervening write attempt prevents the reviewed Enter. If bytes may have been written and submission cannot be
+confirmed, the receipt remains uncertain and the window offers no automatic resend.
 
 ### Launch options that skip permissions (ADR-0059, T15)
 Policy line in `<data>/policy`: `skip_permissions = forbid | allow | confined_only` (absent: `allow`, the maintainer's default; any

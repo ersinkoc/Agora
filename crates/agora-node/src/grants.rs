@@ -2,8 +2,8 @@
 //!
 //! A node whose policy has a `signed_commands` line refuses those commands when they arrive routed through the hub, unless
 //! a live grant covers them. A grant is signed by a trusted device (the devices of ADR-0028) and verified here, so a hub
-//! that forges one fails the check. Grants live in memory only: a restart ends them on purpose. Commands that arrive on the
-//! node's own control socket never pass through here (the person at the machine needs no grant).
+//! that forges one fails the check. Grants live in memory only: a restart ends them on purpose. Ordinary local commands bypass
+//! the grant check. Reviewed Preview input checks its device signature and applicable grants on the local socket too (ADR-0153).
 //!
 //! A grant lasts only as long as the trust of the device that signed it (audit F270): when the trusted devices change (a device
 //! removed, revoked, re-trusted, its limits narrowed), every live grant is checked again before the next command it would cover, and
@@ -18,6 +18,11 @@ use agora_protocol::{Error, ErrorCode};
 
 use crate::approvals::{NodeApprovals, Term};
 use crate::control::{agent_of_terminal, command_name};
+
+mod bound_input;
+mod nonce;
+
+use nonce::NonceStore;
 
 /// A grant lasts at most this long after it is issued (8 hours).
 pub const MAX_TTL_MS: u64 = 8 * 60 * 60 * 1000;
@@ -99,7 +104,7 @@ impl SignedCommands {
     /// Whether `name` needs a grant, as the gate asks it for a command whose target it does not know (the stricter reading: an
     /// `agent.prompt` is taken as one to a terminal agent). See [`Self::requires_as`].
     pub fn requires(&self, name: &str) -> bool {
-        self.requires_as(name, TERMINAL_INPUT.contains(&name))
+        self.requires_as(name, TERMINAL_INPUT.contains(&name) || name == BOUND_PROMPT)
     }
 
     /// ADR-0041 Amendment A: whether `name` needs a grant, `typing` saying whether this command types into a terminal agent (the
@@ -128,15 +133,18 @@ impl SignedCommands {
 /// terminal, `agent.prompt` types its text and Enter there (to a terminal agent; one to an adapter agent goes through its adapter's
 /// protocol and is not in the class), and `task.dispatch` pastes its prompt there the same way.
 pub const TERMINAL_INPUT: [&str; 3] = ["terminal.input", "agent.prompt", "task.dispatch"];
+const BOUND_PROMPT: &str = "agent.prompt_bound";
 
 /// Whether `pattern` (from a `signed_commands` line or a grant's commands) covers `name`: by its own name, or, when the command types
-/// into a terminal agent (`typing`), by any member of [`TERMINAL_INPUT`].
+/// into a terminal agent (`typing`), by any member of [`TERMINAL_INPUT`]. ADR-0153 also accepts the existing prompt policy name for
+/// bound input to an adapter.
 fn covers(pattern: &str, name: &str, typing: bool) -> bool {
-    if typing {
-        TERMINAL_INPUT.iter().any(|m| matches(pattern, m))
-    } else {
-        matches(pattern, name)
-    }
+    matches(pattern, name)
+        || if typing {
+            TERMINAL_INPUT.iter().any(|m| matches(pattern, m))
+        } else {
+            name == BOUND_PROMPT && matches(pattern, "agent.prompt")
+        }
 }
 
 #[derive(Default)]
@@ -192,8 +200,8 @@ pub struct Grants {
     approvals: Arc<NodeApprovals>,
     policy: SignedCommands,
     state: Mutex<State>,
-    directory_nonces: Mutex<std::collections::BTreeMap<String, u64>>,
-    directory_nonce_file: Option<std::path::PathBuf>,
+    directory_nonces: NonceStore,
+    preview_status_nonces: NonceStore,
     /// Agent id to project id, for grants scoped to a project.
     project_of: Mutex<Option<Resolver>>,
     /// What each trusted device may sign (ADR-0049).
@@ -226,6 +234,7 @@ fn subject(c: &Cmd) -> Subject {
         Cmd::AgentStart(a) => s.project = Some(a.project_id.clone()),
         Cmd::AgentStop(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentPrompt(a) => s.agent = Some(a.agent_id.clone()),
+        Cmd::AgentPromptBound(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentSetMode(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentSetModel(a) => s.agent = Some(a.agent_id.clone()),
         Cmd::AgentSetConfig(a) => s.agent = Some(a.agent_id.clone()),
@@ -277,8 +286,8 @@ impl Grants {
             approvals,
             policy,
             state: Mutex::new(State::default()),
-            directory_nonces: Mutex::new(std::collections::BTreeMap::new()),
-            directory_nonce_file: None,
+            directory_nonces: NonceStore::default(),
+            preview_status_nonces: NonceStore::default(),
             project_of: Mutex::new(None),
             limits: Arc::new(crate::limits::DeviceLimits::default()),
             places: Mutex::new(None),
@@ -334,11 +343,8 @@ impl Grants {
     /// ADR-0041 Amendment A: whether this command types into a terminal agent ([`TERMINAL_INPUT`]); an `agent.prompt` to an agent known
     /// to run behind an adapter does not.
     fn types_into_terminal(&self, name: &str, agent: Option<&str>) -> bool {
-        if !TERMINAL_INPUT.contains(&name) {
-            return false;
-        }
-        if name != "agent.prompt" {
-            return true;
+        if !matches!(name, "agent.prompt" | BOUND_PROMPT) {
+            return TERMINAL_INPUT.contains(&name);
         }
         let guard = self.adapter_agent.lock().unwrap_or_else(|e| e.into_inner());
         !matches!((guard.as_ref(), agent), (Some(f), Some(a)) if f(a))
@@ -376,7 +382,10 @@ impl Grants {
     }
 
     pub fn with_directory_nonce_file(mut self, path: std::path::PathBuf) -> Self {
-        self.directory_nonce_file = Some(path);
+        let mut status_path = path.as_os_str().to_os_string();
+        status_path.push(".preview-status");
+        self.preview_status_nonces.set_file(status_path.into());
+        self.directory_nonces.set_file(path);
         self
     }
 
@@ -951,46 +960,8 @@ impl Grants {
         expires_at_ms: u64,
         now: u64,
     ) -> Result<(), NonceSpendError> {
-        let unavailable = || NonceSpendError::Unavailable;
-        let key = format!("{device}:{nonce}");
-        let mut used = self
-            .directory_nonces
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if let Some(path) = &self.directory_nonce_file {
-            match std::fs::read(path) {
-                Ok(bytes) => {
-                    if bytes.len() > 2 * 1024 * 1024 {
-                        return Err(unavailable());
-                    }
-                    let saved: std::collections::BTreeMap<String, u64> =
-                        serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
-                    used.extend(saved);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(unavailable()),
-            }
-        }
-        used.retain(|_, exp| *exp >= now);
-        if used.contains_key(&key) {
-            return Err(NonceSpendError::Used);
-        }
-        if used.len() >= 4096 {
-            return Err(unavailable());
-        }
-        used.insert(key.clone(), expires_at_ms);
-        if let Some(path) = &self.directory_nonce_file {
-            let saved = serde_json::to_vec(&*used)
-                .map_err(|_| unavailable())
-                .and_then(|bytes| {
-                    agora_platform::write_private(path, &bytes).map_err(|_| unavailable())
-                });
-            if saved.is_err() {
-                used.remove(&key);
-                return saved;
-            }
-        }
-        Ok(())
+        self.directory_nonces
+            .spend(device, nonce, expires_at_ms, now, 4096, None)
     }
 
     /// Limits what each device may sign (`device.<id>.projects` in the policy file; ADR-0049).
@@ -1284,7 +1255,7 @@ mod tests {
         let expires = NOW + HOUR;
         checker
             .directory_nonces
-            .lock()
+            .live(NOW)
             .unwrap()
             .extend((0..4096).map(|id| (format!("dev-1:{id}"), expires)));
 
@@ -1601,6 +1572,40 @@ mod tests {
         assert!(refused(g.gate(&typing("a-2"), NOW)), "another agent");
         assert!(refused(g.gate(&stop("a-1"), NOW)), "another command");
         assert!(refused(g.gate(&typing("a-1"), NOW + HOUR)), "expired");
+    }
+
+    #[test]
+    fn a_bound_prompt_inherits_the_existing_grant_on_its_real_agent() {
+        let bound = |agent: &str| {
+            Cmd::AgentPromptBound(v1::AgentPromptBound {
+                agent_id: agent.into(),
+                ..Default::default()
+            })
+        };
+        for policy in ["terminal.input", "agent.prompt", "task.dispatch"] {
+            let g = grants(&[policy]);
+            g.set_adapter_check(Box::new(|id| id == "adapter"));
+            assert!(refused(g.gate(&bound("terminal"), NOW)), "{policy}");
+            assert_eq!(
+                g.gate(&bound("adapter"), NOW).is_err(),
+                policy == "agent.prompt"
+            );
+            g.create(&grant("g1", "agent:terminal", &[policy], NOW + HOUR), NOW)
+                .unwrap();
+            assert!(g.gate(&bound("terminal"), NOW).is_ok(), "{policy}");
+            assert!(refused(g.gate(&bound("other"), NOW)), "{policy}");
+        }
+
+        let g = grants(&["agent.prompt", "agent.prompt_bound"]);
+        g.set_project_resolver(Box::new(|id| (id == "terminal").then(|| "p".into())));
+        g.create(
+            &grant("project", "project:p", &["agent.prompt_bound"], NOW + HOUR),
+            NOW,
+        )
+        .unwrap();
+        assert!(g.gate(&bound("terminal"), NOW).is_ok());
+        assert!(refused(g.gate(&bound("other"), NOW)));
+        assert!(refused(g.gate(&prompt("terminal"), NOW)));
     }
 
     /// ADR-0041 Amendment A: the gate follows the effect. A line that names any command that types into a terminal agent (or a
