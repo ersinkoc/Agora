@@ -180,9 +180,12 @@ pub enum Place<'a> {
 /// the node does not know it as part of any project.
 pub type PlaceResolver = Box<dyn Fn(Place<'_>) -> Option<String> + Send + Sync>;
 
-/// A signed action's nonce could not be spent (used already, the store is full, or its file failed).
-#[derive(Debug)]
-struct NonceSpent;
+/// Refusal to record a signed action's nonce.
+#[derive(Debug, PartialEq, Eq)]
+enum NonceSpendError {
+    Used,
+    Unavailable,
+}
 
 pub struct Grants {
     node_id: String,
@@ -537,7 +540,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "directory"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())
+            .map_err(|_| bad())
     }
 
     /// ADR-0134 decision 4 (M3.10): checks an `AgentAccounts` the hub routed here: a device this node trusts signed exactly it (over
@@ -612,7 +615,7 @@ impl Grants {
             authorization.expires_at_ms,
             now,
         )
-        .map_err(|NonceSpent| bad())?;
+        .map_err(|_| bad())?;
         Ok(device)
     }
 
@@ -671,7 +674,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", action));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())
+            .map_err(|_| bad())
     }
 
     /// ADR-0064 decision 3: checks a `WorkspacesList` or `WorkspacesClean` the hub routed here: a device this node trusts signed
@@ -738,7 +741,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "workspaces"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())
+            .map_err(|_| bad())
     }
 
     /// ADR-0142 item 4: checks an `AgentInstall` the hub routed here: a device this node trusts signed exactly it (`agent-install-v1`:
@@ -788,7 +791,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_install"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad("nonce"))
+            .map_err(|_| bad("nonce"))
     }
 
     /// ADR-0019 Amendment A decision 4 (t-601): checks a `NodeUpdate` the hub routed here: a device this node trusts signed exactly it
@@ -846,7 +849,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "node_update"));
         }
         self.spend_nonce(&u.signer_device_id, &u.nonce, u.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())
+            .map_err(|_| bad())
     }
 
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
@@ -889,7 +892,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "preview"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())?;
+            .map_err(|_| bad())?;
         Ok(a.device_id.clone())
     }
 
@@ -936,7 +939,7 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "agent_sign_in"));
         }
         self.spend_nonce(&a.device_id, &a.nonce, a.expires_at_ms, now)
-            .map_err(|NonceSpent| bad())
+            .map_err(|_| bad())
     }
 
     /// Records a signed action's nonce as used until `expires_at_ms`, in memory and (when the node has one) in the nonce file, so a
@@ -947,8 +950,8 @@ impl Grants {
         nonce: &str,
         expires_at_ms: u64,
         now: u64,
-    ) -> Result<(), NonceSpent> {
-        let bad = || NonceSpent;
+    ) -> Result<(), NonceSpendError> {
+        let unavailable = || NonceSpendError::Unavailable;
         let key = format!("{device}:{nonce}");
         let mut used = self
             .directory_nonces
@@ -958,24 +961,34 @@ impl Grants {
             match std::fs::read(path) {
                 Ok(bytes) => {
                     if bytes.len() > 2 * 1024 * 1024 {
-                        return Err(bad());
+                        return Err(unavailable());
                     }
                     let saved: std::collections::BTreeMap<String, u64> =
-                        serde_json::from_slice(&bytes).map_err(|_| bad())?;
+                        serde_json::from_slice(&bytes).map_err(|_| unavailable())?;
                     used.extend(saved);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(bad()),
+                Err(_) => return Err(unavailable()),
             }
         }
         used.retain(|_, exp| *exp >= now);
-        if used.contains_key(&key) || used.len() >= 4096 {
-            return Err(bad());
+        if used.contains_key(&key) {
+            return Err(NonceSpendError::Used);
         }
-        used.insert(key, expires_at_ms);
+        if used.len() >= 4096 {
+            return Err(unavailable());
+        }
+        used.insert(key.clone(), expires_at_ms);
         if let Some(path) = &self.directory_nonce_file {
-            let bytes = serde_json::to_vec(&*used).map_err(|_| bad())?;
-            agora_platform::write_private(path, &bytes).map_err(|_| bad())?;
+            let saved = serde_json::to_vec(&*used)
+                .map_err(|_| unavailable())
+                .and_then(|bytes| {
+                    agora_platform::write_private(path, &bytes).map_err(|_| unavailable())
+                });
+            if saved.is_err() {
+                used.remove(&key);
+                return saved;
+            }
         }
         Ok(())
     }
@@ -1243,6 +1256,46 @@ mod tests {
             approvals,
             SignedCommands(policy.iter().map(|s| (*s).to_string()).collect()),
         )
+    }
+
+    #[test]
+    fn a_failed_nonce_write_can_be_retried_once_storage_recovers() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-nonce-write-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("nonces");
+        let checker = grants(&[]).with_directory_nonce_file(path.clone());
+        let spend = |checker: &Grants| checker.spend_nonce("dev-1", "same", NOW + HOUR, NOW);
+
+        assert_eq!(spend(&checker), Err(NonceSpendError::Unavailable));
+        std::fs::create_dir(&dir).unwrap();
+        let retry = spend(&checker);
+        let reopened = grants(&[]).with_directory_nonce_file(path);
+        let already_used = spend(&reopened);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(retry, Ok(()));
+        assert_eq!(already_used, Err(NonceSpendError::Used));
+    }
+
+    #[test]
+    fn a_full_nonce_store_only_reports_known_nonces_as_used() {
+        let checker = grants(&[]);
+        let expires = NOW + HOUR;
+        checker
+            .directory_nonces
+            .lock()
+            .unwrap()
+            .extend((0..4096).map(|id| (format!("dev-1:{id}"), expires)));
+
+        assert_eq!(
+            checker.spend_nonce("dev-1", "0", expires, NOW),
+            Err(NonceSpendError::Used)
+        );
+        assert_eq!(
+            checker.spend_nonce("dev-1", "new", expires, NOW),
+            Err(NonceSpendError::Unavailable)
+        );
     }
 
     #[test]
