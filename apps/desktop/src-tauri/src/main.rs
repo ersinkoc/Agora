@@ -7,6 +7,7 @@
 mod menu;
 mod nav;
 mod notify;
+mod place;
 mod zoom;
 
 use std::path::PathBuf;
@@ -565,6 +566,101 @@ fn use_locale(app: tauri::AppHandle, locale: State<'_, Locale>, tag: String) {
     }
 }
 
+/// The window's saved frame (`place`): beside `hub.json`, so Forget leaves it.
+fn window_file<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<PathBuf> {
+    Some(app.path().app_config_dir().ok()?.join("window.json"))
+}
+
+/// Saves the window's frame, unless it is in full screen, minimized or hidden (then the frame saved before stays). A maximized window
+/// keeps the frame it had before, with the flag, so it comes back maximized and goes back to that size. Written to a temporary file
+/// and renamed over the old one, so a crash mid-write leaves the old frame; a failure is ignored (the next start opens as by default).
+fn save_frame<R: Runtime>(window: &tauri::WebviewWindow<R>) {
+    let out_of_sight = window.is_fullscreen().unwrap_or(true)
+        || window.is_minimized().unwrap_or(true)
+        || !window.is_visible().unwrap_or(false);
+    let (Some(path), false) = (window_file(window.app_handle()), out_of_sight) else {
+        return;
+    };
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let now = place::Frame {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+        maximized: false,
+    };
+    let before = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| place::read(&t));
+    let frame = match (window.is_maximized().unwrap_or(false), before) {
+        (true, Some(before)) => place::Frame {
+            maximized: true,
+            ..before
+        },
+        (true, None) => place::Frame {
+            maximized: true,
+            ..now
+        },
+        (false, _) => now,
+    };
+    if before == Some(frame) {
+        return;
+    }
+    if let (Some(dir), Ok(text)) = (path.parent(), serde_json::to_vec(&frame)) {
+        let _ =
+            std::fs::create_dir_all(dir).and_then(|()| agora_platform::write_private(&path, &text));
+    }
+}
+
+/// Puts the saved frame back on a window made hidden for it, then shows the window. A missing or unreadable file, or a frame that no
+/// display holds now, leaves the window as the config makes it (centred, 1200 × 800).
+fn restore_frame<R: Runtime>(window: &tauri::WebviewWindow<R>, saved: Option<place::Frame>) {
+    let displays: Vec<place::Area> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let a = m.work_area();
+            place::Area {
+                x: a.position.x,
+                y: a.position.y,
+                width: a.size.width,
+                height: a.size.height,
+            }
+        })
+        .collect();
+    if let Some(f) = saved.and_then(|f| place::fit(f, &displays)) {
+        // The place first, so the size is taken on the display the window ends up on.
+        let _ = window.set_position(tauri::PhysicalPosition::new(f.x, f.y));
+        let _ = window.set_size(tauri::PhysicalSize::new(f.width, f.height));
+        if f.maximized {
+            let _ = window.maximize();
+        }
+    }
+    let _ = window.show();
+}
+
+/// Saves the frame once a move or resize has been still for 500 ms, on a thread of its own: a crash or a forced quit keeps the last
+/// frame, and a drag is not a write per step. The thread ends with the app.
+fn frame_saver<R: Runtime>(window: tauri::WebviewWindow<R>) -> std::sync::mpsc::Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            loop {
+                match rx.recv_timeout(std::time::Duration::from_millis(500)) {
+                    Ok(()) => continue,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            save_frame(&window);
+        }
+    });
+    tx
+}
+
 fn config_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -675,13 +771,19 @@ fn main() {
                     clicked(&handle, performed.notification().map(|n| n.id()));
                 }
             })?;
-            let config = app
+            let mut config = app
                 .config()
                 .app
                 .windows
                 .first()
                 .cloned()
                 .ok_or("tauri.conf.json has no window")?;
+            // t-395: the window opens where and as large as it was left (`place`). It is made hidden and shown once it is there, so it
+            // never appears at the default place first.
+            let saved_frame = window_file(app.handle())
+                .and_then(|p| std::fs::read_to_string(p).ok())
+                .and_then(|t| place::read(&t));
+            config.visible = false;
             // t-832: the window goes only to the hub's page through the tunnel and to the shell's own screen; a link opened in a new
             // window goes to the person's browser when it is a web address, and no window is ever made (`nav`). Nothing here logs an
             // address.
@@ -721,8 +823,10 @@ fn main() {
             // t-395 F5: on macOS, leaving full screen leaves the window key but not with the page as its first responder, so typing
             // went nowhere until a click. When full screen comes or goes, the page gets the keyboard back (where it already has it,
             // nothing changes).
+            restore_frame(&window, saved_frame);
             let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
             let focusing = window.clone();
+            let moved = frame_saver(window.clone());
             // On a Mac, closing the window (⌘W, its close button, File → Close Window) hides it and the app runs on, as Mac apps do:
             // its notifications keep coming (`away`), and the Dock icon (`reopened`) or a notification's click shows it again. ⌘Q
             // quits. Other systems close the window and quit, as before.
@@ -733,10 +837,17 @@ fn main() {
                     if full.swap(now, Ordering::Relaxed) != now {
                         let _ = AsRef::<tauri::Webview>::as_ref(&focusing).set_focus();
                     }
+                    let _ = moved.send(());
                 }
-                tauri::WindowEvent::CloseRequested { api, .. } if hides => {
-                    api.prevent_close();
-                    let _ = focusing.hide();
+                tauri::WindowEvent::Moved(_) => {
+                    let _ = moved.send(());
+                }
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    save_frame(&focusing);
+                    if hides {
+                        api.prevent_close();
+                        let _ = focusing.hide();
+                    }
                 }
                 _ => {}
             });
@@ -755,6 +866,11 @@ fn main() {
         .run(|app, event| {
             if reopened(&event) {
                 show_window(app);
+            } else if let tauri::RunEvent::ExitRequested { .. } = event {
+                // ⌘Q, or the last window closed elsewhere: the frame as it is now.
+                if let Some(window) = app.get_webview_window("main") {
+                    save_frame(&window);
+                }
             }
         });
 }

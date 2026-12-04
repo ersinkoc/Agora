@@ -35,6 +35,11 @@ AutoFill), as the app's `Info.plist` lists both languages (`CFBundleLocalization
 apps do: the hub stays connected and its notifications keep coming. The Dock icon, opening the app again, or a notification's click
 shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windows and Linux closing the window still ends the app.
 
+**The window's size and place** are kept across starts, on every system (`src-tauri/src/place.rs`): the app saves them in
+`window.json` beside `hub.json` half a second after a move or a resize ends, and when the window closes or the app quits, so a crash
+keeps the last ones too. A maximized window comes back maximized, and full screen is not restored. A saved place that no display holds
+now (a display that is gone) opens the window as before, centred at 1200 × 800, and a size larger than the display is made to fit it.
+
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
 Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
