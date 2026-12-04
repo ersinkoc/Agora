@@ -67,14 +67,14 @@ fn notify_until_done(
     loop {
         let pass_started = Instant::now();
         let mut attempts = std::collections::HashMap::new();
-        rt.block_on(agora_node::hub_notify::pass(link, &mut attempts));
+        let outcomes = rt.block_on(agora_node::hub_notify::pass(link, &mut attempts));
         let pass_finished = Instant::now();
         if agora_node::hub_notify::done(data, epoch) {
             return;
         }
-        passes.push((pass_started, pass_finished, attempts));
+        passes.push((pass_started, pass_finished, attempts, outcomes));
         if started.elapsed() >= within {
-            for (index, (begin, end, attempts)) in passes.into_iter().enumerate() {
+            for (index, (begin, end, attempts, outcomes)) in passes.into_iter().enumerate() {
                 let mut attempts: Vec<_> = attempts.into_iter().collect();
                 attempts.sort_unstable_by_key(|(_, attempted_at)| *attempted_at);
                 let targets: Vec<_> = attempts
@@ -86,7 +86,7 @@ fn notify_until_done(
                     })
                     .collect();
                 eprintln!(
-                    "proof-only notify pass {} at +{:?}: pending after {:?}, targets {targets:?}",
+                    "proof-only notify pass {} at +{:?}: pending after {:?}, targets {targets:?}, outcomes {outcomes:?}",
                     index + 1,
                     begin.duration_since(started),
                     end.duration_since(begin),

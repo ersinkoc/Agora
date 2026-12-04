@@ -98,9 +98,12 @@ pub async fn notify_once(
     ) else {
         return Outcome::Unreachable;
     };
+    // As every other dial of the hub (`dial::connect_bounded`): a loopback name tries IPv4 first and each of its addresses at most
+    // `LOOPBACK_ATTEMPT`. Resolver order (`::1` first) cost every proof-only attempt about two seconds on Windows, where a refused
+    // connection to `::1` is retried that long before `127.0.0.1` is tried (measured on WHITE).
     let tcp = match tokio::time::timeout(
         READ_WITHIN,
-        tokio::net::TcpStream::connect(host_port.as_str()),
+        agora_protocol::dial::connect_bounded(host_port.as_str()),
     )
     .await
     {
@@ -193,33 +196,35 @@ pub fn mark_done(dir: &std::path::Path, epoch: u64) {
 
 /// One pass of the notify (on the uplink's runtime, at most once per [`EVERY`] per address): while this node follows a takeover's
 /// epoch, has the CA before and is not done, each address due is tried once. The CA before is deleted [`KEEP_FOR`] after it was set
-/// aside (logged). `last` keeps when each address was last tried.
+/// aside (logged). `last` keeps when each address was last tried. Returns each address tried in this pass with how it ended (for a
+/// test that must say why a pass did not finish).
 pub async fn pass(
     link: &crate::uplink_client::HubLink,
     last: &mut std::collections::HashMap<String, std::time::Instant>,
-) {
+) -> Vec<(String, Outcome)> {
+    let mut tried = Vec::new();
     let (Some(dir), Some(certs)) = (link.state_dir.as_ref(), link.certs.as_ref()) else {
-        return;
+        return tried;
     };
     let Some(record) = crate::hub_record::read(dir) else {
-        return;
+        return tried;
     };
     if record.epoch < 2 || done(dir, record.epoch) {
-        return;
+        return tried;
     }
     let (before_ca, since) = {
         let c = Arc::clone(certs);
         let epoch = record.epoch;
         match tokio::task::spawn_blocking(move || c.previous_ca(epoch)).await {
             Ok(Some(p)) => p,
-            _ => return,
+            _ => return tried,
         }
     };
     if since.elapsed().is_ok_and(|e| e >= KEEP_FOR) {
         let c = Arc::clone(certs);
         let epoch = record.epoch;
         let _ = tokio::task::spawn_blocking(move || c.drop_previous_ca(epoch)).await;
-        return;
+        return tried;
     }
     let before = crate::hub_record::read_before(dir);
     let previous_url = {
@@ -243,18 +248,21 @@ pub async fn pass(
             continue;
         }
         last.insert(url.clone(), std::time::Instant::now());
-        match notify_once(&url, &before_ca, &cert_pem, &key_pem, &record).await {
-            Outcome::Superseded | Outcome::CertificateRefused => {
-                crate::log_line!(
-                    "hub record: the hub before epoch {} at {url} knows of the takeover now (or does not know this machine)",
-                    record.epoch
-                );
-                mark_done(dir, record.epoch);
-                return;
-            }
-            Outcome::Answered | Outcome::Unreachable => {}
+        let outcome = notify_once(&url, &before_ca, &cert_pem, &key_pem, &record).await;
+        let finished = matches!(outcome, Outcome::Superseded | Outcome::CertificateRefused);
+        if finished {
+            crate::log_line!(
+                "hub record: the hub before epoch {} at {url} knows of the takeover now (or does not know this machine)",
+                record.epoch
+            );
+            mark_done(dir, record.epoch);
+        }
+        tried.push((url, outcome));
+        if finished {
+            return tried;
         }
     }
+    tried
 }
 
 #[cfg(test)]
