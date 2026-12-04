@@ -893,10 +893,16 @@ pub(crate) fn split_url(url: &str) -> Result<(bool, String, String), LinkError> 
 fn connector(link: &HubLink) -> Result<tokio_rustls::TlsConnector, LinkError> {
     let bad = |e: &dyn std::fmt::Display| LinkError::Bad(e.to_string());
     let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // F2415: one root only, the first certificate of the pinned PEM. Every PEM this node pins holds exactly one now; one pinned before
+    // that may hold more, and its first is the one the owner signed (a record's check has always required it), so a certificate appended
+    // to a takeover record is never trusted, without the folder being pinned again.
     let mut roots = rustls::RootCertStore::empty();
-    for c in CertificateDer::pem_slice_iter(link.ca_pem.as_bytes()) {
-        roots.add(c.map_err(|e| bad(&e))?).map_err(|e| bad(&e))?;
-    }
+    let first = CertificateDer::pem_slice_iter(link.ca_pem.as_bytes())
+        .next()
+        .ok_or_else(|| bad(&"no certificate authority"))?;
+    roots
+        .add(first.map_err(|e| bad(&e))?)
+        .map_err(|e| bad(&e))?;
     let chain: Vec<CertificateDer<'static>> =
         CertificateDer::pem_slice_iter(link.cert_pem.as_bytes())
             .collect::<Result<_, _>>()
@@ -4570,5 +4576,158 @@ mod tests {
     fn f457_uplink_split_url_rejects_plus_in_port() {
         assert!(split_url("wss://hub.example.com:+7443/").is_err());
         assert!(split_url("wss://[::1]:+7443/").is_err());
+    }
+
+    /// F2415 (agent-182's t-966 audit): a takeover record's CA is signed only by its fingerprint. A certificate appended to the PEM of an
+    /// owner-signed record was pinned with it, and the serving dial trusted a hub of that CA (a man in the middle of the hub link until
+    /// the next takeover). The real offer, the real link-folder pin and the real dial.
+    mod takeover_pem {
+        use super::*;
+        use crate::hub_notify::tests::{leaf, old_hub, test_ca, TestCa};
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        fn owner_key() -> EcdsaKeyPair {
+            let rng = SystemRandom::new();
+            let pk = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pk.as_ref(), &rng).unwrap()
+        }
+
+        fn record(
+            ca: &TestCa,
+            epoch: u64,
+            serial: u64,
+            k: &EcdsaKeyPair,
+        ) -> agora_protocol::v1::HubRecord {
+            let mut r = agora_protocol::v1::HubRecord {
+                group_id: "0123456789abcdef0123456789abcdef".into(),
+                epoch,
+                serial,
+                hub_name: "hub".into(),
+                addresses: vec!["localhost:7443".into()],
+                ca_fingerprint: crate::hub_record::fingerprints(&ca.pem)[0].clone(),
+                ca_cert_pem: ca.pem.clone(),
+                issued_at_ms: 1,
+                signer_device_id: "web-mine".into(),
+                ..Default::default()
+            };
+            r.signature = k
+                .sign(
+                    &SystemRandom::new(),
+                    &agora_protocol::hub_record::signed_message(&r),
+                )
+                .unwrap()
+                .as_ref()
+                .to_vec();
+            r
+        }
+
+        /// Whether the serving dial, with `ca_pem` pinned, reaches a hub whose certificate is `shown`'s.
+        fn reaches(ca_pem: &str, shown: &TestCa) -> bool {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let (cert, key) = leaf(shown, false);
+                let (url, hub) = old_hub(shown, Some(2), None);
+                let l = HubLink {
+                    shared: None,
+                    mesh_out: None,
+                    url: url.clone(),
+                    ca_pem: ca_pem.to_string(),
+                    cert_pem: cert,
+                    key_pem: key,
+                    commands: None,
+                    grants: None,
+                    mesh: None,
+                    devices: None,
+                    state_dir: None,
+                    certs: None,
+                    spawner: None,
+                };
+                let r = dial_hub(&l, &url).await;
+                hub.abort();
+                r.is_ok()
+            })
+        }
+
+        /// One node that joined the hub of `old` and kept its first record is offered `takeover`: what `offer` said and the CA the link
+        /// folder pins after it.
+        fn offered(
+            tag: &str,
+            old: &TestCa,
+            k: &EcdsaKeyPair,
+            takeover: &agora_protocol::v1::HubRecord,
+        ) -> (String, String) {
+            let base = std::env::temp_dir().join(format!("f2415-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&base);
+            let (state, link) = (base.join("state"), base.join("link"));
+            std::fs::create_dir_all(&state).unwrap();
+            std::fs::create_dir_all(&link).unwrap();
+            let file = state.join(crate::approvals::TRUSTED_DEVICES_FILE);
+            crate::device_trust::confirm(&file, "web-mine", k.public_key().as_ref(), true).unwrap();
+            let devices = crate::device_trust::DeviceTrust::new("m", &file);
+            let renewer = crate::link_renewal::Renewer::new(
+                link.clone(),
+                || None,
+                || Ok(Box::new(()) as Box<dyn std::any::Any + Send>),
+            );
+            renewer.set_running_id("m");
+            std::fs::write(link.join("node-id"), "m").unwrap();
+            std::fs::write(link.join("ca.pem"), &old.pem).unwrap();
+            std::fs::write(link.join("url"), "wss://localhost:7443").unwrap();
+            let place = crate::hub_record::Place {
+                dir: state.clone(),
+                ca_pem: old.pem.clone(),
+                pin: Some(renewer.clone() as std::sync::Arc<dyn CertSource>),
+            };
+            let now = crate::grants::now_ms();
+            crate::hub_record::offer(&place, &devices, &record(old, 1, 1, k), now).unwrap();
+            let said = format!(
+                "{:?}",
+                crate::hub_record::offer(&place, &devices, takeover, now)
+            );
+            let pinned = std::fs::read_to_string(link.join("ca.pem")).unwrap();
+            let _ = std::fs::remove_dir_all(&base);
+            (said, pinned)
+        }
+
+        #[test]
+        fn a_certificate_appended_to_a_signed_takeover_record_is_refused_and_never_trusted() {
+            let (old, new, rogue) = (
+                test_ca("old hub"),
+                test_ca("new hub"),
+                test_ca("someone else"),
+            );
+            let k = owner_key();
+            let signed = record(&new, 2, 1, &k);
+            // Control: the record as the owner signed it is pinned, its CA's hub is reached, the third CA's is not.
+            let (said, pinned) = offered("control", &old, &k, &signed);
+            assert!(said.starts_with("Ok(New"), "{said}");
+            assert_eq!(pinned, new.pem);
+            assert!(reaches(&pinned, &new));
+            assert!(!reaches(&pinned, &rogue));
+            // The same signed record with the third CA's certificate appended after the signature: refused, nothing pinned.
+            let mut bundled = signed.clone();
+            bundled.ca_cert_pem = format!("{}{}", new.pem, rogue.pem);
+            let (said, pinned) = offered("case", &old, &k, &bundled);
+            assert!(
+                said.contains("HubRecordInvalid") && said.contains("ca_cert_pem"),
+                "{said}"
+            );
+            assert_eq!(pinned, old.pem, "the link folder's CA moved");
+            assert!(!reaches(&pinned, &rogue));
+        }
+
+        /// A folder that pinned such a bundle before the fix: the dial trusts its first certificate only (the one the owner signed), so
+        /// the appended CA's hub is refused without the folder being pinned again.
+        #[test]
+        fn a_bundle_pinned_before_the_fix_trusts_only_its_first_certificate() {
+            let (new, rogue) = (test_ca("new hub"), test_ca("someone else"));
+            let bundle = format!("{}{}", new.pem, rogue.pem);
+            assert!(reaches(&bundle, &new));
+            assert!(!reaches(&bundle, &rogue));
+        }
     }
 }

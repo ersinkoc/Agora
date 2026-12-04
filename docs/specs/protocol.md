@@ -1214,7 +1214,7 @@ node with no record, a refused record or no hub keeps its agents running.
   `settings`, so `agora hub export` carries it), `epoch` (1 for the first hub, one more when another machine with another CA becomes
   the hub), `serial` (one more for each record of the same hub within an epoch), `hub_name`, `addresses` (`host:port`, at most 8, each a
   name in the hub's server certificate, in the order a node tries them), `ca_fingerprint` (SHA-256 of the CA certificate's DER, 64
-  lowercase hex), `ca_cert_pem` (must hash to the fingerprint), `previous_record_hash` (empty for the first), `issued_at_ms`,
+  lowercase hex), `ca_cert_pem` (exactly one PEM block, the CA certificate that hashes to the fingerprint: a second certificate or any other block makes the record invalid, F2415), `previous_record_hash` (empty for the first), `issued_at_ms`,
   `signer_device_id`, `signature` (ES256, 64 bytes). Records are ordered by `(epoch, serial)` only. **A record does not expire**: it is
   in force until a newer one, and an expiry would cut a machine off its hub while the owner is away. **`issued_at_ms` is shown only**:
   no check reads it (order, not time, decides; a future-skew check would refuse a valid record from a device whose clock runs ahead, as

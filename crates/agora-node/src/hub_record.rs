@@ -82,6 +82,20 @@ pub fn fingerprints(pem: &str) -> Vec<String> {
         .collect()
 }
 
+/// F2415: whether `pem` is exactly one certificate, the one `fingerprint` names. The fingerprint is all the owner signs of a record's CA
+/// (`signed_message`), so anything beside it (a second certificate, which the pin and the dial would trust as a root too, or any other
+/// block) is refused, never pinned. The blocks are counted in the text, since the certificate reader passes over a block of a kind it
+/// does not know.
+pub fn sole_ca(pem: &str, fingerprint: &str) -> bool {
+    pem.matches("-----BEGIN ").count() == 1 && fingerprints(pem) == [fingerprint]
+}
+
+/// The CA a pinned PEM stands for: its first certificate (F2415: a PEM pinned before records had to hold exactly one may hold more; the
+/// first is the one the owner signed, as [`check`] has always required).
+fn pins(pinned_ca_pem: &str, fingerprint: &str) -> bool {
+    fingerprints(pinned_ca_pem).first().map(String::as_str) == Some(fingerprint)
+}
+
 /// The record this node keeps, or `None` (none taken, or a file that is not one: too large, a link, not a record).
 pub fn read(dir: &Path) -> Option<HubRecord> {
     let bytes =
@@ -167,7 +181,7 @@ pub fn check(
     if !is_hash(&r.ca_fingerprint) {
         return Err(invalid("ca_fingerprint"));
     }
-    if fingerprints(&r.ca_cert_pem).first() != Some(&r.ca_fingerprint) {
+    if !sole_ca(&r.ca_cert_pem, &r.ca_fingerprint) {
         return Err(invalid("ca_cert_pem"));
     }
     if !(r.previous_record_hash.is_empty() || is_hash(&r.previous_record_hash)) {
@@ -181,7 +195,7 @@ pub fn check(
     if kept.is_some_and(|k| k.group_id != r.group_id) {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
     }
-    let pinned = fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint);
+    let pinned = pins(pinned_ca_pem, &r.ca_fingerprint);
     let takeover = kept.is_some_and(|k| r.epoch > k.epoch);
     if !pinned && !takeover {
         return Err(Error::new(ErrorCode::HubRecordOtherGroup));
@@ -232,7 +246,7 @@ pub fn check_follow(
     devices: &crate::device_trust::DeviceTrust,
     now_ms: u64,
 ) -> Result<Taken, Error> {
-    if kept.is_none() && !fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
+    if kept.is_none() && !pins(pinned_ca_pem, &r.ca_fingerprint) {
         check(r, None, &r.ca_cert_pem, devices, now_ms)?;
         return Ok(Taken::New {
             gap: true,
@@ -364,7 +378,7 @@ pub fn reconcile(
 ) -> Option<String> {
     let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
     let r = read(dir)?;
-    if r.epoch < 2 || fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
+    if r.epoch < 2 || pins(pinned_ca_pem, &r.ca_fingerprint) {
         return None;
     }
     if !takeover_passes(&r, devices, now_ms) {
@@ -380,11 +394,12 @@ pub fn reconcile(
 }
 
 /// The checks a kept takeover record passes before this node trusts its CA, the same for [`reconcile`] (which pins it) and
-/// [`followed_ca`] (which reads the address beside it): a record of epoch 2 or more, its CA certificate hashing to its fingerprint,
-/// signed by one of the owner's own devices trusted here now.
+/// [`followed_ca`] (which reads the address beside it): a record of epoch 2 or more, its CA exactly the one certificate its fingerprint
+/// names ([`sole_ca`], F2415: a kept record with a certificate appended pins and serves nothing), signed by one of the owner's own devices
+/// trusted here now.
 fn takeover_passes(r: &HubRecord, devices: &crate::device_trust::DeviceTrust, now_ms: u64) -> bool {
     r.epoch >= 2
-        && fingerprints(&r.ca_cert_pem).first() == Some(&r.ca_fingerprint)
+        && sole_ca(&r.ca_cert_pem, &r.ca_fingerprint)
         && devices
             .owner_signer(&r.signer_device_id, now_ms)
             .is_ok_and(|key| crate::device_trust::verifies(&key, &signed_message(r), &r.signature))
@@ -548,6 +563,65 @@ mod tests {
             .as_ref()
             .to_vec();
         r
+    }
+
+    /// F2415: a record's CA PEM is exactly the one certificate its fingerprint names. A second certificate (which the pin and the dial
+    /// would trust as a root too) or any other block beside it, of a kind the certificate reader knows or not, is refused on every path:
+    /// an offer and `agora node follow` ([`check`], [`check_follow`]), and a kept record that [`reconcile`] would pin or [`followed_ca`]
+    /// would serve ([`takeover_passes`]).
+    #[test]
+    fn a_record_whose_ca_pem_holds_anything_beside_its_certificate_is_refused_everywhere() {
+        let d = dir("sole-ca");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mine = key();
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let (old, new, rogue) = (ca(), ca(), ca());
+        let now = crate::grants::now_ms();
+        let kept = sign(&mine, record(&old, 1, 1, ""), "web-mine");
+        let signed = sign(&mine, record(&new, 2, 1, ""), "web-mine");
+        // Controls: the record as signed passes each path.
+        assert!(sole_ca(&signed.ca_cert_pem, &signed.ca_fingerprint));
+        assert!(check(&signed, Some(&kept), &old.0, &devices, now).is_ok());
+        assert!(check_follow(&signed, None, &old.0, &devices, now).is_ok());
+        assert!(takeover_passes(&signed, &devices, now));
+        let key_block = "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n";
+        let unknown = "-----BEGIN FOO-----\nAAAA\n-----END FOO-----\n";
+        for (case, pem) in [
+            ("a second certificate", format!("{}{}", new.0, rogue.0)),
+            ("a certificate before it", format!("{}{}", rogue.0, new.0)),
+            ("a key block", format!("{}{key_block}", new.0)),
+            ("a block of an unknown kind", format!("{}{unknown}", new.0)),
+            ("the certificate twice", format!("{}{}", new.0, new.0)),
+        ] {
+            let mut r = signed.clone();
+            r.ca_cert_pem = pem;
+            assert!(!sole_ca(&r.ca_cert_pem, &r.ca_fingerprint), "{case}");
+            let refused = |got: Result<Taken, Error>| {
+                got.is_err_and(|e| {
+                    e.code == ErrorCode::HubRecordInvalid
+                        && e.params.get("field")
+                            == Some(&agora_protocol::ParamValue::Str("ca_cert_pem".into()))
+                })
+            };
+            assert!(
+                refused(check(&r, Some(&kept), &old.0, &devices, now)),
+                "{case}: offer"
+            );
+            assert!(
+                refused(check_follow(&r, None, &old.0, &devices, now)),
+                "{case}: follow"
+            );
+            assert!(!takeover_passes(&r, &devices, now), "{case}: kept record");
+            // Kept before the fix: neither pinned by reconcile nor served as the followed CA.
+            keep(&d, &r).unwrap();
+            assert_eq!(followed_ca(&d, &devices, now), None, "{case}");
+        }
+        // A pinned PEM stands for its first certificate only: a bundle pinned before the fix does not make its second one "pinned".
+        let bundle = format!("{}{}", new.0, rogue.0);
+        assert!(pins(&bundle, &new.1));
+        assert!(!pins(&bundle, &rogue.1));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Taken from the owner's own device for a pinned CA, kept and stated as the epoch; refused for another signer (not marked,

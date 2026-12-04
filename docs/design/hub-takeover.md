@@ -104,7 +104,7 @@ heard … ago; writes after that are not in this copy" says how old it is.
 **Rule change from step 2.** Today a record must name a CA the node already pins. A record of a **higher epoch** may name a new CA
 when:
 - step 2's checks all pass (an owner device, not limited, not revoked, the same group, the PEM parses as a CA and hashes to the
-  fingerprint);
+  fingerprint, and holds nothing else: exactly one block, F2415);
 - its `previous_record_hash` chains, or is a gap of a higher epoch, which step 2 already allows and notes.
 
 The same epoch with another CA is still refused.
@@ -114,8 +114,10 @@ since B issues from the new CA, the node's old client certificate is B's to chec
 - the order is: verify the record, keep it (durable), write `link/ca.pem` as **the new CA alone** (atomic, under the link folder's
   guard), then dial. The CA before is kept as `link/ca.pem.before-<E>` for diagnostics only and **is never read for trust**;
 - a crash between keeping the record and pinning its CA is finished before the next dial (`hub_record::reconcile`): the kept record
-  is checked again (the owner's device trusted here now, the signature, the CA hashing to its fingerprint) and only then pinned. So
-  the folder never pins a CA without the record that names it;
+  is checked again (the owner's device trusted here now, the signature, the CA hashing to its fingerprint, alone in its PEM) and only
+  then pinned. So the folder never pins a CA without the record that names it;
+- the dial trusts only the first certificate of `link/ca.pem` (F2415: a folder that pinned a PEM with a certificate appended, before a
+  record's PEM had to be one block, trusts only the first, the one the owner signed);
 - the node dials the record's addresses first after a takeover (the link's own URL, the old hub's, last);
 - the certificate the old CA issued is renewed at once through ADR-0085's `RenewRequest` (`cert_renew::issued_by`), not when a
   third of its life is left; the new hub takes it meanwhile only as a known (serial, key) pair;
