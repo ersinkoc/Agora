@@ -423,6 +423,7 @@ cli-standby-run-diverged = Yedek kopya hub'ın gönderdiğini almadı ({ $reason
 cli-standby-run-withdrawn = Sahip, bu makinenin yedek kopya tutma iznini geri aldı ({ $device } imzaladı). Kopya silindi.
 cli-standby-run-revoked = Hub, bu makinenin kendisinden kaldırıldığını söylüyor. Yedek kopya silinmedi, tutuldu: gitmesi gerekiyorsa yedek klasörünü elle kaldırın.
 cli-standby-run-refused = Hub şu anda bu makinenin yedek kopyasına hizmet vermiyor ({ $code }). Kopya tutuluyor; 10 dakika sonra yeniden sorulacak.
+cli-standby-run-refused-no-copy = Hub şu anda bu makineye yedek olarak hizmet vermiyor ({ $code }); bu makinede yedek kopya yok. 10 dakika sonra yeniden sorulacak.
 cli-standby-enable-hub-here = Bu makine hub'ın kendisini çalıştırıyor, bu yüzden onun yedek kopyasını tutamaz. Yedeği, bu hub'a katılmış başka bir makinede açın.
 cli-standby-enable-not-joined = Bu makine henüz bir hub'a katılmadı (`agora join`), bu yüzden kopyası tutulacak bir hub yok.
 cli-standby-enabled = Bu makine artık hub'ın yedek kopyasını { $dir } içinde tutuyor ve Agora ile birlikte başlatıyor. Sahip buna hub'da `agora hub standby allow` ile izin verir.

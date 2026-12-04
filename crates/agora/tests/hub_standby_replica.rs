@@ -317,6 +317,8 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
         copy.exists(),
         "kept on a refusal without a signed withdrawal"
     );
+    let said = || std::fs::read_to_string(&standby_log).unwrap_or_default();
+    assert!(said().contains("The copy is kept"), "{}", said());
     set_signer(0);
     // Served again, proven by an acknowledgement after this moment (`following` is written as soon as the connection opens, before
     // the hub serves or refuses anything); a new audit row gives the hub something to send.
@@ -343,6 +345,30 @@ fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
     });
     let deleted = std::fs::read_to_string(dir.join("deleted")).unwrap();
     assert!(deleted.starts_with("withdrawn "), "{deleted}");
+    // Refused again and again after the withdrawal, the standby makes no copy (CI run 47345581791: an empty one came back at every
+    // retry and was then said to be kept).
+    let no_copy = "this machine holds no standby copy";
+    let after_deletion = |text: &str| {
+        text.split_once("The copy was deleted")
+            .map_or(0, |(_, rest)| rest.matches(no_copy).count())
+    };
+    wait_said(
+        "refused three times since",
+        Duration::from_secs(30),
+        &mut || after_deletion(&said()) >= 3,
+    );
+    assert!(!copy.exists(), "no copy made by the refused retries");
+    assert!(
+        !dir.join("standby.db-wal").exists(),
+        "nor its write-ahead log"
+    );
+    assert!(
+        !said()
+            .split_once("The copy was deleted")
+            .is_some_and(|(_, rest)| rest.contains("The copy is kept")),
+        "never said to be kept after it was deleted: {}",
+        said()
+    );
 
     // Allowed again: a new copy.
     allow("allow");

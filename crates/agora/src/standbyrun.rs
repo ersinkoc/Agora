@@ -59,6 +59,16 @@ fn retry_refused() -> Duration {
         .map_or(RETRY_REFUSED, Duration::from_millis)
 }
 
+/// What a refusal says: the copy is kept only when there is one (a standby refused before it ever held one, or after a withdrawal
+/// deleted it, holds none).
+fn refused_key(dir: &Path) -> &'static str {
+    if dir.join(standby_copy::COPY_FILE).exists() {
+        key!("cli-standby-run-refused")
+    } else {
+        key!("cli-standby-run-refused-no-copy")
+    }
+}
+
 fn now_ms() -> u64 {
     agora_hub::server::now_ms()
 }
@@ -1015,10 +1025,7 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
             }
             // A hub of another group or an older epoch, or one that sends too much: refused, the copy kept as it is.
             Ok(Ended::Problem(p)) if !p.diverged() => {
-                say.out(
-                    key!("cli-standby-run-refused"),
-                    &[("code", p.word().into())],
-                );
+                say.out(refused_key(dir), &[("code", p.word().into())]);
                 if fence(dir, p.word()).is_err() {
                     unfenced = Some(p.word().to_string());
                     write_state(dir, "copy_unwritable", "fence");
@@ -1091,10 +1098,7 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
                     write_state(dir, "withdrawn", &g.signer_device_id);
                 } else if replayed {
                     // An older withdrawal than this machine's grants: an old one sent again. The copy is kept.
-                    say.out(
-                        key!("cli-standby-run-refused"),
-                        &[("code", "withdrawal_replayed".into())],
-                    );
+                    say.out(refused_key(dir), &[("code", "withdrawal_replayed".into())]);
                     write_state(dir, "withdrawal_replayed", "");
                 } else if code == agora_protocol::ErrorCode::AuthDeviceRevoked.as_str() {
                     // Kept, marked since when; the owner removes it by hand (`agora status` says so).
@@ -1107,10 +1111,7 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
                     say.out(key!("cli-standby-run-revoked"), &[]);
                     write_state(dir, "revoked", "");
                 } else {
-                    say.out(
-                        key!("cli-standby-run-refused"),
-                        &[("code", code.clone().into())],
-                    );
+                    say.out(refused_key(dir), &[("code", code.clone().into())]);
                     if fence(dir, &code).is_err() {
                         unfenced = Some(code.clone());
                         write_state(dir, "copy_unwritable", "fence");

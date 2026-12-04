@@ -296,8 +296,11 @@ fn event(pos: u64, producer: &str, seq: u64) -> v1::PositionedEvent {
     }
 }
 
+/// A copy that exists in `dir` (an empty file, as a copy the hub snapshotted and then emptied would be): `Copy::open` makes no file of
+/// its own, so these tests, which write the copy's state by hand without a snapshot, start from one.
 fn copy_in(dir: &Path) -> Copy {
     std::fs::create_dir_all(dir).unwrap();
+    drop(crate::store::SqliteStore::open(&dir.join(crate::standby_copy::COPY_FILE)).unwrap());
     Copy::open(dir, plain_rename()).unwrap()
 }
 

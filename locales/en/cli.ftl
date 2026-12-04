@@ -448,6 +448,7 @@ cli-standby-run-diverged = The standby copy did not take what the hub sent ({ $r
 cli-standby-run-withdrawn = The owner withdrew this machine's permission to keep a standby copy (signed by { $device }). The copy was deleted.
 cli-standby-run-revoked = The hub says this machine was removed from it. The standby copy was kept, not deleted: remove the standby folder by hand if it should go.
 cli-standby-run-refused = The hub does not serve this machine's standby copy now ({ $code }). The copy is kept; asking again in 10 minutes.
+cli-standby-run-refused-no-copy = The hub does not serve this machine as a standby now ({ $code }); this machine holds no standby copy. Asking again in 10 minutes.
 cli-standby-enable-hub-here = This machine runs the hub itself, so it cannot keep a standby copy of it. Enable the standby on another machine that joined this hub.
 cli-standby-enable-not-joined = This machine has not joined a hub yet (`agora join`), so there is no hub to keep a copy of.
 cli-standby-enabled = This machine now keeps a standby copy of the hub, in { $dir }, started with Agora. The owner allows it on the hub with `agora hub standby allow`.

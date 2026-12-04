@@ -192,10 +192,18 @@ fn schema() -> u32 {
 }
 
 impl Copy {
-    /// Opens (or makes) the copy in `dir`, a folder only this machine's user can enter.
+    /// Opens the copy in `dir`, a folder only this machine's user can enter. Where there is none, it makes no file: an empty store in
+    /// memory says what it holds (nothing, so the hub sends a snapshot), and the copy's file appears only with that snapshot. A standby
+    /// the hub refuses or whose permission was withdrawn then leaves no copy behind (CI run 47345581791: an empty file made at every
+    /// retry after a withdrawal was then "kept").
     pub fn open(dir: &Path, replace: Box<Replace>) -> Result<Self, StoreError> {
         let _ = std::fs::remove_file(dir.join(INCOMING_FILE));
-        let store = SqliteStore::open(&dir.join(COPY_FILE))?;
+        let file = dir.join(COPY_FILE);
+        let store = if file.exists() {
+            SqliteStore::open(&file)?
+        } else {
+            SqliteStore::open_in_memory()?
+        };
         let (epoch, feed_seq) = std::fs::read_to_string(dir.join(POSITION_FILE))
             .ok()
             .and_then(|t| {
@@ -1291,6 +1299,46 @@ mod tests {
             "its first link past the copy's chain is refused"
         );
         assert_eq!(copy_chain_head(&copy_dir), held, "nothing of it was kept");
+        drop(conn);
+        serving.abort();
+    }
+
+    /// A copy opened where there is none makes no file, says it holds nothing (a cold hello), and gets its file from the hub's snapshot.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_copy_opened_where_there_is_none_makes_no_file_until_a_snapshot() {
+        let dir = Scratch::new("no-copy-file");
+        let (hub_dir, copy_dir) = (dir.0.join("hub"), dir.0.join("standby"));
+        std::fs::create_dir_all(&hub_dir).unwrap();
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let mut copy = Copy::open(
+            &copy_dir,
+            Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
+        )
+        .unwrap();
+        assert!(
+            !copy_dir.join(COPY_FILE).exists(),
+            "no file without a snapshot"
+        );
+        let hello = copy.hello().unwrap();
+        assert_eq!((hello.group_id.as_str(), hello.after_pos), ("", 0));
+        drop(copy);
+        assert!(!copy_dir.join(COPY_FILE).exists(), "nor once it is closed");
+        let (hub, _) = hub_with_standby(&hub_dir);
+        let hub = Arc::new(hub);
+        copy = Copy::open(
+            &copy_dir,
+            Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
+        )
+        .unwrap();
+        let (mut conn, serving) = attach(&hub, &copy).await;
+        for f in quiet(&mut conn).await {
+            assert_eq!(try_apply(&mut copy, &f), None);
+        }
+        assert!(
+            copy_dir.join(COPY_FILE).exists(),
+            "the snapshot is the copy's file"
+        );
+        assert!(!copy.group().unwrap().is_empty());
         drop(conn);
         serving.abort();
     }
