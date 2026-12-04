@@ -1,0 +1,1 @@
+- A machine reconnecting after a takeover must match its enrollment exactly (ADR-0086).

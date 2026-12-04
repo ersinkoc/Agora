@@ -721,19 +721,19 @@ impl<'a> Enrollment<'a> {
         Ok(out)
     }
 
-    /// Is this certificate serial enrolled and not revoked? Unknown serials are not active.
-    /// ADR-0086 step 3: whether the certificate `serial_hex` is active and was issued for the key `key_hash` (SHA-256 of its public
-    /// key): how a hub that took over accepts a certificate of the CA before. A serial whose key was never recorded is not.
+    /// ADR-0086 step 3: whether the previous CA's certificate still matches an active enrollment.
+    /// Its serial, node ID and recorded public-key hash must all match the same row.
     pub fn is_active_with_key(
         &self,
         serial_hex: &str,
+        node_id: &str,
         key_hash: &[u8; 32],
     ) -> Result<bool, EnrollError> {
         let conn = self.store.lock()?;
         let row: Option<(Option<i64>, Option<Vec<u8>>)> = conn
             .query_row(
-                "SELECT revoked_ms, csr_key_hash FROM devices WHERE serial = ?1",
-                [serial_hex],
+                "SELECT revoked_ms, csr_key_hash FROM devices WHERE serial = ?1 AND node_id = ?2",
+                [serial_hex, node_id],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
@@ -904,13 +904,19 @@ mod tests {
         let code = e.create_code(1000).unwrap();
         let issued = e.redeem(&ca, &code, "laptop", &csr, 2000).unwrap();
         let key = crate::ca::csr_key_hash(&csr).unwrap();
-        assert!(e.is_active_with_key(&issued.serial_hex, &key).unwrap());
+        assert!(e
+            .is_active_with_key(&issued.serial_hex, "laptop", &key)
+            .unwrap());
         let other = crate::ca::csr_key_hash(&crate::ca::new_device_request().unwrap().1).unwrap();
-        assert!(!e.is_active_with_key(&issued.serial_hex, &other).unwrap());
+        assert!(!e
+            .is_active_with_key(&issued.serial_hex, "laptop", &other)
+            .unwrap());
         // A key kept is never replaced by what a connection presents.
         e.note_connected("laptop", &issued.serial_hex, Some(&other), 3000)
             .unwrap();
-        assert!(e.is_active_with_key(&issued.serial_hex, &key).unwrap());
+        assert!(e
+            .is_active_with_key(&issued.serial_hex, "laptop", &key)
+            .unwrap());
         // A row from before (no key kept): not a pair until a connection of this hub's own CA fills it; `None` fills nothing.
         store
             .lock()
@@ -920,15 +926,17 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert!(!e.is_active_with_key("ab", &key).unwrap());
+        assert!(!e.is_active_with_key("ab", "old", &key).unwrap());
         e.note_connected("old", "ab", None, 4000).unwrap();
-        assert!(!e.is_active_with_key("ab", &key).unwrap());
+        assert!(!e.is_active_with_key("ab", "old", &key).unwrap());
         e.note_connected("old", "ab", Some(&key), 5000).unwrap();
-        assert!(e.is_active_with_key("ab", &key).unwrap());
+        assert!(e.is_active_with_key("ab", "old", &key).unwrap());
         // Revoked: never.
         e.redeem(&ca, &e.create_code(6000).unwrap(), "laptop", &csr, 7000)
             .unwrap();
-        assert!(!e.is_active_with_key(&issued.serial_hex, &key).unwrap());
+        assert!(!e
+            .is_active_with_key(&issued.serial_hex, "laptop", &key)
+            .unwrap());
     }
 
     #[test]

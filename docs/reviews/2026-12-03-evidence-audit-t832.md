@@ -28,7 +28,7 @@ A scope with no finding is recorded by the claims checked.
 | Scope | Reader, independence | Claims checked, in short | Result |
 |---|---|---|---|
 | ADR-0149 default login (4cae29c2c..5af5485b7) | agent-86, independent | Only the owner's own device reads a machine's default login; the hub cannot widen this. | F1 |
-| ADR-0086 step 3 takeover (a6d071aef..879125d95, ea90af470, 1c42e9ae9) | linux/agent-169, independent. agent-86 wrote much of step 3, so did not audit it | The follow, the proof-only notify, and the order of the pin's writes. | ca.pem/url finding (a153d6ebb); parts still open, see below |
+| ADR-0086 step 3 takeover (a6d071aef..879125d95, ea90af470, 1c42e9ae9) | linux/agent-169, independent. agent-86 wrote much of step 3, so did not audit it | Gated GET and FIND1 authentication, replay and rate bounds; owner-signed step-down; previous-CA admission; node follow, pin ordering and proof-only notify. | a153d6ebb and F2310 |
 | t-812, part 1: `git.rs`, `gitconfig.rs` | agent-86, independent (taken over from agent-169) | Every git the node runs is hardened: fsmonitor and hooksPath are off; external diff, textconv and filter drivers are blanked, including those from `include`/`includeIf` and worktree scope; the git env is pinned and alternates are removed. | none |
 | t-812, part 2: `files.rs` | agent-86, independent | No path leaves the workspace (symlinks, `..`, absolute paths, Windows separators, case); sizes and counts are bounded. | F2200 |
 | t-812, part 3: the preview forwarder (ADR-0088) | agent-86, independent | A request never reaches a host or port other than the one offered. | none |
@@ -65,6 +65,7 @@ A scope with no finding is recorded by the claims checked.
 | F2280 | 7a99f7312 | An import took a trigger planted in the file, which would act on every later write and outlive a revocation. It now takes only what the hub's migrations make, the audit triggers word for word. |
 | F2290 | 29bde2138 | A test's "nobody listens" address was a freed ephemeral port another test running at once could be given (panelcmd's HubUntrusted flake), and `quiet_port` gave every call of one process the same port. Quiet ports now start 97 apart; the same shape fixed in hub_dial and the preview tests (which closes a candidate of the preview count flakes). Test-only. |
 | F2300 | 9328115e6 | `agora node enroll` kept the hub's answer unchecked: a certificate for another key or node id, or another CA, was written. It is now checked as pairing checks it (the pinned CA, the chain, validity with ADR-0085 Amendment A's 24 h, the node id, the request's key). |
+| F2310 | `server/accept.rs::admits` | Previous-CA admission checked the enrolled serial and key but did not check the enrolled node ID. The hub now requires all three to match one active row. The regression exercises admission with a synthetic identity mismatch and the exact enrolled identity. |
 | desktop links | 053a45cef | The desktop window had no navigation or new-window rule: links opened nothing, and nothing limited where the window (which shows no address) went. It now stays on the hub's page and its own screen, and a web link opens in the system browser (`agora_platform::open_url`). |
 | pidfd | 5029403fd | `agora down` checked the holder's (and the node lock holder's) start time, then signalled the pid: a few microseconds remained for a reused pid. Linux now signals through a pidfd opened before the check (`terminate_if_started`). Hardening, not a counted finding (no deterministic proof). |
 | record gate | cf1ddfd18 (agent-113) | `RecordGate::admit` never forgot a source once its table of 32 was full, so 32 addresses shut the record out until a restart. It now forgets sources whose window passed. agent-86 read it. |
@@ -80,8 +81,6 @@ A scope with no finding is recorded by the claims checked.
 
 ## Still open
 
-- **ADR-0086 step 3, the parts agent-86 wrote:** AGORA-FIND1, step-down's `check_proof`, and previous-CA admission. They wait on
-  agent-169's independent read.
 - Low items recorded in `docs/backlog/follow-ups.md`, not patched:
   - the dormant `Files::watch` walk;
   - the depth reset after a lost chain record (ADR-0119 Amendment A proposes the fix);

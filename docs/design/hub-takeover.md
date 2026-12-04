@@ -54,10 +54,11 @@ imports, rotates the CA, signs and publishes the record, then starts the hub uni
    old record's `ca_cert_pem`) only when all of these hold (change 1):
    - its serial is in the imported `devices` table and not revoked;
    - its public key's SHA-256 (of the SubjectPublicKeyInfo) equals the one recorded for that serial;
+   - its machine name matches the node ID in that same enrollment row;
    - the takeover was less than 90 days ago.
 
-   The old CA is a list of known (serial, key) pairs, never an authority: a compromised A could use its CA key to mint a
-   certificate with a real device's serial and the attacker's key, and that is refused.
+   The old CA is trusted only for the identities already recorded in the imported enrollment table. Reusing an enrolled serial
+   with a different key or node ID is refused.
 
    **The key is not recorded for every serial today.** `devices.csr_key_hash` (SHA-256 of the public key) is written only for
    certificates issued by renewal (ADR-0085); the two enrolment inserts (`enroll.rs` 295, 333) write the serial only. So step 3 also:
@@ -201,7 +202,7 @@ until the person opens the new one (ADR-0086 section 5, stated there).
 - **Trusting the CA before.** A hub that took over (settings `hub.previous_ca` and `hub.takeover_at_ms`) also trusts that CA for
   client certificates for 90 days (`Leaf::with_previous_ca`). It tells such a certificate apart by its signature
   (`tls::identity_with`) with the CA as kept (`Hub::previous_ca_kept`), whatever the time, and takes it only inside the window and
-  only as an enrolled, unrevoked serial whose recorded key hash is the presented key's (`server::admits`,
+  only as an enrolled, unrevoked serial for the recorded public key and node ID (`server::admits`,
   `Enrollment::is_active_with_key`); after the window it is refused (`auth.device_revoked`) with any key. (White/agent-73's review
   of 6c7bdd0ab: the CA was first asked for only inside the window, so after it a certificate of the CA before was taken as one of the
   hub's own and let in by its serial alone, while a hub started inside the window still held that root.) The TLS layer drops the

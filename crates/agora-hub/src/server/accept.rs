@@ -349,10 +349,9 @@ where
 }
 
 /// Whether a machine's certificate `id` lets it in at `now_ms`. ADR-0086 step 3: a certificate of the CA before a takeover (`previous`,
-/// the CA as kept, told apart whatever the time) counts only inside the window after the takeover and only as the (serial, key) pair it
-/// was enrolled with, since that CA's key could mint another certificate with the same serial; outside the window it is refused, even
-/// while the TLS layer still holds that root (white/agent-73's review of 6c7bdd0ab). A certificate of this hub's own CA counts by its
-/// serial. A failed read lets nobody in.
+/// the CA as kept, told apart whatever the time) counts only inside the takeover window and only when its serial, node ID and key
+/// match one enrollment row. The window applies even while the TLS layer still holds the old root. A certificate of this hub's own
+/// CA counts by its serial. A failed read lets nobody in.
 pub(crate) fn admits(
     hub: &Hub,
     id: &crate::tls::NodeIdentity,
@@ -363,7 +362,7 @@ pub(crate) fn admits(
     if id.from_previous_ca {
         previous.is_some_and(|p| p.trusted_at(now_ms))
             && enrollment
-                .is_active_with_key(&id.serial_hex, &id.key_hash)
+                .is_active_with_key(&id.serial_hex, &id.node_id, &id.key_hash)
                 .unwrap_or(false)
     } else {
         enrollment.is_active(&id.serial_hex).unwrap_or(false)
@@ -470,5 +469,48 @@ pub(super) async fn accept_connections(
         tokio::spawn(async move {
             let _ = handle(&state, tcp, acceptor, leaf_hash).await;
         });
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod previous_ca_tests {
+    use super::admits;
+    use crate::hub::Hub;
+    use crate::hub_record::PreviousCa;
+    use crate::store::SqliteStore;
+    use crate::tls::NodeIdentity;
+
+    #[test]
+    fn previous_ca_requires_the_enrolled_node_id() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        let key_hash = [7u8; 32];
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO devices (serial, node_id, enrolled_ms, csr_key_hash)
+                 VALUES ('test-serial', 'test-node', 1, ?1)",
+                [key_hash.as_slice()],
+            )
+            .unwrap();
+        let hub = Hub::open(store).unwrap();
+        let previous = PreviousCa {
+            pem: String::new(),
+            takeover_at_ms: Some(2),
+        };
+        let enrolled = NodeIdentity {
+            node_id: "test-node".into(),
+            serial_hex: "test-serial".into(),
+            not_after_secs: 1,
+            key_hash,
+            from_previous_ca: true,
+        };
+        assert!(admits(&hub, &enrolled, Some(&previous), 3));
+        let inconsistent = NodeIdentity {
+            node_id: "another-test-node".into(),
+            ..enrolled
+        };
+        assert!(!admits(&hub, &inconsistent, Some(&previous), 3));
     }
 }
