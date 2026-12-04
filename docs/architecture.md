@@ -238,9 +238,14 @@ the usage and the event log first, the conversation's last batch once its drain 
 ends it about 5 s after the session's end, so a slow stop there can lose the conversation's last second; an installer's Restart
 Manager close stops it the same way, and it stays down until the next logon or `agora up`). A shutdown signals the agents
 too: an agent's end the node sees once its stop began is not an end in the ledger, so after the reboot the agent is interrupted and
-offered to Resume (resumed at once with `--resume auto`). Not built: a logind delay lock or a macOS session-end notice, which would let
-the node write before anything else is signalled (comparable agent workspaces do both); under the systemd service the node is stopped before its agents
-are (`KillMode=process`).
+offered to Resume (resumed at once with `--resume auto`). On Linux the node also takes logind's delay lock (K19,
+`agora_platform::watch_os_shutdown`: `Inhibit("shutdown", …, "delay")` on the system bus, spoken directly, no D-Bus library): on
+`PrepareForShutdown` from logind's own bus name, before anything is signalled, an agent's end counts as the shutdown's from then on and
+the node writes the agents' inboxes, the usage, the ledger and the event log, then lets the lock go once that is done or 3 s passed (logind
+waits at most `InhibitDelayMaxSec`, 5 s by default); a shutdown called off, a logind that started again or a bus connection made
+again (tried every 30 s, off the start) takes a new lock. The node keeps running until the stop
+request that follows. A sleep is not held back. Not built: a macOS power-off notice; under the systemd service the node is stopped
+before its agents are (`KillMode=process`).
 
 On Linux with a user systemd manager, each terminal agent the node does not confine runs in a scope of its own
 (`systemd-run --user --scope`, executed in place, so its process id and start time are its own): when memory runs out, the system ends

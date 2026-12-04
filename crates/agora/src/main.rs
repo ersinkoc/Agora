@@ -1170,6 +1170,22 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
         key!("cli-node-listening"),
         &[("socket", cfg.socket.display().to_string().into())],
     );
+    // K19: an OS shutdown that announces itself (Linux: logind) is heard before anything is signalled, and the node writes its state
+    // first. The hold is shown under this program's name, with the reason in the person's words. Operational log, not UI text: where
+    // there is no such notice, the stop request alone does it, as before.
+    let who = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| env!("CARGO_PKG_NAME").to_string());
+    let why = say.text(key!("cli-node-shutdown-hold"), &[]);
+    if let Err(e) = node.watch_os_shutdown(&who, &why) {
+        if e.kind() != std::io::ErrorKind::Unsupported {
+            let _ = writeln!(
+                std::io::stderr(),
+                "node: no OS shutdown notice ({e}); a shutdown still stops the node cleanly"
+            );
+        }
+    }
     // Connect to the hub in the background when enrolled. Agents never depend on it: events wait in the buffer.
     let mut _renewal = None;
     let _uplink = link.and_then(|(_, mut l)| {

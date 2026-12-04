@@ -3107,6 +3107,41 @@ pub fn stop_requested() -> bool {
     }
 }
 
+/// K19 (shutdown safety): hears an OS shutdown before anything is signalled, so the caller writes its state first. Linux: logind's
+/// delay lock on the system bus (`PrepareForShutdown`), taken as `who` for the reason `why` (both shown to the person by
+/// `systemd-inhibit --list`, so the caller's own words); `on_notice` runs on a thread of its own when a shutdown is announced, the
+/// shutdown waits until it returns or 3 s passed (logind waits at most its `InhibitDelayMaxSec`, 5 s by default), and
+/// [`os_shutdown_coming`] is true from just before it runs until the shutdown is called off or the bus connection ends. The bus is
+/// tried until it answers, off the caller's thread. An error where there is no such notice (`Unsupported`: macOS and Windows, whose
+/// session end is already a stop request, [`catch_stop_requests_once`]) or its thread cannot start.
+pub fn watch_os_shutdown(
+    who: &str,
+    why: &str,
+    on_notice: Box<dyn Fn() + Send + Sync>,
+) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::watch_os_shutdown(who, why, on_notice)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (who, why, on_notice);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
+/// Whether [`watch_os_shutdown`] heard an OS shutdown announced and not called off since; `false` where there is no such notice.
+pub fn os_shutdown_coming() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        linux::os_shutdown_coming()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 /// Opens `path` to append (creating it) for a best-effort log in a folder its caller already keeps private, such as the node's
 /// `<data>/device-trust.log`: a new file is the user's only on Unix (`0o600`); on Windows it inherits the folder's ACL. Unlike
 /// [`open_append_private`] it follows a link and accepts an existing file of any owner, so a data folder reached through a link, or

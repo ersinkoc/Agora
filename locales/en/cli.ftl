@@ -105,6 +105,7 @@ cli-terminal-detached = Detached from { $agent_id }.
 cli-attach-needs-terminal = Attaching needs an interactive terminal.
 cli-node-not-running = No node is listening at { $socket }. Start one with "agora node run".
 cli-node-refused = The node at { $socket } refused this process. The node accepts only its own user, and never a confined agent; run the command as the user who started the node.
+cli-node-shutdown-hold = Saving the agents' state before the shutdown
 cli-node-needs-token = The node asks for its control token, which only the user who started the node can read, and this process could not present one. A confined agent cannot use the node's control socket.
 cli-unknown-project = No project named { $project } is registered on this node.
 cli-ambiguous-project = More than one project is registered; choose one with --project.

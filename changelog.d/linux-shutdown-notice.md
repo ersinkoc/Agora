@@ -1,0 +1,1 @@
+- On Linux the node now hears a shutdown before anything is stopped (it asks logind to wait a moment) and saves its agents' state first, so they come back to be resumed after the restart.

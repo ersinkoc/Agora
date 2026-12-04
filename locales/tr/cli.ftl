@@ -105,6 +105,7 @@ cli-terminal-detached = { $agent_id } ajanından ayrıldınız.
 cli-attach-needs-terminal = Bağlanmak için etkileşimli bir terminal gerekir.
 cli-node-not-running = { $socket } adresinde dinleyen bir düğüm yok. "agora node run" ile başlatın.
 cli-node-refused = { $socket } adresindeki düğüm bu süreci reddetti. Düğüm yalnızca kendi kullanıcısını kabul eder, sınırlandırılmış bir ajanı asla; komutu düğümü başlatan kullanıcıyla çalıştırın.
+cli-node-shutdown-hold = Kapanmadan önce ajanların durumu kaydediliyor
 cli-node-needs-token = Düğüm, yalnızca onu başlatan kullanıcının okuyabildiği denetim belirtecini istiyor ve bu işlem bir belirteç sunamadı. Kısıtlanmış bir ajan düğümün denetim soketini kullanamaz.
 cli-unknown-project = Bu düğümde { $project } adında kayıtlı proje yok.
 cli-ambiguous-project = Birden fazla proje kayıtlı; --project ile birini seçin.

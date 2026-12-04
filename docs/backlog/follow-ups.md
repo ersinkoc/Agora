@@ -358,8 +358,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## OS shutdown notices (**decision**)
 
-- A logind delay lock on Linux (`Inhibit("shutdown:sleep", …, "delay")` with `PrepareForShutdown`) and a macOS power-off notice, so the
-  node writes its state before anything is signalled. Linux needs D-Bus.
+- A macOS power-off notice, so the node writes its state before anything is signalled, as Linux's logind delay lock does since K19
+  (`agora_platform::watch_os_shutdown`, docs/architecture.md "Shutdown and reboot").
 
 - **The window's "not installed" reason does not name the node's PATH** (#1262 part 2, 2026-12-03). `install_dirs` (WrongStack's
   `~/.wrongstack/bin`) and the `agora service install` warning cover the reported case, and `agora doctor` now finds programs as the
@@ -376,6 +376,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora/tests/front_door.rs` with `--test-threads=4` on gmktec (Linux, 2026-12-04, at 07187e9d, also without K19's hook):
+  `a_service_started_supervisor_finds_its_folder_and_writes_its_log` fails about one run in three at `:778` with an empty
+  `logs/node.log` (the wait at `:766` passes once `agent list` answers, before "Node is running" is in the log), once together with
+  `the_local_node_follows_the_hubs_listener_after_a_restart` (`:362`). Each passes alone (5 of 5) and the file passes with
+  `--test-threads=1`. Likely the test reading the log before the supervisor's `--log` writer flushed it under load: wait for the line.
 - `hub_takeover_partition` "over a cut with the old hub running" fails on Windows only (CI run 47157426251 at ca9393546, v0.3.52,
   2026-12-03): after `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). The test passes in about 12 s on
   ubuntu and macos. Not known yet whether it is the test (a `localhost` relay URL resolving to `::1` first?) or the node's notify

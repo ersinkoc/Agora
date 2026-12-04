@@ -3436,3 +3436,1495 @@ mod end_with_parent_tests {
         assert!(crate::linux::unit_text(&spec).is_err());
     }
 }
+
+// K19 (2026-12-03): logind's shutdown notice. The node takes a delay lock (`Inhibit("shutdown", …, "delay")`) on the system bus and
+// hears `PrepareForShutdown(true)` before systemd signals anything; it writes its state while the lock holds the shutdown back, then
+// lets go. A sleep is not held back: it ends no agent. The bus is spoken here directly (four calls: `Hello`, `AddMatch`, `Inhibit`,
+// and the signal), so no D-Bus library is needed.
+
+/// An OS shutdown was announced and not called off ([`os_shutdown_coming`]).
+static SHUTDOWN_COMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// How long a watch whose bus connection ended waits before it connects again.
+const BUS_RETRY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long the node may write its state once a shutdown is announced: the lock goes then, whether or not it is done (logind waits at
+/// most `InhibitDelayMaxSec`, 5 s by default, and a slow disk must not hold the machine's shutdown back).
+const NOTICE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How long the connection's set-up (authentication and the three calls) may take before it is given up.
+const BUS_SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether logind announced a shutdown that was not called off since ([`watch_os_shutdown`]).
+pub(crate) fn os_shutdown_coming() -> bool {
+    SHUTDOWN_COMING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// On a thread of its own (the caller is not held up): connects to the system bus, takes logind's delay lock as `who` for the reason
+/// `why` (both shown by `systemd-inhibit --list`), and runs `on_notice` when a shutdown is announced, letting the lock go once it
+/// returned or [`NOTICE_DEADLINE`] passed. A connection that cannot be made (the bus not up yet, logind refusing the lock) or that ends
+/// is tried again every [`BUS_RETRY`], with a new lock; [`os_shutdown_coming`] is cleared whenever a connection ends. An error only when
+/// the thread cannot start.
+pub(crate) fn watch_os_shutdown(
+    who: &str,
+    why: &str,
+    on_notice: Box<dyn Fn() + Send + Sync>,
+) -> io::Result<()> {
+    let on_notice: std::sync::Arc<dyn Fn() + Send + Sync> = std::sync::Arc::from(on_notice);
+    let (who, why) = (who.to_string(), why.to_string());
+    let path = system_bus_path();
+    std::thread::Builder::new()
+        .name("agora-shutdown-notice".into())
+        .spawn(move || loop {
+            if let Ok(mut w) = logind::Watch::connect(&path, &who, &why) {
+                let _ended = w.run(&SHUTDOWN_COMING, &on_notice, NOTICE_DEADLINE);
+                // The old lock goes with its connection before a new one is made.
+                drop(w);
+            }
+            std::thread::sleep(BUS_RETRY);
+        })?;
+    Ok(())
+}
+
+/// The system bus's socket: `DBUS_SYSTEM_BUS_ADDRESS` when it names a `unix:path=`, else the standard path.
+fn system_bus_path() -> PathBuf {
+    bus_path_of(std::env::var("DBUS_SYSTEM_BUS_ADDRESS").ok().as_deref())
+}
+
+/// [`system_bus_path`] of an address in D-Bus's form (`unix:path=/x;…`): its first `unix:path=`, else the standard path (an abstract
+/// or TCP address is not used).
+fn bus_path_of(address: Option<&str>) -> PathBuf {
+    address
+        .and_then(|a| {
+            a.split(';').find_map(|one| {
+                one.strip_prefix("unix:")?
+                    .split(',')
+                    .find_map(|kv| kv.strip_prefix("path=").map(PathBuf::from))
+            })
+        })
+        .unwrap_or_else(|| PathBuf::from("/run/dbus/system_bus_socket"))
+}
+
+/// The little of D-Bus the shutdown notice needs (the wire format of the D-Bus specification, little-endian out, both in).
+mod logind {
+    use std::collections::VecDeque;
+    use std::io::{self, Read, Write};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::net::UnixStream;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// The largest message read (logind's are a few hundred bytes); a longer one ends the connection.
+    pub(super) const MAX_MESSAGE: usize = 1 << 20;
+
+    const METHOD_CALL: u8 = 1;
+    const METHOD_RETURN: u8 = 2;
+    const ERROR: u8 = 3;
+    const SIGNAL: u8 = 4;
+
+    const BUS: &str = "org.freedesktop.DBus";
+    const BUS_PATH: &str = "/org/freedesktop/DBus";
+    const LOGIND: &str = "org.freedesktop.login1";
+    const LOGIND_PATH: &str = "/org/freedesktop/login1";
+    const MANAGER: &str = "org.freedesktop.login1.Manager";
+
+    fn bad(what: &str) -> io::Error {
+        io::Error::new(io::ErrorKind::InvalidData, what.to_string())
+    }
+
+    /// One message as read: what the notice needs of its header, its body and the descriptors that came with it.
+    #[derive(Debug, Default)]
+    pub(super) struct Message {
+        pub kind: u8,
+        /// The sender's number for it (what a reply names); only the tests' fake bus answers calls.
+        #[cfg_attr(not(test), allow(dead_code))]
+        pub serial: u32,
+        pub reply_serial: Option<u32>,
+        pub path: Option<String>,
+        pub interface: Option<String>,
+        pub member: Option<String>,
+        pub error_name: Option<String>,
+        /// The bus's unique name of the sender (the bus writes it; a client cannot choose it).
+        pub sender: Option<String>,
+        pub signature: String,
+        pub big_endian: bool,
+        pub body: Vec<u8>,
+        pub fds: Vec<OwnedFd>,
+    }
+
+    impl Message {
+        /// The body's first `b`, when the body starts with one.
+        pub fn first_bool(&self) -> Option<bool> {
+            if !self.signature.starts_with('b') || self.body.len() < 4 {
+                return None;
+            }
+            Some(read_u32(&self.body, 0, self.big_endian)? != 0)
+        }
+
+        /// The body's first `s`, when the body starts with one.
+        pub fn first_string(&self) -> Option<String> {
+            self.strings(1)?.pop()
+        }
+
+        /// The body's first `n` values, when they are all `s`.
+        pub fn strings(&self, n: usize) -> Option<Vec<String>> {
+            if self.signature.len() < n || !self.signature.bytes().take(n).all(|c| c == b's') {
+                return None;
+            }
+            let mut out = Vec::with_capacity(n);
+            let mut at = 0usize;
+            for _ in 0..n {
+                at = align(at, 4);
+                let len = read_u32(&self.body, at, self.big_endian)? as usize;
+                let start = at.checked_add(4)?;
+                let end = start.checked_add(len)?;
+                out.push(String::from_utf8(self.body.get(start..end)?.to_vec()).ok()?);
+                at = end.checked_add(1)?;
+            }
+            Some(out)
+        }
+    }
+
+    fn read_u32(b: &[u8], at: usize, big: bool) -> Option<u32> {
+        let x: [u8; 4] = b.get(at..at.checked_add(4)?)?.try_into().ok()?;
+        Some(if big {
+            u32::from_be_bytes(x)
+        } else {
+            u32::from_le_bytes(x)
+        })
+    }
+
+    fn align(n: usize, to: usize) -> usize {
+        n.div_ceil(to) * to
+    }
+
+    /// Writes values aligned from the start of the message, as the wire format counts.
+    #[derive(Default)]
+    pub(super) struct Out(pub Vec<u8>);
+
+    impl Out {
+        fn pad(&mut self, to: usize) {
+            let n = align(self.0.len(), to);
+            self.0.resize(n, 0);
+        }
+        fn u8(&mut self, v: u8) {
+            self.0.push(v);
+        }
+        fn u32(&mut self, v: u32) {
+            self.pad(4);
+            self.0.extend_from_slice(&v.to_le_bytes());
+        }
+        pub fn string(&mut self, s: &str) {
+            self.u32(s.len() as u32);
+            self.0.extend_from_slice(s.as_bytes());
+            self.0.push(0);
+        }
+        fn signature(&mut self, s: &str) {
+            self.u8(s.len() as u8);
+            self.0.extend_from_slice(s.as_bytes());
+            self.0.push(0);
+        }
+        /// One header field: its code and a variant of the type `sig` (`o`, `s`, `g` or `u`).
+        fn field(&mut self, code: u8, sig: &str, value: &FieldValue<'_>) {
+            self.pad(8);
+            self.u8(code);
+            self.signature(sig);
+            match value {
+                FieldValue::Str(s) if sig == "g" => self.signature(s),
+                FieldValue::Str(s) => self.string(s),
+                FieldValue::U32(v) => self.u32(*v),
+            }
+        }
+    }
+
+    enum FieldValue<'a> {
+        Str(&'a str),
+        U32(u32),
+    }
+
+    /// A whole message: `body` is already marshalled with `sig` from an 8-aligned start (as every body starts).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn message(
+        kind: u8,
+        serial: u32,
+        dest: Option<&str>,
+        path: Option<&str>,
+        interface: Option<&str>,
+        member: Option<&str>,
+        reply_serial: Option<u32>,
+        sender: Option<&str>,
+        sig: &str,
+        unix_fds: u32,
+        body: &[u8],
+    ) -> Vec<u8> {
+        let mut fields = Out(vec![0; 16]);
+        if let Some(p) = path {
+            fields.field(1, "o", &FieldValue::Str(p));
+        }
+        if let Some(i) = interface {
+            fields.field(2, "s", &FieldValue::Str(i));
+        }
+        if let Some(m) = member {
+            fields.field(3, "s", &FieldValue::Str(m));
+        }
+        if let Some(r) = reply_serial {
+            fields.field(5, "u", &FieldValue::U32(r));
+        }
+        if let Some(d) = dest {
+            fields.field(6, "s", &FieldValue::Str(d));
+        }
+        if let Some(from) = sender {
+            fields.field(7, "s", &FieldValue::Str(from));
+        }
+        if !sig.is_empty() {
+            fields.field(8, "g", &FieldValue::Str(sig));
+        }
+        if unix_fds > 0 {
+            fields.field(9, "u", &FieldValue::U32(unix_fds));
+        }
+        let fields_len = (fields.0.len() - 16) as u32;
+        let mut m = fields.0;
+        m[0] = b'l';
+        m[1] = kind;
+        m[2] = 0;
+        m[3] = 1;
+        m[4..8].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        m[8..12].copy_from_slice(&serial.to_le_bytes());
+        m[12..16].copy_from_slice(&fields_len.to_le_bytes());
+        let body_at = align(m.len(), 8);
+        m.resize(body_at, 0);
+        m.extend_from_slice(body);
+        m
+    }
+
+    /// The length of the message that starts `buf`, once its fixed part is there; an error for one that is not D-Bus or too long.
+    pub(super) fn message_len(buf: &[u8]) -> io::Result<Option<usize>> {
+        if buf.len() < 16 {
+            return Ok(None);
+        }
+        let big = match buf[0] {
+            b'l' => false,
+            b'B' => true,
+            _ => return Err(bad("endianness")),
+        };
+        let body = read_u32(buf, 4, big).ok_or_else(|| bad("header"))? as usize;
+        let fields = read_u32(buf, 12, big).ok_or_else(|| bad("header"))? as usize;
+        let total = align(16usize.saturating_add(fields), 8).saturating_add(body);
+        if total > MAX_MESSAGE {
+            return Err(bad("message too long"));
+        }
+        Ok(Some(total))
+    }
+
+    /// Reads one whole message (`buf` holds exactly it).
+    pub(super) fn parse(buf: &[u8]) -> io::Result<Message> {
+        let total = message_len(buf)?.ok_or_else(|| bad("short"))?;
+        if buf.len() != total {
+            return Err(bad("length"));
+        }
+        let big = buf[0] == b'B';
+        let mut m = Message {
+            kind: buf[1],
+            serial: read_u32(buf, 8, big).ok_or_else(|| bad("header"))?,
+            big_endian: big,
+            ..Message::default()
+        };
+        let fields_end = 16 + read_u32(buf, 12, big).ok_or_else(|| bad("header"))? as usize;
+        let mut at = 16;
+        let str_at = |at: &mut usize| -> io::Result<String> {
+            *at = align(*at, 4);
+            let n = read_u32(buf, *at, big).ok_or_else(|| bad("string"))? as usize;
+            let end = at
+                .checked_add(4)
+                .and_then(|x| x.checked_add(n))
+                .ok_or_else(|| bad("string"))?;
+            let s = buf.get(*at + 4..end).ok_or_else(|| bad("string"))?;
+            *at = end + 1;
+            String::from_utf8(s.to_vec()).map_err(|_| bad("string"))
+        };
+        let sig_at = |at: &mut usize| -> io::Result<String> {
+            let n = *buf.get(*at).ok_or_else(|| bad("signature"))? as usize;
+            let s = buf
+                .get(*at + 1..*at + 1 + n)
+                .ok_or_else(|| bad("signature"))?;
+            *at += 1 + n + 1;
+            String::from_utf8(s.to_vec()).map_err(|_| bad("signature"))
+        };
+        while at < fields_end {
+            at = align(at, 8);
+            if at >= fields_end {
+                break;
+            }
+            let code = *buf.get(at).ok_or_else(|| bad("field"))?;
+            at += 1;
+            let sig = sig_at(&mut at)?;
+            match sig.as_str() {
+                "s" | "o" => {
+                    let v = str_at(&mut at)?;
+                    match code {
+                        1 => m.path = Some(v),
+                        2 => m.interface = Some(v),
+                        3 => m.member = Some(v),
+                        4 => m.error_name = Some(v),
+                        7 => m.sender = Some(v),
+                        _ => {}
+                    }
+                }
+                "g" => {
+                    let v = sig_at(&mut at)?;
+                    if code == 8 {
+                        m.signature = v;
+                    }
+                }
+                "u" => {
+                    at = align(at, 4);
+                    let v = read_u32(buf, at, big).ok_or_else(|| bad("field"))?;
+                    at += 4;
+                    if code == 5 {
+                        m.reply_serial = Some(v);
+                    }
+                }
+                _ => return Err(bad("field type")),
+            }
+        }
+        if at > fields_end {
+            return Err(bad("fields"));
+        }
+        let body_at = align(fields_end, 8);
+        m.body = buf.get(body_at..).ok_or_else(|| bad("body"))?.to_vec();
+        Ok(m)
+    }
+
+    /// A connection to the bus, authenticated, with descriptors passed.
+    pub(super) struct Conn {
+        stream: UnixStream,
+        buf: Vec<u8>,
+        /// Descriptors received, each with where in the stream the bytes it came with begin: a message takes those that came within
+        /// it, as many as its `UNIX_FDS` says, and the rest that came within it are closed.
+        fds: VecDeque<(u64, OwnedFd)>,
+        /// Bytes of the stream taken as whole messages so far.
+        consumed: u64,
+        /// Messages read while a reply was awaited, for [`Conn::read`] to give next (at most [`MAX_PENDING`]).
+        pending: VecDeque<Message>,
+        serial: u32,
+    }
+
+    /// The most messages kept while a reply is awaited; beyond it the oldest go (logind sends a few signals at most).
+    const MAX_PENDING: usize = 64;
+
+    impl Conn {
+        /// Authenticates as this process's user (`EXTERNAL`) and asks for descriptor passing; the stream is already connected.
+        pub fn open(stream: UnixStream) -> io::Result<Self> {
+            let mut c = Conn {
+                stream,
+                buf: Vec::new(),
+                fds: VecDeque::new(),
+                consumed: 0,
+                pending: VecDeque::new(),
+                serial: 0,
+            };
+            // SAFETY: getuid has no preconditions and cannot fail.
+            let uid = unsafe { libc::getuid() };
+            let hex: String = uid
+                .to_string()
+                .bytes()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            c.stream
+                .write_all(format!("\0AUTH EXTERNAL {hex}\r\n").as_bytes())?;
+            if !c.line()?.starts_with("OK ") {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "bus refused authentication",
+                ));
+            }
+            c.stream.write_all(b"NEGOTIATE_UNIX_FD\r\n")?;
+            if !c.line()?.starts_with("AGREE_UNIX_FD") {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "bus passes no descriptors",
+                ));
+            }
+            c.stream.write_all(b"BEGIN\r\n")?;
+            Ok(c)
+        }
+
+        /// One line of the authentication exchange (the bus says nothing else until `BEGIN`).
+        fn line(&mut self) -> io::Result<String> {
+            let mut line = Vec::new();
+            let mut b = [0u8; 1];
+            while !line.ends_with(b"\r\n") {
+                if line.len() > 512 {
+                    return Err(bad("auth line"));
+                }
+                if self.stream.read(&mut b)? == 0 {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+                line.push(b[0]);
+            }
+            String::from_utf8(line).map_err(|_| bad("auth line"))
+        }
+
+        /// Sends a method call; its serial.
+        pub fn call(
+            &mut self,
+            dest: &str,
+            path: &str,
+            iface: &str,
+            member: &str,
+            sig: &str,
+            body: &[u8],
+        ) -> io::Result<u32> {
+            self.serial += 1;
+            let m = message(
+                METHOD_CALL,
+                self.serial,
+                Some(dest),
+                Some(path),
+                Some(iface),
+                Some(member),
+                None,
+                None,
+                sig,
+                0,
+                body,
+            );
+            self.stream.write_all(&m)?;
+            Ok(self.serial)
+        }
+
+        /// The next message (one kept while a reply was awaited first), with the descriptors it carries.
+        pub fn read(&mut self) -> io::Result<Message> {
+            if let Some(m) = self.pending.pop_front() {
+                return Ok(m);
+            }
+            self.read_wire()
+        }
+
+        /// The next message from the stream.
+        fn read_wire(&mut self) -> io::Result<Message> {
+            loop {
+                if let Some(n) = message_len(&self.buf)? {
+                    if self.buf.len() >= n {
+                        let rest = self.buf.split_off(n);
+                        let whole = std::mem::replace(&mut self.buf, rest);
+                        let end = self.consumed + n as u64;
+                        self.consumed = end;
+                        let mut m = parse(&whole)?;
+                        let want = unix_fds(&whole).unwrap_or(0) as usize;
+                        while m.fds.len() < want {
+                            match self.fds.pop_front() {
+                                Some((at, fd)) if at < end => m.fds.push(fd),
+                                _ => return Err(bad("descriptor missing")),
+                            }
+                        }
+                        // Any more that came within this message are not its: closed, so none pairs with a later one.
+                        while self.fds.front().is_some_and(|(at, _)| *at < end) {
+                            drop(self.fds.pop_front());
+                        }
+                        return Ok(m);
+                    }
+                }
+                self.fill()?;
+            }
+        }
+
+        /// The reply to `serial`: its body and descriptors, or the bus's error as `PermissionDenied` (logind's refusal) or `Other`.
+        /// Signals and other messages that come first are kept for [`Conn::read`].
+        pub fn reply(&mut self, serial: u32) -> io::Result<Message> {
+            loop {
+                let m = self.read_wire()?;
+                match m.kind {
+                    METHOD_RETURN if m.reply_serial == Some(serial) => return Ok(m),
+                    ERROR if m.reply_serial == Some(serial) => {
+                        let name = m.error_name.unwrap_or_default();
+                        let kind = if name.ends_with("AccessDenied")
+                            || name.ends_with("InteractiveAuthorizationRequired")
+                        {
+                            io::ErrorKind::PermissionDenied
+                        } else {
+                            io::ErrorKind::Other
+                        };
+                        return Err(io::Error::new(kind, name));
+                    }
+                    _ => {
+                        if self.pending.len() == MAX_PENDING {
+                            self.pending.pop_front();
+                        }
+                        self.pending.push_back(m);
+                    }
+                }
+            }
+        }
+
+        /// Reads more bytes, and any descriptors that came with them (`recvmsg`, close-on-exec).
+        fn fill(&mut self) -> io::Result<()> {
+            let mut data = [0u8; 4096];
+            // Room for a few descriptors: the bus sends one with the lock.
+            let mut control = [0u64; 8];
+            let mut iov = libc::iovec {
+                iov_base: data.as_mut_ptr().cast(),
+                iov_len: data.len(),
+            };
+            // SAFETY: an all-zero msghdr is valid; its pointers are set below to live buffers.
+            let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = control.as_mut_ptr().cast();
+            msg.msg_controllen = std::mem::size_of_val(&control) as _;
+            let n = loop {
+                // SAFETY: the socket is open and every buffer in `msg` lives for the call.
+                let r = unsafe {
+                    libc::recvmsg(self.stream.as_raw_fd(), &mut msg, libc::MSG_CMSG_CLOEXEC)
+                };
+                if r >= 0 {
+                    break r as usize;
+                }
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            };
+            let at = self.consumed + self.buf.len() as u64;
+            // SAFETY: the control buffer was filled by recvmsg; the CMSG macros walk it within msg_controllen.
+            unsafe {
+                let mut c = libc::CMSG_FIRSTHDR(&msg);
+                while !c.is_null() {
+                    if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
+                        let data = libc::CMSG_DATA(c).cast::<libc::c_int>();
+                        let count = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize)
+                            / std::mem::size_of::<libc::c_int>();
+                        for i in 0..count {
+                            self.fds.push_back((
+                                at,
+                                OwnedFd::from_raw_fd(std::ptr::read_unaligned(data.add(i))),
+                            ));
+                        }
+                    }
+                    c = libc::CMSG_NXTHDR(&msg, c);
+                }
+            }
+            if n == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            self.buf.extend_from_slice(&data[..n]);
+            if self.buf.len() > MAX_MESSAGE {
+                return Err(bad("message too long"));
+            }
+            Ok(())
+        }
+    }
+
+    /// The `UNIX_FDS` header field of a whole message.
+    fn unix_fds(buf: &[u8]) -> Option<u32> {
+        let big = buf.first()? == &b'B';
+        let fields_end = 16 + read_u32(buf, 12, big)? as usize;
+        let mut at = 16;
+        while at < fields_end {
+            at = align(at, 8);
+            if at >= fields_end {
+                break;
+            }
+            let code = *buf.get(at)?;
+            let n = *buf.get(at + 1)? as usize;
+            let sig = buf.get(at + 2..at + 2 + n)?;
+            at += 2 + n + 1;
+            match sig {
+                b"u" => {
+                    at = align(at, 4);
+                    let v = read_u32(buf, at, big)?;
+                    at += 4;
+                    if code == 9 {
+                        return Some(v);
+                    }
+                }
+                b"s" | b"o" => {
+                    at = align(at, 4);
+                    at += 4 + read_u32(buf, at, big)? as usize + 1;
+                }
+                b"g" => at += 1 + *buf.get(at)? as usize + 1,
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// The shutdown watch: a bus connection that listens for logind's `PrepareForShutdown` and, while no shutdown is announced, holds
+    /// logind's delay lock (the descriptor; closing it lets the lock go).
+    pub(super) struct Watch {
+        conn: Conn,
+        lock: Option<OwnedFd>,
+        /// logind's unique name on the bus: only its `PrepareForShutdown` counts.
+        owner: Option<String>,
+        /// Who takes the lock and why, as `systemd-inhibit --list` shows them (the caller's words).
+        who: String,
+        why: String,
+    }
+
+    impl Watch {
+        /// Connects to the system bus at `path` and sets the watch up.
+        pub fn connect(path: &Path, who: &str, why: &str) -> io::Result<Self> {
+            Self::over(UnixStream::connect(path)?, who, why)
+        }
+
+        /// Sets the watch up over a connected stream: authentication, `Hello`, the match for the signal, then the lock. The set-up has
+        /// [`super::BUS_SETUP_WAIT`]; once it is done the watch waits as long as it takes.
+        pub fn over(stream: UnixStream, who: &str, why: &str) -> io::Result<Self> {
+            stream.set_read_timeout(Some(super::BUS_SETUP_WAIT))?;
+            let mut conn = Conn::open(stream)?;
+            let hello = conn.call(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "Hello",
+                "",
+                &[],
+            )?;
+            conn.reply(hello)?;
+            // logind's notice, and logind's name changing hands (it started again: its old lock means nothing then).
+            for r in [
+                format!("type='signal',sender='{LOGIND}',path='{LOGIND_PATH}',interface='{MANAGER}',member='PrepareForShutdown'"),
+                format!("type='signal',sender='{BUS}',path='{BUS_PATH}',interface='{BUS}',member='NameOwnerChanged',arg0='{LOGIND}'"),
+            ] {
+                let mut rule = Out(Vec::new());
+                rule.string(&r);
+                let m = conn.call(BUS, BUS_PATH, BUS, "AddMatch", "s", &rule.0)?;
+                conn.reply(m)?;
+            }
+            let mut w = Watch {
+                conn,
+                lock: None,
+                owner: None,
+                who: who.to_string(),
+                why: why.to_string(),
+            };
+            w.ask_owner()?;
+            w.take_lock()?;
+            w.conn.stream.set_read_timeout(None)?;
+            Ok(w)
+        }
+
+        /// Asks the bus which connection owns logind's name now.
+        fn ask_owner(&mut self) -> io::Result<()> {
+            let mut name = Out(Vec::new());
+            name.string(LOGIND);
+            let serial = self.conn.call(
+                "org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "GetNameOwner",
+                "s",
+                &name.0,
+            )?;
+            self.owner = Some(
+                self.conn
+                    .reply(serial)?
+                    .first_string()
+                    .ok_or_else(|| bad("GetNameOwner"))?,
+            );
+            Ok(())
+        }
+
+        /// Whether `m` is logind's `PrepareForShutdown`: its sender is the owner of logind's name (asked again once, when logind may
+        /// have started again since), its path and interface logind's.
+        fn is_logind_notice(&mut self, m: &Message) -> io::Result<bool> {
+            if m.kind != SIGNAL
+                || m.member.as_deref() != Some("PrepareForShutdown")
+                || m.interface.as_deref() != Some(MANAGER)
+                || m.path.as_deref() != Some(LOGIND_PATH)
+                || m.sender.is_none()
+            {
+                return Ok(false);
+            }
+            if m.sender != self.owner {
+                self.ask_owner()?;
+            }
+            Ok(m.sender == self.owner)
+        }
+
+        /// Asks logind for the delay lock and keeps its descriptor.
+        fn take_lock(&mut self) -> io::Result<()> {
+            let mut body = Out(Vec::new());
+            for s in ["shutdown", self.who.as_str(), self.why.as_str(), "delay"] {
+                body.string(s);
+            }
+            let serial =
+                self.conn
+                    .call(LOGIND, LOGIND_PATH, MANAGER, "Inhibit", "ssss", &body.0)?;
+            let mut r = self.conn.reply(serial)?;
+            if r.signature != "h" || r.fds.is_empty() {
+                return Err(bad("Inhibit gave no descriptor"));
+            }
+            self.lock = Some(r.fds.remove(0));
+            Ok(())
+        }
+
+        /// Whether the lock is held now.
+        #[cfg(test)]
+        pub fn holds_lock(&self) -> bool {
+            self.lock.is_some()
+        }
+
+        /// Waits for logind's signals until the connection ends (its error); `coming` is cleared then, as a notice that can no longer
+        /// be called off must not count for ever. A shutdown announced: `coming` is set, `on_notice` runs on a thread of its own while
+        /// the lock still holds the shutdown back, and the lock goes once it returned or `deadline` passed. Called off: `coming` is
+        /// cleared and the lock taken again. logind's name changing hands: its old lock is let go and one taken from the new owner.
+        pub fn run(
+            &mut self,
+            coming: &AtomicBool,
+            on_notice: &Arc<dyn Fn() + Send + Sync>,
+            deadline: Duration,
+        ) -> io::Result<()> {
+            let ended = self.listen(coming, on_notice, deadline);
+            coming.store(false, Ordering::Release);
+            ended
+        }
+
+        /// logind's name changed hands (`NameOwnerChanged` from the bus itself, for logind's name): its new owner, empty when gone.
+        fn new_logind_owner(m: &Message) -> Option<String> {
+            if m.kind != SIGNAL
+                || m.member.as_deref() != Some("NameOwnerChanged")
+                || m.interface.as_deref() != Some(BUS)
+                || m.sender.as_deref() != Some(BUS)
+            {
+                return None;
+            }
+            let v = m.strings(3)?;
+            (v[0] == LOGIND).then(|| v[2].clone())
+        }
+
+        fn listen(
+            &mut self,
+            coming: &AtomicBool,
+            on_notice: &Arc<dyn Fn() + Send + Sync>,
+            deadline: Duration,
+        ) -> io::Result<()> {
+            loop {
+                let m = self.conn.read()?;
+                if let Some(owner) = Self::new_logind_owner(&m) {
+                    drop(self.lock.take());
+                    self.owner = (!owner.is_empty()).then_some(owner);
+                    if self.owner.is_some() && !coming.load(Ordering::Acquire) {
+                        self.take_lock()?;
+                    }
+                    continue;
+                }
+                if !self.is_logind_notice(&m)? {
+                    continue;
+                }
+                match m.first_bool() {
+                    Some(true) => {
+                        coming.store(true, Ordering::Release);
+                        let (done, wait) = std::sync::mpsc::channel();
+                        let notice = Arc::clone(on_notice);
+                        let started = std::thread::Builder::new()
+                            .name("agora-shutdown-write".into())
+                            .spawn(move || {
+                                notice();
+                                let _ = done.send(());
+                            })
+                            .is_ok();
+                        if started {
+                            let _ = wait.recv_timeout(deadline);
+                        }
+                        drop(self.lock.take());
+                    }
+                    Some(false) => {
+                        coming.store(false, Ordering::Release);
+                        if self.lock.is_none() {
+                            self.take_lock()?;
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod shutdown_notice_tests {
+    use super::logind::{self, Message, Out, Watch};
+    use std::io::{Read, Write};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    const RETURN: u8 = 2;
+    const ERROR: u8 = 3;
+    const SIGNAL: u8 = 4;
+    /// logind's unique name on the fake bus, and the one it gets when it starts again.
+    const LOGIND_NAME: &str = ":1.7";
+    const LOGIND_NEW: &str = ":1.8";
+    /// The caller's words for the hold.
+    const WHO: &str = "rm-who";
+    const WHY: &str = "rm reason";
+
+    fn pipe() -> (OwnedFd, OwnedFd) {
+        let mut fds = [0; 2];
+        // SAFETY: a valid array of two descriptors.
+        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+        // SAFETY: both were just opened and are owned here only.
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+    }
+
+    /// `poll` on the pipe's read end: whether it has reached its end (every write end closed), waiting at most `ms`.
+    fn ended(read: &OwnedFd, ms: i32) -> bool {
+        let mut p = libc::pollfd {
+            fd: read.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        let n = unsafe { libc::poll(&mut p, 1, ms) };
+        n == 1 && (p.revents & libc::POLLHUP) != 0
+    }
+
+    /// Sends `bytes` with `fd` beside them (`SCM_RIGHTS`), as the bus sends the lock.
+    fn send_with_fd(sock: &UnixStream, bytes: &[u8], fd: &OwnedFd) {
+        let mut iov = libc::iovec {
+            iov_base: bytes.as_ptr() as *mut _,
+            iov_len: bytes.len(),
+        };
+        let mut control = [0u64; 4];
+        // SAFETY: zeroed msghdr, then pointers to live buffers; one descriptor in one SCM_RIGHTS message.
+        unsafe {
+            let mut msg: libc::msghdr = std::mem::zeroed();
+            msg.msg_iov = &mut iov;
+            msg.msg_iovlen = 1;
+            msg.msg_control = control.as_mut_ptr().cast();
+            msg.msg_controllen = libc::CMSG_SPACE(4) as _;
+            let c = libc::CMSG_FIRSTHDR(&msg);
+            (*c).cmsg_level = libc::SOL_SOCKET;
+            (*c).cmsg_type = libc::SCM_RIGHTS;
+            (*c).cmsg_len = libc::CMSG_LEN(4) as _;
+            std::ptr::write_unaligned(libc::CMSG_DATA(c).cast::<libc::c_int>(), fd.as_raw_fd());
+            assert_eq!(
+                libc::sendmsg(sock.as_raw_fd(), &msg, 0),
+                bytes.len() as isize
+            );
+        }
+    }
+
+    fn strings(values: &[&str]) -> Vec<u8> {
+        let mut o = Out(Vec::new());
+        for v in values {
+            o.string(v);
+        }
+        o.0
+    }
+
+    /// The fake bus: one end of a socket pair that answers the watch's calls.
+    struct Bus {
+        s: UnixStream,
+        buf: Vec<u8>,
+    }
+
+    impl Bus {
+        fn read_msg(&mut self) -> Option<Message> {
+            loop {
+                if let Some(n) = logind::message_len(&self.buf).unwrap() {
+                    if self.buf.len() >= n {
+                        let rest = self.buf.split_off(n);
+                        let whole = std::mem::replace(&mut self.buf, rest);
+                        return Some(logind::parse(&whole).unwrap());
+                    }
+                }
+                let mut b = [0u8; 1024];
+                let n = self.s.read(&mut b).ok()?;
+                if n == 0 {
+                    return None;
+                }
+                self.buf.extend_from_slice(&b[..n]);
+            }
+        }
+
+        fn line(&mut self) -> String {
+            let mut l = Vec::new();
+            let mut b = [0u8; 1];
+            while !l.ends_with(b"\r\n") {
+                self.s.read_exact(&mut b).unwrap();
+                l.push(b[0]);
+            }
+            String::from_utf8(l).unwrap()
+        }
+
+        fn ret(&mut self, serial: u32, sig: &str, body: &[u8]) {
+            let m = logind::message(
+                RETURN,
+                1000 + serial,
+                None,
+                None,
+                None,
+                None,
+                Some(serial),
+                None,
+                sig,
+                0,
+                body,
+            );
+            self.s.write_all(&m).unwrap();
+        }
+
+        /// Answers one `GetNameOwner` for logind's name with `owner`.
+        fn answer_owner_with(&mut self, owner: &str) {
+            let m = self.read_msg().unwrap();
+            assert_eq!(m.member.as_deref(), Some("GetNameOwner"));
+            assert_eq!(m.first_string().as_deref(), Some("org.freedesktop.login1"));
+            self.ret(m.serial, "s", &strings(&[owner]));
+        }
+
+        fn answer_owner(&mut self) {
+            self.answer_owner_with(LOGIND_NAME);
+        }
+
+        /// Answers one `Inhibit`, checking it, with `lock` as the descriptor.
+        fn answer_inhibit(&mut self, lock: &OwnedFd) {
+            let m = self.read_msg().unwrap();
+            assert_eq!(m.member.as_deref(), Some("Inhibit"));
+            assert_eq!(m.signature, "ssss");
+            assert_eq!(
+                m.strings(4).unwrap(),
+                ["shutdown", WHO, WHY, "delay"],
+                "a shutdown delay lock in the caller's words; a sleep is not held back"
+            );
+            let r = logind::message(
+                RETURN,
+                2000 + m.serial,
+                None,
+                None,
+                None,
+                None,
+                Some(m.serial),
+                None,
+                "h",
+                1,
+                &0u32.to_le_bytes(),
+            );
+            send_with_fd(&self.s, &r, lock);
+        }
+
+        /// The watch's set-up, up to its first lock.
+        fn set_up(&mut self, lock: &OwnedFd) {
+            let auth = self.line();
+            assert!(auth.starts_with("\0AUTH EXTERNAL "), "{auth:?}");
+            self.s.write_all(b"OK 0123456789abcdef\r\n").unwrap();
+            assert_eq!(self.line(), "NEGOTIATE_UNIX_FD\r\n");
+            self.s.write_all(b"AGREE_UNIX_FD\r\n").unwrap();
+            assert_eq!(self.line(), "BEGIN\r\n");
+            let hello = self.read_msg().unwrap();
+            assert_eq!(hello.member.as_deref(), Some("Hello"));
+            self.ret(hello.serial, "s", &strings(&[":1.42"]));
+            let add = self.read_msg().unwrap();
+            let rule = add.first_string().unwrap();
+            assert!(
+                rule.contains("sender='org.freedesktop.login1'")
+                    && rule.contains("path='/org/freedesktop/login1'"),
+                "{rule}"
+            );
+            assert!(rule.contains("member='PrepareForShutdown'"), "{rule}");
+            self.ret(add.serial, "", &[]);
+            let add = self.read_msg().unwrap();
+            let rule = add.first_string().unwrap();
+            assert!(
+                rule.contains("sender='org.freedesktop.DBus'")
+                    && rule.contains("member='NameOwnerChanged'"),
+                "{rule}"
+            );
+            assert!(rule.contains("arg0='org.freedesktop.login1'"), "{rule}");
+            self.ret(add.serial, "", &[]);
+            self.answer_owner();
+            self.answer_inhibit(lock);
+        }
+
+        fn prepare_bytes(on: bool, from: &str) -> Vec<u8> {
+            logind::message(
+                SIGNAL,
+                7,
+                None,
+                Some("/org/freedesktop/login1"),
+                Some("org.freedesktop.login1.Manager"),
+                Some("PrepareForShutdown"),
+                None,
+                Some(from),
+                "b",
+                0,
+                &u32::from(on).to_le_bytes(),
+            )
+        }
+
+        fn prepare(&mut self, on: bool, from: &str) {
+            self.s.write_all(&Self::prepare_bytes(on, from)).unwrap();
+        }
+
+        /// The bus says logind's name changed hands.
+        fn owner_changed(&mut self, old: &str, new: &str) {
+            let m = logind::message(
+                SIGNAL,
+                8,
+                None,
+                Some("/org/freedesktop/DBus"),
+                Some("org.freedesktop.DBus"),
+                Some("NameOwnerChanged"),
+                None,
+                Some("org.freedesktop.DBus"),
+                "sss",
+                0,
+                &strings(&["org.freedesktop.login1", old, new]),
+            );
+            self.s.write_all(&m).unwrap();
+        }
+    }
+
+    fn pair() -> (UnixStream, Bus) {
+        let (client, s) = UnixStream::pair().unwrap();
+        (client, Bus { s, buf: Vec::new() })
+    }
+
+    type Notice = Arc<dyn Fn() + Send + Sync>;
+
+    /// A notice that says it began and then waits for the test's word before it returns.
+    fn gated() -> (Notice, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered_tx, entered) = mpsc::channel::<()>();
+        let (go, go_rx) = mpsc::channel::<()>();
+        let entered_tx = std::sync::Mutex::new(entered_tx);
+        let go_rx = std::sync::Mutex::new(go_rx);
+        let notice: Notice = Arc::new(move || {
+            entered_tx.lock().unwrap().send(()).unwrap();
+            let _ = go_rx.lock().unwrap().recv();
+        });
+        (notice, entered, go)
+    }
+
+    /// A notice that only counts.
+    fn counted() -> (Notice, Arc<std::sync::atomic::AtomicUsize>) {
+        let n = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let c = Arc::clone(&n);
+        (
+            Arc::new(move || {
+                c.fetch_add(1, Ordering::AcqRel);
+            }),
+            n,
+        )
+    }
+
+    #[test]
+    fn a_message_reads_back_as_written() {
+        let m = logind::message(
+            1,
+            5,
+            Some("org.freedesktop.login1"),
+            Some("/org/freedesktop/login1"),
+            Some("org.freedesktop.login1.Manager"),
+            Some("Inhibit"),
+            Some(3),
+            Some(":1.9"),
+            "ss",
+            1,
+            &strings(&["hello", "two"]),
+        );
+        assert_eq!(logind::message_len(&m).unwrap(), Some(m.len()));
+        assert_eq!(logind::message_len(&m[..15]).unwrap(), None);
+        let p = logind::parse(&m).unwrap();
+        assert_eq!((p.kind, p.serial, p.reply_serial), (1, 5, Some(3)));
+        assert_eq!(p.path.as_deref(), Some("/org/freedesktop/login1"));
+        assert_eq!(
+            p.interface.as_deref(),
+            Some("org.freedesktop.login1.Manager")
+        );
+        assert_eq!(p.member.as_deref(), Some("Inhibit"));
+        assert_eq!(p.sender.as_deref(), Some(":1.9"));
+        assert_eq!(p.signature, "ss");
+        assert_eq!(p.first_string().as_deref(), Some("hello"));
+        assert_eq!(p.strings(2).unwrap(), ["hello", "two"]);
+        assert_eq!(p.strings(3), None, "only two");
+        assert_eq!(p.first_bool(), None, "not a b");
+        let on = logind::message(
+            SIGNAL,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "b",
+            0,
+            &1u32.to_le_bytes(),
+        );
+        assert_eq!(logind::parse(&on).unwrap().first_bool(), Some(true));
+        let off = logind::message(
+            SIGNAL,
+            1,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "b",
+            0,
+            &0u32.to_le_bytes(),
+        );
+        assert_eq!(logind::parse(&off).unwrap().first_bool(), Some(false));
+    }
+
+    /// K19 review (2): what comes from the bus is untrusted. Every cut of real messages, and garbage, is refused or read; nothing
+    /// panics and nothing reads past what it was given.
+    #[test]
+    fn cut_or_garbage_frames_are_refused_without_a_panic() {
+        let samples = [
+            logind::message(
+                1,
+                5,
+                Some("d"),
+                Some("/p"),
+                Some("i.f"),
+                Some("M"),
+                Some(3),
+                Some(":1.1"),
+                "sss",
+                1,
+                &strings(&["a", "bc", ""]),
+            ),
+            logind::message(
+                SIGNAL,
+                7,
+                None,
+                Some("/p"),
+                Some("i.f"),
+                Some("M"),
+                None,
+                Some(":1.7"),
+                "b",
+                0,
+                &1u32.to_le_bytes(),
+            ),
+        ];
+        let read_all = |p: &Message| (p.first_bool(), p.first_string(), p.strings(3));
+        for m in &samples {
+            for cut in 0..m.len() {
+                let part = &m[..cut];
+                let _ = logind::message_len(part);
+                assert!(
+                    logind::parse(part).is_err(),
+                    "a cut at {cut} is not a whole message"
+                );
+            }
+            for i in 0..m.len() {
+                for v in [0u8, 0x7f, 0xff] {
+                    let mut x = m.clone();
+                    x[i] = v;
+                    let _ = logind::message_len(&x);
+                    let _ = logind::parse(&x).map(|p| read_all(&p));
+                }
+            }
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for _ in 0..2000 {
+            let len = 16 + (next() % 200) as usize;
+            let mut x: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            x[0] = b'l';
+            let _ = logind::message_len(&x);
+            let _ = logind::parse(&x).map(|p| read_all(&p));
+        }
+        let mut m = samples[1].clone();
+        m[4..8].copy_from_slice(&(logind::MAX_MESSAGE as u32).to_le_bytes());
+        assert!(logind::message_len(&m).is_err(), "too long");
+        let mut m = samples[1].clone();
+        m[0] = b'x';
+        assert!(logind::message_len(&m).is_err(), "not D-Bus");
+    }
+
+    #[test]
+    fn the_bus_address_names_its_socket() {
+        let std_path = std::path::PathBuf::from("/run/dbus/system_bus_socket");
+        assert_eq!(super::bus_path_of(None), std_path);
+        assert_eq!(
+            super::bus_path_of(Some("unix:path=/tmp/bus")),
+            std::path::PathBuf::from("/tmp/bus")
+        );
+        assert_eq!(
+            super::bus_path_of(Some("tcp:host=x,port=1;unix:guid=1,path=/run/x")),
+            std::path::PathBuf::from("/run/x")
+        );
+        assert_eq!(super::bus_path_of(Some("unix:abstract=/x")), std_path);
+    }
+
+    /// K19: the lock is held until the node has written its state (`on_notice` returned), then let go; a shutdown called off takes it
+    /// again. Gated: the notice waits on the test before it returns, so the order is forced, never timed.
+    #[test]
+    fn the_shutdown_waits_for_the_notice_then_the_lock_goes_and_a_call_off_takes_it_again() {
+        let (client, mut bus) = pair();
+        let (lock1_r, lock1_w) = pipe();
+        let (lock2_r, lock2_w) = pipe();
+        let (to_bus, bus_rx) = mpsc::channel::<&'static str>();
+        let (bus_done, from_bus) = mpsc::channel::<&'static str>();
+        let fake = std::thread::spawn(move || {
+            bus.set_up(&lock1_w);
+            drop(lock1_w);
+            assert_eq!(bus_rx.recv().unwrap(), "announce");
+            bus.prepare(true, LOGIND_NAME);
+            assert_eq!(bus_rx.recv().unwrap(), "call off");
+            bus.prepare(false, LOGIND_NAME);
+            bus.answer_inhibit(&lock2_w);
+            drop(lock2_w);
+            bus_done.send("locked again").unwrap();
+            assert_eq!(bus_rx.recv().unwrap(), "end");
+        });
+        let mut watch = Watch::over(client, WHO, WHY).unwrap();
+        assert!(watch.holds_lock());
+        let coming = Arc::new(AtomicBool::new(false));
+        let (notice, entered, go) = gated();
+        let c = Arc::clone(&coming);
+        let runner = std::thread::spawn(move || {
+            let r = watch.run(&c, &notice, Duration::from_secs(60));
+            (r, watch)
+        });
+        assert!(!ended(&lock1_r, 0), "the lock is held from the start");
+        to_bus.send("announce").unwrap();
+        entered.recv().unwrap();
+        assert!(coming.load(Ordering::Acquire), "set before the notice runs");
+        assert!(!ended(&lock1_r, 50), "the lock holds while the node writes");
+        go.send(()).unwrap();
+        assert!(
+            ended(&lock1_r, 5000),
+            "the lock goes once the notice returned"
+        );
+        to_bus.send("call off").unwrap();
+        assert_eq!(from_bus.recv().unwrap(), "locked again");
+        assert!(
+            !ended(&lock2_r, 0),
+            "a shutdown called off takes the lock again"
+        );
+        to_bus.send("end").unwrap();
+        fake.join().unwrap();
+        let (r, watch) = runner.join().unwrap();
+        assert!(r.is_err(), "the bus's end ends the watch");
+        assert!(watch.holds_lock());
+        drop(watch);
+        assert!(ended(&lock2_r, 5000), "the watch's end lets its lock go");
+    }
+
+    /// K19 review (1) and (2): a notice that does not return (a slow disk) does not hold the shutdown: the lock goes at the deadline while
+    /// the notice still runs. And the bus ending after the announcement, with no call-off, clears the flag.
+    #[test]
+    fn a_notice_that_does_not_return_lets_the_lock_go_at_its_deadline() {
+        let (client, mut bus) = pair();
+        let (lock_r, lock_w) = pipe();
+        let (to_bus, bus_rx) = mpsc::channel::<&'static str>();
+        let fake = std::thread::spawn(move || {
+            bus.set_up(&lock_w);
+            drop(lock_w);
+            assert_eq!(bus_rx.recv().unwrap(), "announce");
+            bus.prepare(true, LOGIND_NAME);
+            assert_eq!(bus_rx.recv().unwrap(), "end");
+        });
+        let mut watch = Watch::over(client, WHO, WHY).unwrap();
+        let coming = Arc::new(AtomicBool::new(false));
+        let (notice, entered, go) = gated();
+        let c = Arc::clone(&coming);
+        let runner = std::thread::spawn(move || watch.run(&c, &notice, Duration::from_millis(200)));
+        to_bus.send("announce").unwrap();
+        entered.recv().unwrap();
+        // The notice is still blocked (it has not been told to go): the lock goes all the same.
+        assert!(ended(&lock_r, 5000), "the lock goes at the deadline");
+        assert!(coming.load(Ordering::Acquire));
+        to_bus.send("end").unwrap();
+        fake.join().unwrap();
+        assert!(runner.join().unwrap().is_err());
+        assert!(
+            !coming.load(Ordering::Acquire),
+            "a connection that ends clears the flag"
+        );
+        go.send(()).unwrap();
+    }
+
+    /// K19 review (3): a `PrepareForShutdown` from anyone but the owner of logind's name is not a notice (the owner is asked again
+    /// once, as logind may have started again), and the lock stays. Review (5): logind's real notice, arriving while the watch waits
+    /// for that answer, is kept, not lost.
+    #[test]
+    fn a_shutdown_signal_from_another_sender_is_ignored_and_one_that_comes_meanwhile_is_kept() {
+        let (client, mut bus) = pair();
+        let (lock_r, lock_w) = pipe();
+        let (to_bus, bus_rx) = mpsc::channel::<&'static str>();
+        let (bus_done, from_bus) = mpsc::channel::<&'static str>();
+        let fake = std::thread::spawn(move || {
+            bus.set_up(&lock_w);
+            drop(lock_w);
+            assert_eq!(bus_rx.recv().unwrap(), "forge");
+            bus.prepare(true, ":1.99");
+            // The watch asks who owns logind's name; logind's own notice comes before the answer.
+            let ask = bus.read_msg().unwrap();
+            assert_eq!(ask.member.as_deref(), Some("GetNameOwner"));
+            bus.prepare(true, LOGIND_NAME);
+            bus.ret(ask.serial, "s", &strings(&[LOGIND_NAME]));
+            bus_done.send("answered").unwrap();
+            assert_eq!(bus_rx.recv().unwrap(), "end");
+        });
+        let mut watch = Watch::over(client, WHO, WHY).unwrap();
+        let coming = Arc::new(AtomicBool::new(false));
+        let (notice, count) = counted();
+        let c = Arc::clone(&coming);
+        let runner = std::thread::spawn(move || {
+            let r = watch.run(&c, &notice, Duration::from_secs(60));
+            (r, watch)
+        });
+        to_bus.send("forge").unwrap();
+        assert_eq!(from_bus.recv().unwrap(), "answered");
+        assert!(
+            ended(&lock_r, 5000),
+            "logind's own notice, kept while the answer was awaited, let the lock go"
+        );
+        assert_eq!(
+            count.load(Ordering::Acquire),
+            1,
+            "one notice: the forged one did not count"
+        );
+        to_bus.send("end").unwrap();
+        fake.join().unwrap();
+        let (r, _watch) = runner.join().unwrap();
+        assert!(r.is_err());
+    }
+
+    /// K19 review (4): logind started again (its name changed hands): the old lock goes and one is taken from the new logind, whose
+    /// notices count from then on.
+    #[test]
+    fn a_restarted_logind_gets_a_new_lock() {
+        let (client, mut bus) = pair();
+        let (lock1_r, lock1_w) = pipe();
+        let (lock2_r, lock2_w) = pipe();
+        let (to_bus, bus_rx) = mpsc::channel::<&'static str>();
+        let (bus_done, from_bus) = mpsc::channel::<&'static str>();
+        let fake = std::thread::spawn(move || {
+            bus.set_up(&lock1_w);
+            drop(lock1_w);
+            assert_eq!(bus_rx.recv().unwrap(), "restart");
+            bus.owner_changed(LOGIND_NAME, "");
+            bus.owner_changed("", LOGIND_NEW);
+            bus.answer_inhibit(&lock2_w);
+            drop(lock2_w);
+            bus_done.send("locked by the new one").unwrap();
+            assert_eq!(bus_rx.recv().unwrap(), "announce");
+            bus.prepare(true, LOGIND_NEW);
+            assert_eq!(bus_rx.recv().unwrap(), "end");
+        });
+        let mut watch = Watch::over(client, WHO, WHY).unwrap();
+        let coming = Arc::new(AtomicBool::new(false));
+        let (notice, count) = counted();
+        let c = Arc::clone(&coming);
+        let runner = std::thread::spawn(move || watch.run(&c, &notice, Duration::from_secs(60)));
+        to_bus.send("restart").unwrap();
+        assert_eq!(from_bus.recv().unwrap(), "locked by the new one");
+        assert!(ended(&lock1_r, 5000), "the old logind's lock is let go");
+        assert!(!ended(&lock2_r, 0), "the new one is held");
+        to_bus.send("announce").unwrap();
+        assert!(ended(&lock2_r, 5000), "the new logind's notice counts");
+        assert_eq!(count.load(Ordering::Acquire), 1);
+        to_bus.send("end").unwrap();
+        fake.join().unwrap();
+        assert!(runner.join().unwrap().is_err());
+    }
+
+    /// K19 review (6): a descriptor that comes with a message whose `UNIX_FDS` is 0 is closed, never kept for a later message.
+    #[test]
+    fn a_descriptor_on_a_message_without_one_is_closed() {
+        let (client, mut bus) = pair();
+        let (lock_r, lock_w) = pipe();
+        let (stray_r, stray_w) = pipe();
+        let (to_bus, bus_rx) = mpsc::channel::<&'static str>();
+        let fake = std::thread::spawn(move || {
+            bus.set_up(&lock_w);
+            drop(lock_w);
+            assert_eq!(bus_rx.recv().unwrap(), "stray");
+            // A signal that says it carries no descriptor, sent with one; then a real call-off-free notice to read past it.
+            let m = logind::message(
+                SIGNAL,
+                9,
+                None,
+                Some("/x"),
+                Some("x.y"),
+                Some("Z"),
+                None,
+                Some(":1.5"),
+                "",
+                0,
+                &[],
+            );
+            send_with_fd(&bus.s, &m, &stray_w);
+            drop(stray_w);
+            bus.prepare(true, LOGIND_NAME);
+            assert_eq!(bus_rx.recv().unwrap(), "end");
+        });
+        let mut watch = Watch::over(client, WHO, WHY).unwrap();
+        let coming = Arc::new(AtomicBool::new(false));
+        let (notice, _count) = counted();
+        let c = Arc::clone(&coming);
+        let runner = std::thread::spawn(move || watch.run(&c, &notice, Duration::from_secs(60)));
+        to_bus.send("stray").unwrap();
+        assert!(ended(&lock_r, 5000), "the notice after it was read");
+        assert!(ended(&stray_r, 5000), "the stray descriptor was closed");
+        to_bus.send("end").unwrap();
+        fake.join().unwrap();
+        assert!(runner.join().unwrap().is_err());
+    }
+
+    /// logind refusing the lock (its policy) is an error for the caller, not a watch that holds nothing.
+    #[test]
+    fn a_refused_lock_is_an_error() {
+        let (client, mut bus) = pair();
+        let fake = std::thread::spawn(move || {
+            bus.line();
+            bus.s.write_all(b"OK 0123\r\n").unwrap();
+            bus.line();
+            bus.s.write_all(b"AGREE_UNIX_FD\r\n").unwrap();
+            bus.line();
+            for _ in 0..3 {
+                let m = bus.read_msg().unwrap();
+                bus.ret(m.serial, "", &[]);
+            }
+            bus.answer_owner();
+            let m = bus.read_msg().unwrap();
+            assert_eq!(m.member.as_deref(), Some("Inhibit"));
+            let e = error_reply(m.serial, "org.freedesktop.DBus.Error.AccessDenied");
+            bus.s.write_all(&e).unwrap();
+        });
+        let e = Watch::over(client, WHO, WHY).err().expect("refused");
+        assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+        fake.join().unwrap();
+    }
+
+    /// An error reply with its name (field 4) and reply serial (field 5), no body.
+    fn error_reply(serial: u32, name: &str) -> Vec<u8> {
+        let mut f = Out(vec![0; 16]);
+        f.0.extend_from_slice(&[4, 1, b's', 0]);
+        f.string(name);
+        while !f.0.len().is_multiple_of(8) {
+            f.0.push(0);
+        }
+        f.0.extend_from_slice(&[5, 1, b'u', 0]);
+        f.0.extend_from_slice(&serial.to_le_bytes());
+        let fields_len = (f.0.len() - 16) as u32;
+        let mut m = f.0;
+        m[0] = b'l';
+        m[1] = ERROR;
+        m[3] = 1;
+        m[8..12].copy_from_slice(&77u32.to_le_bytes());
+        m[12..16].copy_from_slice(&fields_len.to_le_bytes());
+        while !m.len().is_multiple_of(8) {
+            m.push(0);
+        }
+        m
+    }
+}
