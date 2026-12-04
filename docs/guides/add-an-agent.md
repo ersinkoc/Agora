@@ -56,8 +56,8 @@ Under **Agent** you see the agents this machine can start:
 - **Not installed**: agents Agora knows whose program this machine cannot find. Install the program there (its own installer), and
   it moves to **Installed**.
 
-Choose one. **How it acts** has **Ask before acting** (the agent asks you before it changes things; the safe default) and
-**Don't ask**. Choose **Start**.
+Choose one. **How it acts** appears only for agents that offer those options; **Shell** has none. When **Ask before acting** and
+**Don't ask** are offered, **Ask before acting** is the default (the agent asks you before it changes things). Choose **Start**.
 
 The window opens the agent in a tab of its own: its name (such as `shell · amber`), its state (**Idle**, **Working**, **Needs you**),
 the machine, folder and branch, and the agent's terminal or chat. On the left, the agent is listed under its machine.
