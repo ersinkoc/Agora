@@ -1535,7 +1535,36 @@ fn a_helper_acts_without_asking_only_when_the_signed_decision_names_it() {
     let sig = e.sign(&agora_node::approvals::start_signed_message_v3(
         NODE, &p.id, true, 3, true, &settings, &options, &p.detail,
     ));
-    e.resolve(&p, true, 3, true, sig).unwrap();
+    // A decision that finds no request (`protocol.invalid_message`, `approval_id`; CI and blackview flakes) says what took it: the
+    // request's own resolution, the parent's exit or restart, or nothing the node said (a dropped connection).
+    if let Err(err) = e.resolve(&p, true, 3, true, sig) {
+        let said: Vec<String> = e
+            .node()
+            .events
+            .events_after(0)
+            .into_iter()
+            .filter_map(|ev| match ev.body {
+                Some(Body::ApprovalResolved(r)) if r.approval_id == p.id => {
+                    Some(format!("ApprovalResolved {r:?}"))
+                }
+                Some(Body::AgentExited(x)) if x.agent_id == parent => {
+                    Some(format!("AgentExited {x:?}"))
+                }
+                Some(Body::AgentStarted(s)) if s.agent_id == parent => {
+                    Some(format!("AgentStarted (parent, again?) run {:?}", s.run_id))
+                }
+                Some(Body::AgentStateChanged(s)) if s.agent_id == parent => {
+                    Some(format!("AgentStateChanged {:?}", s.state))
+                }
+                _ => None,
+            })
+            .collect();
+        panic!(
+            "the signed decision found no request: {err:?}; still waiting: {:?}; the node said: {said:#?}; parent reports: {}",
+            e.node().approvals.waiting().iter().map(|w| &w.id).collect::<Vec<_>>(),
+            probe_args(&e.root).len()
+        );
+    }
     let (v, is_error) = m.result(call);
     assert!(!is_error, "{v}");
     let helper = v["agent_id"].as_str().unwrap().to_string();

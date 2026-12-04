@@ -416,7 +416,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - `crates/agora-node/tests/agent_spawn.rs:1538` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it`: the signed
   decision's resolve answered `protocol.invalid_message {field: approval_id}` (the request had left the queue) once in a full local
   `cargo test -p agora-node` on blackview (2026-12-04, 2a27afea4's tree, 4 test threads); 3 of 3 alone, the file 21/21, the next full
-  run green. agora-86 is tracing it (leading guess: the fake parent ending under load withdraws its child's waiting start).
+  run green. Mechanism proven (agora-86, by injection: the parent probe killed after the refused signatures gives exactly this, with
+  `AgentExited` then `ApprovalResolved {approved: false}` then a new `AgentStarted`): the parent exits, so its waiting start is withdrawn
+  (ADR-0057, `daemon/node.rs`, a crash the supervisor restarts included), so the decision finds no request and is refused; product as
+  built. Why the parent exited is still open; not reproduced in 63 runs (loaded whole file, 8 single runs in parallel). On a failed
+  decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. If
+  the exit code is 0, the candidate is the fake probe ending on a stdin read error (`read_line` fails on a non-UTF-8 byte): read stdin
+  as bytes there.
 - `scripts/e2e-plugin-hub.mjs`: twice in CI, the plugin's frame never appeared after the person allowed `agents.read`, saved
   ("It sees one thing you allowed") and closed the dialog (`locator.getAttribute: Timeout 15000ms exceeded`): ubuntu web job, run
   47065192311 at 9a555a3a3 (2026-12-03), and run 47248835085 at 72f248496 (2026-12-04, 3/4 passed). Green in run 47061520027 an hour
