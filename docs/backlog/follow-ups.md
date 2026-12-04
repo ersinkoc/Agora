@@ -22,6 +22,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
   head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
   so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
+- **Flaky: `server::tests::takeover_tests::the_record_is_fetched_only_with_the_groups_tag_and_once_per_nonce`** (2026-12-04, seen
+  once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
+  `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
+  refused returned the record). It passed 3/3 alone and in the full rerun; unrelated to F2452. Find what a parallel test shares with it.
 - **The hub ingests `AgentStarted` with any agent id** (F2452, 2026-12-04): a machine may announce an agent whose id is empty, over
   256 bytes, or holds a `/` or a control character; the board refuses such callers (and such a handoff receiver or joined owner), but the view still shows them.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
