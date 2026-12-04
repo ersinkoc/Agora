@@ -490,8 +490,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   door's lock write, a refusal by the node child, or a binding failure under CI's job; each leaves a line in `node.log`. The front
   door tests now print `logs/` when a start fails: read it on the next sighting before changing anything. Passes 11/11 on WHITE.
 
-- `crates/agora-node/tests/skip_approval.rs:1265` `a_queued_prompt_waits_for_a_mode_reported_just_after_the_turn_ends` failed once on
-  macOS CI (run 46304996382 on 2dcb1269, a docs-only commit); 27 others in the file passed. Not looked into yet.
+- **Fake-agent sleeps that tests may time against stretch on macOS** (macOS-suspect, unproven, 2026-12-04). macOS stretches a background
+  process's short sleep: a 120 ms `thread::sleep` took 120–270 ms on the Mac at idle (p95 270), which was the `skip_approval` flake (fixed
+  with a clock wait). The same may hit these, where a test waits for what comes after them; fix only one a test is proven to miss:
+  - `crates/agora-fake-agent/src/adapter.rs`: `--report-delay-ms` (the report after a prompt), `first:` (the answer 300 ms after the
+    words), the 25 ms pacing of the flood prompts, `slow-bypass`/`split-bypass`'s 400 ms of work;
+  - `crates/agora-fake-agent/src/acp.rs`: `login-wait-ms`, `AGORA_FAKE_ACP_INIT_DELAY_MS` (initialization), the 200 ms steps of the
+    tool call and plan updates.
+  The long ones (1.5 s and more: `later-flood`, `later-ask`, `hold`, `ask-late`, `ask-deaf`, `hang`) were not measured; a stretch of the
+  size seen (~150 ms) is small beside them.
 
 - `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state within the 40 s wait), once in a full
   local `cargo test -p agora` run on blackview (2026-11-29, load average about 7, right after `npm run build` in `apps/web`), passing

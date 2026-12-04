@@ -514,8 +514,14 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                         state(out, &session, "WORKING")?;
                         std::thread::sleep(std::time::Duration::from_millis(400));
                         state(out, &session, "IDLE")?;
+                        let idle = std::time::Instant::now();
                         if text == "split-bypass" {
-                            std::thread::sleep(std::time::Duration::from_millis(120));
+                            // 120 ms after the turn's end: more than the node's tick (100 ms), well inside its TURN_SETTLE (250 ms).
+                            // Waited on the clock, not slept: macOS stretches a background process's short sleep (a 120 ms sleep took
+                            // up to 270 ms, p95 270, in this test), which put the report past the settle now and then.
+                            while idle.elapsed() < std::time::Duration::from_millis(120) {
+                                std::thread::yield_now();
+                            }
                         }
                         note(
                             out,
