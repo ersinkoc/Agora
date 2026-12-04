@@ -173,22 +173,37 @@ jobs:
           merge-multiple: true
       # ADR-0019 Amendment A, decision 1: agora-manifest.json names this release's version, channel and every target's file, size and
       # SHA-256 (scripts/release-manifest.mjs; a tag that is not vX.Y.Z or vX.Y.Z-preview.N stops the release here).
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      # ADR-0142 Amendment B: the first-party agent list (scripts/build-agent-list.sh, from manifests/agents/list/), version = the
+      # release's published_ms (the manifest gets the same moment), good for 180 days. Every entry passes the node's own checks or
+      # nothing is written, and the release stops here.
+      - name: Agent list
+        run: |
+          published=$(( $(date +%s) * 1000 ))
+          echo "PUBLISHED_MS=$published" >> "$GITHUB_ENV"
+          scripts/build-agent-list.sh "$published" "$(( published + 180 * 24 * 60 * 60 * 1000 ))" dist/agora-agent-list.json
       - name: Manifest
         env:
           TAG: ${{ github.ref_name }}
-        run: node scripts/release-manifest.mjs dist "$TAG"
+        run: node scripts/release-manifest.mjs dist "$TAG" "$PUBLISHED_MS"
       - name: Sign
         env:
           KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
-          [ -n "$KEY" ] || { echo "no RELEASE_SIGNING_KEY: publishing checksums only"; exit 0; }
+          # Without the key the agent list is not published at all: a node takes a list only with its signature, and a release never
+          # ships one without it.
+          [ -n "$KEY" ] || { echo "no RELEASE_SIGNING_KEY: publishing checksums only"; rm -f dist/agora-agent-list.json; exit 0; }
           umask 077; printf '%s\n' "$KEY" > key
           for f in dist/agora-*; do
-            case "$f" in *.sha256|*.sig|*/agora-manifest.json) continue;; esac
+            case "$f" in *.sha256|*.sig|*/agora-manifest.json|*/agora-agent-list.json) continue;; esac
             ssh-keygen -Y sign -f key -n file "$f"
           done
-          # The manifest under its own namespace, so its signature never passes for a file's, nor a file's for it.
+          # The manifest and the agent list each under its own namespace, so no signature passes for another's. The step runs under
+          # `bash -e`: a signature that is not made fails the release, never publishing a manifest or a list without one.
           ssh-keygen -Y sign -f key -n agora-release-manifest dist/agora-manifest.json
+          ssh-keygen -Y sign -f key -n agora-agent-list dist/agora-agent-list.json
           rm -f key
       - name: Publish
         env:

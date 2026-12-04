@@ -10,6 +10,11 @@ pub const MANIFEST_FILE: &str = "agora-manifest.json";
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 /// The largest program an update takes (`update.too_large`).
 pub const MAX_PROGRAM_BYTES: u64 = 200 * 1024 * 1024;
+/// ADR-0142 Amendment B: the first-party agent list's file name in a release (its payload; `<file>.sig` beside it is its signature).
+pub const AGENT_LIST_FILE: &str = "agora-agent-list.json";
+/// The namespace the release key signs the first-party agent list under (`ssh-keygen -Y sign -n agora-agent-list`), so a list
+/// signature never passes for a manifest's or a file's, nor theirs for it.
+pub const AGENT_LIST_NAMESPACE: &str = "agora-agent-list";
 
 /// ADR-0019 Amendment A: the first release published with a signed `agora-manifest.json`. From it on a release without one is refused.
 const FIRST_MANIFEST_RELEASE: &str = "0.3.50";

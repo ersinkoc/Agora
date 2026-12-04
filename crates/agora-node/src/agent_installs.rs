@@ -1,5 +1,7 @@
 //! ADR-0142 (ADR-0087 rung 4): installing an agent program on this machine from the window. The node answers three commands from its
-//! own signed list (`<AGORA_HOME>/agent-list.json`, which only `agora agent source add` on the machine writes):
+//! own signed list: the owner's (`<AGORA_HOME>/agent-list.json`, which only `agora agent source add` on the machine writes), or else
+//! the first-party list a release or the hub brought, kept only once it opened under this machine's release key (ADR-0142 Amendment
+//! B, `inst::keep_first_party`):
 //!
 //! - `AgentPackageList`: what the list offers here and what is installed, with no network and no signature;
 //! - `AgentInstallPlan`: the exact action installing one of them would take, and the hash a person signs;
@@ -21,9 +23,24 @@ use agora_protocol::{Error, ErrorCode};
 /// The capability a node offers while it can install from its list (ADR-0142 item 1).
 pub const CAPABILITY: &str = "agents.install";
 
-/// Whether this machine offers installs now: its policy allows them and the owner added a list. Read again at each dial.
+/// Whether this machine offers installs now: its policy allows them and it keeps a list (the owner's, or the first-party one). Read
+/// again at each dial.
 pub fn offered(home: &Path, install_off: bool) -> bool {
-    !install_off && std::fs::symlink_metadata(inst::source_path(home)).is_ok_and(|m| m.is_file())
+    !install_off && inst::has_list(home)
+}
+
+/// The release key this machine pins (`<AGORA_HOME>/release-key`, else the one the program carries): what the first-party list is
+/// checked under, the same pin as its updates. `None` when that file is there but is not one key (never another key in its place).
+pub fn release_key(home: &Path) -> Option<agora_protocol::sshsig::PublicKey> {
+    crate::release::pinned_key(&home.join("release-key")).ok()
+}
+
+/// The list this machine offers from at `now_ms` ([`inst::load_offered`]).
+fn offered_list(
+    home: &Path,
+    now_ms: u64,
+) -> Result<agora_adapters::agent_packages::AgentList, InstallError> {
+    inst::load_offered(home, release_key(home).as_ref(), now_ms)
 }
 
 /// [`offered`] for the node whose data folder is `data` (its policy file there), with `<AGORA_HOME>` from the environment, as the
@@ -87,7 +104,7 @@ impl Installs {
     }
 
     fn list(&self) -> Result<agora_adapters::agent_packages::AgentList, Error> {
-        inst::load_source(&self.home, crate::daemon::now_ms()).map_err(|e| wire("", &e))
+        offered_list(&self.home, crate::daemon::now_ms()).map_err(|e| wire("", &e))
     }
 
     /// `AgentPackageList`: every name the list has, with its state here.
@@ -251,7 +268,7 @@ impl Installs {
                 // Planned again from the list as it is now, under the install lock: the list, the installed version and any other
                 // install are what the person signed, or nothing is done.
                 let replan = || -> Result<(inst::Plan, Approval), InstallError> {
-                    let list = inst::load_source(&home, crate::daemon::now_ms())?;
+                    let list = offered_list(&home, crate::daemon::now_ms())?;
                     if !agora_adapters::package::valid_name(&name) {
                         return Err(InstallError {
                             code: Code::NotOffered,
@@ -478,6 +495,144 @@ mod tests {
         let e = i.packages().unwrap_err();
         assert_eq!(e.code, ErrorCode::AgentInstallIndexInvalid);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// ADR-0142 Amendment B: a machine with only the first-party list (kept under the release key it pins) offers from it, the plan
+    /// included; the owner's own list, once added, comes first; a list signature never passes for a release manifest's, nor the other
+    /// way round.
+    #[test]
+    fn the_first_party_list_is_offered_under_the_pinned_release_key() {
+        use crate::release::tests::Key;
+        use agora_protocol::release::AGENT_LIST_NAMESPACE;
+        let owner = Home::with_list("first-party", "1.2.3");
+        let home = owner.0.clone();
+        let envelope: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(inst::source_path(&home)).unwrap())
+                .unwrap();
+        let payload = envelope["payload"].as_str().unwrap().to_string();
+        std::fs::remove_file(inst::source_path(&home)).unwrap();
+        assert!(!offered(&home, false));
+        let release = Key::new();
+        std::fs::write(home.join("release-key"), release.public_text()).unwrap();
+        let sig = release.sign(AGENT_LIST_NAMESPACE, payload.as_bytes());
+        // The program's own key would not open it: this test's key is pinned in <AGORA_HOME>/release-key.
+        let pinned = release_key(&home).unwrap();
+        inst::keep_first_party(&home, &payload, &sig, &pinned, 1).unwrap();
+        assert!(offered(&home, false));
+        assert!(!offered(&home, true));
+        let i = Installs::new(home.clone(), "node-a".into(), false, None);
+        let list = i.packages().unwrap();
+        assert_eq!((list.list_version, list.packages.len()), (3, 1));
+        let plan = i
+            .plan_result(&v1::AgentInstallPlan {
+                name: "fake-agent".into(),
+                version: String::new(),
+            })
+            .unwrap();
+        assert_eq!(plan.action.unwrap().list_version, 3);
+        // Under another pin it no longer opens: nothing is offered from it (fail closed).
+        std::fs::write(home.join("release-key"), Key::new().public_text()).unwrap();
+        assert_eq!(
+            i.packages().unwrap_err().code,
+            ErrorCode::AgentInstallIndexInvalid
+        );
+        // A pin file that is not a key: refused, never the built-in key in its place.
+        std::fs::write(home.join("release-key"), "not a key").unwrap();
+        assert!(release_key(&home).is_none());
+        assert_eq!(
+            i.packages().unwrap_err().code,
+            ErrorCode::AgentInstallIndexInvalid
+        );
+        // Namespaces both ways: the list's signature is no manifest's, and a manifest's no list's.
+        let manifest = crate::release::tests::manifest("0.3.53", "stable", b"x");
+        let as_list = release.sign(AGENT_LIST_NAMESPACE, manifest.as_bytes());
+        assert!(
+            crate::release::verify_manifest(manifest.as_bytes(), &as_list, &release.public())
+                .is_err()
+        );
+        let as_manifest = release.sign(crate::release::MANIFEST_NAMESPACE, payload.as_bytes());
+        assert!(agora_adapters::agent_packages::verify_first_party_list(
+            &payload,
+            &as_manifest,
+            &release.public(),
+            1,
+            0
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn doctor_says_how_long_the_first_party_list_lasts_and_writes_nothing() {
+        use crate::doctor::{agent_list_checks, Status};
+        use crate::release::tests::Key;
+        use agora_protocol::release::AGENT_LIST_NAMESPACE;
+        const DAY: u64 = 24 * 60 * 60 * 1000;
+        const EXPIRES: u64 = 4_000_000_000_000;
+        let owner = Home::with_list("doctor-list", "1.2.3");
+        let home = owner.0.clone();
+        let of = |now: u64| {
+            agent_list_checks(&home, now)
+                .into_iter()
+                .map(|c| (c.id, c.status, c.detail))
+                .collect::<Vec<_>>()
+        };
+        // The owner's own list is the source: the first-party one is not reported.
+        assert!(of(1).is_empty());
+        let envelope: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(inst::source_path(&home)).unwrap())
+                .unwrap();
+        let payload = envelope["payload"].as_str().unwrap().to_string();
+        std::fs::remove_file(inst::source_path(&home)).unwrap();
+        // No list kept at all: nothing to say.
+        assert!(of(1).is_empty());
+        let release = Key::new();
+        std::fs::write(home.join("release-key"), release.public_text()).unwrap();
+        let sig = release.sign(AGENT_LIST_NAMESPACE, payload.as_bytes());
+        inst::keep_first_party(&home, &payload, &sig, &release_key(&home).unwrap(), 1).unwrap();
+        let state = inst::first_party_state_path(&home);
+        let record = std::fs::read(&state).unwrap();
+        assert_eq!(
+            of(EXPIRES - 100 * DAY),
+            [("agent-list", Status::Ok, "100".to_string())]
+        );
+        assert_eq!(
+            of(EXPIRES - 30 * DAY),
+            [("agent-list", Status::Ok, "30".to_string())]
+        );
+        assert_eq!(
+            of(EXPIRES - 30 * DAY + 1),
+            [("agent-list-expiring", Status::Warn, "29".to_string())]
+        );
+        assert_eq!(
+            of(EXPIRES + 1),
+            [("agent-list-expired", Status::Warn, String::new())]
+        );
+        // Another pin: the kept list does not open, and doctor says why.
+        std::fs::write(home.join("release-key"), Key::new().public_text()).unwrap();
+        assert_eq!(
+            of(1),
+            [("agent-list-refused", Status::Warn, "signature".to_string())]
+        );
+        std::fs::write(home.join("release-key"), "not a key").unwrap();
+        assert_eq!(
+            of(1),
+            [(
+                "agent-list-refused",
+                Status::Warn,
+                "release_key".to_string()
+            )]
+        );
+        // Read only: the record is as the keep left it.
+        assert_eq!(std::fs::read(&state).unwrap(), record);
+        // A record ahead of the kept list: doctor names the record, so the owner can start again.
+        std::fs::write(home.join("release-key"), release.public_text()).unwrap();
+        std::fs::write(&state, "{\"version\":99}\n").unwrap();
+        let checks = agent_list_checks(&home, 1);
+        assert_eq!(
+            (checks[0].id, checks[0].detail.as_str()),
+            ("agent-list-record", "rollback")
+        );
+        assert_eq!(checks[0].args, [("path", state.display().to_string())]);
     }
 
     #[test]

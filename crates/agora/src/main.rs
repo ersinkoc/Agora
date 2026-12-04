@@ -835,6 +835,13 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
     checks.extend(remotecmd::checks(o));
     // ADR-0093: a holder that speaks only link version 1 cannot keep structured agents across a node restart.
     checks.extend(agora_node::doctor::holder_checks(&h));
+    // ADR-0142 Amendment B: the signed agent list a release brought, and how long it lasts.
+    checks.extend(agora_node::doctor::agent_list_checks(
+        &h,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+    ));
     for c in &checks {
         let sentence = match (c.id, c.status) {
             ("version", _) => key!("doctor-version"),
@@ -923,6 +930,11 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
             ("firewall-not-allowed", _) => key!("doctor-firewall-not-allowed"),
             ("firewall-blocked", _) => key!("doctor-firewall-blocked"),
             ("holder-old", _) => key!("doctor-holder-old"),
+            ("agent-list", _) => key!("doctor-agent-list"),
+            ("agent-list-expiring", _) => key!("doctor-agent-list-expiring"),
+            ("agent-list-expired", _) => key!("doctor-agent-list-expired"),
+            ("agent-list-refused", _) => key!("doctor-agent-list-refused"),
+            ("agent-list-record", _) => key!("doctor-agent-list-record"),
             ("credential", _) => key!("doctor-credential"),
             ("credential-none", _) => key!("doctor-credential-none"),
             ("credential-unlisted", _) => key!("doctor-credential-unlisted"),
@@ -941,6 +953,8 @@ fn doctor(say: &Say, o: &Opts) -> ExitCode {
                 | "cert-node"
                 | "cert-hub"
                 | "holder-old"
+                | "agent-list"
+                | "agent-list-expiring"
                 | "registry-kinds"
                 | "registry-denied"
                 | "runner-folders-left",

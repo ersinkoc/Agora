@@ -118,6 +118,20 @@ fn sign_manifest(dir: &Path, bytes: &[u8], key: &Path) -> Vec<u8> {
     sign_as(&file, key, "agora-release-manifest")
 }
 
+/// ADR-0142 Amendment B: a first-party agent list (the adapters' fixture, which `assemble_list` writes) and its signature by `key`
+/// under `namespace` (the release workflow uses `agora-agent-list`).
+fn agent_list(dir: &Path, key: &Path, namespace: &str) -> (Vec<u8>, Vec<u8>) {
+    let payload = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../agora-adapters/tests/fixtures/agent-list/fake-first-party-v1.json"
+    ))
+    .unwrap();
+    let file = dir.join("list-to-sign");
+    std::fs::write(&file, &payload).unwrap();
+    let sig = sign_as(&file, key, namespace);
+    (payload, sig)
+}
+
 fn sign_as(file: &Path, key: &Path, namespace: &str) -> Vec<u8> {
     assert!(Command::new("ssh-keygen")
         .args(["-Y", "sign", "-n", namespace, "-f"])
@@ -212,6 +226,37 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         sign_manifest(&dir, &m, &release_key),
     );
     files.insert("/releases/download/v9.9.9/agora-manifest.json".into(), m);
+    let (list, list_sig) = agent_list(&dir, &release_key, "agora-agent-list");
+    files.insert(
+        "/releases/download/v9.9.9/agora-agent-list.json".into(),
+        list.clone(),
+    );
+    files.insert(
+        "/releases/download/v9.9.9/agora-agent-list.json.sig".into(),
+        list_sig,
+    );
+    // ADR-0142 Amendment B: a good release whose agent list is signed for another use (as a file): the update is done, the list is
+    // not kept.
+    let program_4 = b"#!/bin/sh\necho 'Agora 9.9.4'\n".to_vec();
+    files.insert(
+        format!("/releases/download/v9.9.4/{name}"),
+        program_4.clone(),
+    );
+    let m4 = manifest("9.9.4", triple, &name, &program_4);
+    files.insert(
+        "/releases/download/v9.9.4/agora-manifest.json.sig".into(),
+        sign_manifest(&dir, &m4, &release_key),
+    );
+    files.insert("/releases/download/v9.9.4/agora-manifest.json".into(), m4);
+    let (_, file_sig) = agent_list(&dir, &release_key, "file");
+    files.insert(
+        "/releases/download/v9.9.4/agora-agent-list.json".into(),
+        list.clone(),
+    );
+    files.insert(
+        "/releases/download/v9.9.4/agora-agent-list.json.sig".into(),
+        file_sig,
+    );
     // A release published without the release key, whose manifest names other bytes than the program (taken only with --unsigned).
     files.insert(
         format!("/releases/download/v9.9.8/{name}"),
@@ -409,6 +454,107 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
     assert_eq!(std::fs::read(&program).unwrap(), new_program);
     let ran = Command::new(&program).output().unwrap();
     assert!(String::from_utf8_lossy(&ran.stdout).contains("updated-program"));
+    // ADR-0142 Amendment B: the release's agent list, signed by the pinned key for its own use, is kept with its signature.
+    let kept_list = home.join("agent-list-first-party.json");
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept_list).unwrap()).unwrap();
+    assert_eq!(
+        kept["payload"].as_str().unwrap().as_bytes(),
+        list.as_slice()
+    );
+    let before = std::fs::read(&kept_list).unwrap();
+    // Every failed or earlier update above kept nothing: only this one wrote it, and its own record says version 7.
+    assert!(
+        std::fs::read_to_string(home.join("agents/first-party-list-state.json"))
+            .unwrap()
+            .contains('7')
+    );
+    // A list signed for another use: the update is done, the list is refused and the kept one stays as it was.
+    reset();
+    let out = run(&["--version", "9.9.4"], &home);
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stderr).contains("was not kept (signature)"),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), program_4);
+    assert_eq!(std::fs::read(&kept_list).unwrap(), before);
+
+    // Already the newest release (a host whose latest is older than this program): its list is still taken, at most once a day, so
+    // a machine that is never behind keeps a list that has not run out. `--check` takes nothing.
+    reset();
+    let current_home = dir.join("current-home");
+    std::fs::create_dir_all(&current_home).unwrap();
+    std::fs::copy(&right, current_home.join("release-key")).unwrap();
+    let current_list = current_home.join("agent-list-first-party.json");
+    let serve_list = |sig: Vec<u8>| {
+        let mut files = HashMap::new();
+        files.insert("/releases/tag/v0.0.2".into(), b"release page".to_vec());
+        files.insert(
+            "/releases/download/v0.0.2/agora-agent-list.json".into(),
+            list.clone(),
+        );
+        files.insert(
+            "/releases/download/v0.0.2/agora-agent-list.json.sig".into(),
+            sig,
+        );
+        format!(
+            "http://127.0.0.1:{}/releases/download",
+            serve(files, "0.0.2")
+        )
+    };
+    let on_current = |url: &str, args: &[&str]| {
+        Command::new(&program)
+            .arg("update")
+            .args(args)
+            .args(["--release-url", url])
+            .env("AGORA_HOME", &current_home)
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+            .unwrap()
+    };
+    let good = serve_list(agent_list(&dir, &release_key, "agora-agent-list").1);
+    let out = on_current(&good, &["--check"]);
+    assert!(out.status.success() && !current_list.exists());
+    let out = on_current(&good, &[]);
+    assert!(
+        out.status.success()
+            && String::from_utf8_lossy(&out.stdout).contains("is the newest release")
+            && current_list.is_file(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), original);
+    // Within a day of the kept list it is not fetched again: a host whose list does not open says nothing.
+    let bad = serve_list(agent_list(&dir, &release_key, "file").1);
+    let out = on_current(&bad, &[]);
+    assert!(
+        out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("was not kept"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // A day later it is: refused, and the kept list stays.
+    #[cfg(unix)]
+    {
+        let kept_before = std::fs::read(&current_list).unwrap();
+        assert!(Command::new("touch")
+            .args(["-t", "200001010000"])
+            .arg(&current_list)
+            .status()
+            .unwrap()
+            .success());
+        let out = on_current(&bad, &[]);
+        assert!(
+            out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("was not kept (signature)"),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(std::fs::read(&current_list).unwrap(), kept_before);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -457,10 +603,30 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
         .into_bytes()
     };
     let mut files = HashMap::new();
+    // ADR-0142 Amendment B: 9.9.9 publishes an agent list signed for its use; 9.9.6, an otherwise good release, one signed for another.
+    let (list, list_sig) = agent_list(&dir, &release_key, "agora-agent-list");
+    let (_, wrong_list_sig) = agent_list(&dir, &release_key, "agora-release-manifest");
+    // 9.9.5 publishes the list without its signature (a mirror that dropped the .sig): refused, never taken as no list.
+    files.insert(
+        "/releases/download/v9.9.5/agora-agent-list.json".into(),
+        list.clone(),
+    );
+    for (version, sig) in [("9.9.9", &list_sig), ("9.9.6", &wrong_list_sig)] {
+        files.insert(
+            format!("/releases/download/v{version}/agora-agent-list.json"),
+            list.clone(),
+        );
+        files.insert(
+            format!("/releases/download/v{version}/agora-agent-list.json.sig"),
+            sig.clone(),
+        );
+    }
     for (version, key, broken) in [
         ("9.9.9", &release_key, false),
         ("9.9.8", &other_key, false),
         ("9.9.7", &release_key, true),
+        ("9.9.6", &release_key, false),
+        ("9.9.5", &release_key, false),
     ] {
         let m = manifest_of(version);
         files.insert(
@@ -497,15 +663,15 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
     };
     let kept = |v: &str| hub.join("releases").join(v).is_dir();
     // Signed by another key, and a binary one byte off: refused, nothing kept (no staging folder left either).
-    for v in ["9.9.8", "9.9.7"] {
+    for v in ["9.9.8", "9.9.7", "9.9.6", "9.9.5"] {
         let out = run(&["add", v]);
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success() && !kept(v), "{v}: {said}");
-        // Each for its own reason: the signature, then the one binary.
-        let why = if v == "9.9.8" {
-            "update.signature manifest"
-        } else {
-            "update.signature binary"
+        // Each for its own reason: the signature, the one binary, then the agent list's signature.
+        let why = match v {
+            "9.9.8" => "update.signature manifest",
+            "9.9.7" => "update.signature binary",
+            _ => "update.signature agent_list",
         };
         assert!(said.contains(why), "{v}: {said}");
     }
@@ -547,9 +713,15 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
         "agora-manifest.json.sig",
         "agora-x86_64-unknown-linux-gnu",
         "agora-x86_64-pc-windows-msvc.exe",
+        "agora-agent-list.json",
+        "agora-agent-list.json.sig",
     ] {
         assert!(hub.join("releases/9.9.9").join(f).is_file(), "{f}");
     }
+    assert_eq!(
+        std::fs::read(hub.join("releases/9.9.9/agora-agent-list.json")).unwrap(),
+        list
+    );
     // Private to the hub's user: the folder and every file in it.
     #[cfg(unix)]
     {

@@ -13,7 +13,7 @@ use agora_i18n::key;
 use agora_node::release;
 
 use crate::hubcli::hub_dir;
-use crate::update::{create_staging_dir, curl, fetch_small, RELEASE_BASE};
+use crate::update::{create_staging_dir, curl, fetch_small, release_agent_list, RELEASE_BASE};
 use crate::{Opts, Say};
 
 fn now_ms() -> u64 {
@@ -84,6 +84,36 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
             .map_err(fail)?;
             agora_platform::close_to_others(&file).map_err(|e| fail(e.to_string()))?;
             release::check_program(&file, t).map_err(refused)?;
+        }
+        // ADR-0142 Amendment B: the release's first-party agent list, kept beside the manifest for this hub's nodes when the release
+        // has one (an older release has none). Checked under the same key; one that is there but does not open refuses the release,
+        // as a bad manifest does. Each node checks it again under its own pin and its own record, whatever the hub keeps.
+        let bad_list = || {
+            refused(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::UpdateSignature)
+                    .with("what", "agent_list"),
+            )
+        };
+        // A list that is there without its signature refuses the release too, never counting as no list.
+        if let Some((payload, list_sig)) = release_agent_list(&root).map_err(|_| bad_list())? {
+            agora_adapters::agent_packages::verify_first_party_list(
+                &payload,
+                &list_sig,
+                &key,
+                now_ms(),
+                0,
+            )
+            .map_err(|_| bad_list())?;
+            agora_platform::write_private(
+                &staging.join(agora_protocol::release::AGENT_LIST_FILE),
+                payload.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
+            agora_platform::write_private(
+                &staging.join(format!("{}.sig", agora_protocol::release::AGENT_LIST_FILE)),
+                list_sig.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
         }
         agora_platform::write_private(&staging.join(release::MANIFEST_FILE), &bytes)
             .map_err(|e| fail(e.to_string()))?;

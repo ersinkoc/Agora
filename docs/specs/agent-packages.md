@@ -8,8 +8,40 @@ message and no schema change. Code: `crates/agora-adapters/src/agent_packages.rs
 ## The envelope is ADR-0044's
 The file is the same envelope as the adapter index: `{"payload": "<json text>", "sig": "<hex Ed25519 over the payload bytes>"}`.
 `registry::open_signed` is the one check for both lists: signature under the root key pinned on the node, `now < expires_ms`, and
-`version >= last seen` (rollback). The first-party list is signed by the release key of ADR-0019/0034; a third-party list is a source added
-only on the node (`agora agent source add`, a later rung), never from the hub. The envelope text is at most 1 MiB.
+`version >= last seen` (rollback). The first-party list is signed by the release key of ADR-0019/0034 in its own form (below); a
+third-party list is a source added only on the node (`agora agent source add`, a later rung), never from the hub. The envelope text is at
+most 1 MiB.
+
+## The first-party list (ADR-0142 Amendment B)
+A release publishes the first-party list as two files beside its manifest: `agora-agent-list.json`, the payload exactly as
+`scripts/build-agent-list.sh` writes it (`version` = the release's `published_ms`, `expires_ms` 180 days later), and
+`agora-agent-list.json.sig`, an SSHSIG by the release key under the namespace `agora-agent-list` (`ssh-keygen -Y sign -n
+agora-agent-list`), so a manifest's or a file's signature never passes for it, nor its for them. The release workflow signs it with the
+manifest and fails the release if it cannot; without the release key it publishes no list at all.
+`agent_packages::verify_first_party_list` checks it: the signature under the node's pinned release key (`<AGORA_HOME>/release-key`, else
+the key the program carries; a pin file that is not a key refuses, never the built-in key in its place), the payload's size, every check
+of a payload above, its expiry, its version against the newest first-party list this machine accepted, and its version at most one day
+ahead of the machine's clock (`future`), so a list signed far ahead cannot move the record past every later list. A machine that has
+accepted no first-party list yet (a fresh install, or its record removed) takes any list that opens and has not expired, so one up to
+180 days old.
+- `agora update` takes the new release's list after the program is replaced (`agent_install::keep_first_party`); on the newest release
+  already, it takes that release's list once the kept one is a day old, so a machine that is never behind still gets a list before
+  the kept one runs out (`--check` takes nothing). A list that does not open, or that is there without a signature that can be
+  fetched (`no_signature`), is reported and not kept, and the command itself still succeeds; a release without one changes nothing.
+- `agora hub releases add` keeps the list beside the manifest when the release has one, checked under the hub's pin; one that does not
+  open, or that is there without its signature, refuses the release (`update.signature`, `what` = `agent_list`). The hub does not
+  offer it to its nodes yet (Amendment B's second part needs a schema addition).
+- The node keeps it as one file, `<AGORA_HOME>/agent-list-first-party.json` (`{"payload", "sshsig"}`, owner-only), written only when the
+  list opens, so a refused list never replaces a kept one. Its own version record is `agents/first-party-list-state.json`, under the
+  same rules as the owner's (`list-state.json`): it only goes up, and a record that cannot be read refuses every first-party list. The
+  file is written (durably) before the record moves, so a write that fails leaves the record where it was and the kept list usable.
+- The list the node offers from: the owner's own list when the owner added one (`agora agent source add` stays the machine's choice),
+  else the first-party list, opened again at each use, so one that expired, whose pin changed, or that is older than its record offers
+  nothing (`agent.install.index_invalid`).
+- `agora doctor` says how many days the kept first-party list has left (`agent-list`), warns under 30 (`agent-list-expiring`), and warns
+  when it expired or does not open (`agent-list-expired`, `agent-list-refused` with the reason). When the record is ahead of the kept
+  list or cannot be read (`agent-list-record`), it names the record's path: the owner removes it and runs `agora update` to start again,
+  and the list taken then is accepted as the first. It only reads; it never writes the record.
 
 Payload (unknown fields refuse the list; so do duplicate publisher ids, unknown publisher fields, and the same key twice anywhere inside an entry, because two readers of a signed entry must see the same entry):
 ```json
@@ -74,8 +106,8 @@ entries). A reviewed entry is committed under `manifests/agents/list/` as `<name
 `publishers.json`; `scripts/build-agent-list.sh VERSION EXPIRES_MS OUT` (`assemble_list`, M2.9) writes the first-party list's payload
 from them: the same bytes on every run for the same files (no time is read; publishers sorted by id, entries by name and installer
 kind, keys in order, one trailing newline), and every entry passes the node's own checks or nothing is written (a draft as committed
-never does: `tests/agent_packages.rs`). It prints the payload's SHA-256 for a second person to compare, and signs nothing: which key
-signs the list and how a node gets it is ADR-0142 Amendment B (Proposed). No reviewed entry is committed yet, so the list is empty. Two shapes of real entries: uvx's own `name@version` pin is read as
+never does: `tests/agent_packages.rs`). It prints the payload's SHA-256 for a second person to compare, and signs nothing itself: the
+release workflow signs its output (see "The first-party list" above). No reviewed entry is committed yet, so the list is empty. Two shapes of real entries: uvx's own `name@version` pin is read as
 `name==version`; a `binary` whose program has a different name on each platform (`tool-linux-amd64`, `tool-windows-arm64.exe`) gets
 `provides = [<registry id>]`, the one name the installer leaves on the path for all of them, and the manifest runs that name (the
 arguments must still be the same on every platform, else `registry.inconsistent_command`). An entry the registry's own

@@ -950,6 +950,49 @@ pub fn holder_checks(home: &Path) -> Vec<Check> {
     }
 }
 
+/// How many days before the kept first-party agent list runs out `agora doctor` warns (ADR-0142 Amendment B): a release brings a
+/// newer list long before, so a warning means this machine has not been updated for months.
+pub const AGENT_LIST_WARN_DAYS: u64 = 30;
+
+/// ADR-0142 Amendment B: the first-party agent list kept on this machine, when the owner keeps no list of their own (theirs is the
+/// source then, and this one is not used). Read only: the list is checked as an install checks it, under the pinned release key and
+/// against its record, and nothing is written. `agent-list` with the days left; a warning under [`AGENT_LIST_WARN_DAYS`], when it
+/// ran out, when its record is ahead of it or cannot be read (`agent-list-record`, with the record's path, so the owner can start
+/// again), or when it does not open (its detail word). Never a failure: running agents do not depend on it.
+pub fn agent_list_checks(home: &Path, now_ms: u64) -> Vec<Check> {
+    use agora_adapters::agent_install as inst;
+    if std::fs::symlink_metadata(inst::source_path(home)).is_ok()
+        || std::fs::symlink_metadata(inst::first_party_path(home)).is_err()
+    {
+        return Vec::new();
+    }
+    let Some(key) = crate::agent_installs::release_key(home) else {
+        return vec![check("agent-list-refused", Status::Warn, "release_key")];
+    };
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    vec![match inst::peek_first_party(home, &key, now_ms) {
+        Ok(list) => {
+            let days = list.expires_ms.saturating_sub(now_ms) / DAY_MS;
+            if days < AGENT_LIST_WARN_DAYS {
+                check("agent-list-expiring", Status::Warn, days.to_string())
+            } else {
+                check("agent-list", Status::Ok, days.to_string())
+            }
+        }
+        Err(e) if e.detail == "expired" => check("agent-list-expired", Status::Warn, ""),
+        // The record is ahead of the kept list or cannot be read: say where it is and how to start again.
+        Err(e) if e.detail == "rollback" || e.detail == inst::LIST_STATE_UNREADABLE => {
+            let mut c = check("agent-list-record", Status::Warn, e.detail);
+            c.args = vec![(
+                "path",
+                inst::first_party_state_path(home).display().to_string(),
+            )];
+            c
+        }
+        Err(e) => check("agent-list-refused", Status::Warn, e.detail),
+    }]
+}
+
 /// True when nothing failed (warnings are fine): the exit status of `agora doctor`.
 pub fn healthy(checks: &[Check]) -> bool {
     checks.iter().all(|c| c.status != Status::Fail)

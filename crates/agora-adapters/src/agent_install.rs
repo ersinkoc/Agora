@@ -663,6 +663,7 @@ pub fn list_error(e: &ListError) -> InstallError {
         ListError::Entry { reason, .. } => reason.code().into(),
         ListError::Duplicate { .. } => "duplicate".into(),
         ListError::UnknownPublisher(_) => "unknown_publisher".into(),
+        ListError::Future { .. } => "future".into(),
         ListError::Revoked(_) | ListError::NotOffered(_) => "unexpected".into(),
     };
     InstallError {
@@ -734,6 +735,181 @@ pub fn add_source(home: &Path, file: &Path, now_ms: u64) -> Result<AgentList, In
     let list = open_list(home, &text, &root, now_ms)?;
     agora_platform::write_private(&source_path(home), text.as_bytes()).map_err(|e| io_err(&e))?;
     Ok(list)
+}
+
+// ---- the first-party list (ADR-0142 Amendment B) -------------------------------------------------------------------------
+
+/// Where the node keeps the first-party list it took from a release (`agora update`) or its hub: one file holding the payload and
+/// its signature together (`{"payload": "...", "sshsig": "..."}`), so the two are replaced at once and can never come from two lists.
+/// Only written after the list opened under the release key (`keep_first_party`).
+pub fn first_party_path(home: &Path) -> PathBuf {
+    home.join("agent-list-first-party.json")
+}
+
+/// `<AGORA_HOME>/agents/first-party-list-state.json`: the newest first-party list version this machine accepted.
+pub fn first_party_state_path(home: &Path) -> PathBuf {
+    agents_dir(home).join(FIRST_PARTY_STATE_NAME)
+}
+
+/// The kept file: the payload's bound and the signature's, with room for the JSON around them.
+const MAX_FIRST_PARTY_FILE: usize =
+    2 * crate::agent_packages::MAX_LIST_BYTES + agora_protocol::sshsig::MAX_SIGNATURE_TEXT;
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct FirstPartyFile {
+    payload: String,
+    sshsig: String,
+}
+
+/// Checks the first-party list `payload` with its signature `sig` under the release key `key` at `now_ms`: signed under the list's
+/// namespace, unexpired, its version not ahead of the clock, every entry valid, and not older than the newest first-party list this
+/// machine accepted (its own record; a record that cannot be read refuses every first-party list, #923). Writes nothing.
+fn check_first_party(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let seen = read_list_state(agora_platform::open_read_no_follow(
+        &first_party_state_path(home),
+    ))?;
+    crate::agent_packages::verify_first_party_list(payload, sig, key, now_ms, seen)
+        .map_err(|e| list_error(&e))
+}
+
+/// Opens the first-party list ([`check_first_party`]); the accepted version becomes the newest seen.
+pub fn open_first_party(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let list = check_first_party(home, payload, sig, key, now_ms)?;
+    remember_list_version_with(home, FIRST_PARTY_STATE_NAME, list.version, &|| {})?;
+    Ok(list)
+}
+
+/// Keeps a first-party list the node was handed (a release's two files, or its hub's copy): only when it opens
+/// ([`check_first_party`]), so a list that is unsigned, signed by another key or for another use, expired, ahead of the clock,
+/// malformed or older than the one kept is refused and the kept one stays as it was. The file is written first (owner-only, replaced
+/// at once and made durable), and only then is the record moved to its version: a write that fails (a full disk) leaves the record
+/// where it was, so the list kept before still opens. If the record cannot be moved (another keep moved it past this list meanwhile),
+/// the file kept before is put back.
+pub fn keep_first_party(
+    home: &Path,
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let list = check_first_party(home, payload, sig, key, now_ms)?;
+    let file = serde_json::to_string(&FirstPartyFile {
+        payload: payload.to_string(),
+        sshsig: sig.to_string(),
+    })
+    .map_err(|_| InstallError {
+        code: Code::IndexInvalid,
+        detail: "malformed".into(),
+    })?;
+    let path = first_party_path(home);
+    let before = read_first_party(home).ok();
+    agora_platform::write_private_durable(&path, file.as_bytes()).map_err(|e| io_err(&e))?;
+    if let Err(e) = remember_list_version_with(home, FIRST_PARTY_STATE_NAME, list.version, &|| {}) {
+        // Best effort: the list kept before, or none, as it was.
+        let _ = match before {
+            Some(b) => serde_json::to_string(&b)
+                .map_err(io::Error::other)
+                .and_then(|t| agora_platform::write_private(&path, t.as_bytes())),
+            None => std::fs::remove_file(&path),
+        };
+        return Err(e);
+    }
+    Ok(list)
+}
+
+/// The kept first-party file, read as it is (not yet checked): `index_invalid` with `no_list` when none is kept, `not_a_file`
+/// for anything but a plain file (never one reached through a link), `unreadable`, `too_large` or `malformed`.
+fn read_first_party(home: &Path) -> Result<FirstPartyFile, InstallError> {
+    let path = first_party_path(home);
+    let unreadable = || InstallError {
+        code: Code::IndexInvalid,
+        detail: "unreadable".into(),
+    };
+    let file = match agora_platform::open_read_no_follow(&path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return err(Code::IndexInvalid, "no_list"),
+        Err(_) if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.is_file()) => {
+            return err(Code::IndexInvalid, "not_a_file")
+        }
+        Err(_) => return Err(unreadable()),
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return err(Code::IndexInvalid, "not_a_file");
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_FIRST_PARTY_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| unreadable())?;
+    if bytes.len() > MAX_FIRST_PARTY_FILE {
+        return Err(list_error(&ListError::TooLarge));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| InstallError {
+        code: Code::IndexInvalid,
+        detail: "malformed".into(),
+    })
+}
+
+/// The kept first-party list, opened again under `key` at `now_ms` (as every use opens it, so one that expired or whose record moved
+/// past it is refused): `index_invalid` with `no_list` when none is kept.
+pub fn load_first_party(
+    home: &Path,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let kept = read_first_party(home)?;
+    open_first_party(home, &kept.payload, &kept.sshsig, key, now_ms)
+}
+
+/// The kept first-party list checked as [`load_first_party`] checks it, but read only: nothing is written, not even the record
+/// (`agora doctor`).
+pub fn peek_first_party(
+    home: &Path,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    let kept = read_first_party(home)?;
+    check_first_party(home, &kept.payload, &kept.sshsig, key, now_ms)
+}
+
+/// Whether the machine keeps a list to offer from: the owner's own ([`source_path`]) or the first-party one ([`first_party_path`]),
+/// a plain file either way (never one reached through a link).
+pub fn has_list(home: &Path) -> bool {
+    [source_path(home), first_party_path(home)]
+        .iter()
+        .any(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file()))
+}
+
+/// The list the node offers from (ADR-0142 Amendment B): the owner's own list when the owner added one (their choice stays the
+/// machine's source, whatever a release brings), else the first-party list checked under the release key `key` (`None`: the pinned
+/// key file could not be read as a key, `index_invalid` with `release_key`; never another key in its place).
+pub fn load_offered(
+    home: &Path,
+    key: Option<&agora_protocol::sshsig::PublicKey>,
+    now_ms: u64,
+) -> Result<AgentList, InstallError> {
+    if std::fs::symlink_metadata(source_path(home)).is_ok() {
+        return load_source(home, now_ms);
+    }
+    if std::fs::symlink_metadata(first_party_path(home)).is_err() {
+        return err(Code::IndexInvalid, "no_list");
+    }
+    let Some(key) = key else {
+        return err(Code::IndexInvalid, "release_key");
+    };
+    load_first_party(home, key, now_ms)
 }
 
 // ---- the network seams ---------------------------------------------------------------------------------------------------
@@ -1331,12 +1507,15 @@ pub fn last_seen_version(home: &Path) -> Result<u64, InstallError> {
     read_list_state(agora_platform::open_read_no_follow(&list_state_path(home)))
 }
 
-/// The record `list-state.json` in the held `agents` folder, read through that handle (see [`last_seen_version`]).
-fn read_held_list_state(agents: &ConfinedDir) -> Result<u64, InstallError> {
-    read_list_state(agents.open_read(OsStr::new(LIST_STATE_NAME)))
+/// The record `name` in the held `agents` folder, read through that handle (see [`last_seen_version`]).
+fn read_held_list_state(agents: &ConfinedDir, name: &str) -> Result<u64, InstallError> {
+    read_list_state(agents.open_read(OsStr::new(name)))
 }
 
 const LIST_STATE_NAME: &str = "list-state.json";
+/// ADR-0142 Amendment B: the first-party list's own record, kept and checked exactly as `list-state.json` is. Its versions are the
+/// release key's, not the owner list's, so neither list's record can hold the other back.
+const FIRST_PARTY_STATE_NAME: &str = "first-party-list-state.json";
 
 /// The version in an opened `list-state.json` (`opened` is the open's result): see [`last_seen_version`].
 fn read_list_state(opened: io::Result<File>) -> Result<u64, InstallError> {
@@ -1391,36 +1570,37 @@ fn rolled_back(seen: u64, version: u64) -> Result<(), InstallError> {
 /// `agents` folder held open ([`ConfinedDir`]), never by path, so they all address the same folder even if another is put at its
 /// path meanwhile (#1000).
 pub fn remember_list_version(home: &Path, version: u64) -> Result<(), InstallError> {
-    remember_list_version_with(home, version, &|| {})
+    remember_list_version_with(home, LIST_STATE_NAME, version, &|| {})
 }
 
 /// [`remember_list_version`], with `opened` run once the `agents` folder is held, before anything in it is used (tests change the
 /// folders there).
 fn remember_list_version_with(
     home: &Path,
+    name: &str,
     version: u64,
     opened: &dyn Fn(),
 ) -> Result<(), InstallError> {
     let (root, agents) = open_agents(home)?;
     opened();
-    let seen = read_held_list_state(&root)?;
+    let seen = read_held_list_state(&root, name)?;
     rolled_back(seen, version)?;
     if version == seen {
         return Ok(());
     }
     let _lock = Lock::acquire(&root, &agents)?;
-    let seen = read_held_list_state(&root)?;
+    let seen = read_held_list_state(&root, name)?;
     rolled_back(seen, version)?;
     if version == seen {
         return Ok(());
     }
-    replace_held_list_state(&root, version).map_err(|e| io_err(&e))
+    replace_held_list_state(&root, name, version).map_err(|e| io_err(&e))
 }
 
 /// Writes `{"version":N}` beside the record in the held folder (a new file, private from its creation: `0600` on Unix; on Windows it
 /// takes the owner-only ACL the `agents` folder passes on) and renames it over the record, so a crash leaves the old one whole.
-fn replace_held_list_state(agents: &ConfinedDir, version: u64) -> io::Result<()> {
-    let tmp = std::ffi::OsString::from(format!("{LIST_STATE_NAME}.tmp-{}", std::process::id()));
+fn replace_held_list_state(agents: &ConfinedDir, name: &str, version: u64) -> io::Result<()> {
+    let tmp = std::ffi::OsString::from(format!("{name}.tmp-{}", std::process::id()));
     // One left by a crashed run with this pid (the install lock is held, so no live run uses it).
     match agents.remove_file(&tmp) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -1430,7 +1610,7 @@ fn replace_held_list_state(agents: &ConfinedDir, version: u64) -> io::Result<()>
     let result = file
         .write_all(format!("{{\"version\":{version}}}\n").as_bytes())
         .and_then(|()| file.sync_all())
-        .and_then(|()| agents.rename_over(&file, &tmp, OsStr::new(LIST_STATE_NAME)));
+        .and_then(|()| agents.rename_over(&file, &tmp, OsStr::new(name)));
     if result.is_err() {
         let _ = agents.remove_owned(&file, &tmp);
         return result;
@@ -2190,7 +2370,7 @@ mod list_state_handle_tests {
                 swapped.set(true);
             }
         };
-        let result = remember_list_version_with(&home, 3, &swap);
+        let result = remember_list_version_with(&home, LIST_STATE_NAME, 3, &swap);
         if swapped.get() {
             let decoy = agents.join("list-state.json");
             let held = aside.join("list-state.json");

@@ -91,7 +91,13 @@ pub enum ListError {
     Revoked(String),
     /// No entry of that name.
     NotOffered(String),
+    /// ADR-0142 Amendment B: a first-party list whose version (its release's `published_ms`) is more than
+    /// [`MAX_FIRST_PARTY_AHEAD_MS`] ahead of this machine's clock, so it cannot move the record past every later list.
+    Future { version: u64 },
 }
+
+/// How far ahead of this machine's clock a first-party list's version may be (one day: clocks that are a little off still take it).
+pub const MAX_FIRST_PARTY_AHEAD_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// How the version of an entry is decided. `version` is always the one exact version the entry installs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,6 +299,48 @@ pub fn verify_list(
     }
     let raw: Raw =
         open_signed(signed, root_key_hex, now_ms, last_seen_version).map_err(ListError::Signed)?;
+    checked(raw)
+}
+
+/// ADR-0142 Amendment B: opens the first-party list, the `payload` bytes as the release publishes them (`AGENT_LIST_FILE`, what
+/// [`assemble_list`] writes) and their armoured SSHSIG `sig`, made by the release key `key` under
+/// [`agora_protocol::release::AGENT_LIST_NAMESPACE`]. Then the same checks as [`verify_list`]: unexpired at `now_ms`, not below
+/// `last_seen_version` (the first-party list's own record, never the owner list's), every entry; and its version at most
+/// [`MAX_FIRST_PARTY_AHEAD_MS`] ahead of `now_ms` ([`ListError::Future`]). A signature of another key or
+/// namespace, or of other bytes, is [`RegistryError::BadSignature`].
+pub fn verify_first_party_list(
+    payload: &str,
+    sig: &str,
+    key: &agora_protocol::sshsig::PublicKey,
+    now_ms: u64,
+    last_seen_version: u64,
+) -> Result<AgentList, ListError> {
+    if payload.len() > MAX_LIST_BYTES {
+        return Err(ListError::TooLarge);
+    }
+    agora_protocol::sshsig::verify(
+        key,
+        agora_protocol::release::AGENT_LIST_NAMESPACE,
+        payload.as_bytes(),
+        sig,
+    )
+    .map_err(|_| ListError::Signed(RegistryError::BadSignature))?;
+    let raw: Raw =
+        serde_json::from_str(payload).map_err(|_| ListError::Signed(RegistryError::Malformed))?;
+    if now_ms >= raw.expires_ms {
+        return Err(ListError::Signed(RegistryError::Expired));
+    }
+    if raw.version > now_ms.saturating_add(MAX_FIRST_PARTY_AHEAD_MS) {
+        return Err(ListError::Future {
+            version: raw.version,
+        });
+    }
+    if raw.version < last_seen_version {
+        return Err(ListError::Signed(RegistryError::Rollback {
+            seen: last_seen_version,
+            offered: raw.version,
+        }));
+    }
     checked(raw)
 }
 

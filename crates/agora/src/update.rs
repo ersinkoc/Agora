@@ -92,6 +92,75 @@ pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
     }
 }
 
+/// ADR-0142 Amendment B: the first-party agent list a release at `root` publishes (`agora-agent-list.json` and its `.sig`), each
+/// bounded. `Ok(None)` when the release has no list (an older release, or the list cannot be fetched). A list that is there without
+/// a signature that can be fetched (a mirror that dropped only the `.sig`) is `Err` with a detail word, never taken as no list.
+pub(crate) fn release_agent_list(root: &str) -> Result<Option<(String, String)>, &'static str> {
+    let file = agora_protocol::release::AGENT_LIST_FILE;
+    let Ok(payload) = fetch_small(
+        &format!("{root}/{file}"),
+        agora_adapters::agent_packages::MAX_LIST_BYTES,
+    ) else {
+        return Ok(None);
+    };
+    let sig = fetch_small(
+        &format!("{root}/{file}.sig"),
+        agora_protocol::sshsig::MAX_SIGNATURE_TEXT,
+    )
+    .map_err(|_| "no_signature")?;
+    Ok(Some((
+        String::from_utf8(payload).map_err(|_| "malformed")?,
+        String::from_utf8(sig).map_err(|_| "signature")?,
+    )))
+}
+
+/// How often `agora update` on the newest release looks for its agent list again (so a machine that is never behind still gets a
+/// list before the kept one runs out).
+const AGENT_LIST_REFRESH: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Keeps release `version`'s first-party agent list on this machine (ADR-0142 Amendment B) when it opens under the pinned release
+/// key and is not older than the one kept: after an update, and (`refresh`) when this program is already the newest, at most once
+/// in [`AGENT_LIST_REFRESH`] since the kept list was written. Never fails the command: a release without a list changes nothing,
+/// and one that does not open is reported and the kept list stays as it was.
+fn keep_release_agent_list(say: &Say, o: &Opts, base: &str, version: &str, refresh: bool) {
+    let h = home();
+    let kept = agora_adapters::agent_install::first_party_path(&h);
+    if refresh
+        && std::fs::metadata(&kept)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < AGENT_LIST_REFRESH))
+    {
+        return;
+    }
+    let root = format!("{}/v{version}", base.trim_end_matches('/'));
+    let result = match release_agent_list(&root) {
+        Ok(None) => return,
+        Ok(Some((payload, sig))) => {
+            let key_file = o
+                .release_key
+                .clone()
+                .unwrap_or_else(|| h.join("release-key"));
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            agora_node::release::pinned_key(&key_file)
+                .map_err(|e| e.code.as_str().to_string())
+                .and_then(|key| {
+                    agora_adapters::agent_install::keep_first_party(&h, &payload, &sig, &key, now)
+                        .map(|_| ())
+                        .map_err(|e| e.detail)
+                })
+        }
+        Err(why) => Err(why.to_string()),
+    };
+    if let Err(reason) = result {
+        say.err(
+            key!("cli-update-agent-list-refused"),
+            &[("version", version.into()), ("reason", reason.into())],
+        );
+    }
+}
+
 fn sha256_hex(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     let d = ring::digest::digest(&ring::digest::SHA256, &bytes);
@@ -351,6 +420,9 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     };
     if o.version.is_none() && !newer(&wanted, current) {
         say.out(key!("cli-update-current"), &[("version", current.into())]);
+        if !o.check {
+            keep_release_agent_list(say, o, &base, &wanted, true);
+        }
         return ExitCode::SUCCESS;
     }
     if o.check {
@@ -396,7 +468,11 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
     let _ = std::fs::remove_dir_all(&dir);
     match result {
         Ok(()) => {
-            say.out(key!("cli-update-done"), &[("version", wanted.into())]);
+            say.out(
+                key!("cli-update-done"),
+                &[("version", wanted.clone().into())],
+            );
+            keep_release_agent_list(say, o, &base, &wanted, false);
             // macOS asks again whether the new program may use the local network; until then a node started by the login service
             // cannot reach a hub on another machine.
             if agora_platform::SERVICES_NEED_NETWORK_PERMISSION_AFTER_UPDATE

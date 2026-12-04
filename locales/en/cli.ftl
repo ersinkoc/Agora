@@ -265,6 +265,17 @@ doctor-holder-old = Chat agents on this machine are resumed after a node restart
     [one] 1 agent now
    *[other] { $detail } agents now
 }), and a new one then starts.
+doctor-agent-list = The signed list of agents to install that came with Agora is good for { $detail ->
+    [one] 1 more day
+   *[other] { $detail } more days
+}.
+doctor-agent-list-expiring = The signed list of agents to install that came with Agora runs out in { $detail ->
+    [one] 1 day
+   *[other] { $detail } days
+}. Update Agora (`agora update`) to get a newer list; after it runs out, `agora agent install` offers nothing from it.
+doctor-agent-list-expired = The signed list of agents to install that came with Agora has run out, so `agora agent install` offers nothing from it. Update Agora (`agora update`) to get a newer list.
+doctor-agent-list-refused = The signed list of agents to install that came with Agora cannot be used ({ $detail }), so `agora agent install` offers nothing from it. If you changed `release-key` in Agora's folder, put it back; otherwise update Agora (`agora update`) to get a new list.
+doctor-agent-list-record = The signed list of agents to install that came with Agora is not used ({ $detail }): the record of the newest such list this machine accepted, { $path }, is ahead of it or cannot be read. If you did not expect this, find out what changed that file first. To start again, remove { $path } and run `agora update`: the list it then takes is accepted as the first one.
 doctor-manifest-invalid = The agent description { $detail } could not be read.
 doctor-manifest-parse = The agent description { $detail } is not used: it is not valid TOML, or a field in it has the wrong name or type.
 doctor-manifest-field = The agent description { $detail } is not used: its field { $field } is not valid.
@@ -665,6 +676,7 @@ cli-update-current = Agora { $version } is the newest release.
 cli-update-available = Agora { $version } is available (this is { $current }). Run "agora update" to install it.
 cli-update-local-network = macOS may ask again whether Agora may use the local network: allow it (or turn `agora` on in System Settings > Privacy & Security > Local Network), then restart the node once more. The node that is running keeps failing to reach a hub on another machine until it is restarted after you allow it; `agora status` says whether it is connected.
 cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the node to use the new version.
+cli-update-agent-list-refused = The list of agents to install that comes with Agora { $version } was not kept ({ $reason }); the list this machine had stays as it was.
 cli-update-failed = The update did not happen: { $reason }
 cli-update-check-failed = Could not check for updates. The newest release could not be found.
 cli-update-release-not-found = The update did not happen: could not find the newest release.

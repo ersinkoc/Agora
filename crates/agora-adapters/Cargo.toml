@@ -10,7 +10,8 @@ workspace = true
 
 [dependencies]
 agora-core = { path = "../agora-core" }
-agora-protocol = { path = "../agora-protocol" }
+# ADR-0142 Amendment B: the first-party agent list is checked under the release key (SSHSIG; ring is already a dependency here).
+agora-protocol = { path = "../agora-protocol", features = ["sshsig"] }
 agora-vt = { path = "../agora-vt" }
 # Confines an adapter process (ADR-0047); platform code lives there.
 agora-platform = { path = "../agora-platform" }

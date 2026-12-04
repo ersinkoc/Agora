@@ -5,7 +5,8 @@
 # keeps only platforms with a `sha256`, and adds npm's `integrity`. Every entry passes the node's own checks or nothing is written, and the
 # same files give the same bytes on every run, so the signature the release step makes over it can be made again and compared.
 #
-# It signs nothing (which key signs, and how a node gets the list, is ADR-0142 Amendment B, Proposed).
+# It signs nothing itself: the release workflow signs its output with the release key under the namespace `agora-agent-list` and
+# publishes both as `agora-agent-list.json` and `.sig` (ADR-0142 Amendment B).
 #
 # Usage: scripts/build-agent-list.sh VERSION EXPIRES_MS OUT
 set -eu

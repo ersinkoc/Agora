@@ -2353,3 +2353,285 @@ fn a_kept_folder_or_program_others_can_write_is_not_offered() {
         ["1.0.0"]
     );
 }
+
+// ---- ADR-0142 Amendment B: the first-party list kept on the node ----
+
+/// The release key of these tests (a public, fixed seed: fake by construction) as a pinned key file holds it.
+fn release_public(k: &Ed25519KeyPair) -> agora_protocol::sshsig::PublicKey {
+    use agora_protocol::sshsig;
+    let mut blob = Vec::new();
+    for part in [sshsig::KEY_TYPE.as_bytes(), k.public_key().as_ref()] {
+        blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        blob.extend_from_slice(part);
+    }
+    sshsig::PublicKey::parse(&format!(
+        "agora-release {} {}",
+        sshsig::KEY_TYPE,
+        sshsig::base64_encode(&blob)
+    ))
+    .unwrap()
+}
+
+/// The first-party list `version` (the same entry as [`signed_list`]'s) as a release publishes it: its payload and an SSHSIG of it by
+/// `k` under `namespace`.
+fn first_party(o: &Opts, version: u64, k: &Ed25519KeyPair, namespace: &str) -> (String, String) {
+    use agora_protocol::sshsig;
+    let (envelope, _) = signed_list(o, version);
+    let v: serde_json::Value = serde_json::from_str(&envelope).unwrap();
+    let payload = v["payload"].as_str().unwrap().to_string();
+    let data = sshsig::signed_data(
+        namespace,
+        b"",
+        b"sha512",
+        &sshsig::sha512(payload.as_bytes()),
+    );
+    let sig = sshsig::armour(&release_public(k).blob(), namespace, k.sign(&data).as_ref());
+    (payload, sig)
+}
+
+const LIST_NS: &str = agora_protocol::release::AGENT_LIST_NAMESPACE;
+
+/// A first-party list is kept only when it opens under the release key and its namespace and is not older than the one kept; a
+/// refused one leaves the kept list as it was. Its record is its own: an owner list of any version neither holds it back nor is held
+/// back by it.
+#[test]
+fn a_first_party_list_is_kept_only_when_it_opens_and_has_its_own_record() {
+    use agora_adapters::agent_install::{
+        first_party_path, first_party_state_path, has_list, keep_first_party, load_first_party,
+    };
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let release = Ed25519KeyPair::from_seed_unchecked(&[21; 32]).unwrap();
+    let key = release_public(&release);
+    assert!(!has_list(&home.0));
+    assert_eq!(
+        load_first_party(&home.0, &key, 1).unwrap_err().detail,
+        "no_list"
+    );
+    // An owner list's record far ahead does not hold the first-party list back.
+    remember_list_version(&home.0, 1_000_000).unwrap();
+    let (p5, s5) = first_party(&o, 5, &release, LIST_NS);
+    assert_eq!(
+        keep_first_party(&home.0, &p5, &s5, &key, 1)
+            .unwrap()
+            .version,
+        5
+    );
+    assert!(has_list(&home.0));
+    assert_eq!(load_first_party(&home.0, &key, 1).unwrap().version, 5);
+    assert_eq!(
+        last_seen_version(&home.0).unwrap(),
+        1_000_000,
+        "the owner list's record is untouched"
+    );
+    assert!(first_party_state_path(&home.0).is_file());
+    let kept = std::fs::read(first_party_path(&home.0)).unwrap();
+    // Refused, and the kept list stays byte for byte: another key, another namespace, older, expired, changed bytes.
+    let other = Ed25519KeyPair::from_seed_unchecked(&[22; 32]).unwrap();
+    let (p6, _) = first_party(&o, 6, &release, LIST_NS);
+    let refusals = [
+        first_party(&o, 6, &other, LIST_NS),
+        first_party(&o, 6, &release, "agora-release-manifest"),
+        first_party(&o, 6, &release, "file"),
+        first_party(&o, 4, &release, LIST_NS),
+        (
+            p6.replace("1.2.3", "1.2.4"),
+            first_party(&o, 6, &release, LIST_NS).1,
+        ),
+    ];
+    for (i, (p, s)) in refusals.iter().enumerate() {
+        let e = keep_first_party(&home.0, p, s, &key, 1).unwrap_err();
+        assert_eq!(e.code, Code::IndexInvalid, "{i}");
+        assert_eq!(
+            std::fs::read(first_party_path(&home.0)).unwrap(),
+            kept,
+            "{i}"
+        );
+    }
+    assert_eq!(
+        keep_first_party(
+            &home.0,
+            &p6,
+            &first_party(&o, 6, &release, LIST_NS).1,
+            &key,
+            2_000_000_000_000
+        )
+        .unwrap_err()
+        .detail,
+        "expired"
+    );
+    // A newer one replaces it; the older is then a rollback, kept file or not.
+    let (p7, s7) = first_party(&o, 7, &release, LIST_NS);
+    assert_eq!(
+        keep_first_party(&home.0, &p7, &s7, &key, 1)
+            .unwrap()
+            .version,
+        7
+    );
+    assert_eq!(
+        keep_first_party(&home.0, &p5, &s5, &key, 1)
+            .unwrap_err()
+            .detail,
+        "rollback"
+    );
+    assert_eq!(load_first_party(&home.0, &key, 1).unwrap().version, 7);
+    // The kept list is opened again at each use: expired later, or under another pin, it is refused (fail closed).
+    assert_eq!(
+        load_first_party(&home.0, &key, 2_000_000_000_000)
+            .unwrap_err()
+            .detail,
+        "expired"
+    );
+    assert_eq!(
+        load_first_party(&home.0, &release_public(&other), 1)
+            .unwrap_err()
+            .detail,
+        "signature"
+    );
+    // A kept file that is not the node's own shape is refused, never half read.
+    std::fs::write(first_party_path(&home.0), "{\"payload\":\"x\"}").unwrap();
+    assert_eq!(
+        load_first_party(&home.0, &key, 1).unwrap_err().detail,
+        "malformed"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        keep_first_party(&home.0, &p7, &s7, &key, 1).unwrap();
+        let mode = std::fs::metadata(first_party_path(&home.0))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+/// A keep whose file cannot be written (a full disk; here a folder it may not write) leaves the record where it was, so the list kept
+/// before still opens rather than sitting below a record that moved without it.
+#[cfg(unix)]
+#[test]
+fn a_first_party_list_that_cannot_be_written_moves_no_record() {
+    use agora_adapters::agent_install::{
+        first_party_path, first_party_state_path, keep_first_party, load_first_party,
+    };
+    use std::os::unix::fs::PermissionsExt;
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let release = Ed25519KeyPair::from_seed_unchecked(&[21; 32]).unwrap();
+    let key = release_public(&release);
+    let (p5, s5) = first_party(&o, 5, &release, LIST_NS);
+    keep_first_party(&home.0, &p5, &s5, &key, 1).unwrap();
+    let record = std::fs::read(first_party_state_path(&home.0)).unwrap();
+    let kept = std::fs::read(first_party_path(&home.0)).unwrap();
+    let mode = |m: u32| {
+        std::fs::set_permissions(&home.0, std::fs::Permissions::from_mode(m)).unwrap();
+    };
+    mode(0o500);
+    // Someone the folder's mode does not stop (root) cannot run this check.
+    if std::fs::write(home.0.join("probe"), b"x").is_ok() {
+        mode(0o700);
+        return;
+    }
+    let (p7, s7) = first_party(&o, 7, &release, LIST_NS);
+    let e = keep_first_party(&home.0, &p7, &s7, &key, 1).unwrap_err();
+    mode(0o700);
+    assert_ne!(e.code, Code::IndexInvalid, "{e:?}");
+    assert_eq!(
+        std::fs::read(first_party_state_path(&home.0)).unwrap(),
+        record
+    );
+    assert_eq!(std::fs::read(first_party_path(&home.0)).unwrap(), kept);
+    assert_eq!(load_first_party(&home.0, &key, 1).unwrap().version, 5);
+    // Writable again, the newer list is kept as usual.
+    assert_eq!(
+        keep_first_party(&home.0, &p7, &s7, &key, 1)
+            .unwrap()
+            .version,
+        7
+    );
+}
+
+/// A first-party list whose version (its release's time) is more than a day ahead of the clock is refused, so a list signed far in
+/// the future cannot move the record past every later list; a day ahead is still taken.
+#[test]
+fn a_first_party_list_from_the_future_is_refused() {
+    use agora_adapters::agent_install::{first_party_state_path, keep_first_party};
+    use agora_adapters::agent_packages::MAX_FIRST_PARTY_AHEAD_MS;
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let release = Ed25519KeyPair::from_seed_unchecked(&[21; 32]).unwrap();
+    let key = release_public(&release);
+    let now = 1_000_000_000;
+    let (far, far_sig) = first_party(&o, now + MAX_FIRST_PARTY_AHEAD_MS + 1, &release, LIST_NS);
+    assert_eq!(
+        keep_first_party(&home.0, &far, &far_sig, &key, now)
+            .unwrap_err()
+            .detail,
+        "future"
+    );
+    assert!(!first_party_state_path(&home.0).exists());
+    let (near, near_sig) = first_party(&o, now + MAX_FIRST_PARTY_AHEAD_MS, &release, LIST_NS);
+    assert_eq!(
+        keep_first_party(&home.0, &near, &near_sig, &key, now)
+            .unwrap()
+            .version,
+        now + MAX_FIRST_PARTY_AHEAD_MS
+    );
+}
+
+/// A first-party record that cannot be read refuses every first-party list (#923), as the owner list's does.
+#[test]
+fn an_unreadable_first_party_record_refuses_every_first_party_list() {
+    use agora_adapters::agent_install::{first_party_state_path, keep_first_party};
+    let home = Home::new();
+    let release = Ed25519KeyPair::from_seed_unchecked(&[21; 32]).unwrap();
+    let key = release_public(&release);
+    std::fs::create_dir_all(home.agents()).unwrap();
+    std::fs::write(first_party_state_path(&home.0), "not a record").unwrap();
+    let (p, s) = first_party(&Opts::new("1.2.3", GOOD), 9, &release, LIST_NS);
+    assert_eq!(
+        keep_first_party(&home.0, &p, &s, &key, 1)
+            .unwrap_err()
+            .detail,
+        "list_state_unreadable"
+    );
+}
+
+/// The owner's own list stays the machine's source when there is one; the first-party list is offered only without it.
+#[test]
+fn the_owners_list_comes_before_the_first_party_list() {
+    use agora_adapters::agent_install::{
+        keep_first_party, load_offered, root_key_path, source_path,
+    };
+    let home = Home::new();
+    let o = Opts::new("1.2.3", GOOD);
+    let release = Ed25519KeyPair::from_seed_unchecked(&[21; 32]).unwrap();
+    let key = release_public(&release);
+    assert_eq!(
+        load_offered(&home.0, Some(&key), 1).unwrap_err().detail,
+        "no_list"
+    );
+    let (p, s) = first_party(&o, 9, &release, LIST_NS);
+    keep_first_party(&home.0, &p, &s, &key, 1).unwrap();
+    assert_eq!(load_offered(&home.0, Some(&key), 1).unwrap().version, 9);
+    // A pinned key that could not be read: refused, never opened under another key.
+    assert_eq!(
+        load_offered(&home.0, None, 1).unwrap_err().detail,
+        "release_key"
+    );
+    let (owner, root) = signed_list(&o, 3);
+    std::fs::write(source_path(&home.0), owner).unwrap();
+    std::fs::write(root_key_path(&home.0), root).unwrap();
+    assert_eq!(
+        load_offered(&home.0, Some(&key), 1).unwrap().version,
+        3,
+        "the owner's list"
+    );
+    // The owner's list that no longer opens is refused; the first-party list does not stand in for it.
+    std::fs::remove_file(root_key_path(&home.0)).unwrap();
+    assert_eq!(
+        load_offered(&home.0, Some(&key), 1).unwrap_err().detail,
+        "no_root_key"
+    );
+}

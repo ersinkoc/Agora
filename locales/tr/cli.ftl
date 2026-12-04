@@ -651,6 +651,7 @@ cli-update-current = Agora { $version } en yeni sürüm.
 cli-update-available = Agora { $version } hazır (şu an { $current } kullanılıyor). Kurmak için "agora update" çalıştırın.
 cli-update-local-network = macOS, Agora'nın yerel ağı kullanıp kullanamayacağını yeniden sorabilir: izin verin (ya da Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da `agora`yı açın), sonra düğümü bir kez daha yeniden başlatın. Çalışmakta olan düğüm, izin verdikten sonra yeniden başlatılana kadar başka bir makinedeki hub'a ulaşamaz; bağlı olup olmadığını `agora status` söyler.
 cli-update-done = Agora { $version } sürümüne güncellendi. Çalışan ajanlar çalışmaya devam eder; yeni sürümü kullanmak için düğümü yeniden başlatın.
+cli-update-agent-list-refused = Agora { $version } ile gelen kurulabilir ajan listesi saklanmadı ({ $reason }); bu makinedeki liste olduğu gibi kalıyor.
 cli-update-failed = Güncelleme yapılamadı: { $reason }
 cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunamadı.
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.
@@ -882,6 +883,17 @@ doctor-holder-old = Bu makinedeki sohbet ajanları node yeniden başlayınca ça
     [one] şu an 1 ajan
    *[other] şu an { $detail } ajan
 }) ve ardından yenisi başlar.
+doctor-agent-list = Agora ile gelen imzalı kurulabilir ajan listesi { $detail ->
+    [one] 1 gün daha
+   *[other] { $detail } gün daha
+} geçerli.
+doctor-agent-list-expiring = Agora ile gelen imzalı kurulabilir ajan listesinin süresi { $detail ->
+    [one] 1 gün
+   *[other] { $detail } gün
+} içinde doluyor. Daha yeni bir liste için Agora'yı güncelleyin (`agora update`); süresi dolunca `agora agent install` bu listeden hiçbir şey sunmaz.
+doctor-agent-list-expired = Agora ile gelen imzalı kurulabilir ajan listesinin süresi doldu, bu yüzden `agora agent install` bu listeden hiçbir şey sunmuyor. Daha yeni bir liste için Agora'yı güncelleyin (`agora update`).
+doctor-agent-list-refused = Agora ile gelen imzalı kurulabilir ajan listesi kullanılamıyor ({ $detail }), bu yüzden `agora agent install` bu listeden hiçbir şey sunmuyor. Agora'nın klasöründeki `release-key` dosyasını değiştirdiyseniz geri koyun; değiştirmediyseniz yeni bir liste için Agora'yı güncelleyin (`agora update`).
+doctor-agent-list-record = Agora ile gelen imzalı kurulabilir ajan listesi kullanılmıyor ({ $detail }): bu makinenin kabul ettiği en yeni listenin kaydı, { $path }, ondan ileride ya da okunamıyor. Bunu beklemiyorsanız önce o dosyayı neyin değiştirdiğini bulun. Baştan başlamak için { $path } dosyasını silip `agora update` çalıştırın: o zaman aldığı liste ilk liste olarak kabul edilir.
 doctor-credential-malformed =Politikadaki "credentials.{ $detail }" satırı bozuk (virgülle ayrılmış düz adlar, değer yok): { $detail } türüne hiçbir şey geçirilmez.
 cli-account-none = Bu makinede hiç ajan hesabı yok.
 cli-account-line = { $id }  { $kind }  { $label }{ $chosen ->

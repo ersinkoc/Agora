@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use agora_adapters::agent_packages::{
-    assemble_list, verify_list, Installer, ListError, VersionPolicy,
+    assemble_list, verify_first_party_list, verify_list, Installer, ListError, VersionPolicy,
 };
 use agora_adapters::registry::RegistryError;
 use ring::signature::{Ed25519KeyPair, KeyPair};
@@ -281,4 +281,153 @@ fn the_committed_reviewed_entries_assemble() {
         }
     }
     assemble_list(1, 2_000_000_000_000, &publishers, &entries).unwrap();
+}
+
+// ---- ADR-0142 Amendment B: the first-party list, signed by the release key under its own namespace ----
+
+/// The ssh-ed25519 public key of `k`, as a release key file holds it.
+fn public_of(k: &Ed25519KeyPair) -> agora_protocol::sshsig::PublicKey {
+    use agora_protocol::sshsig;
+    let mut blob = Vec::new();
+    for part in [sshsig::KEY_TYPE.as_bytes(), k.public_key().as_ref()] {
+        blob.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        blob.extend_from_slice(part);
+    }
+    let text = format!(
+        "agora-release {} {}",
+        sshsig::KEY_TYPE,
+        sshsig::base64_encode(&blob)
+    );
+    sshsig::PublicKey::parse(&text).unwrap()
+}
+
+/// A release key from a public, fixed seed (fake by construction) and its public half.
+fn release_key(seed: u8) -> (Ed25519KeyPair, agora_protocol::sshsig::PublicKey) {
+    let k = key(seed);
+    let public = public_of(&k);
+    (k, public)
+}
+
+/// An armoured SSHSIG of `message` under `namespace` (sha512, as `ssh-keygen -Y sign` makes it).
+fn sshsign(k: &Ed25519KeyPair, namespace: &str, message: &[u8]) -> String {
+    use agora_protocol::sshsig;
+    let data = sshsig::signed_data(namespace, b"", b"sha512", &sshsig::sha512(message));
+    sshsig::armour(&public_of(k).blob(), namespace, k.sign(&data).as_ref())
+}
+
+const NS: &str = agora_protocol::release::AGENT_LIST_NAMESPACE;
+
+/// The release step's two files for a FAKE first-party list (`fake-first-party-v1.json` and its `.sig`, made from fixed seeds):
+/// the payload exactly as `assemble_list` writes it, and its SSHSIG. Ed25519 is deterministic, so they cannot go stale.
+fn first_party_fixture() -> (String, String) {
+    let payload = assemble_list(
+        7,
+        2_000_000_000_000,
+        &fixture_publishers(),
+        &fixture_entries(),
+    )
+    .unwrap();
+    let sig = sshsign(&key(21), NS, payload.as_bytes());
+    for (name, want) in [
+        ("fake-first-party-v1.json", &payload),
+        ("fake-first-party-v1.json.sig", &sig),
+    ] {
+        let path = dir().join(name);
+        if !path.exists() && std::env::var_os("AGORA_WRITE_FIXTURES").is_some() {
+            fs::write(&path, want).unwrap();
+        }
+        let got = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        assert_eq!(&got, want, "{name} differs from what its source makes");
+    }
+    (payload, sig)
+}
+
+#[test]
+fn the_first_party_list_opens_only_under_the_release_key_and_its_namespace() {
+    let (payload, sig) = first_party_fixture();
+    let (_, release) = release_key(21);
+    let list = verify_first_party_list(&payload, &sig, &release, 1_000, 0).unwrap();
+    assert_eq!(list.version, 7);
+    assert_eq!(list.names().len(), fixture_entries().len());
+    let bad = |r: Result<_, ListError>| match r {
+        Err(ListError::Signed(e)) => e,
+        other => panic!("expected a refused signature, got {other:?}"),
+    };
+    // Another key, another namespace (a manifest's, a file's), other bytes: never a list signature.
+    let (_, other) = release_key(22);
+    assert_eq!(
+        bad(verify_first_party_list(&payload, &sig, &other, 1_000, 0)),
+        RegistryError::BadSignature
+    );
+    for ns in ["agora-release-manifest", "file", "agora-plugin-catalog"] {
+        let s = sshsign(&key(21), ns, payload.as_bytes());
+        assert_eq!(
+            bad(verify_first_party_list(&payload, &s, &release, 1_000, 0)),
+            RegistryError::BadSignature,
+            "{ns}"
+        );
+    }
+    let changed = payload.replacen("\"version\": 7", "\"version\": 8", 1);
+    assert_ne!(changed, payload);
+    assert_eq!(
+        bad(verify_first_party_list(&changed, &sig, &release, 1_000, 0)),
+        RegistryError::BadSignature
+    );
+    assert_eq!(
+        bad(verify_first_party_list(&payload, "", &release, 1_000, 0)),
+        RegistryError::BadSignature
+    );
+    // The owner list's envelope is not a first-party payload, even signed under the right namespace.
+    let envelope = sign(&key(1), &payload);
+    let s = sshsign(&key(21), NS, envelope.as_bytes());
+    assert_eq!(
+        bad(verify_first_party_list(&envelope, &s, &release, 1_000, 0)),
+        RegistryError::Malformed
+    );
+    // Expired at its expiry, and below the version this machine took: refused.
+    assert_eq!(
+        bad(verify_first_party_list(
+            &payload,
+            &sig,
+            &release,
+            2_000_000_000_000,
+            0
+        )),
+        RegistryError::Expired
+    );
+    assert_eq!(
+        bad(verify_first_party_list(&payload, &sig, &release, 1_000, 8)),
+        RegistryError::Rollback {
+            seen: 8,
+            offered: 7
+        }
+    );
+    assert!(
+        verify_first_party_list(&payload, &sig, &release, 1_000, 7).is_ok(),
+        "the same version again"
+    );
+    // Larger than a list may be: refused before the signature is looked at.
+    let huge = " ".repeat(agora_adapters::agent_packages::MAX_LIST_BYTES + 1);
+    assert!(matches!(
+        verify_first_party_list(&huge, &sig, &release, 1_000, 0),
+        Err(ListError::TooLarge)
+    ));
+}
+
+/// A well-signed first-party list with a bad entry is refused whole, as the owner's own list is.
+#[test]
+fn a_signed_first_party_list_with_a_bad_entry_is_refused() {
+    let mut entries = fixture_entries();
+    entries[0]["version"] = json!("latest");
+    let payload = serde_json::to_string(&json!({
+        "version": 7, "expires_ms": 2_000_000_000_000_u64,
+        "publishers": fixture_publishers(), "agents": entries,
+    }))
+    .unwrap();
+    let (_, release) = release_key(21);
+    let sig = sshsign(&key(21), NS, payload.as_bytes());
+    assert!(matches!(
+        verify_first_party_list(&payload, &sig, &release, 1_000, 0),
+        Err(ListError::Entry { .. })
+    ));
 }
