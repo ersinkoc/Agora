@@ -192,6 +192,21 @@ describe('a request to join in the fleet console', () => {
     expect(off).toContain('Not connected right now.');
   });
 
+  it.each([false, true])('shows the direct-connection advisory only when reported, with the switch open=%s', (open) => {
+    const note = t('pair-window-loopback');
+    expect(note).not.toBe('pair-window-loopback');
+    for (const loopbackOnly of [true, false, undefined]) {
+      const html = renderToStaticMarkup(<PairWindowControl ui={ui({
+        ...(loopbackOnly === undefined ? {} : { loopbackOnly }),
+        window: { open, closesAtMs: NOW + 540_000, pending: 0 },
+      })} now={NOW} />);
+      expect(html.includes('data-pair-loopback')).toBe(loopbackOnly === true);
+      expect(html.includes(note)).toBe(loopbackOnly === true);
+      expect(html).toContain(open ? '>Close<' : '>Allow a new machine to join<');
+      expect(html).not.toContain('disabled=""');
+    }
+  });
+
   it('shows no pairing at all without an owner\'s session', () => {
     const html = renderToStaticMarkup(<FleetEmpty kind="empty" machines={[]} />);
     expect(html).not.toContain('Allow a new machine to join');

@@ -145,7 +145,7 @@ export async function signInFromLink(code: string, info: () => Promise<SignInInf
 // sign-in (empty for a session older than the list); `current` is the session of this window.
 export interface SessionInfo { id: string; createdMs: number; expiresMs: number; origin: string; current: boolean }
 // The person's sessions, and the public names the hub is reachable at while a public proxy is on (rung 4).
-export interface SignedIn { sessions: SessionInfo[]; publicNames: string[] }
+export interface SignedIn { sessions: SessionInfo[]; publicNames: string[]; loopbackOnly?: boolean }
 
 const isSession = (v: unknown): v is SessionInfo => {
   const s = v as Partial<SessionInfo> | null;
@@ -158,10 +158,10 @@ export async function listSessions(token: string, fetcher: typeof fetch = fetch)
   try {
     const r = await fetcher('/api/sessions', { headers: { accept: 'application/json', authorization: `Bearer ${token}` } });
     if (!r.ok) return undefined;
-    const body = await r.json() as { sessions?: unknown; publicNames?: unknown };
+    const body = await r.json() as { sessions?: unknown; publicNames?: unknown; loopbackOnly?: unknown };
     if (!Array.isArray(body.sessions) || !body.sessions.every(isSession)) return undefined;
     const names = Array.isArray(body.publicNames) ? body.publicNames.filter((n): n is string => typeof n === 'string') : [];
-    return { sessions: body.sessions, publicNames: names };
+    return { sessions: body.sessions, publicNames: names, ...(typeof body.loopbackOnly === 'boolean' ? { loopbackOnly: body.loopbackOnly } : {}) };
   } catch {
     return undefined;
   }

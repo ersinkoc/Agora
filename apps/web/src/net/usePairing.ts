@@ -14,7 +14,7 @@ const windowOf = (s: { open?: boolean | null; closesAtMs?: unknown; pending?: nu
 /** How often the switch's state is read again while the owner has the window open (the hub closes it by itself after 10 minutes). */
 export const WINDOW_POLL_MS = 20_000;
 
-export function usePairing(api: Live | undefined, link: LinkState, role: PersonRole = 'unspecified'): { ui: PairingUi | undefined; owner: PairOwner; dispatch: (n: PairNote) => void } {
+export function usePairing(api: Live | undefined, link: LinkState, role: PersonRole = 'unspecified', loopbackOnly?: boolean): { ui: PairingUi | undefined; owner: PairOwner; dispatch: (n: PairNote) => void } {
   const [state, setState] = useState(emptyPairState);
   const dispatch = useCallback((n: PairNote) => setState((s) => applyPairNote(s, n)), []);
   // A new hub connection starts from nothing: what the last session knew is not carried over.
@@ -83,7 +83,7 @@ export function usePairing(api: Live | undefined, link: LinkState, role: PersonR
   }, [api, dispatch]);
 
   const ui = useMemo<PairingUi | undefined>(() => (state.owner === 'yes' ? {
-    cards: shownCards(state), recent: shownRecent(state, Date.now()), window: state.window, offline: !live, onAnswer, onOpen, onClose,
-  } : undefined), [state, live, onAnswer, onOpen, onClose]);
+    cards: shownCards(state), recent: shownRecent(state, Date.now()), window: state.window, offline: !live, loopbackOnly, onAnswer, onOpen, onClose,
+  } : undefined), [state, live, loopbackOnly, onAnswer, onOpen, onClose]);
   return { ui, owner: state.owner, dispatch };
 }

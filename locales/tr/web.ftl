@@ -233,6 +233,7 @@ pair-window-help = Ya da yeni bir makine kodsuz katılmak istesin: burada izin v
 pair-window-open = Yeni makinelere açık. { $time } sonra kapanır.
 # t-935: changed with the English text; needs a native read.
 pair-window-open-help = Yeni makinede Agora'nızın adresiyle agora join çalıştırın. İki ekranda da bir numara görünür: yalnızca aynıysa onaylayın.
+pair-window-loopback = Agora'nız doğrudan bağlantıları yalnızca çalıştığı bilgisayardan kabul ediyor. Başka bir makinenin katılması için yerel ağınızdan bağlantılara izin verin veya uzaktan erişim adresinizi kullanın.
 pair-window-close = Kapat
 pair-window-failed = Olmadı. Yeniden deneyin.
 os-windows = Windows

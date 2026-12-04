@@ -320,7 +320,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   const distrusted = [...new Set(asks.filter((a) => untrusted?.(a.approval.node)).map((a) => a.machine))];
   // Everything above the cards that can move them: the notice, the link row, the counts' filter, requests to join, the trust callout, and
   // the agents that wait among the cards.
-  const guard = useAskGuard(asks, stale, [notice ?? '', link, filter ?? '', disks.map((d) => `${d.machine}\u0000${d.mount}\u0000${d.level}`), pairing?.cards.length ?? 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, empty, distrusted,
+  const guard = useAskGuard(asks, stale, [notice ?? '', link, filter ?? '', disks.map((d) => `${d.machine}\u0000${d.mount}\u0000${d.level}`), pairing?.cards.length ?? 0, pairing?.recent.length ?? 0, !!pairing?.window?.open, !!(pairing?.window?.open && pairing?.loopbackOnly === true), empty, distrusted,
     needs.map((n) => (n.kind === 'agent' ? n.agent.id : n.approval.id)), publicNames.join('\n')]);
   return (
     <PhoneShell label={t('home-title')}

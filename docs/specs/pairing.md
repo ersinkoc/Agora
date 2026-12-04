@@ -380,6 +380,11 @@ Web: `apps/web/src/net/pairing.ts` (pure: the notices, the state, the rules), `u
 - **Memory only.** Cards live in client state (React state, `Book` in the terminal client). Nothing is written to `localStorage`, `sessionStorage`, a file or a log,
   and the number is never in the page title or a notification (the title count and the notifications read approvals only; tests render everything with storage and
   console spied on).
+- **Direct-listener hint.** `GET /api/sessions` adds optional `loopbackOnly: boolean` for an authenticated owner session when the
+  server knows its actual bound listener. The value comes from that listener's IP (IPv4, IPv6 and mapped IPv4 loopback included).
+  Other roles receive their usual sessions without this field. The owner's new-machine controls show a direct-connection hint only
+  for `true`; an older hub or an unknown value keeps it absent. Public proxy names and remote access can still reach a hub whose
+  direct listener is local-only, so the hint describes direct connections specifically.
 - **Who may see a card.** The hub sends the notices to owner sessions only; a client also does not trust that. It asks `PairStatus` once its link is live (and every
   20 seconds in the web window, which also keeps the switch's time current): `ok` means the session is the owner's, `auth.forbidden` means it is not (what was held is dropped
   and later notices are ignored), `protocol.capability_missing` means this hub does not offer pairing. Cards are shown only after `ok`.

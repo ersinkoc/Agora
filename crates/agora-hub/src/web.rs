@@ -2007,6 +2007,7 @@ mod tests {
     async fn the_sessions_answer_names_the_public_address_only_to_a_session() {
         for on in [true, false] {
             let (hub, api) = proxied(on);
+            api.listening_on("127.0.0.1:7443".parse().unwrap());
             let now = crate::server::now_ms();
             let signin =
                 crate::signin::SignIn::new(hub.store(), Arc::new(crate::enroll::Lockout::new()));
@@ -2025,6 +2026,7 @@ mod tests {
                 "{out}"
             );
             assert!(out.contains(r#""current":true"#), "{out}");
+            assert!(out.contains(r#""loopbackOnly":true"#), "{out}");
             assert_eq!(
                 out.contains(&format!(r#""publicNames":["{PUBLIC}"]"#)),
                 on,
@@ -2032,12 +2034,16 @@ mod tests {
             );
             let (out, _) = ask(&api, "127.0.0.1", get(None)).await;
             assert!(
-                out.starts_with("HTTP/1.1 401") && !out.contains("publicNames"),
+                out.starts_with("HTTP/1.1 401")
+                    && !out.contains("publicNames")
+                    && !out.contains("loopbackOnly"),
                 "{out}"
             );
             let (out, _) = ask(&api, "127.0.0.1", get(Some("not-a-token"))).await;
             assert!(
-                out.starts_with("HTTP/1.1 401") && !out.contains("publicNames"),
+                out.starts_with("HTTP/1.1 401")
+                    && !out.contains("publicNames")
+                    && !out.contains("loopbackOnly"),
                 "{out}"
             );
             // The audit trail is the person's too: never stored by a browser or a cache on the way.

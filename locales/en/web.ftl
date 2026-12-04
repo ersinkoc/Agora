@@ -241,6 +241,7 @@ pair-window-allow = Allow a new machine to join
 pair-window-help = Or let a new machine ask to join without a code: allow it here, then run agora join on that machine. It stays open for 10 minutes.
 pair-window-open = Open for new machines. It closes in { $time }.
 pair-window-open-help = On the new machine, run agora join with your Agora's address. Both screens show a number: approve only if they are the same.
+pair-window-loopback = Your Agora accepts direct connections only from the computer it runs on. To join from another machine, allow connections from your local network or use your remote access address.
 pair-window-close = Close
 pair-window-failed = That did not work. Try again.
 os-windows = Windows

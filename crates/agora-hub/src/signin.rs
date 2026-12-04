@@ -447,6 +447,8 @@ pub struct HubSessions {
     remote_password_slots: Arc<tokio::sync::Semaphore>,
     owner_password_slot: Arc<tokio::sync::Semaphore>,
     proxy: Option<Arc<crate::proxy::ProxyHandle>>,
+    /// Whether the actual bound direct listener is local-only; unknown until the server records its bound address.
+    loopback_only: std::sync::OnceLock<bool>,
 }
 
 /// The most remote HTTP operations that may hash a screen password at once on this hub.
@@ -468,7 +470,16 @@ impl HubSessions {
             remote_password_slots: Arc::new(tokio::sync::Semaphore::new(PASSWORD_JOBS)),
             owner_password_slot: Arc::new(tokio::sync::Semaphore::new(1)),
             proxy: None,
+            loopback_only: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Records the actual listener after binding, once per hub process. A host header, proxy address or configured name is never
+    /// evidence of where it listens. Embedders that do not supply this fact keep the optional HTTP field absent.
+    pub fn listening_on(&self, address: std::net::SocketAddr) {
+        let _ = self
+            .loopback_only
+            .set(address.ip().to_canonical().is_loopback());
     }
 
     /// ADR-0067 rung 4: consults `proxy` for a trusted reverse proxy (off unless the owner turned it on).
@@ -643,13 +654,12 @@ impl crate::web::SessionApi for HubSessions {
         };
         let now = crate::server::now_ms();
         let signin = self.signin();
-        if signin.access(token, now).is_none() {
+        let Some(access) = signin.access(token, now) else {
             return (401, String::new());
-        }
+        };
         match signin.own_sessions(token, now) {
-            Ok(Some(rows)) => (
-                200,
-                serde_json::json!({
+            Ok(Some(rows)) => {
+                let mut body = serde_json::json!({
                     "sessions": rows.iter().map(|r| serde_json::json!({
                         "id": r.handle,
                         "createdMs": r.created_ms,
@@ -657,9 +667,14 @@ impl crate::web::SessionApi for HubSessions {
                         "origin": r.origin,
                         "current": r.current,
                     })).collect::<Vec<_>>(),
-                })
-                .to_string(),
-            ),
+                });
+                if access.role == crate::users::Role::Owner {
+                    if let Some(local) = self.loopback_only.get() {
+                        body["loopbackOnly"] = serde_json::json!(local);
+                    }
+                }
+                (200, body.to_string())
+            }
             Ok(None) => (401, String::new()),
             Err(_) => (500, String::new()),
         }
@@ -1883,6 +1898,59 @@ mod tests {
             rows.iter()
                 .map(|r| r["id"].as_str().unwrap().to_string())
                 .collect()
+        }
+
+        fn session_body(api: &HubSessions, token: &str) -> serde_json::Value {
+            let (status, body) = api.sessions(Some(token));
+            assert_eq!(status, 200, "{body}");
+            serde_json::from_str(&body).unwrap()
+        }
+
+        #[tokio::test]
+        async fn the_listener_hint_is_optional_and_only_the_owner_can_read_it() {
+            use crate::users::{Role, Users};
+            let (hub, api) = hub();
+            let now = crate::server::now_ms();
+            let owner = token(sign_in(&api, &code(&hub), None, &home()).await).unwrap();
+            assert!(session_body(&api, &owner).get("loopbackOnly").is_none());
+            api.listening_on("127.0.0.1:7443".parse().unwrap());
+            assert_eq!(session_body(&api, &owner)["loopbackOnly"], true);
+            for role in [Role::Member, Role::Viewer] {
+                let user = Users::new(hub.store())
+                    .add(role.as_str(), role, now)
+                    .unwrap();
+                let code = si(hub.store())
+                    .create_code_for(Some(&user.id), now)
+                    .unwrap();
+                let token = token(sign_in(&api, &code, None, &away(8)).await).unwrap();
+                assert!(session_body(&api, &token).get("loopbackOnly").is_none());
+            }
+            for token in [None, Some("not-a-token")] {
+                let (status, body) = api.sessions(token);
+                assert_eq!(status, 401);
+                assert!(!body.contains("loopbackOnly"));
+            }
+        }
+
+        #[tokio::test]
+        async fn the_listener_hint_uses_the_bound_ip_including_ipv6_and_mapped_loopback() {
+            for (address, local) in [
+                ("127.0.0.1:7443", true),
+                ("[::1]:7443", true),
+                ("[::ffff:127.0.0.1]:7443", true),
+                ("0.0.0.0:7443", false),
+                ("[::]:7443", false),
+                ("192.0.2.1:7443", false),
+            ] {
+                let (hub, api) = hub();
+                api.listening_on(address.parse().unwrap());
+                let owner = token(sign_in(&api, &code(&hub), None, &home()).await).unwrap();
+                assert_eq!(
+                    session_body(&api, &owner)["loopbackOnly"],
+                    local,
+                    "{address}"
+                );
+            }
         }
 
         #[tokio::test]

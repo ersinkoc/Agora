@@ -14,6 +14,8 @@ export interface PairingUi {
   window?: PairWindow;
   /** The link to the hub is not live. */
   offline: boolean;
+  /** The hub reports that its listener accepts direct connections from this computer only; absent for older hubs. */
+  loopbackOnly?: boolean;
   onAnswer: (card: PairCard, approve: boolean, replace: boolean) => Promise<PairAnswer>;
   /** Opens the 10-minute window / closes it; resolve to whether the hub did it. */
   onOpen?: () => Promise<boolean>;
@@ -84,6 +86,7 @@ export function PairWindowControl({ ui, now: clock, intro }: { ui: PairingUi; no
           {reason && <span className="text-xs text-muted">{reason}</span>}
         </div>
       </>}
+      {ui.loopbackOnly === true && <p className="m-0 text-xs text-muted" data-pair-loopback>{t('pair-window-loopback')}</p>}
       {failed && <p role="alert" className="m-0 text-xs text-danger">{t('pair-window-failed')}</p>}
     </div>
   );

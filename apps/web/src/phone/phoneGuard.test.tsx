@@ -478,3 +478,21 @@ describe('a request on an agent\'s screen folds to one line while the bar holds 
     expect(cardOf('a.rs')).toBeTruthy();
   });
 });
+
+it.each([[undefined, true], [true, false]] as const)('a listener hint changing from %s to %s above phone requests restarts their dwell', (before, after) => {
+  const on = vi.fn(() => true);
+  const window = { open: true, closesAtMs: Date.now() + 600_000, pending: 0 };
+  const draw = (loopbackOnly?: boolean) => act(() => root.render(<PhoneHome agents={[agent]} machines={machines} approvals={[ask('r1', 'a.rs')]}
+    onResolve={on} link="live" onOpen={() => {}} pairing={{ cards: [], recent: [], offline: false, window, loopbackOnly,
+      onAnswer: async () => 'ok', onClose: async () => true }} />));
+  draw(before);
+  dwell();
+  expect(btn('a.rs', 'Allow').disabled).toBe(false);
+  draw(after);
+  expect(!!host.querySelector('[data-pair-loopback]')).toBe(after);
+  act(() => btn('a.rs', 'Allow').click());
+  expect(on).not.toHaveBeenCalled();
+  dwell();
+  act(() => btn('a.rs', 'Allow').click());
+  expect(on).toHaveBeenCalledTimes(1);
+});

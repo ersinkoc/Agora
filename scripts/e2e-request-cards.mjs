@@ -1,6 +1,7 @@
 // t-959 / macOS F2: the real request components share one floating slot. A local Vite fixture supplies fake requests and answer
 // callbacks only: no hub, node, saved browser profile or device key is used. It checks join -> approval -> address, a join arriving
 // behind an open approval/address, Later, failed answers and the count of other requests, then captures each state in both themes.
+// t-969 also checks the join switch's advisory for a loopback-only listener, including older hubs that report no listener information.
 //
 //   (cd apps/web && npm ci)
 //   PW_DIR=<dir containing node_modules/playwright-core> CHROME=<chromium> node scripts/e2e-request-cards.mjs [proof-directory]
@@ -45,6 +46,7 @@ import { createElement as h, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AttentionLayer } from '/src/components/AttentionLayer.tsx';
 import { PairRequest } from '/src/components/PairRequest.tsx';
+import { PairWindowControl } from '/src/components/Pairing.tsx';
 import { HubRecordCard } from '/src/components/HubRecordCard.tsx';
 import { initTheme } from '/src/themes/store.ts';
 import { setLanguage } from '/src/i18n.ts';
@@ -100,7 +102,25 @@ function Fixture() {
       onReview: () => record('unexpected-review'),
     }));
 }
-createRoot(document.getElementById('root')).render(h(Fixture));
+function PairWindowFixture() {
+  const [, binding, initial] = scenario.split('-');
+  const [open, setOpen] = useState(initial === 'open');
+  const [calls, setCalls] = useState([]);
+  const record = (value) => setCalls((old) => [...old, value]);
+  useEffect(() => { window.__requestCards = { state: { open, calls } }; }, [open, calls]);
+  const ui = { cards: [], recent: [], offline: false,
+    ...(binding === 'absent' ? {} : { loopbackOnly: binding === 'true' }),
+    window: { open, closesAtMs: Date.now() + 600000, pending: 0 },
+    onAnswer: async () => 'ok',
+    onOpen: async () => { record('open'); setOpen(true); return true; },
+    onClose: async () => { record('close'); setOpen(false); return true; },
+  };
+  return h('main', { className: 'min-h-screen bg-surface-0 p-8 text-ink' },
+    h('header', { className: 'mb-6 border-b border-line pb-4' }, h('h1', { className: 'm-0 text-xl font-semibold' }, 'Join a machine'),
+      h('p', { className: 'mt-2 text-sm text-muted' }, 'A test switch with sample listener information. No machine is contacted.')),
+    h('section', { className: 'max-w-xl rounded-m border border-line bg-surface-1 p-4' }, h(PairWindowControl, { ui, intro: true })));
+}
+createRoot(document.getElementById('root')).render(h(scenario.startsWith('loopback-') ? PairWindowFixture : Fixture));
 window.__requestCardsOverlaps = [];
 const observe = () => {
   const shown = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
@@ -253,6 +273,34 @@ try {
       check(true, theme + ': Not now dismisses the address card without confirming it');
       await noOverlap(page, theme + '/address-later');
     } finally { await addressLater.context.close(); }
+
+    for (const binding of ['true', 'false', 'absent']) {
+      for (const initial of ['closed', 'open']) {
+        const scenario = `loopback-${binding}-${initial}`;
+        const switched = await open(theme, scenario);
+        try {
+          const { page } = switched;
+          const control = page.getByRole('group', { name: 'New machines', exact: true });
+          await control.waitFor();
+          const advice = control.locator('[data-pair-loopback]');
+          const shown = binding === 'true';
+          check(await advice.count() === (shown ? 1 : 0)
+            && (!shown || (await advice.textContent()).startsWith('Your Agora accepts direct connections only from the computer it runs on.')),
+          `${theme}/${scenario}: advisory appears only for reported loopback-only listeners`);
+          const initiallyOpen = initial === 'open';
+          const button = control.getByRole('button', { name: initiallyOpen ? 'Close' : 'Allow a new machine to join', exact: true });
+          check(await button.isEnabled(), `${theme}/${scenario}: the advisory leaves the switch enabled`);
+          if (shown) await screenshot(page, `pair-window-loopback-${initial}`, theme);
+          await button.click();
+          await page.waitForFunction((wanted) => window.__requestCards.state.open === wanted, !initiallyOpen);
+          await settle(page);
+          assert.deepEqual((await state(page)).calls, [initiallyOpen ? 'close' : 'open']);
+          check(await advice.count() === (shown ? 1 : 0)
+            && await control.getByRole('button', { name: initiallyOpen ? 'Allow a new machine to join' : 'Close', exact: true }).isEnabled(),
+          `${theme}/${scenario}: Open and Close keep their behavior and advisory state`);
+        } finally { await switched.context.close(); }
+      }
+    }
   }
   assert.deepEqual(errors, [], 'fixture page errors');
   assert.deepEqual(unexpectedRequests, [], 'requests outside the disposable fixture origin');

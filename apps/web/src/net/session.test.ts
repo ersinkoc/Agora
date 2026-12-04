@@ -120,6 +120,16 @@ describe('where you are signed in (ADR-0067 rung 5)', () => {
     expect((seen?.headers as Record<string, string>).authorization).toBe('Bearer tok');
     expect(await listSessions('tok', answer(200, { sessions: [row] }))).toEqual({ sessions: [row], publicNames: [] });
   });
+  it('accepts only a boolean listener hint and keeps old hubs unknown', async () => {
+    for (const loopbackOnly of [true, false]) {
+      expect(await listSessions('tok', answer(200, { sessions: [], loopbackOnly }))).toEqual({ sessions: [], publicNames: [], loopbackOnly });
+    }
+    for (const loopbackOnly of ['true', 1, null, {}, []]) {
+      expect(await listSessions('tok', answer(200, { sessions: [], loopbackOnly }))).toEqual({ sessions: [], publicNames: [] });
+    }
+    expect(await listSessions('tok', answer(200, { sessions: [] }))).toEqual({ sessions: [], publicNames: [] });
+  });
+
 
   it('says nothing for a refusal, a failure or an answer of another shape', async () => {
     expect(await listSessions('tok', answer(401))).toBeUndefined();

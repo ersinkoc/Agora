@@ -398,7 +398,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                 sessions: Arc::clone(&sessions),
             }),
             assets: web_assets(o),
-            sessions: Some(sessions),
+            sessions: Some(sessions.clone()),
         });
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
@@ -410,6 +410,7 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                     .await
                     .map_err(|e| e.to_string())?;
             let addr = listener.local_addr().map_err(|e| e.to_string())?;
+            sessions.listening_on(addr);
             // ADR-0065, spec section 5b: the hub's certificate names the addresses the hub is reachable at (the `--name` values,
             // `localhost`, the host name, the addresses of its interfaces), from the same CA. It is made again at every
             // `agora pair open` when an address is missing; the listener takes the new one for new connections.

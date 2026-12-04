@@ -178,7 +178,8 @@ export function App() {
   const [role, setRole] = useState<PersonRole>('unspecified');
   const changes = mayChange(role);
   // ADR-0065: machines asking to join (owner only, memory only).
-  const pairing = usePairing(api, link, role);
+  const [pairListener, setPairListener] = useState<{ token: string; loopbackOnly?: boolean }>();
+  const pairing = usePairing(api, link, role, pairListener?.token === hub?.token ? pairListener?.loopbackOnly : undefined);
   // This browser's own key: what the node checks an approval against (ADR-0028).
   const [device, setDevice] = useState<Device | undefined>();
   // ADR-0061: this person's registered devices as the hub lists them, their fingerprints, and the requests put off for now.
@@ -643,9 +644,14 @@ export function App() {
   const [publicNames, setPublicNames] = useState<readonly string[]>([]);
   useEffect(() => {
     setPublicNames([]);
+    setPairListener(undefined);
     if (!token) return;
     let on = true;
-    const ask = () => { void listSessions(token).then((r) => { if (on && r) setPublicNames((was) => (was.join('\n') === r.publicNames.join('\n') ? was : r.publicNames)); }, () => {}); };
+    const ask = () => { void listSessions(token).then((r) => {
+      if (!on || !r) return;
+      setPublicNames((was) => (was.join('\n') === r.publicNames.join('\n') ? was : r.publicNames));
+      setPairListener((was) => was?.token === token && was.loopbackOnly === r.loopbackOnly ? was : { token, loopbackOnly: r.loopbackOnly });
+    }, () => {}); };
     ask();
     const timer = window.setInterval(ask, 60_000);
     return () => { on = false; window.clearInterval(timer); };
