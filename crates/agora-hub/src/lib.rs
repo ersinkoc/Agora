@@ -53,10 +53,10 @@ pub mod scope;
 pub mod server;
 pub mod session;
 pub mod shares;
-pub mod standby;
 pub mod signin;
 pub mod ssh;
 pub mod ssh_install;
+pub mod standby;
 /// ADR-0019 Amendment A: the SSHSIG check moved to `agora-protocol` (the node uses it for releases); the hub keeps its path.
 pub use agora_protocol::sshsig;
 pub mod store;

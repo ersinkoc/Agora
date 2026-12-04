@@ -11,7 +11,6 @@ pub mod frame;
 pub mod github_action;
 pub mod handshake;
 pub mod hub_record;
-pub mod standby_grant;
 pub mod jsonrpc;
 pub mod local_review;
 pub mod node_update;
@@ -20,6 +19,7 @@ pub mod share;
 pub mod sign_in;
 #[cfg(feature = "sshsig")]
 pub mod sshsig;
+pub mod standby_grant;
 #[cfg(feature = "ws")]
 pub mod ws;
 
