@@ -86,6 +86,37 @@ jobs:
           fi
       - run: cargo run -q -p agora-i18n --bin i18n-lint
 
+  # ADR-0151: confined agents' own user and mount namespaces. Ubuntu runners restrict unprivileged user namespaces (AppArmor), so the
+  # tests that need them skip on a stock machine; on this throwaway runner the restriction is switched off first, and the job fails
+  # if any of them still skipped. The tests run as the runner's own user, never as root.
+  linux-namespaces:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@v2
+      - name: The runner's user-namespace settings, then the AppArmor restriction off
+        run: |
+          for k in kernel.apparmor_restrict_unprivileged_userns kernel.unprivileged_userns_clone user.max_user_namespaces; do
+            sysctl "$k" 2>/dev/null || echo "$k: absent"
+          done
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Namespace tests (none may skip)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          cargo test -p agora-platform --lib namespace_tests -- --nocapture 2>&1 | tee ns-lib.log
+          cargo test -p agora-platform --test confined_namespaces -- --nocapture 2>&1 | tee ns-int.log
+          grep -h "namespace probe on this machine" ns-lib.log
+          if grep -h "skipped:" ns-lib.log ns-int.log | grep -v "gives confined agents namespaces of their own"; then
+            echo "a namespace test skipped on a runner that should allow them" >&2
+            exit 1
+          fi
+
   deny:
     runs-on: ubuntu-latest
     steps:
