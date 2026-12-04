@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionKey, loadAudit, outcomeKind } from './audit';
+import { actionKey, loadAudit, outcomeKind, outcomeMark } from './audit';
 
 const reply = (status: number, body: unknown = []) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
 
@@ -29,6 +29,24 @@ describe('audit', () => {
     const r = await loadAudit('tok', '', f);
     if (!r.ok) throw new Error('not ok');
     expect(r.rows.map((x) => [x.id, x.count])).toEqual([[1, undefined], [4, undefined], [3, 2], [2, 3]]);
+  });
+
+  // K18: the mark of a machine-reported decision; the outcome's kind stays the decision's.
+  it('reads a decision outcome\'s mark and keeps its kind', () => {
+    expect(outcomeMark('allowed_once:late')).toBe('late');
+    expect(outcomeMark('allowed_always:machine')).toBe('machine');
+    expect(outcomeMark('denied:machine')).toBe('machine');
+    expect(outcomeMark('allowed_once')).toBeUndefined();
+    expect(outcomeMark('ok:late')).toBeUndefined();
+    expect(outcomeMark('denied:later')).toBeUndefined();
+    expect(outcomeKind('allowed_once:late')).toBe('allowed-once');
+    expect(outcomeKind('denied:machine')).toBe('denied');
+    expect(outcomeKind('ok:late')).toBe('problem');
+  });
+
+  it('keeps the device a decision names', async () => {
+    const r = await loadAudit('t', '', reply(200, [{ id: 1, at_ms: 1, who: '', action: 'approval.decision.edit', node: 'n', outcome: 'denied:machine', requested_device_id: 'web-1' }, { id: 2, at_ms: 0, who: 'o', action: 'AgentStop', node: 'n', outcome: 'ok', requested_device_id: '' }]));
+    expect(r.ok && r.rows.map((x) => x.device)).toEqual(['web-1', undefined]);
   });
 
   it('says why it could not', async () => {

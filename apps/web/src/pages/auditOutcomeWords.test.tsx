@@ -33,6 +33,38 @@ describe('an Activity outcome', () => {
     expect(items[3]?.textContent).toContain('Done');
   });
 
+  // K18: a decision the machine reported is the same decision row with a quiet mark, said to be the machine's on hover.
+  it('marks a late or machine-reported decision, in both languages', async () => {
+    const dec = (id: number, outcome: string) => row(id, outcome, { action: 'approval.decision.edit', agentId: 'claude-1' });
+    const rows = [dec(1, 'allowed_once:late'), dec(2, 'denied:machine'), dec(3, 'allowed_always'), row(4, 'ok:late'),
+      { ...dec(5, 'allowed_once:machine'), who: '', device: 'web-77aa' }];
+    const render = async () => {
+      await act(async () => { root.render(<AuditPage load={async () => ({ ok: true, rows: [...rows] })} onBack={() => {}} />); });
+      await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+      return [...host.querySelectorAll('li')];
+    };
+    let items = await render();
+    expect(items[0]?.textContent).toContain('Allowed once · late');
+    expect(items[0]?.querySelector('[title="Reported by the machine after the request from here had failed"]')).not.toBeNull();
+    expect(items[1]?.textContent).toContain('Denied · from the machine');
+    expect(items[1]?.querySelector('[title^="Reported by the machine: decided there"]')).not.toBeNull();
+    // The person of a reported decision is quieter than one who acted here.
+    expect(items[0]?.querySelector('strong')).toBeNull();
+    expect(items[2]?.querySelector('strong')?.textContent).toBe('owner');
+    expect(items[2]?.textContent).toContain('Allowed always');
+    expect(items[2]?.textContent).not.toContain('·');
+    // A mark on anything but a decision outcome is not one.
+    expect(items[3]?.textContent).toContain('ok:late');
+    // An unknown signer device: the device the machine named, not a blank person.
+    expect(items[4]?.querySelector('[title^="The device the machine named"]')?.textContent).toBe('web-77aa');
+    act(() => root.unmount());
+    root = createRoot(host);
+    setLanguage('tr');
+    items = await render();
+    expect(items[0]?.textContent).toContain('Bir kez izin verildi · geç');
+    expect(items[1]?.textContent).toContain('Reddedildi · makineden');
+  });
+
   it('leaves out what a parameter it does not know would have said, in every language', () => {
     expect(errorText('approval.signature_invalid')).toBe('Approval could not be verified.');
     expect(errorText('auth.forbidden')).toBe('You are not allowed to do this.');

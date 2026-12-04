@@ -310,6 +310,46 @@ fn decode(e: &crate::store::StoredEvent) -> Option<Delivered> {
         .map(|event| Delivered { pos: e.pos, event })
 }
 
+/// K18: a signed decision the machine reports for a request the hub's view holds undecided (read before the event is folded in), as
+/// its key (`<node>/<approval id>`) and what its row would say. Nothing for an unknown or already decided request, a decision nobody
+/// signed (withdrawn, expired), or a request whose action has no decision row.
+fn reported_decision(
+    view: &crate::projection::View,
+    event: &Event,
+) -> Option<(String, crate::audit::ReportedDecision)> {
+    let Some(Body::ApprovalResolved(r)) = event.body.as_ref() else {
+        return None;
+    };
+    let node = event.producer_id.as_str();
+    if r.signer_device_id.is_empty() || view.approval_decided(node, &r.approval_id) {
+        return None;
+    }
+    let key = crate::projection::qualified(node, &r.approval_id);
+    let asked = view.approvals.get(&key)?;
+    let decision =
+        crate::audit::ApprovalDecision::from_resolved(&asked.action, r.approved, r.scope)?;
+    let agent_id = crate::projection::split_key(&asked.agent_id)
+        .filter(|(producer, _)| *producer == node)
+        .map(|(_, id)| id.to_string())
+        .unwrap_or_default();
+    let project_id = view
+        .agents
+        .get(&asked.agent_id)
+        .map(|a| a.project_id.clone())
+        .unwrap_or_default();
+    Some((
+        key,
+        crate::audit::ReportedDecision {
+            at_ms: event.at_ms,
+            node: node.to_string(),
+            decision,
+            project_id,
+            agent_id,
+            signer_device_id: r.signer_device_id.clone(),
+        },
+    ))
+}
+
 /// ADR-0057: the audit row an event about agents starting agents makes, as `(who, action, node, outcome, at_ms)`. `who` is the asking
 /// agent as `<node>/<agent>`. A start is recorded once (an `AgentStarted` said again for an agent the hub knows is not a new start).
 fn spawn_audit(
@@ -1316,6 +1356,23 @@ impl Hub {
     }
 
     /// K14: how many minutes are open (for tests and the hub's own checks).
+    /// K18: writes the reports of decisions the hub knew nothing about whose wait is over (`all`: every held one, at a stop), each
+    /// "from the machine". Returns how many rows.
+    pub fn flush_held_decisions(&self, now_ms: u64, all: bool) -> usize {
+        match crate::audit::Audit::new(&self.store).flush_held(now_ms, all) {
+            Ok(n) => n,
+            Err(e) => {
+                crate::log_line!("audit: held decisions not written: {e:?}");
+                0
+            }
+        }
+    }
+
+    /// K18: whether any decision report waits for [`Self::flush_held_decisions`].
+    pub fn holds_decisions(&self) -> bool {
+        self.store.late_decisions().holds()
+    }
+
     pub fn audit_rollup_open(&self) -> usize {
         self.rollup.lock().unwrap_or_else(|p| p.into_inner()).len()
     }

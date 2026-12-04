@@ -7,6 +7,64 @@ mod hub_tests {
     use agora_protocol::handshake::Support;
     use agora_protocol::v1::{AgentStarted, Hello, NodeOnline, Resume, Role};
 
+    /// K18: the machine's report of a signed decision is taken only for a request the view holds undecided for that machine.
+    #[test]
+    fn a_reported_decision_is_taken_only_for_an_undecided_request_of_that_machine() {
+        use agora_protocol::v1::{ApprovalRequested, ApprovalResolved};
+        let mut view = View::default();
+        let at = |producer: &str, body: Body| Event {
+            producer_id: producer.into(),
+            seq: 1,
+            at_ms: 7,
+            body: Some(body),
+        };
+        view.apply(&at(
+            "n1",
+            Body::AgentStarted(AgentStarted {
+                agent_id: "a".into(),
+                node_id: "n1".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }),
+        ));
+        view.apply(&at(
+            "n1",
+            Body::ApprovalRequested(ApprovalRequested {
+                approval_id: "ap".into(),
+                agent_id: "a".into(),
+                action: "bash".into(),
+                ..Default::default()
+            }),
+        ));
+        let resolved = |signer: &str, id: &str| {
+            Body::ApprovalResolved(ApprovalResolved {
+                approval_id: id.into(),
+                approved: false,
+                signer_device_id: signer.into(),
+                ..Default::default()
+            })
+        };
+        let (key, report) = reported_decision(&view, &at("n1", resolved("phone", "ap"))).unwrap();
+        assert_eq!(key, "n1/ap");
+        assert_eq!(
+            (
+                report.node.as_str(),
+                report.agent_id.as_str(),
+                report.project_id.as_str(),
+                report.signer_device_id.as_str(),
+                report.at_ms
+            ),
+            ("n1", "a", "p", "phone", 7)
+        );
+        // Nobody signed it, another machine says it, or an unknown request: nothing.
+        assert!(reported_decision(&view, &at("n1", resolved("", "ap"))).is_none());
+        assert!(reported_decision(&view, &at("n2", resolved("phone", "ap"))).is_none());
+        assert!(reported_decision(&view, &at("n1", resolved("phone", "nope"))).is_none());
+        // Already decided: said again, it is nothing.
+        view.apply(&at("n1", resolved("phone", "ap")));
+        assert!(reported_decision(&view, &at("n1", resolved("phone", "ap"))).is_none());
+    }
+
     #[test]
     fn agent_starts_are_audited_once_with_the_asking_agent() {
         use agora_protocol::v1::{AgentStartRefused, ApprovalRequested, ApprovalResolved};

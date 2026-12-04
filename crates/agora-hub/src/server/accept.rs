@@ -522,18 +522,26 @@ pub(super) async fn flush_audit_rollups(hub: Arc<Hub>) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
-        if hub.audit_rollup_open() == 0 {
+        // K18: decision reports the hub knew nothing about are written after their short wait, on the same tick.
+        if hub.audit_rollup_open() == 0 && !hub.holds_decisions() {
             continue;
         }
         let hub = Arc::clone(&hub);
-        let _ = tokio::task::spawn_blocking(move || hub.flush_audit_rollup(now_ms(), false)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            hub.flush_held_decisions(now_ms(), false);
+            hub.flush_audit_rollup(now_ms(), false)
+        })
+        .await;
     }
 }
 
 /// K14: on a stop request, the audit trail's open minutes (closed or not) written, waiting at most `within` for the store (a held store
 /// must not hold up the stop). `None`: the store did not answer in time, and those minutes are lost as a crash loses them.
 pub async fn flush_audit_rollups_at_stop(hub: Arc<Hub>, within: Duration) -> Option<usize> {
-    let flushing = tokio::task::spawn_blocking(move || hub.flush_audit_rollup(now_ms(), true));
+    let flushing = tokio::task::spawn_blocking(move || {
+        hub.flush_held_decisions(now_ms(), true);
+        hub.flush_audit_rollup(now_ms(), true)
+    });
     tokio::time::timeout(within, flushing).await.ok()?.ok()
 }
 

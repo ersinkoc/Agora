@@ -29,6 +29,14 @@ before any of that exists.
    what, where (node, project, agent) and the outcome, in an append-only table that no client command can edit or delete. A page lists
    and filters it, `agora hub audit export` writes it as JSON lines. Terminal bytes and message bodies are not in it, only that they
    happened (ADR-0022: bytes never go through the event store).
+   K18 (2026-12-04): a signed decision the machine reports (`ApprovalResolved`) without a routed command that ended `ok` still gets
+   its decision row, as the signer device's person, never counted as verified by the hub (a machine's report is a claim), its outcome
+   marked `:late` (the hub's own command for that request had failed) or `:machine` (decided at the machine, or answered after the
+   hub restarted: which decisions it routed the hub keeps in memory only, so after a restart it cannot say "late"). One row per
+   request, only for a request the hub's view holds undecided for that machine, at most 60 reports a minute from one machine; a
+   report the hub knows nothing about waits 2 s for the hub's own row of a command it may have just sent. Only an unanswered command
+   (`node.timeout`, `node.offline`, a send that failed) makes a later report "late"; any other refusal leaves it the machine's.
+   Activity shows "late" or "from the machine" and the person in a quieter style; its person filter (`who=`) matches these claims too.
 6. **Sign-in:** passkeys and one-time codes stay; OIDC is added only for team mode and only as an additional way to prove a user id,
    never a replacement for the device key that signs approvals.
 7. **No cloud or multi-tenant mode here.** That is separate and out of scope.

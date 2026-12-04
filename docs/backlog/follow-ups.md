@@ -142,11 +142,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Windows confinement: the logon SID's write grant still refuses a start** (white/agent-73, 2026-12-03, t-817). Amendment B, 4
   refuses a folder or socket the logon SID may write, because every confined token held it. Since t-817 (b) none does, so the
   refusal is stricter than needed; dropping it is a decision (`winconfine::refused_writers`).
-- **Late and node-local approvals in Activity (ADR-0049, ADR-0110).** A late signed `ApprovalResolved` can reach the hub after the
-  originating command timed out. The event names the signer device and decision but lacks the hub actor, session and command
-  correlation. Decide how to attribute delayed or locally originated resolutions before adding their Activity rows. The timed-out
-  command retains its timeout outcome.
-
 - **A focus-stealing plugin once kept the safe-mode key from the window in Google Chrome 158** (mac, 2026-12-01): in
   `scripts/e2e-plugin-sandbox.mjs`'s stealer case (an inert frame calling `window.focus()` every 20 ms), Chrome 158 on macOS takes the
   keyboard only now and then and the window takes it back, so the frame is not stopped (`STEALS_STOPPED` is never reached). In one run

@@ -59,6 +59,7 @@ impl Hub {
                 };
                 // Read before the event is folded in: whether an agent is new, and what a decision was about.
                 let audit = spawn_audit(&g.view, &event);
+                let reported = super::reported_decision(&g.view, &event);
                 // ADR-0088 Amendment A: a forward opened or ended; one that ended takes its port, tokens and connections with it.
                 if let Some(Body::PreviewChanged(c)) = &event.body {
                     if let Some(f) = &c.forward {
@@ -103,6 +104,10 @@ impl Hub {
                 if let Some((who, action, node, outcome, at_ms)) = audit {
                     let _ = crate::audit::Audit::new(self.store())
                         .record(at_ms, &who, &action, &node, &outcome);
+                }
+                // K18: a signed decision the hub did not see through gets its marked row.
+                if let Some((key, report)) = reported {
+                    let _ = crate::audit::Audit::new(self.store()).reported(&key, report);
                 }
                 if let Some(node) = restarted.as_deref() {
                     self.boards.note_restart(node);

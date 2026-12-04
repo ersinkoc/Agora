@@ -110,9 +110,22 @@ pub(crate) fn write_tx(conn: &mut Connection) -> rusqlite::Result<Transaction<'_
 
 pub struct SqliteStore {
     conn: Mutex<Connection>,
+    /// K18: which signed decisions the hub routed and how their commands ended, so a decision the machine reports without one gets
+    /// its marked audit row. In memory only (`crate::late_decisions`).
+    late_decisions: Mutex<crate::late_decisions::Tracker<crate::audit::ReportedDecision>>,
 }
 
 impl SqliteStore {
+    /// K18: the routed signed decisions (a poisoned lock still holds a consistent tracker: each change is one map operation).
+    pub(crate) fn late_decisions(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::late_decisions::Tracker<crate::audit::ReportedDecision>>
+    {
+        self.late_decisions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         let conn = Connection::open(path)?;
         // WAL: readers do not block the single writer, and a crash never leaves a half-written page.
@@ -694,6 +707,7 @@ impl SqliteStore {
         }
         Ok(Self {
             conn: Mutex::new(conn),
+            late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
         })
     }
 

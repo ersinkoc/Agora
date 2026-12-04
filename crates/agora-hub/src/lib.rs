@@ -28,6 +28,7 @@ mod handoff;
 pub mod helpers;
 pub mod hub;
 pub mod hub_record;
+pub mod late_decisions;
 pub mod leaf;
 pub mod metrics;
 pub mod metrics_token;

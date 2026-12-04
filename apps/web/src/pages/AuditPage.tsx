@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { actionKey, outcomeKind, type AuditResult, type AuditRow } from '../net/audit';
+import { actionKey, outcomeKind, outcomeMark, type AuditResult, type AuditRow } from '../net/audit';
 import { errorText } from '../net/errorText';
 import { t } from '../i18n';
 import { PageFrame } from './PageFrame';
@@ -29,12 +29,19 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
           {result.rows.map((r) => {
             const decision = r.action.startsWith('approval.decision.');
             const outcome = outcomeKind(r.outcome);
+            const mark = decision ? outcomeMark(r.outcome) : undefined;
             const action = actionLabel(r.action, r.count);
             const words = outcome === 'problem' ? problem(r) : undefined;
             return (
               <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
                 <span className="muted">{new Date(r.atMs).toLocaleString()}</span>
-                <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>
+                {/* K18: a reported decision whose device this hub does not know names the device instead of a person. */}
+                {mark && !r.who && r.device
+                  ? <span className="muted mono min-w-0 max-w-24 wrap-anywhere" title={t('audit-reported-device-hint')}>{r.device}</span>
+                  : mark
+                    // A reported decision is a claim the hub did not check: its person is not shown as firmly as one who acted here.
+                    ? <span className="muted min-w-0 max-w-24 wrap-anywhere">{r.who}</span>
+                    : <strong className={decision ? 'min-w-0 max-w-24 wrap-anywhere' : undefined}>{r.who}</strong>}
                 {r.session ? <span className="muted mono" title={t('audit-session-hint')}>{t('audit-session', { id: r.session })}</span> : null}
                 <span className={decision ? 'min-w-0 wrap-anywhere md:flex-1' : undefined}>{decision && r.agentId
                   ? t('audit-approval-from-agent', { kind: action, agent: r.agentId })
@@ -45,6 +52,8 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
                   <span className={decision ? 'muted shrink-0 whitespace-nowrap md:min-w-24 md:text-end' : outcome === 'problem' ? (words ? undefined : 'mono') : 'muted'}
                     title={words ? r.outcome : undefined}>
                     {outcome === 'problem' ? words ?? r.outcome : t(`audit-outcome-${outcome}`)}
+                    {/* K18: reported by the machine, not through this window: a claim the hub did not check, said so on hover. */}
+                    {mark ? <span className="muted" title={t(`audit-outcome-mark-${mark}-hint`)}>{' · '}{t(`audit-outcome-mark-${mark}`)}</span> : null}
                   </span>
                 )}
               </li>

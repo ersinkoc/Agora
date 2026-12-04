@@ -71,12 +71,39 @@ impl ApprovalDecision {
         };
         Some(Self { action, outcome })
     }
+
+    /// K18: the same row for a decision the machine reported (`ApprovalResolved`), from the request's action as the hub's view holds
+    /// it and the reported answer and scope.
+    pub(crate) fn from_resolved(action: &str, approved: bool, scope: i32) -> Option<Self> {
+        Self::new(
+            action,
+            &ApprovalResolve {
+                approved,
+                scope,
+                ..ApprovalResolve::default()
+            },
+        )
+    }
+}
+
+/// K18: a signed decision the machine reported, as its marked row will say it (`crate::late_decisions`). `at_ms` is the report's
+/// time; `signer_device_id` is the device the machine names, written as it is and never counted as verified by the hub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReportedDecision {
+    pub(crate) at_ms: u64,
+    pub(crate) node: String,
+    pub(crate) decision: ApprovalDecision,
+    pub(crate) project_id: String,
+    pub(crate) agent_id: String,
+    pub(crate) signer_device_id: String,
 }
 
 #[derive(Default)]
 pub(crate) struct Target<'a> {
     pub node: &'a str,
     pub(crate) approval_decision: Option<ApprovalDecision>,
+    /// K18: `<node>/<approval id>` of a routed decision, so the hub remembers it was routed.
+    approval_key: String,
     project_id: String,
     agent_id: String,
     requested_device_id: String,
@@ -201,6 +228,7 @@ impl<'a> Target<'a> {
                     if let C::ApprovalResolve(decision) = cmd {
                         target.approval_decision =
                             ApprovalDecision::new(&approval.action, decision);
+                        target.approval_key = q(id);
                     }
                 }
                 None
@@ -438,6 +466,26 @@ impl<'a> Audit<'a> {
         let id = tx.last_insert_rowid();
         crate::audit_chain::link_new_row(&tx, id).map_err(db)?;
         tx.commit().map_err(db)?;
+        drop(conn);
+        // K18: a decision on its way is remembered with its row until its answer says how it ended; one the hub refused or could not
+        // send is said so at once (review: only a real forward is `sent`).
+        if target.approval_decision.is_some() && !target.approval_key.is_empty() {
+            let late = {
+                let mut decisions = self.store.late_decisions();
+                if outcome == "sent" {
+                    decisions.sent(&target.approval_key, id);
+                    None
+                } else {
+                    decisions.not_sent(
+                        &target.approval_key,
+                        crate::late_decisions::Ending::of(outcome),
+                    )
+                }
+            };
+            if let Some((mark, report)) = late {
+                self.write_reported(mark, &report)?;
+            }
+        }
         Ok(id)
     }
 
@@ -472,7 +520,100 @@ impl<'a> Audit<'a> {
 
     /// Says how a `sent` command ended: `ok` or the error code. A row that is no longer `sent` is left as it is.
     pub fn finish(&self, id: i64, outcome: &str) -> Result<(), StoreError> {
-        self.settle(id, outcome, false)
+        let settled = self.settle(id, outcome, false);
+        self.answered(id, outcome)?;
+        settled
+    }
+
+    /// K18: a forwarded decision's command `id` ended with `outcome`; a report that waited for it is written now (late after a lost
+    /// command, the machine's own after a refused one).
+    fn answered(&self, id: i64, outcome: &str) -> Result<(), StoreError> {
+        let waited = self
+            .store
+            .late_decisions()
+            .answered(id, crate::late_decisions::Ending::of(outcome));
+        match waited {
+            Some((mark, report)) => self.write_reported(mark, &report),
+            None => Ok(()),
+        }
+    }
+
+    /// K18: the machine reported a signed decision for `key` (`<node>/<approval id>`, a request the hub's view held undecided);
+    /// writes its marked row unless the forwarded command's own row records it or will. A report the hub knows nothing about waits
+    /// for [`Self::flush_held`].
+    pub(crate) fn reported(&self, key: &str, report: ReportedDecision) -> Result<(), StoreError> {
+        self.reported_at(key, report, crate::server::now_ms())
+    }
+
+    pub(crate) fn reported_at(
+        &self,
+        key: &str,
+        report: ReportedDecision,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let node = report.node.clone();
+        let taken = self
+            .store
+            .late_decisions()
+            .reported(key, &node, report, now_ms);
+        match taken {
+            crate::late_decisions::Taken::Write(mark, report) => self.write_reported(mark, &report),
+            crate::late_decisions::Taken::Capped { log: true } => {
+                crate::log_line!(
+                    "audit: machine {node} reported more than {} decisions this minute; the rest are not recorded",
+                    crate::late_decisions::REPORTS_PER_MINUTE
+                );
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// K18: the held reports whose wait is over (all of them at a stop), written "from the machine". Returns how many.
+    pub(crate) fn flush_held(&self, now_ms: u64, all: bool) -> Result<usize, StoreError> {
+        let due = self.store.late_decisions().due(now_ms, all);
+        for report in &due {
+            self.write_reported(crate::late_decisions::Mark::Machine, report)?;
+        }
+        Ok(due.len())
+    }
+
+    /// The marked row: the signer device's person (when the hub knows the device), the device as the machine named it, never
+    /// verified by the hub (agent-113's ruling: a node's report is a claim), linked into the chain like any other row.
+    fn write_reported(
+        &self,
+        mark: crate::late_decisions::Mark,
+        report: &ReportedDecision,
+    ) -> Result<(), StoreError> {
+        let mut conn = self.store.lock()?;
+        let who: String = conn
+            .prepare_cached("SELECT user_id FROM user_devices WHERE device_id = ?1")
+            .and_then(|mut st| {
+                st.query_row([&report.signer_device_id], |r| r.get(0))
+                    .optional()
+            })
+            .map_err(db)?
+            .unwrap_or_default();
+        let outcome = format!("{}{}", report.decision.outcome, mark.suffix());
+        let tx = crate::store::write_tx(&mut conn).map_err(db)?;
+        tx.execute(
+            "INSERT INTO audit (at_ms, who, session, action, node, outcome, project_id, agent_id,
+                                requested_device_id, signer_verified)
+             VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?7, ?8, 0)",
+            params![
+                to_i64(report.at_ms),
+                who,
+                report.decision.action,
+                report.node,
+                outcome,
+                bounded_id(&report.project_id),
+                bounded_id(&report.agent_id),
+                bounded_id(&report.signer_device_id)
+            ],
+        )
+        .map_err(db)?;
+        crate::audit_chain::link_new_row(&tx, tx.last_insert_rowid()).map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     pub(crate) fn finish_response(
@@ -484,10 +625,15 @@ impl<'a> Audit<'a> {
         at_ms: u64,
     ) -> Result<(), StoreError> {
         match &response.result {
-            Some(command_response::Result::Ok(_)) => match decision.filter(|_| fresh) {
-                Some(decision) => self.settle_approval(id, decision, at_ms),
-                None => self.settle(id, "ok", fresh),
-            },
+            Some(command_response::Result::Ok(_)) => {
+                let settled = match decision.filter(|_| fresh) {
+                    Some(decision) => self.settle_approval(id, decision, at_ms),
+                    None => self.settle(id, "ok", fresh),
+                };
+                // Review: a store error must not leave the request waiting for good.
+                self.answered(id, "ok")?;
+                settled
+            }
             Some(command_response::Result::Err(info)) => self.finish(id, &info.code),
             None => self.finish(id, "ok"),
         }
@@ -643,6 +789,262 @@ pub fn json_line(e: &Entry) -> String {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// K18: a decision the machine reports gets one marked row: late after the routed command failed (whichever came first), from
+    /// the machine when the hub routed none, and nothing when the routed command ended `ok` (its own row records it).
+    #[test]
+    fn a_reported_decision_gets_one_marked_row_unless_the_routed_command_recorded_it() {
+        use agora_protocol::v1::{self, event::Body};
+
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "machine".into(),
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                node_id: "machine".into(),
+                project_id: "project".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        for id in ["a", "b", "c", "d"] {
+            view.apply(&v1::Event {
+                producer_id: "machine".into(),
+                body: Some(Body::ApprovalRequested(v1::ApprovalRequested {
+                    approval_id: id.into(),
+                    agent_id: "agent-1".into(),
+                    action: "edit".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let store = SqliteStore::open_in_memory().unwrap();
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO user_devices (device_id, user_id, name, public_key, created_ms, last_used_ms)
+                 VALUES ('phone', 'eda', 'Phone', x'00', 1, 1)",
+                [],
+            )
+            .unwrap();
+        let audit = Audit::new(&store);
+        let report = |agent: &str| ReportedDecision {
+            at_ms: 30,
+            node: "machine".into(),
+            decision: ApprovalDecision::from_resolved("edit", true, ApprovalScope::Once as i32)
+                .unwrap(),
+            project_id: "project".into(),
+            agent_id: agent.into(),
+            signer_device_id: "phone".into(),
+        };
+        let send = |approval: &str| {
+            let cmd = C::ApprovalResolve(ApprovalResolve {
+                approval_id: approval.into(),
+                approved: true,
+                scope: ApprovalScope::Once as i32,
+                signer_device_id: "phone".into(),
+                ..Default::default()
+            });
+            let target = Target::for_command("machine", Some(&cmd), &view);
+            audit
+                .record_target("s1", 10, "eda", "ApprovalResolve", "sent", &target)
+                .unwrap()
+        };
+        let marked = || {
+            audit
+                .list(0, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.action == "approval.decision.edit")
+                .map(|e| e.outcome)
+                .collect::<Vec<_>>()
+        };
+        // a: the command timed out, then the machine reported: late.
+        let a = send("a");
+        audit.finish(a, "node.timeout").unwrap();
+        audit.reported("machine/a", report("agent-1")).unwrap();
+        audit.reported("machine/a", report("agent-1")).unwrap();
+        assert_eq!(marked(), ["allowed_once:late"]);
+        // b: the report came while the command waited; the command then failed: late, once.
+        let b = send("b");
+        audit.reported("machine/b", report("agent-1")).unwrap();
+        assert_eq!(marked().len(), 1, "nothing while the command waits");
+        audit.finish(b, "node.offline").unwrap();
+        assert_eq!(marked(), ["allowed_once:late", "allowed_once:late"]);
+        // c: the command ended ok: its own decision row, and the report adds nothing (either order).
+        let c = send("c");
+        audit.reported("machine/c", report("agent-1")).unwrap();
+        let ok = CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        let cmd = C::ApprovalResolve(ApprovalResolve {
+            approval_id: "c".into(),
+            approved: true,
+            scope: ApprovalScope::Once as i32,
+            signer_device_id: "phone".into(),
+            ..Default::default()
+        });
+        let decision = Target::for_command("machine", Some(&cmd), &view).approval_decision;
+        audit.finish_response(c, &ok, true, decision, 20).unwrap();
+        audit.reported("machine/c", report("agent-1")).unwrap();
+        assert_eq!(
+            marked(),
+            ["allowed_once:late", "allowed_once:late", "allowed_once"]
+        );
+        // d: never routed through the hub: held, then from the machine, once.
+        let hold = crate::late_decisions::HOLD_MS;
+        audit
+            .reported_at("machine/d", report("agent-1"), 1_000)
+            .unwrap();
+        audit
+            .reported_at("machine/d", report("agent-1"), 1_000)
+            .unwrap();
+        assert_eq!(audit.flush_held(1_000 + hold - 1, false).unwrap(), 0);
+        assert_eq!(audit.flush_held(1_000 + hold, false).unwrap(), 1);
+        assert_eq!(audit.flush_held(1_000 + 9 * hold, true).unwrap(), 0);
+        let rows: Vec<_> = audit
+            .list(0, None, 100)
+            .unwrap()
+            .into_iter()
+            .filter(|e| e.outcome.ends_with(":machine"))
+            .collect();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(
+            (
+                row.who.as_str(),
+                row.session.as_str(),
+                row.outcome.as_str(),
+                row.requested_device_id.as_str(),
+                row.signer_verified,
+                row.project_id.as_str(),
+                row.agent_id.as_str(),
+                row.at_ms
+            ),
+            (
+                "eda",
+                "",
+                "allowed_once:machine",
+                "phone",
+                false,
+                "project",
+                "agent-1",
+                30
+            )
+        );
+        // An unknown signer device: no person, the device kept as named.
+        let mut unknown = report("agent-1");
+        unknown.signer_device_id = "someone-else".into();
+        audit.reported_at("machine/e", unknown, 1_000).unwrap();
+        audit.flush_held(1_000, true).unwrap();
+        let row = audit
+            .list(0, None, 100)
+            .unwrap()
+            .into_iter()
+            .last()
+            .unwrap();
+        assert_eq!(
+            (row.who.as_str(), row.requested_device_id.as_str()),
+            ("", "someone-else")
+        );
+        assert!(crate::audit_chain::verify(&store.lock().unwrap()).is_ok());
+    }
+
+    /// K18 review: a refusal by the hub never arms anything (the machine's report stays its own), a send that failed offline arms
+    /// "late", and a report that comes between the hub's send and its own row waits for that row.
+    #[test]
+    fn refused_and_failed_sends_and_a_report_before_the_hubs_row() {
+        use agora_protocol::v1::{self, event::Body};
+
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "machine".into(),
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                agent_id: "agent-1".into(),
+                node_id: "machine".into(),
+                project_id: "project".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        for id in ["f", "g", "h"] {
+            view.apply(&v1::Event {
+                producer_id: "machine".into(),
+                body: Some(Body::ApprovalRequested(v1::ApprovalRequested {
+                    approval_id: id.into(),
+                    agent_id: "agent-1".into(),
+                    action: "bash".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let store = SqliteStore::open_in_memory().unwrap();
+        let audit = Audit::new(&store);
+        let hold = crate::late_decisions::HOLD_MS;
+        let target = |approval: &str| {
+            let cmd = C::ApprovalResolve(ApprovalResolve {
+                approval_id: approval.into(),
+                approved: false,
+                signer_device_id: "phone".into(),
+                ..Default::default()
+            });
+            (cmd, approval.to_string())
+        };
+        let report = || ReportedDecision {
+            at_ms: 30,
+            node: "machine".into(),
+            decision: ApprovalDecision::from_resolved("bash", false, 0).unwrap(),
+            project_id: "project".into(),
+            agent_id: "agent-1".into(),
+            signer_device_id: "phone".into(),
+        };
+        let outcomes = || {
+            audit
+                .list(0, None, 100)
+                .unwrap()
+                .into_iter()
+                .filter(|e| e.action == "approval.decision.run")
+                .map(|e| e.outcome)
+                .collect::<Vec<_>>()
+        };
+        // f: a viewer's resolve refused by the hub, then the machine's report: from the machine.
+        let (cmd, _) = target("f");
+        let t = Target::for_command("machine", Some(&cmd), &view);
+        audit
+            .record_target("s1", 10, "viewer", "ApprovalResolve", "auth.forbidden", &t)
+            .unwrap();
+        audit.reported_at("machine/f", report(), 1_000).unwrap();
+        audit.flush_held(1_000 + hold, false).unwrap();
+        assert_eq!(outcomes(), ["denied:machine"]);
+        // g: the send failed (the machine was offline), then the machine's report: late, at once.
+        let (cmd, _) = target("g");
+        let t = Target::for_command("machine", Some(&cmd), &view);
+        audit
+            .record_target("s1", 11, "eda", "ApprovalResolve", "node.offline", &t)
+            .unwrap();
+        audit.reported_at("machine/g", report(), 1_000).unwrap();
+        assert_eq!(outcomes(), ["denied:machine", "denied:late"]);
+        // h: the report comes between the send and the hub's own row; the command then ends ok: only its own row.
+        audit.reported_at("machine/h", report(), 1_000).unwrap();
+        let (cmd, _) = target("h");
+        let t = Target::for_command("machine", Some(&cmd), &view);
+        let id = audit
+            .record_target("s1", 12, "eda", "ApprovalResolve", "sent", &t)
+            .unwrap();
+        let ok = CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        audit
+            .finish_response(id, &ok, true, t.approval_decision, 20)
+            .unwrap();
+        assert_eq!(audit.flush_held(1_000 + 9 * hold, true).unwrap(), 0);
+        assert_eq!(outcomes(), ["denied:machine", "denied:late", "denied"]);
+    }
 
     #[test]
     fn approval_decisions_settle_with_the_command_and_export_only_the_category() {

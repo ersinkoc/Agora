@@ -4,7 +4,9 @@ import { visible } from './hidden';
 
 // `session` is a short id of the session that did it (L16), so two windows of one person can be told apart; empty for the hub itself.
 // `count`: K14, a minute of terminal input rolled up into one row stands for this many inputs.
-export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; agentId: string; outcome: string; count?: number }
+export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; agentId: string; outcome: string; count?: number;
+  /** K18: the device a decision names (the signer as the machine reported it, never verified by the hub). */
+  device?: string }
 
 export type AuditResult = { ok: true; rows: AuditRow[] } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
 
@@ -20,11 +22,12 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
   if (res.status === 401) return { ok: false, reason: 'signed-out' };
   if (!res.ok) return { ok: false, reason: 'failed' };
   try {
-    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; agent_id?: string; outcome: string; count?: number }[];
+    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; agent_id?: string; outcome: string; count?: number; requested_device_id?: string }[];
     // Newest first: that is what someone looking at a trail wants to see. By time, then by order of writing: a minute of terminal input
     // (K14) is written when the minute closes but says when it began, so the order of writing alone would put it above later rows.
     const rows = raw.map((r): AuditRow => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), agentId: visible(r.agent_id ?? ''), outcome: visible(r.outcome),
-      ...(typeof r.count === 'number' && Number.isSafeInteger(r.count) && r.count > 0 ? { count: r.count } : {}) }));
+      ...(typeof r.count === 'number' && Number.isSafeInteger(r.count) && r.count > 0 ? { count: r.count } : {}),
+      ...(typeof r.requested_device_id === 'string' && r.requested_device_id ? { device: visible(r.requested_device_id) } : {}) }));
     return { ok: true, rows: rows.sort((a, b) => b.atMs - a.atMs || b.id - a.id) };
   } catch {
     return { ok: false, reason: 'failed' };
@@ -34,8 +37,17 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
 /** The locale key for an action's name: `AgentStop` → `audit-action-agentstop`, `user.add` → `audit-action-user-add`. */
 export const actionKey = (action: string): string => `audit-action-${action.replace(/[._]/g, '-').toLowerCase()}`;
 
-/** Localized outcomes for routed commands and recorded approval decisions. */
+/** K18: a decision the machine reported carries a mark after its outcome: `:late` (the hub's own request had failed) or `:machine`
+ *  (reported by the machine: decided there, or answered after the hub restarted). Only on decision outcomes. */
+export type OutcomeMark = 'late' | 'machine';
+export function outcomeMark(outcome: string): OutcomeMark | undefined {
+  const m = /^(allowed_once|allowed_always|denied):(late|machine)$/.exec(outcome);
+  return m ? (m[2] as OutcomeMark) : undefined;
+}
+
+/** Localized outcomes for routed commands and recorded approval decisions (a K18 mark does not change the kind). */
 export function outcomeKind(outcome: string): 'done' | 'sent' | 'allowed-once' | 'allowed-always' | 'denied' | 'problem' {
+  if (outcomeMark(outcome)) outcome = outcome.slice(0, outcome.lastIndexOf(':'));
   switch (outcome) {
     case 'ok': return 'done';
     case 'sent': return 'sent';
