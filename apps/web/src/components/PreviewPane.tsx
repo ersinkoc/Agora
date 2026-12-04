@@ -32,6 +32,8 @@ export function PreviewPane({ state, actions, machines, fleet }: {
   const [path, setPath] = useState('/');
   const [size, setSize] = useState<Size>('full');
   const [error, setError] = useState<string | undefined>();
+  // The forward whose entry was refused: its stage no longer says it is opening (the refusal says why above it).
+  const [refused, setRefused] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
   const openBusy = useRef(false);
@@ -63,9 +65,9 @@ export function PreviewPane({ state, actions, machines, fleet }: {
     let live = true;
     void act.enter(f).then((r) => {
       if (!live) return;
-      if (r.ok) { setSrc({ key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 }); setPath('/'); setError(undefined); }
-      else setError(previewErrorKey(r.code, r.reason));
-    }, () => { if (live) setError('preview-unavailable'); });
+      if (r.ok) { setSrc({ key: keyOf(f), url: entryUrl(hostname, r.port, r.ticket), port: r.port, n: 0 }); setPath('/'); setError(undefined); setRefused(undefined); }
+      else { setError(previewErrorKey(r.code, r.reason)); setRefused(keyOf(f)); }
+    }, () => { if (live) { setError('preview-unavailable'); setRefused(keyOf(f)); } });
     return () => { live = false; };
   }, [currentKey, src?.key, hasActions, hostname, closing]);
 
@@ -214,7 +216,7 @@ export function PreviewPane({ state, actions, machines, fleet }: {
           <iframe key={`${src.key}:${src.n}`} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
             title={t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}
             sandbox="allow-scripts allow-forms allow-same-origin allow-popups" referrerPolicy="no-referrer" />
-        ) : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
+        ) : refused === keyOf(current) ? null : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
       </div>
       {(adding || suggestions || elsewhere) && <div className="preview-more">{suggestions}{elsewhere}{adding && form}</div>}
     </div>

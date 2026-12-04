@@ -100,5 +100,7 @@ describe('the Preview pane', () => {
   it('says in words why it could not enter', async () => {
     await render(state({ forwards: [fwd()] }), actions({ enter: vi.fn(async () => ({ ok: false as const, code: 'preview.unavailable', reason: 'no_origin' })) }));
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('through a proxy or another port');
+    // t-395: the refusal is the stage's last word; it no longer says the preview is opening as well.
+    expect(host.querySelector('.preview-stage [role="status"]')).toBeNull();
   });
 });

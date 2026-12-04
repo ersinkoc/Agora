@@ -167,6 +167,22 @@ Notes, no change asked:
   them. The same holds in a browser window that narrow.
 - The shell's Forget is granted to its connect screen, but no screen offers it; the fourth run called it from that screen's script.
 
+## Links, the plugin frame and the preview (2026-12-04, fifth run)
+
+The macOS part of the follow-up "Run the desktop app's links on each system", in the fourth run's app (shell from `534d3c46e`, hub
+0.3.52), behind a locked screen. A real click reaches no page while the screen is locked, so each link was clicked by the page's own
+`click()`, which takes the same path through the shell's link script (`NEW_WINDOW_LINKS`).
+
+- A conversation's `https` link, clicked twice: two `open https://example.org/t395-link` in the stand-in opener's log, and the window
+  stayed on the hub's page. Row 10 had the first click as a real one.
+- A terminal link (`window.open`), twice: two `open` lines, the window stayed.
+- The plugin frame: the sample plugin, loaded for development with its grants, drew its frame (`/plugin-frame.html`, `sandbox=allow-scripts`)
+  in the pane with the agent list from the hub.
+- The preview: a port opened from the Preview pane (a scratch `http.server` on loopback) is refused by the hub with `no_origin`, as
+  its spec says for a window that reaches the hub through a tunnel; the app always does. The pane says so, nothing went to the opener
+  and the window stayed. Its **Open in a new tab** opens nothing either (the shell drops the blank window it asks for). Under the refusal
+  the pane still said "Opening the preview…"; fixed, it now says only why. The app showing no preview at all is a follow-up.
+
 ## Screenshots
 
 WebKit's own snapshots of the page.

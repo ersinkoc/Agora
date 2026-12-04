@@ -80,7 +80,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   navigation and new-window rules (`apps/desktop/src-tauri/src/nav.rs`) are tested as a decision only; the mock runtime cannot
   drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
   https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
-  page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one.
+  page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one. Done on macOS
+  (2026-12-04, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-the-preview-2026-12-04-fifth-run)), with the
+  page's own clicks behind a locked screen; left: Windows and Linux.
+- **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
+  tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
+  the person to open Agora at its own address and port, which the app cannot do. Either the tunnel also carries the preview's ports
+  (networking: a design change), or the pane says in the app that previews open in a browser.
 - **A click on the desktop app's notification is still to be seen working on macOS** (t-395 F6, 2026-12-04, **mac**, a person,
   [review](../reviews/2026-12-03-desktop-macos.md)).
   - What happened: the notifications came, but a click left the app hidden, on the page it was on, twice; the shell's `clicked` never ran.

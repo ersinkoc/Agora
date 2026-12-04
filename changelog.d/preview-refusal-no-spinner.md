@@ -1,0 +1,1 @@
+- The Preview pane no longer says "Opening the preview…" under the reason a preview cannot be opened.
