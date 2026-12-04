@@ -1,0 +1,83 @@
+# A file dropped on a terminal or a chat
+
+Status: design note for the maintainer's decision (t-395, mac, 2026-12-04). Nothing is built. The line in
+[decisions](../backlog/decisions.md) carries the choice; the follow-up "Dragging in the desktop app" points here.
+
+## The question
+
+Today a file dropped from Finder (or Explorer, or a Linux file manager) onto a terminal or a chat in the desktop app does nothing.
+In a browser window nothing reaches the terminal either. A Mac's own terminals paste the dropped
+file's path, quoted for the shell, at the cursor, and many people expect that. Agora adds a question a local terminal never has: the pane's
+program may run on another machine, where that path names nothing or something else.
+
+## What we know
+
+- **The desktop app gets real paths.** The shell leaves Tauri's native drag-and-drop handler on (`dragDropEnabled` defaults to
+  true). The handler reports `DragDropEvent::Enter { paths, position }`, `Over { position }`, `Drop { paths, position }` and `Leave`.
+  The paths are full local paths, and the position is in physical pixels of the webview (tauri-runtime 2.12.4,
+  `src/window.rs:99-121`). Nothing in the shell listens today, so the drop is swallowed.
+- **A browser gets no path.** An HTML5 `drop` gives `File` objects with a name, a size and the bytes, never where the file lives.
+  The page has one drop handler, for moving a pane (`apps/web/src/layout/Workspace.tsx:395`).
+- **Windows:** with the native handler on, WebView2 is known to stop HTML5 drag and drop in the page, so pane moves may not work in the
+  Windows app (follow-up "Dragging in the desktop app"). Turning the handler off gives the page HTML5 drops (no paths) instead.
+- **The page is the hub's.** The app shows the hub's page through its loopback tunnel, and the shell already calls into it (`eval`,
+  as Settings… does). Whatever the shell hands the page, the hub's code can read (threat model T55).
+- **Typing is already gated.** A paste into a terminal goes out as `terminal.input`, through the paste guard
+  (`apps/web/src/terminal/clipboard.ts:133`, bracketed paste when the program asked for it). On a node with a `signed_commands` line, a
+  grant is needed for it like any other typing (ADR-0041, ADR-0041 Amendment A).
+- **A chat prompt is text only.** `AgentPrompt` is `{ agent_id, text }` (`schema/agora/v1/commands.proto:367-370`): there is no attachment.
+- **The node has a writer, switched off.** `FilesWrite { worktree_id, path, data }` exists in the schema
+  (`commands.proto:450-454`), but `files.write` is disabled (ADR-0080). `Files::write` is dormant and built to be safe when exposed:
+  confined to the worktree through verified folder handles, no links, the secret-name policy, temp file plus rename, `0600`
+  (`crates/agora-node/src/files.rs:480-499`, threat model T53). Its size bound is the read bound, 512 KiB
+  (`crates/agora-node/src/control/execute.rs:1649`), inside a 1 MiB frame (`crates/agora-protocol/src/frame.rs:30`). `files.write`
+  is a whole-machine command: a device limited to projects (ADR-0115) cannot sign it.
+- **The app can know its own machine.** The CLI asks the local node over its owner-only socket (`<home>/node.sock`), as
+  `agora status` does (`crates/agora/src/frontdoor.rs:1357-1368`). The shell could ask the same node what it runs, and so tell whether
+  a pane's agent is on this machine.
+
+## Options
+
+None of them changes who may open, type into or write to anything. The hub stays unable to widen a node's policy (ADR-0020).
+
+**(a) The path, on this machine only (recommended).** In the desktop app, a file dropped on a pane whose agent runs on this machine
+pastes its path at the cursor, quoted for the pane's shell (POSIX single quotes; on Windows double quotes), several files separated by
+spaces, with no Enter. On a chat it goes into the message box the same way. The shell takes the native `Drop`, asks the local node
+whether it runs the pane's agent, and hands the page the quoted text and the drop point. The page finds the pane under the point and
+pastes through the existing paste guard.
+- Elsewhere (a pane on another machine, or any browser) the pane says once that files can be dropped only on this machine's agents.
+  Nothing is sent.
+- Security: nothing new. The text is typing, gated as typing. The path names a file the person chose to drop, and nothing is read or
+  sent from it. The agent reads the file only if its own confinement lets it (ADR-0050). The hub's page learns the dropped paths (file
+  names, never contents) only at a drop on it.
+- Cost: small. A drop listener in the shell and one call into the page; a local-node query in the shell (a new dependency of the
+  desktop crate on the control client); pane hit-testing and quoting in the web, with unit tests. Web words in en and tr. No schema.
+- Windows keeps the pane-move question as its own follow-up: either keep the native handler and move panes by pointer events, or
+  turn it off there and accept no paths on Windows.
+
+**(b) Upload to the node, then paste its path.** The page reads the dropped file's bytes (in a browser too) and sends them to the
+pane's node, which writes them and answers the path, and the page pastes that path. It works across machines and in browsers.
+- The node decides where the file lands, never the hub or the page. The recommended folder is one per agent under the node's data
+  folder (for example `<data>/drops/<agent>/<name>`), cleaned when the agent ends. It keeps a git worktree clean and needs no lease.
+  The project's folder is the other choice: visible to every tool, but it lands in `git status` and may race a lease.
+- A confined agent can read only what its confinement allows, so the drop folder must join its read set (an ADR-0050 amendment).
+- Size: today's writer bound is 512 KiB a file. Larger files need a chunked upload: a new message, so a schema change and an ADR.
+- Exposing `files.write` needs an ADR (ADR-0080 keeps it off). A narrower `files.drop` (node-chosen folder, no path from the client)
+  is safer than the general writer. It must be listable in `signed_commands` and signable by a project-limited device for its own
+  projects. Risky change: approvals, protocol and the threat model (T53) get an independent review.
+- Cost: large.
+
+**(c) Chat only: attach the file.** A file dropped on a chat goes with the prompt as an attachment (ACP's resource content), and
+terminals get nothing. It needs `AgentPrompt` to carry content beyond text: a schema change and an ADR. It also needs a size bound
+and the same node-side storage question as (b). Cost: large, and it leaves the terminal case, the one people expect, unanswered.
+
+## Recommendation
+
+(a) now: it is what Mac terminals do, it adds no new authority and no schema, and it is honest about other machines. (b) only if
+people ask to drop files on agents on other machines; then as an ADR with `files.drop` as above. (c) with a later ADR for rich chat
+prompts, if ACP attachments are wanted for their own sake.
+
+## Not measured
+
+A real drop needs an unlocked screen (the review runs behind a locked one), so what the native handler reports on a Mac with
+Finder, at 120% zoom and on a second display, is still to be seen by a person. The Windows and Linux handlers are not checked here.

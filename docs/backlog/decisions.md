@@ -120,6 +120,22 @@ and ADR-0151 option (a) accepted.
   (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
   desktop app shows no preview".
 
+- **A file dropped on a terminal or a chat (t-395, mac, 2026-12-04; [the note](../design/file-drop.md)).** Today the desktop app
+  swallows the drop (Tauri's native handler is on, and nothing listens), and a browser gives no path. The pane may be on another
+  machine, where a local path means nothing. Options (none widens who may type or write; the hub cannot widen a node's policy,
+  ADR-0020):
+  (a) **the path, on this machine only** (recommended): in the desktop app, a drop on a pane whose agent runs on this machine (the
+  shell asks the local node over `node.sock`) pastes the shell-quoted path with no Enter. On a chat it goes into the message box.
+  Elsewhere the pane says files drop only on this machine's agents. Security: it is typing, gated as typing, and nothing is read from
+  the file. Cost: small (the shell, the web, en and tr; no schema).
+  (b) **upload to the node and paste its path**: works across machines and in browsers. The node picks the folder (one per agent under
+  its data folder, cleaned when the agent ends), never the hub or the page. The folder joins a confined agent's read set (an ADR-0050
+  amendment). 512 KiB a file today; larger files need chunks (schema). It needs an ADR exposing a narrow `files.drop` in place of the
+  disabled `files.write` (ADR-0080), signable by a project-limited device. Cost: large, plus a risky-change review.
+  (c) **chat attachments only**: `AgentPrompt` carries content beyond text (schema and ADR), and terminals get nothing. Cost: large.
+  (a) now, (b) only if people ask to drop files on other machines' agents. Unblocks: the follow-up "Dragging in the desktop app"
+  (its file-drop line).
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
