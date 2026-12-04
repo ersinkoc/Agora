@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
+  grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
+  and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as
+  `server::replica::after_standby` does), or route these through the hub's own commands.
+- **A resent event whose number the hub already holds** (t-947 4f, 2026-12-04): after a takeover, a `UNIQUE (producer, seq)` hit ends the
+  machine's link as an error. Treating it as a duplicate only when the stored row is byte-identical (and keeping the error otherwise,
+  since the same number with other content is a real divergence) would let a link go on; not needed while `producers` stays right
+  (0bfe7aae9).
 - **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). The current web caller (`apps/web/src/app/usePreviews.ts`)
   waits until the Preview pane is shown and remembers requested machines; its test covers repeated views without new requests.
   No periodic `PreviewList` timer was found there. Watch Activity after this build is served to check whether rows still recur every
