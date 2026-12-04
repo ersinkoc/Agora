@@ -75,8 +75,8 @@ How it was run, and where that differs from a person at a Mac:
 
 | # | What happened | Result |
 |---|---|---|
-| 11 | Menu bar: **Agora** (About Agora, Services, Hide Agora ⌘H, Hide Others ⌥⌘H, Quit Agora ⌘Q), **File** (Close Window ⌘W, Close All ⌥⌘W), **Edit** (Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Select All, AutoFill, Dictation, Emoji & Symbols), **View** (Toggle Full Screen ⌃⌘F), **Window** (Minimize ⌘M, Zoom, Close Window, Agora), **Help** (Open in Safe Mode). A binary started outside its bundle names the app menu after the program (`agora-desktop`); the bundle says **Agora**. | ok |
-| 12 | <kbd>⌘</kbd><kbd>M</kbd>, then the app's reopen event, which is the one a Dock click sends: the window came back. <kbd>⌘</kbd><kbd>H</kbd>, then making the app active as <kbd>⌘</kbd><kbd>Tab</kbd> does: back as well. Each time it came back at the same place and size, still connected. | ok |
+| 11 | Menu bar: **Agora** (About Agora, Services, Hide Agora ⌘H, Hide Others ⌥⌘H, Quit Agora ⌘Q), **File** (Close Window ⌘W, Close All ⌥⌘W), **Edit** (Undo ⌘Z, Redo ⇧⌘Z, Cut, Copy, Paste, Select All, AutoFill, Dictation, Emoji & Symbols), **View** (Toggle Full Screen ⌃⌘F), **Window** (Minimize ⌘M, Zoom, Close Window, Agora), **Help** (Open in Safe Mode). A binary started outside its bundle names the app menu after the program (`agora-desktop`); the bundle says **Agora**. Eighth run: the menus are now the app's own (80742abb1, f033c374c, c2fc51f07), see row 21. | ok |
+| 12 | <kbd>⌘</kbd><kbd>M</kbd>, then the app's reopen event, which is the one a Dock click sends: the window came back. <kbd>⌘</kbd><kbd>H</kbd>, then making the app active as <kbd>⌘</kbd><kbd>Tab</kbd> does: back as well. Each time it came back at the same place and size, still connected. Eighth run: closing the window now hides it as well, row 22. | ok |
 | 13 | <kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> went to full screen and back. The terminal redrew at each size: in full screen the shell's `tput cols; tput lines` said 207 and 60, and after resizing to 900×600 they said 106 and 28. Back from full screen, though, typing went nowhere until a click in the page. Finding 5. With the fix, six turns in and out of full screen (<kbd>⌃</kbd><kbd>⌘</kbd><kbd>F</kbd> and the window's own toggle) each left the keys working in the terminal, and the composer kept its focus too. | ok (fixed) |
 | 14 | Resized to 900×600 and back. Quitting (the same `terminate:` as <kbd>⌘</kbd><kbd>Q</kbd>, sent as an Apple event) ended the app in 0.1 s. Started again, it opened on the same hub, signed in, without asking. The size was not kept, as expected. Finding 1 is the case where this fails. Fourth run, with its saved port held by another program: the app opened on a new port for that run (signed out there, as a new origin is) and kept the saved port in `hub.json`. With the port free again, the next start was back on it, signed in. | ok |
 | 15 | Help → **Open in Safe Mode** ended the app and macOS started it again with `--safe`. Started with `--safe`, the page's address has `?safe`, and the page says "Safe mode: no plugins, the built-in theme." with **Leave safe mode**. At 1200×800 that notice covers the composer's hint and its send button. | ok |
@@ -209,7 +209,7 @@ them; row 20 reads what they do to a line in the default zsh (`/etc/zshrc`, `TER
 
 <kbd>⌘</kbd><kbd>W</kbd> could not be tried: behind the lock the app never becomes active and has no key window, so neither the key
 nor **File → Close Window** reached the window. The shell does not handle a window's close, so by the code the app ends with its
-window rather than staying in the Dock; that is for the person to see.
+window rather than staying in the Dock; that is for the person to see. Eighth run: the shell now hides the window on close (row 22).
 
 ## Performance gates (2026-12-04, seventh run)
 
@@ -220,6 +220,17 @@ The app's start and idle use were measured in a release build from `aa40f2361`: 
   475 MB resident, added up.
 - Seen in the six-pane screenshot: in a pane about 355 px wide and 345 px tall, a chat's message box is taller than the room left to it.
   It reaches over the bar of the pane below, and the line above it ("Nothing said yet") is cut under the state chip. Sent to agent-113.
+
+## Menu bar, closing and the window's place (2026-12-04, eighth run)
+
+Driver builds with a fresh bundle id each (`perf3` to `perf7`), on the scratch hub, behind the locked screen. The Turkish runs set the
+app's own language only (`-AppleLanguages (tr)`, `LANG=en` as a Dock start has none), no system setting.
+
+| # | What happened | Result |
+|---|---|---|
+| 21 | Menu bar (80742abb1, f033c374c, c2fc51f07): **Agora** (About Agora; Settings… ⌘,; Services; Hide Agora ⌘H; Hide Others ⌥⌘H; Show All; Quit Agora ⌘Q), **File** (Close Window ⌘W once, Close All ⌥⌘W), **Edit**, **View** (Zoom In ⌘=, Zoom Out ⌘-, Actual Size ⌘0, Toggle Full Screen), **Window** (Minimize ⌘M, Zoom, Bring All to Front, Agora), **Help** (Open in Safe Mode ⌥⇧⌘S). Show All and Bring All to Front acted. Settings… and ⌘, opened the hub page's Settings, also from a minimized window. In Turkish the whole bar was Turkish, the items macOS adds itself (Otomatik Doldur, Dikte'yi Başlat…, Emoji ve Semboller, Tümünü Kapat) and the full-screen item's ⌃⌘F alternate included; Ayarlar… and Yakınlaştır acted there too. | ok |
+| 22 | Closing the window (`performClose:`, what ⌘W and the close button send; 466ebaaa6) hid it and the app ran on. The reopen event a Dock click sends (`open -b`) showed it again, also from minimized; closed in full screen, macOS left full screen and hid it. Hidden, with App notifications on, a fake agent's finished turn brought the shell's notice ("… finished."). Quit (`terminate:`, as ⌘Q) ended the app in 0.3 s with status 0. The keys themselves need a key window, which a locked Mac never gives (roadmap M2.5). | ok (in part) |
+| 23 | The window's size and place (3930c38df): moved and resized to 900 × 600, then quit, it opened there again; after a move and `kill -9`, the last place came back (saved 0.5 s after the move). A saved place on no display, and a file cut short, opened it centred at 1200 × 800. A size larger than the display opened at the display's work area. Maximized, quit and started again, it opened maximized, and unmaximized went back to its earlier size. Closed and quit at once, it opened where it was closed. | ok |
 
 ## Screenshots
 
@@ -244,4 +255,5 @@ Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
 - momentum on a real trackpad (row 4);
 - a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
-- <kbd>⌘</kbd><kbd>W</kbd>: whether the app ends or stays in the Dock, and what a Dock click does then (sixth run).
+- <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd> and **File → Close Window** pressed at an unlocked Mac (closing hides the window since
+  the eighth run, row 22).
