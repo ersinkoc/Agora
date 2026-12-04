@@ -1,0 +1,1 @@
+- Team chat shows a message an agent sent to a channel of a project shared between machines once, to the channel, instead of once for each agent that got it.

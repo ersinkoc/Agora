@@ -90,3 +90,45 @@ describe('recent messages in the snapshot (ADR-0103)', () => {
     expect(fromSnapshot({ pos: 3, agents }).messages).toEqual([]);
   });
 });
+
+// t-979 F4: in a shared project the hub hands a #channel post to each receiving agent as its own copy, "[#name] text".
+describe('one channel post is one Team chat row', () => {
+  const three = [
+    posted(3, 'a', 'x', 'a/p', '[#rm] hello all'),
+    posted(4, 'a', 'x', 'a/q', '[#rm] hello all'),
+    posted(5, 'a', 'x', 'b/z', '[#rm] hello all'),
+  ];
+
+  it('folds the copies of one post into one row to the channel, its text without the prefix', () => {
+    const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(2, 'a', 'x', 'y', 'before'), ...three] });
+    const m = recentMessages(v);
+    expect(m.map((r) => [r.to, r.body])).toEqual([['#rm', 'hello all'], [expect.any(String), 'before']]);
+    expect(m[0]).toMatchObject({ fromId: 'a/x', crossMachine: true });
+    expect(m[0]?.toId).toBeUndefined();
+    expect(m[0]?.toMachine).toBeUndefined();
+  });
+
+  it('keeps a lone copy as it came, and copies far apart in time or of another text apart', () => {
+    const lone = fromSnapshot({ pos: 9, agents, recentMessages: [posted(3, 'a', 'x', 'a/p', '[#rm] just you')] });
+    expect(recentMessages(lone).map((r) => [r.toId, r.body])).toEqual([['a/p', '[#rm] just you']]);
+    const apart = fromSnapshot({
+      pos: 99_999, agents,
+      recentMessages: [posted(3, 'a', 'x', 'a/p', '[#rm] same'), posted(9_003, 'a', 'x', 'a/q', '[#rm] same'), posted(9_004, 'a', 'x', 'a/r', '[#rm] other')],
+    });
+    // 3 and 9003 are 9 s apart (a position's time is 1000 + it, in ms): two posts, each a lone copy; 9004 has another text.
+    expect(recentMessages(apart).map((r) => r.body)).toEqual(['[#rm] other', '[#rm] same', '[#rm] same']);
+  });
+
+  it('never folds a copy only a third machine vouches for, nor two copies to the same agent', () => {
+    const v = fromSnapshot({ pos: 9, agents, recentMessages: [posted(3, 'a', 'x', 'a/p', '[#rm] hi'), posted(4, 'c', 'a/x', 'q', '[#rm] hi'), posted(5, 'a', 'x', 'a/p', '[#rm] hi')] });
+    const m = recentMessages(v);
+    expect(m).toHaveLength(3);
+    expect(m.some((r) => r.via === 'c')).toBe(true);
+    expect(m.every((r) => r.to !== '#rm')).toBe(true);
+  });
+
+  it('still lists up to the limit of rows, counting a folded post once', () => {
+    const v = fromSnapshot({ pos: 99, agents, recentMessages: [posted(1, 'a', 'x', 'y', 'm1'), posted(2, 'a', 'x', 'y', 'm2'), ...three, posted(6, 'a', 'x', 'y', 'm3')] });
+    expect(recentMessages(v, 3).map((r) => r.body)).toEqual(['m3', 'hello all', 'm2']);
+  });
+});

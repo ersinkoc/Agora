@@ -1298,19 +1298,46 @@ export function projectChoices(v: View): ProjectChoice[] {
 // `fromId` is the sender's key, so the team chat can draw its avatar; `toMachine` names the recipient's machine on a message between machines.
 export interface MessageModel { from: string; to: string; body: string; atMs: number; crossMachine: boolean; via?: string; fromId?: string; toId?: string; toMachine?: string }
 
-// The newest messages first, with agent names instead of ids. A message between two machines says so.
+// t-979 F4: in a shared project the hub hands a `#channel` post to each receiving agent as a copy of its own, its body `[#name] text`
+// (ADR-0039); such copies from one sender with the same body within this span are one post.
+const CHANNEL_COPY = /^\[(#[a-z0-9_-]{1,32})\] /;
+const CHANNEL_COPY_MS = 5_000;
+
+// The newest messages first, with agent names instead of ids. A message between two machines says so. Two or more copies of one channel
+// post are one row "to #name", its text without the prefix; a lone copy stays as it came (to its one agent, prefix and all).
 export function recentMessages(v: View, limit = 5): MessageModel[] {
   const byId = new Map(tiles(v).map((t) => [t.id, t]));
   const label = (id: string) => byId.get(id)?.name ?? id;
   const machine = (id: string) => id.split('/')[0];
-  return v.messages.slice(-limit).reverse().map((m) => {
+  const out: MessageModel[] = [];
+  // A row that heads copies of a channel post: its channel, its whole body and the agents it already counts.
+  const heads = new Map<MessageModel, { channel: string; body: string; to: Set<string> }>();
+  // Every held message is looked at (at most MAX_MESSAGES), so a post's copies fold even when other messages came between them.
+  for (let i = v.messages.length - 1; i >= 0; i--) {
+    const m = v.messages[i]!;
     const crossMachine = m.to.includes('/') && machine(m.from) !== machine(m.to);
-    return {
+    const copy = m.via ? null : CHANNEL_COPY.exec(m.body);
+    if (copy) {
+      const head = [...heads.entries()].find(([row, h]) => row.fromId === m.from && h.body === m.body && !h.to.has(m.to)
+        && Math.abs(row.atMs - m.atMs) <= CHANNEL_COPY_MS);
+      if (head) {
+        const [row, h] = head;
+        h.to.add(m.to);
+        Object.assign(row, { to: h.channel, body: m.body.slice(copy[0].length), crossMachine: row.crossMachine || crossMachine });
+        delete row.toId;
+        delete row.toMachine;
+        continue;
+      }
+    }
+    const row: MessageModel = {
       from: label(m.from), to: label(m.to), body: m.body, atMs: m.atMs, crossMachine, fromId: m.from, toId: m.to,
       ...(crossMachine ? { toMachine: byId.get(m.to)?.machine ?? machine(m.to) } : {}),
       ...(m.via ? { via: m.via } : {}),
     };
-  });
+    if (copy) heads.set(row, { channel: copy[1]!, body: m.body, to: new Set([m.to]) });
+    out.push(row);
+  }
+  return out.slice(0, limit);
 }
 
 // ADR-0130 Amendment A: a project's existing channels, the `#name`s its agents wrote to in the messages this window holds (at most
