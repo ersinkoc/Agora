@@ -166,7 +166,8 @@ Vectors from an independent implementation, as for `agent-install-v1`.
   would wait for a card, while an unknown code is a start that failed). The window words it in the start window
   (`start-sign-in-confined`) and does not wait for a card. Unconfined agents, and Linux and Windows, are unchanged. Residual,
   conservative: every agent method is dropped, also one that would not open a browser (an ACP method that takes a key), since ACP
-  gives no flag to tell them apart. An end-to-end test of a confined ACP start is not built (follow-ups).
+  gives no flag to tell them apart. Tested end to end through a node, the ACP bridge and the fake agent in
+  `crates/agora/tests/confined_agent_sign_in.rs` (t-2098), with the same kind unconfined in the same node as its control.
 - **One sign-in at a time** per pending id (`agent.sign_in.busy`).
 - **Error codes (added)**: `agent.sign_in.not_pending` (no such pending sign-in, or it ended), `agent.sign_in.method_unknown`,
   `agent.sign_in.approval_mismatch` (the hash differs from the method announced), `agent.sign_in.busy`; signature, nonce, expiry and
