@@ -219,6 +219,16 @@ A card whose machine may take over shows one muted line, "Can take over this Ago
 say standby, grant or serial. Screens: `screens/take-over-card-{dark,light}.png`, `take-over-menu-{dark,light}.png`,
 `take-over-confirm-{dark,light}.png` (`scripts/screenshots-standby.mjs`).
 
+How the machine's copy follows (ADR-0086 step 4, t-947 4d-4), in the owner's window only, on the same card under that line:
+"Standby machine: up to date" (muted), "Standby machine: behind since today, 12:35 PM" or "Standby machine: not connected" (in the ink, with
+a warning sign; never amber, which means "needs you"). A machine that keeps no copy shows nothing, and so does any window that is not
+the owner's. When there is a standby machine and none of them is up to date, the machines page says so under its summary, in the danger
+tone: "No standby machine is up to date: if the machine this Agora runs on is lost, recent changes may be lost with it." The words are
+"standby machine", never hub, node or replica. Screens: `screens/standby-following-card-{dark,light}.png` and
+`standby-warning-{dark,light}.png` (the warning from the demo's `?demo-standby-behind`; the default demo stays without it).
+
+![The owner's warning when no standby machine is up to date](screens/standby-warning-light.png)
+
 ![A machine that may take over](screens/take-over-card-dark.png)
 ![The confirm, light](screens/take-over-confirm-light.png)
 

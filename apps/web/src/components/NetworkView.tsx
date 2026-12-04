@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
+import { StandbyFollowingLine, StandbyWarning, takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
 import { useTakeOverAccess } from '../net/standbyGrant';
 import { shownState } from './StateBadge';
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
@@ -135,6 +135,8 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
         {lowDisks > 0 && <Stat value={lowDisks} label={t('machines-stat-disks', { count: lowDisks })} needs />}
       </dl>
     </section>
+    {/* ADR-0086 step 4 (t-947 4d-4): under the summary, only when no standby machine is up to date. */}
+    <StandbyWarning machines={machines} />
 
     <ul className="machines__grid">
       {machines.map((m) => <li key={m.id}>
@@ -216,6 +218,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       <MachineGauges figures={m.machine} online now={now} />
       <SelfUpdate m={m} />
       <TakeOverLine m={m} />
+      <StandbyFollowingLine m={m} now={now} />
       {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">
         <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}{m.terminalsOpen ? ` · ${t('network-terminals', { count: m.terminalsOpen })}` : ''}</span></div>

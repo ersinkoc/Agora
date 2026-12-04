@@ -28,6 +28,11 @@ export const demoAgents: AgentTileModel[] = [
   { id: 'a21', name: 'codex · slate', accent: 'var(--agent-slate)', machine: 'Build server', machineId: 'build', workspace: '/srv/web', project: 'web', state: 'finished', preview: '', closed: true, interrupted: { resumable: false }, startedMs: Date.now() - 2_000_000, endedMs: Date.now() - 120_000 },
 ];
 
+/** `?demo-standby-behind` (screenshots only, as `?demo-lan`): the demo's standby machine is behind. */
+function demoStandbyBehind(): boolean {
+  try { return new URLSearchParams(location.search).has('demo-standby-behind'); } catch { return false; }
+}
+
 // Development only (demo window without a hub): enough machines and folders to try the "Start an agent" window.
 export const demoMachines = [
   { id: 'laptop', name: 'Laptop', os: 'linux', online: true, agentsRunning: 3, lastSeenMs: Date.now() - 4000,
@@ -36,8 +41,12 @@ export const demoMachines = [
   { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now() - 4000,
     machine: { cpuCount: 4, cpuBusy: 910, memTotal: 8 * 1024 ** 3, memAvailable: 1.2 * 1024 ** 3, workspaces: 31 * 1024 ** 3, atMs: Date.now() - 20_000,
       disks: [{ mount: '/', total: 80 * 1024 ** 3, free: 2.4 * 1024 ** 3, data: true, workspaces: true }] },
-    // ADR-0086 Amendment B (t-947): the owner let it take over this Agora.
-    takeOver: { allowed: true, serial: 1, signer: 'browser-1' } },
+    // ADR-0086 Amendment B (t-947): the owner let it take over this Agora; t-947 4d-4: its standby copy is up to date (behind for two
+    // minutes with `?demo-standby-behind`, for the screenshot of the owner's warning; the default demo stays warning-free).
+    takeOver: { allowed: true, serial: 1, signer: 'browser-1' },
+    following: demoStandbyBehind()
+      ? { state: 'behind' as const, sinceMs: Date.now() - 120_000 }
+      : { state: 'up-to-date' as const, sinceMs: Date.now() - 3_600_000 } },
   { id: 'winpc', name: 'Windows PC', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: 0 },
 ];
 export const demoProjects = [

@@ -1,5 +1,6 @@
 // Screenshots of "Let this machine take over" (ADR-0086 Amendment B, t-947; docs/ux/main-window.md "Letting a machine take over"): the
-// machine card of one that may take over, the card's menu and the confirm, in both themes, from the demo window (nothing is sent). Needs
+// machine card of one that may take over, the card's menu and the confirm, how its standby copy follows (t-947 4d-4), and the owner's
+// warning when no standby machine is up to date (`?demo-standby-behind`), in both themes, from the demo window (nothing is sent). Needs
 // the dev server, and playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-standby.mjs http://127.0.0.1:5199/ [outdir]
@@ -35,6 +36,23 @@ for (const scheme of ['dark', 'light']) {
   await page.locator('[data-take-over-confirm]').waitFor({ timeout: 5000 });
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(out, `take-over-confirm-${scheme}.png`) });
+  await page.keyboard.press('Escape');
+  // t-947 4d-4: how the standby machine follows, on its card (up to date in the default demo).
+  await card.locator('[data-standby-following]').waitFor({ timeout: 5000 });
+  await page.waitForTimeout(300);
+  await card.screenshot({ path: join(out, `standby-following-card-${scheme}.png`) });
+  // The owner's warning when no standby machine is up to date: a demo state only this script selects.
+  await page.goto(`${base}?demo-standby-behind#/demo`);
+  await page.locator('.attention-card').waitFor({ timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(900);
+  await page.keyboard.press('Escape');
+  await page.goto(`${base}?demo-standby-behind#/machines`);
+  await page.locator('[data-standby-warning]').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  const strip = await page.locator('.hub-strip').boundingBox();
+  const behind = await page.locator('#machine-build').boundingBox();
+  const top = Math.max(0, strip.y - 16);
+  await page.screenshot({ path: join(out, `standby-warning-${scheme}.png`), clip: { x: 0, y: top, width: 1440, height: Math.min(900 - top, behind.y + behind.height - top + 16) } });
   await ctx.close();
 }
 await browser.close();

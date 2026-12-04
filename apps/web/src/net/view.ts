@@ -46,7 +46,23 @@ export interface NodeV { hostname: string; os: string; online: boolean; lastEven
   // t-645 step 4: its `update.auto` and why it does nothing, from its latest start.
   updateAuto?: string; updateAutoOff?: string;
   // ADR-0086 Amendment B (t-947): the owner's permission for it to take over the hub (the owner's window only).
-  takeOver?: TakeOver }
+  takeOver?: TakeOver;
+  // ADR-0086 step 4 (t-947 4d-4): how its standby copy follows, and since when (0: not known); the owner's window only, none for a
+  // machine that keeps no copy.
+  following?: StandbyFollowing }
+
+/** How a standby machine's copy follows (`StandbyFollowing`): detached and not connected read the same to a person. */
+export interface StandbyFollowing { state: 'up-to-date' | 'behind' | 'not-connected'; sinceMs: number }
+
+/** `StandbyFollowing` from the wire; `undefined` for unspecified (not a standby, or a window that is not the owner's). */
+export function followingOf(state: number | null | undefined, sinceMs: number): StandbyFollowing | undefined {
+  switch (state) {
+    case 1: return { state: 'up-to-date', sinceMs };
+    case 2: return { state: 'behind', sinceMs };
+    case 3: case 4: return { state: 'not-connected', sinceMs };
+    default: return undefined;
+  }
+}
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
  *  refusal code, when. */
 export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean }
@@ -376,6 +392,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(autoWord(n.updateAuto, AUTO_WORDS) ? { updateAuto: autoWord(n.updateAuto, AUTO_WORDS) } : {}),
       ...(autoWord(n.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(n.updateAutoOff, AUTO_OFF_WORDS) } : {}),
       ...(takeOverOf(n.nodeId ?? '', n.standbyGrant) ? { takeOver: takeOverOf(n.nodeId ?? '', n.standbyGrant) } : {}),
+      ...(followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) ? { following: followingOf(n.standbyFollowing, num(n.standbyFollowingSinceMs)) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -545,6 +562,16 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       if (n && k) n.takeOver = k;
       break;
     }
+    // ADR-0086 step 4 (t-947 4d-4): only the hub's own event says how a standby machine follows; since when is the event's time.
+    case 'standbyFollowingChanged': {
+      const c = e.standbyFollowingChanged;
+      const n = producer === 'hub' && c?.nodeId ? v.nodes.get(c.nodeId) : undefined;
+      if (n) {
+        const f = followingOf(c?.state, at);
+        if (f) n.following = f; else delete n.following;
+      }
+      break;
+    }
     // t-606: a machine speaks for its own pending sign-ins only.
     case 'agentSignInRequired': {
       const p = pendingOf(producer, e.agentSignInRequired);
@@ -577,8 +604,8 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}),
         // Which machine runs from the hub's home does not change with its start: only a snapshot says it.
         ...(was?.hubLocal ? { hubLocal: true } : {}),
-        // Neither does the owner's permission for it to take over: only the hub's word changes it.
-        ...(was?.takeOver ? { takeOver: was.takeOver } : {}) });
+        // Neither does the owner's permission for it to take over, nor how its standby copy follows: only the hub's word changes them.
+        ...(was?.takeOver ? { takeOver: was.takeOver } : {}), ...(was?.following ? { following: was.following } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -1267,12 +1294,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver; following?: StandbyFollowing }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}), ...(n.following ? { following: n.following } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
