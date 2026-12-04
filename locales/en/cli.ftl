@@ -338,6 +338,17 @@ cli-devices-offer = The hub lists { $count ->
         [one] a device
        *[other] { $count } devices
     } this machine does not trust yet. Compare each fingerprint with the one the window shows under "This device":
+cli-devices-endorsed = { $count ->
+        [one] A device is
+       *[other] { $count } devices are
+    } trusted on this machine for now, because another of your devices approved { $count ->
+        [one] it
+       *[other] them
+    }. A yes trusts { $count ->
+        [one] it
+       *[other] them
+    } here with no end:
+cli-devices-endorsed-until =     trusted here until { $until }
 cli-devices-line =   { $name } ({ $id }) · registered { $when }
 cli-devices-line-user =   { $name } ({ $id }) · of { $user } · registered { $when }
 cli-devices-fingerprint =     fingerprint { $fingerprint }

@@ -330,6 +330,11 @@ cli-devices-offer = Hub, bu makinenin henüz güvenmediği { $count ->
         [one] bir cihaz
        *[other] { $count } cihaz
     } listeliyor. Her parmak izini, pencerede "Bu cihaz" altında gösterilenle karşılaştırın:
+cli-devices-endorsed = { $count ->
+        [one] Bir cihaz
+       *[other] { $count } cihaz
+    } başka bir cihazınız onayladığı için şimdilik bu makinede güvenilir. Evet derseniz burada süresiz güvenilir olur:
+cli-devices-endorsed-until =     burada şu zamana kadar güvenilir: { $until }
 cli-devices-line =   { $name } ({ $id }) · kayıt { $when }
 cli-devices-line-user =   { $name } ({ $id }) · { $user } kişisinin · kayıt { $when }
 cli-devices-fingerprint =     parmak izi { $fingerprint }

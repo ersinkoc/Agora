@@ -20,6 +20,13 @@ use agora_protocol::v1::DeviceInfo;
 
 use crate::{home, Opts, Say};
 
+/// Now, in milliseconds since the epoch (0 if the clock is before it).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// What a node's data folder can hold before anything else: the lock a node that ran there keeps, and what these commands and
 /// `agora node enroll` write before its first start.
 const NODE_DATA_FILES: [&str; 4] = [
@@ -242,6 +249,9 @@ enum Standing {
     /// ADR-0086 step 2: one of the owner's own devices already trusted here with this key, without the owner mark (a line written
     /// before the mark): a yes marks it, so it may sign the hub's record.
     Unmarked,
+    /// ADR-0061: trusted here with this key until the time given (ms), because another of the person's devices endorsed it: a yes
+    /// trusts it with no end. Listed apart, never as a device this machine does not trust (t-979 F5).
+    Endorsed(u64),
 }
 
 /// The registered devices worth asking about: not revoked, well formed, registered by the holder of the key (proof of possession,
@@ -265,11 +275,18 @@ fn candidates(
             continue;
         }
         match trusted.iter().find(|t| t.id == d.device_id) {
-            Some(t) if t.key == d.public_key && t.expires_ms.is_none() => {
-                if owners(d) && !device_trust::is_owner(file, t) {
-                    out.push((d.clone(), Standing::Unmarked));
+            Some(t) if t.key == d.public_key => match t.expires_ms {
+                None => {
+                    if owners(d) && !device_trust::is_owner(file, t) {
+                        out.push((d.clone(), Standing::Unmarked));
+                    }
                 }
-            }
+                // Trusted for now only while its endorsement (and its endorser's) holds; once it ran out it is not trusted here.
+                Some(until) if device_trust::alive(&trusted, t, now_ms()) => {
+                    out.push((d.clone(), Standing::Endorsed(until)));
+                }
+                Some(_) => out.push((d.clone(), Standing::New)),
+            },
             Some(t) if t.key != d.public_key => out.push((d.clone(), Standing::Replaces)),
             _ => out.push((d.clone(), Standing::New)),
         }
@@ -317,6 +334,12 @@ fn device_lines(say: &Say, d: &DeviceInfo, standing: Standing) -> Vec<String> {
     if standing == Standing::Unmarked {
         lines.push(say.text(key!("cli-devices-mark-owner"), &[]));
     }
+    if let Standing::Endorsed(until) = standing {
+        lines.push(say.text(
+            key!("cli-devices-endorsed-until"),
+            &[("until", crate::hubcli::utc(until).into())],
+        ));
+    }
     // Fluent wraps arguments in isolation marks; nothing invisible reaches the terminal.
     lines
         .into_iter()
@@ -356,12 +379,26 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
         say.out(key!("cli-devices-none-new"), &[]);
         return ExitCode::SUCCESS;
     }
-    if !mine.is_empty() {
+    // t-979 F5: devices trusted here for now (another of the person's devices endorsed them) are listed apart, under words that do
+    // not call them untrusted; a yes trusts them with no end, as the others.
+    let (endorsed, fresh): (Vec<_>, Vec<_>) = mine
+        .iter()
+        .partition(|(_, s)| matches!(s, Standing::Endorsed(_)));
+    if !fresh.is_empty() {
         say.out(
             key!("cli-devices-offer"),
-            &[("count", (mine.len() as i64).into())],
+            &[("count", (fresh.len() as i64).into())],
         );
-        for (d, standing) in &mine {
+        for (d, standing) in &fresh {
+            show(say, d, *standing);
+        }
+    }
+    if !endorsed.is_empty() {
+        say.out(
+            key!("cli-devices-endorsed"),
+            &[("count", (endorsed.len() as i64).into())],
+        );
+        for (d, standing) in &endorsed {
             show(say, d, *standing);
         }
     }
@@ -376,7 +413,11 @@ pub fn offer(say: &Say, o: &Opts, devices: &[DeviceInfo]) -> ExitCode {
     }
     let mut code = ExitCode::SUCCESS;
     let allowed = |(_, standing): &&(DeviceInfo, Standing)| {
-        o.replace || matches!(*standing, Standing::New | Standing::Unmarked)
+        o.replace
+            || matches!(
+                *standing,
+                Standing::New | Standing::Unmarked | Standing::Endorsed(_)
+            )
     };
     let chosen: Vec<&(DeviceInfo, Standing)> = if o.yes {
         let pool: Vec<&(DeviceInfo, Standing)> = mine
@@ -574,6 +615,47 @@ mod tests {
         );
         assert!(owners(&good));
         assert!(!owners(&signed("web-4", "x", "eda").0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// t-979 F5: a device trusted here by another device's endorsement is offered apart (a yes trusts it with no end), with the time
+    /// its trust here ends, and never as untrusted; once its endorsement ran out it is a device this machine does not trust.
+    #[test]
+    fn an_endorsed_device_is_offered_as_trusted_for_now() {
+        let dir = std::env::temp_dir().join(format!("agora-endorsed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("trusted-devices");
+        let (endorser, endorser_key) = signed("web-1", "Firefox", "owner");
+        device_trust::confirm(&file, "web-1", &endorser_key, true).unwrap();
+        let (fresh, fresh_key) = signed("web-5", "Chrome", "owner");
+        let (stale, stale_key) = signed("web-6", "Edge", "owner");
+        let hex = |k: &[u8]| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let later = now_ms() + 86_400_000;
+        let mut text = std::fs::read_to_string(&file).unwrap();
+        text.push_str(&format!(
+            "web-5 {} since=1 expires={later} via=web-1\n",
+            hex(&fresh_key)
+        ));
+        text.push_str(&format!(
+            "web-6 {} since=1 expires=2 via=web-1\n",
+            hex(&stale_key)
+        ));
+        std::fs::write(&file, text).unwrap();
+        let (list, _) = candidates(&file, &[endorser, fresh.clone(), stale]);
+        let standings: Vec<(&str, Standing)> = list
+            .iter()
+            .map(|(d, s)| (d.device_id.as_str(), *s))
+            .collect();
+        assert_eq!(
+            standings,
+            [("web-5", Standing::Endorsed(later)), ("web-6", Standing::New)],
+            "the confirmed endorser is not offered, the endorsed one is trusted for now, the run-out one is not trusted"
+        );
+        let say = Say(agora_i18n::Catalog::for_locale("en"));
+        let lines = device_lines(&say, &fresh, Standing::Endorsed(later));
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines[2].contains(&crate::hubcli::utc(later)), "{lines:?}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
