@@ -14,6 +14,13 @@ or roadmap line) and its line here is removed in the same commit.
   (a) approve the event (recommended: the bug has a red regression proof and no event on main can say "this card moved");
   (b) no schema change, leave it to `BoardJoinV2` (ADR-0125 A Phase C), which only covers nodes that speak V2. Unblocks t-962.
 
+- **ADR-0095 Amendment A (Proposed 2026-12-04, t-803): bind Give to the node-local board writer.** Today a task on a machine's own
+  Review board cannot be given to an agent from the window or the TUI: the dispatch message names no board, so after the board is
+  promoted a stale ID could reach a different task (Give is switched off there). Proposal: an optional `TaskDispatch.local_board_node_id`
+  (field 6) and the capability `task.dispatch.local_writer.v1` on hub and node; the window offers Give on a local board only when both
+  agree; an absent field keeps today's dispatch. Options: (a) approve (recommended: it is additive and the old path is unchanged);
+  (b) keep Give off on local boards. Unblocks Give on node-local Review boards.
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
