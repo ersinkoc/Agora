@@ -57,7 +57,7 @@ try {
   const projectFilter = page.locator('aside select');
   await projectFilter.locator('option').nth(1).waitFor({ state: 'attached' });
   const projectOptions = await projectFilter.locator('option').allTextContents();
-  check(projectOptions.length === 2 && projectOptions[1].includes('2 machine(s)'), 'one logical project counts two node identities even with identical host names');
+  check(projectOptions.length === 2 && projectOptions[1].includes('2 machines'), 'one logical project counts two node identities even with identical host names');
   check(await page.locator('aside section[data-machine-id]').count() === 2, 'same-named machines remain separate in navigation');
   check(first === 'laptop/agent-1' && second === 'desktop/agent-1', 'sessions keep their own node-qualified addresses');
   check(!existsSync(join(copy, 'local-only.txt')), 'portable identity never synchronizes local edits');

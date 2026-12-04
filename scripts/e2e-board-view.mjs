@@ -57,7 +57,8 @@ try {
   const mk = async (c, title, detail) => (await c.tool('task_create', { title, detail, depends_on: [] })).task_id;
   await mk(a, 'Write the release notes', 'plain detail');
   await mk(a, '<img src=x onerror=alert(1)> [click me](https://evil.example) <b>bold</b>');
-  await mk(a, 'A very long title '.repeat(40));
+  // Long, yet within the mesh's 512-byte bound for a title (`MAX_TITLE_BYTES`): 504 bytes.
+  await mk(a, 'A very long title '.repeat(28));
   const doing = await mk(b, 'Port the parser to the new API');
   await b.tool('task_claim', { task_id: doing });
   await b.tool('lease_acquire', { paths: ['src/parser.rs', 'src/lexer.rs'], ttl_s: 300, reason: 'fixture' });
@@ -111,7 +112,7 @@ try {
   await claimed.getByText('src/parser.rs').waitFor();
   await held.click();
 
-  const title = claimed.getByRole('button', { name: 'Port the parser to the new API' });
+  const title = claimed.getByRole('button', { name: 'Port the parser to the new API', exact: true });
   const firstAction = claimed.locator('[role=group][aria-label="Task actions"] button').first();
   for (const label of ['Files', 'History']) {
     assert.equal(await claimed.getByRole('button', { name: label, exact: true }).getAttribute('title'), label);

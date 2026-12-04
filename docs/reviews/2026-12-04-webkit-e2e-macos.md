@@ -93,10 +93,11 @@ A count of `ok` lines is given where a script prints them; the others check with
    type). Of two runs again: one failed 12 checks, starting at "on a click in the frame, open is taken", and the other passed. WebKit
    passed it. Chromium-side flakiness, to be looked at on its own; it is not a WebKit difference.
 
-## Proposed follow-ups
+## Follow-ups
 
-- Bring `board-start`, `helper`, `board-view` and `multiple-machines` up to date (notes 1 to 3). These are script changes only, run in
-  both engines afterwards.
-- Find why `plugin-actions` is unstable in Chromium (note 6), and whether `phone` at 844×390 is unstable too (note 4).
-- Optional: let the 11 Chromium-only scripts take `E2E_ENGINE=webkit`, and make CDP steps in `phone` and `shared-size` Chromium-only,
-  so the rest of their checks also run in WebKit.
+- Notes 1 to 3: the four scripts follow the current UI now, and pass in both engines.
+  - `board-start` and `helper` wait for the folder the start window chose for the task and check that it is the project's.
+  - `board-view` makes a title of 504 bytes and names the task's title button exactly, since its card now has a Details button too.
+  - `multiple-machines` looks for `2 machines`.
+- Note 6, with the phone note: in [follow-ups](../backlog/follow-ups.md), "Flaky tests".
+- The Chromium-only scripts: in follow-ups, "More of the browser e2e scripts in WebKit" (optional).

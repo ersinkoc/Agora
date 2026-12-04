@@ -96,12 +96,12 @@ try {
   await give.waitFor();
   assert.equal(await give.locator('[role=alert]').count(), 0);
 
-  // Start it for real: the folder is the project's (prefilled, chosen by the person), the agent the fake chat agent.
+  // Start it for real: the folder is the project's, which the start window chooses by itself for a task whose project has one folder on
+  // the machine (its card shows it, with nothing to press); the agent is the fake chat agent.
   await give.getByRole('button', { name: 'Start a new agent for this task', exact: true }).click();
   await start.waitFor();
-  await page.waitForFunction(() => !!document.querySelector('[role=dialog] input:not([type])')?.value || !!document.querySelector('[role=dialog] li button'), null, { timeout: 60000 });
-  if (await start.locator('input:not([type])').inputValue()) await start.getByRole('button', { name: 'Use this folder', exact: true }).click();
-  else await start.locator('li button').first().click();
+  await start.getByRole('button', { name: 'Change folder', exact: true }).waitFor({ timeout: 60000 });
+  assert.ok((await start.innerText()).includes(proj), 'the start window for the task chose the project\'s folder');
   await start.getByRole('radio', { name: 'Fake chat agent', exact: true }).waitFor({ timeout: 60000 });
   // A plain terminal cannot take a task: not offered here.
   assert.equal(await start.getByRole('radio', { name: 'Shell', exact: true }).count(), 0);

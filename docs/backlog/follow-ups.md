@@ -84,6 +84,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   page's own clicks behind a locked screen. Windows did the first click of each link and the window's navigations (its review, rows
   10a to 10d). Left, as a ready [checklist](../reviews/2026-12-04-desktop-links-checklist.md): on Windows the second clicks, `javascript:`
   and `file:` new windows, the plugin frame and the preview; on Linux every row.
+- **More of the browser e2e scripts in WebKit** (optional, 2026-12-04, [WebKit pass](../reviews/2026-12-04-webkit-e2e-macos.md)). 11
+  scripts launch Chromium only (`agent-rename`, `chat-follow-resize`, `chat-touch`, `explorer-no-bars`, `fleet-rows`, `helper-rows`,
+  `home-no-stripes`, `midwidth`, `node-update`, `request-cards`, `terminal-paste`), and `phone` and `shared-size` stop in WebKit at
+  their CDP step. Letting the 11 take `E2E_ENGINE=webkit` and keeping the CDP steps for Chromium would run the rest of their checks in
+  the desktop app's engine too.
 - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
@@ -419,6 +424,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the pane's text, the stopped-frame count, what the dialog said, the stored layout, the console and the page errors. Not reproduced
   locally: 0 failures in 31 runs (alone, 12 loops with 2 CPUs pinned). Candidates: a stopped frame, a reload that failed and left the
   plugin list empty, or the pane rebound. Read that output at the next red run.
+- `scripts/e2e-plugin-actions.mjs` in Chromium (Chrome 158, headless, on the Mac, 2026-12-04, at `48dd8132a`), three runs in a row:
+  2 checks failed ("a prepared slash command answers bad-text", "a window that cannot type prepares nothing", each answering
+  `undefined`), then 12 (from "on a click in the frame, open is taken" on), then none. WebKit passed it the same day
+  ([WebKit pass](../reviews/2026-12-04-webkit-e2e-macos.md), note 6). An action answering `undefined` is a frame that did not answer, so
+  this may be the `e2e-plugin-hub` family above (a stopped or missing frame); not shown yet. In the same pass `scripts/e2e-phone.mjs`
+  in Chromium failed once at 844×390 ("Allow is on the first screen, before any scrolling") and passed on the next run.
 - `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
   [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
   `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a

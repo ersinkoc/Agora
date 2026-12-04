@@ -69,6 +69,12 @@ try {
     if (await win.locator('input:not([type])').inputValue()) await win.getByRole('button', { name: 'Use this folder', exact: true }).click();
     else await win.locator('li button').first().click();
   };
+  // For a task whose project has one folder on the machine, the start window chooses that folder by itself (StartAgent's task folder):
+  // its card shows the project's folder, with nothing to press.
+  const taskFolderChosen = async (win) => {
+    await win.getByRole('button', { name: 'Change folder', exact: true }).waitFor({ timeout: 60000 });
+    assert.ok((await win.innerText()).includes(proj), 'the start window for the task chose the project\'s folder');
+  };
 
   // 1. The bundled Helper from the palette: the ordinary start window, titled Helper. Not started here: its kinds are real agents.
   await palette();
@@ -152,7 +158,7 @@ try {
   await shoot('picker');
   await helperEntry.click();
   await startWindow.waitFor();
-  await chooseFolder(startWindow);
+  await taskFolderChosen(startWindow);
   await startWindow.getByRole('radio', { name: 'Fake chat agent', exact: true, checked: true }).waitFor({ timeout: 60000 });
   await startWindow.getByRole('button', { name: 'Start', exact: true }).click();
   // Its first message goes first; then the same confirmation as for any agent, and nothing is sent before "Give the task".
