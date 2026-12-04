@@ -136,6 +136,9 @@ pub(crate) enum Waited {
 pub(crate) struct Replication {
     held: tokio::sync::watch::Sender<BTreeMap<String, Held>>,
     asked: std::sync::atomic::AtomicU64,
+    /// Wakes the producers' idle wait when a flush is asked ([`Replication::idle`]). The mutex guards nothing but the wait itself: no
+    /// producer holds it during a round.
+    woken: (std::sync::Mutex<()>, std::sync::Condvar),
 }
 
 impl Default for Replication {
@@ -143,6 +146,7 @@ impl Default for Replication {
         Self {
             held: tokio::sync::watch::Sender::new(BTreeMap::new()),
             asked: std::sync::atomic::AtomicU64::new(0),
+            woken: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
         }
     }
 }
@@ -166,7 +170,22 @@ impl Replication {
     /// Asks every standby's conversation for a round now; returns the generation a standby's `flushed` reaches once it holds that
     /// round.
     pub fn flush(&self) -> u64 {
-        self.asked.fetch_add(1, Ordering::SeqCst).saturating_add(1)
+        let generation = self.asked.fetch_add(1, Ordering::SeqCst).saturating_add(1);
+        // Taken after the count moved, so a producer between its look at the count and its wait is either still before the look (it
+        // sees the new count) or already waiting (it is woken): never neither.
+        drop(self.woken.0.lock().unwrap_or_else(|p| p.into_inner()));
+        self.woken.1.notify_all();
+        generation
+    }
+
+    /// A producer's idle wait: returns after `at_most`, or as soon as a flush past `done` is asked.
+    fn idle(&self, done: u64, at_most: Duration) {
+        let guard = self.woken.0.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = self
+            .woken
+            .1
+            .wait_timeout_while(guard, at_most, |()| self.asked() <= done)
+            .map(drop);
     }
 
     fn asked(&self) -> u64 {
@@ -912,7 +931,11 @@ impl Producer {
             if self.stop.load(Ordering::SeqCst) || self.out.is_closed() {
                 return Ok(());
             }
-            std::thread::sleep(POLL.min(self.recheck));
+            // The look for new events every `POLL` stays; a flush asked meanwhile wakes it at once (t-947 4d-3: a security change's
+            // answer waits for this round).
+            self.hub
+                .replication()
+                .idle(st.flushed, POLL.min(self.recheck));
         }
     }
 
