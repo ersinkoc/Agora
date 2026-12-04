@@ -289,12 +289,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   master key, error -60008`, so the key may not be kept and the next start may ask again.
 - **Title rules** (#1204): the stale title after a denied or escaped approval and after Esc mid-turn is not captured (**human**: real
   captures).
-- **WrongStack agents have no mesh** (external, WrongStack 1.7.22, 2026-11-27): `wstack --mcp-config <file>` starts Agora's
-  `agora mesh stdio` and completes `initialize` and `tools/list`, but WrongStack never adds the server's tools to its catalog
-  (`tool_search` finds none; `tool_use` says "not found" for every name). Reproduced with a one-tool stdio server; a project
-  `.mcp.json` is not read and `wstack mcp add` refuses ids outside its own catalog. Nothing to change on Agora's side; a note went to
-  WrongStack's developer. Recheck on the next WrongStack release (the `wrongstack` manifest's `[mcp]` stays as it is).
-
 - `prompt.prepare` has been shown in a real browser only refusing: the demo window has no hub, so it cannot type to an agent. Placing
   the text, the plugin line, Send held until the person comes, the read-to-end hold and the extra question are covered in jsdom
   (`pluginDraft.test.tsx`). Add a real-browser run against a hub with a structured fake agent (agora-ac's review of 18e26b43).
@@ -325,8 +319,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     - a submodule `.git` or the index swapped and put back between the two checks (as above);
     - a process without the node's data folder (the command line), or an index over 64 MiB, lists the live index on every call and
       keeps nothing;
-    - a node killed between writing its private index copy and removing it leaves a `git-index-<pid>-<n>` in the data folder, which
-      no later run removes (another pid);
     - an untracked nested repository (`nest/.git` naming another Git folder) still makes `status`/`ls-files --others` open that
       folder's `HEAD`. The answer is only whether `nest/` is listed as one entry, a yes/no on "is there a repository there", never
       its contents;
@@ -366,6 +358,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   take. Both files are closed right after the call, so at most that child keeps them open. Not fixed (agent-113, 2026-12-01): closing
   it needs every start in the process to go through one lock of ours; worth revisiting only if Agora ever starts processes from many
   threads at once.
+  Measured on WHITE (2026-12-04, `cargo test -p agora-platform --lib -- --ignored w5_inheritable_window --nocapture`, 93b0192e7):
+  with detached starts back to back, 90% of the std children started meanwhile inherited the log (control without a start: 0 of
+  5120). Inheritable copies made only around `CreateProcessW` gave 91%: the window is the call itself (1-20 ms per detached start),
+  so only a process-wide start lock or a broker parent (ADR-level) would close it.
 
 - **A confined Windows agent's npm package on a big tree** (agora-86's nit on the bare-program grant, 2026-12-01; option A, agent-113):
   a bare-named program's folder is now read on itself and its direct files only (no walk), and an npm shim's one package as a tree.
