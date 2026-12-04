@@ -73,9 +73,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   one machine, the hub across a WAN, `scripts/browser-harness.mjs`'s remote mode with `scripts/perf-relay.mjs` or `perf-panes.mjs`)
   when a second machine far enough away is free; the estimate `2 × RTT + ~1 ms` passes the 16 ms budget beyond about 7 ms of round
   trip, and the direct path is built if the measured echo does.
-- **A Codex run with your login, for ADR-0118 decision 9** (**human**, 2026-12-03): a Codex run with your login to see hook events,
-  review dialog and notify (ADR-0118 decision 9): a few tokens; yes or no. What was seen without a login is in
-  [the note](../reviews/2026-12-03-codex-hooks-linux.md); the Codex hook format (M6.2) waits on this.
 - **Desktop zoom shortcuts** (t-967, 2026-12-04, **decision**). Windows/Linux need a shortcut that leaves terminal keys alone;
   the page would have to tell the shell whether a terminal has focus, under [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
   (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
@@ -213,9 +210,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
   `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
   tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
-  agent its hooks file read only (decision 8). Codex waits on its own check: without a login (2026-12-03,
-  [the note](../reviews/2026-12-03-codex-hooks-linux.md)) 0.172 blocks at its sign-in screen, runs no `-c` hook and no `notify`
-  headless, and keeps hook trust by content (`hooks.state…trusted_hash`, the "Hooks need review" dialog).
+  agent its hooks file read only (decision 8). Codex was checked with a login on Linux (2026-12-04,
+  [the note](../reviews/2026-12-04-codex-hooks-real-login.md)): `-c 'hooks.<Event>=[…]'` hooks run once the person trusts them in
+  Codex's "Hooks need review" dialog, which is asked once per machine while the command line is the same for every agent;
+  `PermissionRequest` says blocked, `Stop` and `Interrupt` idle, `SessionStart` comes only with the first prompt. What remains is a
+  `codex.toml` `[hooks]` section in that format, and the decision in [decisions.md](decisions.md) ("Codex's hooks: one review per
+  machine"). Not checked: macOS, Windows, `PostToolUse`.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
