@@ -1,1 +1,1 @@
-- Copy last reply reports that no reply is available when it cannot find the start of the turn within the session's last 8 MiB.
+- Copy last reply finds the start of a long turn up to 64 MiB back in the session file, and reports that no reply is available when the turn began further back, rather than copying the agent's text without its start.

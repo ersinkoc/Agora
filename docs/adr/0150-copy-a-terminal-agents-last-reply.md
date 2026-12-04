@@ -41,8 +41,11 @@ copies it only on Copy.
   audit records that it was read (who, which agent), not the text.
 - What it is: untrusted text written by a model. It is never typed anywhere, and the card refuses what step A refuses (controls other
   than line breaks and tabs, bidirectional and invisible characters).
-- Cost: the node's worker reads up to 8 MiB from the end of each session file it checks. If a file exceeds that limit and its
-  tail contains no text message from the person, the command returns `agent.no_reply` and stops the search of older files.
+- Cost: the node's worker reads the reply from the start of the person's last turn: it looks back from the end of the session file
+  8 MiB at a time, at most 64 MiB (a long autonomous turn with large tool output can be tens of MiB: 21 of 806 local Claude Code turns
+  were over 8 MiB, the longest 36 MiB), then reads forward from that turn a line at a time, so it holds at most two steps and one cut
+  line (16 MiB) at once. A turn that began further back, or on a longer line, gives `agent.no_reply` and stops the search of older
+  files.
 
 **B. A plain-text transcript view.** The node serves the whole conversation as text and the window shows it in a pane where ordinary
 selection, Ctrl+A and Ctrl+C work. It answers more than #1263 asks (any earlier reply, search) but sends far more text through the hub,

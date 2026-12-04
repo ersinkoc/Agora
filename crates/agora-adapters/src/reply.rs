@@ -58,46 +58,66 @@ fn is_the_persons(record: &Value, spec: &ReplySpec) -> bool {
     !other_origin && !flagged
 }
 
+/// The record a line holds when it is one `select` names, with its role and content.
+fn selected<'a>(record: &'a Value, spec: &ReplySpec) -> Option<(&'a str, &'a Value)> {
+    if at(record, &spec.select.path).and_then(Value::as_str) != Some(spec.select.equals.as_str()) {
+        return None;
+    }
+    let role = at(record, &spec.role)
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    Some((role, at(record, &spec.parts).unwrap_or(&Value::Null)))
+}
+
+/// Whether a selected record of `role` with `content` starts a turn: the person's own message with text in it. A notice the tool
+/// wrote in the person's role (engine 16) or one carrying only tool output does not.
+fn person_turn(record: &Value, role: &str, content: &Value, spec: &ReplySpec) -> bool {
+    let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
+    role == spec.person
+        && is_the_persons(record, spec)
+        && text_parts(content, person_text_type, &spec.text)
+            .iter()
+            .any(|t| !t.trim().is_empty())
+}
+
+/// Whether `line` holds a message that starts a turn, by the reader's own rules: the node looks for the last one further back than
+/// the tail it reads at once, so a long turn's reply is still read from its start.
+pub fn starts_turn(line: &str, spec: &ReplySpec) -> bool {
+    let Ok(record) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    selected(&record, spec).is_some_and(|(role, content)| person_turn(&record, role, content, spec))
+}
+
 /// The last reply in a session's lines (oldest first), or whether there is a pending turn or no turn.
-pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec) -> ReplyState {
+pub fn last_reply<S: AsRef<str>>(
+    lines: impl IntoIterator<Item = S>,
+    spec: &ReplySpec,
+) -> ReplyState {
     last_reply_in_tail(lines, spec, false)
 }
 
 /// Read a session tail. When the prefix was omitted, a reply needs a person turn within the tail.
 /// A first line cut by reading only the end of a file is skipped if it is not JSON.
-pub fn last_reply_in_tail<'a>(
-    lines: impl IntoIterator<Item = &'a str>,
+pub fn last_reply_in_tail<S: AsRef<str>>(
+    lines: impl IntoIterator<Item = S>,
     spec: &ReplySpec,
     prefix_missing: bool,
 ) -> ReplyState {
     let mut parts: Vec<String> = Vec::new();
     let mut at_ms = None;
     let mut seen_person = false;
-    let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
     for line in lines {
-        let Ok(record) = serde_json::from_str::<Value>(line) else {
+        let Ok(record) = serde_json::from_str::<Value>(line.as_ref()) else {
             continue;
         };
-        if at(&record, &spec.select.path).and_then(Value::as_str)
-            != Some(spec.select.equals.as_str())
-        {
+        let Some((role, content)) = selected(&record, spec) else {
             continue;
-        }
-        let role = at(&record, &spec.role)
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let content = at(&record, &spec.parts).unwrap_or(&Value::Null);
+        };
         if role == spec.person {
-            // A notice the tool wrote in the person's role (engine 16) is not the person's: it neither starts a reply nor ends one.
-            if !is_the_persons(&record, spec) {
-                continue;
-            }
-            // A message of the person's with text starts a new reply; one that carries only tool output (some tools send it as the
-            // person's) does not.
-            if text_parts(content, person_text_type, &spec.text)
-                .iter()
-                .any(|t| !t.trim().is_empty())
-            {
+            // A message of the person's with text starts a new reply; a notice the tool wrote in the person's role (engine 16) or
+            // one carrying only tool output (some tools send it as the person's) neither starts one nor ends one.
+            if person_turn(&record, role, content, spec) {
                 seen_person = true;
                 parts.clear();
                 at_ms = None;
@@ -239,7 +259,7 @@ mod tests {
             last_reply(asked.iter().map(String::as_str), &spec()),
             ReplyState::Pending
         );
-        assert_eq!(last_reply(std::iter::empty(), &spec()), ReplyState::Empty);
+        assert_eq!(last_reply(std::iter::empty::<&str>(), &spec()), ReplyState::Empty);
         let tail = [
             "e\":\"half a line\"}}".to_string(),
             msg("assistant", &format!(r#"{T}"after the cut"}}"#), "x"),

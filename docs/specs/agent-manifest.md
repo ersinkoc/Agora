@@ -495,7 +495,9 @@ that write no origin keep the plain rule. Claude Code uses both (`origin.kind` i
 
 The reply is the agent's text after the person's last message that has text in it (a message of the person's holding only tool
 output does not count), its text parts joined in order: never thinking, tool calls or tool output. At most 256 KiB, cut at the end;
-only the last 8 MiB of each file is read. Start with the newest readable file. If it contains a person turn whose reply is pending,
+read from the start of the person's last turn, which the node looks for back from the end of the file 8 MiB at a time and at most
+64 MiB back (a turn that began further back, or a line cut by a step that grows past 16 MiB, gives no reply). Start with the newest
+readable file. If it contains a person turn whose reply is pending,
 there is no reply to copy. If it has neither a reply nor a person turn, the node can look in an older file bound to that run.
 Paths and part types are at most 128 bytes, and `person` differs from `agent`. `AgentKind.last_reply` says a kind has it.
 
