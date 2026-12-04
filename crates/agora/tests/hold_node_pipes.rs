@@ -554,8 +554,13 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
         "{before}"
     );
     let kept = inbox_ids(&before);
-    node.mesh.unregister(&AgentId::new(id.clone()));
+    // As `agora node` stops: the node's stop writes the inboxes, and its agents' mesh endpoints close only when its process ends after
+    // that. Closed first, the agent would leave the mesh, and its inbox with it, before the stop's write (the writer's pass every 50 ms
+    // may not have come yet).
+    let mesh = std::sync::Arc::clone(&node.mesh);
     drop(node);
+    mesh.unregister(&AgentId::new(id.clone()));
+    drop(mesh);
 
     let node = rig.node();
     assert!(held(&node, &id), "the agent was not taken up again");

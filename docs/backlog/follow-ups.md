@@ -424,11 +424,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- `crates/agora/tests/hold_node_pipes.rs` `a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbox` failed once
-  in CI run 47295078724 (rust ubuntu, main 7020c48eb, 2026-12-04): after the node restarted, `inbox` answered `[]` ("the unread
-  message is gone after the node restarted", `:564`). On blackview at the same commit it passed 10/10 alone and 6/6 in the whole file
-  (29 tests in parallel). Suspect: the kept inbox is read back before the restarted node has loaded it, or ADR-0147's read mark
-  racing the restart. Prove it with a loop under CPU load before changing the test or the node.
 - `scripts/e2e-plugin-hub.mjs` failed once in CI run 47248835085 (web, main 72f248496, 2026-12-04): after the person allowed
   `agents.read` and closed the dialog, the plugin's frame never appeared ("the run went through: locator.getAttribute: Timeout 15000ms
   exceeded" at `:71`, 3/4 passed). The same script passed 12/12 on blackview right after. Wait for the frame itself before reading its
