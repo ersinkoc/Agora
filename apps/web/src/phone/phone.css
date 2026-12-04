@@ -70,6 +70,8 @@ body {
 .phone__bottom > span { display: flex; }
 .phone__bottom > span > .phone__nav { flex: 1; min-width: 0; }
 .phone-details { padding: var(--space-3); }
+.phone-preview { display: flex; flex: 1; min-height: 0; }
+.phone-preview .preview-manual > summary, .phone-preview .preview-duration > summary { min-height: var(--tap); }
 
 /* Every control in the phone window, and the ones it borrows (the theme switch, cards' buttons, the widget kit's), is big enough for a
    finger. A phone is a narrow window, not always a touch screen (`pointer: coarse` grows the kit only there), so the phone sets it here. */

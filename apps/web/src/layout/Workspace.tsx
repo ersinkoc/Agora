@@ -15,7 +15,7 @@ import { type Bindings, agentOf } from './streams';
 import { type Pane, MIN_RATIO, bindOf, followOf, panesOf } from './tree';
 import { Note } from './Note';
 import { SAFE, safeAddress } from '../plugins/safe';
-import { PANEL_INFO, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState, type PluginHost } from './panels';
+import { PANEL_INFO, panelAvailable, type PanelActions, type PanelContext, type PanelDef, type PanelInfo, type PanelRegistry, type PanelSources, type PanelState, type PluginHost } from './panels';
 import { type Plan, planFocus, planOpen } from '../plugins/actions';
 import { drafts } from '../plugins/drafts';
 import type { TerminalSource } from '../terminal/source';
@@ -109,7 +109,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   // A window with only Home (the fleet) or nothing in it shows Home without a pane bar (the registry's `lone`); any other panel alone
   // keeps the bar the window draws.
   const lone = single && !!panels.get(all[0]?.panel ?? '')?.lone;
-  const globals = panels.offered('global');
+  const globals = panels.offered('global').filter(({ id }) => panelAvailable(id, !!state.previews));
   const tools = panels.offered('tool');
   const tiled = frames.length > 1;
 

@@ -212,7 +212,7 @@ const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
   messages: details('messages'),
   usage: details('usage'),
   map: ({ state, actions, sources }) => <Topology state={state} onOpen={actions.openAgent} loadHistory={sources.loadHistory} />,
-  preview: ({ state, actions }) => <PreviewPane state={state.previews} actions={actions.previews} machines={state.machines} fleet={state.fleet} />,
+  preview: ({ state, actions }) => <PreviewPane state={state.previews} actions={actions.previews} machines={state.previewMachines ?? state.machines} fleet={state.fleet} preferredNode={state.previewMachine} />,
   theme: () => <div className="min-h-0 flex-1 overflow-y-auto"><ThemeEditor /></div>,
   terminal: tool('terminal'),
   changes: tool('changes'),

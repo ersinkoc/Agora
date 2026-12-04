@@ -39,7 +39,7 @@ const pane = (id: string, panel: string, bind?: { agent: string }) => ({ type: '
 const row = (...children: LayoutNode[]): LayoutNode => ({ type: 'split', direction: 'row', ratios: children.map(() => 1 / children.length), children });
 
 // A window drawn with a given registry; terminals are counted per agent, and every dispatch is kept.
-function draw(start: WorkspaceState, panels = BUILTIN_REGISTRY) {
+function draw(start: WorkspaceState, panels = BUILTIN_REGISTRY, panelState = state) {
   const terminals: string[] = [];
   const dispatched: Action[] = [];
   const terminalFor = (id: string): TerminalSource => { terminals.push(id); return { connect: () => ({ sendInput() {}, resize() {}, close() {} }) }; };
@@ -47,7 +47,7 @@ function draw(start: WorkspaceState, panels = BUILTIN_REGISTRY) {
     const [cur, set] = useState(start);
     return <div style={{ position: 'relative', width: 800, height: 600 }}>
       <Workspace ws={cur} dispatch={(a) => { dispatched.push(a); set((w) => reduce(w, a)); }} fleet={fleet} bindings={{ attention: new Map() }} narrow={false}
-        panels={panels} state={state} sources={{}} actions={actions} terminalFor={terminalFor} welcome={<p data-welcome>welcome</p>} />
+        panels={panels} state={panelState} sources={{}} actions={actions} terminalFor={terminalFor} welcome={<p data-welcome>welcome</p>} />
     </div>;
   }
   act(() => root.render(<Harness />));
@@ -149,7 +149,8 @@ describe('the window draws panels from the registry', () => {
   });
 
   it('lists the registry in the empty pane\'s chooser, tools first, and in Show…, the panels first', () => {
-    draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))));
+    draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))), BUILTIN_REGISTRY,
+      { ...state, previews: { forwards: [], suggestions: [], hostname: 'localhost' } });
     const chips = [...(host.querySelector('#pane-p1') as HTMLElement).querySelectorAll('.ide-chip')].map((b) => b.textContent);
     expect(chips).toEqual(['What needs you next', 'The agent selected in the list', 'Terminal', 'Changes', 'Files', 'File manager', 'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme']);
     act(() => { (host.querySelector('[aria-label="Pane options: Empty pane"]') as HTMLButtonElement).click(); });
@@ -159,6 +160,15 @@ describe('the window draws panels from the registry', () => {
     const from = items.indexOf('What needs you next');
     expect(items.slice(from)).toEqual(['What needs you next', 'The agent selected in the list', 'claude · amber', 'codex · teal',
       'Fleet', 'Needs you', 'Projects', 'Team chat', 'Usage', 'Preview', 'Map', 'Theme', 'Terminal', 'Changes', 'Files', 'File manager']);
+  });
+
+  it('omits Preview from the chooser and Show when the window has no preview access', () => {
+    draw(ws(row(pane('p1', 'empty'), pane('p2', 'machines-map'))));
+    expect(host.querySelector('#pane-p1')?.textContent).not.toContain('Preview');
+    act(() => { (host.querySelector('[aria-label="Pane options: Empty pane"]') as HTMLButtonElement).click(); });
+    const show = [...document.body.querySelectorAll<HTMLElement>('[role=menuitem]')].find((item) => item.textContent?.startsWith('Show'));
+    act(() => { show?.click(); });
+    expect(document.body.querySelector('[role=menu]')?.textContent).not.toContain('Preview');
   });
 });
 

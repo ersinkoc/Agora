@@ -92,8 +92,8 @@ import { agentNamesSync } from './net/agentNamesSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
-import { PhoneAgent, PhoneDetails, PhoneHome, PhoneTheme, usePhone } from './phone/Phone';
-import { approvalRedirect, phoneScreen } from './phone/nav';
+import { PhoneAgent, PhoneDetails, PhoneHome, PhonePreview, PhoneTheme, usePhone } from './phone/Phone';
+import { PHONE_DETAILS, PHONE_PREVIEW, approvalRedirect, phoneScreen } from './phone/nav';
 import { AttentionLayer } from './components/AttentionLayer';
 import { AgentAlerts } from './components/AgentAlerts';
 import { canPlaySounds, unlockSounds } from './components/chime';
@@ -103,6 +103,7 @@ import { AnswerHoldsProvider } from './components/useAnswerGuard';
 import { attentionList } from './net/fleet';
 import { requestPanel, requestProject, requestTool } from './layout/requests';
 import { TOOL_PANELS } from './net/paneTools';
+import { GLOBAL_PANEL_COMMANDS, panelAvailable } from './layout/panels';
 import { decodeHash, isMachinesHash, isSettingsHash, machineOfHash, settingsSectionOf, paletteExtras, projectsOf } from './net/paletteExtras';
 import { themeStore } from './themes/store';
 import { themeName } from './themes/messages';
@@ -600,7 +601,8 @@ export function App() {
     for (const p of live ? projectChoices(live) : []) if (!byId.has(p.projectId)) byId.set(p.projectId, (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId);
     return [...byId].map(([projectId, label]) => ({ projectId, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [live]);
-  const previews = usePreviews(hub, api, live, role, device, onlineNodes);
+  const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes);
+  const previews = livePreviews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions, machines: demoMachines });
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
   // on all their devices; read again whenever the window comes back into view (another device may have changed them).
@@ -958,11 +960,18 @@ export function App() {
   // Home is what Console / PhoneHome draw (the chain below); any other page gets requests as queued floating cards.
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
+  const phonePreview = phone && screenNow.kind === 'preview';
+  const previewFrom = useRef<{ hash: string; node?: string }>({ hash: '#/' });
+  const openPhonePreview = () => {
+    if (phonePreview) return;
+    previewFrom.current = { hash: hash || '#/', node: selectedAgent?.machineId };
+    go(PHONE_PREVIEW);
+  };
   const phoneDetails = phone && screenNow.kind === 'details' ? screenNow.tab : undefined;
   const settingsDemo = hash === '#/gallery/settings' || hash.startsWith('#/gallery/settings/');
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
-  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails;
+  const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails && !phonePreview;
   // Away from Home and My machines, requests to join share the floating card slot (below).
   const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
@@ -994,6 +1003,13 @@ export function App() {
     'helper.start': hub && changes && helperPreset ? { run: () => { toWindow(); openReady(helperPreset); }, label: t('palette-start-ready', { name: readyName(helperPreset) }) } : false,
     // The tools open as panes of the window, beside the agent in focus (not on a phone, which has no panes).
     ...Object.fromEntries(TOOL_PANELS.map((panel) => [`tool.${panel}`, phone ? false : { run: () => { toWindow(); requestTool({ panel }); } }])),
+    ...Object.fromEntries(GLOBAL_PANEL_COMMANDS.map(({ id }) => {
+      if (!panelAvailable(id, !!previews)) return [`panel.${id}`, false];
+      if (!phone) return [`panel.${id}`, { run: () => { toWindow(); requestPanel(id); } }];
+      if (id === 'preview') return [`panel.${id}`, { run: openPhonePreview }];
+      if (id === 'tasks' || id === 'messages' || id === 'usage') return [`panel.${id}`, { run: () => go(PHONE_DETAILS[id === 'tasks' ? 'board' : id]) }];
+      return [`panel.${id}`, false];
+    })),
     'terminal.new': !phone && hub && changes ? { run: () => { toWindow(); openStart(undefined, true); } } : false,
     'go.machines': { run: () => go('#/machines') },
     'machines.allow': extra('pair'),
@@ -1031,7 +1047,7 @@ export function App() {
       ...cmd('attention.next'), ...cmd('go.home'), ...cmd('agent.start'), ...cmd('helper.start'),
       // The person's other ready agents, each by its name (the default one is "helper.start" above).
       ...(hub && changes ? presets.presets.filter((p) => p.id !== helperPreset?.id).map((p) => ({ id: `ready-${p.id}`, label: t('palette-start-ready', { name: readyName(p) }), run: () => { toWindow(); openReady(p); }, group: 'actions' as const, icon: 'plus' as const })) : []),
-      ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
+      ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'),
       ...themeStore.themes().map((x) => ({ id: `theme-${x.id}`, label: t('palette-theme', { name: themeName(x) }), run: () => themeStore.choose(x.id), group: 'appearance' as const, icon: 'sun' as const })),
@@ -1129,6 +1145,7 @@ export function App() {
             onSet={async (password, current) => { const r = await setPassword(hub.token, password, current); void refreshInfo(); return r; }} /> : undefined}
           sessions={hub ? <SignedInSettings load={loadSessions} end={endOwn} /> : undefined} /> : hash === '#/theme' && phone ? <PhoneTheme onBack={() => go('#/')} />
         : phoneDetails ? <PhoneDetails conversationAvailable={!!api && link === 'live'} tab={phoneDetails} agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} boards={boardList} messages={live ? recentMessages(live) : []} onOpen={open} onBack={() => go('#/')} />
+        : phonePreview ? <PhonePreview onBack={() => go(previewFrom.current.hash)} previews={previews} machines={live ? machines(live) : hub ? [] : demoMachines} agents={agents} preferredNode={previewFrom.current.node} />
         : current !== undefined && phone
         ? <PhoneAgent agent={selectedAgent} agents={agents} approvals={approvalsNow} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} machines={live ? machines(live) : hub ? [] : demoMachines} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
           source={terminal} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} link={hub ? link : 'live'} onOpen={open} onBack={() => go('#/')} />
@@ -1136,14 +1153,14 @@ export function App() {
         ? <Focus agent={selectedAgent} approvals={live ? approvalList(live) : hub ? [] : demoApprovals} onResolve={answerRequest} notice={notice ? t(notice) : undefined} stale={hub ? link !== 'live' : false} chatSource={selectedAgent?.terminal === false ? chatOf(selectedAgent) : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} source={terminal} onBack={() => go('#/')} />
         : phone
         ? <PhoneHome agents={agents} machines={live ? machines(live) : hub ? [] : demoMachines} approvals={approvalsNow} onResolve={answerRequest} untrusted={untrustedOn} notice={notice ? t(notice) : undefined}
-          link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
+          link={hub ? link : 'live'} onRetry={api ? api.retry : undefined} onOpen={open} onCommand={() => setPalette(true)} onLock={hub ? lockNow : undefined} onPreview={previews ? openPhonePreview : undefined} start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes}
           onStart={hub && api && live && changes ? () => openStart() : (!hub && import.meta.env.DEV ? () => openStart() : undefined)} />
         : <Console agents={agents} machines={live ? machines(live) : []} usage={usage} projects={live && usage ? costByProject(live, usage.perAgent) : []}
           approvals={live ? approvalList(live) : hub ? [] : demoApprovals} messages={live ? recentMessages(live) : []} boards={boardList} locations={locations} terminalFor={terminalFor} chatOf={hub && api ? chatOf : undefined} sendPrompt={hub && api && changes ? sendPrompt : undefined} chooseOption={hub && api && changes ? chooseOption : undefined} loadDiff={hub && api ? loadDiff : !hub ? demoLoadDiff : undefined} loadHistory={hub && api ? loadHistory : undefined} filesOf={hub && api ? filesOf : !hub ? demoFilesOf : undefined} onOpen={open}
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
-          start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions })} />}
+          start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />

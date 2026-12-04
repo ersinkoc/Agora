@@ -4,7 +4,7 @@
 // keybindings file names them.
 import type { PaletteGroup } from '../components/CommandPalette';
 import type { IconName } from '../components/Icon';
-import { TOOL_PANELS } from '../layout/panels';
+import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS } from '../layout/panels';
 import { PRESETS } from '../layout/engine';
 import { type Binding, type Stroke, parseBinding, strokeText } from './strokes';
 
@@ -50,6 +50,7 @@ export const COMMANDS: readonly CommandDef[] = [
   // ADR-0096: start the person's default ready agent ("Helper") through the ordinary start window.
   { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
+  ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: id === 'preview' ? 'monitor' : 'layout', context: 'anywhere', keys: [] })),
   { id: 'terminal.new', label: 'palette-new-terminal', group: 'actions', icon: 'terminal', context: 'window', keys: [] },
   { id: 'go.machines', label: 'palette-go-machines', group: 'go', icon: 'machine', context: 'anywhere', keys: [] },
   { id: 'machines.allow', label: 'pair-window-allow', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },

@@ -254,14 +254,14 @@ describe('the phone bar for what needs you', () => {
   });
 });
 
-// Visual pass 2026-11 (finding 15): a phone has no side panel, so its bottom bar's More reaches the board, Team chat and Usage, each a
+// A phone has no side panel, so Tools in its bottom bar reaches the board, Team chat and Usage, each a
 // screen of its own with Back.
 describe('the board, Team chat and Usage on a phone', () => {
-  it('are reached from More in the bottom bar', () => {
+  it('are reached from Tools in the bottom bar', () => {
     home([]);
-    const more = [...host.querySelectorAll('nav button')].find((b) => b.textContent === 'More') as HTMLButtonElement;
-    expect(more.getAttribute('aria-haspopup')).toBe('menu');
-    act(() => { more.click(); });
+    const tools = [...host.querySelectorAll('nav button')].find((b) => b.textContent === 'Tools') as HTMLButtonElement;
+    expect(tools.getAttribute('aria-haspopup')).toBe('menu');
+    act(() => { tools.click(); });
     const items = [...document.querySelectorAll('[role=menu] [role=menuitem]')];
     expect(items.map((x) => x.textContent)).toEqual(['Projects', 'Team chat', 'Usage']);
     act(() => { (items[1] as HTMLElement).click(); });

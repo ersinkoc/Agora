@@ -76,6 +76,10 @@ export type ToolPanel = Extract<(typeof BUILTIN_PANELS)[number], { kind: 'tool' 
 export const TOOL_PANELS: readonly ToolPanel[] = BUILTIN_PANELS.flatMap((p) => (p.kind === 'tool' ? [p.id] : []));
 export const isToolPanel = (id: string): id is ToolPanel => (TOOL_PANELS as readonly string[]).includes(id);
 
+/** Global panels that need their own palette entry. Home and the theme editor already have commands. */
+export const GLOBAL_PANEL_COMMANDS = BUILTIN_PANELS.filter((p) => p.kind === 'global' && p.id !== 'fleet' && p.id !== 'theme');
+export const panelAvailable = (id: string, previewAvailable: boolean): boolean => id !== 'preview' || previewAvailable;
+
 /** What every panel may see: read-only slices of the window's state. A panel never gets the connection, the store or the signing key. */
 export interface PanelState {
   readonly fleet: readonly AgentTileModel[];
@@ -100,6 +104,9 @@ export interface PanelState {
   readonly resuming?: string;
   /** ADR-0088: the previews this window may show (absent where the hub offers none). */
   readonly previews?: PreviewState;
+  readonly previewMachine?: string;
+  /** The demo supplies machines to Preview independently of the fleet. */
+  readonly previewMachines?: readonly MachineModel[];
 }
 
 /** The forwards this person opened, the machines' suggestions, and what the window needs to draw them. */

@@ -229,6 +229,10 @@ Focus + strip:
   **Pane options** (Show…, Move to…, Swap with…, Take out of the tabs, Close), close. A narrow pane folds split and then
   maximize into Pane options, which has them too, and below that shows the avatar alone with the name as its tooltip
   ([main-window.md](main-window.md), "Narrow panes"). The pane in focus has an accent line; one whose agent needs you has an amber one.
+- **Tools** in the window bar, the command palette and a tab group's **+** open panels beside the focused pane or bring an
+  existing panel forward. The **Preview** shortcut opens the app chooser for the owner. It offers previews opened on this device,
+  reports from agents with an explicit **Open**, and manual port entry. On a phone, **Tools** opens the same Preview as a full screen
+  with **Back**.
 - **Dragging**: drag a tab or a pane's bar onto another pane: within a quarter of an edge it goes beside, in the middle it
   becomes a tab. The keyboard does the same through Pane options → Move to… and Swap with….
 - **Dividers** are `role=separator` with `aria-orientation`, `aria-valuenow` (the line's place in its split, in percent) and

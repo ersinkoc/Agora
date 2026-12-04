@@ -27,8 +27,8 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
-const render = async (s: PreviewState | undefined, a: PreviewActions | undefined) => {
-  await act(async () => { root.render(<PreviewPane state={s} actions={a} machines={machines} fleet={[]} />); });
+const render = async (s: PreviewState | undefined, a: PreviewActions | undefined, available = machines, preferredNode?: string) => {
+  await act(async () => { root.render(<PreviewPane state={s} actions={a} machines={available} fleet={[]} preferredNode={preferredNode} />); });
 };
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
 
@@ -42,7 +42,7 @@ describe('the Preview pane', () => {
     // The window draws the pane before the hub's first answer: the same hooks must run on both draws (React #310 otherwise).
     await render(undefined, undefined);
     await render(state(), actions());
-    expect(host.querySelector('form[aria-label="Open a port"]')).not.toBeNull();
+    expect(host.querySelector('form[aria-label="Open a port manually"]')).not.toBeNull();
   });
 
   it('opens the port the form names, for the hours chosen', async () => {
@@ -69,6 +69,8 @@ describe('the Preview pane', () => {
   it("enters a forward this browser opened in a sandboxed frame on the forward's origin", async () => {
     const a = actions();
     await render(state({ forwards: [fwd()] }), a);
+    expect(a.enter).not.toHaveBeenCalled();
+    await act(async () => { button('View')?.click(); });
     expect(a.enter).toHaveBeenCalledTimes(1);
     const frame = host.querySelector('iframe')!;
     expect(frame.getAttribute('src')).toBe('https://hub.example:7451/.agora-preview/enter?t=T');
@@ -90,7 +92,7 @@ describe('the Preview pane', () => {
   it("shows a machine's suggestion as a card that opens only when pressed", async () => {
     const a = actions();
     await render(state({ suggestions: [{ node: 'mac', agentId: '', port: 3000, note: 'vite', atMs: 1 }] }), a);
-    expect(host.textContent).toContain('Something listens on port 3000 on mac');
+    expect(host.textContent).toContain('Port 3000 was reported on mac');
     expect(a.open).not.toHaveBeenCalled();
     const open = [...host.querySelectorAll('.preview-suggestion button')][0] as HTMLButtonElement;
     await act(async () => { open.click(); });
@@ -98,9 +100,32 @@ describe('the Preview pane', () => {
   });
 
   it('says in words why it could not enter', async () => {
-    await render(state({ forwards: [fwd()] }), actions({ enter: vi.fn(async () => ({ ok: false as const, code: 'preview.unavailable', reason: 'no_origin' })) }));
+    const enter = vi.fn<PreviewActions['enter']>()
+      .mockResolvedValueOnce({ ok: false, code: 'preview.unavailable', reason: 'no_origin' })
+      .mockResolvedValueOnce({ ok: true, port: 7451, ticket: 'T2' });
+    await render(state({ forwards: [fwd()] }), actions({ enter }));
+    await act(async () => { button('View')?.click(); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('through a proxy or another port');
     // t-395: the refusal is the stage's last word; it no longer says the preview is opening as well.
     expect(host.querySelector('.preview-stage [role="status"]')).toBeNull();
+    await act(async () => { button('Retry now')?.click(); });
+    expect(enter).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('iframe')?.getAttribute('src')).toContain('T2');
+    await act(async () => { button('Switch app')?.click(); });
+    expect(host.querySelector('iframe')).toBeNull();
+    expect(button('View')).toBeDefined();
+  });
+
+  it('prefers the focused machine and asks when there is no machine context', async () => {
+    const available = [...machines, { ...machines[0]!, id: 'linux', name: 'linux' }];
+    const a = actions();
+    await render(state(), a, available);
+    const select = host.querySelector('form select') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(button('Open')?.disabled).toBe(true);
+    await render(state(), a, available, 'linux');
+    expect(select.value).toBe('linux');
+    await render(state(), a, available, 'offline');
+    expect(select.value).toBe('');
   });
 });

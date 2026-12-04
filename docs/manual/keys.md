@@ -82,6 +82,7 @@ Keyboard.
 | `agent.start`, `terminal.new` | none |
 | `helper.start` (start Helper, the default ready agent) | none |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | none |
+| `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | none |
 | `machines.allow`, `window.lock` | none |
 | `language.system`, `language.en`, `language.tr` | none |
 | `theme.editor`, `plugins.open`, `gallery.open` | none |

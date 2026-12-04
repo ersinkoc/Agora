@@ -30,6 +30,7 @@ import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { StartApproval, type StartChoice } from '../components/StartApproval';
 import { ThemeEditor } from '../themes/ThemeEditor';
+import { PreviewPane } from '../components/PreviewPane';
 import { kindOf } from '../components/AgentTile';
 import { AnswerButtons, ApprovalRequest, ASK_ICON, askKind, askTitle } from '../components/ApprovalRequest';
 import { AgentAvatar, Button, Callout, Pill, StatusPill, Tag } from '../components/kit';
@@ -38,6 +39,7 @@ import { requestShown, useAnswerGuard, type AnswerGuard } from '../components/us
 import { PHONE_DETAILS, PHONE_QUERY, byMachine, dockOf, needsYou, type Dock, type NeedsItem, type PhoneDetailsTab } from './nav';
 import { Details } from '../components/Inspector';
 import { Menu, type MenuItem } from '../layout/Menu';
+import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { BoardModel, MessageModel } from '../net/view';
 import { type FleetFilter, askLine, emptyKind, fleetCounts, matchesFilter } from '../net/fleet';
 import { FleetEmpty, FleetSummary } from '../components/FleetConsole';
@@ -289,7 +291,7 @@ export interface PhoneCommon {
 const machineName = (machines: readonly MachineModel[], id: string) => machines.find((m) => m.id === id)?.name || id;
 
 // The list: what needs you first, then every machine with its agents. Tapping an agent opens it.
-export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, notice, link, onRetry, onOpen, onStart, onCommand, onLock, start, pairing, guest, watching }: PhoneCommon & {
+export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, notice, link, onRetry, onOpen, onStart, onCommand, onLock, onPreview, start, pairing, guest, watching }: PhoneCommon & {
   agents: readonly AgentTileModel[];
   link: 'connecting' | 'live' | 'offline';
   onRetry?: () => void;
@@ -297,6 +299,7 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
   onStart?: () => void;
   onCommand?: () => void;
   onLock?: () => void;
+  onPreview?: () => void;
   start?: ReactNode;
   // ADR-0065: machines asking to join, for an owner's session.
   pairing?: PairingUi;
@@ -342,7 +345,10 @@ export function PhoneHome({ agents, machines, approvals, onResolve, untrusted, n
         <NavButton icon="stack" label={t('phone-machines')} href="#/machines" />
         <NavButton icon="settings" label={t('device-link')} href="#/device" />
         {/* The deep subjects the side panel holds on a larger screen, each a screen of its own here. */}
-        <Menu label={t('phone-more')} items={moreItems} className="phone__nav" align="end"><Icon name="more" className="size-5" /><span className="truncate">{t('phone-more')}</span></Menu>
+        <Menu label={t('layout-tools')} items={() => [
+          ...(onPreview ? [{ label: t('preview-panel'), lead: <Icon name="monitor" className="size-4" />, run: onPreview }] : []),
+          ...moreItems(),
+        ]} className="phone__nav" align="end"><Icon name="grid" className="size-5" /><span className="truncate">{t('layout-tools')}</span></Menu>
       </>}>
       {notice && <div className="phone-notice"><Callout tone="danger" icon="warn" title={notice} alert /></div>}
       {disks.length > 0 && <div className="phone-notice"><DiskAlertsBlock alerts={disks} /></div>}
@@ -525,6 +531,26 @@ export function PhoneTheme({ onBack }: { onBack: () => void }) {
         <h1 className="phone-title">{t('theme-editor-title')}</h1>
       </>}>
       <ThemeEditor />
+    </PhoneShell>
+  );
+}
+
+export function PhonePreview({ onBack, previews, machines, agents, preferredNode }: {
+  onBack: () => void;
+  previews?: { state: PreviewState; actions: PreviewActions };
+  machines: readonly MachineModel[];
+  agents: readonly AgentTileModel[];
+  preferredNode?: string;
+}) {
+  const title = t('preview-panel');
+  return (
+    <PhoneShell label={title} top={<>
+      <Button variant="ghost" size="sm" onClick={onBack}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" />{t('preview-back')}</Button>
+      <h1 className="phone-title">{title}</h1>
+    </>}>
+      <div className="phone-preview">
+        <PreviewPane state={previews?.state} actions={previews?.actions} machines={machines} fleet={agents} preferredNode={preferredNode} />
+      </div>
     </PhoneShell>
   );
 }

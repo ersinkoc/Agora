@@ -51,13 +51,13 @@ import { arrangementKey } from '../layout/geometry';
 import { LayoutMenu } from '../layout/LayoutMenu';
 import { subscribePanelRequests, subscribeProjectRequests, subscribeToolRequests, takePanelRequest, takeProjectRequest, takeToolRequests, type ToolRequest } from '../layout/requests';
 import { type ToolPanel, changedFolders, isToolPanel, soleTarget, toolTarget } from '../net/paneTools';
-import type { MenuItem } from '../layout/Menu';
+import { Menu, type MenuItem } from '../layout/Menu';
 import { BUILTIN_REGISTRY, type HostActions, homeView } from '../layout/builtinPanels';
 import { usePlugins } from '../plugins/usePlugins';
 import { SafeModeNote } from '../plugins/PluginsDialog';
 import { SAFE } from '../plugins/safe';
 import { withPlugins } from '../plugins/registry';
-import { TOOL_PANELS, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
+import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS, panelAvailable, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
 import { LastReplyContext } from './LastReply';
 import { ChatActionsContext } from './chatActions';
@@ -119,7 +119,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   // ADR-0106: the hub said this person is a viewer; the window only watches.
   watching?: boolean;
   // ADR-0088: the previews this window may show, and its paths to open, close and enter one.
-  previews?: { state: PreviewState; actions: PreviewActions };
+  previews?: { state: PreviewState; actions: PreviewActions; machines?: readonly MachineModel[] };
   /** ADR-0064 decision 3: the owner's workspace clean-up, for Remove workspace on a closed agent. */
   workspaces?: WorkspaceActions;
 }) {
@@ -218,6 +218,8 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const shownAgents = [...new Set(allPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x))];
   const focusedPane = findPane(ws.layout, ws.focus);
   const current = focusedPane ? fleet.find((a) => a.id === agentOf(focusedPane, bindings)) : undefined;
+  const previewMachine = useRef<string | undefined>(undefined);
+  if (current?.machineId) previewMachine.current = current.machineId;
   // What is on screen for the sounds and the finished mark: the agents whose own view (the agent or its terminal) is in a visible pane, and
   // the focused pane's agent when that pane is one of them.
   const viewPanes = visiblePanes(ws, narrow).filter((p) => p.panel === 'agent' || p.panel === 'terminal');
@@ -347,11 +349,17 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
     );
   } : undefined;
 
-  // The + of a tab group: start something, or open a tool beside the agent in focus.
+  const showPanel = (panel: string) => dispatch({ type: 'show', panel });
+  const toolItems = (includePreview: boolean): MenuItem[] => [
+    ...TOOL_PANELS.map((p) => ({ label: t(`palette-open-${p}`), run: () => openTool(p) })),
+    ...GLOBAL_PANEL_COMMANDS.filter(({ id }) => panelAvailable(id, includePreview && !!previews))
+      .map(({ id, label }, i) => ({ label: t(label), divider: i === 0, run: () => showPanel(id) })),
+  ];
+  // The + of a tab group offers the same panels as the launcher, together with the start actions.
   const plusItems = (): MenuItem[] => [
     ...(onStart ? [{ label: t('action-start-agent'), run: () => onStart() }] : []),
     ...(onNewTerminal ? [{ label: t('pane-new-terminal'), run: () => onNewTerminal() }] : []),
-    ...TOOL_PANELS.map((p, i) => ({ label: t(`palette-open-${p}`), divider: i === 0 && (!!onStart || !!onNewTerminal), run: () => openTool(p) })),
+    ...toolItems(true).map((item, i) => i === 0 && (onStart || onNewTerminal) ? { ...item, divider: true } : item),
   ];
   // Home: the fleet console. A tile opens its agent like the tree does.
   const openFromFleet = (id: string) => {
@@ -373,7 +381,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
       return agentDoing(a, (a.projectId && tasksOf.get(a.projectId)) || [], a, 60);
     };
   }, [approvals, boards]);
-  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state });
+  const panelState: PanelState = Object.freeze({ fleet, machines, approvals, attention, changed, messages, boards, locations, usage, projects, now, link, notice, guest, watching, forgetError, resumeError, resuming, previews: previews?.state, previewMachine: previewMachine.current, previewMachines: previews?.machines });
   const panelSources: PanelSources = Object.freeze({ chatOf, filesOf, loadDiff, loadHistory, helperGrants });
   // A closed agent's Remove workspace: offered for a worktree Agora made (its `agent/` branch) on a machine that answers the clean-up.
   const removeWorkspaceOf = workspaces ? (a: AgentTileModel) => {
@@ -431,6 +439,10 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         </button>
         {link !== 'live' && <span role="status" className="ide-chip">{t(link === 'offline' ? 'link-offline' : 'link-connecting')}</span>}
         {link === 'offline' && onRetry && <button type="button" className="ide-chip whitespace-nowrap hover:border-accent hover:text-ink" onClick={onRetry}>{t('link-retry')}</button>}
+        {previews && <button type="button" className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink" onClick={() => showPanel('preview')}><Icon name="monitor" className="size-3.5" />{t('preview-panel')}</button>}
+        <Menu label={t('layout-tools')} items={() => toolItems(false)} className="ide-chip shrink-0 whitespace-nowrap hover:border-accent hover:text-ink">
+          <span>{t('layout-tools')}</span><Icon name="chevronDown" className="size-3.5" />
+        </Menu>
         <LayoutMenu ws={ws} dispatch={dispatch} agents={presetAgents} onReset={resetLayout} narrow={narrow} />
         <ThemePicker />
         <HeaderLinks />

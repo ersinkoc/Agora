@@ -9,11 +9,12 @@ export const PHONE_QUERY = '(max-width: 699px), (max-height: 500px) and (pointer
 
 // The phone's screens: the list (what needs you, then the machines and their agents) and one agent. Anything else in the address is
 // a page the window already has (machines, this device, audit, the gallery).
-export type PhoneScreen = { kind: 'home' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'details'; tab: PhoneDetailsTab } | { kind: 'page' };
+export type PhoneScreen = { kind: 'home' } | { kind: 'agent'; id: string } | { kind: 'approval'; id: string } | { kind: 'theme' } | { kind: 'preview' } | { kind: 'details'; tab: PhoneDetailsTab } | { kind: 'page' };
 
 // The side panel's deep subjects (the board, Team chat, Usage) as screens of their own: a phone has no side panel (visual pass 2026-11).
 export type PhoneDetailsTab = 'board' | 'messages' | 'usage';
 export const PHONE_DETAILS: Readonly<Record<PhoneDetailsTab, string>> = { board: '#/board', messages: '#/messages', usage: '#/usage' };
+export const PHONE_PREVIEW = '#/preview';
 
 function decode(s: string): string | undefined {
   try { return decodeURIComponent(s); } catch { return undefined; }
@@ -26,6 +27,7 @@ export function phoneScreen(hash: string): PhoneScreen {
   if (hash.startsWith('#/approvals/')) { const id = decode(hash.slice('#/approvals/'.length)); return id ? { kind: 'approval', id } : { kind: 'home' }; }
   // The theme editor is a panel of the full window (ADR-0068); a phone shows it as a screen of its own.
   if (hash === '#/theme') return { kind: 'theme' };
+  if (hash === PHONE_PREVIEW) return { kind: 'preview' };
   const details = (Object.keys(PHONE_DETAILS) as PhoneDetailsTab[]).find((tab) => PHONE_DETAILS[tab] === hash);
   if (details) return { kind: 'details', tab: details };
   if (/^#\/(machines|device|audit|gallery|demo)$/.test(hash)) return { kind: 'page' };
