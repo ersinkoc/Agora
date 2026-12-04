@@ -50,9 +50,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Recover one damaged shared board** (t-942). A rejected saved board stays unavailable and the hub keeps its bytes. Provide an
   owner action to export that record for recovery and explicitly start a fresh board for the project without restoring the rest of the hub.
 
-- **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). Repeated local task upserts and removals can
-  cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
-  or a longer interval may be needed when many older windows are open.
+- **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). In an optimized Blackview fixture with 500
+  cards and about 60 local board events/s, 1, 10 and 50 legacy windows each saw about 0.95 replacement snapshots/s and 60 KiB/s.
+  At 50 windows the aggregate was 2.94 MiB/s and the hub thread used 4.35% of one core. The 50-window modern case used
+  0.15 MiB/s and 2.19% of one core. Every window reached the same final state. The measured workload supports the current
+  coalescing interval at 50 windows. The 5,000 events/s and 300 MB RSS targets, larger boards and bandwidth-limited links
+  remain open.
 
 - **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
