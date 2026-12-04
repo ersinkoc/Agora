@@ -24,8 +24,9 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `ask` | `to`, `question`, `timeout_s` (default 600) | the reply, or the error `mesh.timeout` |
 | `inbox` | `since` (a `message_id`), `limit` | messages: `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
 | `inbox_wait` | `since`, `limit`, `timeout_s` (default 600, at least 5, at most 3600) | as `inbox`, as soon as a message arrives; `[]` when the time runs out. Only when the person or your task asked you to stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt comes first; not inside a batch |
-| `task_list` | `status` (`open`, `claimed`, `done`), `task_id`, `before` (only tasks older than this one: a cut answer's `next_before`) | tasks: `task_id`, `title`, `status`, `owner`, `depends_on`; a big board in part, with a second item saying what was left out |
-| `task_create` | `title`, `detail`, `depends_on` | `task_id` |
+| `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (pass the previous page’s `next_before`) | tasks: `task_id`, `title`, `status`, `owner`, `depends_on`; a big board in part, with a second item saying what was left out |
+| `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels` | `task_id` |
+| `task_release` | `task_id`, `reason` | `task_id` after reopening a task you hold |
 | `task_claim` | `task_id` | `ok`; a task must be open and its dependencies done |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |
 | `task_report_github` | `task_id`, `summary`, `refs` (optional), `operation` (`pull_approve`, `pull_request_changes`, `pull_comment`, `issue_comment`, `issue_close`, `issue_reopen`), `text` (optional: the exact proposed review or comment) | `ok` once the report and its action draft are on the shared board; it completes a claimed GitHub investigation |
@@ -37,9 +38,11 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `agent_wait` | `agent_id`, `state` (`idle`, `working`, `blocked`, `done`, `exited`), `timeout_s` (default 600, at most 3600) | `agent_id`, `state`, or `mesh.timeout` |
 | `agent_output` | `agent_id`, `lines` (default 40, at most 200) | the last lines of its screen or conversation |
 
+- Use `task_release` with a short reason when you cannot finish a task you hold. It works on your machine’s board and on shared
+  boards whose hub supports it. A local Review board saves the reason and the reopened task together.
 - `task_take_next` is listed only when the machine's owner allows it (`mesh.take_next = true` in the node's policy, off by default),
   the hub takes it, and your agent does not act without asking. The project's owner turns it on per project, names the machines and
-  kinds that may use it, and marks the tasks it may take; it takes the first marked open task, one at a time. Nothing is typed into
+  kinds that may use it, and marks the tasks it may take; it takes one marked open task in rank and priority order. Nothing is typed into
   your terminal: you call it when you are idle.
 - When messages wait for you while you are idle, the node may tell you so with one fixed line, `[Agora] N new message(s) for you
   from agents on this project (from: ...)`, typed into your input box or sent as a prompt; read them with `inbox`. It never carries
@@ -56,8 +59,9 @@ the board, and **Workspaces** shows the project folders and locked files across 
 
 ## Limits
 
-- A message body is at most 16 KiB; a message has at most 20 `refs`. A task's title, detail and summary have the same limit. Pass
-  large content by reference (a path, a commit, a task).
+- A message body is at most 16 KiB; a message has at most 20 `refs`. A task's detail and summary also have a 16 KiB limit.
+  A task title and a release reason each have a 512-byte limit. A task may have up to eight labels of 32 bytes each.
+  Pass large content by reference (a path, a commit, a task).
 - An agent sends at most 30 messages a minute and has at most 5 open `ask`s. An inbox keeps the newest 1000 messages.
 - A `message_id` is `m-NUMBER`. `inbox` with `since` returns the messages numbered above it, also after the node restarted.
 
