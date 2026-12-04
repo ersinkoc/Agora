@@ -50,8 +50,11 @@ Recorded here until each is built or closed in its own line:
   an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
   should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up
   "A click on the desktop app's notification is still to be seen working on macOS".
-- **A Codex run with your login** (ADR-0118 decision 9): a few tokens, to see hook events, the review dialog and `notify` (what was
-  seen without a login: [the note](../reviews/2026-12-03-codex-hooks-linux.md)). Yes or no. Unblocks: Codex's hooks (M6.2).
+- **Codex's hooks: one review per machine** (ADR-0118 decision 9, open question "Keep Codex hooks disabled while their startup waits
+  at the review dialog"). The run with your login ([the note](../reviews/2026-12-04-codex-hooks-real-login.md), 2026-12-04) found
+  that Codex asks "Hooks need review" once, at the first agent on a machine. The hooks' command line is the same for every agent, so
+  later agents start without the question. Ship them on that basis (you answer Codex's question once per machine), or keep Codex on
+  its screen rules. Unblocks: Codex's hooks (M6.2).
 - **M2.12 Code signing**: SignPath for Windows and an Apple Developer ID for macOS (accounts in the maintainer's name). Unblocks:
   M4.2 signed releases and installs with no warnings, the desktop app's notarization.
 - **M1.2 Real agents**: fixture screens from dedicated accounts for the kinds still missing (WrongStack, Gemini CLI, OpenCode, ...) and

@@ -181,6 +181,12 @@ Constraints:
    - **Codex**: a format for `-c` overrides is added only once a real 0.172 (or later) run shows the hook keys, the events, and that a
      hook passed this way does not stop every start at the review dialog. If it does, no Codex hook ships and Codex stays on screen
      and title rules (PR #1204). Its `notify` program (turn finished) is the fallback to check.
+     **Checked 2026-12-04** with a login on 0.172.0 (K23, `docs/reviews/2026-12-04-codex-hooks-real-login.md`). A hook given with `-c`
+     meets "Hooks need review" at its first start only. The trust is kept in the person's config, by event, position and content, so
+     a command line that is the same for every agent is reviewed once per machine. The events run with `session_id` on standard
+     input. `PermissionRequest` comes as the question appears; a refused question runs `Interrupt` instead of `Stop`; `SessionStart`
+     waits for the first prompt. `notify` also runs for Codex's own title request, under another thread id. Shipping still waits
+     on the open question below.
    - WrongStack ships no hooks (none known); it has an ACP kind.
 
 10. **Schema and protocol: no change to `schema/`.** `AgentStateChanged.reported = true` already means the agent reported the state;
