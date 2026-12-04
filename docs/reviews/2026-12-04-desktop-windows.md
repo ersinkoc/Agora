@@ -10,7 +10,7 @@ How it was run:
 - **A test build of its own.** The desktop app was a debug build of `main` at `814bc1775`. That build carried one uncommitted change:
   the fix for finding 1. It had a test identifier (`TAURI_CONFIG` at build), so its saved hub, WebView2 data and settings were apart
   from the person's installed Agora. That app was never touched.
-  - Rows 9 and 20–22 were run again on a debug build at `92673d8cb`. That commit includes t-967's View menu (`38e21f2b9`) and the
+  - Row 9, screenshots 20–22 and row 10d were run again on a debug build at `92673d8cb`. That commit includes t-967's View menu (`38e21f2b9`) and the
     reworked fix.
   - The hub and node were `target/debug/agora.exe`, built the same night. They ran in a scratch home with the hub on `127.0.0.1`, one
     Shell agent and one fake structured agent (`agora-fake-agent --acp`): no real agent, account or token.
@@ -35,11 +35,11 @@ How it was run:
 
 | # | What happened | Result |
 |---|---|---|
-| 0 | At `053a45cef` and later (0.3.52), the window stayed blank at start: only its frame and the Help menu ([01](../screenshots/desktop-windows-2026-12/01-blank-window.png)). Finding 1. With the fix, it opens the connect screen and then the hub's page ([20](../screenshots/desktop-windows-2026-12/20-fixed-build.png)). | no, fixed in review |
+| 0 | On debug builds from `053a45cef` on, the window stayed blank at start: only its frame and the Help menu ([01](../screenshots/desktop-windows-2026-12/01-blank-window.png)). Finding 1. With the fix, it opens the connect screen and then the hub's page ([20](../screenshots/desktop-windows-2026-12/20-fixed-build.png)). | no, fixed in review |
 | 10a | In the Shell agent's terminal, <kbd>Ctrl</kbd>+click on `https://example.org/…` opened it in the default browser, and the app stayed on the hub's page ([02](../screenshots/desktop-windows-2026-12/02-terminal-link.png)). A plain click does nothing, by design (`terminal/renderer.ts`). | ok |
 | 10b | A link in the fake agent's reply, clicked: the browser came to the front with that page; the app stayed where it was ([03](../screenshots/desktop-windows-2026-12/03-chat-link.png)). | ok |
 | 10c | Settings → Agents, a card's Repository link: the project's page opened in the browser ([04](../screenshots/desktop-windows-2026-12/04-settings-link.png)). | ok |
-| 10d | The page itself tried to leave several times, and the window stayed on the hub's page each time ([05](../screenshots/desktop-windows-2026-12/05-after-navigations.png)). It tried by setting `location` to a web address, a `file:` path, the hub under `localhost`, and the hub's own port without the tunnel, and by posting a form to a web address. `window.open` went to the browser and made no window. | ok |
+| 10d | The page itself tried to leave several times, and the window stayed on the hub's page each time ([05](../screenshots/desktop-windows-2026-12/05-after-navigations.png)). It tried by setting `location` to a web address, a `file:` path, the hub under `localhost`, and the hub's own port without the tunnel, and by posting a form to a web address. `window.open` went to the browser and made no window. The same held on the build with the reworked fix. | ok |
 
 ## Terminal
 
@@ -69,11 +69,11 @@ How it was run:
 
 | # | What happened | Result |
 |---|---|---|
-| 16–18 | Not tried. The switch **Settings → App notifications → Show notifications** turns on and shows its two kinds ([19](../screenshots/desktop-windows-2026-12/19-app-notifications.png)). But notifications are off for the whole system on this PC (`PushNotifications\ToastEnabled = 0`). Set to 1 for a few minutes with the person's OK, Windows still reported the sender as `DisabledForUser`, so no notification could show; the value was set back to 0. Windows takes that switch from its own Settings page (or at the next sign-in), not from the registry while running. Also, a build run from `target\debug` posts its notifications as Windows PowerShell's app id (the notification plugin does so for `target\debug` and `target\release`); an installed build uses its own identifier. To be tried with notifications on, by the person or at the next run. | open |
+| 16–18 | Not tried. The switch **Settings → App notifications → Show notifications** turns on and shows its two kinds ([19](../screenshots/desktop-windows-2026-12/19-app-notifications.png)). But notifications are off for the whole system on this PC (`PushNotifications\ToastEnabled = 0`). Set to 1 for a few minutes with the person's OK, Windows still reported the sender as `DisabledForUser`, so no notification could show; the value was set back to 0. The switch on Windows' own Settings page was not used. Also, a build run from `target\debug` posts its notifications as Windows PowerShell's app id: the notification plugin sets the app's own identifier only outside `target\debug` and `target\release`, and notify-rust then falls back to `Toast::POWERSHELL_APP_ID`. An installed build uses its own identifier. To be tried with notifications on, by the person or at the next run. | open |
 
 ## Findings
 
-1. **The window stays blank at start on Windows (0.3.52).**
+1. **The window stays blank at start on Windows.** Seen on debug builds from `053a45cef` on; the installed 0.3.52 was not tried.
    - Since `053a45cef` (t-832), the window keeps the address it reports when it is made as the app's own origin.
    - WebView2 reports `about:blank` at that point, so the shell's own screen (`http://tauri.localhost/`) was refused as a navigation.
      The window stayed empty.
