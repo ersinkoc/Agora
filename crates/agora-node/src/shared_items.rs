@@ -2497,7 +2497,10 @@ mod tests {
                     if e.file_type().is_ok_and(|t| t.is_dir()) {
                         walk(base, &p, out);
                     } else {
-                        out.push(p.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+                        // Joined with `/` on every system, so the list reads the same on Windows.
+                        let rel = p.strip_prefix(base).unwrap();
+                        let parts: Vec<_> = rel.iter().map(|c| c.to_string_lossy()).collect();
+                        out.push(parts.join("/"));
                     }
                 }
             }
