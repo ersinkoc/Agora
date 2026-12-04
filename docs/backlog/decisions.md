@@ -23,6 +23,12 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   open questions in the ADR: may a notice name an agent (proposed: no); a mute per plugin (proposed: yes). Options: (a) approve as
   proposed (recommended); (b) defer P3. Unblocks roadmap M5.4 P3.
 
+- **ADR-0069 Amendment B (Proposed 2026-12-04, #1262 part 2): a kind found in a common folder the node does not look in says
+  where.** `AgentKind.found_outside` (field 11, capability `kinds.found_outside`): when a kind is not installed, the first folder of a
+  fixed per-OS list (`~/.local/bin`, `~/.cargo/bin`, ...) that holds its program but is not on the node's PATH, home-relative; the
+  node's PATH is never sent. The window then says to run `agora service install` again from a terminal where the program runs.
+  Options: (a) approve (recommended: additive, old nodes fall back); (b) keep today's sentence. Unblocks the #1262 part 2 follow-up.
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
