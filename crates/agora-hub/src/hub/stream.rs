@@ -1,6 +1,7 @@
 //! The fleet view, keeping boards in the store, and publishing, replaying and subscribing to events.
 
 use super::*;
+use agora_protocol::{Error, ErrorCode};
 
 impl Hub {
     /// ADR-0112: `fleet_status`, answered for a solo hub, or a team hub whose owner turned it on; refused `board.not_allowed`
@@ -56,13 +57,14 @@ impl Hub {
         g: &mut Inner,
         project: &str,
         now_ms: u64,
-    ) -> (String, Vec<crate::board::Notice>) {
+    ) -> Result<(String, Vec<crate::board::Notice>), Error> {
+        let unavailable = || Error::new(ErrorCode::BoardUnavailable).with("project_id", project);
         let key = format!("board.{project}");
         if self.boards.has(project) {
-            return (key, Vec::new());
+            return Ok((key, Vec::new()));
         }
         let mut parts = Vec::new();
-        if let Ok(Some(bytes)) = self.store.setting(&key) {
+        if let Some(bytes) = self.store.setting(&key).map_err(|_| unavailable())? {
             parts.push(bytes);
         }
         let own = parts.first().cloned();
@@ -78,18 +80,39 @@ impl Hub {
         let mut merged = Vec::new();
         for spelling in spellings {
             let marker = format!("board-merged.{spelling}");
-            if !matches!(self.store.setting(&marker), Ok(None)) {
+            if self
+                .store
+                .setting(&marker)
+                .map_err(|_| unavailable())?
+                .is_some()
+            {
                 continue;
             }
-            if let Ok(Some(bytes)) = self.store.setting(&format!("board.{spelling}")) {
+            if let Some(bytes) = self
+                .store
+                .setting(&format!("board.{spelling}"))
+                .map_err(|_| unavailable())?
+            {
                 parts.push(bytes);
                 merged.push(marker);
             }
         }
         let runs = BoardRuns::for_project(g, project);
         let Some(first) = parts.first() else {
-            return (key, Vec::new());
+            return Ok((key, Vec::new()));
         };
+        // Merging may skip a damaged legacy spelling. It must not replace the canonical board
+        // when even that board's header could not be read.
+        if !merged.is_empty() && own.is_some() {
+            let header: serde_json::Value =
+                serde_json::from_slice(first).map_err(|_| unavailable())?;
+            if header["next"].as_u64().is_none()
+                || !header["tasks"].is_array()
+                || !header["leases"].is_array()
+            {
+                return Err(unavailable());
+            }
+        }
         let merged_board = (!merged.is_empty()).then(|| {
             self.boards
                 .merge_snapshots(&parts, now_ms, |a| runs_in(&g.view, a, project))
@@ -103,8 +126,11 @@ impl Hub {
             runs.retained.clone(),
             &g.view.node_starts,
         );
+        if !self.boards.has(project) {
+            return Err(unavailable());
+        }
         if !did_merge && restore_notices.is_empty() {
-            return (key, Vec::new());
+            return Ok((key, Vec::new()));
         }
         let (restated, linked, merge_notices) = merged_board
             .map(|m| (m.restated, m.linked, m.notices))
@@ -181,9 +207,12 @@ impl Hub {
                     }
                 }
             }
-            return (key, Vec::new());
+            if !self.boards.has(project) {
+                return Err(unavailable());
+            }
+            return Ok((key, Vec::new()));
         }
-        (key, notices)
+        Ok((key, notices))
     }
 
     /// Stores `project`'s board under `key` with the hub's events `bodies` and the further `settings`, in one transaction, and

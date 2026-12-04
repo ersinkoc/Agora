@@ -14,6 +14,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   few seconds, and identify the requesting client or reconnect pattern before changing polling or audit behavior. The live cause is
   unconfirmed.
 
+- **Recover one damaged shared board** (t-942). A rejected saved board stays unavailable and the hub keeps its bytes. Provide an
+  owner action to export that record for recovery and explicitly start a fresh board for the project without restoring the rest of the hub.
+
 - **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). Repeated local task upserts and removals can
   cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
   or a longer interval may be needed when many older windows are open.

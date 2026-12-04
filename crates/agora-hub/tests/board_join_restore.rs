@@ -393,3 +393,62 @@ fn joins_preserve_saved_tasks_dependencies_and_live_leases_without_reloading_ini
             .any(|lease| lease["holder"] == "alpha/a" && lease["path"] == "README.md"));
     }
 }
+
+#[test]
+fn a_rejected_saved_board_is_not_overwritten_by_the_first_write() {
+    fn connected_hub() -> Hub {
+        let store = SqliteStore::open_in_memory().unwrap();
+        for event in events() {
+            store
+                .append(
+                    &event.producer_id,
+                    event.seq,
+                    event.at_ms,
+                    &event.encode_to_vec(),
+                )
+                .unwrap();
+        }
+        let hub = Hub::open(store).unwrap();
+        for node in ["alpha", "beta"] {
+            hub.node_link_opened(node, Vec::new(), 2000).unwrap();
+        }
+        for node in ["alpha", "beta"] {
+            hub.board_join_settled(node, "p");
+        }
+        hub
+    }
+    let create = v1::BoardCall {
+        from_agent: "a".into(),
+        project_id: "p".into(),
+        tool: "task_create".into(),
+        arguments_json: json!({"title": "new task", "detail": ""}).to_string(),
+        ..Default::default()
+    };
+    let control = connected_hub();
+    assert!(matches!(
+        control.board_call("alpha", &create, 2002).verdict,
+        Verdict::Done {
+            is_error: false,
+            ..
+        }
+    ));
+
+    let hub = connected_hub();
+    let saved = json!({
+        "next": 2,
+        "tasks": [
+            {"id": "t-1", "title": "saved task", "detail": "", "depends_on": [], "done": false, "fields": [256]}
+        ],
+        "leases": []
+    })
+    .to_string()
+    .into_bytes();
+    hub.store().set_setting("board.p", &saved).unwrap();
+    let verdict = hub.board_call("alpha", &create, 2002).verdict;
+
+    assert_eq!(hub.store().setting("board.p").unwrap(), Some(saved));
+    assert!(matches!(
+        verdict,
+        Verdict::Invalid(error) if error.code == agora_protocol::ErrorCode::BoardUnavailable
+    ));
+}

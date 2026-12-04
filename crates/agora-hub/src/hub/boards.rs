@@ -222,7 +222,9 @@ impl Hub {
             && g.view.review_projects.contains(project)
             && self.router.has_capability(source, BOARD_JOIN_V2)
         {
-            let (board_key, notices) = self.restore_board(&mut g, project, now_ms);
+            let (board_key, notices) = self
+                .restore_board(&mut g, project, now_ms)
+                .map_err(|error| StoreError(error.code.as_str().into()))?;
             for notice in &notices {
                 crate::server::board_notice(self, notice);
             }
@@ -321,7 +323,9 @@ impl Hub {
         now_ms: u64,
     ) -> Vec<crate::board::Notice> {
         let mut g = self.lock();
-        let (key, mut notices) = self.restore_board(&mut g, project, now_ms);
+        let Ok((key, mut notices)) = self.restore_board(&mut g, project, now_ms) else {
+            return Vec::new();
+        };
         let mut changes =
             self.board_run_changes(&g, project, BoardRuns::for_project(&g, project), now_ms);
         g.board_restarts.remove(project);
@@ -410,7 +414,14 @@ impl Hub {
         {
             return crate::board::subtasks_unavailable(project);
         }
-        let (key, notices) = self.restore_board(&mut g, project, now_ms);
+        let (key, notices) = match self.restore_board(&mut g, project, now_ms) {
+            Ok(restored) => restored,
+            Err(error) => {
+                let mut answer = refused();
+                answer.verdict = crate::board::Verdict::Invalid(error);
+                return answer;
+            }
+        };
         if self
             .reconcile_board_runs(&mut g, project, &key, now_ms)
             .is_err()

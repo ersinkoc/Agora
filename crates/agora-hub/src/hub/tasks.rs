@@ -519,7 +519,9 @@ impl Hub {
         if !still_current(g) {
             return Ok(None);
         }
-        let (key, notices) = self.restore_board(g, project, now_ms);
+        let (key, notices) = self
+            .restore_board(g, project, now_ms)
+            .map_err(|error| StoreError(error.code.as_str().into()))?;
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
@@ -559,7 +561,7 @@ impl Hub {
         let project = agora_core::fold_project_id(&read.project_id);
         let mut g = self.lock();
         Self::review_available(&g, &project, &read.task_id, read.report_revision)?;
-        let (_, notices) = self.restore_board(&mut g, &project, now_ms);
+        let (_, notices) = self.restore_board(&mut g, &project, now_ms)?;
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
@@ -587,7 +589,7 @@ impl Hub {
         Self::review_available(&g, &project, &decision.task_id, decision.report_revision)?;
         let internal = || Error::new(ErrorCode::Internal).with("incident_id", "board.review");
         self.write_unrecorded(&mut g).map_err(|_| internal())?;
-        let (key, notices) = self.restore_board(&mut g, &project, now_ms);
+        let (key, notices) = self.restore_board(&mut g, &project, now_ms)?;
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
@@ -766,7 +768,7 @@ impl Hub {
         );
         let internal =
             || Error::new(ErrorCode::Internal).with("incident_id", "github.investigation");
-        let (board_key, notices) = self.restore_board(&mut guard, &project, now_ms);
+        let (board_key, notices) = self.restore_board(&mut guard, &project, now_ms)?;
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }

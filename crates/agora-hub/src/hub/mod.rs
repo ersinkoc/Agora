@@ -1381,7 +1381,9 @@ impl Hub {
     pub(crate) fn github_investigation_ready(&self, project: &str, now_ms: u64) -> bool {
         let mut guard = self.lock();
         // A persisted shared board can still own tasks while only one machine is online.
-        let (_, notices) = self.restore_board(&mut guard, project, now_ms);
+        let Ok((_, notices)) = self.restore_board(&mut guard, project, now_ms) else {
+            return false;
+        };
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
