@@ -134,13 +134,17 @@ pub fn identity(peer_certs: Option<&[CertificateDer<'_>]>) -> Option<NodeIdentit
 }
 
 /// [`identity`], telling a certificate of `previous_ca_pem` (the CA before a takeover, which the acceptor trusts for a while) from one
-/// of this hub's own CA, by its signature.
+/// of this hub's own CA, by its signature. Only a lone leaf names anyone (t-1143): an Agora CA signs leaves only and a node sends its
+/// leaf alone, while the verifier would also take a path through intermediates the client sends (a root's own path length does not
+/// bind it), and the leaf's signature would then not show which root the path ends at.
 pub fn identity_with(
     peer_certs: Option<&[CertificateDer<'_>]>,
     previous_ca_pem: Option<&str>,
 ) -> Option<NodeIdentity> {
     use sha2::{Digest, Sha256};
-    let der = peer_certs?.first()?;
+    let [der] = peer_certs? else {
+        return None;
+    };
     let (_, cert) = x509_parser::parse_x509_certificate(der).ok()?;
     let key_hash: [u8; 32] =
         Sha256::digest(cert.public_key().subject_public_key.data.as_ref()).into();
@@ -317,5 +321,50 @@ mod tests {
                 .from_previous_ca
         );
         assert!(!identity(Some(&der)).unwrap().from_previous_ca);
+    }
+
+    /// t-1143: the client verifier builds a path through the intermediates a client sends and does not apply a root's own path
+    /// length, so the holder of the previous CA's key can sign an intermediate and a leaf under it. Classified by the leaf's own
+    /// signature, that leaf would pass for one of this hub's own CA (`admits` would check its serial only); it has no identity.
+    #[test]
+    fn a_chain_through_an_intermediate_has_no_identity() {
+        use rcgen::{
+            BasicConstraints, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer,
+            KeyPair, KeyUsagePurpose,
+        };
+        let old = Ca::generate("old").unwrap();
+        let old_key = KeyPair::from_pem(&old.key_pem()).unwrap();
+        let inter_key = KeyPair::generate().unwrap();
+        let mut p = CertificateParams::default();
+        p.distinguished_name
+            .push(DnType::CommonName, "intermediate");
+        p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        p.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        let inter = p
+            .signed_by(
+                &inter_key,
+                &Issuer::from_ca_cert_pem(old.cert_pem(), &old_key).unwrap(),
+            )
+            .unwrap()
+            .pem();
+        let mut p = CertificateParams::default();
+        p.distinguished_name.push(DnType::CommonName, "laptop");
+        p.is_ca = IsCa::ExplicitNoCa;
+        p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let leaf = p
+            .signed_by(
+                &KeyPair::generate().unwrap(),
+                &Issuer::from_ca_cert_pem(&inter, &inter_key).unwrap(),
+            )
+            .unwrap()
+            .pem();
+        let chain: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_slice_iter(format!("{leaf}{inter}").as_bytes())
+                .collect::<Result<_, _>>()
+                .unwrap();
+        assert_eq!(identity_with(Some(&chain), Some(old.cert_pem())), None);
+        assert_eq!(identity(Some(&chain)), None);
+        // The leaf alone (as every node sends it) still names its holder.
+        assert!(identity_with(Some(&chain[..1]), Some(old.cert_pem())).is_some());
     }
 }

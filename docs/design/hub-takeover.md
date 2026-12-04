@@ -208,7 +208,11 @@ until the person opens the new one (ADR-0086 section 5, stated there).
   hub's own and let in by its serial alone, while a hub started inside the window still held that root.) The TLS layer drops the
   root too when the window ends: a hub started after it never loads it, and a running hub's certificate round runs at the window's
   end and puts in a certificate whose acceptor trusts only its own CA (`Leaf::forget_previous_ca_if_ended`); a renewal after that
-  never brings it back.
+  never brings it back. Only a client that sends its leaf alone is named (t-1143): the TLS layer would also take a path through
+  intermediates the client sends, and a root's own path length (an Agora CA is `pathlen:0`) does not bind it. So the holder of the
+  CA before could sign an intermediate and, under it, a leaf whose own signature is not that CA's. Taken as one of the hub's own
+  CA, such a leaf would be let in by its serial alone. A chain with more than the leaf now has no identity (a node sends its leaf
+  alone).
 - **The takeover record.** `hub_record::check_takeover` and `Hub::take_over` make the next epoch's record the one in force, keep
   the CA before, and write `hub.takeover[epoch=N]` to the audit trail. `agora hub takeover` uses them.
 
