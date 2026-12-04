@@ -331,6 +331,93 @@ pub fn may_start(open: &Open) -> bool {
     !matches!(open, Open::Held(..))
 }
 
+/// The sessions the node's agents hold, from its running terminal agents `(agent, session)` and the ledger's interrupted entries
+/// `(agent, session, its process still runs)`. A running holder wins over an interrupted one of the same session; an empty session
+/// holds nothing.
+pub fn held_by(
+    running: impl IntoIterator<Item = (String, String)>,
+    interrupted: impl IntoIterator<Item = (String, String, bool)>,
+) -> std::collections::HashMap<String, (Held, String)> {
+    let mut held = std::collections::HashMap::new();
+    for (agent, session, still) in interrupted {
+        if !session.is_empty() {
+            let how = if still {
+                Held::StillRunning
+            } else {
+                Held::Interrupted
+            };
+            held.insert(session, (how, agent));
+        }
+    }
+    for (agent, session) in running {
+        if !session.is_empty() {
+            held.insert(session, (Held::Running, agent));
+        }
+    }
+    held
+}
+
+/// The listed sessions as an `AgentSessionsResult` sends them, each with its open state at `now_ms`.
+pub fn wire(
+    listed: Vec<Listed>,
+    held: &std::collections::HashMap<String, (Held, String)>,
+    now_ms: u64,
+) -> Vec<agora_protocol::v1::NativeSession> {
+    use agora_protocol::v1::NativeSessionOpenState as S;
+    listed
+        .into_iter()
+        .map(|l| {
+            let (state, agent) = match open_state(&l.id, l.updated_at_ms, held, now_ms) {
+                Open::None => (S::None, String::new()),
+                Open::Recent => (S::Recent, String::new()),
+                Open::Held(Held::Running, a) => (S::Running, a),
+                Open::Held(Held::Interrupted, a) => (S::Interrupted, a),
+                Open::Held(Held::StillRunning, a) => (S::StillRunning, a),
+            };
+            agora_protocol::v1::NativeSession {
+                session_id: l.id,
+                started_at_ms: l.started_at_ms,
+                updated_at_ms: l.updated_at_ms,
+                size_bytes: l.size_bytes,
+                title: l.title,
+                open_state: state as i32,
+                open_agent_id: agent,
+            }
+        })
+        .collect()
+}
+
+/// Why a picked session is not started (ADR-0154 decision 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickRefused {
+    /// The kind's own list for this folder (and account) does not have it now: `agent.session_not_found`.
+    NotFound,
+    /// An agent of the node holds it (this one): `agent.session_in_use`.
+    InUse(String),
+}
+
+/// Checks a picked session at launch time: it must be in the kind's own list for `folder` now, and no agent of the node may hold it.
+/// Never a fallback to a new session.
+pub fn check_pick(
+    src: &Source,
+    folder: &Path,
+    session: &str,
+    held: &std::collections::HashMap<String, (Held, String)>,
+    now_ms: u64,
+) -> Result<Listed, PickRefused> {
+    if !crate::session_files::argv_safe(session) {
+        return Err(PickRefused::NotFound);
+    }
+    let found = list(src, folder, Some(session))
+        .into_iter()
+        .find(|l| l.id == session)
+        .ok_or(PickRefused::NotFound)?;
+    match open_state(session, found.updated_at_ms, held, now_ms) {
+        Open::Held(_, agent) => Err(PickRefused::InUse(agent)),
+        _ => Ok(found),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -631,5 +718,159 @@ title_skip = ["<"]
             glob: &glob,
         };
         assert!(list_until(&src, work.path(), None, Instant::now()).is_empty());
+    }
+
+    #[test]
+    fn a_pick_is_started_only_when_listed_here_now_and_held_by_no_agent() {
+        use agora_protocol::v1::NativeSessionOpenState as S;
+        let home = tmp();
+        let work = tmp();
+        let other = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let o = other.path().to_string_lossy().to_string();
+        let proj = home.path().join(".k/projects/x");
+        let [a, b, c, d] = [
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            "33333333-3333-4333-8333-333333333333",
+            "44444444-4444-4444-8444-444444444444",
+        ];
+        for (name, id, cwd) in [("a", a, &w), ("b", b, &w), ("c", c, &w), ("d", d, &o)] {
+            let f = write(
+                &proj,
+                &format!("{name}.jsonl"),
+                &[user(cwd, id, name, false)],
+            );
+            touch(&f, 600);
+        }
+        let m = manifest();
+        let spec = m.sessions.as_ref().expect("sessions");
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        // agent-1 runs b; agent-2 was interrupted holding c; agent-3 was interrupted on b too, but the running one wins.
+        let held = held_by(
+            [
+                ("agent-1".to_string(), b.to_string()),
+                ("agent-9".into(), String::new()),
+            ],
+            [
+                ("agent-2".to_string(), c.to_string(), false),
+                ("agent-3".into(), b.into(), true),
+                ("agent-4".into(), String::new(), false),
+            ],
+        );
+        assert_eq!(held.len(), 2, "an empty session holds nothing");
+        let now = millis(SystemTime::now());
+        assert_eq!(
+            check_pick(&src, work.path(), a, &held, now).map(|l| l.id),
+            Ok(a.to_string())
+        );
+        assert_eq!(
+            check_pick(&src, work.path(), b, &held, now),
+            Err(PickRefused::InUse("agent-1".into()))
+        );
+        assert_eq!(
+            check_pick(&src, work.path(), c, &held, now),
+            Err(PickRefused::InUse("agent-2".into())),
+            "an interrupted holder is resumed, never doubled"
+        );
+        assert_eq!(
+            check_pick(&src, work.path(), d, &held, now),
+            Err(PickRefused::NotFound),
+            "another folder's session"
+        );
+        for bad in ["-rf", "", "55555555-5555-4555-8555-555555555555", "a b"] {
+            assert_eq!(
+                check_pick(&src, work.path(), bad, &held, now),
+                Err(PickRefused::NotFound),
+                "{bad:?}"
+            );
+        }
+        let sent = wire(list(&src, work.path(), None), &held, now);
+        let states: Vec<(&str, i32, &str)> = sent
+            .iter()
+            .map(|n| {
+                (
+                    n.session_id.as_str(),
+                    n.open_state,
+                    n.open_agent_id.as_str(),
+                )
+            })
+            .collect();
+        let mut states = states;
+        states.sort();
+        assert_eq!(
+            states,
+            [
+                (a, S::None as i32, ""),
+                (b, S::Running as i32, "agent-1"),
+                (c, S::Interrupted as i32, "agent-2"),
+            ]
+        );
+        let still = held_by(Vec::new(), [("agent-5".to_string(), a.to_string(), true)]);
+        let sent = wire(list(&src, work.path(), Some(a)), &still, now);
+        assert_eq!(
+            (sent[0].open_state, sent[0].open_agent_id.as_str()),
+            (S::StillRunning as i32, "agent-5")
+        );
+        let sent = wire(
+            list(&src, work.path(), Some(a)),
+            &Default::default(),
+            now + 1_000_000,
+        );
+        assert_eq!(sent[0].open_state, S::None as i32);
+        assert_eq!(sent[0].title, "a");
+    }
+
+    /// F2455 (regression test by agent-182): a session file replaced by a FIFO after the glob was expanded reaches `read_head`, which
+    /// must give `None` at once and never wait for a writer. The listing alone drops FIFOs earlier, so this calls `read_head` itself.
+    #[cfg(unix)]
+    #[test]
+    fn read_head_never_waits_on_a_fifo() {
+        let home = tmp();
+        let work = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let store = home.path().join(".k/projects/x");
+        let a = "11111111-1111-4111-8111-111111111111";
+        let plain = write(&store, "a.jsonl", &[user(&w, a, "plain title", false)]);
+        let fifo = store.join("f.jsonl");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        assert!(made.is_ok_and(|s| s.success()), "mkfifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (h, wd, f) = (
+            home.path().to_path_buf(),
+            work.path().to_path_buf(),
+            fifo.clone(),
+        );
+        std::thread::spawn(move || {
+            let m = manifest();
+            let spec = m.sessions.as_ref().unwrap();
+            let glob = spec.expanded_glob(&h.to_string_lossy(), None).unwrap();
+            let src = Source {
+                spec,
+                reply: m.reply.as_ref(),
+                glob: &glob,
+            };
+            let _ = tx.send(read_head(&plain, &src, &wd, &wd).map(|r| r.0));
+            let _ = tx.send(read_head(&f, &src, &wd, &wd).map(|r| r.0));
+        });
+        let wait = Duration::from_secs(10);
+        assert_eq!(
+            rx.recv_timeout(wait).ok().flatten().as_deref(),
+            Some(a),
+            "a plain file is read"
+        );
+        let got = rx.recv_timeout(wait);
+        if got.is_err() {
+            // Free the blocked reader so the test process can end.
+            let _ = std::fs::OpenOptions::new().write(true).open(&fifo);
+        }
+        assert_eq!(got.ok(), Some(None), "a FIFO gives None at once");
     }
 }
