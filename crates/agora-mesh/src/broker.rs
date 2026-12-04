@@ -350,8 +350,6 @@ pub struct Unread {
     pub newest: u64,
     /// When the oldest unread message was posted (`at_ms`).
     pub oldest_at_ms: u64,
-    /// Who sent them, each once, oldest first, as the node or hub named them (`provenance.from`).
-    pub senders: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1691,18 +1689,10 @@ impl Mesh {
             return None;
         }
         items.sort_unstable_by_key(|(n, _)| *n);
-        let mut senders: Vec<String> = Vec::new();
-        for (_, m) in &items {
-            let from = m.provenance.from.as_str();
-            if !senders.iter().any(|s| s == from) {
-                senders.push(from.to_string());
-            }
-        }
         Some(Unread {
             count: items.len(),
             newest: items.last().map_or(0, |(n, _)| *n),
             oldest_at_ms: items.first().map_or(0, |(_, m)| m.at_ms),
-            senders,
         })
     }
 
@@ -4613,7 +4603,7 @@ mod tests {
     }
 
     /// ADR-0147: what counts as unread: direct messages, `#project` posts and asks above the read mark, never presence notices or the
-    /// agent's own; senders each once, oldest first; reading a page moves the mark past every item on it.
+    /// agent's own. Reading a page moves the mark past every item on it.
     #[test]
     fn unread_counts_messages_above_the_read_mark() {
         let mut m = Mesh::new(Limits::default());
@@ -4630,7 +4620,6 @@ mod tests {
             .unwrap();
         let u = m.unread(&id("a")).unwrap();
         assert_eq!(u.count, 3);
-        assert_eq!(u.senders, vec!["b".to_string(), "c".to_string()]);
         assert_eq!(u.oldest_at_ms, 10);
         // The sender's own #p post is not unread for it.
         assert_eq!(m.unread(&id("c")), None);
@@ -4638,6 +4627,7 @@ mod tests {
         // A page moves the mark past its last item only (a's inbox: two presence notices, then the three messages).
         let page = m.inbox(&id("a"), None, 3).unwrap();
         assert_eq!(page[2].body, "one");
+        assert_eq!(page[2].provenance.from, id("b"));
         m.mark_read_upto(&id("a"), inbox_message_number(&page[2].id).unwrap());
         let u = m.unread(&id("a")).unwrap();
         assert_eq!((u.count, u.oldest_at_ms), (2, 20));
@@ -4665,7 +4655,7 @@ mod tests {
         assert_eq!(m.unread(&id("a")).map(|u| u.count), Some(2));
         assert!(matches!(m.ask_status(&ask, 30), AskStatus::Answered { .. }));
         let u = m.unread(&id("a")).unwrap();
-        assert_eq!((u.count, u.senders), (1, vec!["d".to_string()]));
+        assert_eq!((u.count, u.oldest_at_ms), (1, 5));
         assert_eq!(m.read_mark(&id("a")), Some(0), "the mark did not jump");
     }
 

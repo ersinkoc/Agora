@@ -10,9 +10,8 @@ proposal left open was settled so:
 - An `ask`'s answer counts as read on its own, without moving the mark: an older message the agent was never handed stays unread.
 - Unread counts `message`, `ask`, `reply`, `handoff` and `task_accepted` items; a `presence` or `delivery_failed` notice does not (every
   agent joining or leaving a project would otherwise prompt every idle agent there).
-- The ids are joined with ", ", the rest is "and K more"; a sender id longer than 64 bytes or not of the shape the node or the hub
-  gives (`[A-Za-z0-9][A-Za-z0-9._-]*`, optionally after one `<node>/` of the same shape) is counted among the more, never written
-  ("K agent(s)" when none is plain).
+- F2407 (2026-12-04): both delivery paths format the unread count in the same fixed English notice. Sender identities and message
+  content stay in the inbox.
 - The audit record is the node's own owner-only file `<data>/mesh-notices.log` (a new event would be a schema change), one line per
   try. A notice typed but not entered (the box did not show exactly it) is `skipped`, as one never typed.
 - The grace after a notice: new messages wait their own 20 s before the next notice; the 5-minute repeat for the same messages needs
@@ -62,9 +61,8 @@ folder name; that is fixed in 32f4368a1.
    - the oldest unread message is at least 20 s old, so a quick exchange is not interrupted;
    - no notice went to this run in the last 5 minutes, unless messages arrived since the last one.
    The notice is exactly this text, in English, which every agent reads:
-   `[Agora] N new message(s) for you from agents on this project (from: <ids>). Read them with the agora-mesh inbox tool.`
-   `<ids>` are at most three sender agent ids, as the node or hub assigned them, with "and K more" after them. No message body,
-   subject, reference or path is ever part of it.
+   `[Agora] N new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.`
+   The node formats the unread count for `N`. The agent receives sender identities and message content through the scoped inbox.
 
 3. **Delivery uses the existing careful paths only.**
    - A structured agent (ACP or adapter) gets the notice as an ordinary prompt between turns, the same path as `AgentPrompt`.
@@ -112,11 +110,11 @@ folder name; that is fixed in 32f4368a1.
 ## Verification (when built)
 
 All of it uses `agora-fake-agent`:
-- A structured fake agent idle with two unread messages gets exactly one notice, with the right count and sender ids and no body text.
+- A structured fake agent idle with two unread messages gets exactly one count-only notice.
 - No notice goes out while the agent works, needs you, is in `inbox_wait`, or is inside the 20 s grace.
 - A second notice comes only after new messages arrive, or 5 minutes later.
-- A terminal fake agent with ready and typed rules gets the notice typed and entered. With a dialog on screen nothing is typed. With
-  foreign keys in the box no Enter is sent.
+- A terminal fake agent with ready and typed rules gets the count-only notice typed and entered. With a dialog on screen nothing is
+  typed. With foreign keys in the box no Enter is sent.
 - `mesh.tell_idle = false` stops all notices.
 - The read mark survives a node restart and a resume.
 - A message body holding control characters or an approval-like text never reaches the agent's input.

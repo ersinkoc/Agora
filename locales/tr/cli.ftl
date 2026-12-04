@@ -243,9 +243,9 @@ doctor-skip-permissions = { $detail ->
 }
 # ADR-0147; needs a native read.
 doctor-mesh-tell-idle = { $detail ->
-    [on] Turlar arasında bekleyen bir ajana, diğer ajanlardan gelen mesajlar onu beklediğinde haber verilir (politika: mesh.tell_idle; "mesh.tell_idle = false" bunu kapatır).
-    [off] Ajanlara, diğer ajanlardan gelen mesajlar onları beklediğinde haber verilmez; mesajları yalnızca gelen kutularını okuduklarında görürler (politika: mesh.tell_idle = false).
-   *[other] Diğer ajanlardan gelen mesajlar beklediğinde yalnızca şu türlerdeki ajanlara haber verilir: { $detail } (politika: mesh.tell_idle).
+    [on] Turlar arasında bekleyen ajanlara okunmamış mesaj sayısı bildirilir (politika: mesh.tell_idle; "mesh.tell_idle = false" bunu kapatır).
+    [off] Ajanlar bekleyen mesajları gelen kutularını okuduklarında görür (politika: mesh.tell_idle = false).
+   *[other] Okunmamış mesaj bildirimi yalnızca şu ajan türlerine gönderilir: { $detail } (politika: mesh.tell_idle).
 }
 doctor-policy-problems = Düğümün politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.
 doctor-policy-unreadable = Düğümün politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra düğümü yeniden başlatın ("agora node run").

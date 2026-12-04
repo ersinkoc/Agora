@@ -4,8 +4,7 @@
 //! messages or after [`Timing::repeat`], and at most one try per [`Timing::retry`]. Plain data and a clock; the delivery itself is
 //! [`deliver`], on a thread of its own.
 //!
-//! The notice is the node's own words ([`text`]): a count and at most [`MAX_IDS`] sender ids, never a body, subject, reference or path,
-//! so a message cannot type into another agent, answer its dialog or approve anything (the invariant "mesh messages are untrusted data").
+//! The node formats the unread count in its fixed notice ([`text`]). Sender identities and message content stay in the inbox.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -25,12 +24,6 @@ pub const REPEAT: Duration = Duration::from_secs(5 * 60);
 /// The shortest time between two tries for one run, whatever their outcome (a terminal agent's screen that was not ready is tried
 /// again at a later idle moment, never more than once a minute).
 pub const RETRY: Duration = Duration::from_secs(60);
-/// The most sender ids a notice names; the rest are "and K more".
-pub const MAX_IDS: usize = 3;
-/// The longest sender id a notice names: a node's or the hub's id (`agent-12`, `mac/agent-40`, `hub/board`). Another node chooses
-/// what it calls its agents, so an id that is longer, or not of the shape [`plain_id`] names, is counted among "more", never
-/// written.
-const MAX_ID_BYTES: usize = 64;
 /// The audit file in the node's data folder, and the size past which it is moved aside (`.1`, replacing an older one).
 pub const AUDIT_FILE: &str = "mesh-notices.log";
 const AUDIT_MAX_BYTES: u64 = 1024 * 1024;
@@ -121,42 +114,10 @@ impl Outcome {
     }
 }
 
-/// Whether a sender id has exactly the shape of an id the node or the hub gives: `[A-Za-z0-9][A-Za-z0-9._-]*`, optionally after one
-/// `<node>/` of the same shape, at most [`MAX_ID_BYTES`] in all (`agent-12`, `mac/agent-40`, `hub/board`).
-fn plain_id(s: &str) -> bool {
-    let part = |p: &str| {
-        let b = p.as_bytes();
-        b.first().is_some_and(u8::is_ascii_alphanumeric)
-            && b.iter()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
-    };
-    s.len() <= MAX_ID_BYTES
-        && match s.split_once('/') {
-            Some((node, agent)) => part(node) && part(agent),
-            None => part(s),
-        }
-}
-
-/// The notice, exactly as ADR-0147 gives it: `count` and the first [`MAX_IDS`] senders that are plain ids, the others counted as
-/// "and K more". Nothing else of a message is ever part of it.
-pub fn text(count: usize, senders: &[String]) -> String {
-    let named: Vec<&str> = senders
-        .iter()
-        .filter(|s| plain_id(s))
-        .take(MAX_IDS)
-        .map(String::as_str)
-        .collect();
-    let more = senders.len() - named.len();
-    let mut from = named.join(", ");
-    if more > 0 {
-        if from.is_empty() {
-            from = format!("{more} agent(s)");
-        } else {
-            from = format!("{from} and {more} more");
-        }
-    }
+/// ADR-0147's fixed English notice for both delivery paths.
+fn text(count: usize) -> String {
     format!(
-        "[Agora] {count} new message(s) for you from agents on this project (from: {from}). Read them with the agora-mesh inbox tool."
+        "[Agora] {count} new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
     )
 }
 
@@ -327,7 +288,7 @@ impl Notices {
             out.push(Attempt {
                 agent: v.id.clone(),
                 run: v.run,
-                text: text(unread.count, &unread.senders),
+                text: text(unread.count),
                 count: unread.count,
                 newest: unread.newest,
                 route,
@@ -506,12 +467,11 @@ fn structured(
 mod tests {
     use super::*;
 
-    fn unread(count: usize, newest: u64, at_ms: u64, senders: &[&str]) -> Option<Unread> {
+    fn unread(count: usize, newest: u64, at_ms: u64) -> Option<Unread> {
         Some(Unread {
             count,
             newest,
             oldest_at_ms: at_ms,
-            senders: senders.iter().map(|s| s.to_string()).collect(),
         })
     }
 
@@ -531,47 +491,22 @@ mod tests {
     const SEC: Duration = Duration::from_secs(1);
 
     #[test]
-    fn the_text_is_fixed_and_names_at_most_three_plain_ids() {
-        assert_eq!(
-            text(2, &["agent-4".into(), "mac/agent-40".into()]),
-            "[Agora] 2 new message(s) for you from agents on this project (from: agent-4, mac/agent-40). Read them with the agora-mesh inbox tool."
-        );
-        let five: Vec<String> = (1..=5).map(|n| format!("agent-{n}")).collect();
-        assert!(text(9, &five).contains("(from: agent-1, agent-2, agent-3 and 2 more)"));
-        // An id another node chose that is not plain is never written.
-        let hostile = vec![
-            "mac/yes\r\n/approve".to_string(),
-            "x".repeat(65),
-            "agent-2".to_string(),
-        ];
-        let t = text(3, &hostile);
-        assert!(t.contains("(from: agent-2 and 2 more)"), "{t}");
-        assert!(!t.contains('\r') && !t.contains("approve"), "{t}");
-        assert!(text(1, &["a b".into()]).contains("(from: 1 agent(s))"));
-    }
-
-    /// Review F5: an id is written only in the exact shape the node or the hub gives (`agent-1`, `mac/agent-40`, `hub/board`); `@`,
-    /// `:`, a second `/`, an empty part or a leading `.` or `-` make it one of the "more".
-    #[test]
-    fn only_an_id_of_the_nodes_shape_is_written() {
-        for ok in ["agent-1", "mac/agent-40", "hub/board", "a.b_c-d"] {
-            assert!(plain_id(ok), "{ok}");
-        }
-        for bad in [
-            "user@host",
-            "mac:agent-1",
-            "a/b/c",
-            "/agent",
-            "mac/",
-            ".hidden",
-            "-x",
-            "mac/-x",
-            "",
-        ] {
-            assert!(!plain_id(bad), "{bad}");
-            assert!(
-                text(1, &[bad.to_string()]).contains("(from: 1 agent(s))"),
-                "{bad}"
+    fn neither_notice_route_carries_a_sender_id() {
+        for route in [Route::Terminal, Route::Structured] {
+            let notices = Notices::default();
+            let start = Instant::now();
+            let mut agent = seen(AgentState::Idle, unread(2, 8, 0));
+            agent.route = Some(route);
+            assert!(notices.tick(&[agent.clone()], start, 1_000).is_empty());
+            let attempts = notices.tick(&[agent], start + 21 * SEC, 21_000);
+            let [attempt] = attempts.as_slice() else {
+                panic!("expected one notice for {route:?}");
+            };
+            assert_eq!(attempt.count, 2);
+            assert_eq!(attempt.route, route);
+            assert_eq!(
+                attempt.text,
+                "[Agora] 2 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
             );
         }
     }
@@ -610,7 +545,7 @@ mod tests {
     fn one_notice_after_the_grace_and_only_between_turns() {
         let n = Notices::default();
         let t0 = Instant::now();
-        let u = unread(2, 8, 0, &["agent-2"]);
+        let u = unread(2, 8, 0);
         // Inside the grace: nothing.
         assert!(n
             .tick(&[seen(AgentState::Idle, u.clone())], t0, 1_000)
@@ -635,7 +570,7 @@ mod tests {
         // A message posted just now (by its own time) is inside the grace though the node saw unread for longer.
         assert!(n
             .tick(
-                &[seen(AgentState::Idle, unread(2, 8, 15_000, &["agent-2"]))],
+                &[seen(AgentState::Idle, unread(2, 8, 15_000))],
                 later,
                 21_000
             )
@@ -643,7 +578,7 @@ mod tests {
         let got = n.tick(&[seen(AgentState::Done, u.clone())], later, 21_000);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].count, 2);
-        assert!(got[0].text.contains("(from: agent-2)"));
+        assert_eq!(got[0].text, text(2));
         // In flight: no second one.
         assert!(n
             .tick(
@@ -675,7 +610,7 @@ mod tests {
     fn new_messages_bring_one_more_notice_and_a_skip_is_tried_again() {
         let n = Notices::default();
         let t0 = Instant::now();
-        let first = unread(1, 5, 0, &["agent-2"]);
+        let first = unread(1, 5, 0);
         n.tick(&[seen(AgentState::Idle, first.clone())], t0, 0);
         let got = n.tick(
             &[seen(AgentState::Idle, first.clone())],
@@ -696,7 +631,7 @@ mod tests {
         let got = n.tick(&[seen(AgentState::Idle, first)], t0 + 80 * SEC, 80_000);
         assert_eq!(got.len(), 1, "tried again");
         n.finished(&got[0], Outcome::Typed, t0 + 80 * SEC);
-        let more = unread(2, 9, 0, &["agent-2", "agent-3"]);
+        let more = unread(2, 9, 0);
         assert!(
             n.tick(
                 &[seen(AgentState::Idle, more.clone())],
@@ -712,7 +647,7 @@ mod tests {
         n.finished(&got[0], Outcome::Sent, t0 + 171 * SEC);
         // Read everything: the next message starts over with the grace.
         n.tick(&[seen(AgentState::Idle, None)], t0 + 200 * SEC, 200_000);
-        let next = unread(1, 12, 200_000, &["agent-2"]);
+        let next = unread(1, 12, 200_000);
         assert!(n
             .tick(
                 &[seen(AgentState::Idle, next.clone())],
@@ -739,7 +674,7 @@ mod tests {
     fn the_policy_and_the_route_decide_who_gets_one() {
         let n = Notices::default();
         let t0 = Instant::now();
-        let u = unread(1, 3, 0, &["agent-2"]);
+        let u = unread(1, 3, 0);
         n.tick(&[seen(AgentState::Idle, u.clone())], t0, 0);
         n.set_policy(TellIdle::Off);
         assert!(n

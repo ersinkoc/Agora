@@ -240,9 +240,9 @@ doctor-skip-permissions = { $detail ->
    *[other] No agent may be started in a mode that skips its permission questions (policy: skip_permissions = forbid).
 }
 doctor-mesh-tell-idle = { $detail ->
-    [on] An agent waiting between turns is told when messages from other agents wait for it (policy: mesh.tell_idle; "mesh.tell_idle = false" turns it off).
-    [off] Agents are not told when messages from other agents wait for them; they see them only when they read their inbox (policy: mesh.tell_idle = false).
-   *[other] Only agents of these kinds are told when messages from other agents wait for them: { $detail } (policy: mesh.tell_idle).
+    [on] Agents waiting between turns get a reminder with their unread message count (policy: mesh.tell_idle; "mesh.tell_idle = false" turns it off).
+    [off] Agents see waiting messages when they read their inbox (policy: mesh.tell_idle = false).
+   *[other] Only these agent kinds get unread message reminders: { $detail } (policy: mesh.tell_idle).
 }
 doctor-policy-problems = { $detail ->
     [one] One line

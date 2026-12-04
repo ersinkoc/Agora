@@ -305,14 +305,17 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-fn notice(count: usize) -> String {
-    squash(&format!(
-        "[Agora] {count} new message(s) for you from agents on this project (from: sender-1). Read them with the agora-mesh inbox tool."
-    ))
+fn notice_text(count: usize) -> String {
+    format!(
+        "[Agora] {count} new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
+    )
 }
 
-/// A terminal agent between turns with two unread messages gets the notice typed and entered once, with the count and the sender's
-/// id and nothing of the messages (a body holding control characters and an approval-like text never reaches its input).
+fn notice(count: usize) -> String {
+    squash(&notice_text(count))
+}
+
+/// A terminal agent between turns gets the count-only notice typed and entered once. Sender IDs and message bodies stay in the inbox.
 #[test]
 fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -324,7 +327,10 @@ fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     let entered = format!("SUBMITTED:{}", notice(2));
     env.wait("the notice entered", || env.screen(&id).contains(&entered));
     let s = env.screen(&id);
-    assert!(!s.contains("approve") && !s.contains("secondnote"), "{s}");
+    assert!(
+        !s.contains("sender-1") && !s.contains("approve") && !s.contains("secondnote"),
+        "{s}"
+    );
     assert_eq!(s.matches("SUBMITTED:[Agora]").count(), 1, "{s}");
     env.wait("the audit line", || {
         env.audit()
@@ -607,14 +613,17 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
             && env.state(&id) == agora_core::AgentState::Idle
     });
     env.send(&id, &[HOSTILE, "second note"]);
-    let text = "[Agora] 2 new message(s) for you from agents on this project (from: sender-1). Read them with the agora-mesh inbox tool.";
-    env.wait("the notice", || chat(env.node()).contains(text));
+    let text = notice_text(2);
+    env.wait("the notice", || chat(env.node()).contains(&text));
     env.wait("the audit line", || {
         env.audit()
             .contains(&format!("mesh_notice {id} count=2 sent"))
     });
     std::thread::sleep(Duration::from_secs(3));
     let c = chat(env.node());
-    assert!(!c.contains("approve") && !c.contains("second note"), "{c}");
+    assert!(
+        !c.contains("sender-1") && !c.contains("approve") && !c.contains("second note"),
+        "{c}"
+    );
     assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
 }

@@ -8,11 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **F2407 (medium): the idle-agent notice types words another machine chose into an agent's input** ([the t-943 audit](../reviews/2026-12-04-evidence-audit-t943.md),
-  2026-12-04). A remote sender's `from_agent` is what its machine wrote, and the notice writes any id of the plain shape, so an
-  enrolled machine has its words entered as the person's prompt (ADR-0147 point 4). Fix (agent-113's ruling, **agent-169**): the
-  notice drops the sender ids and says only the count, and no longer says "on this project" (a message may cross projects); the
-  text, the mesh-tools spec and ADR-0147 point 2 change with it. agent-182 verifies it with `prove_F2407` red then green.
 - **F2408 (low, docs): rotating the scripts' token does not say what it leaves** ([the t-943 audit](../reviews/2026-12-04-evidence-audit-t943.md),
   2026-12-04). A machine paired with the old token stays paired (by design). `cli-hub-token-rotated` (en, tr) and the protocol spec
   should say so, and how to see and remove such a machine.
@@ -51,9 +46,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
   Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
   the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".
-- **ADR-0147's notice does not reach a narrow Codex or WrongStack pane** (w2, 2026-12-03). The notice is 112 to 140 characters;
-  `codex.toml` and `wrongstack.toml` read their `input_box` from one line only, so the node types it only when it fits on the box's
-  line (review F2) and otherwise records `skipped reason=narrow` and tries again later; such an agent in a pane narrower than the notice
+- **ADR-0147's notice does not reach a narrow Codex or WrongStack pane** (w2, 2026-12-03). The count-only notice is 93 characters
+  for a one-digit count. `codex.toml` and `wrongstack.toml` read their `input_box` from one line only. The node types the notice when
+  it fits on the box's line (review F2). Otherwise it records `skipped reason=narrow` and tries again later. An agent in a pane narrower than the notice
   is never told. `claude-code.toml` reads a box of several lines. To fix: a multi-line `input_box` for both kinds from captured wrapped
   screens (fixture screens first). ADR-0145's first message has the same limit for a long text (there it is typed and left unsent).
 - **The window's count of messages waiting for an agent** (ADR-0147 point 5, 2026-12-03): not built, as the agent's state in the
