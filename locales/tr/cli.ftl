@@ -310,7 +310,10 @@ cli-hub-names-unlisted = Bu bilgisayar ağ adreslerini listelemedi, bu yüzden h
 cli-hub-notify = Bildirimler { $file } dosyasındaki { $count } hedefe gidiyor.
 cli-hub-notify-skipped = { $file } dosyasının { $count } satırı anlaşılamadı ve yok sayılıyor. Her satır `ntfy URL` ya da `webhook URL` olmalı.
 # needs a native read
-cli-hub-token-rotated = Script'ler için yeni token { $file } dosyasında. Eskisini kullanan pencereler ve script'ler bir dakika içinde kapatılır; script'ler yenisini bu dosyadan okur.
+cli-hub-token-rotated = Script'ler için yeni token { $file } dosyasında. Eskisini kullanan pencerelerin ve script'lerin bağlantısı bir dakika içinde kesilir. Script'ler yeni token'ı bu dosyadan okur.
+    Daha önce eşlenen makinelerin sertifikaları ve cihazlara verilen onaylar geçerli kalır.
+    Bilinen makineleri "agora hub machines" ile listeleyin. Çevrimdışı bir makineyi kaldırıp sertifikalarını iptal etmek için "agora hub machines forget AD --refuse-return" komutunu çalıştırın.
+    Onaylanmış bir tarayıcıyı güvenilen bir tarayıcıdan Ayarlar → Diğer cihazlarınız bölümünde kaldırın.
 cli-hub-web = Web uygulaması: https://{ $addr }/ . { $code } koduyla giriş yapın (10 dakika geçerli; yenisi için `agora hub login`). Hub sertifikasını kendi sertifika yetkilisi (CA) imzaladığı için tarayıcı uyarı verir: `agora hub fingerprint` ile karşılaştırdıktan sonra bu adres için kabul edin, ama bu yetkiliyi cihazın güvenilen sertifikalarına eklemeyin (her siteye kefil olur). `agora remote tailscale --serve` tarayıcıların güvendiği bir sertifika verir.
 cli-hub-login = Web uygulaması için giriş kodu: { $code } (10 dakika geçerli). Hub adresini tarayıcıda açıp kodu girin.
 cli-password-prompt = Yeni ekran parolası (yazarken görünmez):

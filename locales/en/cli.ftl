@@ -329,7 +329,10 @@ cli-hub-names = The hub's certificate names: { $names }.
 cli-hub-names-unlisted = This computer would not list its network addresses, so the hub's certificate does not name them yet. `agora pair open` says what to do if that is still so.
 cli-hub-notify = Notifications go to { $count } target(s) from { $file }.
 cli-hub-notify-skipped = { $count } line(s) of { $file } were not understood and are ignored. Each line is `ntfy URL` or `webhook URL`.
-cli-hub-token-rotated = A new token for scripts is in { $file }. Windows and scripts that used the old one are ended within a minute; scripts read the new one from that file.
+cli-hub-token-rotated = A new token for scripts is in { $file }. Windows and scripts that used the old one are disconnected within a minute. Scripts read the new one from that file.
+    Previously paired machines keep their certificates, and device endorsements remain valid.
+    List known machines with "agora hub machines". To remove an offline machine and revoke its certificates, run "agora hub machines forget NAME --refuse-return".
+    From a trusted browser, remove an endorsed browser under Settings → Your other devices.
 cli-hub-web = Web app: https://{ $addr }/ . Sign in with the code { $code } (valid for 10 minutes; `agora hub login` makes another). The hub's certificate is signed by its own CA, so the browser warns: accept it for this address after checking `agora hub fingerprint`, but do not add that CA to the device's trusted certificates (it would vouch for every site). `agora remote tailscale --serve` gives a certificate browsers trust.
 cli-hub-login = Sign-in code for the web app: { $code } (valid for 10 minutes). Open the hub's address in a browser and enter it.
 cli-password-prompt = New screen password (not shown as you type):

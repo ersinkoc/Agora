@@ -14,9 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the same oversized set again, so the node never resyncs. Shown under a 16 KiB test cap with about 30 agents. Unreachable at the
   production cap (`EVENT_BUFFER_BYTES` = 64 MiB, about 120,000 running agents), so no fix now. If smaller caps are ever used, send
   the announcement before it can be evicted, or keep it out of the cap's eviction.
-- **F2408 (low, docs): rotating the scripts' token does not say what it leaves** ([the t-943 audit](../reviews/2026-12-04-evidence-audit-t943.md),
-  2026-12-04). A machine paired with the old token stays paired (by design). `cli-hub-token-rotated` (en, tr) and the protocol spec
-  should say so, and how to see and remove such a machine.
 - **F2401 (medium): a hub restored from an older export continues a standby's diverged copy** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04).
   (i) is built (057f6a487): the standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is
   refused at its first new link. Left: a diverged hub that wrote events but no audit link; (ii) the last-event hash in `ReplicaHello`,

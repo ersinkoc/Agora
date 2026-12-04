@@ -807,8 +807,8 @@ pub fn new_login_code(dir: &Path) -> Result<String, String> {
 }
 
 /// `agora hub token rotate` (K15): a new scripts' token in `<hub dir>/token`, written whole (a reader never sees half of it). A running
-/// hub takes it at its next check, so every window or script that used the old one is ended within about a second. Scripts read the new
-/// one from the file.
+/// hub takes it at its next check. Live connections using the old token are rechecked every 10 seconds by default. Scripts read the
+/// new token from the file.
 pub fn hub_token(say: &Say, o: &Opts) -> ExitCode {
     if o.positional.as_slice() != ["rotate"] {
         say.err(key!("cli-bad-arguments"), &[]);
