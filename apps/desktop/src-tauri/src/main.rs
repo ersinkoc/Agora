@@ -4,6 +4,7 @@
 //! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod menu;
 mod nav;
 mod notify;
 mod zoom;
@@ -16,7 +17,7 @@ use std::time::Instant;
 use agora_desktop_tunnel::{check, fingerprint, open, Tunnel, TunnelError};
 use serde::{Deserialize, Serialize};
 use tauri::menu::{
-    Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
+    AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
 };
 use tauri::{Manager, Runtime, State, Url};
 use tauri_plugin_notification::NotificationExt;
@@ -62,8 +63,7 @@ struct SafeStart(AtomicBool);
 /// Native menu handles; their words follow the language the local connect screen reports (`use_locale`).
 struct AppMenu {
     item: MenuItem<tauri::Wry>,
-    /// The Help menu when it is the shell's own (not the one the system gives a Mac app).
-    help: Option<Submenu<tauri::Wry>>,
+    help: Submenu<tauri::Wry>,
     view: Submenu<tauri::Wry>,
     zoom: Vec<MenuItem<tauri::Wry>>,
 }
@@ -147,8 +147,9 @@ fn open_safe(app: &tauri::AppHandle) {
     }
 }
 
-/// Keep the system's menus, adding native zoom to View and safe mode to Help. Other systems get those two menus only, so no edit
-/// shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page gets no additional IPC grant.
+/// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help; other systems get
+/// those two menus only, so no edit shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page
+/// gets no additional IPC grant.
 fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
     let tag = app
         .state::<Locale>()
@@ -156,77 +157,87 @@ fn add_app_menu(app: &tauri::App) -> tauri::Result<()> {
         .lock()
         .map(|l| l.clone())
         .unwrap_or_default();
+    let command =
+        agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"));
     let item = MenuItem::with_id(
         app,
         SAFE_ITEM,
         word(&tag, "desktop-menu-safe-mode"),
         true,
-        None::<&str>,
+        menu::safe_mode_accelerator(command),
     )?;
-    let menu = match app.menu() {
-        Some(menu) => menu,
-        None => Menu::new(app)?,
-    };
-    let command_zoom =
-        agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"));
-    let entries = menu.items()?;
-    // In pinned Tauri 2.12, the Mac's default View is immediately before the stable Window menu. Preserve Full Screen without
-    // relying on its label. Other systems have no default View; their menu has no accelerators that could take terminal keys.
-    let existing_view = if command_zoom {
-        entries
-            .iter()
-            .position(|entry| entry.id() == WINDOW_SUBMENU_ID)
-            .and_then(|position| position.checked_sub(1))
-            .and_then(|position| entries.get(position))
-            .and_then(|entry| entry.as_submenu().cloned())
-    } else {
-        None
-    };
-    let view = match existing_view {
-        Some(view) => {
-            view.set_text(word(&tag, "desktop-menu-view"))?;
-            view
-        }
-        None => {
-            let view = Submenu::with_items(app, word(&tag, "desktop-menu-view"), true, &[])?;
-            menu.append(&view)?;
-            view
-        }
-    };
-    let had_view_items = !view.items()?.is_empty();
     let mut zoom = Vec::new();
-    for (position, (id, label)) in zoom::ITEMS.iter().enumerate() {
-        let item = MenuItem::with_id(
+    for (id, label) in zoom::ITEMS {
+        zoom.push(MenuItem::with_id(
             app,
-            *id,
+            id,
             word(&tag, label),
             true,
-            zoom::accelerator(id, command_zoom),
-        )?;
-        view.insert(&item, position)?;
-        zoom.push(item);
+            zoom::accelerator(id, command),
+        )?);
     }
-    if had_view_items {
-        view.insert(&PredefinedMenuItem::separator(app)?, zoom.len())?;
-    }
-    let help = menu
-        .get(HELP_SUBMENU_ID)
-        .and_then(|h| h.as_submenu().cloned());
-    let own = match help {
-        Some(help) => {
-            help.append(&item)?;
-            None
-        }
-        None => {
-            let help = Submenu::with_items(app, word(&tag, "desktop-menu-help"), true, &[&item])?;
-            menu.append(&help)?;
-            Some(help)
-        }
+    let pkg = app.package_info();
+    let config = app.config();
+    let about = AboutMetadata {
+        name: Some(pkg.name.clone()),
+        version: Some(pkg.version.to_string()),
+        copyright: config.bundle.copyright.clone(),
+        authors: config.bundle.publisher.clone().map(|p| vec![p]),
+        ..Default::default()
     };
-    app.set_menu(menu)?;
+    let bar = Menu::new(app)?;
+    let view = Submenu::new(app, word(&tag, "desktop-menu-view"), true)?;
+    // The system puts its search field in the menu with this id, and lists the open windows in the one with `WINDOW_SUBMENU_ID`.
+    let help = Submenu::with_id(app, HELP_SUBMENU_ID, word(&tag, "desktop-menu-help"), true)?;
+    for (top, entries) in if command { menu::MAC } else { menu::OTHER } {
+        let sub = match top {
+            menu::Top::App => Submenu::new(app, pkg.name.clone(), true)?,
+            menu::Top::File => Submenu::new(app, "File", true)?,
+            menu::Top::Edit => Submenu::new(app, "Edit", true)?,
+            menu::Top::View => view.clone(),
+            menu::Top::Window => Submenu::with_id(app, WINDOW_SUBMENU_ID, "Window", true)?,
+            menu::Top::Help => help.clone(),
+        };
+        for entry in *entries {
+            use menu::Entry::*;
+            let p = match entry {
+                Zoom => {
+                    for z in &zoom {
+                        sub.append(z)?;
+                    }
+                    continue;
+                }
+                SafeMode => {
+                    sub.append(&item)?;
+                    continue;
+                }
+                About => PredefinedMenuItem::about(app, None, Some(about.clone()))?,
+                Services => PredefinedMenuItem::services(app, None)?,
+                Hide => PredefinedMenuItem::hide(app, None)?,
+                HideOthers => PredefinedMenuItem::hide_others(app, None)?,
+                ShowAll => PredefinedMenuItem::show_all(app, None)?,
+                Quit => PredefinedMenuItem::quit(app, None)?,
+                CloseWindow => PredefinedMenuItem::close_window(app, None)?,
+                Undo => PredefinedMenuItem::undo(app, None)?,
+                Redo => PredefinedMenuItem::redo(app, None)?,
+                Cut => PredefinedMenuItem::cut(app, None)?,
+                Copy => PredefinedMenuItem::copy(app, None)?,
+                Paste => PredefinedMenuItem::paste(app, None)?,
+                SelectAll => PredefinedMenuItem::select_all(app, None)?,
+                FullScreen => PredefinedMenuItem::fullscreen(app, None)?,
+                Minimize => PredefinedMenuItem::minimize(app, None)?,
+                Maximize => PredefinedMenuItem::maximize(app, None)?,
+                BringAllToFront => PredefinedMenuItem::bring_all_to_front(app, None)?,
+                Separator => PredefinedMenuItem::separator(app)?,
+            };
+            sub.append(&p)?;
+        }
+        bar.append(&sub)?;
+    }
+    app.set_menu(bar)?;
     app.manage(AppMenu {
         item,
-        help: own,
+        help,
         view,
         zoom,
     });
@@ -477,9 +488,7 @@ fn notify_agents<R: Runtime>(
 #[tauri::command]
 fn use_locale(locale: State<'_, Locale>, item: State<'_, AppMenu>, tag: String) {
     let _ = item.item.set_text(word(&tag, "desktop-menu-safe-mode"));
-    if let Some(help) = &item.help {
-        let _ = help.set_text(word(&tag, "desktop-menu-help"));
-    }
+    let _ = item.help.set_text(word(&tag, "desktop-menu-help"));
     let _ = item.view.set_text(word(&tag, "desktop-menu-view"));
     for (menu_item, (_, label)) in item.zoom.iter().zip(zoom::ITEMS) {
         let _ = menu_item.set_text(word(&tag, label));

@@ -1,0 +1,1 @@
+- On a Mac the desktop app's menu bar follows the system's conventions: Show All and Bring All to Front are there, Close Window is listed once (in File), and Open in Safe Mode shows its shortcut ⌘⌥⇧S.

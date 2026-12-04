@@ -25,6 +25,10 @@ identity, so the permission the user grants never applies to it.
 
 The window's title follows the page's, so the number of approvals waiting that the hub's page puts in its title shows in the taskbar.
 
+**The menu bar** (`src-tauri/src/menu.rs`): on macOS the app builds the standard menus itself (the app's menu with Hide, Hide Others,
+Show All and Quit; File with Close Window; Edit; View; Window with Minimize, Zoom and Bring All to Front; Help). On Windows and Linux
+the window has a menu bar of its own with View and Help only, and no menu accelerators.
+
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
 Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%
@@ -38,8 +42,8 @@ shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) 
 opens `about:blank` first and puts the entry address, with its one-time ticket, in it only afterwards, so in the app it opens
 nothing: the ticket is never put on another program's command line. Nothing here logs an address.
 
-Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's;
-on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
+Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's, with
+<kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd>, the page's own key for it; on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
 on a Mac `open -a Agora --args --safe`). Both are the shell's, not the page's, so they work when a plugin has frozen the page: in WebKit
 a plugin's frame runs on the page's own thread (threat model T63). The menu item starts the app again with `--safe` (a frozen page
 never loads another address), and the hub opens at its start page with `?safe`. The menu's words are in `locales/<lang>/desktop.ftl`.
