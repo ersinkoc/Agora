@@ -30,6 +30,22 @@ fn typed_reencode(message: &str, bin: &[u8]) -> Vec<u8> {
     }
 }
 
+/// The fixture's JSON with every number in its proto3 JSON string form (allowed for every numeric type). In a workspace build another
+/// crate turns on serde_json's `arbitrary_precision`, which hands a number to a `double` field as a map (CI run 47248835085); a string
+/// reads the same either way, and the fixture itself stays as published.
+fn numbers_as_strings(json: &str) -> String {
+    fn walk(v: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match v {
+            Value::Number(n) => Value::String(n.to_string()),
+            Value::Array(a) => Value::Array(a.into_iter().map(walk).collect()),
+            Value::Object(o) => Value::Object(o.into_iter().map(|(k, v)| (k, walk(v))).collect()),
+            other => other,
+        }
+    }
+    walk(serde_json::from_str(json).expect("json")).to_string()
+}
+
 #[test]
 fn the_replication_messages_round_trip_and_decode_in_the_typed_message() {
     let pool = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET).expect("descriptor set");
@@ -48,7 +64,7 @@ fn the_replication_messages_round_trip_and_decode_in_the_typed_message() {
         seen += 1;
         let message = file.split('.').take(3).collect::<Vec<_>>().join(".");
         let desc = pool.get_message_by_name(&message).expect("message");
-        let json = std::fs::read_to_string(&path).expect("read json");
+        let json = numbers_as_strings(&std::fs::read_to_string(&path).expect("read json"));
         let mut de = serde_json::Deserializer::from_str(&json);
         let from_json = DynamicMessage::deserialize(desc.clone(), &mut de).expect("parse json");
         let bin_path = path.with_extension("bin");
