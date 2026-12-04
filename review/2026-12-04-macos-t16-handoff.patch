@@ -1,0 +1,170 @@
+diff --git a/crates/agora-platform/src/macos.rs b/crates/agora-platform/src/macos.rs
+index bcfb40c53..901df95f1 100644
+--- a/crates/agora-platform/src/macos.rs
++++ b/crates/agora-platform/src/macos.rs
+@@ -290,6 +290,7 @@ fn build_profile(
+         private.join(" ")
+     );
+     out.push_str(SIGNALS);
++    out.push_str(HANDOFF_DENY);
+     if !reads.is_empty() {
+         out.push_str(&format!("(allow file-read-data {})\n", reads.join(" ")));
+     }
+@@ -563,6 +564,17 @@ const TTY_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(ttys[0
+ /// this profile does not govern.
+ const SIGNALS: &str = "(deny signal)\n(allow signal (target same-sandbox))\n";
+ 
++/// T16: no other program of the user acts for a confined agent, outside its sandbox.
++/// - `lsopen`: LaunchServices starts what `open` names (an app, a file's app, a URL's handler) as a process of its own, unconfined.
++///   Measured 2026-12-04: `open -n` of an app the agent wrote ran it, and it wrote into `$HOME`. URLs go the same way (`open
++///   https://…` is refused too).
++/// - The pasteboard server: `pbpaste` read what the person had copied and `pbcopy` replaced it. A terminal's own copy (OSC 52) does
++///   not go through the agent's process and still works.
++/// - Apple Events to another app (`osascript -e 'tell application …'`). AppleScript inside the agent's process (`do shell script`)
++///   stays confined and still runs.
++const HANDOFF_DENY: &str =
++    "(deny lsopen)\n(deny mach-lookup (global-name \"com.apple.pasteboard.1\"))\n(deny appleevent-send)\n";
++
+ /// Every serial port by name (`/dev/tty.<name>` and `/dev/cu.<name>`), closed to reads and writes. `/dev/tty` itself has no dot after it
+ /// and is not matched.
+ const SERIAL_DENY: &str = "(deny file-read-data file-write* (regex #\"^/dev/(tty|cu)\\.\"))\n";
+@@ -1643,6 +1655,112 @@ mod sandbox_tests {
+         );
+     }
+ 
++    /// T16: a confined process cannot have LaunchServices start a program for it, which would run outside its sandbox, nor read or
++    /// replace what the person copied. AppleScript inside its own process still runs.
++    #[test]
++    fn a_confined_process_cannot_open_an_app_or_reach_the_pasteboard() {
++        let dir = std::path::PathBuf::from(format!("/tmp/agora-open-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        // An app of the agent's own making, in its worktree: it writes a marker where the agent may not write.
++        let app = dir.join("w/Probe.app");
++        std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
++        std::fs::create_dir_all(dir.join("out")).unwrap();
++        std::fs::write(
++            app.join("Contents/Info.plist"),
++            format!(
++                "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
++                 <key>CFBundleExecutable</key><string>probe</string>\
++                 <key>CFBundleIdentifier</key><string>dev.agora.test.open{}</string>\
++                 <key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>",
++                std::process::id()
++            ),
++        )
++        .unwrap();
++        let exe = app.join("Contents/MacOS/probe");
++        // LaunchServices drops `--args` from a sandboxed caller, so the app marks only that it ran.
++        let ran = dir.join("out/ran");
++        std::fs::write(&exe, format!("#!/bin/sh\ntouch {}\n", ran.display())).unwrap();
++        std::fs::set_permissions(
++            &exe,
++            <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o755),
++        )
++        .unwrap();
++        let open = format!("/usr/bin/open -n -W {}", app.display());
++        // The pasteboard: a canary copied by the person, on the rarely used ruler pasteboard (the general one is the person's), saved
++        // first and put back after.
++        let pb = |args: &[&str], input: Option<&str>| {
++            let mut c = std::process::Command::new(args[0]);
++            c.args(&args[1..])
++                .stdin(std::process::Stdio::piped())
++                .stdout(std::process::Stdio::piped());
++            let mut child = c.spawn().unwrap();
++            if let Some(i) = input {
++                std::io::Write::write_all(child.stdin.as_mut().unwrap(), i.as_bytes()).unwrap();
++            }
++            drop(child.stdin.take());
++            String::from_utf8_lossy(&child.wait_with_output().unwrap().stdout).into_owned()
++        };
++        let saved = pb(&["/usr/bin/pbpaste", "-pboard", "ruler"], None);
++        let canary = format!("agora-canary-{}", std::process::id());
++        pb(&["/usr/bin/pbcopy", "-pboard", "ruler"], Some(&canary));
++        let readable = pb(&["/usr/bin/pbpaste", "-pboard", "ruler"], None);
++        let sb = crate::Sandbox {
++            read: vec!["/usr".into(), "/bin".into()],
++            write: vec![dir.join("w"), "/dev".into()],
++            ..Default::default()
++        };
++        let p = super::profile(&sb).unwrap();
++        let script = format!(
++            "{open} >/dev/null 2>&1 && echo open-started || echo open-refused; \
++             /usr/bin/pbpaste -pboard ruler; echo; \
++             echo agora-replaced | /usr/bin/pbcopy -pboard ruler 2>/dev/null; \
++             /usr/bin/osascript -e 'return 41 + 1'"
++        );
++        let out = std::process::Command::new(super::SANDBOX_EXEC)
++            .args(["-p", &p, "/bin/sh", "-c", &script])
++            .output()
++            .unwrap();
++        let text = String::from_utf8_lossy(&out.stdout).into_owned();
++        let after = pb(&["/usr/bin/pbpaste", "-pboard", "ruler"], None);
++        pb(&["/usr/bin/pbcopy", "-pboard", "ruler"], Some(&saved));
++        // `open -W` cannot wait from inside the sandbox, so an app it did start may mark a moment later: give it 2 s.
++        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
++        while !ran.exists() && std::time::Instant::now() < deadline {
++            std::thread::sleep(std::time::Duration::from_millis(50));
++        }
++        let confined_ran = ran.exists();
++        let _ = std::fs::remove_file(&ran);
++        // Control: started by an unconfined process, the same app runs and marks.
++        let control = std::process::Command::new("/bin/sh")
++            .args(["-c", &open])
++            .status()
++            .unwrap();
++        let control_ran = ran.exists();
++        // `open` registered the app with LaunchServices: take it out again.
++        let _ = std::process::Command::new(
++            "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
++        )
++        .arg("-u")
++        .arg(&app)
++        .status();
++        let _ = std::fs::remove_dir_all(&dir);
++        assert!(
++            control.success() && control_ran,
++            "control: the app runs when opened unconfined"
++        );
++        assert_eq!(readable, canary, "control: the pasteboard works here");
++        assert!(
++            text.contains("open-refused") && !confined_ran,
++            "the app ran outside the sandbox ({confined_ran}): {text}"
++        );
++        assert!(!text.contains(&canary), "the pasteboard was read: {text}");
++        assert_eq!(after, canary, "the pasteboard was replaced");
++        assert!(
++            text.contains("42"),
++            "AppleScript in its own process: {text}\n{p}"
++        );
++    }
++
+     #[test]
+     fn a_confined_process_cannot_open_a_serial_port() {
+         // A callout device opens at once (no carrier wait); the machine's own ports differ, so take the first one that opens unconfined.
+diff --git a/docs/security/sandbox-recipes.md b/docs/security/sandbox-recipes.md
+index 524d47223..21975eb4f 100644
+--- a/docs/security/sandbox-recipes.md
++++ b/docs/security/sandbox-recipes.md
+@@ -185,6 +185,14 @@ deleting a branch work (a delete warns that it could not drop the branch's confi
+ `config` or create folders in the shared `.git`: `git branch --set-upstream-to`, `git config`, `git remote add`, the agent's own
+ `git worktree add`, and `git gc` (so git's automatic gc cannot run either). Run those from your own checkout.
+ 
++No other program acts for a confined agent on macOS (T16, measured 2026-12-04). What LaunchServices starts runs as you, outside the
++sandbox: an app the agent wrote and started with `open -n` wrote into your home. So a confined agent cannot `open` anything: an app, a
++file in its app, or a URL. A tool that opens a browser for a sign-in or a preview fails there; one that also prints the address still
++works, and you open it yourself. The clipboard is closed too: `pbcopy`, `pbpaste` and a program's own copy and paste fail, so the agent
++neither reads what you copied nor replaces it. Copying from its terminal in the window still works, and so does a program's terminal
++copy (OSC 52): both go through the window, not the clipboard of the agent's process. Apple Events to another app
++(`osascript -e 'tell application …'`) are refused. AppleScript inside the agent's own process (`do shell script`) still runs, confined.
++
+ ### macOS: `worktree-offline`
+ 
+ `sandbox = worktree-offline` takes the same `sandbox.read` / `sandbox.write` lines and also cuts the network: the agent can connect only to
+diff --git a/changelog.d/macos-confined-open-clipboard.md b/changelog.d/macos-confined-open-clipboard.md
+new file mode 100644
+index 000000000..68704d1aa
+--- /dev/null
++++ b/changelog.d/macos-confined-open-clipboard.md
+@@ -0,0 +1,2 @@
++- macOS: no other program acts for a confined agent outside its sandbox any more. `open` (apps, files and URLs), the clipboard
++  (`pbcopy`, `pbpaste`) and Apple Events to other apps are refused to it. Copying from its terminal in the window still works (T16).
