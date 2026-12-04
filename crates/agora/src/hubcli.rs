@@ -2027,6 +2027,7 @@ fn hub_audit_verify(say: &Say, o: &Opts, rest: &[&str]) -> ExitCode {
             let (id, args): (&str, Vec<(&str, Arg)>) = match b {
                 Break::Io | Break::NoChain => (key!("cli-audit-chain-none"), vec![]),
                 Break::ChainMissing => (key!("cli-audit-chain-break-table"), vec![]),
+                Break::TrailReshaped => (key!("cli-audit-chain-break-trail"), vec![]),
                 Break::Malformed { seq } => (
                     key!("cli-audit-chain-break-malformed"),
                     vec![("seq", Arg::Num(seq))],

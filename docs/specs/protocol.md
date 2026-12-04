@@ -1336,7 +1336,7 @@ says, and the new fields are absent or ignored.
   prints the last link as `SEQ:HEX` (keep it elsewhere: a later `verify SEQ:HEX` says whether it is still on the chain) and every row
   adopted late (written by an older Agora during an update and linked at the next start). Exit codes: **0** the chain holds (and the
   given link is on it); **1** it does not: a break (named: order, hash, missing row, sequence, changed, unlinked, malformed link, chain
-  table removed), rows or outcomes written without a link (with their ids; `--allow-unlinked` accepts them during an update), or the
+  table removed, trail table removed or its columns changed), rows or outcomes written without a link (with their ids; `--allow-unlinked` accepts them during an update), or the
   given link is not on the chain; **2** a malformed `SEQ:HEX` or wrong arguments; **3** the database cannot be read.
 
 ### The standby grant (ADR-0086 Amendment B, t-947)

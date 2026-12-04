@@ -336,6 +336,9 @@ pub enum Break {
     Io,
     /// A file at schema version 26 or newer has no `audit_chain` table: it was removed.
     ChainMissing,
+    /// F2413: the file has the chain but its `audit` table is gone, or its columns are not exactly [`COVERED`] (one renamed, removed or
+    /// added: an added one would be outside every link): the trail was removed or changed, not unreadable.
+    TrailReshaped,
     /// Link `seq` cannot be read as a link (a column of the wrong type, a flag other than 0 or 1).
     Malformed { seq: i64 },
     /// Link `seq` is not the one after the link before it (a number skipped or repeated).
@@ -423,9 +426,29 @@ pub fn verify(conn: &Connection) -> Result<Report, Break> {
         });
     }
     conn.execute_batch("BEGIN").map_err(|_| Break::Io)?;
-    let out = verify_in(conn);
+    let out = trail_shaped(conn).and_then(|()| verify_in(conn));
     let _ = conn.execute_batch("COMMIT");
     out
+}
+
+/// F2413: whether the `audit` table is there with exactly the columns a link covers, so a removed or reshaped trail is a break, never
+/// "could not be read" ([`Break::Io`] stays for a file that cannot be opened or read).
+fn trail_shaped(conn: &Connection) -> Result<(), Break> {
+    let mut st = conn
+        .prepare("SELECT name FROM pragma_table_info('audit')")
+        .map_err(|_| Break::Io)?;
+    let mut columns: Vec<String> = st
+        .query_map([], |r| r.get(0))
+        .and_then(|rows| rows.collect())
+        .map_err(|_| Break::Io)?;
+    columns.sort();
+    let mut covered: Vec<&str> = COVERED.to_vec();
+    covered.sort_unstable();
+    if columns.iter().map(String::as_str).eq(covered) {
+        Ok(())
+    } else {
+        Err(Break::TrailReshaped)
+    }
 }
 
 fn verify_in(conn: &Connection) -> Result<Report, Break> {
@@ -758,6 +781,37 @@ mod tests {
             verify_file(std::path::Path::new("/nonexistent-agora/hub.db"), None).map(|_| ()),
             Err(Break::Io)
         );
+    }
+
+    /// F2413 (agent-182's audit of the chain): the trail's table removed, or a column of it renamed, removed or added, is a break of its
+    /// own (exit 1), never "the database could not be read" (exit 3); the chain removed stays [`Break::ChainMissing`].
+    #[test]
+    fn a_removed_or_reshaped_trail_is_a_break_not_an_unreadable_file() {
+        let fresh = || {
+            let s = SqliteStore::open_in_memory().unwrap();
+            let a = Audit::new(&s);
+            let one = a.record(1, "owner", "AgentStop", "n1", "sent").unwrap();
+            a.finish(one, "ok").unwrap();
+            s
+        };
+        assert!(check(&fresh()).is_ok());
+        // The outcome trigger names every column, so a column cannot be renamed or removed while it is there.
+        for edit in [
+            "DROP TRIGGER audit_no_delete; DROP TRIGGER audit_only_the_outcome; DROP TABLE audit",
+            "DROP TRIGGER audit_only_the_outcome; ALTER TABLE audit RENAME COLUMN port TO porthole",
+            "DROP TRIGGER audit_only_the_outcome; ALTER TABLE audit DROP COLUMN forward_id",
+            "ALTER TABLE audit ADD COLUMN note TEXT NOT NULL DEFAULT ''",
+        ] {
+            let s = fresh();
+            s.lock().unwrap().execute_batch(edit).unwrap();
+            assert_eq!(check(&s), Err(Break::TrailReshaped), "{edit}");
+        }
+        let s = fresh();
+        s.lock()
+            .unwrap()
+            .execute_batch("DROP TABLE audit_chain")
+            .unwrap();
+        assert_eq!(check(&s), Err(Break::ChainMissing));
     }
 
     /// An older Agora writing to the same file during an update: its rows and its outcome changes are reported, not taken for an

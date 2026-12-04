@@ -2000,5 +2000,17 @@ fn hub_audit_verify_checks_the_chain_and_a_head_seen_before() {
     let (code, text) = run(&[]);
     assert_eq!(code, Some(1), "{text}");
     assert!(text.contains("broken at link 1"), "{text}");
+    // F2413: the trail's table removed is a break (exit 1), not a file that could not be read (exit 3).
+    {
+        let conn = rusqlite::Connection::open(hub.join("hub.db")).unwrap();
+        conn.execute_batch("DROP TRIGGER audit_no_delete; DROP TABLE audit;")
+            .unwrap();
+    }
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(
+        text.contains("The audit trail was removed or changed"),
+        "{text}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

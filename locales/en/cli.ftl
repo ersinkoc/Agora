@@ -438,6 +438,7 @@ cli-audit-chain-break-unlinked = Audit row { $row } has no link: it was put in a
 cli-audit-chain-unlinked-fails = The check fails while such rows are there. During an update with an older Agora, run it with --allow-unlinked.
 cli-audit-chain-io = The hub's database could not be read (it is missing, locked or damaged), so nothing was checked.
 cli-audit-chain-break-table = The audit chain was removed from this hub's database: its schema has the chain, but the table is gone.
+cli-audit-chain-break-trail = The audit trail was removed or changed in this hub's database: its schema has the chain, but the trail's table is gone or its columns are not the hub's.
 cli-audit-chain-break-malformed = The audit chain is broken at link { $seq }: the link cannot be read (a value of the wrong kind).
 # ADR-0086 Amendment B (t-947): `agora hub standby`, the owner's permission for a machine to keep a standby copy of the hub.
 cli-standby-no-hub = No running hub here to ask (no token or CA in { $dir }). Run this on the hub's machine.

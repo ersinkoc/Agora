@@ -413,6 +413,7 @@ cli-audit-chain-break-unlinked = { $row } numaralı denetim satırının halkas�
 cli-audit-chain-unlinked-fails = Böyle satırlar varken denetim başarısız olur. Eski bir Agora ile yapılan bir güncelleme sırasında --allow-unlinked ile çalıştırın.
 cli-audit-chain-io = Hub'ın veritabanı okunamadı (yok, kilitli ya da bozuk), bu yüzden hiçbir şey denetlenmedi.
 cli-audit-chain-break-table = Denetim zinciri bu hub'ın veritabanından silinmiş: şeması zinciri içeriyor ama tablo yok.
+cli-audit-chain-break-trail = Bu hub'ın veritabanında denetim kaydı silinmiş ya da değiştirilmiş: şemasında zincir var, ama kaydın tablosu yok ya da sütunları hub'ınkiler değil.
 cli-audit-chain-break-malformed = Denetim zinciri { $seq }. halkada kopuk: halka okunamıyor (yanlış türde bir değer).
 # ADR-0086 Ek B (t-947): `agora hub standby`, sahibin bir makineye hub'ın yedek kopyasını tutma izni.
 cli-standby-no-hub = Burada sorulacak çalışan bir hub yok ({ $dir } içinde token ya da CA yok). Bunu hub'ın makinesinde çalıştırın.
