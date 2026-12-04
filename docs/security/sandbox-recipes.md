@@ -68,16 +68,32 @@ A confined agent may use its own terminal (also by name: `/dev/stdout`, `/dev/st
 needs (`/dev/null`, `zero`, `full`, `random`, `urandom`, `ptmx` and `/dev/shm`), and no other terminal of yours: it cannot read what you
 type in another terminal (another agent's, or your own shell) or write into one. A program that makes a terminal of its own (`tmux`,
 `script`, `expect`, a shell tool that runs commands in a terminal it opens) therefore fails in a confined agent. The one owner opt-in, on
-Linux and macOS alike, is `sandbox.write = /dev/pts` ("confined agents may open terminals"); it **reopens every terminal of the user** to
-every confined agent of the machine, to read and to write, and `agora doctor` names it. Keep it off unless an agent you trust must have it.
+Linux and macOS alike, is `sandbox.write = /dev/pts` ("confined agents may open terminals"). Where confined agents get namespaces of their
+own (Linux, below) it gives each such agent a terminal space of its own: new terminals from its own `devpts` instance, its own terminal
+still named, and no other terminal of the user. Elsewhere it **reopens every terminal of the user** to every confined agent of the
+machine, to read and to write, and `agora doctor` names it. Keep it off there unless an agent you trust must have it. In its own terminal
+space a program that opens a new terminal's other end by its name (`posix_openpt`, `ptsname`, then `open`) is refused; `openpty` and
+`forkpty` (tmux, `script`, Python, node-pty) work.
 Other ways to another terminal stay closed on Linux: its name (`/dev/pts/N`), `/proc/<pid>/fd/<n>` of the process that holds it (Landlock
 keeps a confined process out of processes outside its domain), and `/dev/ptmx`, which only makes a new pair of the agent's own.
 
 On Linux `/dev/shm` (POSIX shared memory) is open to every confined agent, because Chromium (Playwright), Python's `multiprocessing`
-and others fail without it, and its names are flat (`/dev/shm/<name>`), so no folder of its own can be given to one agent. The
-confined agents of one user therefore **share it**: one can read or replace another's shared-memory objects. `agora doctor` says so.
-A private `/dev/shm` per agent needs a user and mount namespace, which stock Ubuntu 24.04 and later refuses to unprivileged programs
-(ADR-0151, accepted 2026-12-04, being built). Until then, run agents that must not see each other as different OS users.
+and others fail without it, and its names are flat (`/dev/shm/<name>`), so no folder of its own can be given to one agent. Where the
+system allows it, each confined agent therefore starts in a user and mount namespace of its own (ADR-0151): a `/dev/shm` no other agent
+and not the machine sees, no capability at all, and no way to mount anything. `agora doctor` says whether it applies and why not. Debian,
+Fedora and Arch allow it by default. Ubuntu 24.04 and later allow it only to a program an AppArmor profile names, so there it takes one
+root step, for a root-owned install only (a program you own could be replaced by any process of yours, which would then get user
+namespaces):
+
+```sh
+sudo install -o root -g root -m 0755 "$(command -v agora)" /usr/local/bin/agora
+sudo /usr/local/bin/agora confinement enable-namespaces    # `disable-namespaces` removes it
+```
+
+then make the node run that program (for the login service, `/usr/local/bin/agora service install`) and restart it. A root-owned
+program is replaced by an update only with root's rights too; after one moves it, run the step again (`agora doctor` says when). Where namespaces do
+not apply, the confined agents of one user **share** `/dev/shm`: one can read or replace another's shared-memory objects, and `agora
+doctor` says so; run agents that must not see each other as different OS users.
 
 On macOS the device files are the same set (with `dtracehelper`, `/dev/std*` and `/dev/fd`; no `full` or `shm`), and the agent's own terminal
 stays open by its name (`/dev/ttysNNN`). Every other terminal device is closed by name, to reads and writes. Seatbelt cannot tell a terminal
