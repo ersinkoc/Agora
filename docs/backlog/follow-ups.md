@@ -386,7 +386,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The standby e2e tests run on Unix only** (t-947 4e, agent-113's review): `crates/agora/tests/hub_standby_replica.rs` and
   `crates/agora/tests/hub_takeover_standby.rs` are `#![cfg(unix)]`, because their fake `systemctl` first on `PATH` keeps the real login
   service out of reach. They need a fake for the Windows logon task before they can run on WHITE.
-- **Per-agent namespaces for confined agents (ADR candidate, ADR-0151 Proposed)** (G014 option B and the G014 review nit, agora-86):
+- **Per-agent namespaces for confined agents (ADR-0151 Accepted 2026-12-04, being built by gmktec/agent-2)** (G014 option B and the G014 review nit, agora-86):
   confined agents of one user share `/dev/shm` (POSIX shared memory: one can read or replace another's objects; documented, `agora
   doctor` line `confined-shared-shm`), and a Linux agent that must make terminals of its own (`tmux`, `script`, `expect`) needs
   `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A user and mount namespace per confined

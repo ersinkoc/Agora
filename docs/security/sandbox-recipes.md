@@ -77,7 +77,7 @@ On Linux `/dev/shm` (POSIX shared memory) is open to every confined agent, becau
 and others fail without it, and its names are flat (`/dev/shm/<name>`), so no folder of its own can be given to one agent. The
 confined agents of one user therefore **share it**: one can read or replace another's shared-memory objects. `agora doctor` says so.
 A private `/dev/shm` per agent needs a user and mount namespace, which stock Ubuntu 24.04 and later refuses to unprivileged programs
-(ADR-0151, proposed). Until then, run agents that must not see each other as different OS users.
+(ADR-0151, accepted 2026-12-04, being built). Until then, run agents that must not see each other as different OS users.
 
 On macOS the device files are the same set (with `dtracehelper`, `/dev/std*` and `/dev/fd`; no `full` or `shm`), and the agent's own terminal
 stays open by its name (`/dev/ttysNNN`). Every other terminal device is closed by name, to reads and writes. Seatbelt cannot tell a terminal

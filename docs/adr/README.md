@@ -166,6 +166,6 @@ Date: YYYY-MM-DD
 | 0148 | People shape the board, and an agent can give a task back | Accepted |
 | 0149 | Show the default subscription account on its machine | Accepted |
 | 0150 | Copy a terminal agent's last reply | Accepted |
-| 0151 | Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space | Proposed |
+| 0151 | Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space | Accepted |
 | 0152 | Select a preview element and send feedback to an agent | Accepted |
 | 0153 | A selection bridge and run-bound input for reviewed Preview feedback | Accepted |

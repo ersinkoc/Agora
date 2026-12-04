@@ -1,6 +1,7 @@
 # 0151. Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space
-Status: Proposed
+Status: Accepted, option (a)
 Date: 2026-12-04
+Accepted: 2026-12-04, option (a) with the opt-in Ubuntu root step, by the maintainer directly to agent-113.
 Proposed by gmktec/agent-2 at agent-113's request (follow-ups "`/dev/shm` is shared between confined agents" and "A private terminal
 space per confined agent", G014 option B). It changes how a confined agent is started on Linux and asks the owner for a one-time root
 step on Ubuntu, so it waits for the maintainer's decision. Nothing here may be built before then.

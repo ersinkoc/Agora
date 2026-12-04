@@ -9,7 +9,7 @@ or roadmap line) and its line here is removed in the same commit.
 
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
-accepted.
+and ADR-0151 option (a) accepted.
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
@@ -87,13 +87,6 @@ accepted.
   `--max-behind-positions` bounds a takeover again, and `--accept-unknown-lag` does nothing for such a copy. Options: (a) approve
   (recommended: additive, closes F2401's events-only case and F2403); (b) keep the interim (a lower bound and the flag) and part (i)'s
   chain check only. Unblocks the rest of F2401 and F2403.
-
-- **ADR-0151 (Proposed 2026-12-04): per-agent namespaces for confined agents on Linux.** A user and mount namespace per confined agent
-  with its own tmpfs `/dev/shm` and `devpts` instance, so confined agents no longer share POSIX shared memory and one that makes
-  terminals reaches only its own. A probe at node start; where the system refuses (stock Ubuntu 24.04+ restricts unprivileged user
-  namespaces) agents start as today. On Ubuntu an opt-in `sudo agora confinement enable-namespaces` writes one AppArmor profile for the
-  agora binary (`userns` only). Options: (a) approve (recommended); (b) without the Ubuntu root step; (c) keep today's documented
-  residual. Unblocks the per-agent namespaces follow-up.
 
 - **ADR-0122 Amendment C (Proposed 2026-12-04, step 3b): WrongStack gets shared MCP servers through one file.** WrongStack's second
   `--mcp-config` replaces the first (checked on 1.7.31, no account), so a `shared_flag` would drop the agent's own mesh server.
