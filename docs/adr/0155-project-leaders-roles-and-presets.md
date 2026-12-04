@@ -41,10 +41,15 @@ shape is agent-187's proposal (2026-12-05).
    - A **grant** (delegation) is the only thing that gives anything. It is owner-signed, names one leader's bound run, one project, a set
      of actions, a team version and an expiry, and it is checked where each action takes effect.
 
-2. **One active leader per project, chosen by the owner.** The owner picks a running agent of the project in the window ("Choose
-   leader"). The confirmation shows the old and new leader, the project, the run that will be bound, the actions given, the expiry
-   (default 4 hours, at most 24 hours in the first slice) and the tasks the old leader gave that are still open. Choosing a new leader ends the old grant in
-   the same board transaction. Members do not choose leaders in this version (open question 1).
+2. **One active leader per project, chosen by the owner.** Choosing and changing the leader is part of the first slice and needs no
+   grant. The owner picks a running agent of the project in the window ("Choose leader"), the CLI (`agora team lead`) or nowhere else
+   (no agent can). It is `team_role_set` with the role `leader`, and the writer treats that role as single: in one transaction, at the
+   next team version, it gives the role to the new agent, binds its current run, and clears it from the old leader, which keeps no role.
+   The window, `team_status` and the CLI show the new leader at once; the old and new leader get the role notice (point 6). Without a
+   grant a leader does only what every agent may (create tasks, send messages, read the team); it is the agent the others and the
+   person look to. When a grant exists (the second slice), the confirmation also shows the actions given, the expiry (default 4 hours,
+   at most 24) and the tasks the old leader gave that are still open, and changing the leader ends the old grant in the same
+   transaction. Members do not choose leaders in this version (open question 1).
 
 3. **What a grant can carry** (each action named in the signed grant; the default set is the first two):
    - `give`: dispatch an open task of the project to an agent of the same project, as ADR-0095's Give, with the same refusals
@@ -59,8 +64,9 @@ shape is agent-187's proposal (2026-12-05).
    per leader and 30 per minute per project.
 
 4. **Team versions, and where a give is checked.**
-   - Every owner-signed team statement (leader chosen, run bound, grant issued or ended, role set) carries the project's **team version**,
-     one higher than the last. The board's writer (point 8) accepts a statement only at the next version, so two windows cannot race. It
+   - Every team change (role set, leader chosen, run bound or unbound, grant issued or ended) carries the project's **team version**, one
+     higher than the last. Role changes are the owner's commands in an authenticated session, as board edits are (they give nothing); a
+     grant, and the leader and version it names, is also signed by the owner's device. The board's writer (point 8) accepts a statement only at the next version, so two windows cannot race. It
      sends every statement to each node with an agent in the project, on its link and again when the node reconnects (as device changes,
      ADR-0061). A node keeps the highest version it has seen per project on disk (written durably, so a restart cannot take it back to an
      older version), and the grants live at that version in memory, as ADR-0119 keeps its standing grants: after a restart it holds no
@@ -154,12 +160,15 @@ shape is agent-187's proposal (2026-12-05).
 ## Consequences
 
 - Schema (needs the maintainer's explicit approval; numbers checked against main and the numbers other Proposed ADRs hold on
-  2026-12-05): `CommandRequest` `team_role_set` = 189, `team_leader_set` = 190 (carries the signed grant), `team_unbind` = 191;
-  `CommandOk` `team` = 86; `Event` `team_changed` = 125; `Snapshot` `team` = 18 (each project's team, scoped as the board is);
-  `AgentSnapshot` `team_role` = 60; `TaskSnapshot` `reviews` = 14; the team version on each statement; a signing domain
-  `agora-team-grant-v1` with shared vectors; capabilities `team.v1` (window and hub) and `team.leader_give.v1` (node); error codes
-  `team.not_leader`, `team.grant_expired`, `team.grant_refused`, `team.joining`, `task.reviewer_is_author`. Mesh tools `team_status`,
-  `team_role` and `task_give`, in `docs/specs/mesh-tools.md`.
+  2026-12-05), in two parts that are approved separately:
+  - **Slice 1** (team, roles, leader choice, presets): `CommandRequest` `team_role_set` = 189 (any role; `leader` is single) and
+    `team_unbind` = 191; `CommandOk` `team` = 86; `Event` `team_changed` = 125; `Snapshot` `team` = 18 (each project's team, scoped as
+    the board is); `AgentSnapshot` `team_role` = 60; `TaskSnapshot` `reviews` = 14; the team version on each change; capability
+    `team.v1` (window and hub); error codes `team.joining`, `task.reviewer_is_author`; mesh tools `team_status` and `team_role`.
+  - **Slice 2** (the leader's grant): `CommandRequest` `team_grant_set` = 190 (the owner-signed grant for the current leader's bound
+    run, or its end); a signing domain `agora-team-grant-v1` with shared vectors; capability `team.leader_give.v1` (node); error codes
+    `team.not_leader`, `team.grant_expired`, `team.grant_refused`; the mesh tool `task_give`.
+  All in `docs/specs/protocol.md` and `docs/specs/mesh-tools.md` when built.
 - Threat model: a new row. Risks and answers: a hub that invents or widens a leader (the node's own signature check); a leader that
   floods agents (rate limits, same-project scope, no skip-permissions targets by default); a leader that marks its own work reviewed
   (refused by provenance, and acceptance stays a person's); role text used as instructions (owner-signed, and no approval can come from
@@ -207,7 +216,7 @@ Other open questions:
 
 1. **Start from preset.** The owner starts B from the developer preset on machine 2: the ordinary signed start; Team shows "Starting",
    then "Waiting to connect"; once B appears the owner confirms, and B gets the notice and reads `team_role`.
-2. **Elect.** The owner chooses agent A (machine 1) as leader; the writer records `TeamChanged` at version 2; both nodes hold the grant;
+2. **Elect.** The owner chooses agent A (machine 1) as leader; the writer records `TeamChanged` at version 2 (slice 2: and the grant, which both nodes hold);
    A's `team_status` shows it as leader with a live binding. C (machine 1) is set to reviewer.
 3. **Dispatch.** The owner has set machine 2 to `team.leader_give = other_machines`. A creates task T and gives it to B; machine 2 checks the grant, the stamped run and the version, and types T into B; T's
    history says "given by A for <owner>". A's give to an agent of another project is refused.
@@ -221,17 +230,16 @@ Other open questions:
 
 Two slices. The first grants nothing and can be accepted, approved and built while the grant model (above) waits.
 
-**Slice 1: team, roles, presets and the guide** (no grant):
-1. Schema: `team_role_set`, `team_unbind`, `CommandOk` `team`, `TeamChanged`, `Snapshot` `team`, `AgentSnapshot` `team_role`,
-   `TaskSnapshot` `reviews`, the team version; golden fixtures.
-2. Writer (hub and node broker): roles, run bindings, versions, the hand-over in a board join; `team_status` and `team_role`; the role
-   notice; review independence by provenance (it applies to people's Give and to claims too).
-3. Window: the Team view, Set role, Start from preset (reusing the ready-agent start), badges and the role filter; screenshots in both
-   themes. CLI `agora team show|role|unbind`. The guide in Shared with agents (with t-2102).
-4. Acceptance steps 1 and 4 (start from preset, review independence) with a person giving the tasks.
+**Slice 1: team, roles, the leader, presets and the guide** (no grant):
+1. Schema slice 1 (Consequences); golden fixtures.
+2. Writer (hub and node broker): roles, the single leader role moved atomically, run bindings, versions, the hand-over in a board join;
+   `team_status` and `team_role`; the role notice; review independence by provenance (it applies to people's Give and to claims too).
+3. Window: the Team view, Choose leader, Set role, Start from preset (reusing the ready-agent start), badges and the role filter;
+   screenshots in both themes. CLI `agora team show|lead|role|unbind`. The guide in Shared with agents (with t-2102).
+4. Acceptance steps 1, 2 and 4 (start from preset, choose and change the leader, review independence) with a person giving the tasks.
 
 **Slice 2: the leader's grant** (after the maintainer picks (a) or (b)):
-5. Schema: `team_leader_set`, `agora-team-grant-v1` and its vectors, `team.leader_give.v1`, the error codes; the threat-model row.
+5. Schema slice 2 (Consequences) and its signing vectors; the threat-model row.
 6. Node: the stamp on leader calls, grant and version checks (versions on disk), `team.leader_give`, `task_give` delivery and the dropped
-   queued give. Window: Choose leader, the grant's actions and end, Remove and Renew. CLI `agora team lead`.
+   queued give. Window: the grant's actions and end on the leader's row, Remove and Renew. CLI `agora team grant`.
 7. The whole acceptance flow as an integration test; docs (`mesh-tools.md`, `docs/ux/task-board.md`, the guide's role section).
