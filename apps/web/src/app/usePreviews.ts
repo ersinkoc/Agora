@@ -14,33 +14,30 @@ import type { HubConnection } from '../net/session';
 export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string) {
   const viewed = live !== undefined;
   const [listedForwards, setListedForwards] = useState<Forward[]>([]);
-  const askedForwards = useRef(new Set<string>());
+  const askedForwards = useRef<Set<string> | undefined>(undefined);
   const [wanted, setWanted] = useState(false);
   const want = useCallback(() => setWanted(true), []);
   const mayPreview = !!(hub && api && viewed && ownsMachines(role));
+  // Lookups belong to this client and its preview access. A different set of online machines can start more lookups
+  // while earlier ones are still pending.
   useEffect(() => {
-    if (!mayPreview || !api) {
-      askedForwards.current.clear();
-      setListedForwards([]);
-      return;
-    }
-    if (!wanted) return;
-    let stop = false;
-    // As for the kinds (`useKnownKinds`): what this run asked and was not answered is asked again by the next run.
-    const pending = new Set<string>();
+    askedForwards.current = mayPreview ? new Set() : undefined;
+    setListedForwards([]);
+    return () => { askedForwards.current = undefined; };
+  }, [hub, api, mayPreview]);
+  useEffect(() => {
+    const asked = askedForwards.current;
+    if (!asked || !api || !wanted) return;
     for (const node of onlineNodes.split('\n').filter(Boolean)) {
-      if (askedForwards.current.has(node)) continue;
-      askedForwards.current.add(node);
-      pending.add(node);
+      if (asked.has(node)) continue;
+      asked.add(node);
       api.command(node, { previewList: {} }).then((ok) => {
-        pending.delete(node);
-        if (stop) return;
+        if (askedForwards.current !== asked) return;
         const got = (ok.previewList?.forwards ?? []).map((f) => forwardOf(node, f)).filter((f): f is Forward => !!f);
         setListedForwards((prev) => [...prev.filter((f) => f.node !== node), ...got]);
-      }, () => { pending.delete(node); if (!stop) askedForwards.current.delete(node); });
+      }, () => { asked.delete(node); });
     }
-    return () => { stop = true; for (const node of pending) askedForwards.current.delete(node); };
-  }, [mayPreview, api, onlineNodes, wanted]);
+  }, [hub, api, mayPreview, onlineNodes, wanted]);
   // A forward that passes its end without a word from its machine leaves the pane then: one timer to the earliest end.
   const [previewTick, setPreviewTick] = useState(0);
   const previews = useMemo(() => {

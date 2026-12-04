@@ -26,11 +26,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
   and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as
   `server::replica::after_standby` does), or route these through the hub's own commands.
-- **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). The current web caller (`apps/web/src/app/usePreviews.ts`)
-  waits until the Preview pane is shown and remembers requested machines; its test covers repeated views without new requests.
-  No periodic `PreviewList` timer was found there. Watch Activity after this build is served to check whether rows still recur every
-  few seconds, and identify the requesting client or reconnect pattern before changing polling or audit behavior. The live cause is
-  unconfirmed.
+- **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). On a disposable hub, a second machine coming online while a
+  first listing reply was pending made the same browser send the first machine another `PreviewList`. Both requests had their own
+  audit row. The window now keeps pending requests across machine-list changes. Pane reopens and socket reconnects after a
+  completed lookup added zero rows. A new tab or page reload that restored Preview asked once per node. The original deployed
+  cadence is still unconfirmed. Watch Activity after this build is served and identify the requesting client if it recurs.
 
 - **Recover one damaged shared board** (t-942). A rejected saved board stays unavailable and the hub keeps its bytes. Provide an
   owner action to export that record for recovery and explicitly start a fresh board for the project without restoring the rest of the hub.

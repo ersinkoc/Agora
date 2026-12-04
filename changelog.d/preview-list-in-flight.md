@@ -1,0 +1,1 @@
+- Preview keeps pending listings when another machine comes online, avoiding duplicate requests and Activity rows.
