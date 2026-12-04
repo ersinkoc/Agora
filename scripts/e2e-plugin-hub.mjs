@@ -50,6 +50,10 @@ try {
   const frames = () => page.locator('iframe[data-plugin-frame="sample-agents"]').count();
 
   // The window was open before the plugin was installed: it is offered at the next load.
+  // The window, not yet arranged by the person, opens the agent started above by itself and saves its layout 200 ms later (Console.tsx).
+  // A save landing after the seed below put the window back to Fleet and that agent, with no pane for the plugin (CI run 47354971803;
+  // forced on the Mac, 3 of 3). So the layout is seeded once the window has saved the agent it opened.
+  await page.waitForFunction(() => /"panel":"agent"/.test(localStorage.getItem('agora.workspace.v1') ?? ''), null, { timeout: 15000 });
   await page.evaluate((l) => localStorage.setItem('agora.workspace.v1', l), layout);
   await page.reload();
   await page.waitForSelector('[data-layout-root]');

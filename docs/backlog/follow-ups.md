@@ -423,13 +423,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. If
   the exit code is 0, the candidate is the fake probe ending on a stdin read error (`read_line` fails on a non-UTF-8 byte): read stdin
   as bytes there.
-- `scripts/e2e-plugin-hub.mjs`: twice in CI, the plugin's frame never appeared after the person allowed `agents.read`, saved
-  ("It sees one thing you allowed") and closed the dialog (`locator.getAttribute: Timeout 15000ms exceeded`): ubuntu web job, run
-  47065192311 at 9a555a3a3 (2026-12-03), and run 47248835085 at 72f248496 (2026-12-04, 3/4 passed). Green in run 47061520027 an hour
-  before the first, and 12/12 on blackview right after the second. `0a5567044` now waits for the frame itself and, on a miss, prints
-  the pane's text, the stopped-frame count, what the dialog said, the stored layout, the console and the page errors. Not reproduced
-  locally: 0 failures in 31 runs (alone, 12 loops with 2 CPUs pinned). Candidates: a stopped frame, a reload that failed and left the
-  plugin list empty, or the pane rebound. Read that output at the next red run.
 - `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
   [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
   `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a
