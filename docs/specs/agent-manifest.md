@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -449,7 +449,11 @@ code; with none it prints nothing. Fields:
   Only that user-level file is read, at each launch: a project's settings are the repository's, and running a command from them would go
   around the tool's own trust check, so a project-level status line is replaced, not chained, while the reporter runs. Only a `type =
   "command"` line is chained; its `padding` and `refreshInterval` are kept.
-Same terms as `[hooks]`: no file without a mesh endpoint, with `agents.self_report = off`, on Windows (POSIX quoting), or for a confined
+On Windows, `windows_bash_env` (`min_engine = 18`) opts this format into Git Bash
+selection with PowerShell fallback. It names the tool's documented Git Bash override
+variable. Windows uses a status line only, with the original user-level command
+passed as text to the selected shell. The same file flag is used.
+No file is written without a mesh endpoint, with `agents.self_report = off`, or for a confined
 agent where the system cannot grant one file (it is then given read only, with the node's program). The shipped `claude-code` manifest
 maps the five-hour and seven-day subscription windows. On Linux, Claude Code 2.1.334 invoked the Agora 0.3.51 reporter after a live
 response, it sent both windows over a local socket, and the chained status line displayed. Each window can be absent, including before

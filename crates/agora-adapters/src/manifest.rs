@@ -14,7 +14,8 @@ use serde::Deserialize;
 /// 15: `[reply] person_text_type`, for distinct input and output parts (ADR-0150).
 /// 16: `[reply] person_origin` and `person_skip_flags`, for tools that write their own notices as the person's (ADR-0150).
 /// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
-pub const ENGINE_VERSION: u32 = 17;
+/// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
+pub const ENGINE_VERSION: u32 = 18;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -678,6 +679,9 @@ pub const MAX_STATUS_MINUTES: u64 = 525_600;
 pub struct StatusLineSpec {
     /// The writer of the settings file ([`HOOK_FORMATS`]); the same file holds the hooks when the kind has `[hooks]` too.
     pub format: String,
+    /// The tool's Git Bash override variable. Declaring it enables Windows status-line commands.
+    #[serde(default)]
+    pub windows_bash_env: Option<String>,
     /// Added to the launch command; holds `{settings_file}`. When the kind has `[hooks]` too, it must say the same as `[hooks] flag`
     /// (with `{hooks_file}`), since one file holds both.
     pub flag: Vec<String>,
@@ -1563,6 +1567,12 @@ impl Manifest {
             return Ok(());
         };
         let at = |f: &str| invalid(format!("status_line.{f}"));
+        if s.windows_bash_env
+            .as_deref()
+            .is_some_and(|name| self.min_engine < 18 || !credential_name_ok(name))
+        {
+            return Err(at("windows_bash_env"));
+        }
         if self.min_engine < 10 {
             return Err(at("min_engine"));
         }

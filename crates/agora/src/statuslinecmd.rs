@@ -11,8 +11,10 @@
 //! only means nothing is reported: the chained command runs all the same.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
+
+use agora_platform::StatusLineShell;
 use std::time::{Duration, Instant};
 
 use agora_adapters::usage::{status_windows, QuotaRaw, StatusWindowPaths};
@@ -35,6 +37,8 @@ const MAX_PATH: usize = agora_adapters::manifest::MAX_STATUS_PATH;
 struct Ask {
     windows: Vec<StatusWindowPaths>,
     chain: Option<String>,
+    /// t-823: the shell the tool runs its status line in on Windows (`--chain-shell`), to run the chained command in; `sh` otherwise.
+    chain_shell: Option<StatusLineShell>,
 }
 
 fn path_ok(p: &str) -> bool {
@@ -68,10 +72,42 @@ fn parse(args: &[String]) -> Option<Ask> {
                 });
             }
             "--chain" if ask.chain.is_none() => ask.chain = Some(it.next()?.clone()),
+            // t-823 (Windows): the person's command as hex, so neither Git Bash nor PowerShell reads its quoting on the way here.
+            "--chain-hex" if ask.chain.is_none() => ask.chain = Some(decode_chain(it.next()?)?),
+            "--chain-shell" if ask.chain_shell.is_none() => {
+                let kind = it.next()?;
+                let path = PathBuf::from(it.next()?);
+                if !path.is_absolute() {
+                    return None;
+                }
+                ask.chain_shell = Some(match kind.as_str() {
+                    "bash" => StatusLineShell::GitBash(path),
+                    "powershell" => StatusLineShell::PowerShell(path),
+                    _ => return None,
+                });
+            }
             _ => return None,
         }
     }
-    (ask.windows.len() <= agora_adapters::manifest::MAX_STATUS_WINDOWS).then_some(ask)
+    (ask.windows.len() <= agora_adapters::manifest::MAX_STATUS_WINDOWS
+        && (ask.chain_shell.is_none() || ask.chain.is_some()))
+    .then_some(ask)
+}
+
+/// `--chain-hex`: an even number of hex digits naming UTF-8 text with no NUL, at most
+/// [`agora_adapters::inject::MAX_OWN_STATUS_COMMAND`] bytes.
+fn decode_chain(encoded: &str) -> Option<String> {
+    let (pairs, rest) = encoded.as_bytes().as_chunks::<2>();
+    if !rest.is_empty() || pairs.len() > agora_adapters::inject::MAX_OWN_STATUS_COMMAND {
+        return None;
+    }
+    let digit = |b: u8| char::from(b).to_digit(16).map(|d| d as u8);
+    let bytes = pairs
+        .iter()
+        .map(|[a, b]| Some(digit(*a)? * 16 + digit(*b)?))
+        .collect::<Option<Vec<_>>>()?;
+    let text = String::from_utf8(bytes).ok()?;
+    (!text.contains('\0')).then_some(text)
 }
 
 /// At most [`MAX_INPUT`] bytes of standard input, read on a thread of its own so an input that never ends costs at most `wait`.
@@ -117,11 +153,14 @@ fn report_of(ask: &Ask, input: &[u8], token: &str) -> Option<String> {
     (!windows.is_empty()).then(|| line(token, &windows))
 }
 
-/// Starts the person's own status line command in a shell, as the tool would have, with `input` on its standard input.
-fn start_chain(command: &str, input: Vec<u8>) -> Option<std::process::Child> {
-    let mut child = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
+/// Starts the person's own status line command in `shell`, as the tool would have, with `input` on its standard input.
+fn start_chain(
+    shell: &StatusLineShell,
+    command: &str,
+    input: Vec<u8>,
+) -> Option<std::process::Child> {
+    let mut child = shell
+        .chain_command(command)?
         .env(NESTED_ENV, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::inherit())
@@ -147,10 +186,13 @@ fn run(args: &[String]) -> u8 {
         return 0;
     };
     let input = read_input(INPUT_WAIT);
-    let chain = ask
-        .chain
-        .as_deref()
-        .and_then(|c| start_chain(c, input.clone()));
+    let chain = ask.chain.as_deref().and_then(|c| {
+        start_chain(
+            ask.chain_shell.as_ref().unwrap_or(&StatusLineShell::Posix),
+            c,
+            input.clone(),
+        )
+    });
     let socket = std::env::var_os(agora_node::supervisor::REPORT_SOCKET_ENV);
     let token = std::env::var(agora_node::supervisor::REPORT_TOKEN_ENV).ok();
     if let (Some(socket), Some(token)) = (socket, token) {
@@ -298,6 +340,7 @@ mod tests {
         let got = dir.join("got");
         let input: Vec<u8> = b"{\"a\":\"\\u00e9 \xc3\xa9\",\n\"b\":[1,2]}\r\n\x00tail".to_vec();
         let mut child = start_chain(
+            &StatusLineShell::Posix,
             &format!(
                 "cat > '{}'; printf %s \"$AGORA_STATUSLINE_NESTED\" > '{}'; exit 3",
                 got.display(),
@@ -311,6 +354,87 @@ mod tests {
         assert_eq!(std::fs::read(&got).unwrap(), input);
         // A reporter the chained command would start finds this and does nothing (no report twice, no loop).
         assert_eq!(std::fs::read_to_string(dir.join("nested")).unwrap(), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// t-823: the person's command as hex comes back exactly (quotes of both shells, a line break, non-ASCII), with its shell; a
+    /// malformed hex, a relative shell path or a shell without a command is refused.
+    #[test]
+    fn windows_chain_arguments_round_trip_quotes_and_unicode() {
+        let path = std::env::temp_dir().join("Program Files").join("pwsh.exe");
+        let text = "\"unterminated in the other shell' – $variable\"\n";
+        let encoded: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+        let ask = parse(&args(&[
+            "--chain-hex",
+            &encoded,
+            "--chain-shell",
+            "powershell",
+            path.to_str().unwrap(),
+        ]))
+        .unwrap();
+        assert_eq!(ask.chain.as_deref(), Some(text));
+        assert_eq!(ask.chain_shell, Some(StatusLineShell::PowerShell(path)));
+        for bad in [
+            vec!["--chain-hex", "0"],
+            vec!["--chain-hex", "gg"],
+            vec!["--chain-hex", "00"],
+            vec!["--chain-hex", "ff"],
+            vec![
+                "--chain-hex",
+                "6869",
+                "--chain-shell",
+                "bash",
+                "bin/bash.exe",
+            ],
+            vec!["--chain-hex", "6869", "--chain-shell", "zsh", "/bin/zsh"],
+            vec!["--chain-shell", "bash", "/bin/bash"],
+        ] {
+            assert!(parse(&args(&bad)).is_none(), "{bad:?}");
+        }
+    }
+
+    /// t-823 on Windows: the chained command runs in the tool's own kind of shell (Git Bash, PowerShell), gets the input, and its
+    /// exit code comes back; the nesting mark reaches it, so a reporter it starts does nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_chained_command_runs_in_git_bash_and_in_powershell() {
+        let dir = std::env::temp_dir().join(format!("agora statusline {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let input = b"{\"rate_limits\":{}}".to_vec();
+        let bash = std::path::PathBuf::from(r"C:\Program Files\Git\bin\bash.exe");
+        if bash.is_file() {
+            let (got, nested) = (dir.join("got-bash"), dir.join("nested-bash"));
+            let slash = |p: &Path| p.display().to_string().replace('\\', "/");
+            let mut child = start_chain(
+                &StatusLineShell::GitBash(bash),
+                &format!(
+                    "cat > '{}'; printf %s \"$AGORA_STATUSLINE_NESTED\" > '{}'; exit 3",
+                    slash(&got),
+                    slash(&nested)
+                ),
+                input.clone(),
+            )
+            .unwrap();
+            assert_eq!(child.wait().unwrap().code(), Some(3));
+            assert_eq!(std::fs::read(&got).unwrap(), input);
+            assert_eq!(std::fs::read_to_string(&nested).unwrap(), "1");
+        }
+        let windir = std::env::var_os("SystemRoot").map(std::path::PathBuf::from);
+        let ps = windir.map(|w| w.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
+        if let Some(ps) = ps.filter(|p| p.is_file()) {
+            let got = dir.join("got-ps");
+            let script = format!(
+                "$text = [Console]::In.ReadToEnd(); Set-Content -NoNewline -LiteralPath '{}' -Value \"$text|$env:AGORA_STATUSLINE_NESTED\"; exit 4",
+                got.display()
+            );
+            let mut child =
+                start_chain(&StatusLineShell::PowerShell(ps), &script, input.clone()).unwrap();
+            assert_eq!(child.wait().unwrap().code(), Some(4));
+            assert_eq!(
+                std::fs::read_to_string(&got).unwrap(),
+                format!("{}|1", String::from_utf8(input).unwrap())
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

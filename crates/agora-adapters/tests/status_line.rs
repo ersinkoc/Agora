@@ -54,7 +54,7 @@ fn the_file_holds_the_status_line_and_the_hooks_and_nothing_else() {
     };
     let both: serde_json::Value = serde_json::from_str(&claude_settings(
         Some(hooks),
-        Some((status, Some(&own))),
+        Some((status, Some(&own), &agora_platform::StatusLineShell::Posix)),
         agora,
     ))
     .unwrap();
@@ -74,8 +74,12 @@ fn the_file_holds_the_status_line_and_the_hooks_and_nothing_else() {
         })
     );
     // Without hooks and without a line of the person's own: the status line alone, no chain, no padding.
-    let only: serde_json::Value =
-        serde_json::from_str(&claude_settings(None, Some((status, None)), agora)).unwrap();
+    let only: serde_json::Value = serde_json::from_str(&claude_settings(
+        None,
+        Some((status, None, &agora_platform::StatusLineShell::Posix)),
+        agora,
+    ))
+    .unwrap();
     let keys: Vec<&String> = only.as_object().unwrap().keys().collect();
     assert_eq!(keys, ["statusLine"]);
     assert_eq!(only["statusLine"].as_object().unwrap().len(), 2);
@@ -156,7 +160,12 @@ fn the_chained_command_survives_the_shell_as_one_word() {
         padding: None,
         refresh_interval: None,
     };
-    let command = status_line_command(m.status_line.as_ref().unwrap(), &args, Some(&own));
+    let command = status_line_command(
+        m.status_line.as_ref().unwrap(),
+        &args,
+        Some(&own),
+        &agora_platform::StatusLineShell::Posix,
+    );
     let out = std::process::Command::new("sh")
         .args(["-c", &command])
         .output()
@@ -181,4 +190,48 @@ fn the_chained_command_survives_the_shell_as_one_word() {
         ]
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn windows_status_commands_keep_paths_and_chain_shell_syntax_separate() {
+    use agora_platform::StatusLineShell;
+    use std::path::PathBuf;
+    let m = Manifest::parse(MANIFEST).unwrap();
+    let spec = m.status_line.as_ref().unwrap();
+    let agora = Path::new(r"\\?\C:\Program Files\O'Connor & Sons\agora.exe");
+    let own = OwnStatusLine {
+        command: "$name = \"O'Connor & Sons\"; Write-Output $name".into(),
+        padding: Some(2),
+        refresh_interval: Some(5),
+    };
+    let bash = StatusLineShell::GitBash(PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"));
+    let ps = StatusLineShell::PowerShell(PathBuf::from(r"C:\Program Files\PowerShell\7\pwsh.exe"));
+
+    for (shell, prefix, chain) in [
+        (
+            &bash,
+            r"'C:/Program Files/O'\''Connor & Sons/agora.exe' agent statusline",
+            "--chain-shell bash 'C:/Program Files/Git/bin/bash.exe'",
+        ),
+        (
+            &ps,
+            "& 'C:/Program Files/O''Connor & Sons/agora.exe' agent statusline",
+            "--chain-shell powershell 'C:/Program Files/PowerShell/7/pwsh.exe'",
+        ),
+    ] {
+        let settings: serde_json::Value = serde_json::from_str(&claude_settings(
+            None,
+            Some((spec, Some(&own), shell)),
+            agora,
+        ))
+        .unwrap();
+        assert_eq!(settings.as_object().unwrap().len(), 1);
+        assert_eq!(settings["statusLine"]["padding"], 2);
+        assert_eq!(settings["statusLine"]["refreshInterval"], 5);
+        let command = settings["statusLine"]["command"].as_str().unwrap();
+        assert!(command.starts_with(prefix), "{command}");
+        assert!(command.contains(chain), "{command}");
+        assert!(command.contains("--chain-hex 246e616d65"), "{command}");
+        assert!(!command.contains("$name"), "{command}");
+    }
 }

@@ -2081,6 +2081,67 @@ pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", ta
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 
+/// ADR-0091 step 4 (t-823): the shell a tool runs its status line command in, so the node quotes the command for it and the reporter
+/// runs the person's own chained status line in the same kind of shell. Unix: a POSIX `sh`. Windows: Git Bash when the tool would
+/// find one, else PowerShell (each with the full path of its program).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusLineShell {
+    Posix,
+    GitBash(std::path::PathBuf),
+    PowerShell(std::path::PathBuf),
+}
+
+impl StatusLineShell {
+    /// The person's own status line `script`, started in this kind of shell as the tool would have started it: `sh -c` or `bash -c`
+    /// with the script as one argument, or PowerShell's `-EncodedCommand`, so no second shell reads the script's quoting. `None` for
+    /// PowerShell off Windows.
+    pub fn chain_command(&self, script: &str) -> Option<std::process::Command> {
+        let shell = match self {
+            Self::Posix => std::path::Path::new("sh"),
+            Self::GitBash(exe) => exe.as_path(),
+            Self::PowerShell(exe) => {
+                #[cfg(windows)]
+                {
+                    return Some(windows::status_line_powershell(exe, script));
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = exe;
+                    return None;
+                }
+            }
+        };
+        let mut cmd = std::process::Command::new(shell);
+        cmd.args(["-c", script]);
+        Some(cmd)
+    }
+}
+
+/// The shell a tool will run a status line command in here: [`StatusLineShell::Posix`] on Unix. On Windows only when the kind's
+/// manifest says how the tool picks its Git Bash (`windows_enabled`, `[status_line] windows_bash_env`): the program that variable names
+/// (`bash_override`, when it is an absolute path to a `bash` or `sh` program; any other value gives `None`, as the tool's own choice
+/// is then not known), else Git for Windows, else PowerShell; `None` when none is found.
+pub fn status_line_shell(
+    windows_enabled: bool,
+    bash_override: Option<&std::ffi::OsStr>,
+) -> Option<StatusLineShell> {
+    if HOOK_COMMANDS_POSIX {
+        let _ = bash_override;
+        return Some(StatusLineShell::Posix);
+    }
+    if !windows_enabled {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        windows::status_line_shell(bash_override)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// Whether this build has the terminal holder (ADR-0079): Unix, and Windows since M2.6 (the terminal travels inside the link frame,
 /// [`TERMINAL_IN_BAND`]). Where it is `false` nothing starts one, and the node runs its agents itself.
 pub const HOLDER_BUILT: bool = cfg!(any(unix, windows));

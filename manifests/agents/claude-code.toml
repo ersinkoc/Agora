@@ -2,8 +2,8 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.04.2"
-min_engine = 16
+version = "2026.12.04.3"
+min_engine = 18
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
 
@@ -116,6 +116,7 @@ name = "Stop"
 state = "idle"
 
 [status_line]
+windows_bash_env = "CLAUDE_CODE_GIT_BASH_PATH"
 # ADR-0091 step 4: Claude Code reports subscription quota after a model response (checked on 2.1.334).
 format = "claude_settings_json"
 flag = ["--settings", "{settings_file}"]

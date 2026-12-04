@@ -24,11 +24,28 @@ impl Supervisor {
         endpoint: Option<&agora_adapters::inject::Endpoint>,
     ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
         let manifest = self.kinds.get(kind).map(|k| &k.manifest);
-        let hooks = manifest.and_then(|m| m.hooks.as_ref());
-        let status = manifest.and_then(|m| m.status_line.as_ref());
-        let confined = (self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
-            && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED)
-            || !agora_platform::HOOK_COMMANDS_POSIX;
+        let hooks = manifest
+            .and_then(|m| m.hooks.as_ref())
+            .filter(|_| agora_platform::HOOK_COMMANDS_POSIX);
+        let status = manifest.and_then(|m| {
+            m.status_line.as_ref().and_then(|spec| {
+                let from_env = |name| {
+                    m.process
+                        .env
+                        .get(name)
+                        .map(std::ffi::OsString::from)
+                        .or_else(|| std::env::var_os(name))
+                };
+                let bash = spec.windows_bash_env.as_deref().and_then(from_env);
+                let shell = agora_platform::status_line_shell(
+                    spec.windows_bash_env.is_some(),
+                    bash.as_deref(),
+                )?;
+                Some((spec, shell))
+            })
+        });
+        let confined = self.sandbox.level_for(project, kind) != crate::sandbox::Level::Off
+            && !agora_platform::NODE_FILE_GRANT_WHEN_CONFINED;
         let (Some(endpoint), Some(root), false, false, true) = (
             endpoint,
             self.hooks_root.as_ref(),
@@ -39,15 +56,17 @@ impl Supervisor {
             return Ok((Vec::new(), Vec::new()));
         };
         let format = hooks.map_or_else(
-            || status.map(|s| s.format.as_str()),
+            || status.as_ref().map(|(s, _)| s.format.as_str()),
             |h| Some(h.format.as_str()),
         );
         let text = match format {
             Some("claude_settings_json") => {
-                let own = status.and_then(own_status_line);
+                let own = status.as_ref().and_then(|(spec, _)| own_status_line(spec));
                 agora_adapters::inject::claude_settings(
                     hooks,
-                    status.map(|s| (s, own.as_ref())),
+                    status
+                        .as_ref()
+                        .map(|(spec, shell)| (*spec, own.as_ref(), shell)),
                     &endpoint.command,
                 )
             }
@@ -65,7 +84,7 @@ impl Supervisor {
         // One flag names the file: `[hooks] flag` when the kind has hooks (the manifest checks `[status_line] flag` says the same).
         let args = match (hooks, status) {
             (Some(h), _) => agora_adapters::inject::hooks_args(h, &file),
-            (None, Some(s)) => agora_adapters::inject::status_line_args(s, &file),
+            (None, Some((s, _))) => agora_adapters::inject::status_line_args(s, &file),
             (None, None) => Ok(Vec::new()),
         }
         .map_err(|e| SupervisorError::Spawn(format!("hooks: {e}")))?;

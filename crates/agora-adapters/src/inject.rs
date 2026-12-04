@@ -12,7 +12,9 @@
 //! that is absolute outside it, or that climbs out with `..`, is refused, so a manifest cannot make the node write
 //! into the user's home or config directories.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
+
+use agora_platform::StatusLineShell;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
@@ -339,49 +341,93 @@ pub fn own_status_line(settings: &str) -> Option<OwnStatusLine> {
 }
 
 /// ADR-0091 step 4: the status line command: `<agora> agent statusline --window MINUTES:PERCENT:RESETS ... [--chain COMMAND]`, every
-/// word quoted for a POSIX shell. The paths are the manifest's checked dotted words; the chained command is the person's own, run by
-/// the reporter as the tool would have run it.
+/// word quoted for the shell the tool runs it in (`shell`): a POSIX shell, Git Bash (the same quoting, paths written with `/` and
+/// without `\\?\`) or PowerShell (single quotes, started with `&`, its exit code kept). The paths are the manifest's checked dotted
+/// words. On Windows (t-823) the person's own command goes as `--chain-hex` with `--chain-shell`, so neither shell reads its quoting on
+/// the way, and the reporter runs it in the same kind of shell the tool would have.
 pub fn status_line_command(
     spec: &crate::manifest::StatusLineSpec,
     agora: &Path,
     own: Option<&OwnStatusLine>,
+    shell: &StatusLineShell,
 ) -> String {
-    let mut words = vec![
-        sh_quote(&agora.to_string_lossy()),
-        "agent".into(),
-        "statusline".into(),
-    ];
+    let path = |p: &Path| {
+        let path = p.to_string_lossy();
+        if matches!(shell, StatusLineShell::Posix) {
+            return path.into_owned();
+        }
+        let path = path.replace('\\', "/");
+        if let Some(unc) = path.strip_prefix("//?/UNC/") {
+            return format!("//{unc}");
+        }
+        path.strip_prefix("//?/").unwrap_or(&path).to_string()
+    };
+    let quote = |word: &str| {
+        if matches!(shell, StatusLineShell::PowerShell(_)) {
+            format!("'{}'", word.replace('\'', "''"))
+        } else {
+            sh_quote(word)
+        }
+    };
+    let mut words = vec![quote(&path(agora)), "agent".into(), "statusline".into()];
     for w in &spec.window {
         words.push("--window".into());
-        words.push(sh_quote(&format!(
-            "{}:{}:{}",
-            w.minutes, w.percent, w.resets
-        )));
+        words.push(quote(&format!("{}:{}:{}", w.minutes, w.percent, w.resets)));
     }
     if let Some(own) = own {
-        words.push("--chain".into());
-        words.push(sh_quote(&own.command));
+        match shell {
+            StatusLineShell::Posix => {
+                words.push("--chain".into());
+                words.push(sh_quote(&own.command));
+            }
+            StatusLineShell::GitBash(exe) | StatusLineShell::PowerShell(exe) => {
+                let mut encoded = String::with_capacity(own.command.len() * 2);
+                for byte in own.command.bytes() {
+                    let _ = write!(encoded, "{byte:02x}");
+                }
+                words.extend([
+                    "--chain-hex".into(),
+                    encoded,
+                    "--chain-shell".into(),
+                    if matches!(shell, StatusLineShell::PowerShell(_)) {
+                        "powershell".into()
+                    } else {
+                        "bash".into()
+                    },
+                    quote(&path(exe)),
+                ]);
+            }
+        }
     }
-    words.join(" ")
+    let command = words.join(" ");
+    if matches!(shell, StatusLineShell::PowerShell(_)) {
+        format!("& {command}; exit $LASTEXITCODE")
+    } else {
+        command
+    }
 }
 
 /// The settings file of `format = "claude_settings_json"`: `hooks` (ADR-0118) and `statusLine` (ADR-0091 step 4), each when given, and
 /// nothing else, so the file can change no permission, environment or other setting of the tool.
 pub fn claude_settings(
     hooks: Option<&crate::manifest::HooksSpec>,
-    status: Option<(&crate::manifest::StatusLineSpec, Option<&OwnStatusLine>)>,
+    status: Option<(
+        &crate::manifest::StatusLineSpec,
+        Option<&OwnStatusLine>,
+        &StatusLineShell,
+    )>,
     agora: &Path,
 ) -> String {
     let mut top = serde_json::Map::new();
     if let Some(spec) = hooks {
         top.insert("hooks".into(), hooks_value(spec, agora));
     }
-    if let Some((spec, own)) = status {
+    if let Some((spec, own, shell)) = status {
         let mut line = serde_json::Map::new();
         line.insert("type".into(), json!("command"));
         line.insert(
             "command".into(),
-            json!(status_line_command(spec, agora, own)),
+            json!(status_line_command(spec, agora, own, shell)),
         );
         if let Some(p) = own.and_then(|o| o.padding) {
             line.insert("padding".into(), json!(p));

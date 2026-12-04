@@ -3371,6 +3371,175 @@ mod server_identity_tests {
     }
 }
 
+/// Standard base64 (RFC 4648, with padding), for PowerShell's `-EncodedCommand`. Here rather than a crate: this is its one use.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            chunk.get(1).copied().unwrap_or(0),
+            chunk.get(2).copied().unwrap_or(0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for (i, shift) in [18u32, 12, 6, 0].into_iter().enumerate() {
+            out.push(if i <= chunk.len() {
+                char::from(ALPHABET[((n >> shift) & 63) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// See [`crate::StatusLineShell::chain_command`]: PowerShell reads a `-Command` argument's quoting again, so the script goes as
+/// `-EncodedCommand` (its UTF-16LE bytes in base64), which PowerShell runs exactly as written.
+pub(crate) fn status_line_powershell(exe: &Path, script: &str) -> std::process::Command {
+    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        &base64(&utf16),
+    ]);
+    cmd
+}
+
+/// See [`crate::status_line_shell`]: as a tool that prefers Git Bash finds it. The override, when set, must be an absolute path to a
+/// `bash` or `sh` program that is there, or the tool's choice is not known (`None`). Else Git for Windows in its standard folders or
+/// beside the `git.exe` on `PATH`; else `pwsh` (on `PATH`, then its usual folders), then Windows PowerShell.
+pub(crate) fn status_line_shell(
+    bash_override: Option<&std::ffi::OsStr>,
+) -> Option<crate::StatusLineShell> {
+    use crate::StatusLineShell;
+    let on_path = |program: &str| {
+        let path = std::env::var_os("PATH")?;
+        std::env::split_paths(&path)
+            .filter(|dir| dir.is_absolute())
+            .map(|dir| dir.join(program))
+            .find(|p| p.is_file())
+    };
+    if let Some(value) = bash_override.filter(|v| !v.is_empty()) {
+        let path = Path::new(value);
+        let bash_name = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+            ["bash.exe", "sh.exe", "bash", "sh"]
+                .iter()
+                .any(|known| n.eq_ignore_ascii_case(known))
+        });
+        return (path.is_absolute() && bash_name && path.is_file())
+            .then(|| StatusLineShell::GitBash(path.to_path_buf()));
+    }
+    let standard_bash = [
+        r"C:\Program Files\Git\bin\bash.exe",
+        r"C:\Program Files (x86)\Git\bin\bash.exe",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .find(|p| p.is_file());
+    let bash = standard_bash.or_else(|| {
+        let git = on_path("git.exe")?;
+        let p = git.parent()?.parent()?.join(r"bin\bash.exe");
+        p.is_file().then_some(p)
+    });
+    if let Some(bash) = bash {
+        return Some(StatusLineShell::GitBash(bash));
+    }
+    let usual = [
+        ("ProgramFiles", r"PowerShell\7\pwsh.exe"),
+        ("LOCALAPPDATA", r"Microsoft\WindowsApps\pwsh.exe"),
+        ("USERPROFILE", r".dotnet\tools\pwsh.exe"),
+    ];
+    on_path("pwsh.exe")
+        .or_else(|| {
+            usual
+                .into_iter()
+                .filter_map(|(var, rel)| Some(PathBuf::from(std::env::var_os(var)?).join(rel)))
+                .find(|p| p.is_absolute() && p.is_file())
+        })
+        .or_else(|| {
+            let p = system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe");
+            p.is_file().then_some(p)
+        })
+        .map(StatusLineShell::PowerShell)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod status_line_tests {
+    use super::*;
+
+    /// RFC 4648's own vectors, and PowerShell's UTF-16LE form of a script.
+    #[test]
+    fn base64_matches_the_rfc_vectors() {
+        for (plain, coded) in [
+            ("", ""),
+            ("f", "Zg=="),
+            ("fo", "Zm8="),
+            ("foo", "Zm9v"),
+            ("foob", "Zm9vYg=="),
+            ("fooba", "Zm9vYmE="),
+            ("foobar", "Zm9vYmFy"),
+        ] {
+            assert_eq!(base64(plain.as_bytes()), coded, "{plain}");
+        }
+        // PowerShell's own form: UTF-16LE, not UTF-8. The second vector is .NET's
+        // `[Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(...))` of a non-ASCII script.
+        for (script, coded) in [
+            ("echo", "ZQBjAGgAbwA="),
+            ("ç; $x 'ş'", "5wA7ACAAJAB4ACAAJwBfAScA"),
+        ] {
+            let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert_eq!(base64(&utf16), coded, "{script}");
+        }
+    }
+
+    /// An override that is not an absolute path to a bash or sh program that exists leaves the tool's choice unknown.
+    #[test]
+    fn a_bash_override_must_name_a_real_bash() {
+        let dir = std::env::temp_dir().join(format!("agora-sl-shell {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bash = dir.join("bash.exe");
+        let other = dir.join("cmd.exe");
+        std::fs::write(&bash, b"MZ").unwrap();
+        std::fs::write(&other, b"MZ").unwrap();
+        assert_eq!(
+            status_line_shell(Some(bash.as_os_str())),
+            Some(crate::StatusLineShell::GitBash(bash.clone()))
+        );
+        let missing = dir.join("sh.exe");
+        for bad in [
+            other.as_os_str(),
+            std::ffi::OsStr::new(r"bin\bash.exe"),
+            missing.as_os_str(),
+        ] {
+            assert_eq!(status_line_shell(Some(bad)), None, "{bad:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The person's script reaches PowerShell unchanged: quotes, `$`, `;` and a line break, decoded back by PowerShell itself.
+    #[test]
+    fn a_chained_script_reaches_powershell_as_written() {
+        let Some(crate::StatusLineShell::PowerShell(exe)) = status_line_shell(None)
+            .filter(|s| matches!(s, crate::StatusLineShell::PowerShell(_)))
+            .or_else(|| {
+                let p = system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe");
+                p.is_file().then_some(crate::StatusLineShell::PowerShell(p))
+            })
+        else {
+            return;
+        };
+        let script = "$x = 'it''s \"quoted\"; $y'\nWrite-Output $x";
+        let out = status_line_powershell(&exe, script).output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout).trim(),
+            "it's \"quoted\"; $y"
+        );
+    }
+}
+
 /// ADR-0133 decision 4: the system folder (`C:\\Windows\\System32`), as the system says it.
 pub(crate) fn system_dir() -> Option<std::path::PathBuf> {
     use std::os::windows::ffi::OsStringExt;
