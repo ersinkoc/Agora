@@ -2,7 +2,8 @@
 //! epoch 1, a machine whose standby follows it; while the old hub answers, or the lag is not known, or this machine knows a newer
 //! record, or the old hub's name is wrong, nothing is taken over and the machine is as it was (no hub folder, the standby listed and
 //! running again). The hub killed (by its own process only), the takeover makes epoch 2 from the copy, ends the standby role, and the
-//! new hub starts with an audit chain that verifies across the epoch. No real login service is ever reached (a fake `systemctl` first on
+//! new hub starts with an audit chain that verifies across the epoch. This machine's node, running from before the takeover, follows
+//! the record and then the new hub's moved listener without a restart (t-966). No real login service is ever reached (a fake `systemctl` first on
 //! `PATH`, a scratch `HOME` and `XDG_CONFIG_HOME`).
 // Unix only: the fake `systemctl` stands in for the login service; Windows needs a fake for its logon task (docs/backlog/follow-ups.md).
 #![cfg(unix)]
@@ -493,6 +494,28 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     m.as_it_was(&out);
     back(&mut old_hub);
 
+    // t-966: this machine's node runs from before the takeover (started with the old hub's CA), and is never restarted below.
+    let link_up = || {
+        std::fs::read_to_string(laptop.join("data").join(agora_node::link_state::FILE))
+            .is_ok_and(|s| s.starts_with("up"))
+    };
+    let node = Proc(
+        agora(&laptop, &["node", "run"])
+            .env("HOME", root.join("fake-home"))
+            .env("XDG_CONFIG_HOME", root.join("fake-config"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    wait("the node started", Duration::from_secs(20), || {
+        laptop
+            .join("data")
+            .join(agora_node::link_state::FILE)
+            .exists()
+    });
+
     // The takeover: epoch 2 from the copy, the standby role ended, the copy kept.
     let new_port = free_port();
     let (ok, out) = m.agora(&[
@@ -524,6 +547,53 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     assert!(copy.exists(), "the copy is kept");
     // The new hub starts on the copy, and its audit chain verifies across the epoch.
     let new_hub = hub(&laptop, &new_dir, new_port);
+    // t-966: the running node follows the takeover's record (the owner's command) and reaches the new hub.
+    let new_fp = agora_hub::hub_record::ca_fingerprint(
+        &std::fs::read_to_string(new_dir.join("ca.pem")).unwrap(),
+    )
+    .unwrap();
+    let (ok, out) = m.agora(&[
+        "node",
+        "follow",
+        new_dir.join("hub-record-epoch2.bin").to_str().unwrap(),
+        "--yes",
+        "--fingerprint",
+        &new_fp,
+    ]);
+    assert!(ok, "{out}");
+    // The record names this machine by its host name; the front door writes its own hub's address as `localhost` (`own_hub_url`),
+    // here by hand. The node read the folder's address with the CA it started with only (t-966): this is the CA the record pinned.
+    std::fs::write(
+        laptop.join("link").join("url"),
+        format!("wss://localhost:{new_port}"),
+    )
+    .unwrap();
+    wait(
+        "the node reaching the new hub",
+        Duration::from_secs(60),
+        link_up,
+    );
+    // The new hub moves its listener, and the link folder names the new address (what the front door writes when its own hub binds
+    // a new listener): the node, never restarted, reaches the hub there.
+    drop(new_hub);
+    wait(
+        "the node seeing the hub gone",
+        Duration::from_secs(30),
+        || !link_up(),
+    );
+    let moved_port = free_port();
+    let new_hub = hub(&laptop, &new_dir, moved_port);
+    std::fs::write(
+        laptop.join("link").join("url"),
+        format!("wss://localhost:{moved_port}"),
+    )
+    .unwrap();
+    wait(
+        "the node following the moved listener",
+        Duration::from_secs(90),
+        link_up,
+    );
+    drop(node);
     drop(new_hub);
     let out = agora(
         &laptop,

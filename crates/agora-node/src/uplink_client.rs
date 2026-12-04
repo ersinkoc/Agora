@@ -2853,7 +2853,14 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
                                             ca = Some(moved);
                                         }
                                     }
-                                    let url = source.current_url(&started_ca);
+                                    // t-966: also after a takeover it followed (the folder's CA is then the kept record's).
+                                    let url = crate::hub_record::link_url(
+                                        source.as_ref(),
+                                        &started_ca,
+                                        state_dir.as_deref(),
+                                        devices.as_deref(),
+                                        crate::grants::now_ms(),
+                                    );
                                     (source.current(), ca, url)
                                 })
                                 .await

@@ -367,11 +367,7 @@ pub fn reconcile(
     if r.epoch < 2 || fingerprints(pinned_ca_pem).contains(&r.ca_fingerprint) {
         return None;
     }
-    if fingerprints(&r.ca_cert_pem).first() != Some(&r.ca_fingerprint) {
-        return None;
-    }
-    let key = devices.owner_signer(&r.signer_device_id, now_ms).ok()?;
-    if !crate::device_trust::verifies(&key, &signed_message(&r), &r.signature) {
+    if !takeover_passes(&r, devices, now_ms) {
         return None;
     }
     pin.pin_ca(&r.ca_cert_pem, r.epoch, first_url(&r).as_deref())
@@ -381,6 +377,45 @@ pub fn reconcile(
         r.epoch
     );
     Some(r.ca_cert_pem)
+}
+
+/// The checks a kept takeover record passes before this node trusts its CA, the same for [`reconcile`] (which pins it) and
+/// [`followed_ca`] (which reads the address beside it): a record of epoch 2 or more, its CA certificate hashing to its fingerprint,
+/// signed by one of the owner's own devices trusted here now.
+fn takeover_passes(r: &HubRecord, devices: &crate::device_trust::DeviceTrust, now_ms: u64) -> bool {
+    r.epoch >= 2
+        && fingerprints(&r.ca_cert_pem).first() == Some(&r.ca_fingerprint)
+        && devices
+            .owner_signer(&r.signer_device_id, now_ms)
+            .is_ok_and(|key| crate::device_trust::verifies(&key, &signed_message(r), &r.signature))
+}
+
+/// t-966: the CA of the takeover record this node keeps, when it still passes [`reconcile`]'s checks here: besides the CA a process
+/// started with, the only CA a running node pins in its link folder.
+pub fn followed_ca(
+    dir: &Path,
+    devices: &crate::device_trust::DeviceTrust,
+    now_ms: u64,
+) -> Option<String> {
+    let _one = TAKING.lock().unwrap_or_else(|p| p.into_inner());
+    let r = read(dir)?;
+    takeover_passes(&r, devices, now_ms).then_some(r.ca_cert_pem)
+}
+
+/// t-966: the link folder's address for the next dial (whoever wrote it: the folder is this node's own), when the folder still holds
+/// this node's enrollment and a CA it trusts: the one the process started with or, after a takeover it followed, the kept record's
+/// ([`followed_ca`]). A new hub that moved its listener is then followed without a restart. Read off the runtime, once per dial.
+pub fn link_url(
+    source: &dyn crate::uplink_client::CertSource,
+    started_ca_pem: &str,
+    dir: Option<&Path>,
+    devices: Option<&crate::device_trust::DeviceTrust>,
+    now_ms: u64,
+) -> Option<String> {
+    source.current_url(started_ca_pem).or_else(|| {
+        let ca = followed_ca(dir?, devices?, now_ms)?;
+        source.current_url(&ca)
+    })
 }
 
 /// ADR-0086 step 3: the `wss://` URL of a record's first address: what the link folder's own address becomes when a takeover's
@@ -721,6 +756,94 @@ mod tests {
             r.addresses = vec![plain.into()];
             assert_eq!(first_url(&r), Some(format!("wss://{plain}")));
         }
+    }
+
+    /// t-966: a node that followed a takeover reads the link folder's address before each dial, now that the folder's CA is the
+    /// record's (a new hub that moved its listener is followed without a restart). It is the CA the started process had, or the CA of
+    /// the kept takeover record that still passes reconcile's checks here; never a third CA, and never another machine's enrollment.
+    /// The address is read whoever wrote it: the folder is this node's own and trusted.
+    #[test]
+    fn a_node_that_followed_a_takeover_reads_its_folders_new_address() {
+        let d = dir("followed-url");
+        let state = d.join("state");
+        let link = d.join("link");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&link).unwrap();
+        let file = state.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (mine, theirs) = (key(), key());
+        crate::device_trust::confirm(&file, "web-mine", mine.public_key().as_ref(), true).unwrap();
+        crate::device_trust::confirm(&file, "web-eda", theirs.public_key().as_ref(), false)
+            .unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("m", &file);
+        let (started, followed, third) = (ca(), ca(), ca());
+        let renewer = crate::link_renewal::Renewer::new(
+            link.clone(),
+            || None,
+            || Ok(Box::new(()) as Box<dyn std::any::Any + Send>),
+        );
+        renewer.set_running_id("m");
+        let put = |name: &str, text: &str| std::fs::write(link.join(name), text).unwrap();
+        put("node-id", "m");
+        put("ca.pem", &started.0);
+        put("url", "wss://localhost:7443");
+        let now = crate::grants::now_ms();
+        let url = || {
+            link_url(
+                renewer.as_ref(),
+                &started.0,
+                Some(&state),
+                Some(&devices),
+                now,
+            )
+        };
+        // Before any takeover: the started CA's folder.
+        assert_eq!(url().as_deref(), Some("wss://localhost:7443"));
+        // A takeover pinned the record's CA; the new hub then moved its listener.
+        keep(
+            &state,
+            &sign(&mine, record(&followed, 2, 1, ""), "web-mine"),
+        )
+        .unwrap();
+        put("ca.pem", &followed.0);
+        put("url", "wss://localhost:7445");
+        assert_eq!(url().as_deref(), Some("wss://localhost:7445"));
+        // An address the frontdoor never wrote is read too: the folder is this node's own.
+        put("url", "wss://hand-written.local:7446");
+        assert_eq!(url().as_deref(), Some("wss://hand-written.local:7446"));
+        // Not another machine's enrollment.
+        put("node-id", "other");
+        assert_eq!(url(), None);
+        put("node-id", "m");
+        // Not a third CA (a re-enrollment to some other hub).
+        put("ca.pem", &third.0);
+        assert_eq!(url(), None);
+        put("ca.pem", &followed.0);
+        // Not a record reconcile would refuse: epoch 1, a CA that is not its fingerprint's, another person's device, a bad signature.
+        for bad in [
+            sign(&mine, record(&followed, 1, 1, ""), "web-mine"),
+            sign(
+                &mine,
+                HubRecord {
+                    ca_fingerprint: third.1.clone(),
+                    ..record(&followed, 2, 1, "")
+                },
+                "web-mine",
+            ),
+            sign(&theirs, record(&followed, 2, 1, ""), "web-eda"),
+            HubRecord {
+                signature: vec![0; 64],
+                ..sign(&mine, record(&followed, 2, 1, ""), "web-mine")
+            },
+        ] {
+            agora_platform::write_private(&state.join(FILE), &bad.encode_to_vec()).unwrap();
+            assert_eq!(url(), None, "{}/{}", bad.epoch, bad.signer_device_id);
+        }
+        // Without a state folder or devices there is no followed CA: only the started one counts.
+        assert_eq!(
+            link_url(renewer.as_ref(), &started.0, None, None, now),
+            None
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// The link's own address first, then the record's, each once; a plain `ws://` link (a local test hub) only itself.
