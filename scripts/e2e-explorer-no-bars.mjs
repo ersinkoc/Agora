@@ -24,10 +24,11 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
@@ -95,7 +96,7 @@ function identity() {
   return { bars: out, heads };
 }
 
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
 const check = (ok, message, detail = '') => { if (ok) console.log(`ok   ${message}`); else { failed++; console.log(`FAIL ${message}${detail ? `\n  ${detail}` : ''}`); } };
 const open = async (viewport, scheme, extra = {}) => {

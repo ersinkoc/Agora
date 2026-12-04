@@ -11,10 +11,11 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const server = createServer((req, res) => {
@@ -29,7 +30,7 @@ const LIST = 'aside[aria-label="Agents"]';
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
 const shots = process.env.AGORA_SCREENSHOTS;
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 const errors = [];
 try {
   // A short window (650 px high) is where the panes used to squeeze the list until its Group by row slid under their tab bar.

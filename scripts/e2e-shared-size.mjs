@@ -11,6 +11,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { engine } from './e2e-engine.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -36,7 +37,21 @@ const stty = async (page, tag) => {
   return { rows: Number(m[1]), cols: Number(m[2]) };
 };
 // Frames a window sends the hub during `ms` (a terminal that keeps resizing shows up here; pings are every 15 s).
+// Chromium counts them on the wire (CDP); WebKit has no CDP, so there the page's own WebSocket sends are counted (the window opens its
+// sockets on the page, not in a worker).
 const sentDuring = async (page, ms) => {
+  if (engine === 'webkit') {
+    await page.evaluate(() => {
+      if (!window.e2eSent) {
+        const send = WebSocket.prototype.send;
+        window.e2eSent = { n: 0 };
+        WebSocket.prototype.send = function (...a) { window.e2eSent.n++; return send.apply(this, a); };
+      }
+      window.e2eSent.n = 0;
+    });
+    await page.waitForTimeout(ms);
+    return page.evaluate(() => window.e2eSent.n);
+  }
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Network.enable');
   let n = 0;

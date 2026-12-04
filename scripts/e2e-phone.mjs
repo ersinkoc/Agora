@@ -12,6 +12,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { startStack } from './browser-harness.mjs';
+import { engine } from './e2e-engine.mjs';
 
 let failed = false;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed = true; };
@@ -33,7 +34,8 @@ const screen = (page) => page.evaluate(() => document.querySelector('.xterm-rows
 
 try {
   stack = await startStack({ viewport: { width: 1440, height: 900 } });
-  const { page, start, errors, origin } = stack;
+  const { start, errors, origin } = stack;
+  let { page } = stack;
   await start('Shell');
   const shell = decodeURIComponent(page.url().split('#/agent/')[1]);
   await page.waitForFunction(() => /\$\s*$/.test((document.querySelector('.xterm-rows')?.innerText ?? '').trim()), null, { timeout: 30000 });
@@ -47,9 +49,25 @@ try {
   await page.waitForSelector('.xterm-rows', { timeout: 10000 });
   check(!(await page.locator('.phone, .key-bar').count()), 'a desktop window has neither the phone column nor the key bar');
 
-  // A touch screen, as a phone's browser reports it.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  // A touch screen, as a phone's browser reports it. Chromium turns it on in this page (CDP). WebKit has no CDP: there the same
+  // signed-in window opens again in a context with a touch screen (`hasTouch`), with the sign-in but not the device (its signing key
+  // cannot be copied: the browser keeps it non-extractable). That window makes a device of its own, which the node trusts as the
+  // harness does for the first one.
+  if (engine === 'chromium') {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  } else {
+    const signedIn = await page.context().storageState();
+    const touchCtx = await page.context().browser().newContext({ ignoreHTTPSErrors: true, viewport: page.viewportSize(), hasTouch: true, storageState: signedIn });
+    page = await touchCtx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(`${origin}/#/device`);
+    await page.waitForSelector('.codebox');
+    const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
+    stack.run(['node', 'trust', trust[3], trust[4]]);
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(shell)}`);
+    await page.waitForSelector('.xterm-rows', { timeout: 10000 });
+  }
   check(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the browser reports a touch screen');
 
   for (const [w, h] of [[360, 740], [390, 844], [844, 390], [768, 1024]]) {

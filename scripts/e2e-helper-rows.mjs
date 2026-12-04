@@ -16,6 +16,7 @@
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -23,7 +24,7 @@ const requireWeb = createRequire(join(web, 'package.json'));
 const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
 const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const shots = process.env.AGORA_SCREENSHOTS ? resolve(root, process.env.AGORA_SCREENSHOTS) : '';
 const MIN_SHOWN = 64;
@@ -82,7 +83,7 @@ const server = await createServer({
 });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/__helper-rows.html`;
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
 
 // The open tooltip of the acts-without-asking sign: present, saying what the sign's name says, and wholly inside the window.
@@ -173,18 +174,19 @@ try {
     }
     await ctx.close();
   }
-  // t-680: the model and change count can leave no room for the parent note even above the row's old width cutoff.
+  // t-680: the parent note shows where it has room and gives way where it has none, the tooltip still naming the parent. Since the
+  // two-line card (f1427df81) the model and change count are on line two, so only the name and the card's width decide it.
   const helperPage = await browser.newPage({ viewport: { width: 1200, height: 800 } });
   await helperPage.goto(base + '?w=480');
   const helper = helperPage.locator('[data-agent-row="white/a4"]');
   await helper.waitFor();
-  for (const [width, noteShown] of [[440, true], [234, false]]) {
+  for (const [width, noteShown] of [[440, true], [234, true], [200, false]]) {
     const row = await helper.evaluate((el, width) => {
       el.style.flex = 'none';
       el.style.width = width + 'px';
       const cell = el.querySelector('[data-agent-name-cell]');
       const note = [...cell.querySelectorAll('span')].find((s) => !s.childElementCount && s.textContent.startsWith('started by '));
-      return { width: el.clientWidth, display: getComputedStyle(note).display, note: note.clientWidth,
+      return { width: el.offsetWidth, display: getComputedStyle(note).display, note: note.clientWidth,
         name: cell.querySelector('[data-agent-name]').clientWidth, title: el.title };
     }, width);
     const good = row.width === width && row.name >= MIN_SHOWN && row.title.includes('started by rm-helper · teal')

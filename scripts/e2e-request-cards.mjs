@@ -14,6 +14,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -23,7 +24,7 @@ const pwDir = process.env.PW_DIR ?? join(homedir(), '.cache/codex-runtimes/codex
 const chrome = process.env.CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const requireWeb = createRequire(join(web, 'package.json'));
 const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
-const { chromium } = createRequire(join(resolve(pwDir), 'x.js'))('playwright-core');
+const pw = createRequire(join(resolve(pwDir), 'x.js'))('playwright-core');
 const fixtureName = `request-cards-${process.pid}-${randomUUID()}.html`;
 const fixtureFile = join(web, fixtureName);
 const dialogs = '[role="dialog"]:visible, [role="alertdialog"]:visible';
@@ -191,7 +192,7 @@ try {
   server = await createServer({ root: web, configFile: join(web, 'vite.config.ts'), logLevel: 'error',
     server: { host: '127.0.0.1', port: 0, fs: { allow: [root] } } });
   await server.listen();
-  browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
+  browser = await launch(pw, { executablePath: chrome, args: ['--no-sandbox'] });
   for (const theme of ['dark', 'light']) {
     const normal = await open(theme, 'order');
     try {

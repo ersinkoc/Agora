@@ -13,8 +13,9 @@ How it was run:
   - WebKit: Playwright 1.65.1's WebKit build 2388 (`E2E_ENGINE=webkit`; the plugin scripts take `--engine webkit`).
   - Both ran headless on macOS 27.2.1 (Apple silicon, 10 cores), one script at a time, with nothing else loading the machine.
 - **Which scripts.** All 41 scripts on the harness, plus the three plugin scripts with their own `--engine`.
-  - The other 11 launch Chromium only and were not run here: `agent-rename`, `chat-follow-resize`, `chat-touch`,
-    `explorer-no-bars`, `fleet-rows`, `helper-rows`, `home-no-stripes`, `midwidth`, `node-update`, `request-cards`, `terminal-paste`.
+  - The other 11 launched Chromium only and were not run in this pass: `agent-rename`, `chat-follow-resize`, `chat-touch`,
+    `explorer-no-bars`, `fleet-rows`, `helper-rows`, `home-no-stripes`, `midwidth`, `node-update`, `request-cards`,
+    `terminal-paste`. The [second pass](#the-other-13-scripts-second-pass) ran them in both engines, with `phone` and `shared-size`.
   - Two harness scripts also stop in WebKit at a Chromium-only call (CDP); see notes 4 and 5.
 
 **Result: no failure is WebKit's.**
@@ -109,4 +110,73 @@ A count of `ok` lines is given where a script prints them; the others check with
   said 390) in 10 of 27 runs, and fit 135 to 237 ms later. The script now measures Allow once the phone window fits the window:
   15 of 15 runs passed. A person turning a phone sees the bars move a fifth of a second late.
 - A click a plugin frame can lose in Chrome right after it stops being inert (note 6) is in follow-ups as a low entry for the window.
-- The Chromium-only scripts: in follow-ups, "More of the browser e2e scripts in WebKit" (optional).
+- The Chromium-only scripts: done in the [second pass](#the-other-13-scripts-second-pass) below.
+
+## The other 13 scripts (second pass)
+
+The 11 scripts that launched Chromium only now take `E2E_ENGINE=webkit` too (`scripts/e2e-engine.mjs`, which reads the same variables
+as the harness). The CDP steps stay Chromium's, and WebKit does the same thing another way:
+
+- **Touch** (`chat-touch`, `phone`): WebKit's touch screen is a context with `hasTouch`, and it reports `(pointer: coarse)` as
+  Chromium's emulation does.
+  - `chat-touch` loads the gallery a second time in such a context and compares it with the mouse page beside it, at the same width.
+  - `phone` opens the signed-in window again in such a context. Only the sign-in comes along: the browser keeps the signing key
+    non-extractable. The node trusts the new window's own device, as the harness does for the first one.
+- **Frames sent** (`shared-size`): WebKit counts the page's own `WebSocket.send` calls. The window opens its sockets on the page, not
+  in a worker.
+
+Builds from main at `6959b09b4`, the same engines and machine as above, one script at a time. `node-update` also needs a build of
+the same code with the version raised to 0.3.56, made from a `git archive` export in a scratch folder with a target folder of its own.
+
+**Result: no failure is WebKit's.**
+- 12 of the 13 scripts pass in both engines.
+- Three of them pass only after a fix in the script: `helper-rows` and `node-update` had fallen behind the window, the same in both
+  engines (notes 8 and 9). `phone` failed in WebKit only, because of how the script first set up WebKit's touch screen (note 10).
+- `agent-rename` fails in both engines, at a bug in the window (note 7).
+
+The table gives each script's result after those script fixes. Before them, `helper-rows` failed 2 checks in both engines,
+`node-update` stopped at its first dialog in both, and `phone` failed 2 checks in WebKit.
+
+| Script | Chromium | WebKit | Note |
+|---|---|---|---|
+| `agent-rename` | **fail** (3 ok, stopped, 31 s) | **fail** (3 ok, stopped, 31 s) | 7 |
+| `chat-follow-resize` | pass (35 ok, 11 s) | pass (35 ok, 9 s) |  |
+| `chat-touch` | pass (228 ok, 7 s) | pass (228 ok, 10 s) |  |
+| `explorer-no-bars` | pass (42 ok, 38 s) | pass (42 ok, 37 s) |  |
+| `fleet-rows` | pass (20 ok, 2 s) | pass (20 ok, 2 s) |  |
+| `helper-rows` | pass (144 ok, 13 s) | pass (144 ok, 10 s) | 8 |
+| `home-no-stripes` | pass (4 ok, 5 s) | pass (4 ok, 5 s) |  |
+| `midwidth` | pass (38 ok, 6 s) | pass (38 ok, 5 s) |  |
+| `node-update` | pass (14 checks, 83 s) | pass (14 checks, 79 s) | 9 |
+| `phone` | pass (61 ok, 25 s) | pass (61 ok, 25 s) | 10 |
+| `request-cards` | pass (80 ok, 22 s) | pass (80 ok, 19 s) |  |
+| `shared-size` | pass (16 ok, 15 s) | pass (16 ok, 13 s) |  |
+| `terminal-paste` | pass (268 ok, 35 s) | pass (268 ok, 22 s) |  |
+
+7. **`agent-rename`: renaming an agent that needs you does not work, in either engine (a bug in the window).** Since the
+   "Needs you" section (`f1427df81`), such an agent is listed twice: in that section and in its group. Both cards share one naming
+   state (`apps/web/src/components/Explorer.tsx:62`), so the pencil turns both into an `autoFocus` field. The second field takes the
+   focus, the first blurs, and its blur ends the naming. The field closes at once, and the agent's automatic name is stored as the
+   user's own (`agora.agentNames.v1` went from empty to `{"a1":{"name":"claude · amber"}}`). The script first stopped at a strict
+   locator that found both cards. It now works on the first card, the one the focus goes back to, and fails where the bug is: "the
+   field has the focus". The fix is in the window, so it went to agent-113 first.
+8. **`helper-rows`: the two-line card moved the facts.** The t-680 check expected the parent note to give way at 234 px, because the
+   model and change count left it no room. Since the two-line card (`f1427df81`) those are on line two, so at 234 px the note has room
+   (60 px). The card also has a border now, so its `clientWidth` is 2 px short of the width the script set. The script now measures
+   `offsetWidth` and checks three widths: the note shows at 440 and at 234 px, and gives way at 200 px with the name kept whole.
+   It now passes in both engines.
+9. **`node-update`: the hub's address card is a dialog too.** The script waited for `getByRole('dialog')` to start an agent. The
+   owner's window now also shows the "Confirm your Agora's address" card (ADR-0086 step 2), so the locator found two dialogs and
+   stopped. The same in both engines. The script now confirms the card the way the harness does (`settleHubRecord`), and it names
+   the start window. It now passes in both engines.
+10. **`phone` in WebKit: the script's first touch context copied the device.** It copied IndexedDB with the sign-in. The device key
+    there is non-extractable and does not survive the copy, so the window could not sign, and "one tap on Allow answers the request"
+    and "no error is shown" failed. Copying only the sign-in, and trusting the new window's device, fixed it: 61 ok in WebKit, as in
+    Chromium.
+
+### Follow-ups of the second pass
+
+- Note 7 goes to follow-ups as "Renaming an agent that needs you closes the field at once and keeps its automatic name" (window).
+  The fix suggested to agent-113: key the naming state by the card's place in the list (Needs you or its group), so only the clicked
+  card turns into a field. Once it is fixed, `agent-rename` passes in both engines as it is.
+- The follow-up "More of the browser e2e scripts in WebKit" is done by this pass and leaves follow-ups.

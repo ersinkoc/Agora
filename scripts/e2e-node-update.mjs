@@ -22,6 +22,8 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { settleHubRecord } from './browser-harness.mjs';
+import { launch } from './e2e-engine.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const win = process.platform === 'win32';
@@ -145,7 +147,7 @@ try {
 
   // The window: the owner signed in, this browser's device trusted by the node.
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
-  browser = await pw.chromium.launch({ executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
+  browser = await launch(pw, { executablePath: process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`, args: ['--no-sandbox'] });
   const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage();
   page.setDefaultTimeout(20000);
   const origin = `https://localhost:${port}`;
@@ -158,12 +160,15 @@ try {
   const trust = (await page.locator('.codebox').innerText()).trim().split(/\s+/);
   const trustOn = (n) => n.run(['node', 'trust', trust[3], trust[4]]);
   trustOn(a);
+  // ADR-0086 step 2: the owner's window asks to confirm the hub's address in a card with the dialog role; confirm it as the harness does.
+  await page.goto(`${origin}/#/`);
+  await settleHubRecord(page);
 
   // A fake agent on a machine, and proof it answers (it runs in the agent keeper, which outlives the node).
   const startAgent = async (n) => {
     await page.goto(`${origin}/#/`);
     await page.getByRole('button', { name: 'Start an agent', exact: true }).locator('visible=true').first().click();
-    const dialog = page.getByRole('dialog');
+    const dialog = page.getByRole('dialog', { name: 'Start an agent' });
     await dialog.waitFor();
     await dialog.getByRole('radio', { name: new RegExp(`rehearsal-${n.id}`) }).click().catch(() => {});
     await dialog.getByLabel('Working folder', { exact: true }).fill(n.proj);

@@ -9,6 +9,7 @@
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const web = join(root, 'apps/web');
@@ -16,7 +17,7 @@ const requireWeb = createRequire(join(web, 'package.json'));
 const { createServer } = await import(pathToFileURL(requireWeb.resolve('vite')).href);
 const react = (await import(pathToFileURL(requireWeb.resolve('@vitejs/plugin-react')).href)).default;
 const tailwind = (await import(pathToFileURL(requireWeb.resolve('@tailwindcss/vite')).href)).default;
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 
 const MAX = 120;
@@ -59,7 +60,7 @@ const server = await createServer({
 });
 await server.listen();
 const base = `http://127.0.0.1:${server.httpServer.address().port}/__fleet-rows.html`;
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox'] });
 let failed = 0;
 for (const [name, width, choice] of [['340', 340], ['420', 420], ['820', 820], ['large-text 340', 340, 'large-text'], ['large-text 820', 820, 'large-text']]) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'dark' });

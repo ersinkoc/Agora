@@ -11,11 +11,12 @@ import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { engine, launch } from './e2e-engine.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
 const shots = process.argv[2];
-const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
+const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
 const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const TAP = 44;
@@ -86,14 +87,51 @@ async function layout(page) {
   }));
 }
 
-const browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--font-render-hinting=none'] });
-for (const scheme of ['dark', 'light']) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme, reducedMotion: 'reduce' });
+const browser = await launch(pw, { executablePath: exe, args: ['--no-sandbox', '--font-render-hinting=none'] });
+async function gallery(ctx) {
   const page = await ctx.newPage();
   await page.goto(`${base}#/gallery`);
   await page.waitForSelector('[data-files-changed]');
   await page.evaluate(() => document.fonts.ready);
-  const cdp = await ctx.newCDPSession(page);
+  return page;
+}
+// The touch screen. Chromium turns it on in the same page (CDP), and off and on again for `mouseLayout`. WebKit has no CDP: there a
+// second context with a touch screen (`hasTouch`) loads the same page, and `mouseLayout` measures the mouse page beside it at its size.
+async function touchScreen(ctx, page, options) {
+  if (engine === 'chromium') {
+    const cdp = await ctx.newCDPSession(page);
+    const on = (enabled) => cdp.send('Emulation.setTouchEmulationEnabled', enabled ? { enabled, maxTouchPoints: 5 } : { enabled });
+    await on(true);
+    return {
+      page,
+      mouseLayout: async () => {
+        await on(false);
+        await page.waitForTimeout(100);
+        const l = await layout(page);
+        await on(true);
+        await page.waitForTimeout(100);
+        return l;
+      },
+      close: async () => {},
+    };
+  }
+  const touchCtx = await browser.newContext({ ...options, hasTouch: true });
+  const touchPage = await gallery(touchCtx);
+  return {
+    page: touchPage,
+    mouseLayout: async () => {
+      await page.setViewportSize(touchPage.viewportSize());
+      await page.waitForTimeout(100);
+      return layout(page);
+    },
+    close: () => touchCtx.close(),
+  };
+}
+for (const scheme of ['dark', 'light']) {
+  const options = { viewport: { width: 390, height: 844 }, colorScheme: scheme, reducedMotion: 'reduce' };
+  const ctx = await browser.newContext(options);
+  const mousePage = await gallery(ctx);
+  let page = mousePage;
   if (scheme === 'dark') {
     // #1082: the gallery follows the window down to 300 px (every section wraps or scrolls inside itself), so the width search below
     // reaches the chats' narrow layouts instead of stopping at the widest section.
@@ -104,7 +142,8 @@ for (const scheme of ['dark', 'light']) {
     await page.waitForTimeout(100);
   }
   const mouse = await layout(page);
-  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  const finger = await touchScreen(ctx, mousePage, options);
+  page = finger.page;
   check(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), `${scheme}: the browser reports a touch screen`);
   await page.waitForTimeout(300);
 
@@ -141,11 +180,7 @@ for (const scheme of ['dark', 'light']) {
       m.spans.forEach((s, k) => check(s.h >= TAP, `at ${w} px the link wraps: piece ${k + 1} is ${s.h} px tall to a finger (drawn ${s.drawn.h})`));
       // What touch must not do at this width: add sideways scroll to the page or to anything in the chats, compared with the same page
       // and width with a mouse.
-      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false });
-      await page.waitForTimeout(100);
-      const mouseAt = await layout(page);
-      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
-      await page.waitForTimeout(100);
+      const mouseAt = await finger.mouseLayout();
       const touchAt = await layout(page);
       check(touchAt.page === mouseAt.page && JSON.stringify(touchAt.sideways) === JSON.stringify(mouseAt.sideways),
         `at ${w} px touch adds no sideways scroll to the page or to the chats (page ${touchAt.page} px, ${mouseAt.page} px with a mouse)`);
@@ -163,17 +198,18 @@ for (const scheme of ['dark', 'light']) {
       await page.screenshot({ path: join(shots, `chat-touch-${name}-${scheme}.png`) });
     }
   }
+  await finger.close();
   await ctx.close();
 }
 // What the gallery's chats do not have, added to its first chat. A link in the last row of a table in a reply (the gallery's table has
 // none, so one of its links is copied there): its hit area reaches past the row, and that must not make the table scroll up and down (it
 // may reach past the table's box, which clips it).
 {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce', hasTouch: engine === 'webkit' });
   const page = await ctx.newPage();
   await page.goto(`${base}#/gallery`);
   await page.waitForSelector('[data-files-changed]');
-  await (await ctx.newCDPSession(page)).send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
+  if (engine === 'chromium') await (await ctx.newCDPSession(page)).send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   const extra = await page.evaluate(() => {
     const box = document.querySelector('[role=log] .overflow-x-auto');
     box.querySelector('tr:last-child td:last-child').append(' ', document.querySelector('[role=log] a[href]').cloneNode(true));
