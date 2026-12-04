@@ -587,6 +587,9 @@ fn ssh_install_checks_the_release_manifest_before_running_the_download() {
         &ssh,
         br#"#!/bin/sh
 for command do :; done
+if [ "${SSH_INSTALL_NOISY:-}" = yes ]; then
+  printf '\033[2J\033]0;remote\007\011\342\200\256remote\015\012' >&2
+fi
 case "$command" in
   'uname -sm') printf '%s\n' 'Linux x86_64';;
   'uname -s') printf '%s\n' Linux;;
@@ -778,6 +781,9 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             .env("SSH_INSTALL_LOG", &log)
             .env("SSH_INSTALL_FETCHES", &fetches)
             .env("SSH_INSTALL_SIGNERS", &signers);
+        if case == "no-pin-wrong-key" {
+            command.env("SSH_INSTALL_NOISY", "yes");
+        }
         let unsigned = matches!(
             case,
             "unsigned" | "unsigned-missing" | "pinned-unsigned-invalid" | "existing-unsigned"
@@ -817,7 +823,6 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             }
             "no-pin-wrong-key" => {
                 observed_signers.as_deref() == Some(agora_node::release::BUILT_IN_KEY)
-                    && stderr.contains("update.signature")
             }
             "unsigned" | "unsigned-missing" => {
                 observed_signers.as_deref() == Some("")
@@ -825,11 +830,40 @@ if [ -n "$out" ]; then cp "$asset" "$out"; else cat "$asset"; fi
             }
             _ => true,
         };
+        // The failure reaches the real CLI through the fake SSH transport, including ssh-keygen's stderr before its marker.
+        // A bare code or an empty catalog parameter is not an explanation for the person who ran the install (macOS F9, t-969).
+        let correct_refusal_text = match case {
+            "missing-signature"
+            | "wrong-key"
+            | "wrong-namespace"
+            | "wrong-digest"
+            | "pinned-unsigned-invalid"
+            | "no-pin-wrong-key"
+            | "existing-bad-signature" => {
+                stderr.contains("a signature did not check out (the downloaded release)")
+                    && !stderr.contains("update.signature")
+            }
+            "noncanonical" | "wrong-version" | "wrong-target" | "wrong-name" => {
+                stderr
+                    .contains("the signed release list does not match it (the downloaded release)")
+                    && !stderr.contains("update.manifest")
+            }
+            _ => true,
+        };
+        let safe_diagnostic = case != "no-pin-wrong-key"
+            || (stderr.contains("\\u{1b}[2J")
+                && stderr.contains("\\u{1b}]0;remote\\u{7}")
+                && stderr.contains("\\u{202e}")
+                && !stderr
+                    .chars()
+                    .any(|c| (c.is_control() && c != '\n') || agora_core::text::is_hidden(c)));
         if output.status.success() != succeeds
             || installed.as_deref() != expected_program
             || stages != expected
             || !correct_signers
             || !correct_fetches
+            || !correct_refusal_text
+            || !safe_diagnostic
         {
             failures.push(format!(
                 "{case}: status {:?}, expected bytes installed={}, stages={stages:?}, fetches={fetches:?}\n{}{}",

@@ -649,6 +649,7 @@ cli-hub-ssh-install-run = 4/4 Starting the node…
 cli-hub-ssh-install-done = Done: { $name } is enrolled and its node runs as a { $service } user service. Approvals there still need you to trust a device on { $name } ("agora node trust").
 cli-hub-ssh-install-manual = { $name } is enrolled, but it has neither systemd nor launchd for user services. Start the node there yourself, for example: { $command }
 cli-hub-ssh-install-failed = Stopped at step "{ $step }" on { $name }: { $detail } Already done: { $done }. Nothing was rolled back.
+cli-hub-ssh-install-release = the downloaded release
 cli-update-current = Agora { $version } is the newest release.
 cli-update-available = Agora { $version } is available (this is { $current }). Run "agora update" to install it.
 cli-update-local-network = macOS may ask again whether Agora may use the local network: allow it (or turn `agora` on in System Settings > Privacy & Security > Local Network), then restart the node once more. The node that is running keeps failing to reach a hub on another machine until it is restarted after you allow it; `agora status` says whether it is connected.

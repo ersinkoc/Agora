@@ -2512,6 +2512,144 @@ fn ssh_release_asset(
     })
 }
 
+const SSH_INSTALL_DETAIL_LIMIT: usize = 2048;
+
+/// A remote host controls this text (including which fixed marker it ends with). It selects only diagnostic presentation, never
+/// verification policy. Escape controls and hidden characters through the shared character rules, within a UTF-8 byte budget.
+fn ssh_install_diagnostic(text: &str, limit: usize) -> String {
+    let mut shown = String::with_capacity(text.len().min(limit));
+    for c in text.chars() {
+        let mut bytes = [0; 4];
+        let escaped;
+        let piece: &str = if (c.is_control() && c != '\n') || agora_core::text::is_hidden(c) {
+            escaped = format!("\\u{{{:x}}}", u32::from(c));
+            &escaped
+        } else {
+            c.encode_utf8(&mut bytes)
+        };
+        if shown.len() + piece.len() > limit.saturating_sub('…'.len_utf8()) {
+            if limit >= '…'.len_utf8() {
+                shown.push('…');
+            }
+            break;
+        }
+        shown.push_str(piece);
+    }
+    shown
+}
+
+/// Fixed verification markers use the error catalog; other diagnostics remain bounded visible text. The final marker may follow
+/// ssh-keygen's own stderr. Its typed parameters are not carried by the remote shell, so the fallback names the release rather than
+/// guessing which signature or manifest field was refused.
+fn ssh_install_detail(say: &Say, detail: &str) -> String {
+    let trimmed = detail.trim_end();
+    let (diagnostic, marker) = trimmed.rsplit_once('\n').unwrap_or(("", trimmed));
+    let (message, parameter) = match marker.trim() {
+        "update.signature" => (key!("update-signature"), "what"),
+        "update.manifest" => (key!("update-manifest"), "field"),
+        _ => return ssh_install_diagnostic(detail, SSH_INSTALL_DETAIL_LIMIT),
+    };
+    let release = say.text(key!("cli-hub-ssh-install-release"), &[]);
+    let explanation = say.text(message, &[(parameter, release.into())]);
+    if diagnostic.is_empty() {
+        explanation
+    } else {
+        let budget = SSH_INSTALL_DETAIL_LIMIT.saturating_sub(explanation.len() + 1);
+        let diagnostic = ssh_install_diagnostic(diagnostic, budget);
+        format!("{diagnostic}\n{explanation}")
+    }
+}
+
+#[cfg(test)]
+mod ssh_install_message_tests {
+    use super::*;
+
+    #[test]
+    fn verification_markers_explain_the_failure_in_each_language_and_keep_tool_diagnostics() {
+        for (locale, signature, manifest, release) in [
+            (
+                "en",
+                "a signature did not check out",
+                "the signed release list does not match it",
+                "the downloaded release",
+            ),
+            (
+                "tr",
+                "bir imza doğrulanamadı",
+                "imzalı sürüm listesi onunla uyuşmuyor",
+                "indirilen sürüm",
+            ),
+        ] {
+            let say = Say(agora_i18n::Catalog::for_locale(locale));
+            for (marker, words) in [
+                ("update.signature", signature),
+                ("update.manifest", manifest),
+            ] {
+                for prefix in ["", "ssh-keygen diagnostic\n"] {
+                    let raw = format!("{prefix}{marker}\n");
+                    let shown = ssh_install_detail(&say, &raw);
+                    assert!(shown.starts_with(prefix), "{locale}: {shown}");
+                    assert!(shown.contains(words), "{locale}: {shown}");
+                    assert!(shown.contains(release), "{locale}: {shown}");
+                    assert!(!shown.contains(marker), "{locale}: {shown}");
+                    assert!(!shown.contains("()"), "{locale}: {shown}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn remote_controls_are_visible_and_diagnostics_are_bounded_at_the_final_cli_boundary() {
+        let say = Say(agora_i18n::Catalog::english());
+        let raw = "\x1b[2J\x1b]0;remote\x07\t\u{202e}remote\r";
+        for suffix in ["", "\nupdate.signature", "\nupdate.manifest"] {
+            let detail = ssh_install_detail(&say, &format!("{raw}{suffix}"));
+            let line = say.text(
+                key!("cli-hub-ssh-install-failed"),
+                &[
+                    ("name", "fixture".into()),
+                    ("step", "binary".into()),
+                    ("detail", detail.into()),
+                    ("done", "check".into()),
+                ],
+            );
+            assert!(line.contains("\\u{1b}[2J"), "{line}");
+            assert!(line.contains("\\u{1b}]0;remote\\u{7}"), "{line}");
+            assert!(line.contains("\\u{202e}"), "{line}");
+            assert!(line.contains("\\u{9}"), "{line}");
+            assert!(!line
+                .chars()
+                .any(|c| (c.is_control() && c != '\n') || agora_core::text::is_hidden(c)));
+        }
+        for raw in ["é".repeat(4096), "\x1b".repeat(4096)] {
+            for suffix in ["", "\nupdate.signature"] {
+                let shown = ssh_install_detail(&say, &format!("{raw}{suffix}"));
+                assert!(shown.len() <= SSH_INSTALL_DETAIL_LIMIT);
+                assert!(shown.contains('…'));
+                if !suffix.is_empty() {
+                    assert!(
+                        shown.ends_with("a signature did not check out (the downloaded release).")
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn other_remote_output_cannot_select_a_catalog_message() {
+        let say = Say(agora_i18n::Catalog::english());
+        for raw in [
+            "Permission denied",
+            "update.signature unexpected detail",
+            "update.future",
+            "cli-hub-ssh-install-done",
+            "update.signature\nssh diagnostic afterwards",
+        ] {
+            assert_eq!(ssh_install_detail(&say, raw), raw);
+        }
+    }
+}
+
 /// `agora hub ssh install NAME` (ADR-0034): shows the plan, asks once, then runs check / binary / enroll / run on the machine.
 fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) -> ExitCode {
     use agora_hub::ssh::parse_machines;
@@ -2624,7 +2762,7 @@ fn hub_ssh_install(say: &Say, o: &Opts, dir: &Path, name: &str, machines: &str) 
                 &[
                     ("name", name.into()),
                     ("step", e.step.into()),
-                    ("detail", e.detail.into()),
+                    ("detail", ssh_install_detail(say, &e.detail).into()),
                     ("done", e.done.join(", ").into()),
                 ],
             );
