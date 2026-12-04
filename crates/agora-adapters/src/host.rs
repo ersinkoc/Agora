@@ -291,6 +291,8 @@ pub enum HostError {
     },
     /// The answer did not have the shape the protocol requires.
     BadResponse(&'static str),
+    /// The caller's guard refused a checked prompt before any of its bytes were written.
+    InputRefused(agora_protocol::Error),
 }
 
 impl std::fmt::Display for HostError {
@@ -314,6 +316,7 @@ impl std::fmt::Display for HostError {
                 None => write!(f, "the adapter returned error {code}"),
             },
             Self::BadResponse(what) => write!(f, "bad response: {what}"),
+            Self::InputRefused(error) => write!(f, "{error}"),
         }
     }
 }
@@ -371,7 +374,10 @@ struct PendingState {
 struct Waiter {
     answer: Sender<Result<Value, HostError>>,
     line: LineState,
+    before_write: Option<BeforeWrite>,
 }
+
+type BeforeWrite = Box<dyn FnOnce() -> Result<(), agora_protocol::Error> + Send>;
 
 /// ADR-0104 O2 (#1119 item 1): how far a waiting call's line got to the adapter's input (for a process the holder runs: to the holder,
 /// which passes it on).
@@ -387,6 +393,7 @@ impl From<Sender<Result<Value, HostError>>> for Waiter {
         Self {
             answer,
             line: LineState::Queued,
+            before_write: None,
         }
     }
 }
@@ -603,6 +610,16 @@ pub struct Caller {
 impl Caller {
     /// A request and its answer. Fails with `Exited` if the adapter dies first.
     pub fn call(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, HostError> {
+        self.call_inner(method, params, timeout, None)
+    }
+
+    fn call_inner(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        before_write: Option<BeforeWrite>,
+    ) -> Result<Value, HostError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         let mut line = to_line(&Message::Request {
@@ -621,7 +638,9 @@ impl Caller {
             };
             match writer.try_send((id, line)) {
                 Ok(()) => {
-                    p.map.insert(id, tx.into());
+                    let mut waiter = Waiter::from(tx);
+                    waiter.before_write = before_write;
+                    p.map.insert(id, waiter);
                 }
                 Err(TrySendError::Full(_)) => return Err(HostError::Busy),
                 Err(TrySendError::Disconnected(_)) => return Err(HostError::Exited),
@@ -652,6 +671,23 @@ impl Caller {
             json!({"sessionId": session, "text": text,
                    "source": if from_mesh { "INPUT_SOURCE_MESH" } else { "INPUT_SOURCE_USER" }}),
             timeout,
+        )
+        .map(drop)
+    }
+
+    /// A user prompt whose guard runs after older requests finish writing, immediately before this request is sent.
+    pub fn prompt_checked(
+        &self,
+        session: &str,
+        text: &str,
+        timeout: Duration,
+        before_write: impl FnOnce() -> Result<(), agora_protocol::Error> + Send + 'static,
+    ) -> Result<(), HostError> {
+        self.call_inner(
+            "session/prompt",
+            json!({"sessionId": session, "text": text, "source": "INPUT_SOURCE_USER"}),
+            timeout,
+            Some(Box::new(before_write)),
         )
         .map(drop)
     }
@@ -1979,15 +2015,33 @@ fn write_loop<W: Write>(mut stdin: W, lines: &Receiver<(u64, String)>, pending: 
     while let Ok((id, line)) = lines.recv() {
         // A caller can time out while its line is still queued, and a line still queued when the reader of an adapter the node let go
         // ended was answered as not delivered (ADR-0104 O2, #1119 item 1): neither is written. Never hold this lock during I/O.
-        let active = {
+        let before_write = {
             let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
-            p.map
-                .get_mut(&id)
-                .map(|w| w.line = LineState::Writing)
-                .is_some()
+            let Some(waiter) = p.map.get_mut(&id) else {
+                continue;
+            };
+            let check = waiter.before_write.take();
+            if check.is_none() {
+                waiter.line = LineState::Writing;
+            }
+            check
         };
-        if !active {
-            continue;
+        if let Some(check) = before_write {
+            // Policy evaluation can take other locks. Callers remain free to time out or detach during the check.
+            if let Err(error) = check() {
+                fail(pending, id, HostError::InputRefused(error));
+                continue;
+            }
+            let mut p = pending.lock().unwrap_or_else(|e| e.into_inner());
+            if p.closed || p.detached {
+                drop(p);
+                fail(pending, id, HostError::Exited);
+                continue;
+            }
+            let Some(waiter) = p.map.get_mut(&id) else {
+                continue;
+            };
+            waiter.line = LineState::Writing;
         }
         let wrote = stdin
             .write_all(line.as_bytes())
@@ -2817,7 +2871,7 @@ mod tests {
     }
 
     #[test]
-    fn a_queued_request_is_skipped_after_its_caller_times_out() {
+    fn a_queued_request_is_skipped_after_timeout_or_refused_at_the_writer() {
         struct GatedWriter {
             entered: Option<Sender<()>>,
             release: Receiver<()>,
@@ -2843,9 +2897,29 @@ mod tests {
         let (entered, blocked) = channel();
         let (resume, release) = channel();
         let mut responses = Vec::new();
-        for (id, line) in [(1, "first\n"), (2, "expired\n"), (3, "last\n")] {
+        let trusted = Arc::new(AtomicBool::new(true));
+        for (id, line) in [
+            (1, "first\n"),
+            (2, "expired\n"),
+            (3, "revoked\n"),
+            (4, "last\n"),
+        ] {
             let (reply, response) = channel();
-            pending.lock().unwrap().map.insert(id, reply.into());
+            let mut waiter = Waiter::from(reply);
+            if id == 3 {
+                let trusted = Arc::clone(&trusted);
+                waiter.before_write = Some(Box::new(move || {
+                    trusted
+                        .load(Ordering::Acquire)
+                        .then_some(())
+                        .ok_or_else(|| {
+                            agora_protocol::Error::new(
+                                agora_protocol::ErrorCode::ApprovalSignatureInvalid,
+                            )
+                        })
+                }));
+            }
+            pending.lock().unwrap().map.insert(id, waiter);
             responses.push(response);
             requests.send((id, line.into())).unwrap();
         }
@@ -2863,8 +2937,13 @@ mod tests {
         blocked.recv_timeout(Duration::from_secs(10)).unwrap();
         // Adapter::call removes its pending entry before returning Timeout.
         pending.lock().unwrap().map.remove(&2);
+        trusted.store(false, Ordering::Release);
         resume.send(()).unwrap();
         assert_eq!(worker.join().unwrap(), b"first\nlast\n");
+        assert!(
+            matches!(responses[2].try_recv(), Ok(Err(HostError::InputRefused(error)))
+            if error.code == agora_protocol::ErrorCode::ApprovalSignatureInvalid)
+        );
     }
 
     #[test]

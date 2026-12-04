@@ -5,7 +5,15 @@ use std::process::ExitCode;
 
 use agora_fake_agent::{play, Script};
 
+mod preview_input;
+
 fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--preview-input") {
+        return match preview_input::run(std::env::args_os().skip(2)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(1),
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("--probe-directory") {
         let report = std::env::args()
             .nth(2)
