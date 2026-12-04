@@ -854,6 +854,13 @@ impl SharedItems {
         layout: agora_adapters::manifest::SkillsLayout,
     ) -> Vec<(String, v1::SkillDef)> {
         self.rejudge();
+        // F2422: what the launch gave is known even when it is nothing (a launch that asks for no server records no list before
+        // this), so its restart keeps nothing whatever is put in the folder since (`prune_for_restart`).
+        self.given
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(agent.to_string())
+            .or_default();
         let dir = self.skills_dir(agent);
         let mut skills = Vec::new();
         let mut words = Vec::new();
@@ -2405,6 +2412,60 @@ mod tests {
         s.agent_ended("agent-1");
         assert!(!dir.exists());
         assert!(s.given("agent-1").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// F2422: a launch given no skill (an adapter kind's, whose launch asks for no server) records that it was given nothing, so a
+    /// restart of it gives nothing either: a skill put in its folder since stays out even when its bytes are a version in scope now
+    /// (a restart is not a launch), as a launch given nothing that knows its list already did.
+    #[test]
+    fn a_launch_given_no_skill_restarts_with_none_whatever_is_put_in_its_folder() {
+        let d = temp("given-none");
+        let s = open(&d, SharePolicy::default());
+        let layout = agora_adapters::manifest::SkillsLayout::SkillsFolder;
+        assert!(s
+            .skills_for("agent-1", "p", "opencode-acp", layout)
+            .is_empty());
+        let recorded = s.given.lock().unwrap().get("agent-1").cloned();
+        let review = ShareItem {
+            name: "review".into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: b"---\nname: review\ndescription: when\n---\nv1".to_vec(),
+                }],
+            }),
+        };
+        // Published after the launch; its bytes and a settings file then put in the folder.
+        s.take(word(
+            "review",
+            Some(review.clone()),
+            1,
+            ShareScope::default(),
+        ));
+        let dir = s.skills_dir("agent-1");
+        std::fs::create_dir_all(dir.join("skills/review")).unwrap();
+        std::fs::write(
+            dir.join("skills/review/SKILL.md"),
+            &review.skill.as_ref().unwrap().files[0].content,
+        )
+        .unwrap();
+        std::fs::write(dir.join("opencode.json"), b"{}").unwrap();
+        s.prune_for_restart("agent-1", "p", "opencode-acp", Some(layout));
+        assert!(
+            !dir.join("skills/review").exists(),
+            "the restart kept a skill it was never given"
+        );
+        assert!(!dir.exists());
+        assert_eq!(recorded, Some(Vec::new()));
+        assert!(s.given("agent-1").is_empty());
+        // Control: a launch now gives it.
+        let given = s.skills_for("agent-1", "p", "opencode-acp", layout);
+        assert_eq!(given.len(), 1);
+        assert!(dir.join("skills/review/SKILL.md").is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 
