@@ -26,11 +26,23 @@ function visibleElement(el) {
     && style.contentVisibility !== 'hidden' && style.opacity !== '0';
 }
 
+const collapsed = (el) => el.localName === 'details' && !el.open;
+
+// Only the first direct summary is rendered when details is closed. Undefined means the walk ran out of budget.
+function detailsSummary(details, step) {
+  for (let child = details.firstElementChild; child; child = child.nextElementSibling) {
+    if (!step()) return undefined;
+    if (child.namespaceURI === HTML && child.localName === 'summary') return child;
+  }
+  return null;
+}
+
 function ancestry(target, step) {
   if (!(target instanceof Element) || target.ownerDocument !== document || !target.isConnected) return null;
   const chain = [];
   for (let el = target; el; el = el.parentElement) {
     if (chain.length === ANCESTORS || !step() || !visibleElement(el)) return null;
+    if (chain.length && collapsed(el) && detailsSummary(el, step) !== chain.at(-1)) return null;
     chain.push(el);
     if (el === document.documentElement) return chain;
   }
@@ -82,6 +94,12 @@ function textFor(target, step) {
   function visit(parent, depth) {
     if (depth === TEXT_DEPTH) {
       truncated ||= parent.firstChild !== null;
+      return;
+    }
+    if (collapsed(parent)) {
+      const summary = detailsSummary(parent, step);
+      if (summary === undefined) truncated = true;
+      else if (summary && visibleElement(summary)) visit(summary, depth + 1);
       return;
     }
     for (let child = parent.firstChild; child; child = child.nextSibling) {

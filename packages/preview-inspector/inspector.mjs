@@ -70,7 +70,11 @@ export function installPreviewInspector({ parentOrigin } = {}) {
 
   function select(session) {
     let hoverTarget;
+    let pressed;
+    let finger;
     let frame = 0;
+    const gestureEvents = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'dblclick', 'auxclick', 'contextmenu'];
+    const capture = { capture: true, passive: false };
     const overlay = document.createElement('div');
     overlay.setAttribute('aria-hidden', 'true');
     Object.assign(overlay.style, {
@@ -104,7 +108,22 @@ export function installPreviewInspector({ parentOrigin } = {}) {
       suppress(event);
       pick(event.target);
     };
-    const onKey = (event) => {
+    const onTouchStart = (event) => {
+      suppress(event);
+      finger = event.touches.length === 1 ? event.touches[0].identifier : undefined;
+    };
+    const onTouchEnd = (event) => {
+      suppress(event);
+      const touch = event.changedTouches[0];
+      // Preventing touchstart suppresses the compatibility click, so a tap selects on its own release.
+      if (finger !== undefined && touch?.identifier === finger && event.touches.length === 0) pick(event.target);
+      finger = undefined;
+    };
+    const onTouchCancel = (event) => {
+      suppress(event);
+      finger = undefined;
+    };
+    const onKeyDown = (event) => {
       if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
       if (event.key === 'Escape') {
         suppress(event);
@@ -114,8 +133,15 @@ export function installPreviewInspector({ parentOrigin } = {}) {
         const target = document.activeElement;
         if (target?.isContentEditable || target?.matches('input, textarea, select')) return;
         suppress(event);
-        pick(target);
+        pressed ??= { key: event.key, target };
       }
+    };
+    const onKeyUp = (event) => {
+      if (event.key !== pressed?.key) return;
+      suppress(event);
+      const { target } = pressed;
+      pressed = undefined;
+      if (document.activeElement === target) pick(target);
     };
     const updateOutline = () => {
       frame = 0;
@@ -137,13 +163,24 @@ export function installPreviewInspector({ parentOrigin } = {}) {
       if (!frame) frame = requestAnimationFrame(updateOutline);
     };
 
+    // A cooperative app may activate or navigate on pointerdown, before its click handler ever runs.
+    for (const type of gestureEvents) window.addEventListener(type, suppress, capture);
+    window.addEventListener('touchstart', onTouchStart, capture);
+    window.addEventListener('touchend', onTouchEnd, capture);
+    window.addEventListener('touchcancel', onTouchCancel, capture);
     window.addEventListener('click', onClick, true);
-    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('pointermove', onMove, true);
     document.addEventListener('pointerleave', onLeave);
     return () => {
+      for (const type of gestureEvents) window.removeEventListener(type, suppress, true);
+      window.removeEventListener('touchstart', onTouchStart, true);
+      window.removeEventListener('touchend', onTouchEnd, true);
+      window.removeEventListener('touchcancel', onTouchCancel, true);
       window.removeEventListener('click', onClick, true);
-      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('pointermove', onMove, true);
       document.removeEventListener('pointerleave', onLeave);
       if (frame) cancelAnimationFrame(frame);
