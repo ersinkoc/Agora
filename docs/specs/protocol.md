@@ -1326,7 +1326,9 @@ says, and the new fields are absent or ignored.
   the minute's start, `outcome` `ok`, the terminal's machine, project and agent as before; the JSON of `agora hub audit export` and the
   window's Activity also carry `"count": N`. Everything else (signed input, a refusal or failure, input while the agent is blocked or a
   request of its is open, input before the hub has known the agent's current state for 5 s of its clock, input whose agent changed
-  state before its answer, every other command) is its own row as before. An input still in flight when the hub stops leaves no row.
+  state before its answer, every other command) is its own row as before. An input answered after its minute was written (a 5 s write,
+  a stop or a step down between its send and its answer) counts in the first minute still open, never in a second row of the written
+  one (F2450). An input still in flight when the hub stops leaves no row.
   A row is linked when it is written, so in link order a minute's row can follow rows of a later `at_ms`; the Activity sorts by time. The hub writes closed minutes every 5 s, and all open ones
   on a clean stop (within 2 s) and before it steps down; at most 4096 minutes are open, past that the oldest are written early. A copy
   taken by another process misses at most the open minute and 5 s; a crash loses the open minute's counts (threat model T108).

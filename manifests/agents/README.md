@@ -31,7 +31,8 @@ registry kinds off there (`docs/specs/protocol.md`, "ACP registry kinds").
 **Codex needs codex-cli 0.156.0 or newer.** Every Codex agent is started, resumed and continued with `--no-daemon`, which keeps it out
 of Codex's shared background server (whose process would run the agent's thread and tools outside the node's process group and
 confinement). An older Codex refuses to start with "unexpected argument '--no-daemon'"; `codex update` (or the installer it came
-with) brings it up to date.
+with) brings it up to date. A probe of a real Codex in a scratch `CODEX_HOME` that runs `codex` without `--no-daemon` leaves Codex's
+managed app-server daemon running in that home; stop it by its PID afterwards (codex-cli 0.174.0, 2026-12-04).
 
 Launch options (ADR-0059, `[[launch.option]]`, `min_engine = 2`): only flags checked on a real version are declared, each with the
 version in a comment. `claude-code`: `--dangerously-skip-permissions` (Claude Code 2.1.323); `codex`:
