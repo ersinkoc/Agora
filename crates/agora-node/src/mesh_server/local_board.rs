@@ -262,6 +262,7 @@ impl Row {
             creator: self.creator.map(AgentId::new),
             summary: self.summary,
             review: report,
+            fields: None,
         })
     }
 }

@@ -1011,6 +1011,55 @@ mod board_tests {
     }
 
     #[test]
+    fn stored_task_fields_round_trip_without_changing_legacy_rows() {
+        use agora_protocol::v1::{TaskFields, TaskPriority};
+
+        let board = Boards::new();
+        let fields = TaskFields {
+            priority: TaskPriority::High.into(),
+            labels: vec!["docs".into()],
+            rank: 20,
+            created_by: "owner".into(),
+            release_reason: "moving to another task".into(),
+            released_by: "alpha/a".into(),
+            ..Default::default()
+        };
+        let row = |id: &str| {
+            json!({
+                "id": id, "title": "a task", "detail": "", "depends_on": [],
+                "done": false, "owner": null, "summary": null
+            })
+        };
+        let mut shaped = row("t-2");
+        shaped["fields"] = json!(fields.encode_to_vec());
+        let stored = json!({"next": 3, "tasks": [row("t-1"), shaped], "leases": []});
+
+        board.load("p", stored.to_string().as_bytes(), 0);
+
+        let snapshot: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        assert_eq!(saved_task(&snapshot, "t-2")["fields"], shaped["fields"]);
+        assert!(saved_task(&snapshot, "t-1").get("fields").is_none());
+    }
+
+    #[test]
+    fn invalid_stored_task_fields_do_not_partly_restore_the_board() {
+        let board = Boards::new();
+        let stored = json!({
+            "next": 3,
+            "tasks": [
+                {"id": "t-1", "title": "first", "detail": "", "depends_on": [], "done": false},
+                {"id": "t-2", "title": "second", "detail": "", "depends_on": [], "done": false,
+                 "fields": [256]}
+            ],
+            "leases": []
+        });
+
+        board.load("p", stored.to_string().as_bytes(), 0);
+
+        assert!(!board.has("p"));
+    }
+
+    #[test]
     fn workspace_status_lists_the_projects_agents_on_online_nodes_with_their_board_work() {
         let b = Boards::new();
         let mut v = view(&["alpha", "beta"]);

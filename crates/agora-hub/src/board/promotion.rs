@@ -163,6 +163,7 @@ fn entry(
         creator: (!row.creator_agent_id.is_empty()).then(|| qualify(&row.creator_agent_id)),
         summary: row.report_summary.clone(),
         review,
+        fields: None,
     })
 }
 

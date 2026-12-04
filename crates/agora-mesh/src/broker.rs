@@ -17,8 +17,8 @@ use agora_core::lease::{fold_path, normalize_acquire_path};
 use agora_core::{AgentId, LeaseError, LeaseTable, Task, TaskId, TaskState};
 use agora_protocol::v1::event::Body;
 use agora_protocol::v1::{
-    HandoffCreated, LeaseGranted, LeaseReleased, MessagePosted, TaskChanged, TaskParentLinked,
-    TaskReview, TaskReviewChanged, TaskReviewReport, TaskReviewState,
+    HandoffCreated, LeaseGranted, LeaseReleased, MessagePosted, TaskChanged, TaskFields,
+    TaskParentLinked, TaskReview, TaskReviewChanged, TaskReviewReport, TaskReviewState,
 };
 use agora_protocol::{Error, ErrorCode};
 
@@ -377,6 +377,7 @@ pub struct TaskEntry {
     pub creator: Option<AgentId>,
     pub summary: Option<String>,
     pub review: Option<ReviewReport>,
+    pub fields: Option<TaskFields>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,6 +398,7 @@ struct TaskRec {
     parent_task_id: Option<TaskId>,
     summary: Option<String>,
     review: Option<ReviewReport>,
+    fields: Option<TaskFields>,
 }
 
 /// At most this many tasks and leases of one project go to the shared board when it becomes shared (ADR-0039 amendment B); the hub
@@ -1732,6 +1734,7 @@ impl Mesh {
             creator: t.creator.clone(),
             summary: t.summary.clone(),
             review: t.review.clone(),
+            fields: t.fields.clone(),
         }
     }
 
@@ -1832,6 +1835,7 @@ impl Mesh {
                 parent_task_id: parent_task_id.clone(),
                 summary: None,
                 review: None,
+                fields: None,
             },
         );
         self.task_changed(&id);
@@ -2009,6 +2013,7 @@ impl Mesh {
                     parent_task_id: e.parent_task_id.clone(),
                     summary: e.summary.clone(),
                     review: e.review.clone(),
+                    fields: e.fields.clone(),
                 },
             );
         }

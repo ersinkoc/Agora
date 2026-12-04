@@ -15,7 +15,9 @@ use agora_mesh::mcp::{
     board_tool, channel_text, protocol_error_result, send_message_args, SendMessageArgs,
     BOARD_TOOLS, SUBTASK_TOOL,
 };
-use agora_protocol::v1::{event::Body, TaskReview, TaskReviewReport, TaskReviewState};
+use agora_protocol::v1::{
+    event::Body, TaskFields, TaskPriority, TaskReview, TaskReviewReport, TaskReviewState,
+};
 use agora_protocol::{Error, ErrorCode};
 use prost::Message;
 use serde_json::{json, Value};
@@ -231,6 +233,32 @@ fn stored_review(value: &Value) -> Option<ReviewReport> {
         refs: serde_json::from_value(value["refs"].clone()).ok()?,
         parent: crate::task_notice::parse_parent(&value["parent"]),
     })
+}
+
+/// The field bounds (labels, reason and identity strings) fit inside 2 KiB of protobuf.
+const MAX_STORED_TASK_FIELDS: usize = 2048;
+
+fn stored_task_fields(value: &Value) -> Option<TaskFields> {
+    let encoded = value
+        .as_array()
+        .filter(|bytes| bytes.len() <= MAX_STORED_TASK_FIELDS)?;
+    let bytes = encoded
+        .iter()
+        .map(|byte| u8::try_from(byte.as_u64()?).ok())
+        .collect::<Option<Vec<_>>>()?;
+    let fields = TaskFields::decode(bytes.as_slice()).ok()?;
+    (TaskPriority::try_from(fields.priority).is_ok()
+        && fields.labels.len() <= 8
+        && fields
+            .labels
+            .iter()
+            .all(|label| (1..=32).contains(&label.len()) && !label.chars().any(char::is_control))
+        && fields.release_reason.len() <= 512
+        && fields.created_by.len() <= 256
+        && !fields.created_by.chars().any(char::is_control)
+        && fields.released_by.len() <= 513
+        && !fields.released_by.chars().any(char::is_control))
+    .then_some(fields)
 }
 
 /// Whether a board tool can change the board. `task_list` and `workspace_status` also repair stale assignments and expire leases.
@@ -727,7 +755,7 @@ impl Boards {
             .iter()
             .filter(|t| t.project == project)
             .map(|t| {
-                json!({
+                let mut row = json!({
                     "id": t.id.as_str(), "title": t.title, "detail": t.detail,
                     "depends_on": t.depends_on.iter().map(agora_core::TaskId::as_str).collect::<Vec<_>>(),
                     "parent_task_id": t.parent_task_id.as_ref().map(TaskId::as_str),
@@ -736,7 +764,11 @@ impl Boards {
                     "creator": t.creator.as_ref().map(AgentId::as_str),
                     "summary": t.summary,
                     "review": t.review.as_ref().map(review_json),
-                })
+                });
+                if let Some(fields) = &t.fields {
+                    row["fields"] = json!(fields.encode_to_vec());
+                }
+                row
             })
             .collect();
         let mut stored =
@@ -1129,6 +1161,17 @@ impl Boards {
                 }
                 Some(meta)
             };
+            let fields = match t.get("fields") {
+                None => None,
+                Some(encoded) => {
+                    let Some(fields) = stored_task_fields(encoded).filter(|fields| {
+                        fields.released_by.is_empty() || qualified_agent(&fields.released_by)
+                    }) else {
+                        return Vec::new();
+                    };
+                    Some(fields)
+                }
+            };
             tasks.push(TaskEntry {
                 id: agora_core::TaskId::new(text(t, "id")),
                 project: project.to_string(),
@@ -1162,6 +1205,7 @@ impl Boards {
                     .map(AgentId::new),
                 summary: t["summary"].as_str().map(str::to_string),
                 review,
+                fields,
             });
         }
         let Some(next) = v["next"].as_u64() else {
