@@ -259,7 +259,10 @@ mod tests {
             last_reply(asked.iter().map(String::as_str), &spec()),
             ReplyState::Pending
         );
-        assert_eq!(last_reply(std::iter::empty::<&str>(), &spec()), ReplyState::Empty);
+        assert_eq!(
+            last_reply(std::iter::empty::<&str>(), &spec()),
+            ReplyState::Empty
+        );
         let tail = [
             "e\":\"half a line\"}}".to_string(),
             msg("assistant", &format!(r#"{T}"after the cut"}}"#), "x"),
