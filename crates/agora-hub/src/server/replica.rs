@@ -530,6 +530,14 @@ impl Producer {
         Ok(
             match rep::served(reader, kept.as_ref(), &self.node_id, &self.serial, now_ms())? {
                 Served::Yes => Ok(()),
+                // The connection's own certificate is known revoked: said with its own code, on which the standby deletes its copy.
+                Served::Revoked => Err(refusal(
+                    ErrorCode::AuthDeviceRevoked,
+                    &[(
+                        "device_id",
+                        v1::param_value::Value::Str(self.node_id.clone()),
+                    )],
+                )),
                 Served::No { withdrawal } => {
                     let mut refused = refusal(
                         ErrorCode::HubStandbyNotAllowed,

@@ -59,7 +59,7 @@ async fn connect_as(
     conn.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
         .await
         .unwrap();
-    let f = tokio::time::timeout(Duration::from_secs(3), conn.recv())
+    let f = tokio::time::timeout(Duration::from_secs(15), conn.recv())
         .await
         .unwrap()
         .unwrap()
@@ -110,8 +110,9 @@ impl Standby {
         Some(f)
     }
 
+    /// The next frame, waited for long enough for a loaded machine (mac/agent-40 saw 3 s run out under a full suite).
     async fn next(&mut self) -> Option<Frame> {
-        self.next_within(Duration::from_secs(3)).await
+        self.next_within(Duration::from_secs(15)).await
     }
 
     /// Frames until one of `kind` (others are kept in `seen` and returned).
@@ -443,7 +444,12 @@ async fn the_stream_ends_soon_after_the_grant_stops_being_in_force() {
                 at.elapsed()
             );
             let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
-            assert_eq!(r.error.unwrap().code, "hub.standby_not_allowed", "{case}");
+            let want = if case == "machine revoked" {
+                "auth.device_revoked"
+            } else {
+                "hub.standby_not_allowed"
+            };
+            assert_eq!(r.error.unwrap().code, want, "{case}");
             assert_eq!(r.withdrawal.is_some(), case == "withdrawn", "{case}");
             if let Some(w) = r.withdrawal {
                 assert!(!w.allowed && w.serial == 2);
@@ -456,11 +462,14 @@ async fn the_stream_ends_soon_after_the_grant_stops_being_in_force() {
         assert!(s.next().await.is_none(), "{case}: the connection ends");
         let rows = audit_rows(&hub);
         assert!(
-            rows.iter().any(
-                |(a, n, o)| a == "standby.refused[code=hub.standby_not_allowed]"
-                    && n == "laptop"
-                    && o == "hub.standby_not_allowed"
-            ),
+            rows.iter().any(|(a, n, o)| {
+                let want = if case == "machine revoked" {
+                    "auth.device_revoked"
+                } else {
+                    "hub.standby_not_allowed"
+                };
+                *a == format!("standby.refused[code={want}]") && n == "laptop" && o == want
+            }),
             "{case}: {rows:?}"
         );
     }
@@ -785,6 +794,45 @@ async fn little_leaves_after_a_cutoff() {
         after <= 1,
         "{after} frames with events stored after the withdrawal"
     );
+}
+
+/// At connect, a certificate the hub refuses is said to be revoked only when its row reads revoked, without error (agent-113's review).
+/// An active one, one no row has, one of the CA before a takeover, or a failed read is not.
+#[test]
+fn a_refused_certificate_is_called_revoked_only_when_known() {
+    let dir = Scratch::new("known-revoked");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let id = |serial: &str, previous: bool| crate::tls::NodeIdentity {
+        node_id: "laptop".into(),
+        serial_hex: serial.into(),
+        not_after_secs: 0,
+        key_hash: [0; 32],
+        from_previous_ca: previous,
+    };
+    let known = |serial: &str, previous: bool| {
+        super::super::accept::known_revoked(&hub, &id(serial, previous))
+    };
+    assert!(!known("s-1", false), "active");
+    assert!(
+        !known("s-unknown", false),
+        "no row for its serial: unknown, not revoked (a takeover from an older copy)"
+    );
+    assert!(
+        !known("s-unknown", true),
+        "the CA before a takeover: its window, not a revocation"
+    );
+    hub.store()
+        .lock()
+        .unwrap()
+        .execute("UPDATE devices SET revoked_ms = 7 WHERE serial = 's-1'", [])
+        .unwrap();
+    assert!(known("s-1", false), "revoked");
+    hub.store()
+        .lock()
+        .unwrap()
+        .execute_batch("ALTER TABLE devices RENAME TO devices_away")
+        .unwrap();
+    assert!(!known("s-1", false), "a failed read says nothing");
 }
 
 /// The grant check itself, measured (it runs before every batch and at least every second): on the reader, never the hub's

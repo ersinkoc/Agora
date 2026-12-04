@@ -286,8 +286,14 @@ pub fn data_version(conn: &Connection) -> Result<i64, StoreError> {
     Ok(conn.pragma_query_value(None, "data_version", |r| r.get(0))?)
 }
 
-/// Whether the reader holds `serial` as a certificate of `node_id` that is not revoked.
-fn certificate_active(conn: &Connection, node_id: &str, serial: &str) -> Result<bool, StoreError> {
+/// The reader's row for `serial` as a certificate of `node_id`: `Some(true)` active, `Some(false)` revoked, `None` no such row (unknown:
+/// after a takeover from an older copy the new hub may not know a machine nobody revoked). A read that fails is an error, never a
+/// revocation.
+fn certificate_state(
+    conn: &Connection,
+    node_id: &str,
+    serial: &str,
+) -> Result<Option<bool>, StoreError> {
     let revoked: Option<Option<i64>> = conn
         .query_row(
             "SELECT revoked_ms FROM devices WHERE serial = ?1 AND node_id = ?2",
@@ -295,13 +301,15 @@ fn certificate_active(conn: &Connection, node_id: &str, serial: &str) -> Result<
             |r| r.get(0),
         )
         .optional()?;
-    Ok(matches!(revoked, Some(None)))
+    Ok(revoked.map(|r| r.is_none()))
 }
 
-/// What a check found: served, or refused with the signed withdrawal when the machine's latest grant is one.
+/// What a check found: served; the connection's certificate known revoked (its row reads revoked, without error); or
+/// refused for the grant, with the signed withdrawal when the machine's latest grant is one.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Served {
     Yes,
+    Revoked,
     No { withdrawal: Option<StandbyGrant> },
 }
 
@@ -316,13 +324,15 @@ pub fn served(
     now_ms: u64,
 ) -> Result<Served, StoreError> {
     let withdrawal = kept.filter(|k| !k.grant.allowed).map(|k| k.grant.clone());
+    let tx = conn.unchecked_transaction()?;
+    match certificate_state(&tx, node_id, serial)? {
+        Some(true) => {}
+        Some(false) => return Ok(Served::Revoked),
+        None => return Ok(Served::No { withdrawal }),
+    }
     let Some(kept) = kept else {
         return Ok(Served::No { withdrawal });
     };
-    let tx = conn.unchecked_transaction()?;
-    if !certificate_active(&tx, node_id, serial)? {
-        return Ok(Served::No { withdrawal });
-    }
     let certificates = {
         let mut st =
             tx.prepare_cached("SELECT enrolled_ms, revoked_ms FROM devices WHERE node_id = ?1")?;

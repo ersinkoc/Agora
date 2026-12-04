@@ -1,0 +1,998 @@
+use super::*;
+use crate::hub::Hub;
+use crate::replica::tests::{grant, hub_with_standby, mark, Scratch};
+use crate::server::{serve_replica, ReplicaTiming};
+use crate::standby_copy::Copy;
+use crate::store::ReplicaRefusal;
+use agora_protocol::handshake::Support;
+use agora_protocol::v1::{event::Body, replica_cell::Value};
+use std::path::Path;
+use std::sync::Arc;
+use tokio::io::DuplexStream;
+
+fn plain_rename() -> Box<crate::standby_copy::Replace> {
+    Box::new(|from: &Path, to: &Path| std::fs::rename(from, to))
+}
+
+fn quick() -> ReplicaTiming {
+    ReplicaTiming {
+        silence: Duration::from_secs(3),
+        stall: Duration::from_secs(30),
+        feed: Duration::from_millis(150),
+        recheck: Duration::from_millis(100),
+    }
+}
+
+fn standby_timing() -> Timing {
+    Timing {
+        silence: Duration::from_secs(3),
+        ping_every: Duration::from_secs(5),
+    }
+}
+
+/// The hub's side on one end of an in-memory connection; the standby's end is returned.
+async fn hub_end(
+    hub: &Arc<Hub>,
+    timing: ReplicaTiming,
+) -> (Conn<DuplexStream>, tokio::task::JoinHandle<()>) {
+    let (client, server) = tokio::io::duplex(4 << 20);
+    let hub = Arc::clone(hub);
+    let serving = tokio::spawn(async move {
+        let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+        let first = conn.recv().await.unwrap().unwrap();
+        let support = Support {
+            generations: vec![1],
+            capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+            required: vec![],
+        };
+        let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+    });
+    let conn = agora_protocol::ws::connect(client, "ws://localhost/")
+        .await
+        .unwrap();
+    (conn, serving)
+}
+
+/// A standby following the hub on its own task until the conversation ends; the copy comes back with why it ended. `acked` is the
+/// position of its last acknowledgement: the copy's file is opened only once it is past a snapshot's install (which replaces the file).
+fn start(
+    mut conn: Conn<DuplexStream>,
+    mut copy: Copy,
+) -> (
+    tokio::task::JoinHandle<(Copy, Ended)>,
+    Arc<std::sync::atomic::AtomicU64>,
+) {
+    let acked = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let noted = Arc::clone(&acked);
+    let task = tokio::spawn(async move {
+        let mut note =
+            move |a: &v1::ReplicaAck| noted.store(a.pos, std::sync::atomic::Ordering::SeqCst);
+        let ended = match follow(&mut conn, &mut copy, standby_timing(), &mut note).await {
+            Ok(e) => e,
+            Err(FollowError::Transport(_)) => Ended::Closed,
+            Err(FollowError::Store(e)) => panic!("{e:?}"),
+        };
+        (copy, ended)
+    });
+    (task, acked)
+}
+
+fn acked_past(acked: &std::sync::atomic::AtomicU64, pos: i64) -> bool {
+    i64::try_from(acked.load(std::sync::atomic::Ordering::SeqCst)).unwrap_or(i64::MAX) >= pos
+}
+
+fn max(db: &Path, sql: &str) -> i64 {
+    let conn = crate::store::open_reader(db).unwrap();
+    conn.query_row(sql, [], |r| r.get::<_, Option<i64>>(0))
+        .unwrap()
+        .unwrap_or(0)
+}
+
+/// Waits (at most 10 s) until `ok` holds.
+async fn until(what: &str, mut ok: impl FnMut() -> bool) {
+    let at = std::time::Instant::now();
+    while !ok() {
+        assert!(
+            at.elapsed() < Duration::from_secs(10),
+            "{what} did not happen"
+        );
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+fn online(node: &str) -> Body {
+    Body::NodeOnline(v1::NodeOnline {
+        node_id: node.into(),
+        hostname: node.into(),
+        ..Default::default()
+    })
+}
+
+fn outcome(db: &Path, id: i64) -> Option<String> {
+    let conn = crate::store::open_reader(db).unwrap();
+    conn.query_row("SELECT outcome FROM audit WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })
+    .ok()
+}
+
+/// A cold standby takes the snapshot, then every event, table and audit row as they come: in the end the copy holds the hub's log at
+/// its positions, every fed table with the hub's digest, the audit trail and a chain that verifies as the hub's does, an outcome set
+/// both after and before its row was shipped. A withdrawal ends it with the signed withdrawal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cold_copy_follows_the_hub_and_holds_what_it_holds() {
+    let dir = Scratch::new("follow");
+    let hub_dir = dir.0.join("hub");
+    let copy_dir = dir.0.join("standby");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let (hub, owner) = hub_with_standby(&hub_dir);
+    mark(&hub, &hub_dir);
+    let hub = Arc::new(hub);
+    let audit = crate::audit::Audit::new(hub.store());
+    let early = audit
+        .record(100, "owner", "x.early", "laptop", "sent")
+        .unwrap();
+    audit.finish(early, "ok").unwrap();
+    let (conn, serving) = hub_end(&hub, quick()).await;
+    let copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+    let (following, acked) = start(conn, copy);
+    let hub_db = hub_dir.join("hub.db");
+    let copy_db = copy_dir.join(crate::standby_copy::COPY_FILE);
+    let snapshot_end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("the snapshot installed", || {
+        acked_past(&acked, snapshot_end)
+    })
+    .await;
+
+    for i in 0..20 {
+        hub.emit_for_test(online(&format!("m{i}")), 1000 + i)
+            .unwrap();
+    }
+    crate::store::EventStore::set_setting(hub.store(), "follow.k", b"v").unwrap();
+    let late = audit
+        .record(200, "owner", "x.late", "laptop", "sent")
+        .unwrap();
+    until("the late row as sent", || {
+        outcome(&copy_db, late).as_deref() == Some("sent")
+    })
+    .await;
+    audit.finish(late, "node.timeout").unwrap();
+    until("the late row's outcome", || {
+        outcome(&copy_db, late).as_deref() == Some("node.timeout")
+    })
+    .await;
+    until("every event", || {
+        max(&copy_db, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+    })
+    .await;
+    until("the feed", || {
+        let h = crate::store::open_reader(&hub_db).unwrap();
+        let c = crate::store::open_reader(&copy_db).unwrap();
+        crate::replica::fed_tables().all(|t| {
+            crate::replica::table_digest(&h, t).unwrap()
+                == crate::replica::table_digest(&c, t).unwrap()
+        })
+    })
+    .await;
+    assert_eq!(outcome(&copy_db, early).as_deref(), Some("ok"));
+    {
+        let h = crate::store::open_reader(&hub_db).unwrap();
+        let c = crate::store::open_reader(&copy_db).unwrap();
+        let rows = |conn: &rusqlite::Connection| -> Vec<(i64, String, i64)> {
+            conn.prepare("SELECT pos, producer, seq FROM events ORDER BY pos")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(rows(&h), rows(&c), "the log at the hub's positions");
+        let hub_chain = crate::audit_chain::verify(&h).unwrap();
+        let copy_chain = crate::audit_chain::verify(&c).unwrap();
+        assert_eq!(
+            (copy_chain.links, copy_chain.late),
+            (hub_chain.links, hub_chain.late)
+        );
+        assert_eq!(
+            max(&copy_db, "SELECT MAX(id) FROM audit"),
+            max(&hub_db, "SELECT MAX(id) FROM audit")
+        );
+    }
+    grant(&hub, &owner, "laptop", false, 99);
+    let (copy, ended) = following.await.unwrap();
+    drop(copy);
+    match ended {
+        Ended::Refused {
+            code,
+            withdrawal: Some(w),
+        } => {
+            assert_eq!(code, "hub.standby_not_allowed");
+            assert!(!w.allowed && w.serial == 2);
+        }
+        other => panic!("{other:?}"),
+    }
+    serving.abort();
+}
+
+/// A copy opened again says what it holds and is continued, with no snapshot: the hub sends only what came since.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_opened_again_is_continued() {
+    let dir = Scratch::new("again");
+    let hub_dir = dir.0.join("hub");
+    let copy_dir = dir.0.join("standby");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let (hub, _) = hub_with_standby(&hub_dir);
+    let hub = Arc::new(hub);
+    let hub_db = hub_dir.join("hub.db");
+    let copy_db = copy_dir.join(crate::standby_copy::COPY_FILE);
+    let (conn, serving) = hub_end(&hub, quick()).await;
+    let (following, acked) = start(conn, Copy::open(&copy_dir, plain_rename()).unwrap());
+    let end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("caught up", || acked_past(&acked, end)).await;
+    serving.abort();
+    let (copy, _) = following.await.unwrap();
+    drop(copy);
+    for i in 0..5 {
+        hub.emit_for_test(online(&format!("n{i}")), 2000 + i)
+            .unwrap();
+    }
+    let copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+    let hello = copy.hello().unwrap();
+    assert_eq!(hello.group_id, hub.group_id().unwrap());
+    assert_eq!(hello.epoch, hub.hub_epoch());
+    assert!(hello.after_pos > 0);
+    let (mut conn, serving) = hub_end(&hub, quick()).await;
+    // Watch the welcome: no snapshot this time.
+    let hello_frame = v1::Hello {
+        role: v1::Role::Standby as i32,
+        protocol_generations: vec![1],
+        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        ..Default::default()
+    };
+    conn.send(&frame(
+        STREAM_CONTROL,
+        kinds::HELLO,
+        hello_frame.encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    conn.recv().await.unwrap().unwrap();
+    conn.send(&frame(
+        STREAM_EVENTS,
+        kinds::REPLICA_HELLO,
+        hello.encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    let w = conn.recv().await.unwrap().unwrap();
+    assert_eq!(w.kind, kinds::REPLICA_WELCOME);
+    assert!(
+        !v1::ReplicaWelcome::decode(w.payload.as_slice())
+            .unwrap()
+            .snapshot
+    );
+    drop(conn);
+    serving.abort();
+    let (conn, serving) = hub_end(&hub, quick()).await;
+    let (following, acked) = start(conn, copy);
+    let end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("the five new events", || acked_past(&acked, end)).await;
+    assert_eq!(max(&copy_db, "SELECT MAX(pos) FROM events"), end);
+    serving.abort();
+    let _ = following.await;
+}
+
+fn event(pos: u64, producer: &str, seq: u64) -> v1::PositionedEvent {
+    v1::PositionedEvent {
+        pos,
+        event: Some(v1::Event {
+            producer_id: producer.into(),
+            seq,
+            at_ms: 1,
+            body: Some(online(producer)),
+        }),
+    }
+}
+
+fn copy_in(dir: &Path) -> Copy {
+    std::fs::create_dir_all(dir).unwrap();
+    Copy::open(dir, plain_rename()).unwrap()
+}
+
+/// Every message the copy must not take is refused and leaves it as it was: a gap, a repeat, a producer's number held at another
+/// position; a table outside the export's list, a tail of a table that is not one, a whole table of one that is, columns that are not
+/// this build's, another schema, a digest that does not match, a part of another table in the middle of one; a snapshot chunk out of
+/// order, a SHA-256 that does not match.
+#[test]
+fn what_the_copy_must_not_take_is_refused() {
+    let dir = Scratch::new("refuse");
+    let mut copy = copy_in(&dir.0.join("c"));
+    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents { events: e };
+    assert_eq!(
+        copy.events(&events(vec![event(1, "n1", 1), event(2, "n1", 2)]))
+            .unwrap(),
+        Ok(())
+    );
+    assert_eq!(
+        copy.events(&events(vec![event(4, "n1", 4)])).unwrap(),
+        Err(Problem::Events(ReplicaRefusal::NotNext {
+            expected: 3,
+            got: 4
+        }))
+    );
+    assert_eq!(
+        copy.events(&events(vec![event(2, "n1", 2)])).unwrap(),
+        Err(Problem::Events(ReplicaRefusal::NotNext {
+            expected: 3,
+            got: 2
+        }))
+    );
+    assert_eq!(
+        copy.events(&events(vec![event(3, "n1", 1)])).unwrap(),
+        Err(Problem::Events(ReplicaRefusal::Duplicate {
+            producer: "n1".into(),
+            seq: 1,
+            held_at: 1
+        }))
+    );
+    // One bad event refuses the whole frame.
+    assert!(copy
+        .events(&events(vec![event(3, "n2", 1), event(5, "n2", 2)]))
+        .unwrap()
+        .is_err());
+    assert_eq!(copy.marks().unwrap().pos, 2);
+
+    let schema = u32::try_from(crate::store::SCHEMA_VERSION).unwrap();
+    let cols = |c: &[&str]| c.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+    let settings = cols(&["key", "value"]);
+    let table =
+        |name: &str, columns: Vec<String>, append: bool, digest: Vec<u8>| v1::ReplicaTable {
+            schema_version: schema,
+            feed_seq: 1,
+            name: name.into(),
+            digest,
+            columns,
+            rows: vec![],
+            append,
+            last: true,
+        };
+    let bad = |copy: &mut Copy, t| copy.table(t).unwrap().unwrap_err();
+    assert_eq!(
+        bad(
+            &mut copy,
+            table(
+                "enrollment_codes",
+                cols(&["code_hash", "expires_ms"]),
+                false,
+                vec![]
+            )
+        )
+        .word(),
+        "table_name"
+    );
+    assert_eq!(
+        bad(&mut copy, table("events", cols(&["pos"]), false, vec![])).word(),
+        "table_name"
+    );
+    assert_eq!(
+        bad(&mut copy, table("settings", settings.clone(), true, vec![])).word(),
+        "table_name"
+    );
+    let audit_cols = {
+        let conn = copy.store_ref().unwrap().lock().unwrap();
+        crate::replica::columns(&conn, "audit").unwrap()
+    };
+    assert_eq!(
+        bad(&mut copy, table("audit", audit_cols, false, vec![])).word(),
+        "table_name"
+    );
+    assert_eq!(
+        bad(
+            &mut copy,
+            table("settings", cols(&["value", "key"]), false, vec![])
+        )
+        .word(),
+        "columns"
+    );
+    assert_eq!(
+        bad(
+            &mut copy,
+            v1::ReplicaTable {
+                schema_version: schema + 1,
+                ..table("settings", settings.clone(), false, vec![])
+            }
+        ),
+        Problem::Schema {
+            hub: schema + 1,
+            ours: schema
+        }
+    );
+    let row = |k: &str| v1::ReplicaRow {
+        cells: vec![
+            v1::ReplicaCell {
+                value: Some(Value::Text(k.into())),
+            },
+            v1::ReplicaCell {
+                value: Some(Value::Blob(vec![1])),
+            },
+        ],
+    };
+    let one = v1::ReplicaTable {
+        rows: vec![row("a")],
+        ..table("settings", settings.clone(), false, vec![9; 32])
+    };
+    assert_eq!(bad(&mut copy, one), Problem::Digest("settings".into()));
+    let first = v1::ReplicaTable {
+        rows: vec![row("a")],
+        last: false,
+        ..table("settings", settings.clone(), false, vec![])
+    };
+    assert_eq!(copy.table(first).unwrap(), Ok(false));
+    let other = table("users", cols(&["x"]), false, vec![]);
+    let other_cols = {
+        let conn = copy.store_ref().unwrap().lock().unwrap();
+        crate::replica::columns(&conn, "users").unwrap()
+    };
+    assert_eq!(
+        bad(
+            &mut copy,
+            v1::ReplicaTable {
+                columns: other_cols,
+                ..other
+            }
+        ),
+        Problem::Order("users".into())
+    );
+
+    // A snapshot chunk out of order, and one whose SHA-256 does not match.
+    let w = v1::ReplicaWelcome {
+        group_id: "0".repeat(32),
+        snapshot: true,
+        ..Default::default()
+    };
+    copy.welcome(&w).unwrap().unwrap();
+    let chunk = |offset: u64, last: bool, sha256: Vec<u8>| v1::ReplicaSnapshotChunk {
+        offset,
+        bytes: b"abc".to_vec(),
+        size: 6,
+        last,
+        sha256,
+    };
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(3, false, vec![]))
+            .unwrap()
+            .unwrap_err()
+            .word(),
+        "snapshot"
+    );
+    copy.welcome(&w).unwrap().unwrap();
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(0, false, vec![])).unwrap(),
+        Ok(false)
+    );
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(3, true, vec![0; 32]))
+            .unwrap()
+            .unwrap_err()
+            .word(),
+        "snapshot"
+    );
+    assert!(!dir
+        .0
+        .join("c")
+        .join(crate::standby_copy::INCOMING_FILE)
+        .exists());
+    assert_eq!(copy.marks().unwrap().pos, 2, "the copy is as it was");
+}
+
+/// An outcome link whose row holds another outcome than `sent` and not the link's is refused (the copy diverged from the hub).
+#[test]
+fn an_outcome_link_its_row_does_not_take_is_refused() {
+    let dir = Scratch::new("outcome");
+    let mut copy = copy_in(&dir.0.join("c"));
+    {
+        let conn = copy.store_ref().unwrap().lock().unwrap();
+        conn.execute(
+            "INSERT INTO audit (id, at_ms, who, action, node, outcome) VALUES (1, 1, 'owner', 'x', 'n', 'node.offline')",
+            [],
+        )
+        .unwrap();
+    }
+    let cols = {
+        let conn = copy.store_ref().unwrap().lock().unwrap();
+        crate::replica::columns(&conn, "audit_chain").unwrap()
+    };
+    let cell = |c: &str| -> v1::ReplicaCell {
+        let v = match c {
+            "seq" => Value::Integer(1),
+            "audit_id" => Value::Integer(1),
+            "kind" => Value::Text("outcome".into()),
+            "late" => Value::Integer(0),
+            "outcome" => Value::Text("ok".into()),
+            "signer_verified" => Value::Integer(0),
+            _ => Value::Blob(vec![0; 32]),
+        };
+        v1::ReplicaCell { value: Some(v) }
+    };
+    let t = v1::ReplicaTable {
+        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        feed_seq: 1,
+        name: "audit_chain".into(),
+        digest: vec![],
+        rows: vec![v1::ReplicaRow {
+            cells: cols.iter().map(|c| cell(c)).collect(),
+        }],
+        columns: cols,
+        append: true,
+        last: true,
+    };
+    assert_eq!(copy.table(t).unwrap(), Err(Problem::Outcome(1)));
+    let links: i64 = copy
+        .store_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM audit_chain", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(links, 0, "nothing of the frame was kept");
+}
+
+/// Makes `hub` (any hub, a copy of a real one too) serve machine `laptop` as a standby: an owner device, the machine enrolled, allowed.
+fn allow_laptop(hub: &Hub) {
+    let owner = crate::replica::tests::owner_device(hub.store(), "browser-measure");
+    crate::replica::tests::enrol(hub.store(), "laptop", "s-1", 1);
+    grant(hub, &owner, "laptop", true, crate::server::now_ms());
+}
+
+/// End to end, from an event stored on the hub to the standby having committed it (its acknowledgement), at blackview's peak rate
+/// (30 a second for 10 s) and as fast as the hub stores them (5000 at once: the apply rate). Run by hand:
+/// `cargo test --release -p agora-hub --lib standby_client::tests::standby_lag -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn standby_lag() {
+    let dir = Scratch::new("standby-lag");
+    let hub_dir = dir.0.join("hub");
+    let copy_dir = dir.0.join("standby");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let (hub, _) = hub_with_standby(&hub_dir);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(3600),
+        ..ReplicaTiming::default()
+    };
+    let (mut conn, serving) = hub_end(&hub, timing).await;
+    let acks: Arc<std::sync::Mutex<Vec<(u64, std::time::Instant)>>> = Arc::default();
+    let following = {
+        let acks = Arc::clone(&acks);
+        let mut copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+        tokio::spawn(async move {
+            let mut note = move |a: &v1::ReplicaAck| {
+                acks.lock()
+                    .unwrap()
+                    .push((a.pos, std::time::Instant::now()))
+            };
+            let _ = follow(&mut conn, &mut copy, standby_timing(), &mut note).await;
+        })
+    };
+    let hub_db = hub_dir.join("hub.db");
+    let copy_db = copy_dir.join(crate::standby_copy::COPY_FILE);
+    until("caught up", || {
+        copy_db.exists()
+            && max(&copy_db, "SELECT MAX(pos) FROM events")
+                == max(&hub_db, "SELECT MAX(pos) FROM events")
+    })
+    .await;
+    for (label, count, every) in [
+        ("30/s for 10 s", 300u64, Duration::from_millis(33)),
+        ("5000 at once", 5000, Duration::ZERO),
+    ] {
+        let base = u64::try_from(max(&hub_db, "SELECT MAX(pos) FROM events")).unwrap();
+        acks.lock().unwrap().clear();
+        let sent: Arc<std::sync::Mutex<Vec<std::time::Instant>>> = Arc::default();
+        let emitter = {
+            let (hub, sent) = (Arc::clone(&hub), Arc::clone(&sent));
+            std::thread::spawn(move || {
+                for i in 0..count {
+                    sent.lock().unwrap().push(std::time::Instant::now());
+                    hub.emit_for_test(online(&format!("m{}", i % 100)), i)
+                        .unwrap();
+                    if !every.is_zero() {
+                        std::thread::sleep(every);
+                    }
+                }
+            })
+        };
+        let start = std::time::Instant::now();
+        while !acks
+            .lock()
+            .unwrap()
+            .last()
+            .is_some_and(|(p, _)| *p >= base + count)
+        {
+            assert!(start.elapsed() < Duration::from_secs(120), "all committed");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let total = start.elapsed().as_secs_f64();
+        emitter.join().unwrap();
+        // Hub events are stored one by one in order, so the i-th sent is at position base + 1 + i.
+        let acks = acks.lock().unwrap().clone();
+        let sent = sent.lock().unwrap().clone();
+        let mut lags: Vec<f64> = sent
+            .iter()
+            .enumerate()
+            .map(|(i, at)| {
+                let pos = base + 1 + i as u64;
+                let done = acks
+                    .iter()
+                    .find(|(p, _)| *p >= pos)
+                    .map(|(_, t)| *t)
+                    .unwrap();
+                done.duration_since(*at).as_secs_f64() * 1e3
+            })
+            .collect();
+        lags.sort_by(f64::total_cmp);
+        let q = |f: f64| lags[((lags.len() - 1) as f64 * f) as usize];
+        println!(
+            "STANDBY_LAG {label}: {count} events committed on the standby in {total:.2} s ({:.0}/s), lag median {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            count as f64 / total,
+            q(0.5),
+            q(0.99),
+            q(1.0)
+        );
+    }
+    serving.abort();
+    let _ = following.await;
+}
+
+/// A cold standby of a hub of a real size: the snapshot sent, checked and installed, and the copy's size against the hub's. Run by hand
+/// on a copy (read only by SQLite's online backup, in a private folder): `AGORA_MEASURE_DB=<copy> cargo test --release -p agora-hub
+/// --lib standby_client::tests::standby_of_a_real_hub -- --ignored --nocapture`. The copy given is changed (opened as a hub).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn standby_of_a_real_hub() {
+    let src =
+        std::path::PathBuf::from(std::env::var("AGORA_MEASURE_DB").expect("AGORA_MEASURE_DB"));
+    let copy_dir = src.parent().unwrap().join("standby");
+    let _ = std::fs::remove_dir_all(&copy_dir);
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let t = std::time::Instant::now();
+    let hub = Arc::new(Hub::open(crate::store::SqliteStore::open(&src).unwrap()).unwrap());
+    println!(
+        "STANDBY_REAL hub opened in {:.2} s",
+        t.elapsed().as_secs_f64()
+    );
+    allow_laptop(&hub);
+    let (mut conn, serving) = hub_end(
+        &hub,
+        ReplicaTiming {
+            feed: Duration::from_secs(3600),
+            ..ReplicaTiming::default()
+        },
+    )
+    .await;
+    let copy_db = copy_dir.join(crate::standby_copy::COPY_FILE);
+    let start = std::time::Instant::now();
+    let following = {
+        let mut copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+        tokio::spawn(async move {
+            let _ = follow(&mut conn, &mut copy, standby_timing(), &mut |_| {}).await;
+        })
+    };
+    let hub_max = max(&src, "SELECT MAX(pos) FROM events");
+    let at = std::time::Instant::now();
+    while !(copy_db.exists() && max(&copy_db, "SELECT MAX(pos) FROM events") >= hub_max) {
+        assert!(at.elapsed() < Duration::from_secs(600));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let took = start.elapsed().as_secs_f64();
+    let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let wal = |p: &Path| size(&std::path::PathBuf::from(format!("{}-wal", p.display())));
+    println!(
+        "STANDBY_REAL cold standby: snapshot made, sent, checked and installed in {took:.2} s; standby.db {:.1} MB (+{:.1} MB WAL), hub.db {:.1} MB (+{:.1} MB WAL)",
+        size(&copy_db) as f64 / 1e6,
+        wal(&copy_db) as f64 / 1e6,
+        size(&src) as f64 / 1e6,
+        wal(&src) as f64 / 1e6
+    );
+    serving.abort();
+    let _ = following.await;
+    let _ = std::fs::remove_dir_all(&copy_dir);
+}
+
+fn settings_table(
+    copy: &Copy,
+    rows: Vec<v1::ReplicaRow>,
+    digest: Vec<u8>,
+    last: bool,
+) -> v1::ReplicaTable {
+    let columns = {
+        let conn = copy.store_ref().unwrap().lock().unwrap();
+        crate::replica::columns(&conn, "settings").unwrap()
+    };
+    v1::ReplicaTable {
+        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        feed_seq: 1,
+        name: "settings".into(),
+        digest,
+        columns,
+        rows,
+        append: false,
+        last,
+    }
+}
+
+fn setting(k: &str, v: &[u8]) -> v1::ReplicaRow {
+    v1::ReplicaRow {
+        cells: vec![
+            v1::ReplicaCell {
+                value: Some(Value::Text(k.into())),
+            },
+            v1::ReplicaCell {
+                value: Some(Value::Blob(v.to_vec())),
+            },
+        ],
+    }
+}
+
+/// A hub of another group, or of an older epoch than the copy's or this machine's node's, or one that names no group, does not feed
+/// the copy; the copy is kept as it is (agent-113's review).
+#[test]
+fn only_a_hub_of_the_copys_group_and_epoch_feeds_it() {
+    let dir = Scratch::new("group");
+    let mut copy = copy_in(&dir.0.join("c"));
+    let g = "a".repeat(32);
+    let welcome = |group: &str, epoch: u64| v1::ReplicaWelcome {
+        group_id: group.into(),
+        epoch,
+        ..Default::default()
+    };
+    assert_eq!(
+        copy.welcome(&welcome("", 1)).unwrap(),
+        Err(Problem::Group(String::new()))
+    );
+    // This machine's node follows group g at epoch 2: a cold copy takes no other.
+    copy.expect(g.clone(), 2);
+    assert_eq!(
+        copy.welcome(&welcome(&"b".repeat(32), 2)).unwrap(),
+        Err(Problem::Group("b".repeat(32)))
+    );
+    assert_eq!(
+        copy.welcome(&welcome(&g, 1)).unwrap(),
+        Err(Problem::Epoch { copy: 2, hub: 1 })
+    );
+    // A copy that holds nothing is bound to no group yet: only a snapshot (agent-113's review).
+    assert_eq!(
+        copy.welcome(&welcome(&g, 3)).unwrap(),
+        Err(Problem::NeedsSnapshot)
+    );
+    let snapshot = v1::ReplicaWelcome {
+        snapshot: true,
+        ..welcome(&g, 3)
+    };
+    assert_eq!(copy.welcome(&snapshot).unwrap(), Ok(()));
+    // The copy now holds group g (as its settings say) at epoch 3 (as a snapshot installed leaves it): nothing older, nothing of
+    // another group.
+    std::fs::write(
+        dir.0.join("c").join(crate::standby_copy::POSITION_FILE),
+        b"3 0\n",
+    )
+    .unwrap();
+    copy.store_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+            rusqlite::params![crate::hub_record::GROUP_KEY, g.as_bytes()],
+        )
+        .unwrap();
+    let mut copy = Copy::open(&dir.0.join("c"), plain_rename()).unwrap();
+    assert_eq!(
+        copy.welcome(&welcome(&g, 2)).unwrap(),
+        Err(Problem::Epoch { copy: 3, hub: 2 })
+    );
+    assert_eq!(
+        copy.welcome(&welcome(&"c".repeat(32), 9)).unwrap(),
+        Err(Problem::Group("c".repeat(32)))
+    );
+    assert!(
+        !Problem::Group(String::new()).diverged() && !Problem::Epoch { copy: 1, hub: 0 }.diverged()
+    );
+    assert!(Problem::Digest("x".into()).diverged());
+    assert_eq!(copy.welcome(&welcome(&g, 3)).unwrap(), Ok(()));
+}
+
+/// A table whose rows do not give the digest sent is never kept: the transaction rolls back and the table holds what it held.
+#[test]
+fn a_table_with_a_wrong_digest_leaves_the_copy_unchanged() {
+    let dir = Scratch::new("digest-rollback");
+    let mut copy = copy_in(&dir.0.join("c"));
+    copy.store_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO settings (key, value) VALUES ('keep', X'01')",
+            [],
+        )
+        .unwrap();
+    let t = settings_table(&copy, vec![setting("bad", b"x")], vec![7; 32], true);
+    assert_eq!(
+        copy.table(t).unwrap(),
+        Err(Problem::Digest("settings".into()))
+    );
+    let keys: Vec<String> = copy
+        .store_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .prepare("SELECT key FROM settings")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(keys, vec!["keep".to_string()]);
+}
+
+/// What a hub can make the copy hold is bounded: a table's parts past the limit, a snapshot larger than allowed or than the free space
+/// leaves room for, one that grows past its size or changes it; each refused, and nothing of it kept (agent-113's review).
+#[test]
+fn a_hub_cannot_make_the_copy_hold_without_bound() {
+    let dir = Scratch::new("bounds");
+    let mut copy = copy_in(&dir.0.join("c"));
+    copy.set_limits(crate::standby_copy::Limits {
+        pending_bytes: 1000,
+        snapshot_bytes: 100,
+        free_space: Some(Box::new(|_: &Path| Ok(50))),
+    });
+    let big = (0..20)
+        .map(|i| setting(&format!("k{i}"), &[0; 64]))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        copy.table(settings_table(&copy, big, vec![], false))
+            .unwrap(),
+        Err(Problem::TooBig("settings".into()))
+    );
+    let snap = |c: &mut Copy| {
+        c.welcome(&v1::ReplicaWelcome {
+            group_id: "a".repeat(32),
+            snapshot: true,
+            ..Default::default()
+        })
+        .unwrap()
+        .unwrap()
+    };
+    let incoming = dir.0.join("c").join(crate::standby_copy::INCOMING_FILE);
+    let chunk = |offset: u64, bytes: &[u8], size: u64| v1::ReplicaSnapshotChunk {
+        offset,
+        bytes: bytes.to_vec(),
+        size,
+        last: false,
+        sha256: vec![],
+    };
+    snap(&mut copy);
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(0, b"x", 101)).unwrap(),
+        Err(Problem::TooBig("snapshot".into()))
+    );
+    assert!(!incoming.exists());
+    snap(&mut copy);
+    // 60 bytes fit the limit, but not the 50 free less the margin.
+    assert!(matches!(
+        copy.snapshot_chunk(&chunk(0, b"x", 60)).unwrap(),
+        Err(Problem::Space {
+            needed: 60,
+            free: 50
+        })
+    ));
+    copy.set_limits(crate::standby_copy::Limits {
+        pending_bytes: 1000,
+        snapshot_bytes: 100,
+        free_space: None,
+    });
+    snap(&mut copy);
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(0, b"abc", 4)).unwrap(),
+        Ok(false)
+    );
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(3, b"de", 4))
+            .unwrap()
+            .unwrap_err()
+            .word(),
+        "snapshot",
+        "past its size"
+    );
+    snap(&mut copy);
+    assert_eq!(copy.snapshot_chunk(&chunk(0, b"ab", 4)).unwrap(), Ok(false));
+    assert_eq!(
+        copy.snapshot_chunk(&chunk(2, b"cd", 9))
+            .unwrap()
+            .unwrap_err()
+            .word(),
+        "snapshot",
+        "its size changed"
+    );
+    assert!(!incoming.exists());
+}
+
+/// The floor a withdrawal must reach is raised by every grant of this machine the copy applies, and is never lowered: not by a snapshot
+/// of the same group without those grants, not by opening the copy again (agent-113's review: a hub could otherwise send such a
+/// snapshot, then an old signed withdrawal, and have the copy deleted).
+#[test]
+fn the_grant_floor_survives_a_snapshot_without_the_grants() {
+    use crate::standby_copy::grant_floor;
+    let dir = Scratch::new("floor");
+    let c = dir.0.join("c");
+    let mut copy = copy_in(&c);
+    copy.watch_grants("laptop").unwrap();
+    let g = "a".repeat(32);
+    let grant_event = |pos: u64, node: &str, serial: u64| v1::PositionedEvent {
+        pos,
+        event: Some(v1::Event {
+            producer_id: "hub".into(),
+            seq: pos,
+            at_ms: pos,
+            body: Some(Body::StandbyGrantChanged(v1::StandbyGrantChanged {
+                grant: Some(v1::StandbyGrant {
+                    group_id: g.clone(),
+                    node_id: node.into(),
+                    allowed: true,
+                    serial,
+                    ..Default::default()
+                }),
+            })),
+        }),
+    };
+    let events = v1::ReplicaEvents {
+        events: vec![grant_event(1, "laptop", 5), grant_event(2, "build", 9)],
+    };
+    assert_eq!(copy.events(&events).unwrap(), Ok(()));
+    assert_eq!(grant_floor(&c, &g), 5, "this machine's grants only");
+    assert_eq!(grant_floor(&c, "other"), 0);
+    // A snapshot of the same group with no grant at all.
+    let made = dir.0.join("made");
+    std::fs::create_dir_all(&made).unwrap();
+    let file = {
+        let store = crate::store::SqliteStore::open(&made.join("hub.db")).unwrap();
+        crate::store::EventStore::set_setting(&store, crate::hub_record::GROUP_KEY, g.as_bytes())
+            .unwrap();
+        let out = made.join("snapshot.db");
+        store.backup_to(&out).unwrap();
+        std::fs::read(&out).unwrap()
+    };
+    copy.welcome(&v1::ReplicaWelcome {
+        group_id: g.clone(),
+        epoch: 1,
+        snapshot: true,
+        ..Default::default()
+    })
+    .unwrap()
+    .unwrap();
+    let chunk = v1::ReplicaSnapshotChunk {
+        offset: 0,
+        bytes: file.clone(),
+        size: file.len() as u64,
+        last: true,
+        sha256: <sha2::Sha256 as sha2::Digest>::digest(&file).to_vec(),
+    };
+    assert_eq!(copy.snapshot_chunk(&chunk).unwrap(), Ok(true));
+    assert_eq!(copy.marks().unwrap().pos, 0, "the snapshot holds no event");
+    assert_eq!(grant_floor(&c, &g), 5, "not lowered by the snapshot");
+    drop(copy);
+    let mut copy = Copy::open(&c, plain_rename()).unwrap();
+    copy.watch_grants("laptop").unwrap();
+    assert_eq!(
+        grant_floor(&c, &g),
+        5,
+        "not lowered by opening the copy again"
+    );
+    // Deleting the copy (a withdrawal taken) leaves it too.
+    drop(copy);
+    crate::standby_copy::delete(&c);
+    assert_eq!(grant_floor(&c, &g), 5, "not lowered by the deletion");
+}

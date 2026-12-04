@@ -342,8 +342,12 @@ The maintainer decides; until then step 4 builds nothing that depends on it (its
    `NodeSnapshot.standby_grant`), `agora hub standby allow|withdraw|list`. A grant is in force only while its signer is still one of
    the owner's own devices that is not revoked and the machine has held a certificate without a gap since the hub took it: removing the
    signing device ends it, and so does revoking the machine. A grant is one event of the hub's log, its only copy. The replication
-   server checks that each time it serves, stops serving a standby whose grant is not in force, and the standby then deletes its copy
-   (steps 3 and 4). Spec: docs/specs/protocol.md "The standby grant"; threat model T109.
+   server checks that each time it serves and stops serving a standby whose grant is not in force (t-947 slice 4b). The standby
+   deletes its copy only on a verified signed withdrawal: the owner's withdrawal of its grant, checked against its own machine's owner
+   devices and not older than the grants it has seen; any other refusal, its machine's revocation included, stops it and keeps the copy,
+   marked, for the owner to remove by hand (t-947 slice 4c1; agent-113's decision under the maintainer's blanket approval, so that a
+   hostile or old hub cannot wipe every standby's copy; it narrows the accepted "deletes its copy" on a withdrawal, never widens it).
+   Spec: docs/specs/protocol.md "The standby grant"; threat model T109.
 2. Section 9, open question 7 (an audit hash chain, answered "yes, before step 4"): it is built **first**, as its own change, before
    any replication code, so a takeover row links the chain across the epoch and step 4's drill checks it. Its exact shape (the fields
    covered, and how the one allowed change of a row's outcome from `sent` is covered) is decided in that change, reviewed before main.

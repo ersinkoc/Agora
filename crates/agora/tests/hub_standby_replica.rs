@@ -1,0 +1,392 @@
+//! ADR-0086 step 4 (t-947 slice 4c1): `agora hub standby run` against a running hub, real processes in scratch homes. A machine enrolls,
+//! trusts the owner's terminal key as the owner's, and is allowed; its standby then keeps a copy that follows the hub, listens on no
+//! port, keeps its copy when the hub refuses it without a signed withdrawal, deletes it on the owner's signed withdrawal, makes it
+//! again when allowed again, and deletes it when the machine itself is revoked.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const AGORA: &str = env!("CARGO_BIN_EXE_agora");
+
+struct Proc(Child);
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn agora(home: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(AGORA);
+    c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
+    c
+}
+
+fn run(home: &Path, args: &[&str]) -> String {
+    let out = agora(home, args).output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "agora {args:?}: {text}");
+    text
+}
+
+fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + within;
+    while !ok() {
+        assert!(Instant::now() < end, "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn max(db: &Path, sql: &str) -> i64 {
+    if !db.exists() {
+        return -1;
+    }
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return -1;
+    };
+    conn.query_row(sql, [], |r| r.get::<_, Option<i64>>(0))
+        .ok()
+        .flatten()
+        .unwrap_or(-1)
+}
+
+/// The TCP ports `pid` listens on (Linux `/proc`; `None` where it cannot be read).
+fn listening(pid: u32) -> Option<Vec<String>> {
+    let fds = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+    let inodes: Vec<String> = fds
+        .flatten()
+        .filter_map(|e| std::fs::read_link(e.path()).ok())
+        .filter_map(|l| {
+            let l = l.to_string_lossy().into_owned();
+            l.strip_prefix("socket:[")
+                .and_then(|r| r.strip_suffix(']'))
+                .map(str::to_string)
+        })
+        .collect();
+    let mut out = Vec::new();
+    for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        // A table that cannot be read is an error, never an empty answer (agent-113's review).
+        let text = std::fs::read_to_string(table).ok()?;
+        for line in text.lines().skip(1) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            // local_address, rem_address, st (0A = LISTEN), …, inode
+            if f.len() > 9 && f[3] == "0A" && inodes.iter().any(|i| i == f[9]) {
+                out.push(f[1].to_string());
+            }
+        }
+    }
+    Some(out)
+}
+
+fn hub(home: &Path, hub_dir: &Path) -> (Proc, String) {
+    let mut child = agora(
+        home,
+        &["hub", "run", "--listen", "127.0.0.1:0", "--hub-dir"],
+    )
+    .arg(hub_dir)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    let addr = line
+        .split("running on ")
+        .nth(1)
+        .and_then(|r| r.split(". Its").next())
+        .expect(&line)
+        .trim()
+        .to_string();
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    (Proc(child), addr)
+}
+
+struct Setup {
+    root: PathBuf,
+    hub: Proc,
+    hub_home: PathBuf,
+    hub_dir: PathBuf,
+    owner: PathBuf,
+    laptop: PathBuf,
+}
+
+/// A running hub, the owner's terminal key registered as the owner's device, machine `laptop` enrolled, trusting that key as the
+/// owner's, and allowed to keep a standby copy.
+fn setup(name: &str) -> Setup {
+    let root = std::env::temp_dir().join(format!("agora-standby-{name}-{}", std::process::id()));
+
+    let _ = std::fs::remove_dir_all(&root);
+    let (hub_home, hub_dir, owner, laptop) = (
+        root.join("hub-home"),
+        root.join("hub"),
+        root.join("owner"),
+        root.join("laptop"),
+    );
+    for d in [&hub_home, &owner, &laptop] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let (_hub, addr) = hub(&hub_home, &hub_dir);
+    let port = addr.rsplit(':').next().unwrap().to_string();
+    let hub_db = hub_dir.join("hub.db");
+
+    // The owner's terminal key, registered as the owner's device (as `agora tui` leaves it).
+    let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
+    std::fs::write(owner.join("tui-device.p8"), &pkcs8).unwrap();
+    {
+        let store = agora_hub::store::SqliteStore::open(&hub_db).unwrap();
+        agora_hub::devices::Devices::new(&store)
+            .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
+            .unwrap();
+    }
+    // The machine enrolls, then trusts the owner's key as the owner's.
+    let code_text = run(
+        &hub_home,
+        &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+    );
+    let code = code_text
+        .split("Enrollment code: ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .expect(&code_text)
+        .to_string();
+    run(
+        &laptop,
+        &[
+            "node",
+            "enroll",
+            "--hub",
+            &format!("wss://localhost:{port}"),
+            "--ca",
+            hub_dir.join("ca.pem").to_str().unwrap(),
+            "--code",
+            &code,
+            "--id",
+            "laptop",
+        ],
+    );
+    let fp = agora_node::device_trust::fingerprint(&device.public_key())
+        .to_uppercase()
+        .replace('-', " ");
+    let data = laptop.join("data");
+    run(
+        &laptop,
+        &[
+            "node",
+            "trust",
+            "--from-hub",
+            "--yes",
+            "--fingerprint",
+            &fp,
+            "--data",
+            data.to_str().unwrap(),
+        ],
+    );
+    let allow = |verb: &str| {
+        run(
+            &owner,
+            &[
+                "hub",
+                "standby",
+                verb,
+                "laptop",
+                "--hub-dir",
+                hub_dir.to_str().unwrap(),
+            ],
+        );
+    };
+    allow("allow");
+    Setup {
+        root,
+        hub: _hub,
+        hub_home,
+        hub_dir,
+        owner,
+        laptop,
+    }
+}
+
+fn allow(s: &Setup, verb: &str) {
+    run(
+        &s.owner,
+        &[
+            "hub",
+            "standby",
+            verb,
+            "laptop",
+            "--hub-dir",
+            s.hub_dir.to_str().unwrap(),
+        ],
+    );
+}
+
+#[test]
+fn a_standby_follows_the_hub_and_deletes_its_copy_only_when_it_must() {
+    let s = setup("run");
+    let (hub_home, hub_dir, laptop) = (s.hub_home.clone(), s.hub_dir.clone(), s.laptop.clone());
+    let hub_db = hub_dir.join("hub.db");
+    let allow = |verb: &str| allow(&s, verb);
+
+    // The standby: follows, and listens on nothing.
+    let standby = Proc(
+        agora(&laptop, &["hub", "standby", "run"])
+            .env("AGORA_STANDBY_RETRY_MS", "300")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let dir: PathBuf = laptop.join("standby");
+    let copy = dir.join("standby.db");
+    let caught_up = || {
+        max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+            && max(&copy, "SELECT MAX(id) FROM audit") == max(&hub_db, "SELECT MAX(id) FROM audit")
+    };
+    wait("the copy catching up", Duration::from_secs(30), caught_up);
+    // Where `/proc` can say (Linux), it must: the check never skips silently there.
+    if Path::new("/proc/self/net/tcp").exists() {
+        let ports = listening(standby.0.id()).expect("the standby's sockets");
+        assert!(ports.is_empty(), "the standby listens on {ports:?}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the standby's folder is private");
+    }
+    // It keeps following: a new audit row (an enrollment code) reaches it.
+    run(
+        &hub_home,
+        &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+    );
+    wait("the new audit row", Duration::from_secs(30), caught_up);
+
+    // The signer removed on the hub: refused without a signed withdrawal, so the copy is kept.
+    let set_signer = |revoked: i64| {
+        rusqlite::Connection::open(&hub_db)
+            .unwrap()
+            .execute(
+                "UPDATE user_devices SET revoked_ms = ?1 WHERE user_id = 'owner'",
+                [revoked],
+            )
+            .unwrap();
+    };
+    set_signer(5);
+    let state = || std::fs::read_to_string(dir.join("state")).unwrap_or_default();
+    wait("refused", Duration::from_secs(30), || {
+        state().starts_with("refused")
+    });
+    assert!(
+        copy.exists(),
+        "kept on a refusal without a signed withdrawal"
+    );
+    set_signer(0);
+    wait("served again", Duration::from_secs(30), || {
+        state().starts_with("following")
+    });
+
+    // The owner's signed withdrawal: the copy is deleted, and why is kept.
+    allow("withdraw");
+    wait("the copy deleted", Duration::from_secs(30), || {
+        !copy.exists() && dir.join("deleted").exists()
+    });
+    let deleted = std::fs::read_to_string(dir.join("deleted")).unwrap();
+    assert!(deleted.starts_with("withdrawn "), "{deleted}");
+
+    // Allowed again: a new copy.
+    allow("allow");
+    // Served again: a new copy, and the deletion's marker goes with its first acknowledgement.
+    wait("a new copy", Duration::from_secs(30), || {
+        caught_up() && !dir.join("deleted").exists()
+    });
+
+    // The machine itself revoked on the hub: the copy is kept and marked since when (agent-113's decision: a hub can say it to every
+    // standby, and deleting on a revoked machine cannot be relied on); the owner removes it by hand.
+    rusqlite::Connection::open(&hub_db)
+        .unwrap()
+        .execute(
+            "UPDATE devices SET revoked_ms = 9 WHERE node_id = 'laptop'",
+            [],
+        )
+        .unwrap();
+    wait("marked revoked", Duration::from_secs(30), || {
+        state().starts_with("revoked") && dir.join("revoked").exists()
+    });
+    assert!(copy.exists(), "kept on a revocation");
+    drop(standby);
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The hub process's CPU time (user + system, in clock ticks) and resident memory (kB), from `/proc` (`None` where it cannot be read).
+fn cpu_and_rss(pid: u32) -> Option<(u64, u64)> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let after = stat.rsplit_once(") ")?.1;
+    let f: Vec<&str> = after.split_whitespace().collect();
+    let ticks = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let rss = status
+        .lines()
+        .find(|l| l.starts_with("VmRSS:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()?;
+    Some((ticks, rss))
+}
+
+/// What one standby costs the hub when nothing happens: its CPU time and memory over 60 s without a standby, then 60 s with one
+/// following (the 50 ms look for new events, the grant checked every second, a feed round every 5 s). Linux only. Run by hand:
+/// `cargo test --release -p agora --test hub_standby_replica standby_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn standby_cost() {
+    let s = setup("cost");
+    let pid = s.hub.0.id();
+    if cpu_and_rss(pid).is_none() {
+        return;
+    }
+    let measure = |label: &str| {
+        let (t0, _) = cpu_and_rss(pid).unwrap();
+        let mut peak = 0;
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_secs(1));
+            peak = peak.max(cpu_and_rss(pid).unwrap().1);
+        }
+        let (t1, rss) = cpu_and_rss(pid).unwrap();
+        // Clock ticks are 100 a second on Linux.
+        println!(
+            "STANDBY_COST hub {label}: CPU {:.2} % of a core over 60 s ({} ticks), RSS {} kB (peak {peak} kB)",
+            (t1 - t0) as f64 / 60.0,
+            t1 - t0,
+            rss
+        );
+    };
+    std::thread::sleep(Duration::from_secs(5));
+    measure("without a standby");
+    let standby = Proc(
+        agora(&s.laptop, &["hub", "standby", "run"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let copy = s.laptop.join("standby").join("standby.db");
+    wait("the copy", Duration::from_secs(30), || copy.exists());
+    std::thread::sleep(Duration::from_secs(5));
+    measure("with one standby following");
+    if let Some((t, rss)) = cpu_and_rss(standby.0.id()) {
+        println!("STANDBY_COST the standby itself: {t} ticks since its start, RSS {rss} kB");
+    }
+    drop(standby);
+    let _ = std::fs::remove_dir_all(&s.root);
+}

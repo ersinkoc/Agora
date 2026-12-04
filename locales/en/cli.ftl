@@ -35,7 +35,7 @@ cli-usage =
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
       agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
-      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR]
+      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR] | run
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install NAME [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DIR]
@@ -436,6 +436,13 @@ cli-standby-none = No machine has been allowed to keep a standby copy.
 cli-standby-line-allowed = { $machine }: allowed (number { $serial }, signed by { $device })
 cli-standby-line-ended = { $machine }: allowed, but no longer in force (number { $serial }, signed by { $device }, a device or machine since removed). Allow it again.
 cli-standby-line-withdrawn = { $machine }: withdrawn (number { $serial }, by { $device })
+# ADR-0086 step 4 (t-947): `agora hub standby run`, this machine keeping its standby copy.
+cli-standby-run-start = Keeping this machine's standby copy of the hub in { $dir }. It follows the hub this machine's node follows, and listens on nothing.
+cli-standby-run-failed = The standby copy cannot be kept: { $reason }
+cli-standby-run-diverged = The standby copy did not take what the hub sent ({ $reason }, { $count } in a row); asking again. After three in a row the copy is set aside and made again.
+cli-standby-run-withdrawn = The owner withdrew this machine's permission to keep a standby copy (signed by { $device }). The copy was deleted.
+cli-standby-run-revoked = The hub says this machine was removed from it. The standby copy was kept, not deleted: remove the standby folder by hand if it should go.
+cli-standby-run-refused = The hub does not serve this machine's standby copy now ({ $code }). The copy is kept; asking again in 10 minutes.
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }
 # ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.

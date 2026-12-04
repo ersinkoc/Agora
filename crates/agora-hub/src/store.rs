@@ -84,6 +84,19 @@ pub trait EventStore {
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
 }
 
+/// Why a standby's copy did not take events ([`SqliteStore::append_replica`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplicaRefusal {
+    /// Not the position after the copy's last.
+    NotNext { expected: u64, got: u64 },
+    /// That producer's number is already in the copy at another position.
+    Duplicate {
+        producer: String,
+        seq: u64,
+        held_at: u64,
+    },
+}
+
 /// The schema version this build writes (`PRAGMA user_version`). ADR-0086 step 4: a standby's copy must be in the same one.
 pub const SCHEMA_VERSION: i64 = 26;
 
@@ -952,6 +965,52 @@ impl SqliteStore {
     pub fn backup_to(&self, dest: &Path) -> Result<(), StoreError> {
         let conn = self.lock()?;
         vacuum_into(&conn, dest)
+    }
+
+    /// ADR-0086 step 4 (a standby's copy): appends `events` exactly as the hub stored them (`pos`, `producer`, `seq`, `at_ms`,
+    /// `payload`), in one transaction. Nothing is written when one is not at the position after the last (a gap or a repeat: `Err` with
+    /// the position expected), or when its producer and number are already stored at another position (a hub bug or a forged stream must
+    /// never change the copy quietly). Returns the last position now held.
+    pub fn append_replica(
+        &self,
+        events: &[StoredEvent],
+    ) -> Result<Result<u64, ReplicaRefusal>, StoreError> {
+        let mut conn = self.lock()?;
+        let tx = write_tx(&mut conn)?;
+        let mut last: u64 = tx
+            .query_row("SELECT COALESCE(MAX(pos), 0) FROM events", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .map(to_u64)?;
+        for e in events {
+            if e.pos != last.saturating_add(1) {
+                return Ok(Err(ReplicaRefusal::NotNext {
+                    expected: last.saturating_add(1),
+                    got: e.pos,
+                }));
+            }
+            let held: Option<i64> = tx
+                .query_row(
+                    "SELECT pos FROM events WHERE producer = ?1 AND seq = ?2",
+                    params![e.producer, to_i64(e.seq)?],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(at) = held {
+                return Ok(Err(ReplicaRefusal::Duplicate {
+                    producer: e.producer.clone(),
+                    seq: e.seq,
+                    held_at: to_u64(at),
+                }));
+            }
+            tx.execute(
+                "INSERT INTO events (pos, producer, seq, at_ms, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![to_i64(e.pos)?, e.producer, to_i64(e.seq)?, to_i64(e.at_ms)?, e.payload],
+            )?;
+            last = e.pos;
+        }
+        tx.commit()?;
+        Ok(Ok(last))
     }
 
     /// ADR-0086 step 4: the file this store is, or `None` for one in memory.

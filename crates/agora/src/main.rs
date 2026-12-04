@@ -195,6 +195,7 @@ mod reportcmd;
 mod secretcmd;
 mod servicecmd;
 mod standbycmd;
+mod standbyrun;
 mod statuslinecmd;
 mod supervise;
 mod tailscale;
@@ -682,6 +683,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
             Box::new(move |say, o| hubcli::password(say, o, op))
         }
         ["hub", "run"] => Box::new(hubcli::hub_run),
+        // ADR-0086 step 4: the standby runs on a machine that does not run the hub (it follows the hub its node follows).
+        ["hub", "standby"] if opts.positional.first().map(String::as_str) == Some("run") => {
+            Box::new(standbyrun::run)
+        }
         // A machine that does not run the hub (no hub folder) gets that said, not the database error these commands would hit.
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.

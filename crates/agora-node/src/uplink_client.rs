@@ -2928,6 +2928,34 @@ pub fn spawn(sink: Arc<EventSink>, link: HubLink) -> std::io::Result<UplinkHandl
 
 /// One command on a connection of its own, made with this node's certificate (ADR-0061, ADR-0085): the running connection is not
 /// replaced. Sends `command` as the first command and returns the hub's answer. Blocks the calling thread.
+/// A connection of its own to the hub at the link's address, made with this node's certificate (`wss://` only: without TLS the hub
+/// cannot tell who is asking, so it would not answer), given up after the silence deadline as the uplink's own dial is: a hub that took
+/// the connection and then says nothing must not hold the caller forever. ADR-0061's one-shot questions and ADR-0086's standby use it.
+pub async fn open_conn(
+    link: &HubLink,
+    what: &str,
+) -> Result<Conn<tokio_rustls::client::TlsStream<TcpStream>>, LinkError> {
+    let (tls, host, addr) = split_url(&link.url)?;
+    if !tls {
+        return Err(LinkError::Bad(format!("{what} needs wss://")));
+    }
+    let open = async {
+        let tcp = agora_protocol::dial::connect_bounded(&addr)
+            .await
+            .map_err(|e| LinkError::Transport(e.to_string()))?;
+        let name = ServerName::try_from(host).map_err(|e| LinkError::Bad(e.to_string()))?;
+        let stream = connector(link)?
+            .connect(name, tcp)
+            .await
+            .map_err(|e| LinkError::Transport(e.to_string()))?;
+        Ok::<_, LinkError>(ws::connect(stream, &link.url).await?)
+    };
+    match tokio::time::timeout(SILENCE_DEADLINE, open).await {
+        Ok(r) => r,
+        Err(_) => Err(LinkError::Silent),
+    }
+}
+
 fn ask_once(
     link: &HubLink,
     request_id: &str,
@@ -2939,28 +2967,7 @@ fn ask_once(
         .build()
         .map_err(|e| LinkError::Transport(e.to_string()))?;
     let out = rt.block_on(async {
-        let (tls, host, addr) = split_url(&link.url)?;
-        if !tls {
-            // Without TLS the hub cannot tell who is asking, so it would not answer.
-            return Err(LinkError::Bad(format!("{what} needs wss://")));
-        }
-        // Given up after the silence deadline, as the uplink's own dial is: a hub that took the connection and then says nothing
-        // must not hold the command forever.
-        let open = async {
-            let tcp = agora_protocol::dial::connect_bounded(&addr)
-                .await
-                .map_err(|e| LinkError::Transport(e.to_string()))?;
-            let name = ServerName::try_from(host).map_err(|e| LinkError::Bad(e.to_string()))?;
-            let stream = connector(link)?
-                .connect(name, tcp)
-                .await
-                .map_err(|e| LinkError::Transport(e.to_string()))?;
-            Ok::<_, LinkError>(ws::connect(stream, &link.url).await?)
-        };
-        let mut conn = match tokio::time::timeout(SILENCE_DEADLINE, open).await {
-            Ok(r) => r?,
-            Err(_) => return Err(LinkError::Silent),
-        };
+        let mut conn = open_conn(link, what).await?;
         let req = CommandRequest {
             request_id: request_id.into(),
             idempotency_key: String::new(),

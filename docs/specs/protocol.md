@@ -1361,8 +1361,8 @@ says, and the new fields are absent or ignored.
   a new grant; a certificate renewal, ADR-0085, overlaps the old one and leaves no gap). The owner allows the machine again from a device
   they hold. The replication server (step 4) checks this each time it serves the standby and stops
   serving one whose grant is no longer in force. The standby deletes its copy only on the owner-signed withdrawal (which it checks
-  against its machine's owner devices) and on its own machine's revocation; any other refusal only stops it, and it keeps its copy,
-  marked (section "Replication").
+  against its machine's owner devices, and not older than the grants it has seen); any other refusal, its own machine's revocation
+  included, only stops it, and it keeps its copy, marked (section "Replication").
 - **`agora hub standby allow|withdraw MACHINE | list`.** On the hub's machine: asks the running hub as its owner (the hub folder's
   token), signs with this machine's terminal key (`tui-device.p8`, which must be one of the owner's devices); `list` reads the kept
   grants and says whether each is in force.
@@ -1370,8 +1370,9 @@ says, and the new fields are absent or ignored.
 ### Replication (ADR-0086 step 4, t-947)
 
 A standby machine keeps a copy of the hub seconds behind (docs/design/hub-replication.md). Wire types in `replica.proto`. Built: the
-hub's side (t-947 slice 4b, `crates/agora-hub/src/server/replica.rs`, `crates/agora-hub/src/replica.rs`; capability `hub.replica.v1`);
-the standby's side, the waiting described in ADR-0086 section 2 and the takeover from the copy come in later slices.
+hub's side (t-947 slice 4b, `crates/agora-hub/src/server/replica.rs`, `crates/agora-hub/src/replica.rs`; capability `hub.replica.v1`)
+and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/standby_client.rs`, `standby_copy.rs`,
+`crates/agora/src/standbyrun.rs`); the waiting described in ADR-0086 section 2 and the takeover from the copy come in later slices.
 
 - **The connection.** The standby dials the hub as its machine's node does (the same address, the machine's own node certificate,
   the pinned CA) on a connection of its own and sends `Hello` with `role` `ROLE_STANDBY` (4) on stream 0; the hub answers `Welcome`.
@@ -1428,6 +1429,33 @@ the standby's side, the waiting described in ADR-0086 section 2 and the takeover
   runs); the hub's own connection and the runtime are never held by it.
 - **Nothing secret.** No message carries the hub's CA key, its token, its server key or any private key (ADR-0086 section 2): they
   are not tables of the export, and the snapshot is assembled from named tables only.
+
+- **The standby (`agora hub standby run`).** Its copy is a hub database, `standby.db`, in `<home>/standby` (a folder only its user can
+  enter), beside a `position` file (the epoch it follows and the last feed round applied; a missing one only makes the hub send a
+  snapshot or a table again). It listens on nothing. Each message is applied in one transaction and checked first; one it does not
+  take leaves the copy as it was and ends the conversation: events not at the next position, or whose producer and number the copy
+  holds at another position; a table outside the export's list, a tail of a table that is not one, columns (names and order) that are
+  not this build's, another `schema_version`, a whole table whose digest once applied is not the one sent, a part of another table
+  before the last of the one being received; an `outcome` link whose row is neither at `sent` nor already at that outcome; a snapshot
+  chunk out of order, or a snapshot whose size, SHA-256, integrity check, schema or group is not the one said. A snapshot is written
+  beside the copy and replaces it durably (`agora_platform::rename_replace_durable`) after the copy's connection closed. It
+  acknowledges after each commit, pings a hub that says nothing for 30 s and dials again after 25 s more of silence.
+- **What it takes.** Only a hub of the copy's group at the copy's epoch or later, and of the group and epoch this machine's node
+  follows (its kept hub record): a welcome that names no group, another group or an older epoch is refused and the copy kept (an older
+  hub with the same CA, or a hub of another installation, never feeds it). A copy that holds nothing yet takes only a snapshot. A table's parts are kept in memory up to 256 MB; a snapshot
+  is taken up to 64 GB and only when it leaves a tenth of the free space (at least 1 GB) free, its size fixed by its first chunk.
+- **What ends it.** A closed or silent connection, or a message the copy did not take: dial again, waiting longer each time as the node
+  does. `ReplicaRefused` with the owner's withdrawal that this machine checks against its own owner devices (`DeviceTrust::owner_signer`
+  and ES256 over the grant's signed bytes; this machine, the copy's group, `allowed` false) and whose serial is not below the highest
+  this machine has seen (every grant and withdrawal of this machine it ever applied or took, kept per group in `grant-serial` and never
+  lowered, not by a snapshot without them nor by a deletion: an old withdrawal sent again is refused): the copy is deleted (and a copy set aside), and `deleted` says `withdrawn`, the signer and the serial. That is the only
+  deletion. `auth.device_revoked` (the hub sends it only for a certificate whose row reads revoked, never for one it has no row for,
+  which can follow a takeover from an older copy, nor when its read failed) stops it and keeps the copy, marked `revoked` since then:
+  any hub the link points to could say it to every standby, and a revoked machine's deletion cannot be relied on; the owner removes the
+  copy by hand. Any other refusal (no grant in force, a withdrawal that does not verify or is replayed, another schema, the hub stepped
+  down, another group, an older epoch, too much) keeps the copy and asks again in 10 minutes (one minute after `rate.limited`) and at
+  the next start. Three messages the copy did not take within 10 minutes: it is set aside as `standby.db.diverged` (one kept, in the
+  same folder; the older one is replaced only once the new one is moved) and made again.
 
 ### Pairing (ADR-0065)
 

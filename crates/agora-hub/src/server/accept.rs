@@ -236,6 +236,12 @@ pub(super) async fn handle_within(
     match identity {
         Some(id) => {
             if !admits(&state.hub, &id, previous_ca.as_ref(), now_ms()) {
+                // ADR-0086 step 4: a machine whose certificate is known revoked is told so (a standby deletes its copy on it); a read
+                // that failed says nothing and the connection is dropped without a word, as before.
+                if known_revoked(&state.hub, &id) {
+                    let mut conn = conn;
+                    conn.close_with(ErrorCode::AuthDeviceRevoked.as_str()).await;
+                }
                 return Err(ServeError::Protocol(
                     Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
                 ));
@@ -390,6 +396,28 @@ pub(crate) fn admits(
     } else {
         enrollment.is_active(&id.serial_hex).unwrap_or(false)
     }
+}
+
+/// ADR-0086 step 4: whether a certificate of this hub's own CA that [`admits`] refused is known revoked: its row reads `revoked_ms` set,
+/// without error. No row is not known revoked (agent-113's review: after a takeover from a copy older than a machine's enrollment, the
+/// new hub has no row for a machine nobody revoked, and a standby must not delete its copy over it); a failed read, or a certificate of
+/// the CA before a takeover (refused for its window), is not either.
+pub(crate) fn known_revoked(hub: &Hub, id: &crate::tls::NodeIdentity) -> bool {
+    use rusqlite::OptionalExtension;
+    if id.from_previous_ca {
+        return false;
+    }
+    let Ok(conn) = hub.store().lock() else {
+        return false;
+    };
+    let row: Result<Option<Option<i64>>, _> = conn
+        .query_row(
+            "SELECT revoked_ms FROM devices WHERE serial = ?1",
+            [&id.serial_hex],
+            |r| r.get(0),
+        )
+        .optional();
+    matches!(row, Ok(Some(Some(_))))
 }
 
 /// Accepts connections for as long as the hub runs; each runs on its own task. A failed accept is waited out, never the end (see

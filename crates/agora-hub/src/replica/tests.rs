@@ -302,6 +302,8 @@ fn the_check_on_the_reader_agrees_with_the_hub() {
     assert!(hub.standby_in_force("laptop", NOW));
     assert_eq!(on_reader("laptop", "s-1"), Served::Yes);
     // Another machine, or a certificate that is not this machine's.
+    // A certificate no row has for this machine is unknown, not revoked (after a takeover from an older copy the new hub may not know a
+    // machine nobody revoked): a grant refusal, and the copy is kept.
     assert_eq!(on_reader("build", "s-1"), Served::No { withdrawal: None });
     assert_eq!(on_reader("laptop", "s-9"), Served::No { withdrawal: None });
     // The signer removed: no longer in force, and no signed withdrawal to show.
@@ -345,7 +347,21 @@ fn the_check_on_the_reader_agrees_with_the_hub() {
         )
         .unwrap();
     assert!(!hub.standby_in_force("laptop", NOW));
-    assert_eq!(on_reader("laptop", "s-1"), Served::No { withdrawal: None });
+    assert_eq!(on_reader("laptop", "s-1"), Served::Revoked);
+    // A read that fails is an error, never a revocation (agent-113's review: a standby deletes its copy on a revocation).
+    hub.store()
+        .lock()
+        .unwrap()
+        .execute_batch("ALTER TABLE devices RENAME TO devices_away")
+        .unwrap();
+    assert!(served(
+        &reader,
+        hub.standby_kept("laptop").as_ref(),
+        "laptop",
+        "s-1",
+        NOW
+    )
+    .is_err());
 }
 
 /// Marks a hub with what must never leave it and what the copy carries on purpose: files of its folder that look like keys and tokens,

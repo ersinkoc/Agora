@@ -1,0 +1,745 @@
+//! ADR-0086 step 4 (t-947 slice 4c1): a standby machine's copy of the hub (docs/specs/protocol.md "Replication"). The copy is a hub
+//! database (`standby.db`, the hub's own schema and triggers) that only this module writes: the events at the positions the hub stored
+//! them, the exported tables as the feed sends them, the audit trail and its chain by their tails, and a snapshot installed over it when
+//! the hub sends one. Each message is applied in one transaction and checked: a gap, a producer's number already held elsewhere, a table
+//! outside the export's list, columns that are not this build's, a digest that differs once applied, an outcome link its row does not
+//! take, each refuses the message and leaves the copy as it was ([`Problem`]).
+//!
+//! A small `position` file beside it keeps what the database cannot (its `settings` table is replaced whole by the feed): the epoch of
+//! the hub record the copy follows and the last feed round applied. A missing or stale one only makes the hub send a snapshot or a table
+//! again.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use agora_protocol::v1::{self, replica_cell::Value, ReplicaCell, ReplicaRow};
+use rusqlite::{params, OptionalExtension};
+use sha2::{Digest, Sha256};
+
+use crate::replica;
+use crate::store::{EventStore, ReplicaRefusal, SqliteStore, StoreError, StoredEvent};
+
+/// The copy's database, in the standby's folder.
+pub const COPY_FILE: &str = "standby.db";
+/// What the copy follows: `<epoch> <feed_seq>` on one line.
+pub const POSITION_FILE: &str = "position";
+/// A snapshot being received.
+pub const INCOMING_FILE: &str = "standby.db.incoming";
+/// The one copy kept aside after it diverged.
+pub const DIVERGED_FILE: &str = "standby.db.diverged";
+/// The highest serial of this machine's grants and withdrawals ever seen, per group: `<group> <serial>`. Raised by every one the copy
+/// applies and by a withdrawal taken; never lowered (a snapshot without them, or the copy's deletion, leaves it): a withdrawal below it
+/// is an old one replayed (agent-113's review).
+pub const SERIAL_FILE: &str = "grant-serial";
+
+/// The most bytes of a table's rows kept while its parts arrive (a hub that never sends the last part cannot fill the memory).
+pub const MAX_PENDING_BYTES: usize = 256 << 20;
+/// The largest snapshot taken, by default.
+pub const MAX_SNAPSHOT_BYTES: u64 = 64 << 30;
+/// The space a snapshot always leaves free: 1 GiB, or a tenth of what is free, whichever is more.
+pub const SPACE_MARGIN_BYTES: u64 = 1 << 30;
+
+/// Why a message was not applied. The copy is unchanged; the conversation ends and the next one starts from what the copy holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    Events(ReplicaRefusal),
+    /// A table outside the export's list, or a tail of a table that does not come by its tail.
+    Name(String),
+    /// The hub's schema is not this build's.
+    Schema {
+        hub: u32,
+        ours: u32,
+    },
+    /// A table's columns (or a row's cells) are not the ones this build has.
+    Columns(String),
+    /// A table applied whole does not have the digest the hub sent.
+    Digest(String),
+    /// An outcome link whose row is not at `sent` and does not already hold that outcome.
+    Outcome(i64),
+    /// A part of another table came before the last part of the one being received.
+    Order(String),
+    /// A snapshot chunk out of order, a size or SHA-256 that does not match, a file that does not verify, another group.
+    Snapshot(String),
+    /// The hub is of another group than the copy (or this machine's node), or said none.
+    Group(String),
+    /// The hub follows an older epoch than the copy (or this machine's node).
+    Epoch {
+        copy: u64,
+        hub: u64,
+    },
+    /// A copy that holds nothing is bound to no group yet: it takes only a snapshot.
+    NeedsSnapshot,
+    /// More than the copy keeps while a table's parts arrive, or a snapshot larger than allowed.
+    TooBig(String),
+    /// A snapshot that would leave less free space than the margin.
+    Space {
+        needed: u64,
+        free: u64,
+    },
+}
+
+impl Problem {
+    /// A short word for the standby's log and status.
+    pub fn word(&self) -> &'static str {
+        match self {
+            Self::Events(ReplicaRefusal::NotNext { .. }) => "events_not_next",
+            Self::Events(ReplicaRefusal::Duplicate { .. }) => "events_duplicate",
+            Self::Name(_) => "table_name",
+            Self::Schema { .. } => "schema",
+            Self::Columns(_) => "columns",
+            Self::Digest(_) => "digest",
+            Self::Outcome(_) => "outcome",
+            Self::Order(_) => "table_order",
+            Self::Snapshot(_) => "snapshot",
+            Self::Group(_) => "other_group",
+            Self::Epoch { .. } => "older_epoch",
+            Self::NeedsSnapshot => "needs_snapshot",
+            Self::TooBig(_) => "too_big",
+            Self::Space { .. } => "no_space",
+        }
+    }
+
+    /// Whether the copy and the hub disagree on what the copy holds (a gap, a digest, a row): counted towards setting the copy aside. A
+    /// hub of another group or an older epoch, or one that sends too much, is refused instead and the copy kept as it is.
+    pub fn diverged(&self) -> bool {
+        !matches!(
+            self,
+            Self::Group(_)
+                | Self::Epoch { .. }
+                | Self::NeedsSnapshot
+                | Self::TooBig(_)
+                | Self::Space { .. }
+        )
+    }
+}
+
+/// How a file replaces another durably (`agora_platform::rename_replace_durable` in the program; a plain rename in tests: this crate
+/// does not reach the platform crate).
+pub type Replace = dyn Fn(&Path, &Path) -> std::io::Result<()> + Send + Sync;
+
+struct Pending {
+    name: String,
+    columns: Vec<String>,
+    rows: Vec<ReplicaRow>,
+    bytes: usize,
+}
+
+/// How the free space of a folder is asked.
+pub type FreeSpace = dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync;
+
+/// How much a hub may make the copy hold, and how free space is asked (`agora_platform::free_space` in the program; not asked in tests).
+pub struct Limits {
+    pub pending_bytes: usize,
+    pub snapshot_bytes: u64,
+    pub free_space: Option<Box<FreeSpace>>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            pending_bytes: MAX_PENDING_BYTES,
+            snapshot_bytes: MAX_SNAPSHOT_BYTES,
+            free_space: None,
+        }
+    }
+}
+
+struct Incoming {
+    file: std::fs::File,
+    written: u64,
+    size: Option<u64>,
+    hash: Sha256,
+}
+
+/// A standby's copy, open.
+pub struct Copy {
+    dir: PathBuf,
+    store: Option<SqliteStore>,
+    replace: Box<Replace>,
+    epoch: u64,
+    feed_seq: u64,
+    /// The group and epoch of the `ReplicaWelcome` this conversation follows.
+    following: Option<(String, u64)>,
+    /// The group and epoch this machine's node follows (its kept hub record), when it keeps one: no hub of another group or an older
+    /// epoch feeds the copy, a cold one included.
+    expected: Option<(String, u64)>,
+    /// This machine's node id, whose grants and withdrawals raise the floor ([`SERIAL_FILE`]).
+    node: Option<String>,
+    limits: Limits,
+    pending: Option<Pending>,
+    incoming: Option<Incoming>,
+}
+
+fn io(e: std::io::Error) -> StoreError {
+    StoreError(e.to_string())
+}
+
+fn schema() -> u32 {
+    u32::try_from(crate::store::SCHEMA_VERSION).unwrap_or(0)
+}
+
+impl Copy {
+    /// Opens (or makes) the copy in `dir`, a folder only this machine's user can enter.
+    pub fn open(dir: &Path, replace: Box<Replace>) -> Result<Self, StoreError> {
+        let _ = std::fs::remove_file(dir.join(INCOMING_FILE));
+        let store = SqliteStore::open(&dir.join(COPY_FILE))?;
+        let (epoch, feed_seq) = std::fs::read_to_string(dir.join(POSITION_FILE))
+            .ok()
+            .and_then(|t| {
+                let mut it = t.split_whitespace().map(str::parse::<u64>);
+                Some((it.next()?.ok()?, it.next()?.ok()?))
+            })
+            .unwrap_or((0, 0));
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            store: Some(store),
+            replace,
+            epoch,
+            feed_seq,
+            following: None,
+            expected: None,
+            node: None,
+            limits: Limits::default(),
+            pending: None,
+            incoming: None,
+        })
+    }
+
+    /// The group and epoch this machine's node follows (from its kept hub record).
+    pub fn expect(&mut self, group: String, epoch: u64) {
+        self.expected = Some((group, epoch));
+    }
+
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+    }
+
+    /// The copy's group, as its own settings say (empty for a copy that holds nothing yet).
+    pub fn group(&self) -> Result<String, StoreError> {
+        Ok(self
+            .store()?
+            .setting(crate::hub_record::GROUP_KEY)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default())
+    }
+
+    /// The epoch the copy follows.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Watches this machine's grants and withdrawals (`node_id`): the floor ([`SERIAL_FILE`]) is raised now from every one the copy's
+    /// log holds, and then from every one it applies.
+    pub fn watch_grants(&mut self, node_id: &str) -> Result<(), StoreError> {
+        self.node = Some(node_id.to_string());
+        let mut seen = Vec::new();
+        {
+            use prost::Message;
+            let conn = self.store()?.lock()?;
+            let mut st = conn.prepare("SELECT payload FROM events")?;
+            let mut rows = st.query([])?;
+            while let Some(r) = rows.next()? {
+                let payload: Vec<u8> = r.get(0)?;
+                if let Ok(e) = v1::Event::decode(payload.as_slice()) {
+                    seen.extend(grant_of(&e, node_id));
+                }
+            }
+        }
+        for (group, serial) in seen {
+            raise_grant_floor(&self.dir, &group, serial, &*self.replace)?;
+        }
+        Ok(())
+    }
+
+    fn store(&self) -> Result<&SqliteStore, StoreError> {
+        self.store
+            .as_ref()
+            .ok_or_else(|| StoreError("the copy is being replaced".into()))
+    }
+
+    /// The copy's store (tests and `agora status` read it).
+    pub fn store_ref(&self) -> Option<&SqliteStore> {
+        self.store.as_ref()
+    }
+
+    fn save_position(&self) -> Result<(), StoreError> {
+        let tmp = self.dir.join(format!("{POSITION_FILE}.new"));
+        let mut f = std::fs::File::create(&tmp).map_err(io)?;
+        writeln!(f, "{} {}", self.epoch, self.feed_seq).map_err(io)?;
+        f.sync_all().map_err(io)?;
+        drop(f);
+        (self.replace)(&tmp, &self.dir.join(POSITION_FILE)).map_err(io)
+    }
+
+    fn max(&self, sql: &str) -> Result<u64, StoreError> {
+        let conn = self.store()?.lock()?;
+        let v: Option<i64> = conn.query_row(sql, [], |r| r.get(0))?;
+        Ok(v.and_then(|v| u64::try_from(v).ok()).unwrap_or(0))
+    }
+
+    /// What the copy holds now, as the standby's acknowledgement says it.
+    pub fn marks(&self) -> Result<v1::ReplicaAck, StoreError> {
+        Ok(v1::ReplicaAck {
+            pos: self.max("SELECT MAX(pos) FROM events")?,
+            feed_seq: self.feed_seq,
+            audit_id: self.max("SELECT MAX(id) FROM audit")?,
+            chain_seq: self.max("SELECT MAX(seq) FROM audit_chain")?,
+        })
+    }
+
+    /// The `ReplicaHello` for what the copy holds: its group (as its own settings say), the epoch it follows, its positions, and the
+    /// schema this build writes.
+    pub fn hello(&self) -> Result<v1::ReplicaHello, StoreError> {
+        let group = self.group()?;
+        let m = self.marks()?;
+        Ok(v1::ReplicaHello {
+            epoch: if group.is_empty() { 0 } else { self.epoch },
+            group_id: group,
+            after_pos: m.pos,
+            feed_seq: m.feed_seq,
+            schema_version: schema(),
+            audit_after_id: m.audit_id,
+            chain_after_seq: m.chain_seq,
+        })
+    }
+
+    /// The hub's answer to the hello: the group and epoch this conversation follows; a snapshot starts when it says so. Refused (the
+    /// copy kept as it is) when it names no group, another group than the copy's or this machine's node's, or an older epoch than theirs
+    /// (agent-113's review: a hub of another group, or an older hub with the same CA, must not feed the copy).
+    pub fn welcome(&mut self, w: &v1::ReplicaWelcome) -> Result<Result<(), Problem>, StoreError> {
+        if w.group_id.is_empty() {
+            return Ok(Err(Problem::Group(String::new())));
+        }
+        let own = self.group()?;
+        let bounds = [
+            (!own.is_empty()).then(|| (own.clone(), self.epoch)),
+            self.expected.clone(),
+        ];
+        for (group, epoch) in bounds.into_iter().flatten() {
+            if !group.is_empty() && w.group_id != group {
+                return Ok(Err(Problem::Group(w.group_id.clone())));
+            }
+            if w.epoch < epoch {
+                return Ok(Err(Problem::Epoch {
+                    copy: epoch,
+                    hub: w.epoch,
+                }));
+            }
+        }
+        if own.is_empty() && !w.snapshot {
+            return Ok(Err(Problem::NeedsSnapshot));
+        }
+        self.following = Some((w.group_id.clone(), w.epoch));
+        self.pending = None;
+        if w.snapshot {
+            let path = self.dir.join(INCOMING_FILE);
+            let _ = std::fs::remove_file(&path);
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .map_err(io)?;
+            self.incoming = Some(Incoming {
+                file,
+                written: 0,
+                size: None,
+                hash: Sha256::new(),
+            });
+        } else {
+            self.epoch = w.epoch;
+            self.save_position()?;
+        }
+        Ok(Ok(()))
+    }
+
+    /// One chunk of a snapshot, in order. On the last one the file is checked (its size, its SHA-256, SQLite's integrity check, this
+    /// build's schema, the group the hub said) and replaces the copy durably. `Ok(Ok(true))`: installed.
+    pub fn snapshot_chunk(
+        &mut self,
+        c: &v1::ReplicaSnapshotChunk,
+    ) -> Result<Result<bool, Problem>, StoreError> {
+        let Some(inc) = self.incoming.as_mut() else {
+            return Ok(Err(Problem::Snapshot("chunk without a snapshot".into())));
+        };
+        let incoming = self.dir.join(INCOMING_FILE);
+        let drop_incoming = |copy: &mut Self, p: Problem| {
+            copy.incoming = None;
+            let _ = std::fs::remove_file(&incoming);
+            Ok(Err(p))
+        };
+        if c.offset != inc.written {
+            let why = format!("chunk at {} after {}", c.offset, inc.written);
+            return drop_incoming(self, Problem::Snapshot(why));
+        }
+        // The size is the first chunk's, checked against the limit and the free space before anything is written; it never changes
+        // after, and nothing past it is taken (agent-113's review: a hub cannot fill the disk).
+        match inc.size {
+            Some(size) if size != c.size => {
+                return drop_incoming(self, Problem::Snapshot("its size changed".into()));
+            }
+            Some(_) => {}
+            None => {
+                if c.size > self.limits.snapshot_bytes {
+                    return drop_incoming(self, Problem::TooBig("snapshot".into()));
+                }
+                if let Some(free) = self.limits.free_space.as_ref() {
+                    let free = free(&self.dir).map_err(io)?;
+                    let margin = SPACE_MARGIN_BYTES.max(free / 10);
+                    if c.size.saturating_add(margin) > free {
+                        return drop_incoming(
+                            self,
+                            Problem::Space {
+                                needed: c.size,
+                                free,
+                            },
+                        );
+                    }
+                }
+                inc.size = Some(c.size);
+            }
+        }
+        let Some(inc) = self.incoming.as_mut() else {
+            return Ok(Ok(false));
+        };
+        if inc.written.saturating_add(c.bytes.len() as u64) > c.size {
+            return drop_incoming(self, Problem::Snapshot("more than its size".into()));
+        }
+        inc.file.write_all(&c.bytes).map_err(io)?;
+        inc.hash.update(&c.bytes);
+        inc.written += c.bytes.len() as u64;
+        if !c.last {
+            return Ok(Ok(false));
+        }
+        let Some(inc) = self.incoming.take() else {
+            return Ok(Ok(false));
+        };
+        let incoming = self.dir.join(INCOMING_FILE);
+        let refuse = |why: String| {
+            let _ = std::fs::remove_file(&incoming);
+            Ok(Err(Problem::Snapshot(why)))
+        };
+        if inc.written != c.size {
+            return refuse(format!("{} bytes of {}", inc.written, c.size));
+        }
+        if inc.hash.finalize().to_vec() != c.sha256 {
+            return refuse("sha256".into());
+        }
+        inc.file.sync_all().map_err(io)?;
+        drop(inc.file);
+        if let Err(e) = crate::store::verify(&incoming) {
+            return refuse(e.0);
+        }
+        let group: Option<Vec<u8>> = {
+            let conn = crate::store::open_reader(&incoming)?;
+            let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+            if version != crate::store::SCHEMA_VERSION {
+                drop(conn);
+                return refuse(format!("schema {version}"));
+            }
+            conn.query_row(
+                "SELECT value FROM settings WHERE key = ?1",
+                [crate::hub_record::GROUP_KEY],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+        // The welcome's group is never empty (it is refused otherwise), and the snapshot must be of it.
+        let (want, epoch) = self.following.clone().unwrap_or_default();
+        if want.is_empty() || group.as_deref() != Some(want.as_bytes()) {
+            return refuse("another group".into());
+        }
+        // The copy's own connection closes before its file is replaced (Windows cannot replace an open file); its WAL goes with it. Only
+        // the standby opens its copy (`agora status` reads its `state` and `acked` files): a WAL left beside the file belongs to the old
+        // copy and must not be read with the new one.
+        self.store = None;
+        let copy = self.dir.join(COPY_FILE);
+        for ext in ["-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", copy.display()));
+        }
+        (self.replace)(&incoming, &copy).map_err(io)?;
+        self.store = Some(SqliteStore::open(&copy)?);
+        self.epoch = epoch;
+        self.feed_seq = 0;
+        self.save_position()?;
+        Ok(Ok(true))
+    }
+
+    /// Events, at the positions the hub stored them, in one transaction ([`SqliteStore::append_replica`]).
+    pub fn events(&self, e: &v1::ReplicaEvents) -> Result<Result<(), Problem>, StoreError> {
+        let stored: Vec<StoredEvent> = e
+            .events
+            .iter()
+            .map(|p| {
+                use prost::Message;
+                let event = p.event.clone().unwrap_or_default();
+                StoredEvent {
+                    pos: p.pos,
+                    producer: event.producer_id.clone(),
+                    seq: event.seq,
+                    at_ms: event.at_ms,
+                    payload: event.encode_to_vec(),
+                }
+            })
+            .collect();
+        if let Err(p) = self.store()?.append_replica(&stored)? {
+            return Ok(Err(Problem::Events(p)));
+        }
+        if let Some(node) = &self.node {
+            for p in &e.events {
+                if let Some((group, serial)) = p.event.as_ref().and_then(|e| grant_of(e, node)) {
+                    raise_grant_floor(&self.dir, &group, serial, &*self.replace)?;
+                }
+            }
+        }
+        Ok(Ok(()))
+    }
+
+    /// One part of a table. A tail (`append`) is applied at once; a whole table when its last part came, then checked against its
+    /// digest. `Ok(Ok(true))`: something was committed (the standby acknowledges).
+    pub fn table(&mut self, t: v1::ReplicaTable) -> Result<Result<bool, Problem>, StoreError> {
+        if !replica::replicable(&t.name) {
+            return Ok(Err(Problem::Name(t.name)));
+        }
+        if t.schema_version != schema() {
+            return Ok(Err(Problem::Schema {
+                hub: t.schema_version,
+                ours: schema(),
+            }));
+        }
+        let own = {
+            let conn = self.store()?.lock()?;
+            replica::columns(&conn, &t.name)?
+        };
+        if own != t.columns || t.rows.iter().any(|r| r.cells.len() != own.len()) {
+            return Ok(Err(Problem::Columns(t.name)));
+        }
+        if t.append {
+            if !replica::TAIL_TABLES.contains(&t.name.as_str()) {
+                return Ok(Err(Problem::Name(t.name)));
+            }
+            if let Err(p) = self.append(&t.name, &t.columns, &t.rows)? {
+                return Ok(Err(p));
+            }
+            if t.last {
+                self.feed_seq = self.feed_seq.max(t.feed_seq);
+                self.save_position()?;
+            }
+            return Ok(Ok(true));
+        }
+        if replica::TAIL_TABLES.contains(&t.name.as_str()) {
+            return Ok(Err(Problem::Name(t.name)));
+        }
+        let bytes: usize = t.rows.iter().map(prost::Message::encoded_len).sum();
+        match &mut self.pending {
+            Some(p) if p.name != t.name => return Ok(Err(Problem::Order(t.name))),
+            Some(p) => {
+                p.bytes = p.bytes.saturating_add(bytes);
+                p.rows.extend(t.rows);
+            }
+            None => {
+                self.pending = Some(Pending {
+                    name: t.name.clone(),
+                    columns: t.columns,
+                    rows: t.rows,
+                    bytes,
+                })
+            }
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.bytes > self.limits.pending_bytes)
+        {
+            self.pending = None;
+            return Ok(Err(Problem::TooBig(t.name)));
+        }
+        if !t.last {
+            return Ok(Ok(false));
+        }
+        let Some(p) = self.pending.take() else {
+            return Ok(Ok(false));
+        };
+        {
+            let mut conn = self.store()?.lock()?;
+            let tx = crate::store::write_tx(&mut conn)?;
+            tx.execute(&format!("DELETE FROM {}", quoted(&p.name)), [])?;
+            insert_rows(&tx, &p.name, &p.columns, &p.rows)?;
+            // Checked before the commit: a table whose digest does not match is never kept (the transaction rolls back).
+            if replica::table_digest(&tx, &p.name)? != t.digest {
+                return Ok(Err(Problem::Digest(p.name)));
+            }
+            tx.commit()?;
+        }
+        self.feed_seq = self.feed_seq.max(t.feed_seq);
+        self.save_position()?;
+        Ok(Ok(true))
+    }
+
+    /// The audit trail's tail: rows added; links added, an outcome link also setting its row's outcome from `sent` (nothing when the row
+    /// already holds it, as when the row came after its outcome changed); in one transaction.
+    fn append(
+        &self,
+        name: &str,
+        columns: &[String],
+        rows: &[ReplicaRow],
+    ) -> Result<Result<(), Problem>, StoreError> {
+        let mut conn = self.store()?.lock()?;
+        let tx = crate::store::write_tx(&mut conn)?;
+        insert_rows(&tx, name, columns, rows)?;
+        if name == "audit_chain" {
+            let at = |c: &str| columns.iter().position(|x| x == c);
+            let (Some(kind), Some(id), Some(outcome), Some(signer)) = (
+                at("kind"),
+                at("audit_id"),
+                at("outcome"),
+                at("signer_verified"),
+            ) else {
+                return Ok(Err(Problem::Columns(name.to_string())));
+            };
+            for r in rows {
+                if text(&r.cells[kind]) != Some("outcome") {
+                    continue;
+                }
+                let (Some(audit_id), Some(outcome), Some(signer)) = (
+                    int(&r.cells[id]),
+                    text(&r.cells[outcome]),
+                    int(&r.cells[signer]),
+                ) else {
+                    return Ok(Err(Problem::Columns(name.to_string())));
+                };
+                tx.execute(
+                    "UPDATE audit SET outcome = ?2, signer_verified = ?3 WHERE id = ?1 AND outcome = 'sent'",
+                    params![audit_id, outcome, signer],
+                )?;
+                let now: Option<(String, i64)> = tx
+                    .query_row(
+                        "SELECT outcome, signer_verified FROM audit WHERE id = ?1",
+                        [audit_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if now.as_ref().map(|(o, s)| (o.as_str(), *s)) != Some((outcome, signer)) {
+                    return Ok(Err(Problem::Outcome(audit_id)));
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(Ok(()))
+    }
+}
+
+/// `node_id`'s grant or withdrawal in `e`, as its group and serial.
+fn grant_of(e: &v1::Event, node_id: &str) -> Option<(String, u64)> {
+    match &e.body {
+        Some(v1::event::Body::StandbyGrantChanged(c)) => c
+            .grant
+            .as_ref()
+            .filter(|g| g.node_id == node_id)
+            .map(|g| (g.group_id.clone(), g.serial)),
+        _ => None,
+    }
+}
+
+/// The floor for `group` ([`SERIAL_FILE`]; 0 when none is kept for it).
+pub fn grant_floor(dir: &Path, group: &str) -> u64 {
+    std::fs::read_to_string(dir.join(SERIAL_FILE))
+        .ok()
+        .and_then(|t| {
+            let mut it = t.split_whitespace();
+            (it.next()? == group).then(|| it.next()?.parse().ok())?
+        })
+        .unwrap_or(0)
+}
+
+/// Raises the floor for `group` to `serial` when it is higher (a floor kept for another group is replaced: the machine follows one).
+pub fn raise_grant_floor(
+    dir: &Path,
+    group: &str,
+    serial: u64,
+    replace: &Replace,
+) -> Result<(), StoreError> {
+    if group.is_empty() || serial <= grant_floor(dir, group) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!("{SERIAL_FILE}.new"));
+    let mut f = std::fs::File::create(&tmp).map_err(io)?;
+    writeln!(f, "{group} {serial}").map_err(io)?;
+    f.sync_all().map_err(io)?;
+    drop(f);
+    replace(&tmp, &dir.join(SERIAL_FILE)).map_err(io)
+}
+
+/// Removes the copy and everything beside it (the owner's verified withdrawal only): [`delete_copy_only`] and a copy set aside after
+/// it diverged.
+pub fn delete(dir: &Path) {
+    delete_copy_only(dir);
+    let _ = std::fs::remove_file(dir.join(DIVERGED_FILE));
+}
+
+/// Removes the copy (its database, WAL, a snapshot being received, the position), leaving a copy set aside after it diverged.
+pub fn delete_copy_only(dir: &Path) {
+    let position_new = format!("{POSITION_FILE}.new");
+    for name in [
+        COPY_FILE,
+        INCOMING_FILE,
+        POSITION_FILE,
+        position_new.as_str(),
+    ] {
+        let _ = std::fs::remove_file(dir.join(name));
+    }
+    for ext in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(dir.join(format!("{COPY_FILE}{ext}")));
+    }
+}
+
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+fn text(c: &ReplicaCell) -> Option<&str> {
+    match &c.value {
+        Some(Value::Text(t)) => Some(t),
+        _ => None,
+    }
+}
+
+fn int(c: &ReplicaCell) -> Option<i64> {
+    match &c.value {
+        Some(Value::Integer(i)) => Some(*i),
+        _ => None,
+    }
+}
+
+fn insert_rows(
+    tx: &rusqlite::Transaction<'_>,
+    name: &str,
+    columns: &[String],
+    rows: &[ReplicaRow],
+) -> Result<(), StoreError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let cols: Vec<String> = columns.iter().map(|c| quoted(c)).collect();
+    let marks: Vec<String> = (1..=columns.len()).map(|i| format!("?{i}")).collect();
+    let mut st = tx.prepare(&format!(
+        "INSERT INTO {} ({}) VALUES ({})",
+        quoted(name),
+        cols.join(", "),
+        marks.join(", ")
+    ))?;
+    for r in rows {
+        let values: Vec<rusqlite::types::Value> = r
+            .cells
+            .iter()
+            .map(|c| match &c.value {
+                None | Some(Value::Null(_)) => rusqlite::types::Value::Null,
+                Some(Value::Integer(i)) => rusqlite::types::Value::Integer(*i),
+                Some(Value::Real(f)) => rusqlite::types::Value::Real(*f),
+                Some(Value::Text(t)) => rusqlite::types::Value::Text(t.clone()),
+                Some(Value::Blob(b)) => rusqlite::types::Value::Blob(b.clone()),
+            })
+            .collect();
+        st.execute(rusqlite::params_from_iter(values))?;
+    }
+    Ok(())
+}

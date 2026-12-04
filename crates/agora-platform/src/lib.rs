@@ -807,6 +807,25 @@ pub fn write_private_durable(path: &std::path::Path, contents: &[u8]) -> io::Res
     }
 }
 
+/// Renames `from` over `to`, replacing it, and makes the new name durable before returning: on Unix a `rename` and then an `fsync` of
+/// the folder; on Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`. Both must be in the same folder (or
+/// at least on the same volume). ADR-0086 step 4: a standby installs a snapshot over its copy this way.
+pub fn rename_replace_durable(from: &std::path::Path, to: &std::path::Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        unix::rename_replace_durable(from, to)
+    }
+    #[cfg(windows)]
+    {
+        windows::rename_replace_durable(from, to)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (from, to);
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
+}
+
 fn write_private_with(
     path: &std::path::Path,
     contents: &[u8],
@@ -5102,5 +5121,29 @@ mod ancestry_tests {
         assert!(below, "a child is below its parent");
         assert!(!above, "a parent is not below its child");
         assert!(!descends_from(u32::MAX - 1, me, ANCESTRY_DEPTH));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod rename_replace_tests {
+    /// `rename_replace_durable` replaces a file that exists, leaves the new content under the old name and nothing under the new one,
+    /// and also takes a name nothing holds yet.
+    #[test]
+    fn it_replaces_an_existing_file_with_the_new_content() {
+        let dir = std::env::temp_dir().join(format!("agora-rename-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("copy.db.incoming"), dir.join("copy.db"));
+        std::fs::write(&to, b"old").unwrap();
+        std::fs::write(&from, b"new").unwrap();
+        super::rename_replace_durable(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
+        assert!(!from.exists());
+        let fresh = dir.join("fresh.db");
+        std::fs::write(&from, b"first").unwrap();
+        super::rename_replace_durable(&from, &fresh).unwrap();
+        assert_eq!(std::fs::read(&fresh).unwrap(), b"first");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

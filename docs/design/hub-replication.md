@@ -281,6 +281,21 @@ What they say:
   Amendment B, change 3.
 - **The long read costs only WAL space while it runs** (a few MB at ten times blackview's size, taken back by the next checkpoint).
 
+**Measured with the standby (2026-12-04, t-947 slice 4c1).** The standby's side in-process against the hub's server
+(`standby_client/tests.rs` `standby_lag`, `standby_of_a_real_hub`, release build) and with real processes
+(`crates/agora/tests/hub_standby_replica.rs` `standby_cost`); blackview's live hub copied read only by SQLite's online backup into a
+private 0700 folder and deleted afterwards; blackview at load 1.9 to 2.4.
+
+| | |
+|---|---|
+| End to end, from stored on the hub to committed on the standby | 30 events/s: median 26.5 ms, p99 51 ms; 5000 at once: all committed in 0.59 s (8,500 a second), median 59 ms, p99 143 ms |
+| A cold standby of blackview's hub (snapshot made, sent, checked and installed) | 1.11 s; `standby.db` 73.3 MB against `hub.db` 73.7 MB (+18.6 MB WAL) |
+| The hub's cost per standby, nothing happening (60 s each) | CPU 0.15 % of a core without a standby, 0.37 % with one following; RSS +3.9 MB |
+| The standby process | RSS 15 MB; CPU a few clock ticks a minute |
+
+What they add: the copy is the hub's own size (the export's tables; the hub's WAL aside), a new standby is ready in about a second
+at blackview's size, and the lag a machine's buffer has to cover (section 6) is the hub's 50 ms look plus the standby's commit.
+
 **Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
 Accepted section stays as it is until then:
 - RPO: node-produced events 0; revocations, device removals and approval decisions 0 while a standby is attached (2 s wait), as the
