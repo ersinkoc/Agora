@@ -87,7 +87,9 @@ final guard (as the decision says): cheapest, but the console would show one hol
 share a project are untouched. Tests: the `na`/`nb` sequence above (local lease, second node joins, the other node's lease is refused until the move, then
 one holder) and the idle-agent case (no board call on `na`).
 
-## Amendment C (Proposed, 2026-12-04) — Retire imported cards from the legacy board
+## Amendment C (Accepted, 2026-12-04) — Retire imported cards from the legacy board
+
+Accepted by the maintainer on 2026-12-04, schema included: "t-962 için Event 121'i onaylıyorum, devam et".
 
 When `BoardJoin` imports a task under a new ID, the shared board lists the new task and the window keeps the old local card.
 In t-962, three local cards became six in the window while `task_list` still returned three. Completing a shared task left its
@@ -106,7 +108,7 @@ commit handshake and retires the node's Review projection when the writer record
 that already support `BoardJoin`.
 
 The append-only proposal adds `legacy_task_retired` as field 121 of `Event`, with `LegacyTaskRetired` fields 1–4 in the order
-listed above. Only the hub may produce it. Implementation waits for the maintainer's explicit schema approval.
+listed above. Only the hub may produce it. The maintainer approved the schema on 2026-12-04.
 
 Test the two-node join with three remapped tasks, completion of one shared task, and replay. Cover a colliding ID on a different
 writer or on the shared board, a local Done card and an event from the source arriving late.

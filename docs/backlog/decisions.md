@@ -7,12 +7,7 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-- **ADR-0039 Amendment C (Proposed 2026-12-04, t-962): retire imported cards from the legacy board.** A legacy `BoardJoin` remaps a
-  machine's tasks to shared IDs, but the window keeps the old local cards (3 tasks show as 6, and survive replay). Proposal: a hub-only,
-  append-only event `LegacyTaskRetired` (`Event` 121: project, source node, source task, shared task), written in the import's
-  transaction; the projection drops only that writer's matching source card, and old windows get the existing snapshot refresh. Options:
-  (a) approve the event (recommended: the bug has a red regression proof and no event on main can say "this card moved");
-  (b) no schema change, leave it to `BoardJoinV2` (ADR-0125 A Phase C), which only covers nodes that speak V2. Unblocks t-962.
+Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 
 - **ADR-0095 Amendment A (Proposed 2026-12-04, t-803): bind Give to the node-local board writer.** Today a task on a machine's own
   Review board cannot be given to an agent from the window or the TUI: the dispatch message names no board, so after the board is
