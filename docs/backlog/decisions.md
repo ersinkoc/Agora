@@ -61,6 +61,31 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   `Subscribe.scoped_shared_boards` (4), or (b) reserve a display marker in the owner ID. Recommend (a) to preserve task status and
   keep the identity field usable for routing and lookup. This unblocks the scoped board projection and client display.
 
+- **The desktop app shows no preview (t-395, mac, 2026-12-04): reopens K21's "keep the desktop preview in its pane".** K21 assumed
+  the pane works in the app; it never does. Cause, read on the Mac: the app's page is `http://127.0.0.1:<tunnel>/`, and the tunnel
+  passes the page's `Host: 127.0.0.1:<tunnel>` on unchanged (`crates/agora-desktop-tunnel/src/lib.rs:394`, `:411`). The hub enters a
+  preview only for a `Host` naming its own port, so every entry is `preview.unavailable`/`no_origin`
+  (`crates/agora-hub/src/preview_net.rs:319-322`), and for the same reason the page's CSP gets no preview frame sources
+  (`preview_net.rs:263-268`, `crates/agora-hub/src/web.rs:834`). Even past that, the frame would load `https://<host>:<port>` directly
+  (`apps/web/src/net/preview.ts:57-59`). The app's WebKit does not trust the hub's own CA (only the tunnel pins it), and the shell lets
+  a frame go only to the tunnel's origin (`apps/desktop/src-tauri/src/nav.rs:33-36`). The pane then says to open Agora at its own
+  address and port, which the app cannot do. Options (all keep a preview opener-only: the entry ticket, its person check and the
+  per-port origins stay as they are):
+  (a) **the app says previews open in the browser** (recommended): in the desktop app the pane says previews open in the person's
+  browser, with a button that opens the hub's own address there (the shell knows it from `hub.json`). The person signs in there as
+  that browser's device and opens the preview from its pane, as the opener. Web text in en and tr, and one shell call to open the
+  address. Security: nothing new; the browser is a device the person signs in and trusts as any other. Cost: small.
+  (b) **the tunnel carries the preview ports**: for each pool port the shell opens a loopback mirror, and the tunnel tells the hub it
+  is the hub's own port. The page frames `http://127.0.0.1:<mirror>`, the shell's navigation rule and the page's CSP allow the
+  mirrors, and each keeps its own origin. Security: more loopback listeners, each guarded as the tunnel is (exclusive bind, `Host`
+  check, TLS to the hub pinned to its CA). The preview cookie's `Secure` must still hold on plain loopback HTTP in WebKit, WebView2
+  and WebKitGTK (not measured). Cost: large (an ADR-0088 amendment, the tunnel crate, the shell, the hub, the web and threat model
+  T27/T78; networking review).
+  (c) **leave it**: only the pane's words change in the app (today it names a proxy). Cost: a string. Previews stay browser-only
+  without saying how.
+  (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
+  desktop app shows no preview".
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,

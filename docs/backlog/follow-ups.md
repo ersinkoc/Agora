@@ -84,8 +84,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   page's own clicks behind a locked screen; left: Windows and Linux.
 - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
-  the person to open Agora at its own address and port, which the app cannot do. Either the tunnel also carries the preview's ports
-  (networking: a design change), or the pane says in the app that previews open in a browser.
+  the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
+  (the app says previews open in the browser, recommended; the tunnel carries the preview ports; leave it) wait in
+  [decisions](decisions.md) ("The desktop app shows no preview").
 - **A click on the desktop app's notification is still to be seen working on macOS** (t-395 F6, 2026-12-04, **mac**, a person,
   [review](../reviews/2026-12-03-desktop-macos.md)).
   - What happened: the notifications came, but a click left the app hidden, on the page it was on, twice; the shell's `clicked` never ran.
