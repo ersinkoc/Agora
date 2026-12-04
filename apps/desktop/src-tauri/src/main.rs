@@ -147,6 +147,11 @@ fn open_safe(app: &tauri::AppHandle) {
     }
 }
 
+/// The Mac's conventions apply: its menu bar (`menu.rs`), Command shortcuts, and a closed window that hides while the app runs on.
+fn on_a_mac() -> bool {
+    agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"))
+}
+
 /// The menu bar (`menu.rs`): on a Mac the system's standard menus, with native zoom in View and safe mode in Help; other systems get
 /// those two menus only, so no edit shortcut (copy, paste, close) takes a key the page's terminals need. Zoom runs in Rust: the hub page
 /// gets no additional IPC grant. A language change builds the bar again (`use_locale`): AppKit copies the full-screen item's ⌃⌘F
@@ -158,8 +163,7 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         .lock()
         .map(|l| l.clone())
         .unwrap_or_default();
-    let command =
-        agora_platform::platform_key().is_some_and(|platform| platform.starts_with("darwin-"));
+    let command = on_a_mac();
     let pkg = app.package_info();
     let name = pkg.name.clone();
     let say = |id: &str| menu_word(&tag, id, &name);
@@ -255,15 +259,53 @@ fn add_app_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 /// agent (`clicked`): the shell sets the page's route and reads nothing back. On the connect screen there is no hub page and no
 /// Settings yet, so it only brings the window forward.
 fn open_settings(app: &tauri::AppHandle) {
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = show_window(app) else {
         return;
     };
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
     if window.url().is_ok_and(|u| on_hub_page(app, &u)) {
         let _ = window.eval(format!("window.location.hash = '{SETTINGS_ROUTE}';"));
     }
+}
+
+/// The main window, brought forward: out of the Dock, shown and focused.
+fn show_window<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<tauri::WebviewWindow<R>> {
+    let window = app.get_webview_window("main")?;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Some(window)
+}
+
+/// The event is `RunEvent::Reopen`: the app's Dock icon was clicked, or the app was opened again while it runs. On a Mac a closed
+/// window only hides, and the app's delegate tells AppKit a hidden window is no window, so AppKit shows nothing by itself; the shell
+/// shows it here. Tauri declares that variant on macOS only, and naming it would take a `cfg` outside `agora-platform`, so it is told
+/// by its name in `Debug`. Only the name is written (the writer stops after it), so no event is formatted in full. A Tauri that renamed
+/// it would only bring back the hidden window's old behaviour, a Dock click doing nothing; `⌘Q` and a notification's click still work.
+fn reopened(event: &impl std::fmt::Debug) -> bool {
+    const NAME: &[u8] = b"Reopen";
+    struct Head {
+        seen: [u8; 7],
+        len: usize,
+    }
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, s: &str) -> std::fmt::Result {
+            for b in s.bytes() {
+                if self.len == self.seen.len() {
+                    return Err(std::fmt::Error);
+                }
+                self.seen[self.len] = b;
+                self.len += 1;
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head {
+        seen: [0; 7],
+        len: 0,
+    };
+    let _ = std::fmt::write(&mut head, format_args!("{event:?}"));
+    let seen = &head.seen[..head.len];
+    seen == NAME || (seen.starts_with(NAME) && matches!(seen.get(NAME.len()), Some(b' ' | b'(')))
 }
 
 fn change_zoom(app: &tauri::AppHandle, id: &str) {
@@ -681,13 +723,22 @@ fn main() {
             // nothing changes).
             let full = AtomicBool::new(window.is_fullscreen().unwrap_or(false));
             let focusing = window.clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::Resized(_) = event {
+            // On a Mac, closing the window (⌘W, its close button, File → Close Window) hides it and the app runs on, as Mac apps do:
+            // its notifications keep coming (`away`), and the Dock icon (`reopened`) or a notification's click shows it again. ⌘Q
+            // quits. Other systems close the window and quit, as before.
+            let hides = on_a_mac();
+            window.on_window_event(move |event| match event {
+                tauri::WindowEvent::Resized(_) => {
                     let now = focusing.is_fullscreen().unwrap_or(false);
                     if full.swap(now, Ordering::Relaxed) != now {
                         let _ = AsRef::<tauri::Webview>::as_ref(&focusing).set_focus();
                     }
                 }
+                tauri::WindowEvent::CloseRequested { api, .. } if hides => {
+                    api.prevent_close();
+                    let _ = focusing.hide();
+                }
+                _ => {}
             });
             Ok(())
         })
@@ -699,12 +750,56 @@ fn main() {
             use_locale,
             notify_agents
         ])
-        .run(tauri::generate_context!())
-        .expect("the desktop shell could not start");
+        .build(tauri::generate_context!())
+        .expect("the desktop shell could not start")
+        .run(|app, event| {
+            if reopened(&event) {
+                show_window(app);
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reopen_is_told_by_its_name_alone() {
+        // The same derive as tauri's `RunEvent`.
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        enum RunEvent {
+            Reopen { has_visible_windows: bool },
+            Reopened,
+            ReopenX(u8),
+            Ready,
+            WindowEvent { label: String },
+        }
+        assert!(super::reopened(&RunEvent::Reopen {
+            has_visible_windows: false
+        }));
+        assert!(super::reopened(&RunEvent::Reopen {
+            has_visible_windows: true
+        }));
+        assert!(!super::reopened(&RunEvent::Reopened));
+        assert!(!super::reopened(&RunEvent::ReopenX(1)));
+        assert!(!super::reopened(&RunEvent::Ready));
+        assert!(!super::reopened(&RunEvent::WindowEvent {
+            label: "Reopen".into()
+        }));
+        // A unit or tuple variant of that name counts too; a string with that text does not (`Debug` quotes it).
+        #[derive(Debug)]
+        enum Unit {
+            Reopen,
+        }
+        #[derive(Debug)]
+        #[allow(dead_code)]
+        enum Tuple {
+            Reopen(bool),
+        }
+        assert!(super::reopened(&Unit::Reopen));
+        assert!(super::reopened(&Tuple::Reopen(false)));
+        assert!(!super::reopened(&"Reopen"));
+    }
+
     #[test]
     fn a_temporary_port_does_not_replace_the_origin_kept_for_the_next_start() {
         let saved = super::Saved::for_connection(

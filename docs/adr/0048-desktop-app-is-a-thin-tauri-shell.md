@@ -38,6 +38,12 @@ is per origin, so the shell keeps one fixed port per hub in its settings. The tu
 ones still opening. At capacity, new connections wait in the operating system's listen queue. Dropping the tunnel closes its
 listener and cancels active connections, including WebSocket streams.
 
+On macOS, closing the window hides it (2026-12-04, t-395): the app keeps its tunnel and the hub's page running, so decision 5's
+notifications keep coming while the window is out of sight, and the Dock icon or a notification's click shows it again. Quit (⌘Q)
+ends the app. Tauri reports a Dock click only as `RunEvent::Reopen`, a variant it declares on macOS only, so the shell tells it by its
+name in `Debug` rather than with a `cfg` outside `agora-platform`; a Tauri that renamed it would leave a Dock click doing nothing,
+never break the app. Windows and Linux keep closing the app with its window.
+
 ## Consequences
 - One client, one translation set; desktop quality is web quality plus a small native layer.
 - Needs a signing story per platform (Apple notarization, Windows code signing) that costs money and accounts only the maintainer has;

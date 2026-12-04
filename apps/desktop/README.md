@@ -31,6 +31,10 @@ the window has a menu bar of its own with View and Help only, and no menu accele
 (`locales/<lang>/desktop.ftl`, English or Turkish), and so do the items macOS adds to them itself (Start Dictation, Emoji & Symbols,
 AutoFill), as the app's `Info.plist` lists both languages (`CFBundleLocalizations`).
 
+**Closing the window on macOS** (<kbd>⌘</kbd><kbd>W</kbd>, its close button, File → Close Window) hides it, and the app runs on as Mac
+apps do: the hub stays connected and its notifications keep coming. The Dock icon, opening the app again, or a notification's click
+shows the window again; <kbd>⌘</kbd><kbd>Q</kbd> (Quit) ends the app. On Windows and Linux closing the window still ends the app.
+
 **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
 <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
 Zoom runs from 50% to 300%, in steps of 10%; Actual Size returns to 100%. It stays across Forget and reconnect, and resets to 100%

@@ -203,6 +203,8 @@ checkpoint and retention decision.
   - [ ] the desktop stays the Tauri shell, held to native-app quality (ADR-0099 closed 2026-11-22): a terminal that feels native, the
     OS's conventions, performance gates, an embedded browser, and checks on real devices (the terminal fixes of #950 were measured in
     three browser engines in a lab, not on real devices)
+  - [ ] ⌘W, ⌘Q and File → Close Window, pressed by a person on an unlocked Mac (t-395: closing hides the window, Quit ends the app;
+    the driver run behind a locked screen took the same `performClose:` and `terminate:` paths, which need no key window)
 - [x] **M2.6 Agents survive the node on Windows** (ADR-0079, ADR-0093): done 2026-11-30. The Windows holder (measured in ADR-0079,
   on since 0.3.45) keeps unconfined agents through a node stop or update, `agora down` stops the node and the holder cleanly (the
   stop request), and a kept agent started again confined keeps its mesh endpoint; checked live on 0.3.47 (RM-63, 2026-11-30)
