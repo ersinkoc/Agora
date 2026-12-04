@@ -1,7 +1,11 @@
 # A file dropped on a terminal or a chat
 
-Status: design note for the maintainer's decision (t-395, mac, 2026-12-04). Nothing is built. The line in
-[decisions](../backlog/decisions.md) carries the choice; the follow-up "Dragging in the desktop app" points here.
+Status: decided by the maintainer 2026-12-04, option (a), to agent-113 (t-395, mac). Built: the shell takes the native drop and
+hands the page the paths, the point and this machine's node id (`apps/desktop/src-tauri/src/drop.rs`). The page pastes the quoted paths
+into a pane of this machine (`apps/web/src/net/desktopDrop.ts`; quoting and the note as below, [desktop README](../../apps/desktop/README.md)).
+How the app knows this machine, as built: the node in `$AGORA_HOME` (default `~/.agora`) whose `link/ca.pem` is the CA the app pinned
+names it in `link/node-id`. Reading those two files needs no socket and no control token, and it also checks the node is joined to the
+same hub (`node.sock` would say neither). Options (b) and (c) are not built.
 
 ## The question
 

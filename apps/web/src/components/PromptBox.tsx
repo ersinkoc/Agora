@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import type { AgentTileModel, SessionModel } from '../model';
+import { machineKey, type AgentTileModel, type SessionModel } from '../model';
 import { isRich, mergeLines, noticeText, queuedNote, queueState, trimLines, type ChatLine, type ChatSource } from '../net/chat';
 import { groupTurns, pairDiffs, type TurnItem } from '../net/chatView';
 import { atBottom, grew, jumped, keepPosition, laidOut, resized, scrolled, sizeOf, start, type Follow, type Size } from '../net/follow';
@@ -24,6 +24,7 @@ import { ATTENTION_DWELL_MS } from '../net/attention';
 import { drafts } from '../plugins/drafts';
 import { PluginMark } from '../plugins/PluginMark';
 import { EarlierChat } from './EarlierChat';
+import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
 // What the header shows for an agent that reported no session (no modes, models or context): state, time and tokens only.
 const NO_SESSION: SessionModel = { modes: [], models: [], currentMode: '', currentModel: '', contextTokens: 0, contextWindow: 0 };
@@ -171,6 +172,29 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
     setRiskAsk(false);
   }, [agent.id]);
   useEffect(() => drafts.register(agent.id, () => textNow.current), [agent.id]);
+  // Inside the desktop app, a file dropped on the chat of an agent on this machine goes into the message box at the caret, quoted as in
+  // a terminal; nothing is sent until the person sends it (net/desktopDrop.ts).
+  const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
+  const dropMachine = send && !agent.closed ? machineKey(agent) : undefined;
+  useEffect(() => {
+    const el = pane.current;
+    if (!el || dropMachine === undefined) return;
+    let timer: number | undefined;
+    const off = registerDropPane(el, {
+      machine: dropMachine,
+      take: (ins) => {
+        const now = textNow.current, box = field.current;
+        const at = Math.min(box?.selectionStart ?? now.length, now.length);
+        const next = now.slice(0, at) + ins + now.slice(box?.selectionEnd ?? at);
+        textNow.current = next;
+        caretTo.current = at + ins.length;
+        setText(next); setCaret(at + ins.length);
+        box?.focus();
+      },
+      note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
+    });
+    return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
+  }, [dropMachine, agent.id]);
   useEffect(() => {
     if (!send || agent.closed) return;
     const pick = () => {
@@ -534,6 +558,7 @@ export function PromptBox({ agent, send, source, choose, approvals, onReview }: 
           {!agent.session && <NoAskBadge agent={agent} look="tag" />}
           <AsksLessChip agent={agent} />
           <span className="flex-1" />
+          {dropNote && <span role="status" className="text-xs text-ink" data-drop-note="">{t(dropNoteKey(dropNote))}</span>}
           {sentText && <span role="status" className={`text-xs ${sent === 'ok' || sent === 'queued' ? 'text-finished' : 'text-danger'}`}>{sentText}</span>}
           {stopFailed && <span role="status" className="text-xs text-danger">{t(stopFailed)}</span>}
           {/* `data-prompt-hint`: a short agent pane leaves the hint out (app.css, the `agent-body` container), so its chat keeps room. */}

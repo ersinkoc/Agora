@@ -12,6 +12,8 @@ import { TerminalSizing } from './sizing';
 import { isTerminalReply } from './replies';
 import { pasteLines } from './paste';
 import { PasteConfirm } from './PasteConfirm';
+import { t } from '../i18n';
+import { DROP_NOTE_MS, dropNoteKey, registerDropPane, type DropNote } from '../net/desktopDrop';
 
 interface PendingPaste {
   id: number;
@@ -24,7 +26,9 @@ interface PendingPaste {
 
 // Binds a renderer to a source. Input goes straight to the source (it outranks output, ADR-0022); output is
 // written as it arrives; the renderer is torn down with the component. On a touch screen the key bar sits under it (ADR-0067).
-export function TerminalView({ source, label }: { source: TerminalSource; label: string }) {
+// `dropMachine`, an agent's machine: inside the desktop app a file dropped on the terminal is pasted when the agent runs on this
+// machine (net/desktopDrop.ts), through the same paste as ⌘V.
+export function TerminalView({ source, label, dropMachine }: { source: TerminalSource; label: string; dropMachine?: string }) {
   const host = useRef<HTMLDivElement>(null);
   const touch = useTouch();
   const renderer = useRef<TerminalRenderer | undefined>(undefined);
@@ -57,6 +61,18 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
   const pendingOffer = useRef(false);
   const [link, setLink] = useState<string | undefined>(undefined);
   const offerRef = (v: string | undefined) => { pendingOffer.current = v !== undefined; setOffer(v); };
+  const [dropNote, setDropNote] = useState<DropNote | undefined>(undefined);
+  useEffect(() => {
+    const el = host.current;
+    if (!el || dropMachine === undefined) return;
+    let timer: number | undefined;
+    const off = registerDropPane(el, {
+      machine: dropMachine,
+      take: (text) => { const r = renderer.current; if (!r) return; r.paste(text); r.focus(); },
+      note: (n) => { setDropNote(n); window.clearTimeout(timer); timer = window.setTimeout(() => setDropNote(undefined), DROP_NOTE_MS); },
+    });
+    return () => { off(); window.clearTimeout(timer); setDropNote(undefined); };
+  }, [dropMachine, source, touch]);
 
   useEffect(() => {
     const el = host.current;
@@ -161,7 +177,7 @@ export function TerminalView({ source, label }: { source: TerminalSource; label:
         }} />}
       <TerminalFloat atBottom={atBottom} onJump={() => renderer.current?.scrollToBottom()} link={link} offer={offer}
         onCopy={() => { if (offer !== undefined) void navigator.clipboard?.writeText(offer).catch(() => undefined); offerRef(undefined); renderer.current?.focus(); }}
-        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} />
+        onIgnore={() => { offerRef(undefined); renderer.current?.focus(); }} note={dropNote && t(dropNoteKey(dropNote))} />
     </div>
   );
   if (!touch) return view;

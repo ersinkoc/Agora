@@ -253,6 +253,17 @@ high. A script read the bytes the program got, in a fake agent's terminal.
 | 25 | With mouse reporting on (1000 and SGR 1006), the same swipes gave 0, 0 and 4 wheel reports: finding 8. With the fix (the page built from it, served by the same hub), they gave 1, 4 and 17 at the pointer's cell, each the right way. `scripts/e2e-terminal-wheel.mjs` checks the same swipes in Chrome and WebKit: red before the fix, green after. | ok (fixed) |
 | 26 | Over the main screen's history the same swipes moved the view 2, 5 and 21 lines, about 1.2 times the rows they cover. xterm.js's own scroll bar does this. It was left as it is. | ok |
 
+## A file dropped on the window (2026-12-04, tenth run)
+
+Built after the maintainer chose option (a) of [the design note](../design/file-drop.md): the path of a file dropped on a terminal or a
+chat of an agent on this machine is pasted, quoted, with no Enter; elsewhere the pane says why. Checked without a real drop:
+`scripts/e2e-desktop-drop.mjs` makes the shell's call in Chrome and WebKit, and a probe on the node's PTY read the bytes. The shell's
+part (the native drop, this machine's node id, the point) is tested in `apps/desktop/src-tauri/src/drop.rs`.
+
+| # | What happened | Result |
+|---|---|---|
+| 27 | A real drop from Finder needs an unlocked screen: one file and two files with spaces and a `'` in their names, on a terminal of this machine's agent, at 100% and 120% zoom and on a second display; on a chat; on a pane of another machine. Expected: the quoted paths at the cursor with no Enter (a terminal, a chat's message box), and the note on the other machine's pane ([screenshots](../screenshots/desktop-drop-note-light.png), [dark](../screenshots/desktop-drop-note-dark.png)). | needs a person at an unlocked Mac |
+
 ## Screenshots
 
 WebKit's own snapshots of the page.
@@ -274,6 +285,7 @@ taking Control keys from terminals.
 
 Still open, for a person at the Mac:
 - the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
+- a file dropped from Finder on a terminal, a chat and another machine's pane (row 27);
 - momentum on a real trackpad (rows 4 and 24 to 26 had no momentum);
 - a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
 - <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd> and **File → Close Window** pressed at an unlocked Mac (closing hides the window since

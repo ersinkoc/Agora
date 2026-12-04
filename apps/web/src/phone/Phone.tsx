@@ -6,7 +6,7 @@ import type { ActionResult } from '../net/refusal';
 import { SkipApproval } from '../components/SkipApproval';
 import { approvalName } from '../net/approvalText';
 import { t } from '../i18n';
-import { endedWithError, type AgentTileModel } from '../model';
+import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { diskAlerts, visible, type ApprovalModel, type MachineModel } from '../net/view';
 import { DiskAlertsBlock } from '../components/MachineGauges';
 import { demoSource, type TerminalSource } from '../terminal/source';
@@ -469,7 +469,7 @@ export function PhoneAgent({ agent, agents, approvals, machines, onResolve, untr
           : <div className="phone-pane" aria-label={agent.terminal === false ? t('chat-log') : t('focus-terminal')}>
             {agent.terminal === false ? <PromptBox key={agent.id} agent={agent} source={chatSource} send={sendPrompt} choose={chooseOption} /> : (
               <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} />
+                <TerminalView source={source ?? demo} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={source ? machineKey(agent) : undefined} />
               </Suspense>
             )}
           </div>}

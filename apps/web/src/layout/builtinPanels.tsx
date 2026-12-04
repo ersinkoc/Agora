@@ -3,7 +3,7 @@
 import { Fragment, Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { visible } from '../net/hidden';
 import { t } from '../i18n';
-import { type AgentTileModel, endedWithError } from '../model';
+import { type AgentTileModel, endedWithError, machineKey } from '../model';
 import { asksUnderHeader } from '../net/chatView';
 import { AgentAddress } from '../components/AgentAddress';
 import { AsksLessChip } from '../components/AllowAlways';
@@ -139,7 +139,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
         <div className="pane min-h-0 flex-1 p-1.5">
         {a.terminal === false ? <PromptBox key={a.id} agent={a} send={sendPrompt} source={chatOf?.(a)} choose={chooseOption} onReview={loadDiff ? () => review(a.id) : undefined} approvals={pinnedAsks(a.id)} /> : (
           terminal && <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} />
+            <TerminalView source={terminal()} label={`${t('focus-terminal')} · ${visible(a.name)}`} dropMachine={machineKey(a)} />
           </Suspense>
         )}
       </div></>}

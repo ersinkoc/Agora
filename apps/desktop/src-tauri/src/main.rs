@@ -4,6 +4,7 @@
 //! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod drop;
 mod menu;
 mod nav;
 mod notify;
@@ -265,6 +266,31 @@ fn open_settings(app: &tauri::AppHandle) {
     };
     if window.url().is_ok_and(|u| on_hub_page(app, &u)) {
         let _ = window.eval(format!("window.location.hash = '{SETTINGS_ROUTE}';"));
+    }
+}
+
+/// A file dropped on the window (`drop`, the maintainer's choice of 2026-12-04): its paths, the drop point and this machine's node id go
+/// to the hub's page, which pastes the quoted paths only into a pane of this machine. Nothing goes anywhere else: not on the connect
+/// screen, and the shell itself types nothing.
+fn dropped(
+    window: &tauri::WebviewWindow,
+    paths: &[PathBuf],
+    position: tauri::PhysicalPosition<f64>,
+) {
+    let app = window.app_handle();
+    if !window.url().is_ok_and(|u| on_hub_page(app, &u)) {
+        return;
+    }
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let windows = agora_platform::platform_key().is_some_and(|p| p.starts_with("windows-"));
+    let point = drop::logical_point(position.x, position.y, scale, windows);
+    let width = window
+        .inner_size()
+        .map_or(0.0, |s| f64::from(s.width) / scale.max(f64::MIN_POSITIVE));
+    let home = drop::agora_home(|k| std::env::var_os(k));
+    let local = saved(app.clone()).and_then(|s| drop::local_node(&home, &s.ca_pem));
+    if let Some(js) = drop::Dropped::new(paths, point, width, local, windows).script() {
+        let _ = window.eval(js);
     }
 }
 
@@ -854,6 +880,9 @@ fn main() {
                 }
                 tauri::WindowEvent::Moved(_) => {
                     let _ = moved.send(());
+                }
+                tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, position }) => {
+                    dropped(&focusing, paths, *position);
                 }
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     save_frame(&focusing);

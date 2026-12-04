@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from 'react';
 import { t } from '../i18n';
-import { endedWithError, type AgentTileModel } from '../model';
+import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import type { DiffSource } from '../net/diff';
 import type { WorkspaceFiles } from '../net/files';
 import { folderChoices, folderKey, type ToolPanel } from '../net/paneTools';
@@ -163,7 +163,7 @@ export function TerminalPane({ agent, source }: { agent: AgentTileModel; source:
       </div>
       <div className="pane min-h-0 flex-1 p-1.5">
         <Suspense fallback={<div className="terminal-host" aria-busy="true" />}>
-          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} />
+          <TerminalView source={source} label={`${t('focus-terminal')} · ${visible(agent.name)}`} dropMachine={machineKey(agent)} />
         </Suspense>
       </div>
     </div>

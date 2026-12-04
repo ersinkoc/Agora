@@ -10,6 +10,7 @@ or roadmap line) and its line here is removed in the same commit.
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
 and ADR-0151 option (a) accepted.
+Decided 2026-12-04 (to agent-113): a file dropped on a terminal or a chat, option (a) ([the note](../design/file-drop.md)).
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
@@ -119,22 +120,6 @@ and ADR-0151 option (a) accepted.
   without saying how.
   (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
   desktop app shows no preview".
-
-- **A file dropped on a terminal or a chat (t-395, mac, 2026-12-04; [the note](../design/file-drop.md)).** Today the desktop app
-  swallows the drop (Tauri's native handler is on, and nothing listens), and a browser gives no path. The pane may be on another
-  machine, where a local path means nothing. Options (none widens who may type or write; the hub cannot widen a node's policy,
-  ADR-0020):
-  (a) **the path, on this machine only** (recommended): in the desktop app, a drop on a pane whose agent runs on this machine (the
-  shell asks the local node over `node.sock`) pastes the shell-quoted path with no Enter. On a chat it goes into the message box.
-  Elsewhere the pane says files drop only on this machine's agents. Security: it is typing, gated as typing, and nothing is read from
-  the file. Cost: small (the shell, the web, en and tr; no schema).
-  (b) **upload to the node and paste its path**: works across machines and in browsers. The node picks the folder (one per agent under
-  its data folder, cleaned when the agent ends), never the hub or the page. The folder joins a confined agent's read set (an ADR-0050
-  amendment). 512 KiB a file today; larger files need chunks (schema). It needs an ADR exposing a narrow `files.drop` in place of the
-  disabled `files.write` (ADR-0080), signable by a project-limited device. Cost: large, plus a risky-change review.
-  (c) **chat attachments only**: `AgentPrompt` carries content beyond text (schema and ADR), and terminals get nothing. Cost: large.
-  (a) now, (b) only if people ask to drop files on other machines' agents. Unblocks: the follow-up "Dragging in the desktop app"
-  (its file-drop line).
 
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was

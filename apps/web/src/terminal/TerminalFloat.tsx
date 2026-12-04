@@ -2,16 +2,17 @@ import { t } from '../i18n';
 import { Icon } from '../components/Icon';
 import { offerLines } from './clipboard';
 
-// What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", and the
-// address of the link under the pointer (last, nearest the edge). It never reaches into the text above: the column is only as tall as
-// what it holds.
-export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link }: {
+// What floats over the bottom of a terminal, in one column so nothing can lie on another: a clipboard offer, "Jump to latest", a note
+// about a file dropped on it that was not pasted (net/desktopDrop.ts), and the address of the link under the pointer (last, nearest the
+// edge). It never reaches into the text above: the column is only as tall as what it holds.
+export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link, note }: {
   atBottom: boolean;
   onJump: () => void;
   offer?: string;
   onCopy: () => void;
   onIgnore: () => void;
   link?: string;
+  note?: string;
 }) {
   return (
     <div className="terminal-float">
@@ -23,6 +24,7 @@ export function TerminalFloat({ atBottom, onJump, offer, onCopy, onIgnore, link 
       {offer !== undefined && (
         <OfferCard offer={offer} onCopy={onCopy} onIgnore={onIgnore} />
       )}
+      {note !== undefined && <p className="terminal-offer m-0 pointer-events-none" role="status" data-drop-note="">{note}</p>}
       {link !== undefined && <p className="terminal-link" dir="ltr">{link}</p>}
     </div>
   );
