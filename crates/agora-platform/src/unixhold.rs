@@ -993,6 +993,96 @@ mod tests {
         }
     }
 
+    /// F2453: `kill_and_reap` (what dropping a held pipe agent does, `agora down --agents` once its SIGTERM went unanswered) ends the
+    /// agent's session whole, as `try_wait` does: a member job control moved into a group of its own is ended too, and a process in
+    /// another session is left alone. Before, it killed the group and collected the leader without the session walk.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn kill_and_reap_ends_the_rest_of_a_pipe_agents_session() {
+        use std::time::{Duration, Instant};
+        let file = std::env::temp_dir().join(format!("agora-kill-reap-{}", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        // bash, not sh: job control (`set -m`) without a terminal gives the background job a group of its own only in bash. The leader
+        // ignores SIGTERM, as an agent that does not answer `agora down` would.
+        let script = format!(
+            "set -m; sleep 600 & echo $! > '{}'; set +m; trap '' TERM; while :; do sleep 1; done",
+            file.display()
+        );
+        let mut agent = HeldProcess::start(
+            &["/bin/bash".into(), "-c".into(), script],
+            None,
+            &[("PATH".into(), "/usr/bin:/bin".into())],
+        )
+        .unwrap();
+        let mut outsider = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let began = Instant::now();
+        let member: libc::pid_t = loop {
+            if let Some(pid) = std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|t| t.trim().parse().ok())
+            {
+                break pid;
+            }
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "the member never started"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let _ = std::fs::remove_file(&file);
+        // SAFETY: plain system calls with integer arguments.
+        let (sid, pgid) = unsafe { (libc::getsid(member), libc::getpgid(member)) };
+        assert_eq!(
+            sid as u32,
+            agent.pid(),
+            "the member is in the agent's session"
+        );
+        assert_ne!(
+            pgid as u32,
+            agent.pid(),
+            "the member is in a group of its own"
+        );
+
+        agent.kill_and_reap();
+
+        let began = Instant::now();
+        while !ended(member) {
+            if began.elapsed() > Duration::from_secs(5) {
+                // SAFETY: the test's own leftover.
+                unsafe { libc::kill(member, libc::SIGKILL) };
+                panic!("the member in a group of its own outlived the agent");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            agent.try_wait().unwrap().and_then(|s| s.signal),
+            Some(libc::SIGKILL)
+        );
+        assert!(
+            outsider.try_wait().unwrap().is_none(),
+            "a process outside the session was signalled"
+        );
+        let _ = outsider.kill();
+        let _ = outsider.wait();
+        // An agent whose own end was collected before keeps its own status.
+        let mut done = HeldProcess::start(
+            &["/bin/sh".into(), "-c".into(), "exit 3".into()],
+            None,
+            &[("PATH".into(), "/usr/bin:/bin".into())],
+        )
+        .unwrap();
+        let began = Instant::now();
+        while done.try_wait().unwrap().is_none() {
+            assert!(began.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        done.kill_and_reap();
+        assert_eq!(done.try_wait().unwrap().and_then(|s| s.code), Some(3));
+    }
+
     /// The follow-up "The rest of a pipe agent's session is ended by pid number": a session with several members (one in the leader's
     /// group, two that job control moved into groups of their own) is ended whole, through pidfds and through the old path the pidfd
     /// path falls back to; a process outside the session is left alone.
@@ -1585,16 +1675,39 @@ impl HeldProcess {
         Ok(self.exit)
     }
 
-    /// Ends the agent's process group with `SIGKILL` and reaps its leader, so that no zombie is left.
+    /// Ends the agent's process group with `SIGKILL`, and the rest of its session with it, and reaps its leader, so that no zombie
+    /// and no process the holder can no longer name is left (F2453: a member job control moved into a group of its own outlived the
+    /// agent here). The leader's end is waited for through [`Self::try_wait`], which ends the rest of the session while the leader is
+    /// ended but **not yet collected** (its pid, the session's number, cannot be given to another process until then) and only then
+    /// collects it; the leader is never collected first. Waited for at most [`KILL_REAP_WAIT`]: past it (a leader stuck in the kernel)
+    /// it is collected as before, without the walk. An end collected before the call keeps its own status. It blocks its caller as long as the plain wait it replaces did, at most that bound;
+    /// its callers are the holder's own single-threaded loop and its drops (`crates/agora/src/hold.rs`), with no lock held and on no
+    /// async worker.
     pub fn kill_and_reap(&mut self) {
-        let _ = self.signal(HeldSignal::Kill);
-        let _ = self.child.wait();
-        self.exit = Some(ExitStatus {
-            code: None,
-            signal: Some(libc::SIGKILL),
-        });
+        if self.exit.is_none() {
+            let _ = self.signal(HeldSignal::Kill);
+            let began = std::time::Instant::now();
+            while self.exit.is_none() && began.elapsed() < KILL_REAP_WAIT {
+                match self.try_wait() {
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                    Ok(Some(_)) | Err(_) => break,
+                }
+            }
+            if self.exit.is_none() {
+                let _ = self.child.wait();
+            }
+            // Ended by this call's SIGKILL (or at the same moment): recorded so, as before.
+            self.exit = Some(ExitStatus {
+                code: None,
+                signal: Some(libc::SIGKILL),
+            });
+        }
     }
 }
+
+/// How long [`HeldProcess::kill_and_reap`] waits for a leader killed with `SIGKILL` to end before collecting it without ending the rest
+/// of its session.
+const KILL_REAP_WAIT: Duration = Duration::from_secs(5);
 
 /// `siginfo_t.si_code` of a child that ended: exited, killed by a signal, killed with a core dump (the same values on Linux and macOS,
 /// which the `libc` crate names on Linux only).

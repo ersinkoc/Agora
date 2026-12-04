@@ -1,0 +1,1 @@
+- Ending a pipe agent also ends its background jobs in groups of their own, when the agent did not end on its own request (F2453).
