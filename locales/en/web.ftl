@@ -1465,6 +1465,12 @@ theme-import-note-variant = { $used ->
    *[dark] The file has separate light and dark colours; its dark ones were used.
   }
 theme-import-note-first-scheme = The file has { $count } colour schemes; the first was imported.
+theme-import-note-default-scheme = The file has { $count } colour schemes; the one your default profile uses was imported.
+theme-import-note-both = The file has separate light and dark colours, so they become your light theme and your dark theme.
+theme-import-part = { $scheme ->
+    [light] Light theme
+   *[dark] Dark theme
+  }
 theme-import-note-window-colours = { $count ->
     [one] One of VS Code's window colours was left out: the window's colours are made from the terminal's.
    *[other] { $count } of VS Code's window colours were left out: the window's colours are made from the terminal's.

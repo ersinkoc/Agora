@@ -1,0 +1,115 @@
+{
+  "format": "windows-terminal",
+  "scheme": "dark",
+  "schemes": [
+    "dark",
+    "light"
+  ],
+  "name": "Harbour",
+  "file": {
+    "agora-theme": 2,
+    "name": "Harbour",
+    "dark": {
+      "tokens": {
+        "surface-0": "#0b1016",
+        "surface-1": "#151a21",
+        "surface-2": "#20252b",
+        "border": "#30363c",
+        "text": "#d8e1ea",
+        "text-muted": "#a5adb5",
+        "accent": "#9fd0ff",
+        "on-accent": "#000000",
+        "state-working": "#6fb3f2",
+        "state-needs-you": "#e8c46a",
+        "state-finished": "#8fd18a",
+        "state-idle": "#a5adb5",
+        "state-unknown": "#9098a0"
+      },
+      "terminal": {
+        "background": "#0b1016",
+        "foreground": "#d8e1ea",
+        "cursor": "#5cc8c2",
+        "selection": "#2b4a5c",
+        "black": "#1b2430",
+        "red": "#f2777a",
+        "green": "#8fd18a",
+        "yellow": "#e8c46a",
+        "blue": "#6fb3f2",
+        "magenta": "#c99cf0",
+        "cyan": "#5cc8c2",
+        "white": "#c8d3de",
+        "bright-black": "#637387",
+        "bright-red": "#ff9c9e",
+        "bright-green": "#b4ecb0",
+        "bright-yellow": "#f5dc98",
+        "bright-blue": "#9fd0ff",
+        "bright-magenta": "#e0c4ff",
+        "bright-cyan": "#93e3de",
+        "bright-white": "#f3f7fb"
+      }
+    },
+    "light": {
+      "tokens": {
+        "surface-0": "#fbf7f0",
+        "surface-1": "#f1ede7",
+        "surface-2": "#e6e3dd",
+        "border": "#d5d3cf",
+        "text": "#2a2f36",
+        "text-muted": "#494d52",
+        "accent": "#1d5fa8",
+        "on-accent": "#ffffff",
+        "state-working": "#1d5fa8",
+        "state-needs-you": "#8a5a00",
+        "state-finished": "#2d6a2e",
+        "state-idle": "#494d52",
+        "state-unknown": "#494d52"
+      },
+      "terminal": {
+        "background": "#fbf7f0",
+        "foreground": "#2a2f36",
+        "cursor": "#0b6e69",
+        "selection": "#c9dedc",
+        "black": "#2a2f36",
+        "red": "#b3261e",
+        "green": "#2d6a2e",
+        "yellow": "#8a5a00",
+        "blue": "#1d5fa8",
+        "magenta": "#7c3aa6",
+        "cyan": "#0b6e69",
+        "white": "#6b7280",
+        "bright-black": "#4b5563",
+        "bright-red": "#d0352c",
+        "bright-green": "#3a8a3b",
+        "bright-yellow": "#a56d00",
+        "bright-blue": "#2a74c9",
+        "bright-magenta": "#9550c4",
+        "bright-cyan": "#13857f",
+        "bright-white": "#f3efe7"
+      }
+    }
+  },
+  "notes": [
+    {
+      "code": "both"
+    },
+    {
+      "code": "default-scheme",
+      "count": 3
+    },
+    {
+      "code": "derived",
+      "in": "dark"
+    },
+    {
+      "code": "derived",
+      "in": "light"
+    },
+    {
+      "code": "ignored",
+      "keys": [
+        "approval-card"
+      ],
+      "more": 0
+    }
+  ]
+}

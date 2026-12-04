@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../../i18n';
-import { MAX_FILE_BYTES, readTheme, serialise } from '../file';
+import { MAX_FILE_BYTES, readTheme, serialise, writeTheme } from '../file';
 import { ANSI_NAMES, FLOOR, SYNTAX_KEYS, TERMINAL_KEYS } from '../look';
 import { importErrorText, importNoteText } from '../messages';
 import { createThemeStore } from '../store';
@@ -27,6 +27,10 @@ const FIXTURES = [
   ['harbour-light', 'Harbour Light', 'ghostty'],
   ['harbour-settings.json', 'settings.json', 'windows-terminal'],
   ['harbour-color-theme.json', 'harbour-color-theme.json', 'vscode'],
+  // Files with separate light and dark colours, and settings whose default profile names its scheme.
+  ['harbour-both.itermcolors', 'harbour-both.itermcolors', 'iterm2'],
+  ['harbour-pair-settings.json', 'settings.json', 'windows-terminal'],
+  ['harbour-named-settings.json', 'settings.json', 'windows-terminal'],
 ] as const;
 
 beforeEach(() => setLanguage('en'));
@@ -38,17 +42,35 @@ describe('each app\'s colour file becomes a format-2 theme', () => {
       expect(r.ok).toBe(true);
       if (!r.ok) return;
       expect(r.format).toBe(format);
-      await expect(`${JSON.stringify({ format: r.format, scheme: r.scheme, name: r.name, file: r.file, notes: r.notes }, null, 2)}\n`)
-        .toMatchFileSnapshot(`fixtures/${f}.golden.json`);
+      // `schemes` only where a file fills both, so the goldens of one scheme stay as they were.
+      const golden = { format: r.format, scheme: r.scheme, ...(r.schemes.length > 1 ? { schemes: r.schemes } : {}), name: r.name, file: r.file, notes: r.notes };
+      await expect(`${JSON.stringify(golden, null, 2)}\n`).toMatchFileSnapshot(`fixtures/${f}.golden.json`);
       const judged = readTheme(r.file);
       expect(judged.ok, JSON.stringify(judged)).toBe(true);
       // Only what format 2 knows, built from closed lists: the scheme's tokens, terminal and syntax colours, nothing of the file's own.
-      expect(Object.keys(r.file).sort()).toEqual(['agora-theme', 'name', r.scheme].sort());
-      const section = r.file[r.scheme] as Record<string, Record<string, string>>;
-      for (const k of Object.keys(section)) expect(['tokens', 'terminal', 'syntax']).toContain(k);
-      for (const k of Object.keys(section.tokens ?? {})) expect(COLOR_TOKENS as readonly string[]).toContain(k);
-      for (const k of Object.keys(section.terminal ?? {})) expect(TERMINAL_KEYS as readonly string[]).toContain(k);
-      for (const k of Object.keys(section.syntax ?? {})) expect(SYNTAX_KEYS as readonly string[]).toContain(k);
+      expect(r.schemes[0]).toBe(r.scheme);
+      expect(Object.keys(r.file).sort()).toEqual(['agora-theme', 'name', ...r.schemes].sort());
+      for (const scheme of r.schemes) {
+        const section = r.file[scheme] as Record<string, Record<string, string>>;
+        for (const k of Object.keys(section)) expect(['tokens', 'terminal', 'syntax']).toContain(k);
+        for (const k of Object.keys(section.tokens ?? {})) expect(COLOR_TOKENS as readonly string[]).toContain(k);
+        for (const k of Object.keys(section.terminal ?? {})) expect(TERMINAL_KEYS as readonly string[]).toContain(k);
+        for (const k of Object.keys(section.syntax ?? {})) expect(SYNTAX_KEYS as readonly string[]).toContain(k);
+      }
+      // A note about one scheme names a scheme the file fills.
+      for (const n of r.notes) if (n.in) expect(r.schemes).toContain(n.in);
+      // Round trip: the theme it becomes, exported and imported again, is the same theme.
+      if (judged.ok) {
+        const store = createThemeStore();
+        const first = store.import(serialise(r.file));
+        expect(first.ok).toBe(true);
+        if (!first.ok) return;
+        // As the editor's Export writes it.
+        const exported = serialise(writeTheme(first.theme, first.theme.name));
+        const again = createThemeStore().import(exported);
+        expect(again.ok).toBe(true);
+        if (again.ok) expect(serialise(writeTheme(again.theme, again.theme.name))).toBe(exported);
+      }
       // Every note is a sentence in both languages.
       for (const lang of ['en', 'tr']) {
         setLanguage(lang);
@@ -95,11 +117,26 @@ describe('each app\'s colour file becomes a format-2 theme', () => {
     // A P3 colour inside sRGB lands on its sRGB value.
     const mid = fromITerm2(plist(colour('Background Color', 0.4, 0.4, 0.4, '<key>Color Space</key><string>P3</string>')), 'x') as Extract<Converted, { ok: true }>;
     expect((mid.file.dark as { terminal: Record<string, string> }).terminal.background).toBe('#666666');
-    // The dark set of a file with both, when it has no plain keys.
+    // A file with both sets and no plain keys fills both schemes.
     const variants = fromITerm2(plist(colour('Background Color (Dark)', 0, 0, 0) + colour('Background Color (Light)', 1, 1, 1)), 'x') as Extract<Converted, { ok: true }>;
-    expect(variants.scheme).toBe('dark');
-    expect(variants.notes).toContainEqual({ code: 'variant', used: 'dark' });
-    expect(variants.notes).toContainEqual({ code: 'ignored', keys: ['Background Color (Light)'], more: 0 });
+    expect(variants.schemes).toEqual(['dark', 'light']);
+    expect((variants.file.dark as { terminal: Record<string, string> }).terminal.background).toBe('#000000');
+    expect((variants.file.light as { terminal: Record<string, string> }).terminal.background).toBe('#ffffff');
+    expect(variants.notes[0]).toEqual({ code: 'both' });
+    expect(variants.notes).not.toContainEqual(expect.objectContaining({ code: 'scheme' }));
+    // Both sets dark by their backgrounds: one scheme after all, the dark set's, as before.
+    const sameScheme = fromITerm2(plist(colour('Background Color (Dark)', 0, 0, 0) + colour('Background Color (Light)', 0.1, 0.1, 0.1)), 'x') as Extract<Converted, { ok: true }>;
+    expect(sameScheme.schemes).toEqual(['dark']);
+    expect(sameScheme.notes).toContainEqual({ code: 'variant', used: 'dark' });
+    expect(sameScheme.notes).toContainEqual({ code: 'ignored', keys: ['Background Color (Light)'], more: 0 });
+    // Only one set: that set, and which it was.
+    const lightOnly = fromITerm2(plist(colour('Background Color (Light)', 1, 1, 1)), 'x') as Extract<Converted, { ok: true }>;
+    expect(lightOnly.schemes).toEqual(['light']);
+    expect(lightOnly.notes).toContainEqual({ code: 'variant', used: 'light' });
+    // Plain keys win over the sets, as iTerm2 shows them.
+    const plain = fromITerm2(plist(colour('Background Color', 0, 0, 0) + colour('Background Color (Dark)', 0, 0, 0) + colour('Background Color (Light)', 1, 1, 1)), 'x') as Extract<Converted, { ok: true }>;
+    expect(plain.schemes).toEqual(['dark']);
+    expect(plain.notes).not.toContainEqual(expect.objectContaining({ code: 'variant' }));
   });
 
   it('reads the colour notations of each app and refuses the rest', () => {
@@ -127,6 +164,29 @@ describe('each app\'s colour file becomes a format-2 theme', () => {
     expect(inc.notes).toContainEqual({ code: 'include' });
     const many = fromVsCode(JSON.stringify({ colors: { 'terminal.background': '#000000', 'editor.background': '#111111', 'sideBar.background': '#222222', danger: '#ff0000' } }), 'v.json') as Extract<Converted, { ok: true }>;
     expect(many.notes).toContainEqual({ code: 'window-colours', count: 3 });
+  });
+
+  it('takes the scheme a Windows Terminal settings file\'s default profile names, or both of a light and dark pair', () => {
+    const scheme = (name: string, bg: string) => `{"name":"${name}","background":"${bg}","foreground":"${bg === '#000000' ? '#ffffff' : '#000000'}"}`;
+    const settings = (colorScheme: string) =>
+      `{"profiles":{"defaults":{"colorScheme":${colorScheme}}},"schemes":[${scheme('First', '#101010')},${scheme('Night', '#000000')},${scheme('Day', '#ffffff')}]}`;
+    const named = fromWindowsTerminal(settings('"Day"'), 'settings.json') as Extract<Converted, { ok: true }>;
+    expect([named.name, named.schemes]).toEqual(['Day', ['light']]);
+    expect(named.notes).toContainEqual({ code: 'default-scheme', count: 3 });
+    const pair = fromWindowsTerminal(settings('{"dark":"Night","light":"Day"}'), 'settings.json') as Extract<Converted, { ok: true }>;
+    expect([pair.name, pair.schemes]).toEqual(['Night', ['dark', 'light']]);
+    expect((pair.file.light as { terminal: Record<string, string> }).terminal.background).toBe('#ffffff');
+    expect(pair.notes.slice(0, 2)).toEqual([{ code: 'both' }, { code: 'default-scheme', count: 3 }]);
+    // Half a pair, a pair of one scheme, or a name the file does not hold (a built-in of the app's).
+    const half = fromWindowsTerminal(settings('{"light":"Day","dark":"Campbell"}'), 'settings.json') as Extract<Converted, { ok: true }>;
+    expect([half.name, half.schemes]).toEqual(['Day', ['light']]);
+    const same = fromWindowsTerminal(settings('{"dark":"Night","light":"First"}'), 'settings.json') as Extract<Converted, { ok: true }>;
+    expect([same.name, same.schemes]).toEqual(['Night', ['dark']]);
+    for (const missing of ['"Campbell"', '{"dark":"Campbell","light":"One Half Light"}', '42', 'null']) {
+      const r = fromWindowsTerminal(settings(missing), 'settings.json') as Extract<Converted, { ok: true }>;
+      expect([r.name, r.schemes], missing).toEqual(['First', ['dark']]);
+      expect(r.notes, missing).toContainEqual({ code: 'first-scheme', count: 3 });
+    }
   });
 
   it('reads one Windows Terminal scheme, a list of them or a settings file with them', () => {
@@ -394,6 +454,7 @@ describe('words', () => {
     { code: 'missing', keys: ['cursor', 'bright-white'], more: 2 }, { code: 'ignored', keys: ['a'], more: 0 }, { code: 'unreadable', keys: ['b'], more: 0 },
     { code: 'alpha', keys: ['red'], more: 0 }, { code: 'background-alpha' }, { code: 'selection-alpha' }, { code: 'colour-space', space: 'p3' },
     { code: 'colour-space', space: 'other' }, { code: 'variant', used: 'light' }, { code: 'first-scheme', count: 3 },
+    { code: 'default-scheme', count: 3 }, { code: 'both' },
     { code: 'fallback', key: 'background', from: 'editor.background' }, { code: 'syntax', count: 1 }, { code: 'syntax', count: 6 },
     { code: 'window-colours', count: 1 }, { code: 'window-colours', count: 130 }, { code: 'include' },
   ];

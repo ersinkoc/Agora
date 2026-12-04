@@ -27,14 +27,20 @@ export type ImportNote =
   | { code: 'colour-space'; space: 'p3' | 'other' } // iTerm2: converted from Display P3, or read as sRGB
   | { code: 'variant'; used: Scheme } // iTerm2: the file has light and dark colours; one set was used
   | { code: 'first-scheme'; count: number } // Windows Terminal: several schemes; the first was used
+  | { code: 'default-scheme'; count: number } // Windows Terminal: several schemes; the one its default profile uses was taken
+  | { code: 'both' } // separate light and dark colours: they fill both of the person's themes
   | { code: 'fallback'; key: TerminalKey; from: string } // VS Code: a terminal colour taken from the editor's
   | { code: 'syntax'; count: number } // VS Code: code colours taken from its token colours
   | { code: 'window-colours'; count: number } // VS Code: its own window colours, left out (the window's are made from the terminal's)
   | { code: 'include' }; // VS Code: the theme builds on another file, which is not read
 
+// A note about one scheme's colours of a file that fills both (`in`); a note without it is about the whole file.
+export type SchemeNote = ImportNote & { in?: Scheme };
+
 export type ImportError = 'too-large' | 'unknown-format' | 'unreadable' | 'entities' | 'no-colours';
+// `scheme` is the first of `schemes`: the one scheme a file fills, or dark when it fills both.
 export type Converted =
-  | { ok: true; format: ImportFormat; scheme: Scheme; name: string; file: Record<string, unknown>; notes: ImportNote[] }
+  | { ok: true; format: ImportFormat; scheme: Scheme; schemes: Scheme[]; name: string; file: Record<string, unknown>; notes: SchemeNote[] }
   | { ok: false; error: ImportError; format?: ImportFormat };
 
 // A colour as a file gives it: sRGB components 0–255 and an alpha 0–1.
@@ -168,16 +174,21 @@ export function deriveTokens(p: Palette): Record<ColourToken, string> | undefine
 // The scheme a background belongs to, by the validator's own rule (`backgroundTwin`): dark when white reads better on it.
 export const schemeOf = (bg: string): Scheme => (contrast(bg, '#ffffff') > contrast(bg, '#000000') ? 'dark' : 'light');
 
-function build(format: ImportFormat, src: Source, fileName: string, fallbackName: string): Converted {
-  if (src.colours.size === 0) return { ok: false, error: 'no-colours', format };
-  // The scheme and how the window's colours were made come first; then what the reader noticed, then what is missing or left out.
-  const notes: ImportNote[] = [];
+// The scheme a reader's colours belong to: by the background, else by the text (light text is a dark theme), else dark.
+function schemeOfSource(src: Source): Scheme {
   const bgRaw = src.colours.get('background');
   const fgRaw = src.colours.get('foreground');
+  return bgRaw ? schemeOf(hexOf(bgRaw)) : fgRaw ? (schemeOf(hexOf(fgRaw)) === 'dark' ? 'light' : 'dark') : 'dark';
+}
+
+// One scheme's section of the file, and its notes: which scheme, how the window's colours were made, what the reader noticed, then
+// what is missing or left out.
+function part(src: Source): { scheme: Scheme; section: Record<string, unknown>; notes: ImportNote[] } {
+  const notes: ImportNote[] = [];
+  const bgRaw = src.colours.get('background');
   const later: ImportNote[] = [...src.notes];
   if (bgRaw && bgRaw.a < 1) later.push({ code: 'background-alpha' });
-  // Without a background, the text says which scheme (light text is a dark theme); without either, dark.
-  const scheme: Scheme = bgRaw ? schemeOf(hexOf(bgRaw)) : fgRaw ? (schemeOf(hexOf(fgRaw)) === 'dark' ? 'light' : 'dark') : 'dark';
+  const scheme = schemeOfSource(src);
   const base = baseTokens(scheme);
   const bg = bgRaw ? hexOf(bgRaw) : base['surface-0'];
   const terminal: Partial<Record<TerminalKey, string>> = {};
@@ -211,8 +222,29 @@ function build(format: ImportFormat, src: Source, fileName: string, fallbackName
     section.syntax = Object.fromEntries(SYNTAX_KEYS.filter((k) => src.syntax?.has(k)).map((k) => [k, over(src.syntax?.get(k) as Rgba, codeBg)]));
     notes.push({ code: 'syntax', count: src.syntax.size });
   }
+  return { scheme, section, notes };
+}
+
+function build(format: ImportFormat, src: Source, fileName: string, fallbackName: string): Converted {
+  if (src.colours.size === 0) return { ok: false, error: 'no-colours', format };
+  const { scheme, section, notes } = part(src);
   const name = importName(src.name, fileName, fallbackName);
-  return { ok: true, format, scheme, name, file: { 'agora-theme': THEME_FORMAT_2, name, [scheme]: section }, notes };
+  return { ok: true, format, scheme, schemes: [scheme], name, file: { 'agora-theme': THEME_FORMAT_2, name, [scheme]: section }, notes };
+}
+
+// A file with separate dark and light colours: both of the person's themes, each section made as one scheme's is. `shared` holds what
+// is said of the whole file (its name, notes, what was left out); each scheme's own notes say which they are about. When both sets
+// belong to the same scheme by their backgrounds, the file is one scheme's after all: `single` makes it as before.
+function buildBoth(format: ImportFormat, dark: Source, light: Source, shared: Source, fileName: string, fallbackName: string, single: () => Converted): Converted {
+  if (dark.colours.size === 0 || light.colours.size === 0 || schemeOfSource(dark) !== 'dark' || schemeOfSource(light) !== 'light') return single();
+  const parts = [part(dark), part(light)];
+  const notes: SchemeNote[] = [{ code: 'both' }, ...shared.notes];
+  for (const p of parts) for (const n of p.notes) if (n.code !== 'scheme') notes.push({ ...n, in: p.scheme });
+  if (shared.ignored.length > 0) notes.push({ code: 'ignored', ...shown(shared.ignored) });
+  const name = importName(shared.name, fileName, fallbackName);
+  const file: Record<string, unknown> = { 'agora-theme': THEME_FORMAT_2, name };
+  for (const p of parts) file[p.scheme] = p.section;
+  return { ok: true, format, scheme: 'dark', schemes: ['dark', 'light'], name, file, notes };
 }
 
 // ---- iTerm2 (.itermcolors, an XML property list) --------------------------------------------------------------------------------
@@ -237,26 +269,43 @@ function itermColour(v: PlistValue | undefined): { c?: Rgba; space?: 'p3' | 'oth
 export function fromITerm2(text: string, fileName = '', fallbackName = ''): Converted {
   const read = readPlist(text);
   if (!read.ok) return { ok: false, error: read.why, format: 'iterm2' };
-  const src = source();
-  // iTerm2 3.5 can keep a light and a dark set (`Background Color (Dark)`): the plain keys if there are any, else the dark set, else
-  // the light one. The other set is named among what was left out.
+  // iTerm2 3.5 can keep a light and a dark set (`Background Color (Dark)`). Plain keys win, as iTerm2 shows them; a file with only the
+  // two sets fills both of the person's themes; a file with one of them fills its scheme, and says which set it was.
   const has = (suffix: string) => ITERM_KEYS.some(([k]) => read.top.has(`${k}${suffix}`));
-  const suffix = has('') ? '' : has(' (Dark)') ? ' (Dark)' : has(' (Light)') ? ' (Light)' : '';
-  if (suffix !== '') src.notes.push({ code: 'variant', used: suffix === ' (Dark)' ? 'dark' : 'light' });
+  const one = (suffix: string): Converted => {
+    const src = source();
+    if (suffix !== '') src.notes.push({ code: 'variant', used: suffix === ' (Dark)' ? 'dark' : 'light' });
+    const used = new Set<string>();
+    const spaces = itermSet(read.top, suffix, src, used);
+    for (const sp of spaces) src.notes.push({ code: 'colour-space', space: sp });
+    for (const k of read.top.keys()) if (!used.has(k)) src.ignored.push(k);
+    return build('iterm2', src, fileName, fallbackName);
+  };
+  if (has('')) return one('');
+  if (!has(' (Dark)') || !has(' (Light)')) return one(has(' (Light)') ? ' (Light)' : has(' (Dark)') ? ' (Dark)' : '');
+  const dark = source();
+  const light = source();
+  const shared = source();
   const used = new Set<string>();
+  const spaces = new Set([...itermSet(read.top, ' (Dark)', dark, used), ...itermSet(read.top, ' (Light)', light, used)]);
+  for (const sp of spaces) shared.notes.push({ code: 'colour-space', space: sp });
+  for (const k of read.top.keys()) if (!used.has(k)) shared.ignored.push(k);
+  return buildBoth('iterm2', dark, light, shared, fileName, fallbackName, () => one(' (Dark)'));
+}
+// One set of an iTerm2 file (`suffix` '', ' (Dark)' or ' (Light)') read into `src`; the keys it read go into `used`. Returns the colour
+// spaces other than sRGB that it met.
+function itermSet(top: ReadonlyMap<string, PlistValue>, suffix: string, src: Source, used: Set<string>): Set<'p3' | 'other'> {
   const spaces = new Set<'p3' | 'other'>();
   for (const [k, key] of ITERM_KEYS) {
     const name = `${k}${suffix}`;
-    if (!read.top.has(name)) continue;
+    if (!top.has(name)) continue;
     used.add(name);
-    const { c, space } = itermColour(read.top.get(name));
+    const { c, space } = itermColour(top.get(name));
     if (!c) { src.unreadable.push(name); continue; }
     if (space) spaces.add(space);
     src.colours.set(key, c);
   }
-  for (const s of spaces) src.notes.push({ code: 'colour-space', space: s });
-  for (const k of read.top.keys()) if (!used.has(k)) src.ignored.push(k);
-  return build('iterm2', src, fileName, fallbackName);
+  return spaces;
 }
 
 // ---- Alacritty (.toml, and the .yml of before 0.13) -----------------------------------------------------------------------------
@@ -345,13 +394,41 @@ const MAX_ENTRIES = 4096;
 const keysOf = (o: Record<string, unknown>) => Object.keys(o).slice(0, MAX_ENTRIES);
 
 function fromWindowsTerminalValue(value: unknown, fileName: string, fallbackName: string): Converted {
-  const src = source();
-  // A whole settings file (`schemes: [...]`) or a list of schemes: the first one.
+  // A whole settings file (`schemes: [...]`) or a list of schemes. A settings file whose default profile names its scheme
+  // (`profiles.defaults.colorScheme`: a name, or `{ "dark": …, "light": … }`) gives that one, or both; else the first.
   const list = Array.isArray(value) ? value : isObject(value) && Array.isArray(own(value, 'schemes')) ? (own(value, 'schemes') as unknown[]) : undefined;
-  const scheme = list ? list.find(isObject) : value;
+  const entries = list ? list.slice(0, MAX_ENTRIES).filter(isObject) : [];
+  const named = (n: unknown) => (typeof n === 'string' ? entries.find((e) => own(e, 'name') === n) : undefined);
+  const profiles = isObject(value) ? own(value, 'profiles') : undefined;
+  const defaults = isObject(profiles) ? own(profiles, 'defaults') : undefined;
+  const wanted = isObject(defaults) ? own(defaults, 'colorScheme') : undefined;
+  const pair = isObject(wanted) ? { dark: named(own(wanted, 'dark')), light: named(own(wanted, 'light')) } : undefined;
+  const one = (scheme: Record<string, unknown>, note?: ImportNote): Converted => {
+    const src = source();
+    if (note) src.notes.push(note);
+    src.name = own(scheme, 'name');
+    wtScheme(scheme, src, src);
+    return build('windows-terminal', src, fileName, fallbackName);
+  };
+  const count = list?.length ?? 0;
+  if (pair?.dark && pair.light && pair.dark !== pair.light) {
+    const dark = source();
+    const light = source();
+    const shared = source();
+    shared.name = own(pair.dark, 'name');
+    shared.notes.push({ code: 'default-scheme', count });
+    wtScheme(pair.dark, dark, shared);
+    wtScheme(pair.light, light, shared);
+    return buildBoth('windows-terminal', dark, light, shared, fileName, fallbackName, () => one(pair.dark as Record<string, unknown>, { code: 'default-scheme', count }));
+  }
+  const chosen = named(wanted) ?? pair?.dark ?? pair?.light;
+  if (chosen) return one(chosen, count > 1 ? { code: 'default-scheme', count } : undefined);
+  const scheme = list ? entries[0] : value;
   if (!isObject(scheme)) return { ok: false, error: 'no-colours', format: 'windows-terminal' };
-  if (list && list.length > 1) src.notes.push({ code: 'first-scheme', count: list.length });
-  src.name = own(scheme, 'name');
+  return one(scheme, list && list.length > 1 ? { code: 'first-scheme', count: list.length } : undefined);
+}
+// One Windows Terminal scheme read into `src`; what it has that a theme has no place for goes to `left`'s ignored list.
+function wtScheme(scheme: Record<string, unknown>, src: Source, left: Source) {
   const known = new Set(['name', ...WT_KEYS.map(([k]) => k)]);
   for (const [k, key] of WT_KEYS) {
     const v = own(scheme, k);
@@ -360,8 +437,7 @@ function fromWindowsTerminalValue(value: unknown, fileName: string, fallbackName
     if (c) src.colours.set(key, c);
     else src.unreadable.push(k);
   }
-  for (const k of keysOf(scheme)) if (!known.has(k)) src.ignored.push(k);
-  return build('windows-terminal', src, fileName, fallbackName);
+  for (const k of keysOf(scheme)) if (!known.has(k)) left.ignored.push(k);
 }
 export function fromWindowsTerminal(text: string, fileName = '', fallbackName = ''): Converted {
   const value = readJsonc(text);

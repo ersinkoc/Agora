@@ -68,6 +68,19 @@ for (const [scheme, file, name] of [['dark', 'harbour-color-theme.json', 'harbou
   await ctx.close();
 }
 
+// A file with separate light and dark colours (Windows Terminal settings whose default profile names a pair): both schemes in one
+// dialog, each with its own colours and notes, in both windows.
+for (const scheme of ['dark', 'light']) {
+  const { page, ctx } = await editor(scheme);
+  await importFile(page, 'harbour-pair-settings.json', 'settings.json');
+  const parts = await page.locator('[data-import-scheme]').count();
+  if (parts !== 2) errors.push(`a file with both schemes showed ${parts} of them`);
+  const f = `${out}/theme-import-both-${scheme}.png`;
+  await page.screenshot({ path: f });
+  console.log(f);
+  await ctx.close();
+}
+
 // No request leaves the page while an iTerm2 file is read (its DOCTYPE points at apple.com).
 {
   const { page, ctx } = await editor('dark');

@@ -530,6 +530,8 @@ the same two ways open it as a screen of its own (`#/theme`) with Back.
 ![A Ghostty theme with a light background, with the theme check's warnings (Light)](../screenshots/theme-import-light.png)
 ![The VS Code theme added: the window and the terminal in its colours, the request card as always](../screenshots/theme-import-added-dark.png)
 ![The Ghostty theme added as the light theme](../screenshots/theme-import-added-light.png)
+![Windows Terminal settings whose default profile names a dark and a light scheme: both, each with its colours and notes (Dark)](../screenshots/theme-import-both-dark.png)
+![The same in the light window](../screenshots/theme-import-both-light.png)
 
 **Import from another app…** in the editor reads the colours of another app's colour file and makes a format-2 theme of them
 (roadmap M5.1; web and desktop window only: no CLI, no hub, no schema). Nothing is added until **Add theme**: first a dialog shows
@@ -537,15 +539,18 @@ the terminal's colours, every note on what was left out or guessed, and what the
 
 | App | File | Read |
 | --- | --- | --- |
-| iTerm2 | `.itermcolors` (an XML property list) | `Ansi 0 Color` … `Ansi 15 Color`, `Background`, `Foreground`, `Cursor` and `Selection Color`: float components with `Alpha Component` and `Color Space` (sRGB; Display P3 converted to sRGB; anything else read as sRGB, with a note). A file with only `(Dark)` and `(Light)` sets uses the dark one. |
+| iTerm2 | `.itermcolors` (an XML property list) | `Ansi 0 Color` … `Ansi 15 Color`, `Background`, `Foreground`, `Cursor` and `Selection Color`: float components with `Alpha Component` and `Color Space` (sRGB; Display P3 converted to sRGB; anything else read as sRGB, with a note). A file with only `(Dark)` and `(Light)` sets fills both schemes (plain keys win over the sets; a file with one of the sets fills its scheme and says which set it was). |
 | Alacritty | `.toml`, and the `.yml` of before 0.13 | `colors.primary` `background`/`foreground`, `colors.cursor.cursor`, `colors.selection.background`, `colors.normal.*`, `colors.bright.*`; `#rrggbb` or `0xrrggbb`; `CellForeground`/`CellBackground` as the text or background colour; YAML anchors on maps (`colors: *scheme`). |
 | Ghostty | a theme file (`key = value`, often no extension) | `palette = N=#rrggbb` for 0–15, `background`, `foreground`, `cursor-color`, `selection-background`; hex with or without `#`. |
-| Windows Terminal | one `schemes` entry, a list of them, or a whole `settings.json` (the first scheme) | `background`, `foreground`, `cursorColor`, `selectionBackground`, the eight colours (`purple` is magenta) and their `bright` forms. |
+| Windows Terminal | one `schemes` entry, a list of them, or a whole `settings.json`: the scheme its default profile uses (`profiles.defaults.colorScheme`), both when that names a `dark` and a `light` one, else the first scheme | `background`, `foreground`, `cursorColor`, `selectionBackground`, the eight colours (`purple` is magenta) and their `bright` forms. |
 | VS Code | a colour theme (`colors`, `tokenColors`) | `terminal.ansi*`, `terminal.background`/`foreground` (else `panel.background` or `editor.background`, and `editor.foreground`, with a note), `terminalCursor.foreground`, `terminal.selectionBackground`; code colours from `tokenColors` scopes (`keyword`, `string`, `comment`, `constant.numeric`, `entity.name.function`, `entity.name.type`, `entity.other.attribute-name`, `meta.preprocessor`, most specific first). |
 
 - **Which app** is told by the file's extension, else by its first lines. JSON files may have comments and trailing commas.
-- **One scheme.** The background decides it by the theme check's own rule (dark when white reads better on it). The theme fills that
-  scheme only, and the dialog says so; the other scheme's theme stays as it is.
+- **One scheme, or both.** The background decides it by the theme check's own rule (dark when white reads better on it). The theme
+  fills that scheme only, and the dialog says so; the other scheme's theme stays as it is. A file with separate light and dark
+  colours (iTerm2's two sets, a Windows Terminal profile's dark and light scheme) fills both: the dialog shows each scheme's colours
+  with its own notes, and adding it makes it the theme of both. When both sets are dark (or both light) by their backgrounds, it is
+  one scheme's after all: the dark set's, as with one set.
 - **The window's colours.** Format 2 has no rule that makes the window's colours from a terminal palette (a scheme's colours left out
   come from Dark or Light), so the import makes them, conservatively, and says so: the background is the window's, the panels and
   raised surfaces a little of the text mixed into it, the lines a little more; the text is the terminal's, the secondary text the text

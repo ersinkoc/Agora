@@ -54,6 +54,27 @@ describe('import from another app', () => {
     expect(document.documentElement.style.getPropertyValue('--terminal-red')).toBe('#f2777a');
   });
 
+  it('shows both schemes of a file with separate light and dark colours, and adds it as both themes', async () => {
+    await choose(new File([fixture('harbour-both.itermcolors')], 'harbour-both.itermcolors'));
+    const d = dialog() as HTMLElement;
+    const parts = [...d.querySelectorAll<HTMLElement>('[data-import-scheme]')];
+    expect(parts.map((p) => p.dataset.importScheme)).toEqual(['dark', 'light']);
+    for (const p of parts) {
+      expect(p.querySelectorAll('[data-import-palette] > span')).toHaveLength(16);
+      expect(p.querySelector('[data-terminal-sample]')).not.toBeNull();
+      expect(p.textContent).toContain(t('theme-import-part', { scheme: p.dataset.importScheme ?? '' }));
+      // Its own notes, under its own colours.
+      expect(p.querySelector(`[data-import-notes="${p.dataset.importScheme}"]`)?.textContent).toContain(t('theme-import-note-derived'));
+    }
+    // What is said of the whole file stays in the shared list, without the one-scheme sentence.
+    const shared = d.querySelector('[data-import-notes="true"]') as HTMLElement;
+    expect(shared.textContent).toContain(t('theme-import-note-both'));
+    expect(d.textContent).not.toContain(t('theme-import-note-scheme', { scheme: 'dark' }));
+    act(() => { (buttonIn(d, t('theme-import-add')) as HTMLButtonElement).click(); });
+    const added = themeStore.state().user[0];
+    expect(themeStore.state().choice).toEqual({ dark: added?.id, light: added?.id });
+  });
+
   it('adds nothing on Cancel', async () => {
     await choose(new File([fixture('harbour.toml')], 'harbour.toml'));
     act(() => { (buttonIn(dialog() as HTMLElement, t('theme-import-cancel')) as HTMLButtonElement).click(); });
