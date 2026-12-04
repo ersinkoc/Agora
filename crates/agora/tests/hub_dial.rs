@@ -7545,6 +7545,12 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
     let _desk_uplink = spawn(Arc::clone(&desk.events), desk_link).unwrap();
     desk.events
         .checkout_discovered("desk", &project, Path::new("/work/myproject"));
+    // The hub answers a board call "not shared" until it sees the project on both machines, and the node then keeps its board local
+    // for a while: the task would be created there, and the hub's board would not hold it (a slow first start on Windows did this).
+    wait("the hub sees the project on both machines", || {
+        agora_hub::board::nodes_with(&hub.state.hub.view().0, &project)
+            == ["desk".to_string(), "laptop".to_string()]
+    });
     let mut worker =
         agora_platform::local_connect(&node.mesh.socket_path(&AgentId::new(&agent))).unwrap();
     mcp(
@@ -7604,9 +7610,12 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
             v1::Subscribe::default().encode_to_vec(),
         )))
         .unwrap();
+    // Each request has its own id, and only the answer that names it is taken.
+    let mut sent = 0;
     let mut call = |target: &str, cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
         let request = v1::CommandRequest {
-            request_id: "dispatch-release".into(),
+            request_id: format!("dispatch-release-{sent}"),
             target_node: target.into(),
             command: Some(cmd),
             ..Default::default()
@@ -7623,7 +7632,10 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
                     .unwrap()
                     .unwrap();
                 if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
-                    return v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
                 }
             }
         })
