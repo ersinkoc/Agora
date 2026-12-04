@@ -28,6 +28,9 @@ skips_permissions = true
 # `wstack --mcp-config <file|json>` takes extra MCP servers for the run and accepts a `.mcp.json` (WrongStack 1.5.3 `--help`). Given
 # twice, the last one replaces the first (checked on 1.7.31), so it has no `shared_flag`: see the follow-up "Shared MCP servers for
 # WrongStack".
+# Its agents have the mesh since at least 1.7.31 (1.7.22 started the server but never catalogued its tools): checked on gmktec on
+# 2026-12-04 with a stub stdio server and a local stand-in for an OpenAI-compatible endpoint (no account) that scripted the model's
+# calls: `tool_search` found `mcp__stub__ping` among the catalog's tools and `tool_use` ran it (the server saw the call).
 method = "cli_flag"
 path = ".agora-mcp.json"
 format = "json"
