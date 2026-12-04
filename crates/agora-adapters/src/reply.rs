@@ -22,7 +22,7 @@ pub struct Reply {
 pub enum ReplyState {
     /// There is neither a person turn nor a reply in the part of the file that was read.
     Empty,
-    /// The person started a turn and no assistant text followed it yet.
+    /// There is no reply after the person's turn, or a truncated tail leaves the turn's start unknown.
     Pending,
     Ready(Reply),
 }
@@ -58,9 +58,18 @@ fn is_the_persons(record: &Value, spec: &ReplySpec) -> bool {
     !other_origin && !flagged
 }
 
-/// The last reply in `lines` (oldest first), or whether the tail has a pending turn or no turn. A line that is not JSON, such
-/// as a first line cut by reading only the end of a file, is skipped.
+/// The last reply in a session's lines (oldest first), or whether there is a pending turn or no turn.
 pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec) -> ReplyState {
+    last_reply_in_tail(lines, spec, false)
+}
+
+/// Read a session tail. When the prefix was omitted, a reply needs a person turn within the tail.
+/// A first line cut by reading only the end of a file is skipped if it is not JSON.
+pub fn last_reply_in_tail<'a>(
+    lines: impl IntoIterator<Item = &'a str>,
+    spec: &ReplySpec,
+    prefix_missing: bool,
+) -> ReplyState {
     let mut parts: Vec<String> = Vec::new();
     let mut at_ms = None;
     let mut seen_person = false;
@@ -93,7 +102,7 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
                 parts.clear();
                 at_ms = None;
             }
-        } else if role == spec.agent {
+        } else if role == spec.agent && (!prefix_missing || seen_person) {
             let mut added = false;
             for t in text_parts(content, &spec.text_type, &spec.text)
                 .into_iter()
@@ -111,7 +120,7 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
         }
     }
     if parts.is_empty() {
-        return if seen_person {
+        return if seen_person || prefix_missing {
             ReplyState::Pending
         } else {
             ReplyState::Empty

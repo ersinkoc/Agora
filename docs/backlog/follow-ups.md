@@ -22,10 +22,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
   head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
   so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
-- **Copy last reply reads only the last 8 MiB of the session file** (low, ADR-0150, gmktec/agent-2, 2026-12-04). A long autonomous turn
-  (Claude Code with large tool results) can push the person's last message out of that tail; the tail then holds no person turn and
-  the reply is all the agent's text in it, cut at 256 KiB. Fix with a proof: when the tail has no person turn, read further back (in
-  bounded steps) or answer that the reply is too far back to find.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
   and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as

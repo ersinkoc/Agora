@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use agora_adapters::manifest::ReplySpec;
-use agora_adapters::reply::{last_reply, Reply, ReplyState};
+use agora_adapters::reply::{last_reply_in_tail, Reply, ReplyState};
 use agora_core::AgentId;
 
 /// The most read from the end of a session file for one answer.
@@ -33,19 +33,18 @@ impl ReplyFiles {
     }
 }
 
-/// The last `max` bytes of `path` as lines (a first line cut by the start of the read is left to the reader, which skips what is not
-/// JSON), opened through no link.
-fn tail_lines(path: &Path, max: u64) -> Option<String> {
+/// The last `max` bytes of `path` and whether the file has an earlier prefix, opened through no link.
+fn tail_lines(path: &Path, max: u64) -> Option<(String, bool)> {
     let mut f = agora_platform::open_read_no_follow(path).ok()?;
     let len = f.metadata().ok()?.len();
     let from = len.saturating_sub(max);
     f.seek(SeekFrom::Start(from)).ok()?;
     let mut bytes = Vec::with_capacity(usize::try_from(len - from).unwrap_or(0));
     f.take(max).read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
+    Some((String::from_utf8_lossy(&bytes).into_owned(), from != 0))
 }
 
-/// The agent's last reply from the newest readable file (by modification time). A pending turn ends the search.
+/// The agent's last reply from the newest readable file (by modification time). A pending or unproven turn ends the search.
 pub fn read(files: &[PathBuf], spec: &ReplySpec) -> Option<Reply> {
     let mut by_time: Vec<(Option<std::time::SystemTime>, &PathBuf)> = files
         .iter()
@@ -58,10 +57,10 @@ pub fn read(files: &[PathBuf], spec: &ReplySpec) -> Option<Reply> {
         .collect();
     by_time.sort_by_key(|x| std::cmp::Reverse(x.0));
     for (_, path) in by_time {
-        let Some(text) = tail_lines(path, MAX_TAIL) else {
+        let Some((text, prefix_missing)) = tail_lines(path, MAX_TAIL) else {
             continue;
         };
-        match last_reply(text.lines(), spec) {
+        match last_reply_in_tail(text.lines(), spec, prefix_missing) {
             ReplyState::Ready(reply) => return Some(reply),
             ReplyState::Pending => return None,
             ReplyState::Empty => {}
@@ -159,5 +158,81 @@ mod tests {
         let pending = read(&files, &spec());
         std::fs::remove_dir_all(dir).unwrap();
         assert_eq!(pending, None);
+    }
+
+    fn check_reply_tail_boundary(kind: &str, manifest: &str, session: &str, notice: &str) {
+        let spec = agora_adapters::Manifest::parse(manifest)
+            .unwrap()
+            .reply
+            .unwrap();
+        let mut lines = session.lines();
+        let person = lines.next().unwrap();
+        let assistant = lines.next().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("agora-reply-tail-{kind}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("earlier.jsonl");
+        let newer = dir.join("latest.jsonl");
+        let older_answer = assistant.replace("Earlier synthetic answer", "Reply from older file");
+        std::fs::write(&older, format!("{person}\n{older_answer}\n")).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&older)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(60))
+            .unwrap();
+        let files = [older, newer.clone()];
+
+        let tail = |extra| {
+            let records = format!("{person}\n{{}}\n{notice}\n{assistant}\n");
+            let padding = " ".repeat(MAX_TAIL as usize - records.len() + extra);
+            format!("{{}}\n{person}\n{{{padding}}}\n{notice}\n{assistant}\n")
+        };
+        // The tail starts exactly at the person's record, then one byte into the same record.
+        std::fs::write(&newer, tail(0)).unwrap();
+        let complete = read(&files, &spec);
+        std::fs::write(&newer, tail(1)).unwrap();
+        let partial = read(&files, &spec);
+        std::fs::write(&newer, tail(person.len() + 1)).unwrap();
+        let omitted = read(&files, &spec);
+        // A tail without assistant text is also ambiguous. Do not select the older file.
+        let tool_only_tail = format!(
+            "{person}\n{{{}}}\n{notice}\n",
+            " ".repeat(MAX_TAIL as usize)
+        );
+        std::fs::write(&newer, tool_only_tail).unwrap();
+        let unanchored = read(&files, &spec);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        assert_eq!(complete.unwrap().text, "Earlier synthetic answer");
+        assert_eq!(
+            partial, None,
+            "{kind} returned a reply with its start omitted"
+        );
+        assert_eq!(
+            omitted, None,
+            "{kind} returned a reply without a person turn"
+        );
+        assert_eq!(unanchored, None, "{kind} fell back to an older reply");
+    }
+
+    #[test]
+    fn codex_reply_requires_a_person_turn_inside_a_truncated_tail() {
+        check_reply_tail_boundary(
+            "codex",
+            include_str!("../../../manifests/agents/codex.toml"),
+            include_str!("../../../manifests/agents/fixtures/codex/reply.jsonl"),
+            r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"output_text","text":"Synthetic non-input text"}]}}"#,
+        );
+    }
+
+    #[test]
+    fn claude_code_reply_requires_a_person_turn_inside_a_truncated_tail() {
+        check_reply_tail_boundary(
+            "claude-code",
+            include_str!("../../../manifests/agents/claude-code.toml"),
+            include_str!("../../../manifests/agents/fixtures/claude-code/reply.jsonl"),
+            r#"{"type":"user","userType":"external","origin":{"kind":"task-notification"},"message":{"role":"user","content":"Synthetic task ended"}}"#,
+        );
     }
 }

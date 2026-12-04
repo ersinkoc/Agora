@@ -1,0 +1,1 @@
+- Copy last reply reports that no reply is available when it cannot find the start of the turn within the session's last 8 MiB.

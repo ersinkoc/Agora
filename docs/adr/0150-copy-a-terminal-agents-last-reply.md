@@ -41,7 +41,8 @@ copies it only on Copy.
   audit records that it was read (who, which agent), not the text.
 - What it is: untrusted text written by a model. It is never typed anywhere, and the card refuses what step A refuses (controls other
   than line breaks and tabs, bidirectional and invisible characters).
-- Cost: one read of the newest part of one file per click, on the node's worker, never on the supervision thread.
+- Cost: the node's worker reads up to 8 MiB from the end of each session file it checks. If a file exceeds that limit and its
+  tail contains no text message from the person, the command returns `agent.no_reply` and stops the search of older files.
 
 **B. A plain-text transcript view.** The node serves the whole conversation as text and the window shows it in a pane where ordinary
 selection, Ctrl+A and Ctrl+C work. It answers more than #1263 asks (any earlier reply, search) but sends far more text through the hub,
