@@ -1,11 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
 import { entryUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/view';
+import { PreviewInspection, type InspectionState, type InspectionTarget } from '../net/previewInspection';
 import { Icon } from './Icon';
+import { PreviewReview } from './PreviewReview';
 import { Button, SegmentedControl } from './kit';
 
 type Size = 'full' | 'tablet' | 'phone';
@@ -66,6 +68,55 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const currentKey = current ? keyOf(current) : undefined;
   const hostname = state?.hostname;
   const hasActions = !!actions;
+  const frame = useRef<HTMLIFrameElement>(null);
+  const getTarget = useRef<() => InspectionTarget | undefined>(() => undefined);
+  const [inspection, setInspection] = useState<InspectionState>({ phase: 'idle' });
+  const [instruction, setInstruction] = useState('');
+  const [bridge] = useState(() => new PreviewInspection(() => getTarget.current(), setInspection));
+  const inspectionOrigin = src ? new URL(src.url).origin : undefined;
+  const device = state?.device;
+  const frameKey = src?.key === currentKey && src ? `${src.key}:${src.n}` : undefined;
+  useLayoutEffect(() => {
+    getTarget.current = () => {
+      const el = frame.current;
+      if (!el?.isConnected || !device || !hasActions || !current || !frameKey || !inspectionOrigin
+        || closing === currentKey || current.endsMs > 0 && current.endsMs <= Date.now() || document.hidden
+        || el.checkVisibility?.({ checkVisibilityCSS: true, checkOpacity: true }) === false) return;
+      const { width, height } = el.getBoundingClientRect();
+      if (width <= 0 || height <= 0) return;
+      return { frame: el, origin: inspectionOrigin, node: current.node, forward: current.id, device, width, height };
+    };
+    bridge.check();
+  });
+  useLayoutEffect(() => () => bridge.stop(), [bridge]);
+  useLayoutEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const check = () => bridge.check();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(check);
+    observer?.observe(el);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [bridge, frameKey]);
+  const ends = current?.endsMs;
+  useEffect(() => {
+    if (!ends) return;
+    const timer = setTimeout(() => bridge.check(), Math.max(0, ends - Date.now()));
+    return () => clearTimeout(timer);
+  }, [bridge, ends]);
+  const selecting = inspection.phase === 'connecting' || inspection.phase === 'picking';
+  const review = inspection.phase === 'review' ? inspection : undefined;
+  const inspectionMessage = inspection.phase === 'connecting' || inspection.phase === 'picking'
+    ? inspection.phase : inspection.phase === 'ended' && inspection.reason !== 'cancelled' ? inspection.reason : undefined;
+  const selectElement = () => selecting ? bridge.cancel() : bridge.start();
+  const cancelReview = () => {
+    setInstruction('');
+    bridge.cancel();
+    document.getElementById(`${id}-inspect`)?.focus();
+  };
   // Shown: now the machines are asked which forwards they hold (`usePreviews`).
   useEffect(() => { if (hasActions) actionsRef.current?.want?.(); }, [hasActions]);
   useEffect(() => {
@@ -87,6 +138,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
   const agentName = (key: string) => visible(fleet.find((a) => a.id === key)?.name ?? '');
   const choose = (key?: string) => {
+    bridge.invalidate();
     setChosen(key);
     setSrc(undefined);
     setRefused(undefined);
@@ -123,7 +175,11 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   };
   const portNumber = Number(port);
   const portOk = Number.isInteger(portNumber) && portNumber >= 1 && portNumber <= 65535;
-  const go = () => { if (src && state) setSrc({ ...src, url: originUrl(state.hostname, src.port, path || '/'), n: src.n + 1 }); };
+  const go = () => {
+    if (!src || !state) return;
+    bridge.invalidate();
+    setSrc({ ...src, url: originUrl(state.hostname, src.port, path || '/'), n: src.n + 1 });
+  };
   // The tab opens in the click itself (a browser blocks one opened after a wait), cut off from this window, and goes to the entry once
   // the ticket comes.
   const newTab = async () => {
@@ -145,6 +201,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   };
   const close = async (f: Forward) => {
     if (closingBusy.current) return;
+    if (keyOf(f) === currentKey) bridge.invalidate();
     closingBusy.current = true;
     setBusy(true);
     try {
@@ -248,20 +305,32 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
         </form>
         <button type="button" className="ide-iconbtn" onClick={go} aria-label={t('preview-reload')} title={t('preview-reload')} disabled={!src}><Icon name="restore" /></button>
         <button type="button" className="ide-iconbtn" onClick={() => void newTab()} aria-label={t('preview-new-tab')} title={t('preview-new-tab')}><Icon name="maximize" /></button>
-        <SegmentedControl label={t('preview-size')} value={size} onChange={setSize}
+        <SegmentedControl label={t('preview-size')} value={size} onChange={(next) => { if (next !== size) bridge.invalidate(); setSize(next); }}
           items={[{ value: 'full', label: t('preview-size-full') }, { value: 'tablet', label: t('preview-size-tablet') }, { value: 'phone', label: t('preview-size-phone') }]} />
+        <Button id={`${id}-inspect`} size="sm" disabled={!frameKey || busy} aria-pressed={selecting} onClick={selectElement}
+          onKeyDown={(event) => { if (event.key === 'Escape' && selecting) { event.stopPropagation(); bridge.cancel(); } }}>
+          {t('preview-inspect-select')}
+        </Button>
         {current.endsMs > 0 && <span className="preview-bar__until muted">{t('preview-until', { time: clock(current.endsMs) })}</span>}
         <Button size="sm" variant="danger-ghost" disabled={busy} onClick={() => void close(current)}>{t('preview-close')}</Button>
       </div>
       {error && <p role="alert" className="preview-error m-0 text-danger">{t(error)}</p>}
       <div className="preview-stage">
         {src && src.key === keyOf(current) ? (
-          <iframe key={`${src.key}:${src.n}`} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
+          <iframe ref={frame} key={frameKey} onLoad={() => bridge.invalidate()} className="preview-frame" style={{ width: WIDTH[size] }} src={src.url}
             title={t('preview-forward', { machine: machineName(current.node), port: String(current.port) })}
             sandbox="allow-scripts allow-forms allow-same-origin allow-popups" referrerPolicy="no-referrer" />
         ) : refused === keyOf(current) ? (
           <Button size="sm" onClick={() => { setRefused(undefined); setError(undefined); setEntryAttempt((a) => a + 1); }}>{t('link-retry')}</Button>
         ) : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
+        {inspectionMessage && (selecting || !instruction) && (
+          <p className="preview-inspect-status" role="status">
+            {t(`preview-inspect-${inspectionMessage}`)}
+          </p>
+        )}
+        {(review || !selecting && instruction) && <PreviewReview key={review?.target ? 'review' : 'stale'} review={review}
+          instruction={instruction} changeInstruction={setInstruction} machineName={machineName(current.node)}
+          isCurrent={(target) => bridge.reviewIsCurrent(target)} cancel={cancelReview} />}
       </div>
     </div>
   );

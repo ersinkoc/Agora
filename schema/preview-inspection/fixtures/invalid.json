@@ -1,0 +1,302 @@
+{
+  "opaque envelope": null,
+  "array envelope": [
+    {
+      "bridge": "preview-inspect",
+      "version": 1,
+      "session": "11223344556677889900aabbccddeeff",
+      "generation": 5,
+      "type": "hello"
+    }
+  ],
+  "unknown wire version": {
+    "bridge": "preview-inspect",
+    "version": 2,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "hello"
+  },
+  "unknown message": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "send"
+  },
+  "wrong channel": {
+    "bridge": "preview",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "hello"
+  },
+  "extra field": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "hello",
+    "agent": "synthetic"
+  },
+  "negative generation": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": -1,
+    "type": "hello"
+  },
+  "noninteger generation": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 1.5,
+    "type": "hello"
+  },
+  "oversize generation": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 9007199254740992,
+    "type": "hello"
+  },
+  "uppercase session": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900AABBCCDDEEFF",
+    "generation": 5,
+    "type": "hello"
+  },
+  "extra document on hello": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "hello",
+    "document": "f0e0d0c0b0a090807060504030201000"
+  },
+  "missing document": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "type": "ready"
+  },
+  "unspecified reason": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "ended",
+    "reason": "arbitrary text"
+  },
+  "unknown page field": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      },
+      "innerHTML": "<b>fixture</b>"
+    }
+  },
+  "wrong tag": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "<button>",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "wrong role type": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": {},
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "nonboolean truncation": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": 0,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "path query": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar?q=1",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "path fragment": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar#form",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "negative width": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": -1,
+        "height": 36
+      }
+    }
+  },
+  "out of bounds rect": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": 1000001,
+        "width": 72,
+        "height": 36
+      }
+    }
+  },
+  "extra rectangle field": {
+    "bridge": "preview-inspect",
+    "version": 1,
+    "session": "11223344556677889900aabbccddeeff",
+    "generation": 5,
+    "document": "f0e0d0c0b0a090807060504030201000",
+    "type": "selected",
+    "element": {
+      "tag": "button",
+      "role": null,
+      "selector": "html > body:nth-of-type(1) > button:nth-of-type(1)",
+      "text": "Kaydet ✓",
+      "textTruncated": false,
+      "path": "/ayarlar",
+      "pathTruncated": false,
+      "rect": {
+        "x": 14.5,
+        "y": -3,
+        "width": 72,
+        "height": 36,
+        "right": 4
+      }
+    }
+  }
+}

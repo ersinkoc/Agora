@@ -1,0 +1,1 @@
+- Select an element in a Preview app that enables the development inspector, review its context, and copy the exact feedback.

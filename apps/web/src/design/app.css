@@ -304,9 +304,30 @@
   .preview-address { @apply min-w-0 flex-1; flex-basis: 10rem; }
   .preview-address input { @apply w-full py-1 font-mono; font-size: var(--text-caption); }
   .preview-error { @apply px-3 py-1.5; font-size: var(--text-caption); }
-  .preview-stage { @apply grid min-h-0 flex-1 place-items-stretch justify-items-center overflow-auto bg-surface-0; }
+  .preview-stage { @apply relative grid min-h-0 flex-1 place-items-stretch justify-items-center overflow-auto bg-surface-0; }
   .preview-stage > :not(.preview-frame) { @apply self-center; }
   .preview-frame { @apply h-full w-full max-w-full border-0 bg-white; }
+  .preview-review, .preview-inspect-status {
+    @apply absolute z-10 m-0 rounded-s border border-line p-3 text-ink;
+    inset-inline-end: 0.75rem;
+    inset-block-end: 0.75rem;
+    max-width: calc(100% - 1.5rem);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-pop);
+  }
+  .preview-inspect-status { @apply pointer-events-none; font-size: var(--text-caption); }
+  .preview-review {
+    @apply grid gap-2 overflow-auto;
+    width: 26rem;
+    max-height: calc(100% - 1.5rem);
+    font-size: var(--text-caption);
+  }
+  .preview-review h2 { @apply m-0 font-semibold; font-size: var(--text-strong); }
+  .preview-review p { @apply m-0; }
+  .preview-review textarea { @apply w-full resize-y; }
+  .preview-review-context { @apply font-mono; }
+  .preview-review-include, .preview-review-actions { @apply flex flex-wrap items-center gap-2; }
+  .preview-review-actions { @apply justify-end; }
   .preview-section-title { @apply m-0 mb-2 font-semibold; font-size: var(--text-strong); }
   .preview-manual { @apply border-t border-line pt-3; }
   .preview-manual > summary, .preview-duration > summary { @apply w-fit cursor-pointer rounded-s border border-line bg-surface-1 px-3 py-2 hover:bg-surface-2; }

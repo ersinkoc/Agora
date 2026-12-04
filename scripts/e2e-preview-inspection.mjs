@@ -1,0 +1,185 @@
+// Synthetic Preview app served through the disposable hub and node. See browser-harness.mjs for prerequisites.
+import assert from 'node:assert/strict';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { startStack } from './browser-harness.mjs';
+
+const sdk = new Map(['inspector.mjs', 'element.mjs', 'protocol.mjs'].map((name) =>
+  [`/sdk/${name}`, readFileSync(new URL(`../packages/preview-inspector/${name}`, import.meta.url))]));
+const layout = JSON.stringify({ version: 1, layout: { version: 1, root: { type: 'pane', id: 'preview', panel: 'preview' } }, focus: 'preview', touched: true });
+let stack;
+const server = createServer((request, response) => {
+  const path = new URL(request.url, 'http://localhost').pathname;
+  if (sdk.has(path)) {
+    response.writeHead(200, { 'content-type': 'text/javascript' });
+    response.end(sdk.get(path));
+    return;
+  }
+  response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  response.end(`<!doctype html><meta charset="utf-8"><title>Widget workshop</title>
+    <body style="font: 16px system-ui; padding: 2rem; background: #f7f8fb; color: #233143">
+    <main><h1>Widget workshop</h1>
+      <p>Changes here are only for your local preview.</p>
+      <button id="submit" type="button" value="value-must-not-leak">Save widget</button>
+      <span id="save-count" role="status">0</span>
+      <a href="/changed?q=fixture#fragment" id="route">Next page</a>
+      <form><label>Private fixture <input type="password" value="secret-fixture"></label></form>
+      <section id="card">Visible heading<span hidden>hidden-fixture</span><span aria-hidden="true">aria-fixture</span>
+        <div contenteditable>editable-fixture</div></section>
+      <button id="dispose" type="button">Dispose inspector</button>
+    </main>
+    <script type="module">
+      import { installPreviewInspector } from '/sdk/inspector.mjs';
+      const dispose = ${path === '/ordinary' ? '() => {}' : `installPreviewInspector({ parentOrigin: ${JSON.stringify(stack?.origin)} })`};
+      const count = document.querySelector('#save-count');
+      document.querySelector('#submit').addEventListener('click', () => count.textContent = Number(count.textContent) + 1);
+      document.querySelector('#route').addEventListener('click', (event) => {
+        event.preventDefault();
+        history.pushState(null, '', '/changed?q=fixture#fragment');
+      });
+      document.querySelector('#dispose').addEventListener('click', dispose);
+      document.body.dataset.ready = 'true';
+    </script>`);
+});
+
+if (process.env.AGORA_REMOTE_ORIGIN) throw new Error('This proof needs a disposable local stack.');
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+try {
+  stack = await startStack();
+  const { page, origin, errors } = stack;
+  const port = server.address().port;
+  await page.goto(`${origin}/#/`);
+  await page.evaluate((value) => localStorage.setItem('agora.workspace.v1', value), layout);
+  await page.reload();
+  const pane = page.locator('.preview-pane');
+  await pane.getByText('Open a port manually', { exact: true }).click();
+  const form = pane.getByRole('form', { name: 'Open a port manually' });
+  await form.getByRole('textbox', { name: 'Port' }).fill(String(port));
+  await form.getByRole('button', { name: 'Open', exact: true }).click();
+  const frame = page.frameLocator('iframe.preview-frame');
+  const app = frame.locator('[data-ready=true]');
+  await app.waitFor();
+  const src = await page.locator('iframe.preview-frame').getAttribute('src');
+  assert.notEqual(new URL(src).origin, origin);
+  const select = pane.getByRole('button', { name: 'Select an element' });
+  const button = frame.getByRole('button', { name: 'Save widget' });
+  const exact = pane.getByRole('textbox', { name: 'Exact feedback' });
+  const instruction = pane.getByRole('textbox', { name: 'What should change?' });
+  const arm = async () => {
+    await select.click();
+    await pane.getByText('Pick an element in the preview.', { exact: false }).waitFor();
+    await app.evaluate((el, parentOrigin) => {
+      for (let i = 0; i < 12; i++) el.ownerDocument.defaultView.parent.postMessage({ type: 'dev:hot-update', i }, parentOrigin);
+    }, origin);
+  };
+
+  await button.click();
+  assert.equal(await frame.locator('#save-count').innerText(), '1');
+  await arm();
+  await button.hover();
+  await frame.locator('[style*="pointer-events: none"]').waitFor({ state: 'visible' });
+  await button.click();
+  await exact.waitFor();
+  assert.equal(await frame.locator('#save-count').innerText(), '1');
+  assert.equal(await instruction.evaluate((el) => el === document.activeElement), true);
+  await instruction.fill('Use the short button label.\nKeep the existing layout.');
+  assert.match(await exact.inputValue(), /Use the short button label\.\nKeep the existing layout/);
+  assert.match(await exact.inputValue(), /"text": "Save widget"/);
+  assert.doesNotMatch(await exact.inputValue(), /value-must-not-leak|secret-fixture|hidden-fixture/);
+  await pane.getByRole('checkbox', { name: 'Include the page’s text' }).uncheck();
+  assert.doesNotMatch(await exact.inputValue(), /Save widget|"text":/);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async (text) => { window.syntheticCopy = text; },
+    } });
+  });
+  assert.equal(await page.evaluate(() => window.syntheticCopy), undefined);
+  await pane.getByRole('button', { name: 'Copy feedback' }).click();
+  await pane.getByText('Feedback copied.').waitFor();
+  assert.equal(await page.evaluate(() => window.syntheticCopy), await exact.inputValue());
+
+  const shots = process.env.AGORA_SCREENSHOTS;
+  if (shots) {
+    mkdirSync(shots, { recursive: true });
+    const capture = async (size) => {
+      for (const theme of ['dark', 'light']) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
+        await page.screenshot({ path: join(shots, `preview-inspection-${size}-${theme}.png`), animations: 'disabled' });
+      }
+    };
+    await capture('wide');
+    await page.setViewportSize({ width: 390, height: 844 });
+    // The width change invalidates the first review. On phones the Preview tool is a full-screen panel.
+    const tools = page.getByRole('button', { name: 'Tools', exact: true });
+    const phonePreview = page.getByRole('menuitem', { name: 'Preview', exact: true });
+    if (!(await select.isVisible())) {
+      await tools.click();
+      await phonePreview.click();
+      await pane.getByRole('button', { name: 'View', exact: true }).click();
+      await app.waitFor();
+    }
+    await arm();
+    await button.click();
+    await exact.waitFor();
+    await instruction.fill('Make this label shorter.');
+    await capture('phone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.reload();
+    await pane.getByRole('button', { name: 'View', exact: true }).click();
+    await app.waitFor();
+  }
+
+  if (!(await exact.isVisible())) {
+    await arm();
+    await button.click();
+    await exact.waitFor();
+    await instruction.fill('Retain the note while I navigate.');
+  }
+  const retained = await instruction.inputValue();
+  await frame.locator('#route').click();
+  await pane.getByText('The preview changed. Select an element again to restore page context.').waitFor();
+  assert.equal(await instruction.inputValue(), retained);
+  assert.equal(await exact.count(), 0);
+
+  await arm();
+  await button.focus();
+  await page.keyboard.press('Escape');
+  await pane.getByText('Pick an element in the preview.', { exact: false }).waitFor({ state: 'hidden' });
+  await button.click();
+  await arm();
+  await button.focus();
+  const previous = await frame.locator('#save-count').innerText();
+  await page.keyboard.press('Space');
+  await exact.waitFor();
+  assert.equal(await frame.locator('#save-count').innerText(), previous);
+  assert.match(await exact.inputValue(), /"path": "\/changed"/);
+  assert.doesNotMatch(await exact.inputValue(), /q=fixture|#fragment/);
+  await pane.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  await arm();
+  await frame.locator('#card').click({ position: { x: 2, y: 2 } });
+  await exact.waitFor();
+  assert.match(await exact.inputValue(), /Visible heading/);
+  assert.doesNotMatch(await exact.inputValue(), /hidden-fixture|aria-fixture|editable-fixture/);
+  await frame.locator('#dispose').click();
+  await pane.getByText('The app stopped its selection tool.').waitFor();
+
+  const address = pane.getByRole('textbox', { name: 'Address' });
+  await address.fill('/ordinary');
+  await address.press('Enter');
+  await app.waitFor();
+  await select.click();
+  await pane.getByText('This app or element does not support selection.').waitFor();
+  await button.click();
+  assert.equal(await frame.locator('#save-count').innerText(), '1');
+  assert.deepEqual(errors, []);
+  console.log('PASS: cross-origin Preview selection, exact review, Copy, navigation, keyboard, visibility and disposal.');
+} catch (error) {
+  if (stack) console.error((await stack.page.locator('body').innerText().catch(() => '')).slice(-2000));
+  throw error;
+} finally {
+  await stack?.close();
+  server.close();
+}

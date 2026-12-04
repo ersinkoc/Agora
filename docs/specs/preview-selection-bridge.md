@@ -80,7 +80,7 @@ small. Limits on retained/processed data cannot bound the browser's structured-c
 
 Bootstrap times out in two seconds. Selection mode expires after 60 seconds. One selected result is accepted per explicit session;
 a duplicate result, malformed traffic or more than 10 messages in one second closes inspection with a stable reason. Wrong
-window/origin traffic is ignored without traversing its payload. The page never chooses an agent, opens another port, evaluates a
+window/origin traffic is ignored without traversing its payload. Unrelated window messages without the bridge marker are ignored. The page never chooses an agent, opens another port, evaluates a
 selector, reads parent state, invokes a hub action or writes terminal bytes through this bridge.
 
 ## Cooperative extraction
@@ -152,3 +152,20 @@ Until `agent.prompt.bound.v1` and a valid target run are available, offer Copy o
 - Bridge traffic can never invoke an agent, terminal, credential, clipboard or network action.
 
 The inspector is optional; the ordinary preview isolation, opener-only entry, cookie partition and signed port-open checks remain.
+
+## Enable it in a development entry point
+
+Keep the inspector files together under `packages/preview-inspector/`. A development entry point can load them before mounting the
+app. For example, with Vite:
+
+```js
+if (import.meta.env.DEV) {
+  const { installPreviewInspector } = await import('./preview-inspector/inspector.mjs');
+  const dispose = installPreviewInspector({ parentOrigin: 'https://localhost:7443' });
+  import.meta.hot?.dispose(dispose);
+}
+```
+
+Set `parentOrigin` to the actual origin of the window that hosts the preview. The guard keeps the inspector out of the application's
+production bundle. Open the app in Preview, choose **Select an element**, then pick an element in the frame. Review the exact feedback
+outside the frame, omit the page's text if needed, and use **Copy feedback** to copy what is shown.

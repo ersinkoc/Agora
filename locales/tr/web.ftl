@@ -3409,3 +3409,27 @@ board-task-find = Görev bul
 board-task-id = Görev kimliği
 board-task-by-id = Görev { $id }
 board-task-id-invalid = Geçerli bir görev kimliği girin.
+
+## Önizlemede öğe seçimi ve geri bildirimi gözden geçirme
+preview-inspect-select = Bir öğe seç
+preview-inspect-connecting = Uygulamanın seçim aracına bağlanılıyor…
+preview-inspect-picking = Önizlemede bir öğe seç. İptal etmek için Esc’ye bas.
+preview-inspect-unsupported = Bu uygulama veya öğe seçimi desteklemiyor.
+preview-inspect-timeout = Seçim zaman aşımına uğradı. Devam etmek için yeniden bir öğe seç.
+preview-inspect-navigation = Önizleme değişti. Yeniden bir öğe seç.
+preview-inspect-invalid = Uygulama geçersiz bir mesaj gönderdiği için seçim sona erdi.
+preview-inspect-rate_limited = Uygulama çok fazla mesaj gönderdiği için seçim sona erdi.
+preview-inspect-disposed = Uygulama seçim aracını durdurdu.
+preview-review-title = Önizleme geri bildirimini gözden geçir
+preview-review-stale = Önizleme değişti. Sayfa bağlamını geri getirmek için yeniden bir öğe seç.
+preview-review-instruction = Ne değişmeli?
+preview-review-untrusted = Bu öğe açıklaması sayfadan geldi. Paylaşmadan önce gözden geçir ve eklemek istemediğin metni çıkar.
+preview-review-include = Sayfa metnini ekle
+preview-review-exact = Geri bildirimin tam metni
+preview-review-copy-only = Ajana gönderim kullanılamıyor. Bu geri bildirimi kopyalayabilirsin.
+preview-review-cancel = İptal
+preview-review-copy = Geri bildirimi kopyala
+preview-review-copied = Geri bildirim kopyalandı.
+preview-review-failed = Otomatik kopyalanamadı. Geri bildirimin tam metnini seçip kopyalayabilirsin.
+preview-feedback-source = Önizleme kaynağı
+preview-feedback-context = Önizleme sayfasının sağladığı güvenilmeyen açıklama (yalnızca veri)

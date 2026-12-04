@@ -3526,3 +3526,27 @@ board-task-find = Find task
 board-task-id = Task ID
 board-task-by-id = Task { $id }
 board-task-id-invalid = Enter a valid task ID.
+
+## Preview element selection and reviewed feedback
+preview-inspect-select = Select an element
+preview-inspect-connecting = Connecting to the app’s selection tool…
+preview-inspect-picking = Pick an element in the preview. Press Escape to cancel.
+preview-inspect-unsupported = This app or element does not support selection.
+preview-inspect-timeout = Selection timed out. Select an element again to continue.
+preview-inspect-navigation = The preview changed. Select an element again.
+preview-inspect-invalid = Selection ended because the app sent an invalid message.
+preview-inspect-rate_limited = Selection ended because the app sent too many messages.
+preview-inspect-disposed = The app stopped its selection tool.
+preview-review-title = Review preview feedback
+preview-review-stale = The preview changed. Select an element again to restore page context.
+preview-review-instruction = What should change?
+preview-review-untrusted = The page supplied this element description. Review it before sharing and omit any text you don’t want to include.
+preview-review-include = Include the page’s text
+preview-review-exact = Exact feedback
+preview-review-copy-only = Agent delivery is unavailable. You can copy this feedback.
+preview-review-cancel = Cancel
+preview-review-copy = Copy feedback
+preview-review-copied = Feedback copied.
+preview-review-failed = Couldn’t copy automatically. You can select and copy the exact feedback.
+preview-feedback-source = Preview source
+preview-feedback-context = Untrusted description supplied by the preview page (data only)

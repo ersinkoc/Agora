@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Preview selection bridge v1",
+  "type": "object",
+  "x-maxCanonicalUtf8Bytes": 16384,
+  "x-transport": {
+    "bootstrapMs": 2000,
+    "selectionMs": 60000,
+    "messagesPerSecond": 10,
+    "domSteps": 512,
+    "ancestors": 64,
+    "textDepth": 16,
+    "transferredPorts": { "connect": 1 }
+  },
+  "properties": {
+    "bridge": { "const": "preview-inspect" },
+    "version": { "const": 1 },
+    "type": { "type": "string" },
+    "session": { "$ref": "#/$defs/nonce" },
+    "generation": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+  },
+  "required": ["bridge", "version", "type", "session", "generation"],
+  "oneOf": [
+    { "properties": { "type": { "const": "hello" } } },
+    {
+      "properties": {
+        "type": { "enum": ["ready", "connect", "armed", "cancel"] },
+        "document": { "$ref": "#/$defs/nonce" }
+      },
+      "required": ["document"]
+    },
+    {
+      "properties": {
+        "type": { "const": "selected" },
+        "document": { "$ref": "#/$defs/nonce" },
+        "element": { "$ref": "#/$defs/element" }
+      },
+      "required": ["document", "element"]
+    },
+    {
+      "properties": {
+        "type": { "const": "ended" },
+        "document": { "$ref": "#/$defs/nonce" },
+        "reason": { "enum": ["cancelled", "timeout", "navigation", "unsupported", "invalid", "rate_limited", "disposed"] }
+      },
+      "required": ["document", "reason"]
+    }
+  ],
+  "unevaluatedProperties": false,
+  "$defs": {
+    "nonce": { "type": "string", "minLength": 32, "maxLength": 32, "pattern": "^[0-9a-f]{32}$" },
+    "coordinate": { "type": "number", "minimum": -1000000, "maximum": 1000000 },
+    "dimension": { "type": "number", "minimum": 0, "maximum": 1000000 },
+    "rect": {
+      "type": "object",
+      "properties": {
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" },
+        "width": { "$ref": "#/$defs/dimension" },
+        "height": { "$ref": "#/$defs/dimension" }
+      },
+      "required": ["x", "y", "width", "height"],
+      "additionalProperties": false
+    },
+    "element": {
+      "type": "object",
+      "properties": {
+        "tag": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64, "x-maxUtf8Bytes": 64 },
+        "role": { "type": ["string", "null"], "maxLength": 64, "x-maxUtf8Bytes": 64 },
+        "selector": { "type": ["string", "null"], "maxLength": 2048, "x-maxUtf8Bytes": 2048 },
+        "text": { "type": ["string", "null"], "maxLength": 4096, "x-maxUtf8Bytes": 4096 },
+        "textTruncated": { "type": "boolean" },
+        "path": { "type": "string", "pattern": "^/[^?#]*$", "maxLength": 2048, "x-maxUtf8Bytes": 2048 },
+        "pathTruncated": { "type": "boolean" },
+        "rect": { "$ref": "#/$defs/rect" }
+      },
+      "required": ["tag", "role", "selector", "text", "textTruncated", "path", "pathTruncated", "rect"],
+      "additionalProperties": false
+    }
+  }
+}
