@@ -202,8 +202,10 @@ sandbox.write = ~/.cargo/registry, ~/.npm, ~/.cache
 A confined agent on Linux writes only the parts of its checkout's shared `.git` a commit needs (`objects`, `refs`, `logs/refs`, its own
 worktree admin folder); the shared `config`, `hooks` and `info/` are read-only, so it cannot plant a hook or setting that your git runs in
 the main checkout (G018, the same rule as macOS and Windows). Checked: status, commit, new branches and tags, fetch, rebase, stash and
-switch work. A confined agent on Linux **can't delete a branch or tag** (git locks `.git/packed-refs.lock`, a new file in the shared folder
-that Landlock cannot grant alone) and **can't write the shared config** (`git push -u`, `git branch --set-upstream-to`, `git config`,
+switch work. A commit can also print `error: Unable to create '<checkout>/.git/packed-refs.lock': Permission denied` (git tries to
+tidy its packed refs after updating the branch; seen on gmktec, 2026-12-03, t-936): the commit is made all the same, so check with `git
+log` before taking that line for a failure. A confined agent on Linux **can't delete a branch or tag** (git locks `.git/packed-refs.lock`,
+a new file in the shared folder that Landlock cannot grant alone) and **can't write the shared config** (`git push -u`, `git branch --set-upstream-to`, `git config`,
 `git remote add`), the same as on macOS. Run those from your own checkout. A checkout below `/tmp` is the exception: every confined agent
 may write `/tmp`, its `.git` included, so keep projects you confine agents in elsewhere. A hook or setting an agent wrote into a shared
 `.git` before this change is not removed: look at `.git/hooks` and `.git/config` of checkouts agents worked in.
