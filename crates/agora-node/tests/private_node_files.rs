@@ -70,3 +70,34 @@ fn folders_an_older_version_left_open_are_closed_at_the_next_start() {
     drop(node);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// G019: a node killed while git listed an index from its private copy left `git-index-<pid>-<n>` in its data folder; the next start
+/// removes it once the folder is its own. A second node on a folder in use touches nothing there.
+#[test]
+fn a_killed_runs_index_copy_is_removed_at_the_next_start_and_only_by_the_folders_node() {
+    let dir = fresh("index-copies");
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    // No process has this id: above every system's largest.
+    let left = dir.join("data/git-index-99999999-0");
+    std::fs::write(&left, b"index").unwrap();
+    let node = start(&dir);
+    assert!(!left.exists(), "the killed run's copy is removed");
+    std::fs::write(&left, b"index").unwrap();
+    let second = Node::start(&NodeConfig {
+        resume_all: false,
+        node_id: "node-test".into(),
+        socket: dir.join("d.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("worktrees"),
+        manifests_dir: dir.join("manifests"),
+        projects: vec![],
+        limits: NodeLimits::default(),
+    });
+    assert!(second.is_err(), "the folder is the first node's");
+    assert!(
+        left.exists(),
+        "a node refused the folder removes nothing in it"
+    );
+    drop(node);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -842,6 +842,47 @@ fn gitlinks(dir: &Path, pinned: &Pin, admin: &Path) -> Result<Vec<String>, GitEr
     Ok(links)
 }
 
+/// The name [`gitlinks`] gives a private copy of an index: `git-index-<pid>-<n>`, digits only.
+const INDEX_COPY_PREFIX: &str = "git-index-";
+
+/// The process id in a name [`gitlinks`] gives its index copies, when `name` is exactly such a name.
+fn index_copy_pid(name: &str) -> Option<u32> {
+    let (pid, n) = name.strip_prefix(INDEX_COPY_PREFIX)?.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(n) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Removes the private index copies [`gitlinks`] left in the node's data folder `data` when its process was killed between writing
+/// one and removing it (G019): a regular file named exactly `git-index-<pid>-<n>` whose process is gone and is not this one. Called
+/// once at node start, after the node took its data folder's lock, on that folder only. A command-line process listing right now
+/// (`agora workspaces`) keeps its copy, since its process is alive; a process the system cannot answer for counts as alive; and a
+/// link, a folder or any other name is left alone. Returns how many were removed.
+pub fn sweep_index_copies(data: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(data) else {
+        return 0;
+    };
+    let own = std::process::id();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let Some(pid) = entry.file_name().to_str().and_then(index_copy_pid) else {
+            continue;
+        };
+        // `DirEntry::file_type` does not follow a link: a link named like a copy is never followed nor removed.
+        let regular = entry.file_type().is_ok_and(|t| t.is_file());
+        if regular
+            && pid != own
+            && !agora_platform::process_exists(pid)
+            && std::fs::remove_file(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// A file of the node's own, removed when this is dropped.
 struct RemovedOnDrop(PathBuf);
 
@@ -4864,5 +4905,80 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         assert!(last > 0);
         let _ = remove_worktree(&r.dir, &wt, true);
         let _ = fs::remove_dir_all(&wt);
+    }
+
+    /// G019: the index copies a killed node left are removed at the next start; a live process's copy, this process's own, a name
+    /// that is not exactly a copy's, a folder and a link named like a copy (and what it points to) are kept.
+    #[test]
+    fn a_dead_processs_index_copies_are_swept_and_nothing_else() {
+        let r = Repo::new(None);
+        let data = r.wt("sweep");
+        fs::create_dir_all(&data).expect("data");
+        // No process has this id: above every system's largest.
+        let dead = 99_999_999u32;
+        let own = std::process::id();
+        let file = |name: &str| {
+            fs::write(data.join(name), b"index").expect("write");
+            name.to_string()
+        };
+        let gone = [
+            file(&format!("git-index-{dead}-0")),
+            file(&format!("git-index-{dead}-17")),
+        ];
+        let kept = [
+            file(&format!("git-index-{own}-3")),
+            file(&format!("git-index-{dead}")),
+            file(&format!("git-index-{dead}-1-2")),
+            file(&format!("git-index-x{dead}-1")),
+            file(&format!("git-index-{dead}-")),
+            file("git-index--1"),
+            file("trusted-devices"),
+        ];
+        fs::create_dir_all(data.join(format!("git-index-{dead}-5"))).expect("folder");
+        // A live process's copy (Unix: a child that sleeps) and a link named like a dead process's copy, pointing outside.
+        #[cfg(unix)]
+        let (mut child, live, outside) = {
+            let child = Command::new("sleep").arg("30").spawn().expect("sleep");
+            let live = file(&format!("git-index-{}-0", child.id()));
+            let outside = r.wt("outside-target");
+            fs::write(&outside, b"not the node's").expect("target");
+            std::os::unix::fs::symlink(&outside, data.join(format!("git-index-{dead}-9")))
+                .expect("link");
+            (child, live, outside)
+        };
+        assert_eq!(sweep_index_copies(&data), gone.len());
+        for name in &gone {
+            assert!(!data.join(name).exists(), "{name} removed");
+        }
+        for name in &kept {
+            assert!(data.join(name).exists(), "{name} kept");
+        }
+        assert!(
+            data.join(format!("git-index-{dead}-5")).is_dir(),
+            "a folder is kept"
+        );
+        #[cfg(unix)]
+        {
+            assert!(data.join(&live).exists(), "a live process's copy is kept");
+            assert!(outside.exists(), "the link's target is untouched");
+            assert!(
+                data.join(format!("git-index-{dead}-9"))
+                    .symlink_metadata()
+                    .is_ok(),
+                "the link is kept"
+            );
+        }
+        // Nothing left to remove while the child lives; a missing folder is no error.
+        assert_eq!(sweep_index_copies(&data), 0);
+        assert_eq!(sweep_index_copies(&data.join("missing")), 0);
+        #[cfg(unix)]
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+            // Once that process is gone, its copy is a leftover too.
+            assert_eq!(sweep_index_copies(&data), 1);
+            let _ = fs::remove_file(&outside);
+        }
+        let _ = fs::remove_dir_all(&data);
     }
 }

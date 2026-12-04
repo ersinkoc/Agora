@@ -58,6 +58,8 @@ impl Node {
         // F2040: this node owns its data folder before it reads or writes anything in it (the ledger, the event log, the mesh's files)
         // or brings an agent back: a second node on the same home fails here, never after it acted for the running one.
         let home_lock = own_data_dir(&cfg.data_dir)?;
+        // G019: index copies a killed run of this node (or a command-line process) left behind; only once the folder is this node's.
+        crate::git::sweep_index_copies(&cfg.data_dir);
         std::fs::create_dir_all(&cfg.worktree_root)?;
         let events = Arc::new(EventSink::open_with_cap(
             &cfg.data_dir.join("events"),
