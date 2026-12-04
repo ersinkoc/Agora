@@ -174,6 +174,7 @@ fn prepare(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        rollup: None,
         github_prepare: Some(Box::new(Pending::Preview {
             scope,
             draft_id: request.draft_id.clone(),
@@ -273,6 +274,7 @@ pub(super) fn execute(
             confined: None,
             dispatch_ref: None,
             starter: None,
+            rollup: None,
             github_prepare: Some(Box::new(Pending::Delivery {
                 scope,
                 action_id: decision.action_id.clone(),
@@ -355,6 +357,7 @@ pub(super) fn statuses(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        rollup: None,
         github_prepare: Some(Box::new(Pending::Status { scope })),
     })
 }

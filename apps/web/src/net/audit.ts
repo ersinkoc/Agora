@@ -3,7 +3,8 @@
 import { visible } from './hidden';
 
 // `session` is a short id of the session that did it (L16), so two windows of one person can be told apart; empty for the hub itself.
-export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; agentId: string; outcome: string }
+// `count`: K14, a minute of terminal input rolled up into one row stands for this many inputs.
+export interface AuditRow { id: number; atMs: number; who: string; session: string; action: string; node: string; agentId: string; outcome: string; count?: number }
 
 export type AuditResult = { ok: true; rows: AuditRow[] } | { ok: false; reason: 'owner-only' | 'signed-out' | 'failed' };
 
@@ -19,9 +20,12 @@ export async function loadAudit(token: string, who: string, fetcher: typeof fetc
   if (res.status === 401) return { ok: false, reason: 'signed-out' };
   if (!res.ok) return { ok: false, reason: 'failed' };
   try {
-    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; agent_id?: string; outcome: string }[];
-    // Newest first: that is what someone looking at a trail wants to see.
-    return { ok: true, rows: raw.map((r) => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), agentId: visible(r.agent_id ?? ''), outcome: visible(r.outcome) })).reverse() };
+    const raw = (await res.json()) as { id: number; at_ms: number; who: string; session?: string; action: string; node: string; agent_id?: string; outcome: string; count?: number }[];
+    // Newest first: that is what someone looking at a trail wants to see. By time, then by order of writing: a minute of terminal input
+    // (K14) is written when the minute closes but says when it began, so the order of writing alone would put it above later rows.
+    const rows = raw.map((r): AuditRow => ({ id: r.id, atMs: r.at_ms, who: visible(r.who), session: visible(r.session ?? ''), action: visible(r.action), node: visible(r.node), agentId: visible(r.agent_id ?? ''), outcome: visible(r.outcome),
+      ...(typeof r.count === 'number' && Number.isSafeInteger(r.count) && r.count > 0 ? { count: r.count } : {}) }));
+    return { ok: true, rows: rows.sort((a, b) => b.atMs - a.atMs || b.id - a.id) };
   } catch {
     return { ok: false, reason: 'failed' };
   }

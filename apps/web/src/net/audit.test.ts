@@ -18,6 +18,19 @@ describe('audit', () => {
     await loadAudit('tok', 'a b&c', f);
     expect(seen).toBe('/api/audit?limit=500');
   });
+  // K14: a minute of terminal input is written when the minute closes and says when it began; by time, it sits where it happened.
+  it('orders by time, not by order of writing, and keeps a rolled-up minute\'s count', async () => {
+    const f = reply(200, [
+      { id: 1, at_ms: 360_003, who: 'eda', action: 'TerminalInput', node: 'n1', outcome: 'approval.grant_required' },
+      { id: 2, at_ms: 300_000, who: 'eda', action: 'TerminalInput[count=3]', node: 'n1', outcome: 'ok', count: 3 },
+      { id: 3, at_ms: 360_000, who: 'eda', action: 'TerminalInput[count=2]', node: 'n1', outcome: 'ok', count: 2 },
+      { id: 4, at_ms: 360_000, who: 'eda', action: 'AgentStop', node: 'n1', outcome: 'ok', count: 'x' },
+    ]);
+    const r = await loadAudit('tok', '', f);
+    if (!r.ok) throw new Error('not ok');
+    expect(r.rows.map((x) => [x.id, x.count])).toEqual([[1, undefined], [4, undefined], [3, 2], [2, 3]]);
+  });
+
   it('says why it could not', async () => {
     expect(await loadAudit('t', '', reply(403))).toEqual({ ok: false, reason: 'owner-only' });
     expect(await loadAudit('t', '', reply(401))).toEqual({ ok: false, reason: 'signed-out' });

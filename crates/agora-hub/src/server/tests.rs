@@ -1940,6 +1940,7 @@ mod audit_cleanup_tests {
                 dispatch_ref: None,
                 starter: None,
                 github_prepare: None,
+                rollup: None,
             }],
         )
         .await;
@@ -1977,6 +1978,7 @@ mod audit_cleanup_tests {
             dispatch_ref: None,
             starter: None,
             github_prepare: None,
+            rollup: None,
         };
         // answer_ready uses swap_remove: a completed first request moves the newest one in front of an older pending request.
         let inflight = vec![
@@ -2142,6 +2144,7 @@ mod opening_tests {
             dispatch_ref: None,
             starter: None,
             github_prepare: None,
+            rollup: None,
         };
         finish_unanswered(&hub, vec![item]).await;
         // The answer taken off the channel already is the outcome; awaiting the spent channel again would record `node.offline`.
@@ -3313,5 +3316,70 @@ mod takeover_tests {
         .unwrap();
         assert!(matches!(window.await.unwrap(),
             Err(ServeError::Protocol(e)) if e.code == ErrorCode::HubSuperseded));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod audit_rollup_stop_tests {
+    use super::*;
+    use crate::audit::{Audit, RollupKey};
+
+    fn key(minute_ms: u64) -> RollupKey {
+        RollupKey {
+            minute_ms,
+            who: "owner".into(),
+            session: "s1".into(),
+            node: "n1".into(),
+            project_id: String::new(),
+            agent_id: "a-1".into(),
+        }
+    }
+
+    /// K14 (agent-113's review): a stop writes the open minute of input, so a hub opened again on the same file has its row; and a
+    /// store another process holds does not hold up the stop past its bound (that minute is then lost, as a crash loses it).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_writes_the_open_minute_and_a_held_store_does_not_hold_it_up() {
+        let dir = std::env::temp_dir().join(format!("agora-rollup-stop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("hub.db");
+        let minute = now_ms() / 60_000 * 60_000;
+        {
+            let hub = Arc::new(Hub::open(SqliteStore::open(&path).unwrap()).unwrap());
+            for _ in 0..7 {
+                hub.audit_rollup_add(key(minute));
+            }
+            let written =
+                flush_audit_rollups_at_stop(Arc::clone(&hub), Duration::from_secs(2)).await;
+            assert_eq!(written, Some(1));
+            assert_eq!(hub.audit_rollup_open(), 0);
+        }
+        let reopened = SqliteStore::open(&path).unwrap();
+        let rows = Audit::new(&reopened).list(0, None, 10).unwrap();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(
+            (
+                rows[0].action.as_str(),
+                rows[0].at_ms,
+                rows[0].outcome.as_str()
+            ),
+            ("TerminalInput[count=7]", minute, "ok")
+        );
+        drop(reopened);
+
+        let hub = Arc::new(Hub::open(SqliteStore::open(&path).unwrap()).unwrap());
+        hub.audit_rollup_add(key(minute));
+        let holder = rusqlite::Connection::open(&path).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let asked = std::time::Instant::now();
+        let written =
+            flush_audit_rollups_at_stop(Arc::clone(&hub), Duration::from_millis(300)).await;
+        let took = asked.elapsed();
+        assert_eq!(written, None, "the held store answered");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        holder.execute_batch("ROLLBACK").unwrap();
+        drop(holder);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

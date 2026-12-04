@@ -409,8 +409,32 @@ pub(super) async fn run_with(
         () = crate::task_notice::run(&state.hub) => {}
         () = refresh_review_projects(&state.hub) => {}
         () = promote_local_boards(&state.hub) => {}
+        () = flush_audit_rollups(Arc::clone(&state.hub)) => {}
         () = accept_connections(listener, Arc::clone(&state), tls) => {}
     }
+}
+
+/// K14: every 5 s, the minutes of terminal input that have closed go into the audit trail, each as one row; a copy taken by another
+/// process (`agora hub export`) misses at most the open minute and these 5 s.
+/// The rows are written off the runtime's threads (agent-113's review: a busy store must not hold up the connections).
+pub(super) async fn flush_audit_rollups(hub: Arc<Hub>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(5));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        if hub.audit_rollup_open() == 0 {
+            continue;
+        }
+        let hub = Arc::clone(&hub);
+        let _ = tokio::task::spawn_blocking(move || hub.flush_audit_rollup(now_ms(), false)).await;
+    }
+}
+
+/// K14: on a stop request, the audit trail's open minutes (closed or not) written, waiting at most `within` for the store (a held store
+/// must not hold up the stop). `None`: the store did not answer in time, and those minutes are lost as a crash loses them.
+pub async fn flush_audit_rollups_at_stop(hub: Arc<Hub>, within: Duration) -> Option<usize> {
+    let flushing = tokio::task::spawn_blocking(move || hub.flush_audit_rollup(now_ms(), true));
+    tokio::time::timeout(within, flushing).await.ok()?.ok()
 }
 
 pub(super) async fn refresh_review_projects(hub: &Hub) {

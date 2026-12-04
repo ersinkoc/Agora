@@ -148,6 +148,12 @@ struct Inner {
     /// hub-wide view. Kept when the link ends (an offline machine is decided by its last link), memory only: after a hub restart a
     /// machine is left out until it connects again.
     fleet_agreed: std::collections::BTreeSet<String>,
+    /// K14: the log position at which each agent's state last changed in the view, noted by live ingest only (`hub/stream.rs`, at its
+    /// `apply_at`). Memory only: the startup rebuild (`View::rebuild`) does not fill it, so it starts empty, which is safe (an input finds
+    /// position 0 and still waits [`crate::audit::STATE_SETTLE_MS`] before it rolls up). It holds one entry per agent the view holds,
+    /// and the view never drops an agent (a forgotten one stays, marked), so it grows no further than the view does.
+    /// [`Hub::audit_rollup_key`] settles on it and its answer checks it again.
+    state_moved: std::collections::HashMap<String, u64>,
     /// ADR-0131: `task_take_next` requests of the current second (memory only).
     pickup_rate: crate::task_pickup::Rate,
 }
@@ -241,6 +247,11 @@ pub struct Hub {
     hub_dir: std::sync::OnceLock<std::path::PathBuf>,
     /// ADR-0086 step 3: the gated record fetch's limits and nonces.
     record_gate: crate::hub_record::RecordGate,
+    /// K14: the open minutes of terminal input rolled up for the audit trail ([`crate::audit::Rollup`]).
+    rollup: Mutex<crate::audit::Rollup>,
+    /// K14: each agent's last state change (its log position) as input first found it, and when (the hub's clock), for
+    /// [`Hub::audit_rollup_key`].
+    state_seen: Mutex<std::collections::HashMap<String, (u64, u64)>>,
     /// The node last marked in an owner's snapshot and the log position at which this hub process saw it change, if it did (the outer
     /// `None` until the first owner subscribes).
     local_mark: Mutex<Option<(Option<String>, Option<u64>)>>,
@@ -489,6 +500,8 @@ impl Hub {
             superseded: Mutex::new(None),
             hub_dir: std::sync::OnceLock::new(),
             record_gate: crate::hub_record::RecordGate::default(),
+            rollup: Mutex::new(crate::audit::Rollup::default()),
+            state_seen: Mutex::new(std::collections::HashMap::new()),
             local_mark: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
@@ -504,6 +517,7 @@ impl Hub {
                 unrecorded: std::collections::VecDeque::new(),
                 left: std::collections::BTreeSet::new(),
                 fleet_agreed: std::collections::BTreeSet::new(),
+                state_moved: std::collections::HashMap::new(),
                 pickup_rate: crate::task_pickup::Rate::default(),
             }),
         };
@@ -926,6 +940,8 @@ impl Hub {
             .map_err(internal)?;
         *self.superseded.lock().unwrap_or_else(|p| p.into_inner()) =
             Some(Some((r.clone(), std::time::Instant::now())));
+        // K14: the open minutes of terminal input go into the trail before it is kept (the copy below never misses them).
+        self.flush_audit_rollup(now_ms, true);
         let _ = crate::audit::Audit::new(&self.store).record(
             now_ms,
             "hub",
@@ -1151,6 +1167,142 @@ impl Hub {
         let certificates = crate::standby::certificates(&self.store, node_id).unwrap_or_default();
         let key = self.owner_device_key(&k.grant.signer_device_id);
         crate::standby::in_force(&k, key.as_deref(), &certificates, now_ms)
+    }
+
+    /// K14: whether a routed command is terminal input that may roll up, with its target as the command's audit already worked it out:
+    /// unsigned (no requested device), to a terminal of an agent the hub knows, with nothing of that agent waiting for an answer (not
+    /// blocked, no request of its open: the view keeps only open requests, a handful at most), and in a state the hub has known for at
+    /// least [`crate::audit::STATE_SETTLE_MS`] (a state that just changed may be a prompt that just appeared). `None`: the command is
+    /// audited as its own row, as every other command.
+    pub(crate) fn audit_rollup_key(
+        &self,
+        req: &agora_protocol::v1::CommandRequest,
+        target: &crate::audit::Target<'_>,
+        who: &str,
+        session: &str,
+        now_ms: u64,
+    ) -> Option<crate::audit::RollupCandidate> {
+        use agora_protocol::v1::command_request::Command as C;
+        if !matches!(req.command, Some(C::TerminalInput(_))) || !target.rolls_up() {
+            return None;
+        }
+        let agent = crate::projection::qualified(target.node, target.agent_id());
+        let moved = {
+            let g = self.lock();
+            let state = g.view.agents.get(&agent)?.state;
+            if state == agora_protocol::v1::AgentState::Blocked
+                || g.view.approvals.values().any(|ap| ap.agent_id == agent)
+            {
+                return None;
+            }
+            g.state_moved.get(&agent).copied().unwrap_or(0)
+        };
+        if !self.state_settled(&agent, moved, now_ms) {
+            return None;
+        }
+        Some(crate::audit::RollupCandidate {
+            key: crate::audit::RollupKey::of(target, who, session, now_ms),
+            moved,
+        })
+    }
+
+    /// K14: whether `agent`'s state has stayed as it was at its change at log position `moved` for at least
+    /// [`crate::audit::STATE_SETTLE_MS`] of the hub's clock since an input first found it so (any change in between, even one back to
+    /// the same state, moves the position; at most [`crate::audit::ROLLUP_CAP`] agents are remembered).
+    fn state_settled(&self, agent: &str, moved: u64, now_ms: u64) -> bool {
+        let mut seen = self.state_seen.lock().unwrap_or_else(|p| p.into_inner());
+        match seen.get(agent) {
+            Some(&(m, since)) if m == moved => {
+                now_ms.saturating_sub(since) >= crate::audit::STATE_SETTLE_MS
+            }
+            _ => {
+                if seen.len() >= crate::audit::ROLLUP_CAP {
+                    seen.clear();
+                }
+                seen.insert(agent.to_string(), (moved, now_ms));
+                false
+            }
+        }
+    }
+
+    /// K14: how an input that may roll up ended: an `ok` answer, with the agent still in the state it was in at the send, counts it in its
+    /// minute; anything else (a refusal, an error, the machine gone or late, an answer without a result, the agent's state changed
+    /// meanwhile) is its own row, written now with how it ended.
+    pub(crate) fn audit_rollup_answered(
+        &self,
+        candidate: crate::audit::RollupCandidate,
+        answer: Result<&agora_protocol::v1::CommandResponse, &str>,
+        now_ms: u64,
+    ) {
+        use agora_protocol::v1::command_response::Result as R;
+        let outcome = match answer {
+            Ok(r) => match &r.result {
+                Some(R::Ok(_)) => "ok".to_string(),
+                Some(R::Err(info)) => info.code.clone(),
+                None => agora_protocol::ErrorCode::ProtocolInvalidMessage
+                    .as_str()
+                    .to_string(),
+            },
+            Err(code) => code.to_string(),
+        };
+        let key = candidate.key;
+        let agent = crate::projection::qualified(&key.node, &key.agent_id);
+        let unchanged = {
+            let g = self.lock();
+            g.view.agents.contains_key(&agent)
+                && g.state_moved.get(&agent).copied().unwrap_or(0) == candidate.moved
+        };
+        if outcome == "ok" && unchanged {
+            self.audit_rollup_add(key);
+        } else {
+            let _ = crate::audit::Audit::new(&self.store).record_unrolled(&key, now_ms, &outcome);
+        }
+    }
+
+    /// K14 (tests): the log position of `agent`'s last state change in the view.
+    #[cfg(test)]
+    pub(crate) fn state_moved_at(&self, agent: &str) -> u64 {
+        self.lock().state_moved.get(agent).copied().unwrap_or(0)
+    }
+
+    /// K14: an input that rolled up was answered ok: counted in its minute (and, past the cap, the oldest minutes written at once).
+    pub(crate) fn audit_rollup_add(&self, key: crate::audit::RollupKey) {
+        let early = self
+            .rollup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .add(key);
+        self.write_rollups(early);
+    }
+
+    /// K14: writes the minutes that have closed by `now_ms` (`all`: every open one too), each as one row. Returns how many rows.
+    pub fn flush_audit_rollup(&self, now_ms: u64, all: bool) -> usize {
+        let groups = self
+            .rollup
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take(now_ms, all);
+        self.write_rollups(groups)
+    }
+
+    /// K14: how many minutes are open (for tests and the hub's own checks).
+    pub fn audit_rollup_open(&self) -> usize {
+        self.rollup.lock().unwrap_or_else(|p| p.into_inner()).len()
+    }
+
+    fn write_rollups(&self, groups: Vec<(crate::audit::RollupKey, u64)>) -> usize {
+        let audit = crate::audit::Audit::new(&self.store);
+        let mut written = 0;
+        for (key, count) in groups {
+            match audit.record_rollup(&key, count) {
+                Ok(_) => written += 1,
+                Err(e) => crate::log_line!(
+                    "audit: a minute of terminal input could not be written: {}",
+                    e.0
+                ),
+            }
+        }
+        written
     }
 
     /// ADR-0086 step 2: machine `peer` said it follows a newer epoch than this hub's. That is its claim, which the hub cannot check, so it

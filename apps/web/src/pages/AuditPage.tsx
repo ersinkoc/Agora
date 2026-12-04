@@ -29,7 +29,7 @@ export function AuditPage({ load, onBack }: { load: (who: string) => Promise<Aud
           {result.rows.map((r) => {
             const decision = r.action.startsWith('approval.decision.');
             const outcome = outcomeKind(r.outcome);
-            const action = actionLabel(r.action);
+            const action = actionLabel(r.action, r.count);
             const words = outcome === 'problem' ? problem(r) : undefined;
             return (
               <li key={r.id} className={decision ? 'machine gap-x-2 gap-y-2 md:flex-nowrap' : 'machine'}>
@@ -69,7 +69,9 @@ function targetLabel(action: string, node: string): string {
   return text === key ? node : text;
 }
 
-function actionLabel(action: string): string {
+function actionLabel(action: string, count?: number): string {
+  // K14: a minute of terminal input in one row, with how many inputs it stands for.
+  if (count !== undefined) return t('audit-action-terminalinput-count', { count });
   const key = actionKey(action);
   const text = t(key);
   // A command this build has no words for is shown as the hub named it.

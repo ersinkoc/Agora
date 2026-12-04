@@ -26,6 +26,9 @@ pub(super) struct Inflight {
     /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
     pub(super) starter: Option<String>,
     pub(super) github_prepare: Option<Box<super::github_prepare::Pending>>,
+    /// K14: terminal input that may roll up into its minute's audit row: no `sent` row was written for it (`audit` is `None`); its
+    /// answer counts it ([`Hub::audit_rollup_answered`]).
+    pub(super) rollup: Option<crate::audit::RollupCandidate>,
 }
 
 /// Resolves when a command on its way has its answer (or lost its node), keeping it in [`Inflight::answered`]: a client gets an
@@ -493,20 +496,25 @@ where
             starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
                 .then(|| who.user.clone()),
             github_prepare: None,
+            rollup: None,
         })
     })();
     match outcome {
         Ok(mut i) => {
-            i.audit = crate::audit::Audit::new(hub.store())
-                .record_target(
-                    &who.session,
-                    now_ms(),
-                    &who.user,
-                    &audit_action(&req),
-                    "sent",
-                    &audit_target,
-                )
-                .ok();
+            // K14: terminal input that may roll up is counted when it is answered, not written now.
+            i.rollup = hub.audit_rollup_key(&req, &audit_target, &who.user, &who.session, now_ms());
+            if i.rollup.is_none() {
+                i.audit = crate::audit::Audit::new(hub.store())
+                    .record_target(
+                        &who.session,
+                        now_ms(),
+                        &who.user,
+                        &audit_action(&req),
+                        "sent",
+                        &audit_target,
+                    )
+                    .ok();
+            }
             inflight.push(i);
         }
         Err(e) => {
@@ -598,6 +606,8 @@ where
                         done.approval_decision,
                         now_ms(),
                     );
+                } else if let Some(key) = done.rollup.clone() {
+                    hub.audit_rollup_answered(key, Ok(&r), now_ms());
                 }
                 // ADR-0130 Amendment B: the dispatch happened only when the node says so with its result (a refusal, a lost node or a
                 // timeout is not one).

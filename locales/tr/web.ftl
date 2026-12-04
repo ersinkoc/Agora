@@ -732,6 +732,7 @@ audit-action-agentprompt = İstek gönderdi
 audit-action-agentsetmode = Ajanın modunu değiştirdi
 audit-action-terminalopen = Terminal açtı
 audit-action-terminalinput = Terminale yazdı
+audit-action-terminalinput-count = Terminale { $count } kez yazdı
 audit-action-terminalresize = Terminali yeniden boyutlandırdı
 audit-action-terminalsubscribe = Terminali izledi
 audit-action-chatsubscribe = Bir konuşmayı açtı

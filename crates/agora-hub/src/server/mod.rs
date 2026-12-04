@@ -44,8 +44,8 @@ mod settings;
 use crate::dispatch::command_name;
 use accept::*;
 pub use accept::{
-    handle_connection, run, run_slot, serve_enroll, serve_unauthenticated,
-    serve_unauthenticated_with, ServerState,
+    flush_audit_rollups_at_stop, handle_connection, run, run_slot, serve_enroll,
+    serve_unauthenticated, serve_unauthenticated_with, ServerState,
 };
 use client::*;
 pub use client::{serve_client, serve_client_as, snapshot_of, ClientAuth};

@@ -400,11 +400,13 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             assets: web_assets(o),
             sessions: Some(sessions.clone()),
         });
+        // K14: from here a stop request is caught, so the hub can write the audit trail's open minutes before it ends.
+        let _ = agora_platform::catch_stop_requests_once();
         let rt = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        rt.block_on(async {
+        let ran = rt.block_on(async {
             let listener =
                 tokio::net::TcpListener::bind(o.listen.as_deref().unwrap_or(DEFAULT_LISTEN))
                     .await
@@ -494,9 +496,25 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
                     &[("addr", addr.to_string().into()), ("code", web_code.into())],
                 );
             }
-            server::run_slot(listener, state, acceptor_slot).await;
+            // K14: a stop request (SIGTERM, SIGINT, SIGHUP; Windows: the stop event, as `agora down` sets it) ends the hub cleanly: the
+            // open minutes of terminal input go into the audit trail first, for at most 2 s, and a second request ends it at once
+            // (`catch_stop_requests_once`). Then this hub's tunnels end with it, as `agora down` ends them (RM-08: a hub killed by
+            // the signal left its `ssh` processes running until the next start).
+            let flush_hub = Arc::clone(&state.hub);
+            tokio::select! {
+                () = server::run_slot(listener, state, acceptor_slot) => {}
+                () = stop_request() => {
+                    let _ = server::flush_audit_rollups_at_stop(flush_hub, std::time::Duration::from_secs(2)).await;
+                    drop(_tunnels);
+                    end_left_tunnels(&dir.join(SSH_CHILDREN), true);
+                }
+            }
             Ok(())
-        })
+        });
+        // K14 (agent-113's review): the connections' tasks and any blocking write still running get at most 2 s more, so a stop
+        // never waits on a slow client or a held store.
+        rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        ran
     };
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -504,6 +522,13 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
             say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
             ExitCode::from(1)
         }
+    }
+}
+
+/// K14: resolves once a stop request was caught (`agora_platform::catch_stop_requests_once`, set when `agora hub run` starts).
+async fn stop_request() {
+    while !agora_platform::stop_requested() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
 }
 

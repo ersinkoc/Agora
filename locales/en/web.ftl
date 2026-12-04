@@ -772,6 +772,10 @@ audit-action-agentprompt = Sent a prompt
 audit-action-agentsetmode = Changed an agent's mode
 audit-action-terminalopen = Opened a terminal
 audit-action-terminalinput = Typed in a terminal
+audit-action-terminalinput-count = { $count ->
+    [one] Typed in a terminal once
+   *[other] Typed in a terminal { $count } times
+}
 audit-action-terminalresize = Resized a terminal
 audit-action-terminalsubscribe = Watched a terminal
 audit-action-chatsubscribe = Opened a conversation

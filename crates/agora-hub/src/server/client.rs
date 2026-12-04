@@ -1022,6 +1022,23 @@ pub(super) async fn finish_unanswered(hub: &Hub, mut inflight: Vec<Inflight>) {
     // an older request's late reply queue up and beat its expired timeout when we finally poll it. Visit the earliest deadline first.
     inflight.sort_unstable_by_key(|item| item.deadline);
     for item in inflight {
+        // K14: terminal input that may roll up has no row yet; how it ended counts it or writes it.
+        if let (None, Some(key)) = (item.audit, item.rollup.clone()) {
+            let outcome = match item.answered {
+                Some(Ok(r)) => Ok(r),
+                Some(Err(_)) => Err(ErrorCode::NodeOffline),
+                None => match tokio::time::timeout_at(item.deadline, item.reply).await {
+                    Ok(Ok(r)) => Ok(r),
+                    Ok(Err(_)) => Err(ErrorCode::NodeOffline),
+                    Err(_) => Err(ErrorCode::NodeTimeout),
+                },
+            };
+            match outcome {
+                Ok(r) => hub.audit_rollup_answered(key, Ok(&r), now_ms()),
+                Err(code) => hub.audit_rollup_answered(key, Err(code.as_str()), now_ms()),
+            }
+            continue;
+        }
         let Some(id) = item.audit else { continue };
         let audit = crate::audit::Audit::new(hub.store());
         let _ = match item.answered {

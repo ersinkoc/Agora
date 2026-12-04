@@ -286,7 +286,24 @@ impl Hub {
             let online = g.view.nodes.get(node).is_some_and(|n| n.online);
             (node.to_string(), online)
         });
+        // K14: an agent whose state this fact changes (or whose run it starts) has its change's position noted for the audit roll-up.
+        let state_of = match &d.event.body {
+            Some(Body::AgentStateChanged(c)) => Some(c.agent_id.as_str()),
+            Some(Body::AgentStarted(c)) => Some(c.agent_id.as_str()),
+            _ => None,
+        }
+        .map(|a| crate::projection::qualified(&d.event.producer_id, a))
+        .map(|key| {
+            let before = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));
+            (key, before)
+        });
         g.view.apply_at(d.pos, &d.event);
+        if let Some((key, before)) = state_of {
+            let after = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));
+            if after != before {
+                g.state_moved.insert(key, d.pos);
+            }
+        }
         if let Some((node, true)) = presence {
             if !g.view.nodes.get(&node).is_some_and(|n| n.online) {
                 g.left.insert(node);

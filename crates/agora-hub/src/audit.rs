@@ -116,6 +116,15 @@ impl<'a> Target<'a> {
         }
     }
 
+    /// K14: whether this target can roll up: it names an agent and no device was asked for (signed input stays its own row).
+    pub(crate) fn rolls_up(&self) -> bool {
+        !self.agent_id.is_empty() && self.requested_device_id.is_empty()
+    }
+
+    pub(crate) fn agent_id(&self) -> &str {
+        &self.agent_id
+    }
+
     /// Uses only identifiers documented by the command and the hub's current node-qualified projection.
     pub(crate) fn for_command(node: &'a str, command: Option<&'a C>, view: &View) -> Self {
         use Resource::*;
@@ -237,6 +246,119 @@ fn bounded_id(id: &str) -> String {
     id.to_string()
 }
 
+/// K14 (the maintainer, 2026-12-03, after ADR-0086 Amendment B's hash chain): terminal input rolled up into one audit row per terminal
+/// and minute. Only input that is unsigned, answered ok, and to an agent with nothing waiting for an answer rolls up; everything else is
+/// its own row as before. The hub counts it in memory and writes the minute's row once the minute has closed (`TerminalInput[count=N]`,
+/// at the minute's start), an ordinary row linked like any other: no row is ever rewritten, and nothing open is in the database. The
+/// accepted cost (threat model T108): a hub that crashes loses the counts of the minute still open.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RollupKey {
+    /// The minute's start (ms); first, so the oldest groups sort first.
+    pub(crate) minute_ms: u64,
+    pub(crate) who: String,
+    pub(crate) session: String,
+    pub(crate) node: String,
+    pub(crate) project_id: String,
+    pub(crate) agent_id: String,
+}
+
+/// K14: an input that may roll up, as its send left it: its minute's group and the log position of the agent's last state change then.
+/// Its answer counts it only if the agent's state has not changed since (agent-113's review: a prompt the screen showed but detection
+/// had not yet marked would make a "y" a counted keystroke; a state that changed meanwhile keeps the input its own row).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RollupCandidate {
+    pub(crate) key: RollupKey,
+    pub(crate) moved: u64,
+}
+
+/// How long after the hub first sees an agent in a state input to it still stays its own row (agent-113's review: a state that just
+/// changed may be a prompt that just appeared).
+pub(crate) const STATE_SETTLE_MS: u64 = 5_000;
+
+/// The most groups open at once; past it the oldest are written early, each as its own row, so memory never grows with the number of
+/// terminals.
+pub(crate) const ROLLUP_CAP: usize = 4096;
+const MINUTE_MS: u64 = 60_000;
+
+impl RollupKey {
+    pub(crate) fn of(target: &Target<'_>, who: &str, session: &str, at_ms: u64) -> Self {
+        Self {
+            minute_ms: at_ms - at_ms % MINUTE_MS,
+            who: who.to_string(),
+            session: session.to_string(),
+            node: target.node.to_string(),
+            project_id: target.project_id.clone(),
+            agent_id: target.agent_id.clone(),
+        }
+    }
+
+    fn target(&self) -> Target<'_> {
+        Target {
+            node: &self.node,
+            project_id: self.project_id.clone(),
+            agent_id: self.agent_id.clone(),
+            ..Target::default()
+        }
+    }
+}
+
+/// The open minutes' counts.
+#[derive(Debug, Default)]
+pub(crate) struct Rollup {
+    groups: std::collections::BTreeMap<RollupKey, u64>,
+}
+
+impl Rollup {
+    /// Counts one input; returns the groups written early because the cap was passed (the oldest).
+    pub(crate) fn add(&mut self, key: RollupKey) -> Vec<(RollupKey, u64)> {
+        *self.groups.entry(key).or_insert(0) += 1;
+        let mut early = Vec::new();
+        while self.groups.len() > ROLLUP_CAP {
+            match self.groups.pop_first() {
+                Some(g) => early.push(g),
+                None => break,
+            }
+        }
+        early
+    }
+
+    /// The groups whose minute has closed by `now_ms` (or all of them), taken out.
+    pub(crate) fn take(&mut self, now_ms: u64, all: bool) -> Vec<(RollupKey, u64)> {
+        if all {
+            return std::mem::take(&mut self.groups).into_iter().collect();
+        }
+        let open = self.groups.split_off(&RollupKey {
+            minute_ms: (now_ms - now_ms % MINUTE_MS),
+            who: String::new(),
+            session: String::new(),
+            node: String::new(),
+            project_id: String::new(),
+            agent_id: String::new(),
+        });
+        std::mem::replace(&mut self.groups, open)
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.groups.len()
+    }
+}
+
+/// The action of a rolled-up minute: `TerminalInput[count=N]`.
+pub fn rollup_action(count: u64) -> String {
+    format!("TerminalInput[count={count}]")
+}
+
+/// The count of a rolled-up minute's action; `None` for any other.
+pub fn rollup_count(action: &str) -> Option<u64> {
+    action
+        .strip_prefix("TerminalInput[count=")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()
+}
+
 pub struct Audit<'a> {
     store: &'a SqliteStore,
 }
@@ -315,6 +437,35 @@ impl<'a> Audit<'a> {
         crate::audit_chain::link_new_row(&tx, id).map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(id)
+    }
+
+    /// K14: writes a closed minute's roll-up as one row (at the minute's start, `ok`), linked like any other.
+    pub(crate) fn record_rollup(&self, key: &RollupKey, count: u64) -> Result<i64, StoreError> {
+        self.record_target(
+            &key.session,
+            key.minute_ms,
+            &key.who,
+            &rollup_action(count),
+            "ok",
+            &key.target(),
+        )
+    }
+
+    /// K14: an input that would have rolled up but did not end `ok`: its own row, written when its answer came, with how it ended.
+    pub(crate) fn record_unrolled(
+        &self,
+        key: &RollupKey,
+        at_ms: u64,
+        outcome: &str,
+    ) -> Result<i64, StoreError> {
+        self.record_target(
+            &key.session,
+            at_ms,
+            &key.who,
+            "TerminalInput",
+            outcome,
+            &key.target(),
+        )
     }
 
     /// Says how a `sent` command ended: `ok` or the error code. A row that is no longer `sent` is left as it is.
@@ -468,12 +619,17 @@ pub fn session_id(token_hash: &[u8]) -> String {
 }
 
 pub fn json_value(e: &Entry) -> serde_json::Value {
-    serde_json::json!({
+    let mut v = serde_json::json!({
         "id": e.id, "at_ms": e.at_ms, "who": e.who, "session": e.session, "action": e.action, "node": e.node, "outcome": e.outcome,
         "project_id": e.project_id, "agent_id": e.agent_id, "requested_device_id": e.requested_device_id,
         "signer_device_id": if e.signer_verified { e.requested_device_id.as_str() } else { "" },
         "forward_id": e.forward_id, "port": e.port,
-    })
+    });
+    // K14: a rolled-up minute of terminal input says how many inputs it stands for (the action keeps its text).
+    if let (Some(count), Some(map)) = (rollup_count(&e.action), v.as_object_mut()) {
+        map.insert("count".into(), count.into());
+    }
+    v
 }
 
 /// One row as a JSON line (`agora hub audit export`).
@@ -934,5 +1090,367 @@ mod tests {
         drop(conn);
         audit.finish(3, "ok").unwrap();
         assert_eq!(audit.outcome(3).as_deref(), Some("ok"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod rollup_tests {
+    use super::*;
+    use crate::hub::Hub;
+    use crate::session::NodeSession;
+    use agora_protocol::handshake::Support;
+    use agora_protocol::v1::{self, event::Body, Event, Hello, Resume, Role};
+    use prost::Message;
+
+    const MIN: u64 = 60_000;
+
+    fn key(minute: u64, who: &str) -> RollupKey {
+        RollupKey {
+            minute_ms: minute * MIN,
+            who: who.into(),
+            session: "s1".into(),
+            node: "n1".into(),
+            project_id: String::new(),
+            agent_id: "a-1".into(),
+        }
+    }
+
+    fn cand(f: &Fixture, minute: u64) -> RollupCandidate {
+        RollupCandidate {
+            key: key(minute, "owner"),
+            moved: f.hub.state_moved_at("n1/a-1"),
+        }
+    }
+
+    /// The open minutes: a closed one is taken, the open one stays; all at once on a flush; past the cap the oldest go early.
+    #[test]
+    fn minutes_close_and_the_oldest_go_first_past_the_cap() {
+        let mut r = Rollup::default();
+        assert!(
+            r.add(key(1, "owner")).is_empty()
+                && r.add(key(1, "owner")).is_empty()
+                && r.add(key(2, "owner")).is_empty()
+        );
+        let closed = r.take(2 * MIN + 5, false);
+        assert_eq!(closed, vec![(key(1, "owner"), 2)]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r.take(2 * MIN + 5, true), vec![(key(2, "owner"), 1)]);
+        for i in 0..ROLLUP_CAP {
+            assert!(r.add(key(10, &format!("u{i:05}"))).is_empty());
+        }
+        let early = r.add(key(11, "late"));
+        assert_eq!(early, vec![(key(10, "u00000"), 1)]);
+        assert_eq!(r.len(), ROLLUP_CAP);
+        assert_eq!(rollup_count(&rollup_action(37)), Some(37));
+        assert_eq!(rollup_count("TerminalInput"), None);
+        assert_eq!(rollup_count("TerminalInput[count=x]"), None);
+    }
+
+    fn ok() -> v1::CommandResponse {
+        v1::CommandResponse {
+            request_id: "r".into(),
+            result: Some(v1::command_response::Result::Ok(v1::CommandOk::default())),
+        }
+    }
+
+    fn refused(code: &str) -> v1::CommandResponse {
+        v1::CommandResponse {
+            request_id: "r".into(),
+            result: Some(v1::command_response::Result::Err(v1::ErrorInfo {
+                code: code.into(),
+                ..Default::default()
+            })),
+        }
+    }
+
+    fn event(seq: u64, body: Body) -> Vec<u8> {
+        Event {
+            producer_id: "n1".into(),
+            seq,
+            at_ms: seq,
+            body: Some(body),
+        }
+        .encode_to_vec()
+    }
+
+    /// A hub whose view has machine n1, its agent a-1 (working) and that agent's terminal t-1; `feed` gives it more of n1's events.
+    struct Fixture {
+        hub: Hub,
+        seq: u64,
+    }
+
+    impl Fixture {
+        fn new(store: SqliteStore) -> Self {
+            let mut f = Self {
+                hub: Hub::open(store).unwrap(),
+                seq: 0,
+            };
+            f.feed(Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                hostname: "h".into(),
+                ..Default::default()
+            }));
+            f.feed(Body::AgentStarted(v1::AgentStarted {
+                agent_id: "a-1".into(),
+                node_id: "n1".into(),
+                ..Default::default()
+            }));
+            f.state(v1::AgentState::Working);
+            f.feed(Body::TerminalOpened(v1::TerminalOpened {
+                terminal_id: "t-1".into(),
+                agent_id: "a-1".into(),
+                node_id: "n1".into(),
+                ..Default::default()
+            }));
+            f
+        }
+
+        fn feed(&mut self, body: Body) {
+            let sup = Support {
+                generations: vec![1],
+                capabilities: vec![],
+                required: vec![],
+            };
+            let mut s = NodeSession::new(self.hub.store(), "n1", &sup);
+            s.hello(
+                &Hello {
+                    known_hub_epoch: 0,
+                    role: Role::Node as i32,
+                    protocol_generations: vec![1],
+                    capabilities: vec![],
+                    build: "t".into(),
+                    locale: None,
+                    hub_record: None,
+                },
+                0,
+            )
+            .unwrap();
+            s.resume(&Resume {
+                last_acked_seq: Some(self.seq),
+            })
+            .unwrap();
+            self.seq += 1;
+            self.hub.ingest(&mut s, &event(self.seq, body)).unwrap();
+        }
+
+        fn state(&mut self, state: v1::AgentState) {
+            self.feed(Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: "a-1".into(),
+                state: state as i32,
+                reported: true,
+            }));
+        }
+
+        fn candidate(&self, req: &v1::CommandRequest, now_ms: u64) -> Option<RollupCandidate> {
+            let (target, _) = self.hub.audit_target(req);
+            self.hub
+                .audit_rollup_key(req, &target, "owner", "s1", now_ms)
+        }
+    }
+
+    fn input(terminal: &str) -> v1::CommandRequest {
+        v1::CommandRequest {
+            request_id: "r".into(),
+            target_node: "n1".into(),
+            command: Some(v1::command_request::Command::TerminalInput(
+                v1::TerminalInput {
+                    terminal_id: terminal.into(),
+                    data: b"ls".to_vec(),
+                },
+            )),
+            ..Default::default()
+        }
+    }
+
+    /// A minute of ok input is one row at its start, linked; a refusal, an error, an answer without a result, and an input whose agent
+    /// changed state meanwhile are each their own row at once; rows written at a minute's close come after rows of a later time in link
+    /// order, and the chain, the list and the JSON take that; a copy made after the flush holds them.
+    #[test]
+    fn a_minute_of_input_is_one_linked_row_and_the_rest_their_own() {
+        let dir = std::env::temp_dir().join(format!("agora-rollup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut f = Fixture::new(SqliteStore::open(&dir.join("hub.db")).unwrap());
+        let sent_before_change = cand(&f, 6);
+        let hub = &f.hub;
+        for _ in 0..3 {
+            hub.audit_rollup_answered(cand(&f, 5), Ok(&ok()), 5 * MIN + 10);
+        }
+        hub.audit_rollup_answered(cand(&f, 6), Ok(&ok()), 6 * MIN + 1);
+        hub.audit_rollup_answered(cand(&f, 6), Ok(&ok()), 6 * MIN + 2);
+        hub.audit_rollup_answered(
+            cand(&f, 6),
+            Ok(&refused("approval.grant_required")),
+            6 * MIN + 3,
+        );
+        hub.audit_rollup_answered(cand(&f, 6), Err("node.timeout"), 6 * MIN + 4);
+        let empty = v1::CommandResponse {
+            request_id: "r".into(),
+            result: None,
+        };
+        hub.audit_rollup_answered(cand(&f, 6), Ok(&empty), 6 * MIN + 5);
+        assert_eq!(hub.audit_rollup_open(), 2);
+        // The agent changed state between the send and the answer (a prompt came up): that "ok" is its own row.
+        f.state(v1::AgentState::Idle);
+        f.hub
+            .audit_rollup_answered(sent_before_change, Ok(&ok()), 6 * MIN + 6);
+        let hub = &f.hub;
+        // Minute 5 closed by 6:30, minute 6 not.
+        assert_eq!(hub.flush_audit_rollup(6 * MIN + 30_000, false), 1);
+        assert_eq!(hub.flush_audit_rollup(6 * MIN + 31_000, true), 1);
+        assert_eq!(hub.audit_rollup_open(), 0);
+        let rows = Audit::new(hub.store()).list(0, None, 20).unwrap();
+        let seen: Vec<(&str, u64, &str)> = rows
+            .iter()
+            .map(|r| (r.action.as_str(), r.at_ms, r.outcome.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            vec![
+                ("TerminalInput", 6 * MIN + 3, "approval.grant_required"),
+                ("TerminalInput", 6 * MIN + 4, "node.timeout"),
+                ("TerminalInput", 6 * MIN + 5, "protocol.invalid_message"),
+                ("TerminalInput", 6 * MIN + 6, "ok"),
+                ("TerminalInput[count=3]", 5 * MIN, "ok"),
+                ("TerminalInput[count=2]", 6 * MIN, "ok"),
+            ]
+        );
+        assert_eq!(json_value(&rows[4])["count"], 3);
+        assert!(json_value(&rows[0]).get("count").is_none());
+        let report = crate::audit_chain::verify(&hub.store().lock().unwrap()).unwrap();
+        assert_eq!((report.links, report.late), (6, 0));
+        let export = dir.join("export.db");
+        hub.store().export_to(&export).unwrap();
+        let (copied, _) = crate::audit_chain::verify_file(&export, None).unwrap();
+        assert_eq!(copied.links, 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only input to an agent with nothing waiting for an answer, in a state the hub has known for 5 s, rolls up: not right after its
+    /// state changed, not while it is blocked, not while a request of its is open, never to a terminal the hub does not know, and never
+    /// another command.
+    #[test]
+    fn input_rolls_up_only_while_nothing_waits_for_an_answer() {
+        let mut f = Fixture::new(SqliteStore::open_in_memory().unwrap());
+        let t0 = 5 * MIN;
+        assert!(
+            f.candidate(&input("t-1"), t0).is_none(),
+            "first seen in this state: it may have just changed"
+        );
+        assert!(f
+            .candidate(&input("t-1"), t0 + STATE_SETTLE_MS - 1)
+            .is_none());
+        let c = f
+            .candidate(&input("t-1"), t0 + STATE_SETTLE_MS)
+            .expect("rolls up");
+        assert_eq!(
+            (
+                c.key.minute_ms,
+                c.key.agent_id.as_str(),
+                c.key.node.as_str(),
+                c.moved
+            ),
+            (5 * MIN, "a-1", "n1", f.hub.state_moved_at("n1/a-1"))
+        );
+        assert!(
+            f.candidate(&input("t-9"), t0 + 9_000).is_none(),
+            "an unknown terminal"
+        );
+        let resize = v1::CommandRequest {
+            target_node: "n1".into(),
+            command: Some(v1::command_request::Command::TerminalResize(
+                v1::TerminalResize {
+                    terminal_id: "t-1".into(),
+                    cols: 80,
+                    rows: 24,
+                },
+            )),
+            ..Default::default()
+        };
+        assert!(
+            f.candidate(&resize, t0 + 9_000).is_none(),
+            "another command"
+        );
+        f.state(v1::AgentState::Blocked);
+        assert!(
+            f.candidate(&input("t-1"), t0 + 20_000).is_none(),
+            "blocked: it waits for an answer"
+        );
+        f.state(v1::AgentState::Working);
+        assert!(
+            f.candidate(&input("t-1"), t0 + 30_000).is_none(),
+            "working again, but only just"
+        );
+        assert!(f.candidate(&input("t-1"), t0 + 36_000).is_some());
+        f.feed(Body::ApprovalRequested(v1::ApprovalRequested {
+            approval_id: "ap-1".into(),
+            agent_id: "a-1".into(),
+            action: "run_command".into(),
+            ..Default::default()
+        }));
+        assert!(
+            f.candidate(&input("t-1"), t0 + 40_000).is_none(),
+            "a request of its is open"
+        );
+    }
+
+    /// K14 (hot path: terminal input): what one input costs the hub's audit before (a `sent` row, then its outcome) and after (the
+    /// roll-up check and a count in memory), interleaved on one WAL file, best of 8 rounds of 2000; `threads` clients at once. Run by
+    /// hand: `cargo test --release -p agora-hub --lib rollup_tests::input_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn input_cost() {
+        let dir = std::env::temp_dir().join(format!("agora-rollup-cost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = Fixture::new(SqliteStore::open(&dir.join("hub.db")).unwrap());
+        let req = input("t-1");
+        let t0 = 10 * MIN;
+        let _ = f.candidate(&req, t0);
+        let target = Target::of_agent("n1", "a-1", "");
+        for threads in [1usize, 2, 4] {
+            let (mut before, mut after) = (f64::MAX, f64::MAX);
+            for round in 0..8u64 {
+                let t = std::time::Instant::now();
+                std::thread::scope(|sc| {
+                    for _ in 0..threads {
+                        sc.spawn(|| {
+                            let audit = Audit::new(f.hub.store());
+                            for i in 0..2000u64 {
+                                let id = audit
+                                    .record_target(
+                                        "s1",
+                                        round * 10_000 + i,
+                                        "owner",
+                                        "TerminalInput",
+                                        "sent",
+                                        &target,
+                                    )
+                                    .unwrap();
+                                audit.finish(id, "ok").unwrap();
+                            }
+                        });
+                    }
+                });
+                before = before.min(t.elapsed().as_secs_f64() / (2000.0 * threads as f64) * 1e6);
+                let t = std::time::Instant::now();
+                std::thread::scope(|sc| {
+                    for _ in 0..threads {
+                        sc.spawn(|| {
+                            for i in 0..2000u64 {
+                                let now = t0 + STATE_SETTLE_MS + round * 10_000 + i;
+                                let c = f.candidate(&req, now).unwrap();
+                                f.hub.audit_rollup_answered(c, Ok(&ok()), now);
+                            }
+                        });
+                    }
+                });
+                after = after.min(t.elapsed().as_secs_f64() / (2000.0 * threads as f64) * 1e6);
+                f.hub.flush_audit_rollup(u64::MAX / 2, true);
+            }
+            println!("ROLLUP_COST {threads} client(s), per input, best of 8 x 2000 each: before {before:.1} us (sent row + outcome), after {after:.2} us (check + count)");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
