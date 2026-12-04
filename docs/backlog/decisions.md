@@ -16,6 +16,13 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   agree; an absent field keeps today's dispatch. Options: (a) approve (recommended: it is additive and the old path is unchanged);
   (b) keep Give off on local boards. Unblocks Give on node-local Review boards.
 
+- **ADR-0114 Amendment C (Proposed 2026-12-04, K20): plugins P3, a status-line segment and notices the window draws.** Two new
+  plugin permissions, neither granted by default: one short line of filtered plain text at the end of the status line (an icon from
+  an allow-list, never an alert colour), and one notice at a time above it (not modal, gone after 6 s, at most once per 30 s and 10 an
+  hour per plugin). The window draws them from checked fields only; nothing new reaches the plugin's frame; no schema change. Two
+  open questions in the ADR: may a notice name an agent (proposed: no); a mute per plugin (proposed: yes). Options: (a) approve as
+  proposed (recommended); (b) defer P3. Unblocks roadmap M5.4 P3.
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,
