@@ -565,14 +565,14 @@ impl Ruleset {
         Ok(())
     }
 
-    /// ADR-0151: after [`enter_namespaces`] the paths `/dev/shm` (and, with `terminals`, `/dev/pts` and `/dev/ptmx`) lead to new
-    /// mounts, which the rules made before the fork (for the folders those paths led to then) do not name. They are granted again by
-    /// the path that now leads to the new mounts: the folders whole, `ptmx` as a file. Only async-signal-safe calls, between the
-    /// mounts and [`Self::enforce`].
+    /// ADR-0151: after [`enter_namespaces`] the paths `/dev/shm` (with, for `terminals`, the private devpts on a folder of it) and
+    /// `/dev/ptmx` lead to new mounts, which the rules made before the fork (for what those paths led to then) do not name. They are
+    /// granted again by the path that now leads to the new mounts: `/dev/shm` whole, `ptmx` as a file. The machine's `/dev/pts` is
+    /// never granted here (F2423): such a start's rules were made without the grants that reach it, and only the agent's own terminal
+    /// is given, by its descriptor. Only async-signal-safe calls, between the mounts and [`Self::enforce`].
     pub(crate) fn allow_mounted(&self, terminals: bool) -> io::Result<()> {
         self.allow_path(c"/dev/shm", self.handled)?;
         if terminals {
-            self.allow_path(c"/dev/pts", self.handled)?;
             self.allow_path(
                 c"/dev/ptmx",
                 (READ_FILE_FS | (1 << 1) | TRUNCATE_FS) & self.handled,
@@ -5022,6 +5022,11 @@ fn shm_size() -> u64 {
     (total / 4).clamp(16 << 20, GIB)
 }
 
+/// Where an agent's own terminal space (its `devpts` instance) is mounted: a folder of its private `/dev/shm`, so the machine's
+/// `/dev/pts`, where the agent's own terminal has its name, stays as it is (F2423).
+pub(crate) const PRIVATE_PTS: &std::ffi::CStr = c"/dev/shm/.pts";
+const PRIVATE_PTMX: &std::ffi::CStr = c"/dev/shm/.pts/ptmx";
+
 /// The steps of [`enter_namespaces`], in order; the probe reports the one that failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NamespaceStep {
@@ -5048,7 +5053,7 @@ const NAMESPACE_STEPS: [NamespaceStep; 8] = [
 
 /// Enters a user and a mount namespace of its own and mounts what `plan` says: the agent's own ids mapped to themselves, every mount
 /// made private (nothing mounted here reaches the user's namespace), a tmpfs on `/dev/shm`, and with `terminals` a `devpts` instance
-/// on `/dev/pts` with `/dev/ptmx` bound to its `ptmx`. Only async-signal-safe system calls on values made before the fork, so it may
+/// on [`PRIVATE_PTS`] with `/dev/ptmx` bound to its `ptmx`. Only async-signal-safe system calls on values made before the fork, so it may
 /// run between fork and exec; it must run before Landlock, which then refuses the agent any mount of its own.
 pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceStep, i32)> {
     fn errno() -> i32 {
@@ -5095,9 +5100,15 @@ pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceSte
             return Err((NamespaceStep::Shm, errno()));
         }
         if plan.terminals {
+            // F2423: on a folder of the private /dev/shm, never on /dev/pts. The machine's /dev/pts stays visible, so the agent's own
+            // terminal (a pty of the machine's devpts, opened by the node) keeps its name there (`tty`, `ttyname`); Landlock gives no
+            // pty of it but the agent's own. New terminals come from the private `ptmx`.
+            if libc::mkdir(PRIVATE_PTS.as_ptr(), 0o755) != 0 {
+                return Err((NamespaceStep::Devpts, errno()));
+            }
             if libc::mount(
                 c"devpts".as_ptr(),
-                c"/dev/pts".as_ptr(),
+                PRIVATE_PTS.as_ptr(),
                 c"devpts".as_ptr(),
                 libc::MS_NOSUID | libc::MS_NOEXEC,
                 c"newinstance,ptmxmode=0666,mode=0620".as_ptr().cast(),
@@ -5106,7 +5117,7 @@ pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceSte
                 return Err((NamespaceStep::Devpts, errno()));
             }
             if libc::mount(
-                c"/dev/pts/ptmx".as_ptr(),
+                PRIVATE_PTMX.as_ptr(),
                 c"/dev/ptmx".as_ptr(),
                 null,
                 libc::MS_BIND,
@@ -5341,8 +5352,8 @@ mod namespace_tests {
     }
 
     /// Where the probe says yes: a child that entered the namespaces sees an empty `/dev/shm` of its own, and what it makes there
-    /// never reaches the machine's; with `terminals` its `/dev/pts` is a `devpts` of its own, holding only its `ptmx`. Skipped,
-    /// saying why, where the probe says no.
+    /// never reaches the machine's; with `terminals` it has a `devpts` of its own (on a folder of that `/dev/shm`) holding only its
+    /// `ptmx`. Skipped, saying why, where the probe says no.
     #[test]
     fn a_child_in_its_namespaces_has_a_dev_shm_and_terminals_of_its_own() {
         use std::os::unix::process::CommandExt;
@@ -5359,8 +5370,10 @@ mod namespace_tests {
         let mut cmd = std::process::Command::new("/bin/sh");
         cmd.args([
             "-c",
-            // Its own /dev/shm starts empty; its own devpts holds only its `ptmx` (the machine's lists every open terminal).
-            "test -z \"$(ls -A /dev/shm)\" && touch /dev/shm/$1 && test -e /dev/shm/$1 && test \"$(ls /dev/pts)\" = ptmx",
+            // Its own /dev/shm holds only the folder of its own devpts, which holds only its `ptmx` (the machine's lists every open
+            // terminal); the machine's /dev/pts is still there (F2423).
+            "test \"$(ls -A /dev/shm)\" = .pts && test \"$(ls /dev/shm/.pts)\" = ptmx && touch /dev/shm/$1 && test -e /dev/shm/$1 \
+             && test -d /dev/pts",
             "sh",
             &name,
         ]);

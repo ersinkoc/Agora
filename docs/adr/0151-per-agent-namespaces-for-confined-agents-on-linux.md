@@ -90,3 +90,12 @@ to say where the namespace applies.
   Ubuntu's restriction exists to prevent. `enable-namespaces` refuses (`program_writable`) unless the program and every folder above it
   are root's and closed to group and others, with no link in the path, and says how to install a root-owned copy; `agora doctor` warns
   when a profiled program later becomes writable by others, or an update moved it.
+- F2423 (agent-182's audit): with a terminal grant, a `devpts` mounted on `/dev/pts` hid the name of the agent's own terminal (a pty
+  of the machine's `devpts`), so `tty` and `ttyname` failed. The private `devpts` is now mounted on a folder of the agent's private
+  `/dev/shm` (`/dev/shm/.pts`, `/dev/ptmx` bound to its `ptmx`), and the machine's `/dev/pts` stays visible. Such an agent's rules are
+  made without the grants that reach `/dev/pts`: a private pty and a machine's pty share their device numbers (every `devpts` numbers
+  from 0 under the same major) and glibc names a pty `/dev/pts/N` wherever its `devpts` is, so a grant there would let a name meant
+  for a private pty open another terminal of the user. Only the agent's own terminal is given, by its descriptor. New terminals come
+  from `openpty`/`forkpty` (glibc 2.29 and later open the slave from the master, by no name: tmux, `script`, Python, node-pty).
+  Residual: a program that opens a new pty's slave by its name (`posix_openpt`, `ptsname`, then `open`) is refused (`EACCES`), never
+  given another terminal. A refused `unshare` starts such an agent without namespaces and without the terminal grant.

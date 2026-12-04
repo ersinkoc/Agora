@@ -717,28 +717,38 @@ pub(crate) fn start_child(
         cmd.env("TERM", "xterm-256color");
     }
     cmd.envs(config.env.iter().map(|(k, v)| (k, v)));
-    // Made before the fork: the child only applies it.
-    #[cfg(target_os = "linux")]
-    let ruleset = config
-        .sandbox
-        .as_ref()
-        .map(|sb| crate::linux::ruleset(sb, folder, config.cwd.as_deref()))
-        .transpose()?;
-    // G014: the agent's own terminal, granted by itself (no other terminal of the user is in its grants).
-    #[cfg(target_os = "linux")]
-    if let Some(r) = &ruleset {
-        r.allow_terminal(slave.as_raw_fd())?;
-    }
     // ADR-0151: a confined agent gets a user and mount namespace of its own (a private /dev/shm, and its own terminal space when a
     // grant reaches /dev/pts) where the node's probe at start said yes; elsewhere it starts as before.
     #[cfg(target_os = "linux")]
     let namespaces = config
         .sandbox
         .as_ref()
-        .filter(|_| ruleset.is_some() && crate::agent_namespaces() == crate::NamespaceSupport::Yes)
+        .filter(|_| crate::agent_namespaces() == crate::NamespaceSupport::Yes)
         .map(|sb| {
             crate::linux::NamespacePlan::new(sb.write.iter().any(|p| crate::reaches_terminals(p)))
         });
+    // Made before the fork: the child only applies it. F2423: an agent given a terminal space of its own gets no grant on the
+    // machine's /dev/pts (it stays visible, so the agent's own terminal keeps its name, and a pty of the private devpts and one of the
+    // machine's with the same number cannot be mixed up into a reach): the grants that reach it are left out of its rules.
+    #[cfg(target_os = "linux")]
+    let ruleset = config
+        .sandbox
+        .as_ref()
+        .map(|sb| {
+            if namespaces.as_ref().is_some_and(|plan| plan.terminals()) {
+                let mut narrowed = sb.clone();
+                narrowed.write.retain(|p| !crate::reaches_terminals(p));
+                crate::linux::ruleset(&narrowed, folder, config.cwd.as_deref())
+            } else {
+                crate::linux::ruleset(sb, folder, config.cwd.as_deref())
+            }
+        })
+        .transpose()?;
+    // G014: the agent's own terminal, granted by itself (no other terminal of the user is in its grants).
+    #[cfg(target_os = "linux")]
+    if let Some(r) = &ruleset {
+        r.allow_terminal(slave.as_raw_fd())?;
+    }
     cmd.stdin(Stdio::from(slave.try_clone()?));
     cmd.stdout(Stdio::from(slave.try_clone()?));
     cmd.stderr(Stdio::from(slave));

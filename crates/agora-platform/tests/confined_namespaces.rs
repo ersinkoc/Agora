@@ -14,15 +14,24 @@ use std::time::{Duration, Instant};
 
 /// Runs `script` in a confined `sh` that may write `dir` and `/dev/shm`; returns everything it printed.
 fn confined(dir: &Path, script: &str) -> String {
+    confined_with(dir, script, false)
+}
+
+/// [`confined`], with `terminals` also granting `/dev/pts` and `/dev/ptmx` (a terminal space of its own, where namespaces apply).
+fn confined_with(dir: &Path, script: &str, terminals: bool) -> String {
     let read: Vec<PathBuf> = ["/usr", "/bin", "/lib", "/lib64", "/etc", "/proc", "/dev"]
         .iter()
         .map(PathBuf::from)
         .collect();
-    let write = vec![
+    let mut write = vec![
         dir.to_path_buf(),
         PathBuf::from("/dev/shm"),
         PathBuf::from("/dev/null"),
     ];
+    if terminals {
+        write.push(PathBuf::from("/dev/pts"));
+        write.push(PathBuf::from("/dev/ptmx"));
+    }
     let mut cfg = PtyConfig::new(vec!["/bin/sh".into(), "-c".into(), script.into()]);
     cfg.sandbox = Some(Sandbox::new(read, write));
     let pty = spawn(&cfg).unwrap();
@@ -156,5 +165,80 @@ fn without_namespaces_a_confined_agent_starts_as_before() {
     let shared = Path::new("/dev/shm").join(&name);
     assert!(shared.exists(), "the machine's /dev/shm, as before");
     let _ = std::fs::remove_file(shared);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// F2423 (blackview/agent-182's proof, promoted): with a terminal grant the agent's own terminal keeps its name, as without the
+/// namespace: `tty` names it and exits 0.
+#[test]
+fn with_a_terminal_space_of_its_own_the_agents_terminal_keeps_its_name() {
+    if let Some(why) = skip() {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    let dir = scratch("tty");
+    let script = "tty; echo \"TTY-RC=$?\"; echo T-DONE";
+    let control = confined_with(&dir, script, false);
+    assert!(control.contains("TTY-RC=0"), "control: {control}");
+    let out = confined_with(&dir, script, true);
+    assert!(out.contains("T-DONE"), "{out}");
+    assert!(
+        out.contains("TTY-RC=0") && out.contains("/dev/pts/"),
+        "tty names the agent's own terminal: {out}"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// With a terminal space of its own the agent makes terminals (openpty: the slave opened from its master, not by name) that are not
+/// the machine's, and it cannot open another terminal of the machine's by name, even one that exists and is open.
+#[test]
+fn a_terminal_space_of_its_own_makes_terminals_and_reaches_no_other() {
+    if let Some(why) = skip() {
+        eprintln!("skipped: {why}");
+        return;
+    }
+    if std::process::Command::new("python3")
+        .arg("-c")
+        .arg("pass")
+        .status()
+        .map_or(true, |s| !s.success())
+    {
+        eprintln!("skipped: no python3 to call openpty with");
+        return;
+    }
+    // A terminal of the machine's, open in this process while the agent runs.
+    let (mut master, mut slave) = (0, 0);
+    // SAFETY: openpty fills two descriptors; the name, termios and window size are not asked for.
+    let r = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(r, 0, "openpty");
+    let other = std::fs::read_link(format!("/proc/self/fd/{slave}")).unwrap();
+    let dir = scratch("pts");
+    let script = format!(
+        "python3 -c 'import os; m, s = os.openpty(); print(\"NEW-TTY\" if os.isatty(s) else \"NEW-NOT-A-TTY\")'; \
+         ls /dev/shm/.pts | tr \"\\n\" \" \" | sed \"s/^/PRIVATE: /\"; echo; \
+         (exec 3<>{other}) 2>/dev/null && echo OPENED-OTHER || echo OTHER-REFUSED; echo P-DONE",
+        other = other.display()
+    );
+    let out = confined_with(&dir, &script, true);
+    // SAFETY: closes the two descriptors openpty gave.
+    unsafe {
+        libc::close(master);
+        libc::close(slave);
+    }
+    assert!(out.contains("P-DONE"), "{out}");
+    assert!(out.contains("NEW-TTY"), "a new terminal was made: {out}");
+    assert!(
+        out.contains("OTHER-REFUSED") && !out.contains("OPENED-OTHER"),
+        "{} refused: {out}",
+        other.display()
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
