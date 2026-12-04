@@ -2087,7 +2087,11 @@ mod adapter_take_up_skills {
 
     #[test]
     fn an_adapter_taken_up_restarts_with_the_skills_kept_for_it() {
-        let root = std::env::temp_dir().join(format!("agora-takeup-skills-{}", std::process::id()));
+        // The folder's real path: a restart holds the folder again only at the path the kernel gives it (`HeldFolder::open`), and
+        // macOS's temporary folder is reached through a link (`/var` is `/private/var`).
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("agora-takeup-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (work, data) = (root.join("work"), root.join("data"));
         std::fs::create_dir_all(&work).unwrap();
@@ -2157,7 +2161,8 @@ mod adapter_take_up_skills {
         };
         assert_eq!(
             lines,
-            [dir.to_str().unwrap().to_string(), "kept".to_string()]
+            [dir.to_str().unwrap().to_string(), "kept".to_string()],
+            "the restart's events: {events:?}"
         );
         assert_eq!(given.load(Ordering::SeqCst), 0, "never given anew");
         assert_eq!(
