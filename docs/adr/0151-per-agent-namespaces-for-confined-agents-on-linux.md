@@ -1,0 +1,72 @@
+# 0151. Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space
+Status: Proposed
+Date: 2026-12-04
+Proposed by gmktec/agent-2 at agent-113's request (follow-ups "`/dev/shm` is shared between confined agents" and "A private terminal
+space per confined agent", G014 option B). It changes how a confined agent is started on Linux and asks the owner for a one-time root
+step on Ubuntu, so it waits for the maintainer's decision. Nothing here may be built before then.
+
+Builds on ADR-0047 (confinement: Landlock on Linux) and G014 (the device files a confined agent may use,
+`agora_platform::SANDBOX_DEVICE_WRITES`). It changes no published message.
+
+## Context
+
+Linux confinement is Landlock alone: rules applied in the child before it runs the agent. There is no mount or user namespace. Two
+holes remain that Landlock cannot close, because its rules are paths and these resources are shared under one path:
+
+- **`/dev/shm`** (POSIX shared memory) is writable to every confined agent, since Chromium (Playwright), Python's `multiprocessing`
+  and others fail without it. Its names are flat (`/dev/shm/<name>`, no slash), so no folder of its own can be given to one agent.
+  One confined agent can read or replace another's shared-memory objects (threat model T99, `agora doctor` line
+  `confined-shared-shm`).
+- **Terminals:** a program that makes terminals of its own (`tmux`, `script`, `expect`) needs `sandbox.write = /dev/pts`, which
+  opens every terminal of the user, to read and write, to every confined agent.
+
+Both close with a mount namespace per confined agent holding a tmpfs on `/dev/shm` and a `devpts` instance of its own
+(`newinstance`, its own `/dev/ptmx`). An unprivileged process gets a mount namespace only inside a user namespace of its own.
+
+Measured on gmktec (Ubuntu 26.04, kernel 7.0, 2026-12-04): `kernel.unprivileged_userns_clone = 1` but
+`kernel.apparmor_restrict_unprivileged_userns = 1`, and `unshare -Urm` fails at "write failed /proc/self/uid_map: Operation not
+permitted". Ubuntu 24.04 and later restrict unprivileged user namespaces by default: a program gets one only under an AppArmor profile
+that allows `userns`. Debian, Fedora and Arch allow them by default.
+
+## Decision (proposed)
+
+1. **The namespace.** On Linux, before Landlock, the confined child calls `unshare(CLONE_NEWUSER | CLONE_NEWNS)`, maps its own uid
+   and gid to themselves (no root inside, so setuid programs gain nothing and execve drops the namespace's capabilities), makes `/`
+   recursively private (nothing it mounts reaches the user's namespace), mounts a tmpfs on `/dev/shm` (mode 1777, size
+   `min(1 GiB, RAM / 4)`) and, when the agent may make terminals, a `devpts` instance with `newinstance,ptmxmode=0666` on
+   `/dev/pts`, with `/dev/ptmx` bound to its `ptmx`. Then Landlock as today. The agent's own terminal (given by the node) still works:
+   it is an open descriptor, not a name in the new `/dev/pts`.
+2. **What it changes for the agent.** Its `/dev/shm` holds only what it and its children make; its `/dev/pts` holds only terminals
+   it made. `sandbox.write = /dev/pts` then opens only its own terminal space, and the doctor line about reopening every terminal
+   goes away where the namespace is in use. Lost inside the agent: setuid and file-capability programs (`sudo`, `ping`), and
+   shared memory with a process outside the agent (rare today: PipeWire and Wayland use memfd, X11 MIT-SHM uses SysV memory, not
+   `/dev/shm`). Nested containers (rootless podman) still work, up to the kernel's nesting limit.
+3. **A probe at node start, and a fallback to today.** The node forks a throwaway child that tries the namespace and both mounts, and
+   records the answer (`yes`, or why not: `userns_restricted` by AppArmor, `userns_disabled`, `max_user_namespaces`, `mount_refused`).
+   With `yes` every confined agent gets the namespace. Otherwise agents start as today (shared `/dev/shm`, `/dev/pts` only by the
+   owner's opt-in): **fail open to today's behaviour, never closed**, since refusing confined starts would leave the owner without
+   confinement at all. `agora doctor` and the machine's card say which applies and why.
+4. **Ubuntu: a one-time root step, stated honestly.** `sudo agora confinement enable-namespaces` (Linux only) writes one AppArmor profile,
+   `/etc/apparmor.d/agora`, for the installed `agora` binary's path, with `userns,` and nothing else (`flags=(unconfined)`, as
+   Ubuntu's own profiles for browsers do), and loads it (`apparmor_parser -r`). What it changes on the system: that one file and the
+   loaded profile; every other program keeps the restriction. It names the binary by path, so after `agora update` moves the binary
+   the command must run again (the doctor says so). `sudo agora confinement disable-namespaces` removes the file and unloads it. The
+   node never runs `sudo` itself and never asks for a password.
+5. **Testing.** Unit tests in `crates/agora-platform/src/linux.rs` for the probe's outcomes. Real confined children
+   (`crates/agora-platform/tests/confined_namespaces.rs`): two confined agents, one makes `/dev/shm/agora-test-*` and a terminal pair,
+   the other sees neither, and both see their own; skipped with a printed reason where the probe says no. Our Ubuntu machines can run
+   them only after step 4. So they also run in CI on a distribution that allows user namespaces (a Debian or Fedora container job,
+   started by hand like the other jobs), and on one of our machines after step 4.
+
+## Options
+
+- (a) Approve as proposed (recommended): closes both holes where the system allows it, changes nothing where it does not, and the
+  root step is opt-in and reversible.
+- (b) Approve without decision 4: namespaces only where the distribution already allows them (not stock Ubuntu).
+- (c) Keep today's behaviour and the documented residual (T99, sandbox recipes, the doctor line).
+
+## Consequences
+
+Platform code in `linux.rs` only (the probe, the child's setup before Landlock), a doctor line and card text, the Linux-only
+`agora confinement` command with its AppArmor profile, the tests above, a CI job, and the threat model and sandbox recipes updated
+to say where the namespace applies.
