@@ -357,6 +357,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer can run one; tests stay synthetic). If one can, one remedy is for the node to check the screen again while it types.
 - A download install needs `/bin/cp` or `/usr/bin/cp` (`agora-platform` `unix.rs` `copy_in_child`, F2451). A system with neither
   (NixOS) fails with NotFound. Fallback: `posix_spawn` of the node's own copier. Low; no fix now (agent-113, 2026-12-04).
+- **A divergent event ends the node's link with no code** ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md), S5,
+  2026-12-04). When the hub holds another event at a node's (producer, seq), the store's error ends the link and is only written to the
+  hub's log (`node link ended: … store: divergent event …`). The node sees a dropped connection, redials and sends the same event again,
+  forever, and the person is told nothing. The hub should answer with a stable error code that the node shows in its status and the
+  doctor, and then the node should hold off. That needs a protocol decision, since an error frame on the uplink may be a schema matter.
+  No path on `main` reaches the divergence today (the audit's R0).
 
 ## Windows (**win**)
 
