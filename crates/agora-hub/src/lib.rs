@@ -34,6 +34,7 @@ pub mod metrics_token;
 pub mod names;
 pub mod notifier;
 pub mod notify;
+pub mod opening;
 pub mod pairing;
 pub mod pairing_net;
 pub mod passkey;

@@ -444,6 +444,12 @@ impl ProxyHandle {
         }
     }
 
+    /// The trust rules as last loaded, without waiting and without a refresh (K16: the accept loop never awaits a file). `None` while
+    /// a refresh holds them; the caller keeps what it saw before.
+    pub fn cached(&self) -> Option<Option<Arc<ProxyTrust>>> {
+        self.cache.try_lock().ok().map(|c| c.trust.clone())
+    }
+
     /// Requests await a due refresh so they use its trust rules. A damaged file keeps the last good settings, and a
     /// hub starting with a damaged file trusts no proxy. Removing the file turns trust off.
     pub async fn current(&self) -> std::io::Result<Option<Arc<ProxyTrust>>> {

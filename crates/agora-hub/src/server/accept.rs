@@ -1,6 +1,7 @@
 //! Accepting connections: enrollment, unauthenticated peers, the WebSocket upgrade and the listen loop.
 
 use super::*;
+use crate::opening::Slot;
 
 /// An unauthenticated peer: one `EnrollRequest`, one answer. The code is single use, short lived and rate limited
 /// ([`Lockout`], shared by all connections); a refusal never says whether the code was wrong or expired.
@@ -104,11 +105,26 @@ where
 /// [`serve_unauthenticated_with`] where the first frame must arrive within `first_frame`: a peer that says nothing is dropped as a
 /// silent node is (ADR-0070, audit F880).
 pub(super) async fn serve_unauthenticated_within<S>(
+    conn: Conn<S>,
+    token: Option<&str>,
+    state: &ServerState,
+    pairing: Option<crate::pairing_net::PairPeer>,
+    first_frame: Duration,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    serve_unauthenticated_counted(conn, token, state, pairing, first_frame, Slot::untracked()).await
+}
+
+/// [`serve_unauthenticated_within`] holding the connection's `slot` among those still opening (K16) until its token proves it.
+async fn serve_unauthenticated_counted<S>(
     mut conn: Conn<S>,
     token: Option<&str>,
     state: &ServerState,
     pairing: Option<crate::pairing_net::PairPeer>,
     first_frame: Duration,
+    slot: Slot,
 ) -> Result<(), ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -154,6 +170,8 @@ where
             }
         }
         (STREAM_EVENTS, kinds::SUBSCRIBE) if token.is_some_and(|t| state.auth.check(t)) => {
+            // K16: a window that proved itself is no longer opening, and its address is signed in.
+            slot.proved(now_ms());
             // The token was good when the connection opened; an expired or revoked session must not keep a live one.
             let token = token.unwrap_or_default();
             let role = || state.auth.access(token);
@@ -174,7 +192,16 @@ pub async fn handle_connection(
     tcp: tokio::net::TcpStream,
     tls: Option<tokio_rustls::TlsAcceptor>,
 ) {
-    let _ = handle(&state, tcp, tls, None).await;
+    let peer = tcp.peer_addr().ok().map(|a| a.ip());
+    let proxy = match state.sessions.as_deref().and_then(|s| s.proxy()) {
+        Some(p) => p.current().await.ok().flatten(),
+        None => None,
+    };
+    let trusted = peer.is_some_and(|ip| proxy.is_some_and(|t| t.trusts_peer(ip)));
+    let Ok(slot) = state.hub.opening_gate().try_open(peer, now_ms(), trusted) else {
+        return;
+    };
+    let _ = handle(&state, tcp, tls, None, slot).await;
 }
 
 /// `leaf_hash` is the hash of the certificate `tls` presents, when the caller knows it (a [`crate::tls::TlsSlot`] does).
@@ -183,19 +210,35 @@ pub(super) async fn handle(
     tcp: tokio::net::TcpStream,
     tls: Option<tokio_rustls::TlsAcceptor>,
     leaf_hash: Option<[u8; 32]>,
+    slot: Slot,
 ) -> Result<(), ServeError> {
-    handle_within(state, tcp, tls, leaf_hash, NODE_SILENCE).await
+    handle_counted(state, tcp, tls, leaf_hash, NODE_SILENCE, slot).await
 }
 
-/// [`handle`] where each step of opening a connection (the TLS handshake, the request head, the WebSocket upgrade, an
-/// unauthenticated peer's first frame) must be done within `opening`; a peer that stalls in any of them is dropped as a silent
-/// node is (ADR-0070, audit F880). The conversation after that keeps its own deadlines.
+/// Tests: [`handle_counted`] with a slot that counts nothing.
+#[cfg(test)]
 pub(super) async fn handle_within(
     state: &ServerState,
     tcp: tokio::net::TcpStream,
     tls: Option<tokio_rustls::TlsAcceptor>,
     leaf_hash: Option<[u8; 32]>,
     opening: Duration,
+) -> Result<(), ServeError> {
+    handle_counted(state, tcp, tls, leaf_hash, opening, Slot::untracked()).await
+}
+
+/// [`handle`] where each step of opening a connection (the TLS handshake, the request head, the WebSocket upgrade, an
+/// unauthenticated peer's first frame) must be done within `opening`; a peer that stalls in any of them is dropped as a silent
+/// node is (ADR-0070, audit F880). The conversation after that keeps its own deadlines. The connection holds `slot` among those
+/// still opening (K16) until a node's certificate is admitted or a window's token proves it (its address then signed in), or until
+/// it ends.
+async fn handle_counted(
+    state: &ServerState,
+    tcp: tokio::net::TcpStream,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    leaf_hash: Option<[u8; 32]>,
+    opening: Duration,
+    slot: Slot,
 ) -> Result<(), ServeError> {
     // Who is on the other end: a sign-in from another machine needs the screen password (ADR-0067), the hub's own does not.
     let peer = tcp.peer_addr().ok().map(|a| a.ip());
@@ -205,7 +248,8 @@ pub(super) async fn handle_within(
             return Ok(());
         };
         let (conn, token) = upgrade(tcp, opening).await?;
-        return serve_unauthenticated_within(conn, token.as_deref(), state, None, opening).await;
+        return serve_unauthenticated_counted(conn, token.as_deref(), state, None, opening, slot)
+            .await;
     };
     let stream = tokio::time::timeout(opening, acceptor.accept(tcp))
         .await
@@ -246,6 +290,8 @@ pub(super) async fn handle_within(
                     Error::new(ErrorCode::AuthDeviceRevoked).with("device_id", id.node_id.as_str()),
                 ));
             }
+            // K16: an admitted machine is no longer opening, and its address is signed in.
+            slot.proved(now_ms());
             // ADR-0085: the first connection with a certificate starts the week after which the machine's older certificates are revoked.
             // Failing to record it must not stop a machine that is allowed in.
             if let Err(e) = Enrollment::new(state.hub.store()).note_connected(
@@ -316,7 +362,10 @@ pub(super) async fn handle_within(
             )
             .await
         }
-        None => serve_unauthenticated_within(conn, token.as_deref(), state, pairing, opening).await,
+        None => {
+            serve_unauthenticated_counted(conn, token.as_deref(), state, pairing, opening, slot)
+                .await
+        }
     }
 }
 
@@ -505,6 +554,14 @@ pub(super) async fn accept_connections(
     tls: impl Fn() -> Chosen,
 ) {
     let mut retry = ACCEPT_RETRY_FIRST;
+    let gate = Arc::clone(state.hub.opening_gate());
+    // K16: the proxies the owner trusts speak for many visitors and are never counted. The loop reads their rules as last loaded
+    // (requests keep them fresh) and never waits on the file; they are loaded once here first.
+    let proxies = state.sessions.as_deref().and_then(|s| s.proxy());
+    let mut trust = match proxies {
+        Some(p) => p.current().await.ok().flatten(),
+        None => None,
+    };
     loop {
         // Audit F2061: a failed accept is not the listener's end: the process out of file descriptors for a moment (a flood of
         // connections), or a connection that failed before it was taken (accept(2) says to retry those). Ending here dropped the
@@ -533,6 +590,23 @@ pub(super) async fn accept_connections(
                 continue;
             }
         };
+        // K16: an address with too many connections still opening is closed at once, before TLS or a task (the owner's loopback, a
+        // trusted proxy and signed-in addresses are never counted). The lock is held for one map lookup, never across an await.
+        let peer = tcp.peer_addr().ok().map(|a| a.ip());
+        if let Some(now) = proxies.and_then(|p| p.cached()) {
+            trust = now;
+        }
+        let trusted = peer.is_some_and(|ip| trust.as_ref().is_some_and(|t| t.trusts_peer(ip)));
+        let slot = match gate.try_open(peer, now_ms(), trusted) {
+            Ok(slot) => slot,
+            Err(refused) => {
+                if let Some(line) = refused.log_line() {
+                    crate::log_line!("{line}");
+                }
+                drop(tcp);
+                continue;
+            }
+        };
         // Small frames (a keystroke, an echo) must leave at once: without this, Nagle's algorithm plus the peer's delayed
         // ACK holds one back for up to 40 ms.
         let _ = tcp.set_nodelay(true);
@@ -542,7 +616,7 @@ pub(super) async fn accept_connections(
         };
         let state = Arc::clone(&state);
         tokio::spawn(async move {
-            let _ = handle(&state, tcp, acceptor, leaf_hash).await;
+            let _ = handle(&state, tcp, acceptor, leaf_hash, slot).await;
         });
     }
 }
@@ -589,3 +663,7 @@ mod previous_ca_tests {
         assert!(!admits(&hub, &inconsistent, Some(&previous), 3));
     }
 }
+
+#[cfg(test)]
+#[path = "opening_cap_tests.rs"]
+mod opening_cap_tests;

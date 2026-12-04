@@ -289,6 +289,8 @@ pub struct Hub {
     router: std::sync::Arc<crate::router::Router>,
     /// ADR-0088 Amendment A: the preview origins (ports, tickets, tokens, relayed connections).
     previews: std::sync::Arc<crate::preview_net::PreviewNet>,
+    /// K16: the connections still opening, per address, counted at the accept loop.
+    opening: Arc<crate::opening::OpeningGate>,
     /// ADR-0108: the forgets owed to each node, kept in the store.
     forgets: Arc<crate::forgets::Forgets>,
     /// ADR-0086 step 4 (t-947 4d): what the attached standbys hold, for what waits for them.
@@ -500,6 +502,7 @@ impl Hub {
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
             recording_later: std::sync::atomic::AtomicBool::new(false),
             previews,
+            opening: Arc::new(crate::opening::OpeningGate::default()),
             router,
             releases: std::sync::OnceLock::new(),
             local_node: std::sync::OnceLock::new(),
@@ -757,6 +760,18 @@ impl Hub {
     /// The nodes streaming a release binary now.
     pub fn release_fetches(&self) -> &Arc<crate::releases::Fetching> {
         &self.release_fetches
+    }
+
+    /// K16: the count of connections still opening, per address.
+    pub fn opening_gate(&self) -> &Arc<crate::opening::OpeningGate> {
+        &self.opening
+    }
+
+    /// K16 tests: a gate with other limits (their peers are all loopback, which the hub's own never counts).
+    #[cfg(test)]
+    pub(crate) fn with_opening_gate(mut self, gate: crate::opening::OpeningGate) -> Self {
+        self.opening = Arc::new(gate);
+        self
     }
 
     /// ADR-0088 Amendment A: the preview origins.
