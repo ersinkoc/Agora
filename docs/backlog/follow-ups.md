@@ -9,13 +9,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 ## Bugs and design gaps
 
 - **F2401 (medium): a hub restored from an older export continues a standby's diverged copy** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04).
-  (i) The standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is refused at its first new
-  link. Owner: agora-86, after F2400. (ii) A last-event hash in `ReplicaHello`: a schema change, **waiting for the Proposed ADR-0086
-  amendment** (drafted by agora-86, for the maintainer).
+  (i) is built (057f6a487): the standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is
+  refused at its first new link. Left: a diverged hub that wrote events but no audit link; (ii) the last-event hash in `ReplicaHello`,
+  a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f).
 - **F2403 (medium): the takeover's lag check says 0 behind for a connected standby that is behind** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md),
   2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
   head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
-  so). Left: (a) the hub's head on the stream, a schema change, **waiting for the Proposed ADR-0086 amendment**; the flag then goes.
+  so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
 - **Replication-state test can time out under parallel load** (F2402 gate, 2026-12-04). On Blackview, `the_replication_state_follows_what_the_attached_standby_holds` timed out once in the default hub suite and passed in isolation and in the four-thread hub suite.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
