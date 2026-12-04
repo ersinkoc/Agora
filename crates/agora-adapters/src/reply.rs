@@ -105,6 +105,9 @@ pub fn last_reply_in_tail<S: AsRef<str>>(
     prefix_missing: bool,
 ) -> ReplyState {
     let mut parts: Vec<String> = Vec::new();
+    // The joined length of `parts` (with their separators). Once it is past the cap the rest of the turn's text is not kept: the reply
+    // is cut there anyway, so a turn of tens of MiB holds the reply and one line, not every part and then their join (F2416).
+    let mut joined = 0usize;
     let mut at_ms = None;
     let mut seen_person = false;
     for line in lines {
@@ -120,6 +123,7 @@ pub fn last_reply_in_tail<S: AsRef<str>>(
             if person_turn(&record, role, content, spec) {
                 seen_person = true;
                 parts.clear();
+                joined = 0;
                 at_ms = None;
             }
         } else if role == spec.agent && (!prefix_missing || seen_person) {
@@ -128,7 +132,11 @@ pub fn last_reply_in_tail<S: AsRef<str>>(
                 .into_iter()
                 .filter(|t| !t.trim().is_empty())
             {
-                parts.push(t.trim_end().to_string());
+                if joined <= MAX_REPLY_BYTES {
+                    let t = t.trim_end();
+                    joined += t.len() + if parts.is_empty() { 0 } else { 2 };
+                    parts.push(t.to_string());
+                }
                 added = true;
             }
             if added && !spec.time.is_empty() {

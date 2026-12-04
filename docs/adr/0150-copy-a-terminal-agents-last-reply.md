@@ -5,7 +5,7 @@ Proposed by agent-86 for GitHub #1263 (the maintainer's), step B of board task t
 manifest section, so it waits for the maintainer's decision. Nothing here may be built before then.
 
 Builds on ADR-0042 and ADR-0091 (the node reads a terminal agent's own session file for usage), ADR-0060 (it finds which file is the
-agent's), ADR-0100 (who may watch a terminal) and the OSC 52 offer card of step A (`docs/security/threat-model.md` T106). It changes
+agent's), ADR-0049 (who may watch an agent: the projects a member or viewer was granted, `crates/agora-hub/src/scope.rs`) and the OSC 52 offer card of step A (`docs/security/threat-model.md` T106). It changes
 no published message.
 
 ## Context
@@ -36,7 +36,7 @@ id) and gets back the text of the agent's last reply: the assistant text after t
 calls or tool output, at most 256 KiB (cut at the end with a mark), or a stable code when there is none (`agent.no_reply`) or the kind
 has no `[reply.file]` (`agent.reply_unsupported`). The window shows it in step A's card (whole text, line count, the shell warning) and
 copies it only on Copy.
-- Who may: whoever may watch the agent's terminal (`TerminalSubscribe` scope, ADR-0100). It is text they could already read on screen.
+- Who may: whoever may watch the agent's terminal (the granted projects of ADR-0049's scope, the same check as `TerminalSubscribe`). It is text they could already read on screen.
 - Where it goes: node to window through the hub, like terminal bytes, never stored on the hub and never in the event store; the hub's
   audit records that it was read (who, which agent), not the text.
 - What it is: untrusted text written by a model. It is never typed anywhere, and the card refuses what step A refuses (controls other
