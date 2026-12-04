@@ -183,6 +183,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             bound_quota_time(&ev, now_ms())
         };
         let payload = rewritten.as_deref().unwrap_or(payload);
+        let before_resync = self
+            .resync_at_ms
+            .map(|_| self.store.acked(&self.producer))
+            .transpose()?;
         let appended = match self.resync_at_ms {
             Some(at) => self
                 .store
@@ -213,9 +217,13 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                     to_seq,
                 }
             }
-            Append::Duplicate => Ingest::Duplicate {
-                acked: self.store.acked(&self.producer)?,
-            },
+            Append::Duplicate => {
+                let acked = self.store.acked(&self.producer)?;
+                if before_resync.is_some_and(|before| ev.seq > before && acked >= ev.seq) {
+                    self.resync_at_ms = None;
+                }
+                Ingest::Duplicate { acked }
+            }
             Append::Gap { expected } => Ingest::Gap { expected },
         };
         if ignored
@@ -558,6 +566,56 @@ pub(crate) mod tests {
             s.event(&event("n", 2)).unwrap(),
             Ingest::Applied { acked: 2, pos: 2 }
         );
+    }
+
+    fn store_after_a_lagging_watermark() -> SqliteStore {
+        let store = SqliteStore::open_in_memory().unwrap();
+        for seq in 1..=2 {
+            store.append("n", seq, 1, &event("n", seq)).unwrap();
+        }
+        store
+            .lock()
+            .unwrap()
+            .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn resent_event_with_identical_bytes_repairs_the_watermark_without_reapplying() {
+        let (store, sup) = (store_after_a_lagging_watermark(), support());
+        let mut session = ready(&store, &sup, "n");
+        let before = store.events_after(0, 10).unwrap();
+        session.snapshot_required(77).unwrap();
+        assert_eq!(
+            session.event(&event("n", 2)).unwrap(),
+            Ingest::Duplicate { acked: 2 }
+        );
+        assert_eq!(store.events_after(0, 10).unwrap(), before);
+        assert!(store.resyncs().unwrap().is_empty());
+        assert_eq!(
+            session.event(&event("n", 4)).unwrap(),
+            Ingest::Gap { expected: 3 }
+        );
+        assert_eq!(
+            session.event(&event("n", 3)).unwrap(),
+            Ingest::Applied { acked: 3, pos: 3 }
+        );
+    }
+
+    #[test]
+    fn resent_event_with_different_bytes_preserves_the_log_and_watermark() {
+        let (store, sup) = (store_after_a_lagging_watermark(), support());
+        let mut session = ready(&store, &sup, "n");
+        let before = store.events_after(0, 10).unwrap();
+        let mut changed = Event::decode(event("n", 2).as_slice()).unwrap();
+        changed.at_ms += 1;
+        let Err(SessionError::Store(error)) = session.event(&changed.encode_to_vec()) else {
+            panic!("the conflicting event must be refused");
+        };
+        assert!(error.0.contains("divergent event at n/2"));
+        assert_eq!(store.events_after(0, 10).unwrap(), before);
+        assert_eq!(store.acked("n").unwrap(), 1);
     }
 
     #[test]

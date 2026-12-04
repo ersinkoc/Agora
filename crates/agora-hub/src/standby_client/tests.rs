@@ -951,6 +951,43 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
         Some(3),
         "a higher one raises it only as far as the copy's events"
     );
+    // Take over before the events for the next round are copied. The new hub asks for the first missing sequence.
+    {
+        use crate::session::{Ingest, NodeSession};
+        let imported = dir.0.join("takeover.db");
+        crate::store::copy_for_import(
+            &dir.0.join("c").join(crate::standby_copy::COPY_FILE),
+            &imported,
+        )
+        .unwrap();
+        let active = crate::store::SqliteStore::open(&imported).unwrap();
+        let support = Support {
+            generations: vec![1],
+            capabilities: Vec::new(),
+            required: Vec::new(),
+        };
+        let mut resumed = NodeSession::new(&active, "n1", &support);
+        resumed
+            .hello(
+                &v1::Hello {
+                    role: v1::Role::Node as i32,
+                    protocol_generations: vec![1],
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(resumed.resume(&v1::Resume::default()).unwrap().from_seq, 4);
+        let payload = |pos, seq| event(pos, "n1", seq).event.unwrap().encode_to_vec();
+        assert_eq!(
+            resumed.event(&payload(4, 3)).unwrap(),
+            Ingest::Duplicate { acked: 3 }
+        );
+        assert_eq!(
+            resumed.event(&payload(5, 4)).unwrap(),
+            Ingest::Applied { acked: 4, pos: 5 }
+        );
+    }
     assert_eq!(
         copy.events(&events((4..=9).map(|s| event(s + 1, "n1", s)).collect()))
             .unwrap(),

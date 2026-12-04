@@ -16,7 +16,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 pub enum Append {
     /// Stored; `pos` is its position in the global log (1, 2, 3, …).
     Applied { pos: u64 },
-    /// Already applied earlier; nothing changed. The producer may drop it.
+    /// Already applied earlier. The producer may drop it.
     Duplicate,
     /// Not the next event from this producer; `expected` is the one the hub is waiting for.
     Gap { expected: u64 },
@@ -780,13 +780,39 @@ impl SqliteStore {
                 expected: to_u64(expected),
             });
         }
-        // Only a real jump is a resync; the next number is an ordinary append even right after `SnapshotRequired`.
-        let skipped = resync_at_ms.filter(|_| seq_i != expected);
-        tx.execute(
+        let insertion = tx.execute(
             "INSERT INTO events (producer, seq, at_ms, payload) VALUES (?1, ?2, ?3, ?4)",
             params![producer, seq_i, at_i, payload],
-        )?;
-        let pos = to_u64(tx.last_insert_rowid());
+        );
+        let pos = match insertion {
+            Ok(_) => Some(to_u64(tx.last_insert_rowid())),
+            Err(error)
+                if error.sqlite_error().is_some_and(|e| {
+                    e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                }) =>
+            {
+                // A stale watermark can ask for an event already in the log. Repair it only after comparing the stored bytes.
+                let identical: Option<bool> = tx
+                    .query_row(
+                        "SELECT payload = ?3 FROM events WHERE producer = ?1 AND seq = ?2",
+                        params![producer, seq_i, payload],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match identical {
+                    Some(true) => None,
+                    Some(false) => {
+                        return Err(StoreError(format!(
+                            "divergent event at {producer}/{seq}: {error}"
+                        )));
+                    }
+                    None => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        // A newly stored jump records loss. A resend leaves the event and resync records as stored.
+        let skipped = resync_at_ms.filter(|_| seq_i != expected && pos.is_some());
         tx.execute(
             "INSERT INTO producers (producer, last_seq) VALUES (?1, ?2)
              ON CONFLICT(producer) DO UPDATE SET last_seq = excluded.last_seq",
@@ -799,13 +825,14 @@ impl SqliteStore {
             )?;
         }
         tx.commit()?;
-        Ok(match skipped {
-            Some(_) => Append::Resynced {
+        Ok(match (pos, skipped) {
+            (None, _) => Append::Duplicate,
+            (Some(pos), Some(_)) => Append::Resynced {
                 pos,
                 from_seq: to_u64(expected),
                 to_seq: seq - 1,
             },
-            None => Append::Applied { pos },
+            (Some(pos), None) => Append::Applied { pos },
         })
     }
 
