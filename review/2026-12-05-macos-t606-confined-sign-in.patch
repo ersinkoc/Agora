@@ -1,0 +1,307 @@
+diff --git a/apps/web/src/net/startRefusal.test.ts b/apps/web/src/net/startRefusal.test.ts
+index c0d60a1f4..15edf2495 100644
+--- a/apps/web/src/net/startRefusal.test.ts
++++ b/apps/web/src/net/startRefusal.test.ts
+@@ -1,7 +1,8 @@
+ import { beforeEach, describe, expect, it } from 'vitest';
+ import { setLanguage, t } from '../i18n';
+ import { noticeKey } from './chat';
+-import { ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
++import { opensSignInCard } from './signIn';
++import { ROLE_REFUSAL, SIGN_IN_CONFINED, refusalCode, startRefusalKey } from './startRefusal';
+ 
+ describe('a refused start and an adapter that ended (#902, #903)', () => {
+   beforeEach(() => setLanguage('en'));
+@@ -56,3 +57,24 @@ describe('a start the hub refused for the person\'s role, not for a device (#104
+     expect(t('start-role')).not.toContain('device');
+   });
+ });
++
++describe('a start refused for a sign-in the confined agent cannot do there (T16)', () => {
++  const machine = { online: true, capabilities: ['agent.sign_in.v1'] };
++  const refused = (how: string) => ({ code: 'agent.sign_in_required', params: { methods: 'Browser', how, command: '' } });
++  it('is worded in the start window, never sent to a card that would not come', () => {
++    expect(refusalCode(refused('confined'), 'AgentLaunch')).toBe(SIGN_IN_CONFINED);
++    expect(opensSignInCard(SIGN_IN_CONFINED, machine, true)).toBe(false);
++    expect(startRefusalKey(SIGN_IN_CONFINED)).toBe('start-sign-in-confined');
++    for (const lang of ['en', 'tr']) {
++      setLanguage(lang);
++      expect(t('start-sign-in-confined'), lang).not.toBe('start-sign-in-confined');
++    }
++  });
++  it('leaves any other sign-in refusal to the card, as before', () => {
++    for (const how of ['agent', 'terminal', '']) {
++      const code = refusalCode(refused(how), 'AgentLaunch');
++      expect(code).toBe('agent.sign_in_required');
++      expect(opensSignInCard(code, machine, true)).toBe(true);
++    }
++  });
++});
+diff --git a/apps/web/src/net/startRefusal.ts b/apps/web/src/net/startRefusal.ts
+index 355f2cfb8..c65b85bcd 100644
+--- a/apps/web/src/net/startRefusal.ts
++++ b/apps/web/src/net/startRefusal.ts
+@@ -11,6 +11,8 @@ const KEYS: Record<string, string> = {
+   'node.resource_limit': 'start-limit',
+   // t-591/t-606: an ACP agent nobody signed in, on a machine that cannot sign it in from the window (one that can opens its card).
+   'agent.sign_in_required': 'start-needs-sign-in',
++  // T16: one that signs in only through a browser, which it cannot open there while confined: no card comes (`SIGN_IN_CONFINED`).
++  'sign-in-confined': 'start-sign-in-confined',
+   // A machine that limits this device to other projects (ADR-0049 T1c); the hub's refusal for the person's role is `ROLE_REFUSAL`.
+   'auth.forbidden': 'start-directory-forbidden',
+   role: 'start-role',
+@@ -20,15 +22,21 @@ const KEYS: Record<string, string> = {
+  * projects (ADR-0049): a viewer, or a member outside their projects. Places that keep only a code word it for the person, not a device. */
+ export const ROLE_REFUSAL = 'role';
+ 
++/** The window's own reason for `agent.sign_in_required` with `how = confined`: the machine keeps no sign-in for it (T16: every method
++ * the agent offers opens a browser, which a confined agent cannot open there), so the start window says why instead of waiting for a
++ * card that never comes. */
++export const SIGN_IN_CONFINED = 'sign-in-confined';
++
+ /**
+  * A refusal's code as the window keeps it, for `command` (its schema name, `AgentLaunch`). The hub refuses a person's command with
+  * `auth.forbidden` naming that schema name in `action`; a machine that limits this device to other projects names its own action
+- * (`directory`, `grant.create`, `approval.resolve`). So `auth.forbidden` naming `command` becomes `ROLE_REFUSAL`, and anything else
+- * keeps its code (#1044).
++ * (`directory`, `grant.create`, `approval.resolve`). So `auth.forbidden` naming `command` becomes `ROLE_REFUSAL`, a sign-in refused as
++ * confined becomes `SIGN_IN_CONFINED`, and anything else keeps its code (#1044).
+  */
+ export function refusalCode(e: unknown, command: string): string | undefined {
+   if (typeof e !== 'object' || e === null) return undefined;
+   const { code, params } = e as { code?: string; params?: Record<string, string> };
++  if (code === 'agent.sign_in_required' && params?.how === 'confined') return SIGN_IN_CONFINED;
+   return code === 'auth.forbidden' && params?.action === command ? ROLE_REFUSAL : code;
+ }
+ 
+diff --git a/crates/agora-node/src/sign_ins.rs b/crates/agora-node/src/sign_ins.rs
+index 9e2ab63dd..32f15b099 100644
+--- a/crates/agora-node/src/sign_ins.rs
++++ b/crates/agora-node/src/sign_ins.rs
+@@ -183,6 +183,34 @@ pub fn announced(methods: &[AuthMethod]) -> Vec<SignInMethod> {
+     usable(methods).into_iter().map(|(m, _)| m).collect()
+ }
+ 
++/// What a start refused for its sign-in hands on ([`plan`]).
++#[derive(Debug, PartialEq)]
++pub enum Plan {
++    /// Keep the start for these methods (as before: [`SignIns::keep`] still announces only the [`usable`] ones).
++    Keep(Vec<AuthMethod>),
++    /// Its agent runs confined where a confined process cannot open a browser, and every method this node could announce signs the
++    /// agent in through one (an agent method): nothing is kept, and the refusal says so (`how = confined`), never a card that would
++    /// wait for a sign-in that cannot finish.
++    Confined,
++}
++
++/// T16: an agent method (`authenticate`) runs in the agent's ACP bridge under the start's confinement ([`crate::supervisor::SignInRun`])
++/// and signs in through a browser the agent opens itself. Where a confined process cannot open one (`opens_urls` false:
++/// `agora_platform::CONFINED_OPENS_URLS`, macOS, whose profile denies `lsopen`), a `confined` agent keeps only its terminal methods: their
++/// program prints the address or code in a terminal of the owner's, who opens it. Unconfined, or where a confined process opens URLs,
++/// every method is kept.
++pub fn plan(methods: Vec<AuthMethod>, confined: bool, opens_urls: bool) -> Plan {
++    if !confined || opens_urls {
++        return Plan::Keep(methods);
++    }
++    let terminal: Vec<AuthMethod> = methods.iter().filter(|m| m.terminal).cloned().collect();
++    if usable(&terminal).is_empty() && !usable(&methods).is_empty() {
++        Plan::Confined
++    } else {
++        Plan::Keep(terminal)
++    }
++}
++
+ /// SHA-256 of a method's signed bytes (`agora-agent-sign-in-method-v1`).
+ pub fn method_hash(m: &SignInMethod) -> Vec<u8> {
+     ring::digest::digest(
+@@ -413,6 +441,43 @@ mod tests {
+         }
+     }
+ 
++    /// T16: a confined agent where a confined process cannot open a browser (macOS) keeps only its terminal methods; with none, the start
++    /// is refused as confined and nothing waits. Unconfined, or where a confined process opens URLs (Linux, Windows), nothing changes.
++    #[test]
++    fn a_confined_agent_that_cannot_open_a_browser_keeps_only_its_terminal_methods() {
++        let both = vec![method("browser", false), method("t", true)];
++        let agent_only = vec![method("browser", false), method("key", false)];
++        // Confined on macOS.
++        assert_eq!(
++            plan(both.clone(), true, false),
++            Plan::Keep(vec![method("t", true)])
++        );
++        assert_eq!(plan(agent_only.clone(), true, false), Plan::Confined);
++        // A terminal method this node would not announce (a variable it does not let a sign-in set) leaves nothing either.
++        let mut bad = method("t", true);
++        bad.env = vec![("PATH".into(), "/x".into())];
++        assert_eq!(
++            plan(vec![method("browser", false), bad], true, false),
++            Plan::Confined
++        );
++        // Nothing this node could announce at all: as before (kept for nothing, so nothing waits), not blamed on confinement.
++        assert_eq!(
++            plan(vec![method("", false)], true, false),
++            Plan::Keep(vec![])
++        );
++        // Unconfined, or where a confined process opens URLs: every method, unchanged.
++        for (confined, opens) in [(false, false), (false, true), (true, true)] {
++            assert_eq!(
++                plan(both.clone(), confined, opens),
++                Plan::Keep(both.clone())
++            );
++            assert_eq!(
++                plan(agent_only.clone(), confined, opens),
++                Plan::Keep(agent_only.clone())
++            );
++        }
++    }
++
+     #[test]
+     fn only_methods_with_plain_text_are_announced_and_never_a_value() {
+         let mut odd = method("odd", false);
+diff --git a/crates/agora-node/src/supervisor/launch.rs b/crates/agora-node/src/supervisor/launch.rs
+index 1845ccbd0..9b2b77312 100644
+--- a/crates/agora-node/src/supervisor/launch.rs
++++ b/crates/agora-node/src/supervisor/launch.rs
+@@ -140,10 +140,22 @@ pub(super) fn launch_adapter(
+                     AdapterEvent::AuthRequired { methods } => Some(methods),
+                     _ => None,
+                 }) {
+-                    Some(methods) => SupervisorError::SignInRequired {
+-                        agent: agent.clone(),
+-                        params,
++                    // T16: a confined agent that cannot open a browser keeps only its terminal methods; with none, the refusal
++                    // says why (`how = confined`) and nothing is kept for a sign-in that could not finish.
++                    Some(methods) => match crate::sign_ins::plan(
+                         methods,
++                        confinement == Confinement::Confined,
++                        agora_platform::CONFINED_OPENS_URLS,
++                    ) {
++                        crate::sign_ins::Plan::Keep(methods) => SupervisorError::SignInRequired {
++                            agent: agent.clone(),
++                            params,
++                            methods,
++                        },
++                        crate::sign_ins::Plan::Confined => SupervisorError::Adapter {
++                            code: "agent.sign_in_required",
++                            params: confined_sign_in(params),
++                        },
+                     },
+                     None => SupervisorError::Adapter {
+                         code: "agent.sign_in_required",
+@@ -158,6 +170,16 @@ pub(super) fn launch_adapter(
+     }
+ }
+ 
++/// T16: the refusal's parameters for a confined agent with no sign-in method it can run: `how` says `confined`, and no command is shown
++/// (the bridge names one only for a terminal method, and none was offered).
++fn confined_sign_in(params: Vec<(&'static str, String)>) -> Vec<(&'static str, String)> {
++    params
++        .into_iter()
++        .filter(|(k, _)| *k != "how" && *k != "command")
++        .chain([("how", "confined".to_string()), ("command", String::new())])
++        .collect()
++}
++
+ /// The first time a structured agent is started by the node itself because the holder speaks only link version 1 (built before
+ /// ADR-0093): one log line with a stable code, so that a person reading the log can see why a node restart ends such agents.
+ pub(super) fn log_old_holder_once(holder_pid: u32) {
+@@ -552,3 +574,22 @@ pub(super) fn adapter_config(
+         sandbox,
+     })
+ }
++
++#[cfg(test)]
++mod tests {
++    /// T16: a confined agent with no sign-in method it can run is refused saying so: `how` is `confined`, no command is shown, and the
++    /// methods the agent offers are still named.
++    #[test]
++    fn a_confined_sign_in_refusal_says_confined_and_shows_no_command() {
++        let p = super::confined_sign_in(vec![
++            ("methods", "Browser, API key".into()),
++            ("how", "agent".into()),
++            ("command", "fake --login".into()),
++        ]);
++        let get = |k: &str| p.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
++        assert_eq!(get("methods"), Some("Browser, API key"));
++        assert_eq!(get("how"), Some("confined"));
++        assert_eq!(get("command"), Some(""));
++        assert_eq!(p.len(), 3);
++    }
++}
+diff --git a/crates/agora-platform/src/lib.rs b/crates/agora-platform/src/lib.rs
+index 20e9fc9b3..f00dca61d 100644
+--- a/crates/agora-platform/src/lib.rs
++++ b/crates/agora-platform/src/lib.rs
+@@ -2187,6 +2187,11 @@ pub const CONTROL_TOKEN_REQUIRED: bool = cfg!(target_os = "linux");
+ /// instead of a `cfg`.
+ pub const PROTECTED_PATHS_BY_REFUSAL: bool = cfg!(target_os = "linux");
+ 
++/// T16: whether a confined process can have the system open a URL (a browser) for it. Not on macOS, whose Seatbelt profile denies
++/// `lsopen`, so a confined agent's own browser sign-in cannot work there (the node offers only terminal sign-in methods then, t-606).
++/// Linux and Windows do not close it. Callers use this instead of a `cfg`.
++pub const CONFINED_OPENS_URLS: bool = !cfg!(target_os = "macos");
++
+ /// ADR-0133 decision 4: the system's own `curl`, looked for in fixed places only (never through `PATH`, which an agent's tool may
+ /// have extended with a project's folders): `/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin` on Unix, the system folder on
+ /// Windows. `None` when it is in none of them.
+diff --git a/crates/agora-platform/src/macos.rs b/crates/agora-platform/src/macos.rs
+index 901df95f1..847024307 100644
+--- a/crates/agora-platform/src/macos.rs
++++ b/crates/agora-platform/src/macos.rs
+@@ -1759,6 +1759,8 @@ mod sandbox_tests {
+             text.contains("42"),
+             "AppleScript in its own process: {text}\n{p}"
+         );
++        // What the node reads to offer a confined agent only its terminal sign-in methods (t-606), checked where it is built.
++        const { assert!(!crate::CONFINED_OPENS_URLS) };
+     }
+ 
+     #[test]
+diff --git a/docs/design/acp-authenticate.md b/docs/design/acp-authenticate.md
+index ad56a7a74..7dd1fb83a 100644
+--- a/docs/design/acp-authenticate.md
++++ b/docs/design/acp-authenticate.md
+@@ -158,6 +158,12 @@ Vectors from an independent implementation, as for `agent-install-v1`.
+   method's arguments appended as separate argv entries, its env applied, the same account variables (ADR-0134) and the same confinement
+   profile as the agent's launch, in the project folder, in a terminal of its own (`signin-agent-N`), never the agent's terminal: a
+   prompt, a dispatched task or a first message cannot reach it. Exit 0: the start is tried once again; anything else: `FAILED`.
++- **A confined agent that cannot open a browser** (T16, built 2026-12-04): an agent method runs under the start's confinement, and
++  the agent opens its browser itself. Where a confined process cannot open a URL (`agora_platform::CONFINED_OPENS_URLS` false:
++  macOS, whose Seatbelt profile denies `lsopen`), a confined agent's start keeps only its terminal methods, whose program prints the
++  address or code in the owner's terminal (`sign_ins::plan`). When none is left, nothing is kept and the refusal says why
++  (`agent.sign_in_required` with `how = confined`, no command). The window then words it in the start window
++  (`start-sign-in-confined`) and does not wait for a card. Unconfined agents, and Linux and Windows, are unchanged.
+ - **One sign-in at a time** per pending id (`agent.sign_in.busy`).
+ - **Error codes (added)**: `agent.sign_in.not_pending` (no such pending sign-in, or it ended), `agent.sign_in.method_unknown`,
+   `agent.sign_in.approval_mismatch` (the hash differs from the method announced), `agent.sign_in.busy`; signature, nonce, expiry and
+diff --git a/locales/en/errors.ftl b/locales/en/errors.ftl
+index c50083a2d..1a68119cc 100644
+--- a/locales/en/errors.ftl
++++ b/locales/en/errors.ftl
+@@ -59,6 +59,7 @@ agent-sandbox_unavailable = This machine is set to confine agents ({ $level }),
+ agent-not_authenticated = { $kind } is not signed in on machine { $node_id }.
+ agent-sign_in_required = This agent needs signing in on this machine before it can start ({ $methods }). { $how ->
+         [terminal] Run { $command } in a terminal on this machine to sign it in, then start it again.
++        [confined] It signs in through a browser, which it cannot open on this machine while it is confined to its folder. Sign it in with the agent's own login in a terminal on this machine, as its documentation says, then start it again.
+        *[other] Sign in with the agent's own login on this machine, as its documentation says, then start it again.
+     }
+ agent-sign_in-not_pending = Nothing waits to be signed in as { $agent_id } on this machine any more: start the agent again.
+diff --git a/locales/tr/errors.ftl b/locales/tr/errors.ftl
+index 948bf973d..4abe2bc03 100644
+--- a/locales/tr/errors.ftl
++++ b/locales/tr/errors.ftl
+@@ -58,6 +58,7 @@ agent-sandbox_unavailable = Bu makine ajanları kısıtlayacak şekilde ayarlı
+ agent-not_authenticated = { $kind }, { $node_id } makinesinde giriş yapmamış.
+ agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum açılması gerekiyor ({ $methods }). { $how ->
+         [terminal] Oturum açmak için bu makinede bir terminalde { $command } komutunu çalıştırın, sonra ajanı yeniden başlatın.
++        [confined] Ajan bir tarayıcıyla oturum açıyor, ama bu makinede klasörüyle sınırlıyken tarayıcı açamıyor. Bu makinede bir terminalde ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
+        *[other] Bu makinede ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
+     }
+ agent-sign_in-not_pending = Bu makinede artık { $agent_id } olarak oturum açılmayı bekleyen bir şey yok: ajanı yeniden başlatın.
+diff --git a/changelog.d/macos-confined-sign-in-terminal-only.md b/changelog.d/macos-confined-sign-in-terminal-only.md
+new file mode 100644
+index 000000000..f8e08dea7
+--- /dev/null
++++ b/changelog.d/macos-confined-sign-in-terminal-only.md
+@@ -0,0 +1,2 @@
++- macOS: an agent confined to its folder that needs signing in is offered only its terminal sign-in methods, since it cannot open a
++  browser there. When it has none, the start window says why, instead of waiting for a sign-in card that never comes (T16, t-606).
