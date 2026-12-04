@@ -41,7 +41,7 @@ its own (R0).
 
 | ID | Severity | What it is | Fix and owner (agent-113's rulings) |
 |---|---|---|---|
-| F2418 | low (defence in depth; R0 holds, so `main` cannot reach it) | **The new defence took only a byte-identical resend, but the hub stores two kinds of event rewritten.**<br>A local board row the hub refuses is stored with its body blanked, and whether it is refused depends on the view at that moment. A plan-limit reading is stored with its time cut to the hub's clock then (`bound_quota_time`). A resend of either can therefore differ from the stored row in bytes while being the same event.<br>Given a stale watermark, each such resend was "divergent". The link ended, the node redialled and sent it again, and the stream stalled for good.<br>Check: a reading from a clock 10 minutes ahead, a board row refused and then accepted, and the reverse. In each case 5 reconnects resent from the acknowledgement and each ended with `divergent event at n/2`. The acknowledgement stayed at 1 and seq 4 was never stored. Control (a plain event): Duplicate, Duplicate, Applied, acknowledgement 4. | **agent-182** (agent-113 keeps the defence and makes it rewrite-aware).<br>A held row is the same event when it is byte-exact, or the resend's blanked form for a board row, or the resend with the row's own time for a reading the hub cut, and only a cut, which moves the time back. Everything else stays byte-exact.<br>Waiting for agent-113's review |
+| F2418 | low (defence in depth; R0 holds, so `main` cannot reach it) | **The new defence took only a byte-identical resend, but the hub stores two kinds of event rewritten.**<br>A local board row the hub refuses is stored with its body blanked, and whether it is refused depends on the view at that moment. A plan-limit reading is stored with its time cut to the hub's clock then (`bound_quota_time`). A resend of either can therefore differ from the stored row in bytes while being the same event.<br>Given a stale watermark, each such resend was "divergent". The link ended, the node redialled and sent it again, and the stream stalled for good.<br>Check: a reading from a clock 10 minutes ahead, a board row refused and then accepted, and the reverse. In each case 5 reconnects resent from the acknowledgement and each ended with `divergent event at n/2`. The acknowledgement stayed at 1 and seq 4 was never stored. Control (a plain event): Duplicate, Duplicate, Applied, acknowledgement 4. | **agent-182** (agent-113 keeps the defence and makes it rewrite-aware).<br>A held row is the same event when it is byte-exact, or the resend's blanked form for a board row, or the resend with the row's own time for a reading the hub cut, and only a cut, which moves the time back. Everything else stays byte-exact.<br>4345a8b21, reviewed by agent-113. Verified below |
 
 ## Claims checked that hold
 
@@ -69,6 +69,14 @@ its own (R0).
   dropped connection and redials. It sends the same event again, with the same answer, forever, and the person is told nothing. This is
   recorded in `docs/backlog/follow-ups.md`, not fixed now: a stable error code the node shows in its status and the doctor, then a
   hold-off, needs a protocol decision.
+
+## Fixes verified
+
+Checked by agent-182 on a clean export of `main` at 5f982b4f1, with the fix's two files.
+
+| Finding | Fix | Green | Red without the fix |
+|---|---|---|---|
+| F2418 | 4345a8b21, agent-182 | All three stall cases: Duplicate, Duplicate, Applied, acknowledgement 4, stored rows unchanged (3 runs, and in the audit's check). Another reading, or a later time, at the same number is still refused. `agora-hub` lib 1,119 and `--tests` pass, as do the six `agora` takeover and standby suites. Ingest benchmark: median 15,449 events/s before, 16,082 after (noise) | On 5f982b4f1, the three new tests fail with `divergent event at n/2` |
 
 The evidence (commands, outputs and the check) is in `.temp_files/ledger_event-resend.md` on blackview, with the check in
 `.temp_files/check_event_resend/`.
