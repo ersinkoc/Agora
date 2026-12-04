@@ -81,6 +81,23 @@ pub struct Scope {
     approvals: BTreeMap<String, String>,
     /// The folder each checkout (`checkout:<key>`) and workspace (`workspace:<key>`) was reported in, with its machine and project.
     folders: BTreeMap<String, Folder>,
+    /// ADR-0049 Amendment B addendum (t-945): the window asked for the shared boards of its projects (`Subscribe.scoped_shared_boards`):
+    /// they are in its cut and its stream, projected ([`Self::cut_shared_boards`], [`Self::project_board_event`]).
+    shared_boards: bool,
+}
+
+/// ADR-0049 Amendment B addendum: the project of a shared-board event a scoped window that opted in may get, projected; `None` for
+/// every other body. Only these are ever projected; any other board body stays out of such a window.
+fn board_project(body: &Body) -> Option<&str> {
+    match body {
+        Body::TaskChanged(e) => Some(&e.project_id),
+        Body::TaskReviewChanged(e) => Some(&e.project_id),
+        Body::TaskReviewEnabled(e) => Some(&e.project_id),
+        Body::TaskParentLinked(e) => Some(&e.project_id),
+        Body::TaskAnchorChanged(e) => Some(&e.project_id),
+        Body::TaskFieldsChanged(e) => Some(&e.project_id),
+        _ => None,
+    }
 }
 
 /// A project's folder on one machine, as that machine reported it (ADR-0049 Amendment A).
@@ -183,6 +200,134 @@ impl Scope {
             }
         }
         s
+    }
+
+    /// ADR-0049 Amendment B addendum (t-945): this window asked for the shared boards of the projects it holds on any machine
+    /// (`Subscribe.scoped_shared_boards`). It gives no command permission.
+    pub fn with_shared_boards(mut self) -> Self {
+        self.shared_boards = true;
+        self
+    }
+
+    /// Whether `agent` (a hub-wide `<node>/<agent>` key) runs where the person holds `project`; an empty id is no agent.
+    fn board_agent_visible(&self, agent: &str, project: &str) -> bool {
+        !agent.is_empty() && self.shared_agent_visible(agent, project)
+    }
+
+    /// ADR-0049 Amendment B point 2: a task's owner, its anchor (the agent and its context), the agent that gave it back (with its
+    /// reason) and a report's reporter, each left out when that agent runs where the person does not hold the project, independently of
+    /// one another. A hidden owner marks the task held (`owner_hidden`). Pickup facts are the owner's (ADR-0131).
+    fn redact_task(&self, task: &mut crate::projection::TaskView) {
+        let project = task.project_id.clone();
+        if !task.owner.is_empty() && !self.board_agent_visible(&task.owner, &project) {
+            task.owner.clear();
+            task.owner_hidden = true;
+        }
+        if task
+            .anchor
+            .as_ref()
+            .is_some_and(|a| !self.board_agent_visible(&a.agent_id, &project))
+        {
+            task.anchor = None;
+        }
+        if let Some(fields) = &mut task.fields {
+            self.redact_fields(fields, &project);
+        }
+        task.pickup_eligible = false;
+        task.picked_up = None;
+    }
+
+    /// The give-back's agent and its reason, when that agent is out of sight. `created_by` is a person (the hub's user id), kept.
+    fn redact_fields(&self, fields: &mut v1::TaskFields, project: &str) {
+        if !fields.released_by.is_empty() && !self.board_agent_visible(&fields.released_by, project)
+        {
+            fields.released_by.clear();
+            fields.release_reason.clear();
+        }
+    }
+
+    /// A report's reporter, when out of sight (its report stays behind `TaskReviewRead`'s own rule). The reviewer is a person, kept.
+    fn redact_review(&self, review: &mut v1::TaskReview, project: &str) {
+        if !self.board_agent_visible(&review.reporting_agent_id, project) {
+            review.reporting_agent_id.clear();
+        }
+    }
+
+    /// ADR-0049 Amendment B addendum: the shared boards of a window that opted in: every hub-board task (never a legacy row) of a
+    /// project the person holds on some machine, each redacted ([`Self::redact_task`]), with its review metadata and the projects
+    /// whose review is on.
+    fn cut_shared_boards(&self, view: &View, out: &mut View) {
+        for (key, task) in &view.tasks {
+            if task.legacy_writer.is_some() || !self.has_shared_project(&task.project_id) {
+                continue;
+            }
+            let mut task = task.clone();
+            self.redact_task(&mut task);
+            if let Some(review) = view.task_reviews.get(key) {
+                let mut review = review.clone();
+                self.redact_review(&mut review, &task.project_id);
+                out.task_reviews.insert(key.clone(), review);
+            }
+            out.tasks.insert(key.clone(), task);
+        }
+        out.review_projects = view
+            .review_projects
+            .iter()
+            .filter(|p| self.has_shared_project(p))
+            .cloned()
+            .collect();
+    }
+
+    /// Whether a window that opted in gets this shared-board event: written by the hub, of a project the person holds somewhere.
+    fn board_admitted(&self, producer: &str, body: &Body) -> bool {
+        self.shared_boards
+            && producer == crate::ca::RESERVED_HUB_ID
+            && board_project(body).is_some_and(|p| self.has_shared_project(p))
+    }
+
+    /// ADR-0049 Amendment B addendum: a shared-board event as a window that opted in gets it ([`Self::admit`] let it through):
+    /// redacted as the snapshot's rows are, the owner's absence said with `owner_redacted`. `None` for a body it does not project:
+    /// such an event is dropped for this window, never passed as it is.
+    pub fn project_board_event(&self, ev: &Event) -> Option<Event> {
+        let mut ev = ev.clone();
+        match ev.body.as_mut()? {
+            Body::TaskChanged(e) => {
+                if !e.claimed_by_agent_id.is_empty()
+                    && !self.board_agent_visible(&e.claimed_by_agent_id, &e.project_id)
+                {
+                    e.claimed_by_agent_id.clear();
+                    e.owner_redacted = true;
+                }
+            }
+            Body::TaskAnchorChanged(e) => {
+                if e.anchor
+                    .as_ref()
+                    .is_some_and(|a| !self.board_agent_visible(&a.agent_id, &e.project_id))
+                {
+                    e.anchor = None;
+                }
+            }
+            Body::TaskFieldsChanged(e) => {
+                let project = e.project_id.clone();
+                if let Some(fields) = &mut e.fields {
+                    self.redact_fields(fields, &project);
+                }
+            }
+            Body::TaskReviewChanged(e) => {
+                let project = e.project_id.clone();
+                if let Some(review) = &mut e.review {
+                    self.redact_review(review, &project);
+                }
+            }
+            Body::TaskReviewEnabled(_) | Body::TaskParentLinked(_) => {}
+            _ => return None,
+        }
+        Some(ev)
+    }
+
+    /// Whether `ev` is a shared-board event a window that opted in gets only through [`Self::project_board_event`].
+    pub fn is_board_event(ev: &Event) -> bool {
+        ev.body.as_ref().is_some_and(|b| board_project(b).is_some())
     }
 
     /// Remembers (or, for a known key, replaces) where a checkout or workspace is.
@@ -308,6 +453,9 @@ impl Scope {
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
         out.messages = std::sync::Arc::new(view.messages.cut(|p| self.projects.contains(p)));
+        if self.shared_boards {
+            self.cut_shared_boards(view, &mut out);
+        }
         out
     }
 
@@ -440,15 +588,17 @@ impl Scope {
             }
             Body::LeaseGranted(e) => self.agent_visible(node, &e.agent_id),
             Body::LeaseReleased(e) => self.agent_visible(node, &e.agent_id),
-            // Shared board events and snapshot rows stay hidden. Scoped reads go through TaskRead or TaskReviewRead with a project grant.
+            // ADR-0049 Amendment B addendum (t-945): a window that opted in gets these of the projects it holds somewhere, projected
+            // at its boundary (`project_board_event`); any other window none (scoped reads go through TaskRead or TaskReviewRead).
             Body::TaskChanged(_)
-            | Body::LegacyTaskRetired(_)
-            | Body::TaskHandoffDeliveryChanged(_)
             | Body::TaskReviewChanged(_)
             | Body::TaskReviewEnabled(_)
             | Body::TaskParentLinked(_)
             | Body::TaskAnchorChanged(_)
-            | Body::TaskFieldsChanged(_)
+            | Body::TaskFieldsChanged(_) => self.board_admitted(node, body),
+            // The rest of the board stays the owner's: a legacy row's retirement, handoff deliveries and history.
+            Body::LegacyTaskRetired(_)
+            | Body::TaskHandoffDeliveryChanged(_)
             | Body::TaskHistoryRecorded(_)
             // ADR-0130: the owner's notices for now (a member's read with its access checked per page is a later step).
             | Body::ProjectNoticesChanged(_)
@@ -717,6 +867,287 @@ mod tests {
             granted.iter().map(ToString::to_string).collect(),
             &View::default(),
         )
+    }
+
+    /// ADR-0049 Amendment B addendum (t-945): a hub task row, as the hub's `TaskChanged` makes it.
+    fn hub_task(id: &str, owner: &str) -> Event {
+        ev(
+            crate::ca::RESERVED_HUB_ID,
+            Body::TaskChanged(v1::TaskChanged {
+                task_id: id.into(),
+                project_id: "p".into(),
+                title: format!("title of {id}"),
+                claimed_by_agent_id: owner.into(),
+                done: false,
+                owner_redacted: false,
+            }),
+        )
+    }
+
+    fn anchor(agent: &str) -> v1::TaskAnchor {
+        v1::TaskAnchor {
+            agent_id: agent.into(),
+            captured_at_ms: 5,
+            context: Some(v1::TaskOwnerContext {
+                branch: format!("branch-of-{agent}"),
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn released(by: &str, reason: &str) -> v1::TaskFields {
+        v1::TaskFields {
+            released_by: by.into(),
+            release_reason: reason.into(),
+            created_by: "person-1".into(),
+            labels: vec!["qa".into()],
+            ..Default::default()
+        }
+    }
+
+    /// Project `p` shared by machines `alpha` and `beta`: `t-1` held on alpha, `t-2` held on beta (given back once on beta, its report
+    /// by beta's agent), `t-3` open and last given back on alpha, and a legacy row alpha wrote itself.
+    fn shared_board() -> View {
+        let mut v = View::default();
+        for e in [
+            hub_task("t-1", "alpha/a"),
+            hub_task("t-2", "beta/b"),
+            hub_task("t-3", ""),
+            ev(
+                "alpha",
+                Body::TaskChanged(v1::TaskChanged {
+                    task_id: "t-9".into(),
+                    project_id: "p".into(),
+                    title: "legacy".into(),
+                    claimed_by_agent_id: "a".into(),
+                    done: false,
+                    owner_redacted: false,
+                }),
+            ),
+        ] {
+            v.apply(&e);
+        }
+        let t1 = v.tasks.get_mut("p/t-1").unwrap();
+        t1.anchor = Some(anchor("alpha/a"));
+        t1.pickup_eligible = true;
+        let t2 = v.tasks.get_mut("p/t-2").unwrap();
+        t2.anchor = Some(anchor("beta/b"));
+        t2.fields = Some(released("beta/b", "the build is red"));
+        v.tasks.get_mut("p/t-3").unwrap().fields = Some(released("alpha/a", "blocked"));
+        v.review_projects.insert("p".into());
+        v.task_reviews.insert(
+            "p/t-2".into(),
+            v1::TaskReview {
+                report_revision: 1,
+                reporting_agent_id: "beta/b".into(),
+                reviewer_id: "person-1".into(),
+                ..Default::default()
+            },
+        );
+        v
+    }
+
+    /// ADR-0049 Amendment B addendum: a scoped window that opted in gets the shared board of a project it holds on any machine; a task
+    /// held where it does not hold the project keeps its title and status with its owner, anchor, give-back and reporter left out
+    /// (each by its own agent) and `owner_hidden` set. A window that did not opt in, or holds no machine of the project, gets none; one
+    /// that holds every machine sees every owner.
+    #[test]
+    fn a_window_that_opted_in_gets_its_projects_shared_board_with_hidden_agents_left_out() {
+        let view = shared_board();
+        let cut = scope(&["alpha/p"]).with_shared_boards().filter_view(&view);
+        let keys: Vec<&str> = cut.tasks.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["p/t-1", "p/t-2", "p/t-3"], "no legacy row");
+        let t1 = &cut.tasks["p/t-1"];
+        assert_eq!((t1.owner.as_str(), t1.owner_hidden), ("alpha/a", false));
+        assert_eq!(t1.anchor, Some(anchor("alpha/a")));
+        assert!(!t1.pickup_eligible, "pickup is the owner's");
+        let t2 = &cut.tasks["p/t-2"];
+        assert_eq!(
+            (t2.owner.as_str(), t2.owner_hidden, t2.title.as_str()),
+            ("", true, "title of t-2")
+        );
+        assert_eq!(t2.anchor, None);
+        let f2 = t2.fields.as_ref().unwrap();
+        assert_eq!(
+            (f2.released_by.as_str(), f2.release_reason.as_str()),
+            ("", "")
+        );
+        assert_eq!(
+            (f2.created_by.as_str(), f2.labels.clone()),
+            ("person-1", vec!["qa".to_string()])
+        );
+        let t3 = &cut.tasks["p/t-3"];
+        assert_eq!(
+            (t3.owner.as_str(), t3.owner_hidden),
+            ("", false),
+            "open, not hidden"
+        );
+        assert_eq!(t3.fields.as_ref().unwrap().released_by, "alpha/a");
+        let review = &cut.task_reviews["p/t-2"];
+        assert_eq!(
+            (
+                review.reporting_agent_id.as_str(),
+                review.reviewer_id.as_str()
+            ),
+            ("", "person-1")
+        );
+        assert!(cut.review_projects.contains("p"));
+        // The hub's own view is untouched.
+        assert_eq!(view.tasks["p/t-2"].owner, "beta/b");
+
+        for (granted, opted) in [
+            (&["alpha/p"][..], false),
+            (&["alpha/q"][..], true),
+            (&["gamma/p"][..], false),
+        ] {
+            let s = scope(granted);
+            let s = if opted { s.with_shared_boards() } else { s };
+            let cut = s.filter_view(&view);
+            assert!(
+                cut.tasks.is_empty() && cut.task_reviews.is_empty(),
+                "{granted:?} {opted}"
+            );
+        }
+        let both = scope(&["alpha/p", "beta/p"])
+            .with_shared_boards()
+            .filter_view(&view);
+        assert_eq!(
+            (
+                both.tasks["p/t-2"].owner.as_str(),
+                both.tasks["p/t-2"].owner_hidden
+            ),
+            ("beta/b", false)
+        );
+        assert_eq!(both.task_reviews["p/t-2"].reporting_agent_id, "beta/b");
+    }
+
+    /// ADR-0049 Amendment B addendum: a window that opted in is let the hub's shared-board events of its projects through, each
+    /// projected as the snapshot's rows are; a body the projection does not know is dropped, never passed as it is. Without the opt-in,
+    /// from a node, or for a project it does not hold, none is let through.
+    #[test]
+    fn shared_board_events_are_projected_for_a_window_that_opted_in_and_any_other_body_is_dropped()
+    {
+        let hub = crate::ca::RESERVED_HUB_ID;
+        let mut s = scope(&["alpha/p"]).with_shared_boards();
+        let changed = |owner: &str| hub_task("t-1", owner);
+        // A claim moving from a visible agent to a hidden one.
+        for (owner, shown, redacted) in [
+            ("alpha/a", "alpha/a", false),
+            ("beta/b", "", true),
+            ("", "", false),
+        ] {
+            assert!(s.admit(&changed(owner)));
+            let Some(Body::TaskChanged(e)) =
+                s.project_board_event(&changed(owner)).and_then(|e| e.body)
+            else {
+                panic!("projected");
+            };
+            assert_eq!(
+                (e.claimed_by_agent_id.as_str(), e.owner_redacted),
+                (shown, redacted),
+                "{owner}"
+            );
+        }
+        let anchored = |agent: &str| {
+            ev(
+                hub,
+                Body::TaskAnchorChanged(v1::TaskAnchorChanged {
+                    project_id: "p".into(),
+                    task_id: "t-1".into(),
+                    anchor: Some(anchor(agent)),
+                }),
+            )
+        };
+        let anchor_of = |e: Option<Event>| match e.and_then(|e| e.body) {
+            Some(Body::TaskAnchorChanged(c)) => c.anchor,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            anchor_of(s.project_board_event(&anchored("alpha/a"))),
+            Some(anchor("alpha/a"))
+        );
+        assert_eq!(anchor_of(s.project_board_event(&anchored("beta/b"))), None);
+        let fields = ev(
+            hub,
+            Body::TaskFieldsChanged(v1::TaskFieldsChanged {
+                project_id: "p".into(),
+                task_id: "t-2".into(),
+                fields: Some(released("beta/b", "the build is red")),
+                purged: false,
+            }),
+        );
+        let Some(Body::TaskFieldsChanged(f)) = s.project_board_event(&fields).and_then(|e| e.body)
+        else {
+            panic!()
+        };
+        let f = f.fields.unwrap();
+        assert_eq!(
+            (
+                f.released_by.as_str(),
+                f.release_reason.as_str(),
+                f.created_by.as_str()
+            ),
+            ("", "", "person-1")
+        );
+        let review = ev(
+            hub,
+            Body::TaskReviewChanged(v1::TaskReviewChanged {
+                project_id: "p".into(),
+                task_id: "t-2".into(),
+                review: Some(v1::TaskReview {
+                    reporting_agent_id: "beta/b".into(),
+                    ..Default::default()
+                }),
+            }),
+        );
+        let Some(Body::TaskReviewChanged(r)) = s.project_board_event(&review).and_then(|e| e.body)
+        else {
+            panic!()
+        };
+        assert_eq!(r.review.unwrap().reporting_agent_id, "");
+        let linked = ev(
+            hub,
+            Body::TaskParentLinked(v1::TaskParentLinked {
+                project_id: "p".into(),
+                task_id: "t-2".into(),
+                parent_task_id: "t-1".into(),
+            }),
+        );
+        assert_eq!(s.project_board_event(&linked).as_ref(), Some(&linked));
+
+        // A body outside the projection's list: dropped (even one `admit` lets through on its own terms).
+        let history = ev(
+            hub,
+            Body::TaskHistoryRecorded(v1::TaskHistoryRecorded::default()),
+        );
+        let started = agent("alpha", "a", "p");
+        assert!(s.project_board_event(&history).is_none());
+        assert!(s.project_board_event(&started).is_none());
+        assert!(!Scope::is_board_event(&history) && !Scope::is_board_event(&started));
+        assert!(Scope::is_board_event(&linked));
+
+        // Not let through: without the opt-in, from a node, another project, or the rest of the board.
+        assert!(!scope(&["alpha/p"]).admit(&changed("alpha/a")));
+        assert!(!s.admit(&ev(
+            "alpha",
+            Body::TaskChanged(v1::TaskChanged {
+                task_id: "t-1".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            })
+        )));
+        assert!(!scope(&["alpha/q"])
+            .with_shared_boards()
+            .admit(&changed("alpha/a")));
+        assert!(!s.admit(&history));
+        assert!(!s.admit(&ev(hub, Body::TaskPickedUp(v1::TaskPickedUp::default()))));
+        assert!(!s.admit(&ev(
+            hub,
+            Body::TaskPickupEligible(v1::TaskPickupEligible {
+                project_id: "p".into(),
+                ..Default::default()
+            })
+        )));
     }
 
     /// ADR-0086 step 4 (t-947 4d-4): how the standby machine follows is the owner's to see, as its grant is: a member's window, even one

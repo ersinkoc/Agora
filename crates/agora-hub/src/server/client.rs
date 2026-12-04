@@ -537,7 +537,8 @@ fn fitted_window_snapshot(
         anchor: None,
         local_board_node_id: String::new(),
         fields: None,
-        owner_redacted: false,
+        // ADR-0049 Amendment B addendum: only a scoped window's cut has it set.
+        owner_redacted: t.owner_hidden,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {
@@ -807,16 +808,24 @@ async fn send_window_snapshot<S>(
     view: &View,
     pos: u64,
     hub_local: Option<&str>,
-    local_review_boards: bool,
+    sub: &v1::Subscribe,
     legacy_tasks: &mut LegacyTasks,
 ) -> Result<Option<crate::scope::Scope>, ServeError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let scope = current
-        .projects
-        .as_ref()
-        .map(|projects| crate::scope::Scope::from_view(projects.clone(), view));
+    let (local_review_boards, scoped_shared_boards) =
+        (sub.local_review_boards, sub.scoped_shared_boards);
+    // ADR-0049 Amendment B addendum (t-945): a scoped window that opted in gets its projects' shared boards, projected; the flag
+    // means nothing to an unscoped window.
+    let scope = current.projects.as_ref().map(|projects| {
+        let scope = crate::scope::Scope::from_view(projects.clone(), view);
+        if scoped_shared_boards {
+            scope.with_shared_boards()
+        } else {
+            scope
+        }
+    });
     let cut = scope.as_ref().map(|scope| scope.filter_view(view));
     let owner = current.role == crate::users::Role::Owner;
     let scoped_view = cut.as_ref().unwrap_or(view);
@@ -1174,7 +1183,7 @@ where
             &view,
             pos,
             hub_local.as_deref(),
-            sub.local_review_boards,
+            &sub,
             &mut legacy_tasks,
         )
         .await?;
@@ -1256,6 +1265,19 @@ where
                         continue;
                     }
                     if scope.as_mut().is_none_or(|s| s.admit(&d.event)) {
+                        // ADR-0049 Amendment B addendum: a shared-board event reaches a scoped window (one that opted in, the only
+                        // kind `admit` lets one through to) projected, or not at all; never as the hub stored it.
+                        let projected;
+                        let d = match scope.as_ref() {
+                            Some(s) if crate::scope::Scope::is_board_event(&d.event) => {
+                                let Some(event) = s.project_board_event(&d.event) else {
+                                    continue;
+                                };
+                                projected = crate::hub::Delivered { pos: d.pos, event };
+                                &projected
+                            }
+                            _ => &d,
+                        };
                         let adoption = match &d.event.body {
                             Some(v1::event::Body::LocalTaskBoardChanged(change)) => hub
                                 .local_board_adopted_after(
@@ -1288,7 +1310,7 @@ where
                         send_window_event(
                             &mut conn,
                             hub,
-                            &d,
+                            d,
                             &current,
                             sub.local_review_boards,
                             &mut legacy_tasks,
@@ -1318,7 +1340,7 @@ where
                 &view,
                 pos,
                 hub_local.as_deref(),
-                sub.local_review_boards,
+                &sub,
                 &mut legacy_tasks,
             )
             .await?;
@@ -1980,5 +2002,56 @@ mod standby_snapshot_tests {
         hub.replication().hold_for_test("laptop", None);
         let live = with_live_standbys(view, &hub);
         assert_eq!(shown(&live, true), (v1::StandbyFollowing::NotConnected, 0));
+    }
+}
+
+/// ADR-0049 Amendment B addendum (t-945): a task left out of a scoped window's snapshot (too big to go inline) follows it as a
+/// synthesized `TaskChanged` that carries the cut's hidden owner as `owner_redacted`, never the owner.
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod scoped_board_overflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_task_that_overflows_a_scoped_snapshot_keeps_its_hidden_owner_hidden() {
+        let mut view = View::default();
+        for (id, owner) in [("t-1", "beta/b"), ("t-2", "alpha/a")] {
+            view.apply(&v1::Event {
+                producer_id: crate::ca::RESERVED_HUB_ID.into(),
+                seq: 1,
+                at_ms: 1,
+                body: Some(v1::event::Body::TaskChanged(v1::TaskChanged {
+                    task_id: id.into(),
+                    project_id: "p".into(),
+                    title: "x".repeat(MAX_INLINE_ITEM),
+                    claimed_by_agent_id: owner.into(),
+                    done: false,
+                    owner_redacted: false,
+                })),
+            });
+        }
+        let cut = crate::scope::Scope::from_view(["alpha/p".into()].into(), &view)
+            .with_shared_boards()
+            .filter_view(&view);
+        let (snapshot, overflow) = fitted_window_snapshot(&cut, 9, true, None, true);
+        assert!(snapshot.tasks.is_empty(), "both are over the inline bound");
+        let changed: Vec<(String, String, bool)> = overflow
+            .iter()
+            .filter_map(|e| match &e.body {
+                Some(v1::event::Body::TaskChanged(c)) => Some((
+                    c.task_id.clone(),
+                    c.claimed_by_agent_id.clone(),
+                    c.owner_redacted,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            changed,
+            [
+                ("t-1".to_string(), String::new(), true),
+                ("t-2".to_string(), "alpha/a".to_string(), false)
+            ]
+        );
     }
 }

@@ -151,3 +151,11 @@ routing. A separate boolean keeps the identity field available solely for a real
 
 After approval, add wire fixtures for the three fields and verify that older payloads decode with false defaults. Check open,
 visible-owner and hidden-owner cards across snapshots, replay and live updates, including a change from visible to hidden owner.
+
+**Built (hub, t-945, 2026-12-04).** The schema and fixtures are on main (cf15a90ee). The hub projects the board for a scoped window
+that sets `scoped_shared_boards`: `Scope::cut_shared_boards` adds the hub-board tasks of every project the person holds on some
+machine to its cut (no legacy row), each with its owner, anchor, give-back agent and reason, and report reporter left out by their own
+agent, and `owner_redacted` set for a hidden owner, in the snapshot and its overflow; `Scope::project_board_event` does the same to the
+live `TaskChanged`, `TaskAnchorChanged`, `TaskFieldsChanged`, `TaskReviewChanged`, `TaskParentLinked` and `TaskReviewEnabled`, and drops any
+other shared-board body. A scoped window still gets a fresh snapshot and no replay. `created_by` is a person (the hub's user id), kept;
+the reviewer is a person, kept. Threat model T112. The window and TUI opting in is the next step.

@@ -320,6 +320,9 @@ pub struct TaskView {
     /// ADR-0131: the owner marked the task for automatic pickup (kept until cleared), and the last pickup a rule made of it.
     pub(crate) pickup_eligible: bool,
     pub(crate) picked_up: Option<agora_protocol::v1::TaskPickedUp>,
+    /// ADR-0049 Amendment B addendum (t-945): set only in a scoped window's cut (`Scope::cut_shared_boards`), when the task's owner
+    /// runs where the person does not hold the project; `owner` is then empty. Never set in the hub's own view.
+    pub(crate) owner_hidden: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1881,6 +1884,7 @@ impl View {
                         anchor,
                         pickup_eligible: before.is_some_and(|task| task.pickup_eligible),
                         picked_up: before.and_then(|task| task.picked_up.clone()),
+                        owner_hidden: false,
                     },
                 );
             }
