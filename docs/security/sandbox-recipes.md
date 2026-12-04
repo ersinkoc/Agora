@@ -185,6 +185,14 @@ deleting a branch work (a delete warns that it could not drop the branch's confi
 `config` or create folders in the shared `.git`: `git branch --set-upstream-to`, `git config`, `git remote add`, the agent's own
 `git worktree add`, and `git gc` (so git's automatic gc cannot run either). Run those from your own checkout.
 
+No other program acts for a confined agent on macOS (T16, measured 2026-12-04). What LaunchServices starts runs as you, outside the
+sandbox: an app the agent wrote and started with `open -n` wrote into your home. So a confined agent cannot `open` anything: an app, a
+file in its app, or a URL. A tool that opens a browser for a sign-in or a preview fails there; one that also prints the address still
+works, and you open it yourself. The clipboard is closed too: `pbcopy`, `pbpaste` and a program's own copy and paste fail, so the agent
+neither reads what you copied nor replaces it. Copying from its terminal in the window still works, and so does a program's terminal
+copy (OSC 52): both go through the window, not the clipboard of the agent's process. Apple Events to another app
+(`osascript -e 'tell application …'`) are refused. AppleScript inside the agent's own process (`do shell script`) still runs, confined.
+
 ### macOS: `worktree-offline`
 
 `sandbox = worktree-offline` takes the same `sandbox.read` / `sandbox.write` lines and also cuts the network: the agent can connect only to
