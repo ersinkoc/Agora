@@ -8,10 +8,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **F2400 (high): a takeover can lose node-produced events** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04). The feed can carry a machine's
-  `producers` number past the events the standby's copy holds, and the hub takes a resend at or below that number as a duplicate.
-  Fix: the standby never holds a producer's row above the highest number its events hold for it. Owner: agora-86. The proof
-  (`.temp_files/prove_F2400_producers_ahead` on blackview) becomes the regression test; agent-182 verifies it red then green.
 - **F2401 (medium): a hub restored from an older export continues a standby's diverged copy** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04).
   (i) The standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is refused at its first new
   link. Owner: agora-86, after F2400. (ii) A last-event hash in `ReplicaHello`: a schema change, **waiting for the Proposed ADR-0086
