@@ -43,7 +43,7 @@ shape is agent-187's proposal (2026-12-05).
 
 2. **One active leader per project, chosen by the owner.** The owner picks a running agent of the project in the window ("Choose
    leader"). The confirmation shows the old and new leader, the project, the run that will be bound, the actions given, the expiry
-   (default 12 hours, at most 7 days) and the tasks the old leader gave that are still open. Choosing a new leader ends the old grant in
+   (default 4 hours, at most 24 hours in the first slice) and the tasks the old leader gave that are still open. Choosing a new leader ends the old grant in
    the same board transaction. Members do not choose leaders in this version (open question 1).
 
 3. **What a grant can carry** (each action named in the signed grant; the default set is the first two):
@@ -62,8 +62,9 @@ shape is agent-187's proposal (2026-12-05).
    - Every owner-signed team statement (leader chosen, run bound, grant issued or ended, role set) carries the project's **team version**,
      one higher than the last. The board's writer (point 8) accepts a statement only at the next version, so two windows cannot race. It
      sends every statement to each node with an agent in the project, on its link and again when the node reconnects (as device changes,
-     ADR-0061). A node keeps the highest version it has seen per project and the grants that are live at that version, in memory, as
-     ADR-0119 keeps its standing grants; a node restart forgets them until the next statement arrives.
+     ADR-0061). A node keeps the highest version it has seen per project on disk (written durably, so a restart cannot take it back to an
+     older version), and the grants live at that version in memory, as ADR-0119 keeps its standing grants: after a restart it holds no
+     grant until the writer sends the statements again, and it refuses any statement below the version it kept.
    - **The writer** applies a leader action in the board transaction only when the calling run is the bound run, the grant is the one in
      force at the current team version, the action is in it and it has not expired; otherwise `team.not_leader` or `team.grant_expired`.
      A leader whose machine is offline acts on nothing.
@@ -71,8 +72,13 @@ shape is agent-187's proposal (2026-12-05).
      start carries `from_run_id` (ADR-0119).
    - **The receiving node** types a leader-given task into its agent only when the owner's signature on the grant checks against its own
      trusted devices (so the hub cannot make up a leader or widen a grant, the ADR-0020 invariant), the stamped run is the grant's bound
-     run, the give's team version is the highest it has seen, and the grant has not expired by its own clock. Node policy
-     `team.leader_give` (`on` by default, as `share.items`) can refuse; the leader gets the code and the window shows it on the task.
+     run, the give's team version is the highest it has seen, and the grant has not expired by its own clock. The leader gets any refusal
+     as a code and the window shows it on the task.
+   - **Same machine and other machines.** When the leader and the receiving agent run on the same machine, that node stamped the run
+     itself, so it checks the whole give without trusting the hub; such gives follow the grant. A give to an agent on **another**
+     machine is refused there unless that node's policy `team.leader_give = other_machines` says otherwise (default `same_machine`;
+     `off` refuses every leader give). The owner turns it on per machine, and the choose-leader confirmation shows which machines take
+     the leader's gives.
    - **What the receiving node cannot prove**: that the stamp is true. Like ADR-0119's `from_run_id`, it rests on the leader's node and the
      hub that relays it. A hub that forges a link could forge a give, but only inside the signed grant (its project, actions and expiry)
      and never past a team version the node has seen. A hub that withholds a newer statement from a node keeps an old grant usable there
@@ -175,12 +181,27 @@ shape is agent-187's proposal (2026-12-05).
 - **The leader's node signs each give with a key of its own.** Not now: a node's key is certified by the hub's CA, so it would prove no
   more than the stamp does today against a hub that mints certificates. A device key per run is a larger change (left for later).
 
-## Open questions for the maintainer
+## The decision the grant model needs (the maintainer's)
 
+The leader's power rests on two assumptions that only the maintainer can accept or reject:
+- a receiving node on **another** machine does not check the leader's run on its own; it trusts the stamp the leader's node and the
+  hub carry (point 4), within the signed grant;
+- a node that was offline or restarted learns of a replacement only when the writer tells it; the version it kept on disk stops a
+  rollback, not a statement it never received.
+
+Options:
+- **(a) Narrow first slice (recommended).** As written: same-machine gives follow the grant; other machines take them only where the
+  owner turned `team.leader_give = other_machines` on; grants last 4 hours by default and 24 at most; versions kept on disk.
+- **(b) A run identity the owner's grant binds.** The leader's node makes a key for the bound run that never leaves it; the grant the
+  owner signs names its public half, and every give is signed with it, so another machine checks the give without trusting the stamp.
+  Left: the owner's window learns that public half through the hub, so the confirmation must show a short fingerprint the leader's
+  machine also shows (as device pairing does). More work: a new signing domain for gives and a key per run.
+- **(c) No leader gives yet.** Build only the slice below that grants nothing (team, roles, presets, the guide); the leader asks and a
+  person gives, as today.
+
+Other open questions:
 1. Members choose leaders and set roles within their project scope, or the owner only (proposed: owner only first)?
-2. Grant default 12 hours, at most 7 days (proposed), or shorter?
-3. Default actions `give` and `create` (proposed), with `take_back_stale` opt-in?
-4. `team.leader_give` on by default on nodes (proposed, as `share.items`), or off until the owner turns it on per machine?
+2. Default actions `give` and `create` (proposed), with `take_back_stale` opt-in?
 
 ## Acceptance flow (one vertical test, fake agents, two machines)
 
@@ -188,7 +209,7 @@ shape is agent-187's proposal (2026-12-05).
    then "Waiting to connect"; once B appears the owner confirms, and B gets the notice and reads `team_role`.
 2. **Elect.** The owner chooses agent A (machine 1) as leader; the writer records `TeamChanged` at version 2; both nodes hold the grant;
    A's `team_status` shows it as leader with a live binding. C (machine 1) is set to reviewer.
-3. **Dispatch.** A creates task T and gives it to B; machine 2 checks the grant, the stamped run and the version, and types T into B; T's
+3. **Dispatch.** The owner has set machine 2 to `team.leader_give = other_machines`. A creates task T and gives it to B; machine 2 checks the grant, the stamped run and the version, and types T into B; T's
    history says "given by A for <owner>". A's give to an agent of another project is refused.
 4. **Review.** B completes T; A creates review task R (`reviews` = T) and gives it to C. Giving R to B is refused
    (`task.reviewer_is_author`), and so is giving it to an agent T was handed off through. C reports; the owner accepts T in Review.
@@ -198,11 +219,19 @@ shape is agent-187's proposal (2026-12-05).
 
 ## Build order (once accepted and the schema slice approved)
 
-1. Schema slice and golden fixtures, the signing vectors, the threat-model row.
-2. Writer (hub and node broker): team state, versions, `team_role_set`, `team_leader_set`, `team_unbind`, `TeamChanged`, snapshot scope,
-   the hand-over in a board join; `team_status` and `team_role`.
-3. Node: the stamp on leader calls, grant and version checks, `team.leader_give` policy, the role notice, `task_give` delivery and the
-   dropped queued give; review independence by provenance.
-4. Window: the Team view, Choose leader, Set role, Start from preset (reusing the ready-agent start), board badges; screenshots in both
-   themes. CLI `agora team`. The guide in Shared with agents (with t-2102).
-5. The acceptance flow above as an integration test; docs (`mesh-tools.md`, `docs/ux/task-board.md`, the guide's role section).
+Two slices. The first grants nothing and can be accepted, approved and built while the grant model (above) waits.
+
+**Slice 1: team, roles, presets and the guide** (no grant):
+1. Schema: `team_role_set`, `team_unbind`, `CommandOk` `team`, `TeamChanged`, `Snapshot` `team`, `AgentSnapshot` `team_role`,
+   `TaskSnapshot` `reviews`, the team version; golden fixtures.
+2. Writer (hub and node broker): roles, run bindings, versions, the hand-over in a board join; `team_status` and `team_role`; the role
+   notice; review independence by provenance (it applies to people's Give and to claims too).
+3. Window: the Team view, Set role, Start from preset (reusing the ready-agent start), badges and the role filter; screenshots in both
+   themes. CLI `agora team show|role|unbind`. The guide in Shared with agents (with t-2102).
+4. Acceptance steps 1 and 4 (start from preset, review independence) with a person giving the tasks.
+
+**Slice 2: the leader's grant** (after the maintainer picks (a) or (b)):
+5. Schema: `team_leader_set`, `agora-team-grant-v1` and its vectors, `team.leader_give.v1`, the error codes; the threat-model row.
+6. Node: the stamp on leader calls, grant and version checks (versions on disk), `team.leader_give`, `task_give` delivery and the dropped
+   queued give. Window: Choose leader, the grant's actions and end, Remove and Renew. CLI `agora team lead`.
+7. The whole acceptance flow as an integration test; docs (`mesh-tools.md`, `docs/ux/task-board.md`, the guide's role section).
