@@ -1575,6 +1575,10 @@ impl Boards {
                 Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field),
             ))
         };
+        // F2452: the caller, and a handoff's receiver, have the shape the saved board is read back with, or nothing happens.
+        if !crate::projection::plain_agent_id(agent) {
+            return bad("from_agent");
+        }
         let channel = tool == "send_message";
         let status = tool == "workspace_status";
         if !channel && !status && !BOARD_TOOLS.contains(&tool) {
@@ -1585,6 +1589,14 @@ impl Boards {
         };
         if !args.is_object() {
             return bad("arguments_json");
+        }
+        if tool == "handoff" {
+            if let Some(to) = args.get("to").and_then(Value::as_str) {
+                let receiver = to.split_once('/').map_or(to, |(_, agent)| agent);
+                if !crate::projection::plain_agent_id(receiver) {
+                    return bad("to");
+                }
+            }
         }
         let nodes = nodes_with(view, project);
         let review_enabled = view.review_projects.contains(project);
@@ -1985,6 +1997,10 @@ impl Boards {
             if l.expires_at_ms <= now_ms {
                 continue;
             }
+            // F2452: a holder of another shape is not put on the board (its saved copy could not be read back).
+            if !crate::projection::plain_agent_id(&l.agent_id) {
+                continue;
+            }
             let holder = format!("{node}/{}", l.agent_id);
             match mesh.lease_acquire(
                 &AgentId::new(&holder),
@@ -2022,7 +2038,9 @@ impl Boards {
             // The node already let the task go, so it must land: when its creator is not running (it ended, or the hub has not
             // seen it yet) the board itself is named as the creator.
             let creator = AgentId::new(format!("{node}/{}", t.creator_agent_id));
-            let creator = if running.contains(&creator) {
+            let creator = if crate::projection::plain_agent_id(&t.creator_agent_id)
+                && running.contains(&creator)
+            {
                 creator
             } else {
                 Self::board_agent(mesh, project);
@@ -2062,7 +2080,9 @@ impl Boards {
             }
             let owner = AgentId::new(format!("{node}/{}", t.owner_agent_id));
             // A task whose owner ended is open on the board, as it would be after any agent ends.
-            let told = if !t.owner_agent_id.is_empty() && running.contains(&owner) {
+            let told = if crate::projection::plain_agent_id(&t.owner_agent_id)
+                && running.contains(&owner)
+            {
                 let _ = mesh.task_claim(&owner, id.as_str());
                 Some(owner)
             } else {

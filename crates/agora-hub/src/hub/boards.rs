@@ -513,6 +513,20 @@ impl Hub {
             fanout: None,
             notices: Vec::new(),
         };
+        // F2452: an agent id of another shape (too long, or with a `/`) is refused before anything is read, used or recorded: the board
+        // would write it into rows its saved copy can no longer be read back with.
+        if !crate::projection::plain_agent_id(&call.from_agent) {
+            return crate::board::Answer {
+                verdict: crate::board::Verdict::Invalid(
+                    agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+                        .with("field", "from_agent"),
+                ),
+                events: Vec::new(),
+                handoff: None,
+                fanout: None,
+                notices: Vec::new(),
+            };
+        }
         let mut g = self.lock();
         // #996: a machine that left while the store refused the record is offline before the board decides anything (a handoff
         // to it is refused), and the board's events come after that record in the log.

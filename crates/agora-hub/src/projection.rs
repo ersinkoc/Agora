@@ -794,6 +794,16 @@ impl View {
     }
 }
 
+/// F2452: whether a machine's local agent id has the shape the hub keys and its stored boards assume: not empty, at most
+/// [`agora_protocol::MAX_RETAINED_AGENT_ID_BYTES`], no `/` (which would split `node/agent` elsewhere) and no control character. The view still lists an agent
+/// of any id a machine announces; the board takes no call from, and writes no task for, one of another shape.
+pub fn plain_agent_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.contains('/')
+        && id.len() <= agora_protocol::MAX_RETAINED_AGENT_ID_BYTES
+        && !id.chars().any(char::is_control)
+}
+
 /// The hub-wide key of an entity a producer named with a local id.
 pub fn qualified(producer: &str, local_id: &str) -> String {
     format!("{producer}/{local_id}")
@@ -1160,6 +1170,7 @@ impl View {
                 let mut retained = BTreeMap::new();
                 for entry in e.retained_agent_runs.iter().take(agora_protocol::MAX_RETAINED_AGENT_RUNS) {
                     let id = entry.agent_id.as_str();
+                    // Its own rule, as ingest takes it; the board's is the wider [`plain_agent_id`] (F2452).
                     if id.is_empty() || id.contains('/') || id.len() > agora_protocol::MAX_RETAINED_AGENT_ID_BYTES {
                         continue;
                     }

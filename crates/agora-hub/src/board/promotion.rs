@@ -19,8 +19,9 @@ pub(super) fn task_number(id: &str) -> Option<u64> {
     (number != 0 && id == format!("t-{number}")).then_some(number)
 }
 
+/// The one rule for an id a board stores ([`crate::projection::plain_agent_id`], F2452).
 fn valid_id(id: &str) -> bool {
-    !id.is_empty() && id.len() <= 256 && !id.contains('/') && !id.chars().any(char::is_control)
+    crate::projection::plain_agent_id(id)
 }
 
 fn live_run(view: &View, source: &str, project: &str, agent: &AgentId, run_id: &[u8]) -> bool {
