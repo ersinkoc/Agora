@@ -764,6 +764,7 @@ start-portable = Ortak proje kimliği oluştur
 start-portable-explain = Proje klasörüne .agent-project.json dosyası ekler. Projeyi diğer makinelerle aynı grupta görmek için bu dosyayı Git ile veya kopyalayarak taşıyın. Mevcut kimlik dosyası korunur.
 start-select-directory = Bu klasörü kullan
 start-in-directory = Ajan bu klasörde çalışacak. Mevcut dosyalar ve dal korunur.
+start-in-worktree = Ajan bu klasörün ayrı bir çalışma kopyasında, kendi dalında çalışacak. Bu klasör ve dalı değişmez.
 start-project-id = Proje kimliği: { $id }
 start-separate-worktree = Ayrı bir çalışma kopyası oluştur
 start-identity-change = Bu klasörü değişen proje kimliğiyle eşleştir

@@ -804,6 +804,7 @@ start-portable = Create a shared project identity
 start-portable-explain = Creates .agent-project.json in the project folder. Commit or copy it to the other machines to group this project. Existing metadata is preserved.
 start-select-directory = Use this folder
 start-in-directory = The agent will work in this folder. Existing files and the current branch are kept.
+start-in-worktree = The agent will work in an isolated copy of this folder, on a branch of its own. This folder and its branch are not changed.
 start-project-id = Project identity: { $id }
 start-separate-worktree = Create an isolated working copy
 start-identity-change = Associate this folder with its changed project identity

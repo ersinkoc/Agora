@@ -536,3 +536,19 @@ describe('the start window, the account (ADR-0134 decision 4, M3.10)', () => {
     expect(onStart.mock.calls[0]![5]).not.toHaveProperty('account');
   });
 });
+
+// t-979 F1 (gmktec's Linux checklist): the folder line says where the agent works, which "Create an isolated working copy" changes.
+describe('the start window, the folder line', () => {
+  it('says the agent works in the folder, or in an isolated copy of it once the box is checked', async () => {
+    await open();
+    const box = [...win().querySelectorAll('label')].find((l) => l.textContent?.includes(t('start-separate-worktree')))?.querySelector('input');
+    expect(win().textContent).toContain(t('start-in-directory'));
+    expect(win().textContent).not.toContain(t('start-in-worktree'));
+    click(box);
+    expect(box?.checked).toBe(true);
+    expect(win().textContent).toContain(t('start-in-worktree'));
+    expect(win().textContent).not.toContain(t('start-in-directory'));
+    click(box);
+    expect(win().textContent).toContain(t('start-in-directory'));
+  });
+});

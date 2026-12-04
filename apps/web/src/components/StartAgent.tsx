@@ -351,7 +351,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
               <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" /></span>
               <div className="min-w-0 flex-1">
                 <p className="m-0 break-all font-mono text-body text-ink">{visible(info.path)}</p>
-                <p className="m-0 mt-0.5 text-caption text-muted">{info.branch ? <><Icon name="branch" className="me-1 inline size-3" />{visible(info.branch)} · </> : null}{t('start-in-directory')}</p>
+                <p className="m-0 mt-0.5 text-caption text-muted">{info.branch ? <><Icon name="branch" className="me-1 inline size-3" />{visible(info.branch)} · </> : null}{t(separate ? 'start-in-worktree' : 'start-in-directory')}</p>
                 {info.portable && <p className="m-0 mt-0.5 break-all text-caption text-muted">{t('start-project-id', { id: visible(info.projectId) })}</p>}
               </div>
               <Button size="sm" disabled={busy} onClick={() => setInfo(undefined)}>{t('ide-folder-change')}</Button>
