@@ -57,6 +57,9 @@ pub enum ErrorCode {
     AgentSignInMethodUnknown,
     AgentSignInApprovalMismatch,
     AgentSignInBusy,
+    /// F2460 (t-606 after T16): as `AgentSignInRequired`, but the agent runs confined where it cannot open a browser and offers no
+    /// sign-in method that could run there, so nothing was kept for a sign-in from the window.
+    AgentSignInConfined,
     AgentBlocked,
     AgentModeUnsupported,
     /// ADR-0059: a launch option the node's policy does not allow, or that cannot be used this way.
@@ -286,6 +289,7 @@ impl ErrorCode {
         ErrorCode::AgentSignInMethodUnknown,
         ErrorCode::AgentSignInApprovalMismatch,
         ErrorCode::AgentSignInBusy,
+        ErrorCode::AgentSignInConfined,
         ErrorCode::AgentBlocked,
         ErrorCode::AgentModeUnsupported,
         ErrorCode::AgentOptionForbidden,
@@ -471,6 +475,7 @@ impl ErrorCode {
             ErrorCode::AgentSignInMethodUnknown => "agent.sign_in.method_unknown",
             ErrorCode::AgentSignInApprovalMismatch => "agent.sign_in.approval_mismatch",
             ErrorCode::AgentSignInBusy => "agent.sign_in.busy",
+            ErrorCode::AgentSignInConfined => "agent.sign_in_confined",
             ErrorCode::AgentNotAuthenticated => "agent.not_authenticated",
             ErrorCode::AgentBlocked => "agent.blocked",
             ErrorCode::AgentModeUnsupported => "agent.mode_unsupported",
@@ -666,6 +671,8 @@ impl ErrorCode {
             ErrorCode::AgentNotAuthenticated => &["kind", "node_id"],
             ErrorCode::AgentAccountUnavailable => &["kind", "reason"],
             ErrorCode::AgentSignInRequired => &["methods", "how", "command"],
+            // F2460: no `how` or `command`: none of its methods can run there, so there is no command to show.
+            ErrorCode::AgentSignInConfined => &["methods"],
             ErrorCode::AgentSignInNotPending | ErrorCode::AgentSignInBusy => &["agent_id"],
             ErrorCode::AgentSignInMethodUnknown | ErrorCode::AgentSignInApprovalMismatch => {
                 &["agent_id", "method_id"]

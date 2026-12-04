@@ -161,8 +161,9 @@ Vectors from an independent implementation, as for `agent-install-v1`.
 - **A confined agent that cannot open a browser** (T16, built 2026-12-04): an agent method runs under the start's confinement, and
   the agent opens its browser itself. Where a confined process cannot open a URL (`agora_platform::CONFINED_OPENS_URLS` false:
   macOS, whose Seatbelt profile denies `lsopen`), a confined agent's start keeps only its terminal methods, whose program prints the
-  address or code in the owner's terminal (`sign_ins::plan`). When none is left, nothing is kept and the refusal says why
-  (`agent.sign_in_required` with `how = confined`, no command). The window then words it in the start window
+  address or code in the owner's terminal (`sign_ins::plan`). When none is left, nothing is kept and the start is refused with a
+  code of its own, `agent.sign_in_confined` (`methods` only; F2460: an older window takes any `agent.sign_in_required` as kept and
+  would wait for a card, while an unknown code is a start that failed). The window words it in the start window
   (`start-sign-in-confined`) and does not wait for a card. Unconfined agents, and Linux and Windows, are unchanged. Residual,
   conservative: every agent method is dropped, also one that would not open a browser (an ACP method that takes a key), since ACP
   gives no flag to tell them apart. An end-to-end test of a confined ACP start is not built (follow-ups).

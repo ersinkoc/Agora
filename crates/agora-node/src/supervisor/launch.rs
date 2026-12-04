@@ -140,8 +140,9 @@ pub(super) fn launch_adapter(
                     AdapterEvent::AuthRequired { methods } => Some(methods),
                     _ => None,
                 }) {
-                    // T16: a confined agent that cannot open a browser keeps only its terminal methods; with none, the refusal
-                    // says why (`how = confined`) and nothing is kept for a sign-in that could not finish.
+                    // T16: a confined agent that cannot open a browser keeps only its terminal methods; with none, the start is
+                    // refused as `agent.sign_in_confined` (F2460: a code of its own, which an older window shows as a start that
+                    // failed rather than waiting for a card) and nothing is kept for a sign-in that could not finish.
                     Some(methods) => match crate::sign_ins::plan(
                         methods,
                         confinement == Confinement::Confined,
@@ -153,7 +154,7 @@ pub(super) fn launch_adapter(
                             methods,
                         },
                         crate::sign_ins::Plan::Confined => SupervisorError::Adapter {
-                            code: "agent.sign_in_required",
+                            code: "agent.sign_in_confined",
                             params: confined_sign_in(params),
                         },
                     },
@@ -170,13 +171,12 @@ pub(super) fn launch_adapter(
     }
 }
 
-/// T16: the refusal's parameters for a confined agent with no sign-in method it can run: `how` says `confined`, and no command is shown
-/// (the bridge names one only for a terminal method, and none was offered).
+/// F2460: the parameters of `agent.sign_in_confined`: only the methods the agent offers (no `how`, and no command: none of them can run
+/// there).
 fn confined_sign_in(params: Vec<(&'static str, String)>) -> Vec<(&'static str, String)> {
     params
         .into_iter()
-        .filter(|(k, _)| *k != "how" && *k != "command")
-        .chain([("how", "confined".to_string()), ("command", String::new())])
+        .filter(|(k, _)| *k == "methods")
         .collect()
 }
 
@@ -577,19 +577,23 @@ pub(super) fn adapter_config(
 
 #[cfg(test)]
 mod tests {
-    /// T16: a confined agent with no sign-in method it can run is refused saying so: `how` is `confined`, no command is shown, and the
-    /// methods the agent offers are still named.
+    /// F2460: a confined agent with no sign-in method it can run is refused as `agent.sign_in_confined`, naming the methods the agent
+    /// offers and nothing else; protocol-side it is that code with only `methods`.
     #[test]
-    fn a_confined_sign_in_refusal_says_confined_and_shows_no_command() {
+    fn a_confined_sign_in_refusal_has_its_own_code_and_names_only_the_methods() {
         let p = super::confined_sign_in(vec![
             ("methods", "Browser, API key".into()),
             ("how", "agent".into()),
             ("command", "fake --login".into()),
         ]);
-        let get = |k: &str| p.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
-        assert_eq!(get("methods"), Some("Browser, API key"));
-        assert_eq!(get("how"), Some("confined"));
-        assert_eq!(get("command"), Some(""));
-        assert_eq!(p.len(), 3);
+        assert_eq!(p, vec![("methods", "Browser, API key".to_string())]);
+        let e = super::SupervisorError::Adapter {
+            code: "agent.sign_in_confined",
+            params: p,
+        }
+        .to_protocol();
+        assert_eq!(e.code, agora_protocol::ErrorCode::AgentSignInConfined);
+        assert_eq!(e.code.as_str(), "agent.sign_in_confined");
+        assert_eq!(e.params.len(), 1);
     }
 }

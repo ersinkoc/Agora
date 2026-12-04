@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { noticeKey } from './chat';
 import { opensSignInCard } from './signIn';
-import { ROLE_REFUSAL, SIGN_IN_CONFINED, refusalCode, startRefusalKey } from './startRefusal';
+import { ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
 
 describe('a refused start and an adapter that ended (#902, #903)', () => {
   beforeEach(() => setLanguage('en'));
@@ -58,21 +58,27 @@ describe('a start the hub refused for the person\'s role, not for a device (#104
   });
 });
 
-describe('a start refused for a sign-in the confined agent cannot do there (T16)', () => {
+describe('a start refused for a sign-in the confined agent cannot do there (T16, F2460)', () => {
   const machine = { online: true, capabilities: ['agent.sign_in.v1'] };
-  const refused = (how: string) => ({ code: 'agent.sign_in_required', params: { methods: 'Browser', how, command: '' } });
+  const confined = { code: 'agent.sign_in_confined', params: { methods: 'Browser' } };
   it('is worded in the start window, never sent to a card that would not come', () => {
-    expect(refusalCode(refused('confined'), 'AgentLaunch')).toBe(SIGN_IN_CONFINED);
-    expect(opensSignInCard(SIGN_IN_CONFINED, machine, true)).toBe(false);
-    expect(startRefusalKey(SIGN_IN_CONFINED)).toBe('start-sign-in-confined');
+    const code = refusalCode(confined, 'AgentLaunch');
+    expect(code).toBe('agent.sign_in_confined');
+    expect(opensSignInCard(code, machine, true)).toBe(false);
+    expect(startRefusalKey(code)).toBe('start-sign-in-confined');
     for (const lang of ['en', 'tr']) {
       setLanguage(lang);
       expect(t('start-sign-in-confined'), lang).not.toBe('start-sign-in-confined');
     }
   });
-  it('leaves any other sign-in refusal to the card, as before', () => {
+  it('is, for a window that does not know the code, a start that failed: never a card', () => {
+    // What a window built before the code does with any code it has no key for.
+    expect(startRefusalKey('agent.sign_in_some_later_code')).toBe('start-failed');
+    expect(opensSignInCard('agent.sign_in_confined', machine, true)).toBe(false);
+  });
+  it('leaves the sign-in refusal the machine keeps to the card, as before', () => {
     for (const how of ['agent', 'terminal', '']) {
-      const code = refusalCode(refused(how), 'AgentLaunch');
+      const code = refusalCode({ code: 'agent.sign_in_required', params: { methods: 'Browser', how, command: '' } }, 'AgentLaunch');
       expect(code).toBe('agent.sign_in_required');
       expect(opensSignInCard(code, machine, true)).toBe(true);
     }

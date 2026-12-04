@@ -189,8 +189,8 @@ pub enum Plan {
     /// Keep the start for these methods (as before: [`SignIns::keep`] still announces only the [`usable`] ones).
     Keep(Vec<AuthMethod>),
     /// Its agent runs confined where a confined process cannot open a browser, and every method this node could announce signs the
-    /// agent in through one (an agent method): nothing is kept, and the refusal says so (`how = confined`), never a card that would
-    /// wait for a sign-in that cannot finish.
+    /// agent in through one (an agent method): nothing is kept, and the start is refused as `agent.sign_in_confined` (F2460), never a
+    /// card that would wait for a sign-in that cannot finish.
     Confined,
 }
 
