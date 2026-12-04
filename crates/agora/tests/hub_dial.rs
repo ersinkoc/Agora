@@ -7437,6 +7437,266 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
     drop(node);
 }
 
+/// ADR-0148 (the shared-board audit of 2026-12-04, claim C5): the claim revision a real dispatch's claim answer gives the machine is
+/// the one the hub's board holds, so a dispatch whose prompt never reached its agent gives its task back. The owner gives a shared task
+/// to an agent in a turn, so the prompt waits; the turn is cancelled and its queue dropped; the node sends `task_dispatch_release` with
+/// the revision from the claim's answer, and the hub opens the task again and records the failed dispatch. A revision the hub numbered
+/// differently would be refused as stale, and the task would stay claimed by an agent that never got it.
+#[test]
+fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims_own_revision() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::{json, Value};
+    let fake = fake_agent_bin::path_buf();
+    let hub = hubside("laptop");
+    let addr = hub.listen("127.0.0.1:0");
+    let dir = tmp("dispatch-release-e2e");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    // A structured agent whose prompt `slow` holds its turn open until it is cancelled, so a dispatch's prompt waits behind it.
+    std::fs::write(
+        manifests.join("acp-fake.toml"),
+        // Through the bridge in the `agora` binary, as a kind with `[structured] acp` runs (this node runs inside the test's process).
+        format!(
+            "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\"]\n",
+            env!("CARGO_BIN_EXE_agora"),
+            fake.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let out = MeshOut::new();
+    node.mesh.set_remote(out.clone());
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.mesh_out = Some(out);
+    link.mesh = Some(Arc::clone(&node.mesh));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let started = local
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "acp-fake".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    let agent = s.agent_id.clone();
+    let key = format!("laptop/{agent}");
+    wait("the agent reaches the hub with its project", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .agents
+            .get(&key)
+            .is_some_and(|a| !a.project_id.is_empty())
+    });
+    let project = hub.state.hub.view().0.agents[&key].project_id.clone();
+    wait("the node's link offers the dispatcher's reference", || {
+        hub.state
+            .hub
+            .router()
+            .nodes_with(agora_protocol::handshake::TASK_DISPATCH_REF_V1)
+            .iter()
+            .any(|n| n == "laptop")
+    });
+    // A board is shared once its project is on two machines.
+    let desk_dir = tmp("dispatch-release-e2e-desk");
+    std::fs::create_dir_all(desk_dir.join("data")).unwrap();
+    let desk_cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "desk".into(),
+        socket: desk_dir.join("c.sock"),
+        data_dir: desk_dir.join("data"),
+        worktree_root: desk_dir.join("wt"),
+        manifests_dir: desk_dir.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let desk = agora_node::daemon::Node::start(&desk_cfg).unwrap();
+    let mut desk_link = hub.link(addr);
+    (desk_link.cert_pem, desk_link.key_pem) = hub.enroll("desk");
+    let _desk_uplink = spawn(Arc::clone(&desk.events), desk_link).unwrap();
+    desk.events
+        .checkout_discovered("desk", &project, Path::new("/work/myproject"));
+    let mut worker =
+        agora_platform::local_connect(&node.mesh.socket_path(&AgentId::new(&agent))).unwrap();
+    mcp(
+        &mut worker,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-03-26"}),
+    );
+    let created = mcp(
+        &mut worker,
+        2,
+        "tools/call",
+        json!({"name": "task_create", "arguments": {"title": "Given, never delivered"}}),
+    );
+    assert_ne!(created["isError"], true, "{created}");
+    let created: Value =
+        serde_json::from_str(created["content"][0]["text"].as_str().unwrap()).unwrap();
+    let task = created["task_id"].as_str().unwrap().to_string();
+    let task_key = format!("{project}/{task}");
+    wait("the task is on the hub's board", || {
+        hub.state.hub.view().0.tasks.contains_key(&task_key)
+    });
+
+    // The agent is in a turn that stays open: a prompt sent now waits behind it (retried while its session is still on its way).
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let r = local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: "slow".into(),
+        }));
+        match r {
+            Ok(Ok(_)) => break,
+            other => {
+                assert!(
+                    Instant::now() < end,
+                    "the agent never took a prompt: {other:?}"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    wait("the agent works in its turn", || {
+        hub.state.hub.view().0.agents[&key].state == v1::AgentState::Working
+    });
+
+    let mut window = hub.client(addr);
+    let f = |stream_id, kind, payload| Frame {
+        stream_id,
+        kind,
+        seq: None,
+        payload,
+    };
+    hub.rt
+        .block_on(window.send(&f(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        )))
+        .unwrap();
+    let mut call = |target: &str, cmd: Cmd| -> v1::CommandResponse {
+        let request = v1::CommandRequest {
+            request_id: "dispatch-release".into(),
+            target_node: target.into(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&f(STREAM_COMMANDS, 0, request.encode_to_vec()))
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    return v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                }
+            }
+        })
+    };
+    let r = call(
+        "laptop",
+        Cmd::TaskDispatch(v1::TaskDispatch {
+            replace_claim_revision: 0,
+            project_id: project.clone(),
+            task_id: task.clone(),
+            agent_id: agent.clone(),
+            by_user: String::new(),
+            dispatch_ref: Vec::new(),
+        }),
+    );
+    match &r.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::TaskDispatch(d)),
+        })) => assert!(d.queued, "the prompt waits behind the turn: {d:?}"),
+        other => panic!("{other:?}"),
+    }
+    wait("the hub sees the task claimed by the agent", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&task_key)
+            .is_some_and(|t| t.owner == key)
+    });
+
+    // The turn is cancelled and its queue dropped: the prompt never reaches the agent, and the node gives the task back with the
+    // revision the claim's answer named.
+    local
+        .call(Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+            agent_id: agent.clone(),
+            drop_queue: true,
+        }))
+        .unwrap()
+        .expect("cancelled");
+    wait("the hub opens the task again", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .get(&task_key)
+            .is_some_and(|t| t.owner.is_empty() && !t.done)
+    });
+    let read = call(
+        "",
+        Cmd::TaskRead(v1::TaskRead {
+            project_id: project.clone(),
+            task_id: task.clone(),
+        }),
+    );
+    let Some(v1::command_response::Result::Ok(v1::CommandOk {
+        result: Some(v1::command_ok::Result::TaskRead(read)),
+    })) = read.result
+    else {
+        panic!("{read:?}");
+    };
+    let kinds: Vec<_> = read.history.iter().map(|e| e.kind()).collect();
+    assert_eq!(
+        kinds.last(),
+        Some(&v1::TaskHistoryKind::DispatchFailed),
+        "{kinds:?}"
+    );
+    assert_eq!(read.history.last().unwrap().actor_agent_id, key);
+    assert_eq!(read.claim_revision, 0);
+    drop(node);
+}
+
 /// ADR-0149: an owner window can read the local Claude login without starting an agent. The reply never becomes a snapshot or event.
 #[test]
 fn the_default_login_is_a_signed_ephemeral_response() {
