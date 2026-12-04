@@ -1,0 +1,208 @@
+# 0155. A project has a leader, agents have roles, and roles start from presets
+Status: Proposed
+Date: 2026-12-05
+
+Builds on ADR-0095 (the board and Give to an agent), ADR-0096 (ready-agent presets, shown as Helper), ADR-0122 (items shared with agents),
+ADR-0131 (an idle agent takes the next task), ADR-0148 (people shape the board, task history, give back), ADR-0125 (Review), ADR-0119
+(grants a target node keeps for another machine's agent), ADR-0020 and ADR-0041 (signed approvals), ADR-0039 (the shared board and
+joining it), ADR-0049 (people and scopes), ADR-0061 (devices a node trusts) and ADR-0147 (one fixed notice to an idle agent). Touches the
+threat model and the schema: nothing here is built before the maintainer accepts it and approves the schema slice.
+
+Origin: the maintainer, 2026-12-05 (t-2101, through the lead agent-189): in the window, choose an existing agent as a project's leader,
+give agents team roles with role instructions, and let the leader distribute tasks and messages through the mesh. Presets for leader,
+developer, reviewer, communications and board keeper, for any configured agent kind. Agents get an Agora guide (t-2102). The window's
+shape is agent-187's proposal (2026-12-05).
+
+## Context
+
+- Today a coordinator agent is a convention: a person tells one agent in a prompt that it leads, and the others in theirs that it does.
+  Nothing in Agora knows it. The other agents read the coordinator's messages as data (T4), which is right, so it can only ask; a
+  person still gives every task with Give (ADR-0095), or agents claim tasks themselves.
+- Roles exist only for people (owner, member, viewer; ADR-0049). An agent has a kind, a machine, a project, a run and a state.
+- A ready-agent preset (ADR-0096) is data: a kind, a folder rule, an instruction text. It has no role and nothing ties it to a project's
+  team.
+- A window, the CLI and an agent do not share one notion of a team, so they can disagree after a leader's run ends or a machine goes away.
+- Agent ids are a node's own counters. Another node folder (a test node that dialled with the machine's identity, gmktec-ubuntu,
+  2026-12-05) or a forgotten and recreated agent can show the same `agent-2`, so a display id alone cannot carry a role.
+
+## Decision
+
+1. **Four things, kept apart.**
+   - A **project role** is durable: (project, agent identity, role). The roles are `leader`, `developer`, `reviewer`, `communications` and
+     `board_keeper`, a fixed list of words. A role says what an agent is for and which instructions it reads. It grants nothing.
+   - The **agent identity** a role is keyed on is the node's own record of the agent: node id, agent id and the run id of the agent's
+     first start in that node's ledger, taken only from the node's authenticated events. The same id with another first run is another
+     agent and has no role.
+   - A **run binding** ties a role to the agent's current run (`run_id`, ADR-0153). A role outlives runs; a binding does not. A new run
+     of the same agent (restart, resume) keeps the role and has no binding until the owner binds it. A run the node cannot show to be
+     this agent's (an unproven reattach) is never bound.
+   - A **preset** is a reusable start: an ADR-0096 ready-agent preset gains an optional role, the role's instructions and the shared
+     skills (ADR-0122) to load, among them a pinned version of the Agora guide (point 11).
+   - A **grant** (delegation) is the only thing that gives anything. It is owner-signed, names one leader's bound run, one project, a set
+     of actions, a team version and an expiry, and it is checked where each action takes effect.
+
+2. **One active leader per project, chosen by the owner.** The owner picks a running agent of the project in the window ("Choose
+   leader"). The confirmation shows the old and new leader, the project, the run that will be bound, the actions given, the expiry
+   (default 12 hours, at most 7 days) and the tasks the old leader gave that are still open. Choosing a new leader ends the old grant in
+   the same board transaction. Members do not choose leaders in this version (open question 1).
+
+3. **What a grant can carry** (each action named in the signed grant; the default set is the first two):
+   - `give`: dispatch an open task of the project to an agent of the same project, as ADR-0095's Give, with the same refusals
+     (`task.blocked`, `task.not_open`, another project).
+   - `create`: create tasks on the project's board (agents can already; with the grant the task is marked as the leader's).
+   - `take_back_stale`: take back a claim ADR-0148 marks stale (ended agent, needs-you over 30 minutes, idle with no lease over 30
+     minutes). Never a live, working claim.
+   A grant never carries: accepting or returning a Review (a person's, ADR-0095 decision 6 and ADR-0125), approving anything, starting or
+   stopping an agent (the leader asks with `agent_start`, which the person approves as today), changing roles or the board's automation,
+   editing a claimed task, or anything outside the project. A leader may not give a task to an agent that skips permissions (ADR-0059)
+   unless the grant names `include_skip_permissions`; the confirmation says so when such agents exist. Limits: at most 1 give per second
+   per leader and 30 per minute per project.
+
+4. **Team versions, and where a give is checked.**
+   - Every owner-signed team statement (leader chosen, run bound, grant issued or ended, role set) carries the project's **team version**,
+     one higher than the last. The board's writer (point 8) accepts a statement only at the next version, so two windows cannot race. It
+     sends every statement to each node with an agent in the project, on its link and again when the node reconnects (as device changes,
+     ADR-0061). A node keeps the highest version it has seen per project and the grants that are live at that version, in memory, as
+     ADR-0119 keeps its standing grants; a node restart forgets them until the next statement arrives.
+   - **The writer** applies a leader action in the board transaction only when the calling run is the bound run, the grant is the one in
+     force at the current team version, the action is in it and it has not expired; otherwise `team.not_leader` or `team.grant_expired`.
+     A leader whose machine is offline acts on nothing.
+   - **The leader's node** stamps each leader call with the calling run as its mesh server knows it (the per-agent socket), as a helper
+     start carries `from_run_id` (ADR-0119).
+   - **The receiving node** types a leader-given task into its agent only when the owner's signature on the grant checks against its own
+     trusted devices (so the hub cannot make up a leader or widen a grant, the ADR-0020 invariant), the stamped run is the grant's bound
+     run, the give's team version is the highest it has seen, and the grant has not expired by its own clock. Node policy
+     `team.leader_give` (`on` by default, as `share.items`) can refuse; the leader gets the code and the window shows it on the task.
+   - **What the receiving node cannot prove**: that the stamp is true. Like ADR-0119's `from_run_id`, it rests on the leader's node and the
+     hub that relays it. A hub that forges a link could forge a give, but only inside the signed grant (its project, actions and expiry)
+     and never past a team version the node has seen. A hub that withholds a newer statement from a node keeps an old grant usable there
+     until it expires. Both are threat-model residuals, bounded by the expiry.
+   - **Replacement race.** A give already typed into its agent before the target node learned a newer version stays: the task keeps its
+     holder and its history says "given by <old leader> for <person>". A give not yet typed (queued because the agent was busy,
+     ADR-0095 decision 5) when the node learns a newer version is dropped, and the task returns to open with the release reason
+     "leader changed" (ADR-0148).
+
+5. **Roles other than leader give nothing.** A reviewer, a developer, a communications agent and a board keeper differ by
+   instructions and by where the board and the window show them.
+   - **Review independence, by provenance.** A task can name the task it reviews (`reviews`). Its writer refuses to give a review task to,
+     or let it be claimed by, any agent identity that ever held the reviewed task: every claim, give and handoff is in the reviewed task's
+     history (ADR-0148), so a handoff does not wash the author out (`task.reviewer_is_author`). The window does not offer them. A reviewer
+     agent's result is a report on the task; acceptance stays a person's.
+   - A board keeper tidies only through the tools every agent has (`task_create`, `task_release`, messages); rank, priority and labels
+     on others' tasks stay people's (ADR-0148). A later grant may add it (not decided here).
+
+6. **Agents see the same team.**
+   - `workspace_status` and a new read-only tool `team_status` return the project's roles, each agent's machine and state, the current
+     leader, whether its binding is live, the team version and the caller's own role.
+   - A new tool `team_role` returns the caller's role and its instructions with their author. Instructions the owner writes are an
+     ADR-0122 shared item (owner-signed, scoped to the project), so the hub cannot make them up; the five built-in defaults ship with the
+     release. They are still information: they grant no approval and cannot widen anything (the rule that messages are data applies).
+   - When an agent is given a role, or its role or binding changes, the node sends it one fixed notice, as ADR-0147 does for messages:
+     "Your role in this project changed. Call `team_role`." Never the instruction text itself.
+   - A leader's messages to other agents are ordinary mesh messages: data, not orders. The leader's power is the granted board actions,
+     not its words.
+
+7. **Leader replacement, stale and offline.**
+   - The owner replaces a leader at any time; the old grant ends at the new team version and the old leader's later calls answer
+     `team.not_leader`.
+   - A leader whose run ended keeps the role with no binding: the window shows "Leader not running", its actions are off, and the owner
+     is offered to bind its new run or choose another agent. A leader whose machine is offline is shown "Leader offline" with the same
+     offer. Nothing happens by itself: no automatic re-election, no fallback leader.
+   - An expired grant is shown as "Leader's permission expired" with Renew.
+   - Cards keep their holders through a replacement; a card the old leader gave shows "given by <old leader> (former leader)".
+
+8. **One writer for a team, as for its board.** The team is written where the project's board is written: the hub for a shared project
+   (ADR-0039), the node's broker for a project on one machine, which then also makes the writer's checks of point 4. When a project
+   becomes shared, the node hands its team (statements and versions, signatures unchanged) to the hub in the same board join
+   (ADR-0039 Amendment B); until the join completes, leader actions answer `team.joining`. With the hub unreachable, a one-machine
+   project's team keeps working on its node (nodes are autonomous); a shared project's leader actions stop, with no local fallback, as
+   ADR-0131 does.
+
+9. **Audit.** The writer records `TeamChanged` (role set or cleared, leader chosen, run bound or unbound, grant issued, renewed, ended or
+   expired, with the team version) and the person and device that signed it. Every leader action is in the task's history and the
+   activity log as the leader's, "for <person>". ADR-0130's personal notices apply only where a person dispatched, as ADR-0131 says.
+
+10. **One state, three surfaces.** The window, the CLI and the mesh tools read the same team from the same snapshot and change it through
+    the same commands.
+    - Window (agent-187's proposal): a **Team** view next to the project's Board. The leader is on top; below, each agent's role, machine
+      and connection. Choose leader uses the existing project-agent picker and its filters; Set role on an agent's row offers the five
+      roles; a role's details show its scope, instructions, live binding and history. What a role is and what the leader may do are shown
+      apart: the grant's actions, scope and end, with Remove. **Start from preset** reuses the ready-agent preset and the ordinary signed
+      start (kind, online machine, project folder); the row shows "Starting" and then "Waiting to connect" until the new agent appears and
+      the owner confirms its binding. Board cards get role badges and a filter by role; Give and Review show them.
+    - CLI: `agora team show|lead|role|unbind`.
+    - Mesh: `team_status`, `team_role`, and the granted actions through the existing board call path (`task_give`).
+    - Words follow the UI vocabulary: Team, Leader, Role, "Needs your OK"; never "grant", "binding" or "mesh" on screen. Strings live in
+      `locales/`.
+
+11. **The Agora guide.** What every agent should know about working in Agora (its project and run, machines, agents, leases, the board,
+    Review, handoff, messages, waiting, when a person must decide) is a versioned skill shipped with the release (t-2102 writes it on
+    today's tools). In Team (and in Settings → Shared with agents) the owner adds the guide to a project through the ADR-0122 publish
+    path, signed as any shared item; a preset pins the guide's version. A kind that connects to the mesh but does not take shared skills
+    (ADR-0122 decision 5) gets the MCP server's short start text, and the window shows the person the `agora manual` and project
+    instruction file route for it. Role instructions build on the guide; they do not repeat it.
+    **What a running agent gets at once, and what at its next start:** a role, a role change, a binding and `team_status` reach a
+    running agent at once (the notice, then `team_role`); a shared skill, the guide and a preset's instructions arrive at its next start or
+    resume (ADR-0122 decision 7).
+
+## Consequences
+
+- Schema (needs the maintainer's explicit approval; numbers checked against main and the numbers other Proposed ADRs hold on
+  2026-12-05): `CommandRequest` `team_role_set` = 189, `team_leader_set` = 190 (carries the signed grant), `team_unbind` = 191;
+  `CommandOk` `team` = 86; `Event` `team_changed` = 125; `Snapshot` `team` = 18 (each project's team, scoped as the board is);
+  `AgentSnapshot` `team_role` = 60; `TaskSnapshot` `reviews` = 14; the team version on each statement; a signing domain
+  `agora-team-grant-v1` with shared vectors; capabilities `team.v1` (window and hub) and `team.leader_give.v1` (node); error codes
+  `team.not_leader`, `team.grant_expired`, `team.grant_refused`, `team.joining`, `task.reviewer_is_author`. Mesh tools `team_status`,
+  `team_role` and `task_give`, in `docs/specs/mesh-tools.md`.
+- Threat model: a new row. Risks and answers: a hub that invents or widens a leader (the node's own signature check); a leader that
+  floods agents (rate limits, same-project scope, no skip-permissions targets by default); a leader that marks its own work reviewed
+  (refused by provenance, and acceptance stays a person's); role text used as instructions (owner-signed, and no approval can come from
+  it); a replaced leader acting on (the team version at the writer and at each node). Residuals: the leader's run is vouched for by its
+  node and the hub, and a withheld statement keeps an old grant usable on one node until it expires (point 4).
+- No change to what an agent may do on its own machine: approvals, confinement and node policy stay authoritative.
+- Presets ship with the five roles' default instructions (en, tr). Owner-made presets reuse the ADR-0122 share-item path later.
+
+## Alternatives considered
+
+- **Leadership as instructions only** (today's convention, written into the preset). Rejected: the leader still cannot give a task, and
+  nothing tells the window or the other agents who leads.
+- **The hub picks a leader automatically** (first agent, or by kind). Rejected: who leads is a person's decision, and an automatic pick
+  would give board actions no person signed.
+- **Leader messages as orders the receiving agent must follow.** Rejected: it breaks the rule that mesh messages are untrusted data (T4)
+  and would let any compromised leader drive every agent.
+- **Roles that carry permissions** (a reviewer that may accept). Rejected: acceptance is a person's (ADR-0095, ADR-0125); a role is a
+  label and instructions, a grant is the only thing that gives.
+- **The leader's node signs each give with a key of its own.** Not now: a node's key is certified by the hub's CA, so it would prove no
+  more than the stamp does today against a hub that mints certificates. A device key per run is a larger change (left for later).
+
+## Open questions for the maintainer
+
+1. Members choose leaders and set roles within their project scope, or the owner only (proposed: owner only first)?
+2. Grant default 12 hours, at most 7 days (proposed), or shorter?
+3. Default actions `give` and `create` (proposed), with `take_back_stale` opt-in?
+4. `team.leader_give` on by default on nodes (proposed, as `share.items`), or off until the owner turns it on per machine?
+
+## Acceptance flow (one vertical test, fake agents, two machines)
+
+1. **Start from preset.** The owner starts B from the developer preset on machine 2: the ordinary signed start; Team shows "Starting",
+   then "Waiting to connect"; once B appears the owner confirms, and B gets the notice and reads `team_role`.
+2. **Elect.** The owner chooses agent A (machine 1) as leader; the writer records `TeamChanged` at version 2; both nodes hold the grant;
+   A's `team_status` shows it as leader with a live binding. C (machine 1) is set to reviewer.
+3. **Dispatch.** A creates task T and gives it to B; machine 2 checks the grant, the stamped run and the version, and types T into B; T's
+   history says "given by A for <owner>". A's give to an agent of another project is refused.
+4. **Review.** B completes T; A creates review task R (`reviews` = T) and gives it to C. Giving R to B is refused
+   (`task.reviewer_is_author`), and so is giving it to an agent T was handed off through. C reports; the owner accepts T in Review.
+5. **Replace and race.** A gives task U to B while B is busy (queued); A's run then ends. The window shows "Leader not running" with A's
+   actions off. The owner chooses D (version 3). Machine 2 drops the queued U, which returns to open as "leader changed"; A's next call
+   answers `team.not_leader`; T and R keep their history, and T's card shows "given by A (former leader)".
+
+## Build order (once accepted and the schema slice approved)
+
+1. Schema slice and golden fixtures, the signing vectors, the threat-model row.
+2. Writer (hub and node broker): team state, versions, `team_role_set`, `team_leader_set`, `team_unbind`, `TeamChanged`, snapshot scope,
+   the hand-over in a board join; `team_status` and `team_role`.
+3. Node: the stamp on leader calls, grant and version checks, `team.leader_give` policy, the role notice, `task_give` delivery and the
+   dropped queued give; review independence by provenance.
+4. Window: the Team view, Choose leader, Set role, Start from preset (reusing the ready-agent start), board badges; screenshots in both
+   themes. CLI `agora team`. The guide in Shared with agents (with t-2102).
+5. The acceptance flow above as an integration test; docs (`mesh-tools.md`, `docs/ux/task-board.md`, the guide's role section).
