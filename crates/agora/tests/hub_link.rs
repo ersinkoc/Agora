@@ -517,7 +517,33 @@ mod shared_board {
         for (agent, path) in [(&keeper.1, "src/keep.rs"), (&quitter.1, "src/quit.rs")] {
             let (failed, answer) =
                 board(&hub, "alpha", agent, &project, "lease_acquire", lease(path));
-            assert!(!failed, "{answer}");
+            // Once on CI (c88b1564) `agent.not_found` here: say what the hub and the node held. The hub's board takes an agent from the
+            // running agents of the project in its view, so a project other than the scene's, or an agent not running there, shows here.
+            if failed {
+                let view = hub.view().0;
+                let alpha: Vec<String> = view
+                    .agents
+                    .iter()
+                    .filter(|(k, _)| k.starts_with("alpha/"))
+                    .map(|(k, a)| format!("{k}: running {}, project {}", a.running, a.project_id))
+                    .collect();
+                let checkouts: Vec<String> = node
+                    .events
+                    .events_after(0)
+                    .into_iter()
+                    .filter_map(|e| match e.body {
+                        Some(Body::CheckoutDiscovered(c)) => Some(c.project_id),
+                        _ => None,
+                    })
+                    .collect();
+                panic!(
+                    "lease_acquire for {agent}: {answer}; scene project {project}; hub's alpha agents {alpha:?}; resyncs {}; node \
+                     oldest retained {}, next seq {}; checkouts the node recorded {checkouts:?}",
+                    hub.store().resyncs().unwrap().len(),
+                    node.events.oldest_retained(),
+                    node.events.next_seq(),
+                );
+            }
         }
         let (failed, task) = board(
             &hub,
