@@ -1,7 +1,8 @@
 # 0122. Skills and MCP servers shared through the hub
-Status: Accepted
+Status: Accepted (Amendment B: Proposed)
 Date: 2026-11-27
 Amended: Amendment A (Accepted 2026-11-27, the maintainer's answer "Accept"): the node's launcher gives a shared MCP server its secrets.
+Amendment B (Codex loads shared skills from a folder of the node's in its plugin cache): Proposed 2026-12-04, below; not to be built until accepted.
 
 Accepted: 2026-11-27 (the maintainer's answer to the question listing the written decisions). The open questions' proposed answers stand.
 Decided later the same day (the maintainer): the additive `ShareItemSigned.name` (7), for a removal that carries no item, is covered
@@ -196,3 +197,79 @@ mesh tool, not a hub message): proposed as a mesh tool name only, no schema chan
    command line, warns that an agent may send what it reads to an address, and says that a server naming a secret is not given to
    agents yet. Skills in the form: built (2026-11-27). "A skill" beside a program and an address takes when to use it (the description) and the instructions; the window writes them as the skill's `SKILL.md` in the open skill format (a header with the name and the quoted description, then the instructions), keeps the skill's other files as they were on a change, and refuses an empty, too long or hidden character before signing; the form says only Claude Code agents load skills yet. Not built: a scope of some kinds only, and adding files beside `SKILL.md` from the window. The agent's started-with list is built: the hub keeps `AgentStarted.shared_items` (at most 32) in `AgentSnapshot.shared_items`, replaced by the agent's next start, and the agent's pane says "2 shared" with the names in its tooltip (`SharedChip`).
 5. Skills per kind: the node's part done (2026-11-27). A manifest's `[skills]` section (`layout`, `flag` with `{skills_dir}`; older engines ignore it) says how a kind loads a folder; Claude Code's is `layout = "claude_plugin"`, `flag = ["--plugin-dir", "{skills_dir}"]`, checked on 2.1.332 (`--plugin-dir` loads a plugin folder for the session; `claude plugin validate` on the folder the node writes reports `skills: shared:<name>`; the plugin is now named `shared-with-agents`, so its skills are `shared-with-agents:<name>`, after the window's "Shared with agents", since a bare `shared` could clash with a person's own plugin). At each launch the node judges the skills in the agent's scope again (`SharedItems::skills_for`), writes them to `<data>/shared-items/skills/<agent>/` (`.claude-plugin/plugin.json` naming the plugin `shared-with-agents`, then `skills/<name>/<files>`, each name and path checked again, every file readable by this user only; a confined agent may read the folder), appends the flag only when it got one, names them in `AgentStarted.shared_items` beside its servers, and removes the folder when the agent ends, gives up, is stopped or its start fails (an agent that exits to be restarted keeps it, since the restart's arguments name it). Review of 5c7c1410: a skill is given only when its `SKILL.md` starts with a header whose keys are only `name` and `description`; any other key (the tools allowed without asking, commands to run) is refused (`share.refused`, `skill_header`) so a signed skill cannot go past the machine's own policy; a folder that cannot be written gives no skill and is said (`skill_not_written`) instead of stopping the agent's start (`crates/agora/tests/hub_dial.rs` `a_machine_uses_only_the_shared_items_a_device_it_trusts_signed`). Left: other kinds, once their way is checked on a real version.
+
+## Amendment B (Proposed 2026-12-04, M8.4): Codex loads shared skills from a folder of the node's in its plugin cache
+
+Not to be built until accepted. Origin: roadmap M8.4 "skills for other kinds"; agent-113's assignment and design review (2026-12-04).
+
+**Context.** Decision 5 gives a kind skills only through a way checked on a real version, and says an item never lands in `~/.codex`.
+For Codex every such way was checked on blackview on 2026-12-04 (codex-cli 0.174.0, and 0.172.0 where it says so; a scratch
+`CODEX_HOME` and `HOME`, no login, no account):
+
+- **No flag.** `codex --help` names no skills root or plugin folder. `-c skills.config=[{path=...,enabled=true}]` only turns found
+  skills on or off; it adds none from elsewhere.
+- **The app-server's extra root works but has no place in Agora.** `skills/extraRoots/set {extraRoots}` lists a folder's skills (scope
+  `user`), and `[]` takes them out; it is kept in the process only (a fresh process lists nothing, no file holds the path). It is in the
+  default schema of 0.172.0 and 0.174.0 (`codex app-server generate-json-schema` without `--experimental`) and works with
+  `initialize.capabilities = {}`, while a gated method (`collaborationMode/list`) answers "requires experimentalApi capability". The
+  "experimental API" t-829 noted (roadmap M8.4, 2026-12-03) is the label on the whole `codex app-server` command, not on this method.
+  But Agora runs Codex in a terminal and has no app-server Codex (the registry's `codex-acp` entry is not installable and untested), so
+  the call has no place to be made. A terminal UI pointed at a private app-server (`--remote unix://`) was rejected: the socket would let
+  any process of the same user drive the agent, approval answers included.
+- **The plugin cache works per launch.** With a plugin folder at `$CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/`
+  (`.codex-plugin/plugin.json` and `skills/<name>/SKILL.md`), the launch flag `-c 'plugins={"<plugin>@<marketplace>"={enabled=true}}'`
+  alone makes its skills listed as `<plugin>:<name>`: no `config.toml` entry and no marketplace are needed. Without the flag, the cached
+  plugin is not listed, so the person's other Codex sessions do not load it. A folder anywhere else loads nothing. Only the inline-table
+  form works; `-c plugins."x@y".enabled=true` silently does nothing.
+- **Names.** A plain skill in an extra root and one of the same name in `~/.codex/skills` are both listed, with the same name and scope;
+  a plugin's skills are namespaced by the plugin.
+- **The flag reaches the agent.** Any `-c` makes the terminal UI run embedded, never through Codex's shared background server ("command-line
+  configuration overrides ... requires embedded mode", 0.172.0 and 0.174.0), so a per-launch flag is honoured.
+
+**Decision.**
+
+1. **The exception to decision 5.** A kind whose only loader is its own cache gets a folder the node writes there and removes itself,
+   enabled only by that agent's own launch flag. Nothing else in the tool's home is written or changed (no `config.toml`, no marketplace,
+   no other plugin), and nothing in the repository. For Codex the folder is
+   `$CODEX_HOME/plugins/cache/agora-shared/shared-with-agents-<agent>/<version>/` (`CODEX_HOME` as the agent's process sees it, else
+   `~/.codex`), with `<version>` a short hash of the skills in it.
+2. **The node writes the plugin manifest itself.** `.codex-plugin/plugin.json` holds only `name`, `version`, `description` and
+   `"skills": "./skills/"`, never anything from an item, so a signed item cannot add apps, MCP servers, hooks or commands through it.
+   The skills follow under `skills/<name>/`, judged as today (`SharedItems::skills_for`: the signature against this node's trusted
+   devices, the content hash, the rules, the newest `issued_ms`, `share.items`, the scope).
+3. **One plugin per agent.** `shared-with-agents-<agent>`, so two agents with different scopes never share a folder, and the skills an
+   agent sees are named `shared-with-agents-<agent>:<name>`. A clash with the person's own skills cannot happen.
+4. **Files Codex reads as policy are not given.** A skill's files are allowed by name: `SKILL.md` and plain resource files. Any file
+   Codex reads as a skill's metadata or policy (`SKILL.json`, whose `interface` and `dependencies` the app-server schema shows, and any
+   other such file the build's probe finds) is refused for the whole skill, with the new code `skill_policy_file`, next to
+   `skill_header`.
+5. **A probe per Codex version.** The manifest says how (`[skills] layout = "codex_plugin_cache"`,
+   `flag = ["-c", "plugins={\"{plugin_id}\"={enabled=true}}"]`, a new engine number so an older engine refuses it). The first time a
+   node sees a Codex version (`codex --version`), it checks the layout offline: a scratch `CODEX_HOME` holding a test plugin only, no
+   login, `codex app-server` with `initialize` and then `skills/list` with the flag. It keeps the result per version. A version whose
+   probe fails gives no skill (`skills_not_loaded`), and the agent starts as usual. The version number alone is never trusted.
+6. **Cleanup.** The folder is removed when the agent ends, gives up, is stopped or its start fails (an agent that exits to be restarted
+   keeps it, as today's skills folder). At start, the node removes every folder under `agora-shared/` that belongs to no agent it runs or
+   holds. A restart prunes as `SharedItems::prune_for_restart` does.
+7. **Why a skill was not given, per agent (schema, needs the maintainer's OK).** `SharedItemRef` gains `not_given_code` (field 3, a
+   string, empty when given). An agent's started-with list then names the skills in its scope that it did not get, with the reason
+   (`skills_not_loaded`, `skill_policy_file`, `kind_takes_no_skills`, ...), and the window says it in words. Additive; an older window
+   shows these as given, so the node sends them only to a hub that offers `share.items.not_given`.
+
+**Consequences.** Codex agents get the owner's skills at their next start, the same items Claude Code agents get, named apart from the
+person's own. The cost is a folder of ours inside the tool's own home, which the person may see in `~/.codex/plugins/cache`. The node
+removes it, and Codex never enables it without that agent's flag. Two points are checked in the build before anything is given: Codex's
+own plugin management (`plugin/reconcile`, startup sync, `codex plugin remove`) must leave an unknown cache entry alone, and a session in
+the terminal UI must list the plugin's skills. A real session invoking a shared skill stays a person's check.
+
+**Alternatives.** The app-server's extra root, through a future structured Codex (an L3 adapter owning `codex app-server --stdio`):
+cleaner, since nothing lands in the tool's home and there is no socket, but it needs a whole Codex integration first. A terminal UI on a
+private app-server: rejected (above). Writing `config.toml` or `~/.codex/skills`: rejected by decision 5's own reasons.
+
+Tests: `agora-fake-agent` only, never a real account. A fake Codex that loads a plugin from its `CODEX_HOME` cache when given the flag,
+or ignores it (the probe fails). Node tests for the layout, the generated `plugin.json`, the refusal of a policy file, the started-with
+list with and without a reason, removal at each end, cleanup at start and pruning at restart.
+
+**Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
+scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's
+rule that `-c` means embedded, is a separate change to its manifest, not part of this amendment.)

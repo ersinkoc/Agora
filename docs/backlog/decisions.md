@@ -9,6 +9,16 @@ or roadmap line) and its line here is removed in the same commit.
 
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 
+- **ADR-0122 Amendment B (Proposed 2026-12-04, M8.4): Codex gets the owner's shared skills.** Codex has no flag for a skills folder,
+  and the app-server's extra root has no place in Agora, which runs Codex in a terminal. Codex does load a plugin from its own cache
+  when one launch flag enables it. Proposal: the node writes a folder of its own there (`~/.codex/plugins/cache/agora-shared/`, one
+  plugin per agent), with a plugin manifest it generates itself (skills only) and skill files allowed by name (`skill_policy_file`).
+  Each Codex version is probed offline before skills are given, and the folder is removed when the agent ends and at node start.
+  This is an exception to decision 5 ("never into `~/.codex`"). Schema: `SharedItemRef.not_given_code` (field 3), so an agent's
+  started-with list says which skills it did not get and why. Options: (a) approve (recommended: Codex agents get the same skills,
+  named apart from the person's own, and nothing else in the tool's home is touched); (b) keep Codex without shared skills until a
+  structured Codex exists. Unblocks the rest of roadmap M8.4.
+
 - **ADR-0095 Amendment A (Proposed 2026-12-04, t-803): bind Give to the node-local board writer.** Today a task on a machine's own
   Review board cannot be given to an agent from the window or the TUI: the dispatch message names no board, so after the board is
   promoted a stale ID could reach a different task (Give is switched off there). Proposal: an optional `TaskDispatch.local_board_node_id`

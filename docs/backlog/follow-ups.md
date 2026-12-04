@@ -8,6 +8,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Codex launches rely on Codex's rule that `-c` means embedded** (M8.4 F8, 2026-12-04, checked on codex-cli 0.172.0 and 0.174.0 with
+  a scratch home and no account). Codex's terminal UI joins a running shared background server (`codex app-server daemon`) unless it is
+  given `--no-daemon` or any `-c`, `--enable`, `--disable` or `--search` ("command-line configuration overrides ... requires embedded
+  mode", a footer warning). Every Agora launch carries the mesh's `-c` (resume too), so today's overrides apply: two terminal UIs with
+  different `-c model` and MCP servers each got their own, with and without a running server, and the live Agora Codex agent on
+  blackview is embedded. A launch with no `-c` (a node without the mesh, or a failed `join_mesh`, and no model or effort chosen)
+  would join the server, and its thread and tools would run in that server's process, outside the agent's process group and the
+  node's confinement. Fix: `--no-daemon` in `manifests/agents/codex.toml` (`[process] launch`, `[resume] argv`, `continue_argv`) with
+  a fixture screen, once every machine's Codex has the flag (0.172.0 and 0.174.0 do; agent-113 is collecting `codex --version`).
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
   grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
   and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as
