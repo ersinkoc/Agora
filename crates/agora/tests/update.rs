@@ -36,6 +36,14 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 /// A server for a fixed set of paths; `/releases/latest` redirects to the tag page of `latest`, which can be missing.
 fn serve(files: HashMap<String, Vec<u8>>, latest: &str) -> u16 {
+    serve_with_unavailable_once(files, latest, None)
+}
+
+fn serve_with_unavailable_once(
+    files: HashMap<String, Vec<u8>>,
+    latest: &str,
+    mut unavailable: Option<String>,
+) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let files = Arc::new(files);
@@ -49,6 +57,9 @@ fn serve(files: HashMap<String, Vec<u8>>, latest: &str) -> u16 {
             let path = req.split_whitespace().nth(1).unwrap_or("/").to_string();
             let reply: Vec<u8> = if path == "/releases/latest" {
                 format!("HTTP/1.1 302 Found\r\nLocation: /releases/tag/v{latest}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+            } else if unavailable.as_deref() == Some(path.as_str()) {
+                unavailable = None;
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
             } else if let Some(body) = files.get(&path) {
                 let mut r = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -144,6 +155,67 @@ fn sign_as(file: &Path, key: &Path, namespace: &str) -> Vec<u8> {
     let sig = std::fs::read(format!("{}.sig", file.display())).unwrap();
     std::fs::remove_file(format!("{}.sig", file.display())).unwrap();
     sig
+}
+
+#[test]
+fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-release-list-fetch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let pin = allowed(&dir, &key, "release-key");
+    let program = b"synthetic release binary";
+    let target = "x86_64-unknown-linux-gnu";
+    let binary = "agora-x86_64-unknown-linux-gnu";
+    let mut files = HashMap::new();
+    for version in ["9.9.9", "9.9.8"] {
+        let root = format!("/releases/download/v{version}");
+        let payload = manifest(version, target, binary, program);
+        let sig = sign_manifest(&dir, &payload, &key);
+        files.insert(format!("{root}/agora-manifest.json"), payload);
+        files.insert(format!("{root}/agora-manifest.json.sig"), sig);
+        files.insert(format!("{root}/{binary}"), program.to_vec());
+    }
+    let list_path = "/releases/download/v9.9.9/agora-agent-list.json";
+    let (list, sig) = agent_list(&dir, &key, "agora-agent-list");
+    files.insert(list_path.into(), list.clone());
+    files.insert(format!("{list_path}.sig"), sig);
+    let port = serve_with_unavailable_once(files, "9.9.9", Some(list_path.into()));
+    let base = format!("http://127.0.0.1:{port}/releases/download");
+    let add = |version| {
+        Command::new(AGORA)
+            .args(["hub", "releases", "add", version, "--release-url", &base])
+            .arg("--hub-dir")
+            .arg(&dir)
+            .arg("--release-key")
+            .arg(&pin)
+            .env("no_proxy", "127.0.0.1")
+            .output()
+            .unwrap()
+    };
+    // A clean 404 from an older release is the control. It can be kept without an agent list.
+    let missing = add("9.9.8");
+    assert!(missing.status.success(), "{missing:?}");
+    assert!(dir.join("releases/9.9.8/agora-manifest.json").is_file());
+    assert!(!dir.join("releases/9.9.8/agora-agent-list.json").exists());
+    let transient = add("9.9.9");
+    let kept = dir.join("releases/9.9.9");
+    assert!(
+        !transient.status.success() && !kept.exists(),
+        "a 503 must refuse the release: {transient:?}"
+    );
+    let retried = add("9.9.9");
+    assert!(retried.status.success(), "{retried:?}");
+    assert_eq!(
+        std::fs::read(kept.join("agora-agent-list.json")).unwrap(),
+        list
+    );
+    assert!(kept.join("agora-agent-list.json.sig").is_file());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -285,7 +357,11 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
         format!("{}  {name}\n", sha256_hex(&new_program)).into_bytes(),
     );
     files.insert(format!("/releases/download/v9.9.6/{name}.sig"), signature);
-    let port = serve(files, "9.9.9");
+    let port = serve_with_unavailable_once(
+        files,
+        "9.9.9",
+        Some("/releases/download/v9.9.4/agora-agent-list.json".into()),
+    );
     let base = format!("http://127.0.0.1:{port}/releases/download");
 
     // The program under test: a copy, so the real binary is never replaced.
@@ -469,7 +545,18 @@ fn a_release_replaces_the_program_only_when_its_checksum_and_signature_check_out
             .unwrap()
             .contains('7')
     );
-    // A list signed for another use: the update is done, the list is refused and the kept one stays as it was.
+    // A temporary list error leaves the previous list in place after a successful program swap.
+    reset();
+    let transient = run(&["--version", "9.9.4"], &home);
+    assert!(
+        transient.status.success()
+            && String::from_utf8_lossy(&transient.stderr).contains("was not kept (fetch_failed)"),
+        "{transient:?}"
+    );
+    assert_eq!(std::fs::read(&program).unwrap(), program_4);
+    assert_eq!(std::fs::read(&kept_list).unwrap(), before);
+
+    // With the mirror back, the differently signed list is refused and the kept one still stays as it was.
     reset();
     let out = run(&["--version", "9.9.4"], &home);
     assert!(

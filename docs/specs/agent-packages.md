@@ -27,12 +27,14 @@ accepted no first-party list yet (a fresh install, or its record removed) takes 
 - `agora update` takes the new release's list after the program is replaced (`agent_install::keep_first_party`); on the newest release
   already, it takes that release's list once the kept one is a day old, so a machine that is never behind still gets a list before
   the kept one runs out (`--check` takes nothing). A list that does not open, or that is there without a signature that can be
-  fetched (`no_signature`), is reported and not kept, and the command itself still succeeds; a release without one changes nothing.
+  fetched (`no_signature`), is reported and not kept. A clean HTTP 404 for the payload means there is no list. A transient fetch
+  error is reported (`fetch_failed`) and leaves the kept list in place. The command still succeeds after a successful program update.
 - `agora hub releases add` keeps the list beside the manifest when the release has one, checked under the hub's pin; one that does not
-  open, or that is there without its signature, refuses the release (`update.signature`, `what` = `agent_list`). The hub offers it to
-  its nodes in their `ReleaseList` answer (`ReleaseEntry.agent_list`, `agent_list_sig`; `docs/specs/protocol.md`, "Node updates from
-  the hub"): a node asks once a day and keeps it exactly as above, so the hub can withhold a newer list or offer an older one, but
-  cannot forge, change or roll one back.
+  open, or that is there without its signature, refuses the release (`update.signature`, `what` = `agent_list`). The hub may keep a
+  release without a list after a clean HTTP 404 for the payload. Any other fetch failure leaves the release unkept so it can be
+  retried. The hub offers a kept list to its nodes in their `ReleaseList` answer (`ReleaseEntry.agent_list`, `agent_list_sig`;
+  `docs/specs/protocol.md`, "Node updates from the hub"). A node asks once a day and keeps it as above. The hub can withhold a newer
+  list or offer an older one, while the node's signature and version checks protect the list it accepts.
 - The node keeps it as one file, `<AGORA_HOME>/agent-list-first-party.json` (`{"payload", "sshsig"}`, owner-only), written only when the
   list opens, so a refused list never replaces a kept one. Its own version record is `agents/first-party-list-state.json`, under the
   same rules as the owner's (`list-state.json`): it only goes up, and a record that cannot be read refuses every first-party list. The

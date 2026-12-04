@@ -56,7 +56,14 @@ const SMALL_FETCH_SECONDS: &str = "60";
 /// `url`'s body, at most `max` bytes (ADR-0019 Amendment A: the manifest and its signature): curl is told the limit, and the body is
 /// read through it too, since a body sent without a length passes curl's own check. Larger, or a failed fetch: `Err`.
 pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
+    fetch_optional_small(url, max)?.ok_or_else(|| format!("could not fetch {url}"))
+}
+
+/// Like `fetch_small`, with a clean HTTP 404 reported separately from other fetch failures.
+fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
     use std::io::Read;
+    const STATUS_BYTES: usize = b"\n404".len();
+    let output_limit = max + STATUS_BYTES;
     let mut child = Command::new("curl")
         .args([
             "--fail",
@@ -66,6 +73,8 @@ pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
             SMALL_FETCH_SECONDS,
             "--max-filesize",
             &max.to_string(),
+            "--write-out",
+            "\n%{http_code}",
             url,
         ])
         .stdin(Stdio::null())
@@ -75,17 +84,31 @@ pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
         .map_err(|_| "curl is not installed".to_string())?;
     let mut body = Vec::new();
     let read = match child.stdout.take() {
-        Some(out) => out.take(max as u64 + 1).read_to_end(&mut body).is_ok(),
+        Some(out) => out
+            .take(output_limit as u64 + 1)
+            .read_to_end(&mut body)
+            .is_ok(),
         None => false,
     };
     let too_large = || "the file is larger than a release file may be".to_string();
-    if !read || body.len() > max {
+    if !read || body.len() > output_limit {
         let _ = child.kill();
         let _ = child.wait();
         return Err(too_large());
     }
     match child.wait() {
-        Ok(status) if status.success() => Ok(body),
+        Ok(status) if status.success() => {
+            let Some(end) = body.len().checked_sub(STATUS_BYTES) else {
+                return Err(format!("could not fetch {url}"));
+            };
+            if body[end] != b'\n' || !body[end + 1..].iter().all(u8::is_ascii_digit) {
+                return Err(format!("could not fetch {url}"));
+            }
+            body.truncate(end);
+            Ok(Some(body))
+        }
+        // --fail emits no body on a clean HTTP error. Code 22 alone also covers 5xx and other HTTP errors.
+        Ok(status) if status.code() == Some(22) && body == b"\n404" => Ok(None),
         // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
         Ok(status) if status.code() == Some(63) => Err(too_large()),
         _ => Err(format!("could not fetch {url}")),
@@ -93,14 +116,16 @@ pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
 }
 
 /// ADR-0142 Amendment B: the first-party agent list a release at `root` publishes (`agora-agent-list.json` and its `.sig`), each
-/// bounded. `Ok(None)` when the release has no list (an older release, or the list cannot be fetched). A list that is there without
-/// a signature that can be fetched (a mirror that dropped only the `.sig`) is `Err` with a detail word, never taken as no list.
+/// bounded. A clean HTTP 404 for the payload means this release has no list. Other fetch errors, and a missing signature for a
+/// present list, return an error with a detail word.
 pub(crate) fn release_agent_list(root: &str) -> Result<Option<(String, String)>, &'static str> {
     let file = agora_protocol::release::AGENT_LIST_FILE;
-    let Ok(payload) = fetch_small(
+    let Some(payload) = fetch_optional_small(
         &format!("{root}/{file}"),
         agora_adapters::agent_packages::MAX_LIST_BYTES,
-    ) else {
+    )
+    .map_err(|_| "fetch_failed")?
+    else {
         return Ok(None);
     };
     let sig = fetch_small(

@@ -1,0 +1,1 @@
+- A temporary error fetching a release's agent list now leaves the hub release unkept so the operation can be retried. A missing list on an older release is still accepted (F2412).
