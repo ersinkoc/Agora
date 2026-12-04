@@ -601,6 +601,31 @@ pub(crate) fn disk_space(path: &std::path::Path) -> io::Result<(u64, u64)> {
     Ok((blocks.saturating_mul(size), avail.saturating_mul(size)))
 }
 
+/// See [`crate::copy_to_new_file_in_child`]: `cp -- SRC DST`, with `cp` by absolute path (`/bin/cp`, else `/usr/bin/cp`, as on Linux
+/// and macOS), an empty environment and no input or output. A failed copy leaves no `dst` behind.
+pub(crate) fn copy_in_child(src: &std::path::Path, dst: &std::path::Path) -> io::Result<()> {
+    let cp = ["/bin/cp", "/usr/bin/cp"]
+        .into_iter()
+        .map(std::path::Path::new)
+        .find(|p| p.is_file())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "cp"))?;
+    let status = Command::new(cp)
+        .arg("--")
+        .arg(src)
+        .arg(dst)
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        let _ = std::fs::remove_file(dst);
+        Err(io::Error::other("cp failed"))
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn spawn(config: &PtyConfig) -> io::Result<Box<dyn Pty>> {
     spawn_in(config, None)

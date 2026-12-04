@@ -47,6 +47,21 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 /// Only the owner of the pipe and the system may open it; nobody else on the machine, and nobody over the network.
 const OWNER_ONLY: &str = "D:P(A;;GA;;;OW)(A;;GA;;;SY)";
 
+/// See [`crate::copy_to_new_file_in_child`]: Windows has no "text file busy", so the copy is made here, into a new file only.
+pub(crate) fn copy_to_new_file(src: &Path, dst: &Path) -> io::Result<()> {
+    let mut from = std::fs::File::open(src)?;
+    let mut to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dst)?;
+    let copied = io::copy(&mut from, &mut to).and_then(|_| to.sync_all());
+    if copied.is_err() {
+        drop(to);
+        let _ = std::fs::remove_file(dst);
+    }
+    copied
+}
+
 /// Gives `path` a protected DACL that admits the current user and SYSTEM only, what `0600`/`0700` do on Unix (private keys and tokens,
 /// the folder of installed adapters). Nothing is inherited from above it any more, so a folder that lets other users in (a data
 /// volume's default ACL) does not reach it. `inherit` also covers what is, or will be, below a folder.

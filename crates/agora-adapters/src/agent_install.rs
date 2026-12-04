@@ -2098,10 +2098,13 @@ fn stage_download(
     agora_platform::restrict_to_owner(&tmp.path).map_err(|e| io_err(&e))?;
     agora_platform::restrict_to_owner(&stage).map_err(|e| io_err(&e))?;
 
-    // Download and check: the program itself, or the archive holding it (beside the stage, never in it).
+    // Download and check: the program itself, or the archive holding it (beside the stage, never in it). F2451: the program's bytes
+    // are written here to a file that is never run (`<exe>.part`); the program itself is made from it by a child process below, so
+    // no thread of this process ever holds the program open for writing and a fork elsewhere cannot make it "busy" when it is run.
     const ARCHIVE: &str = "download.tar.gz";
+    let part = format!("{}.part", plan.exe);
     let fetched = match plan.archive {
-        None => stage_dir.create_new(OsStr::new(&plan.exe), 0o700),
+        None => tmp_dir.create_new(OsStr::new(&part), 0o600),
         Some(_) => tmp_dir.create_new(OsStr::new(ARCHIVE), 0o600),
     }
     .map_err(|e| io_err(&e))?;
@@ -2110,7 +2113,7 @@ fn stage_download(
         return err(Code::ChecksumMismatch, "sha256");
     }
     let signed_file = match plan.archive {
-        None => stage.join(&plan.exe),
+        None => tmp.path.join(&part),
         Some(_) => tmp.path.join(ARCHIVE),
     };
     if let (Some((sig_url, _)), Some(key_file)) = (&plan.signature, &key_file) {
@@ -2132,8 +2135,8 @@ fn stage_download(
         let archive = tmp_dir
             .open_read(OsStr::new(ARCHIVE))
             .map_err(|e| io_err(&e))?;
-        let mut program = stage_dir
-            .create_new(OsStr::new(&plan.exe), 0o700)
+        let mut program = tmp_dir
+            .create_new(OsStr::new(&part), 0o600)
             .map_err(|e| io_err(&e))?;
         crate::archive::extract_program(
             io::BufReader::new(archive),
@@ -2150,16 +2153,27 @@ fn stage_download(
         })?;
         program.sync_all().map_err(|e| io_err(&e))?;
     }
+    // F2451: the program is a new file made by a child process, and must hold exactly the bytes that were checked.
+    let written = sha256_of(
+        tmp_dir
+            .open_read(OsStr::new(&part))
+            .map_err(|e| io_err(&e))?,
+    )?;
+    agora_platform::copy_to_new_file_in_child(&tmp.path.join(&part), &stage.join(&plan.exe))
+        .map_err(|e| io_err(&e))?;
+    let _ = std::fs::remove_file(tmp.path.join(&part));
     agora_platform::set_executable(&stage.join(&plan.exe), true).map_err(|e| io_err(&e))?;
     // ADR-0142 Amendment A: who published this program and its bytes, so a later go-back to this folder can tell it is still the same.
     let program = stage_dir
         .open_read(OsStr::new(&plan.exe))
         .map_err(|e| io_err(&e))?;
+    let program_sha256 = sha256_of(program)?;
+    if program_sha256 != written {
+        return err(Code::ChecksumMismatch, "copy");
+    }
     let record = format!(
         "{ORIGIN_HEAD}\n{}\n{}\n{}\n",
-        plan.publisher,
-        plan.publisher_key,
-        sha256_of(program)?
+        plan.publisher, plan.publisher_key, program_sha256
     );
     let mut origin = stage_dir
         .create_new(OsStr::new(ORIGIN), 0o600)
@@ -2227,13 +2241,13 @@ fn run_verify(
         // Windows programs do not start without it; it names the system folder, not a secret.
         cmd.env("SystemRoot", root);
     }
-    // A program just written can be "busy" for a moment when another thread forked while its file was still open for writing.
-    let mut tries = 0;
+    // A program just written can be "busy" for a moment when another thread forked while its file was still open for writing. The
+    // installer no longer writes the program itself (F2451), but a writer not found yet is waited for, up to the verify's own limit.
+    let tried = Instant::now();
     let mut child = loop {
         match cmd.spawn() {
             Ok(c) => break c,
-            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tries < 40 => {
-                tries += 1;
+            Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && tried.elapsed() < limit => {
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(_) => {

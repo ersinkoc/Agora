@@ -461,6 +461,39 @@ pub fn replace_executable(new: &std::path::Path, target: &std::path::Path) -> io
     }
 }
 
+/// F2451: copies the file `src` to `dst`, which must not exist (neither a file nor a link: a new file only), so that this process
+/// never holds a descriptor open for writing on `dst`. Any thread of this process that forks while a file is open for writing gives the
+/// child a copy of that descriptor until the child execs, and a program that is open for writing anywhere cannot be run ("text file
+/// busy"); a program written here and then run (an agent install's verify, a kind started right after it) failed that way under load.
+/// On Unix the copy is made by a child process (`cp`, found by absolute path, with an empty environment), whose descriptor ends with it;
+/// on Windows, which has no such failure, it is made here. `dst` is checked to be a plain file afterwards.
+pub fn copy_to_new_file_in_child(src: &std::path::Path, dst: &std::path::Path) -> io::Result<()> {
+    if std::fs::symlink_metadata(dst).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    #[cfg(unix)]
+    {
+        unix::copy_in_child(src, dst)?;
+    }
+    #[cfg(windows)]
+    {
+        windows::copy_to_new_file(src, dst)?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = src;
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    if !std::fs::symlink_metadata(dst)?.file_type().is_file() {
+        let _ = std::fs::remove_file(dst);
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a plain file",
+        ));
+    }
+    Ok(())
+}
+
 /// Sets or clears the execute bits of an unpacked file (`agora adapter install`). Elsewhere than Unix a file runs by its name, so this does nothing.
 pub fn set_executable(path: &std::path::Path, executable: bool) -> io::Result<()> {
     #[cfg(unix)]
@@ -5161,5 +5194,45 @@ mod rename_replace_tests {
         super::rename_replace_durable(&from, &fresh).unwrap();
         assert_eq!(std::fs::read(&fresh).unwrap(), b"first");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod copy_to_new_file_tests {
+    /// F2451: the copy makes a new plain file with the same bytes, and refuses a `dst` that is already there, a file or a link (which
+    /// it leaves as it was), without writing through it.
+    #[test]
+    fn a_copy_makes_a_new_file_only() {
+        let d = std::env::temp_dir().join(format!("agora-copy-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let src = d.join("program.part");
+        std::fs::write(&src, b"#!/bin/sh\necho hi\n").unwrap();
+        let dst = d.join("program");
+        super::copy_to_new_file_in_child(&src, &dst).unwrap();
+        assert_eq!(std::fs::read(&dst).unwrap(), b"#!/bin/sh\necho hi\n");
+        assert!(std::fs::symlink_metadata(&dst)
+            .unwrap()
+            .file_type()
+            .is_file());
+        // There already: refused, and left as it was.
+        std::fs::write(&dst, b"kept").unwrap();
+        let e = super::copy_to_new_file_in_child(&src, &dst).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&dst).unwrap(), b"kept");
+        // A link, even one to nothing: refused, and its target never made.
+        let target = d.join("elsewhere");
+        let link = d.join("linked");
+        if super::symlink(&target, &link).is_ok() {
+            let e = super::copy_to_new_file_in_child(&src, &link).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+            assert!(!target.exists());
+        }
+        // A source that is not there: an error, and no destination left behind.
+        let none = d.join("none");
+        assert!(super::copy_to_new_file_in_child(&d.join("missing"), &none).is_err());
+        assert!(std::fs::symlink_metadata(&none).is_err());
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

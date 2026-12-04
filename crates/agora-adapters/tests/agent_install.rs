@@ -724,6 +724,95 @@ fn a_failed_verify_keeps_the_old_version_linked() {
         .is_file());
 }
 
+/// F2451 (gmktec/agent-2's reading, agent-113's assignment): the install wrote the program in its own process, and any other thread
+/// that forked while the file was open for writing gave its child a copy of that descriptor until the child execs, so running the new
+/// program to verify it was refused ("text file busy") for as long as that child took to exec. Here a sibling thread forks while the
+/// downloaded bytes are open for writing and its child stays before exec for longer than the verify's limit: the program is made by a
+/// child process from those bytes, so the verify still runs it at once.
+///
+/// The sibling's child holds a copy of every descriptor of this process while it waits, the install locks of other tests running at
+/// the same time included, so the case runs alone in a process of its own (this test binary again, with only it selected).
+#[cfg(unix)]
+#[test]
+fn a_fork_while_the_program_is_written_never_makes_its_verify_busy() {
+    if skip() {
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--ignored",
+            "--exact",
+            "fork_while_the_program_is_written_alone",
+            "--test-threads",
+            "1",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && text.contains("1 passed"), "{text}");
+}
+
+/// The case of [`a_fork_while_the_program_is_written_never_makes_its_verify_busy`], run by it in a process of its own.
+#[cfg(unix)]
+#[test]
+#[ignore = "run alone by a_fork_while_the_program_is_written_never_makes_its_verify_busy"]
+fn fork_while_the_program_is_written_alone() {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    if skip() {
+        return;
+    }
+    struct ForkDuringWrite<'a> {
+        net: &'a Net,
+        hold: Duration,
+        sibling: RefCell<Option<std::thread::JoinHandle<()>>>,
+    }
+    impl Fetcher for ForkDuringWrite<'_> {
+        fn fetch(&self, r: &FetchRequest<'_>, sink: &mut dyn Write) -> Result<(), InstallError> {
+            self.net.fetch(r, sink)?;
+            // The file the bytes went to is still open for writing: a sibling forks now, and its child says so before it waits.
+            let (mut forked, mut tell) = std::io::pipe().unwrap();
+            let hold = self.hold;
+            let sibling = std::thread::spawn(move || {
+                let mut cmd = std::process::Command::new("/bin/sh");
+                cmd.args(["-c", "exit 0"]);
+                // SAFETY: between fork and exec the child only writes one byte to a pipe and sleeps.
+                unsafe {
+                    cmd.pre_exec(move || {
+                        let _ = tell.write(b"f");
+                        std::thread::sleep(hold);
+                        Ok(())
+                    });
+                }
+                let _ = cmd.status();
+            });
+            let mut byte = [0u8; 1];
+            forked.read_exact(&mut byte).unwrap();
+            *self.sibling.borrow_mut() = Some(sibling);
+            Ok(())
+        }
+    }
+    let home = Home::new();
+    let l = list(&Opts::new("1.0.0", GOOD));
+    let p = plan(&l, "fake-agent", PLATFORM, &home.0).unwrap();
+    let net = Net::serving(GOOD);
+    let fetcher = ForkDuringWrite {
+        net: &net,
+        hold: Duration::from_millis(2500),
+        sibling: RefCell::new(None),
+    };
+    let sig = Sig(true);
+    let mut t = Tools::new(&net, &fetcher, &sig);
+    t.verify_timeout = Duration::from_millis(1500);
+    let got = install(&p, &approval(&p), &home.0, &t);
+    if let Some(sibling) = fetcher.sibling.borrow_mut().take() {
+        sibling.join().unwrap();
+    }
+    got.unwrap();
+}
+
 #[test]
 fn verify_runs_with_a_scrubbed_environment_and_a_time_limit() {
     if skip() {
