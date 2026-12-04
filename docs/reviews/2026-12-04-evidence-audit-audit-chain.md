@@ -104,7 +104,20 @@ All passed, on a clean export of `main` at fdcbd45a7:
 
 ## Fixes verified
 
-Not yet: agent-182 checks each fix red then green when it lands, and adds the result here.
+Checked by agent-182 on a clean export of `main` at 0e8578698, which holds both fixes, with the real `agora` built from it.
+
+| Finding | Fix | Green | Red without the fix |
+|---|---|---|---|
+| F2413 | c332537b5, agora-86 | The proof no longer reproduces it (3 runs): the `audit` table removed, its `port` renamed and its `forward_id` dropped each exit 1, "The audit trail was removed or changed". The fix's test `a_removed_or_reshaped_trail_is_a_break_not_an_unreadable_file` and `agora` `--test cli` `hub_audit_verify` pass | With `verify` calling `verify_in` alone again (the shape check left out, tests kept), the proof reproduces it (2 runs, all three cases exit 3). The fix's test fails (`Io` where `TrailReshaped` is expected) and so does the CLI test (exit 3 where 1 is expected) |
+| F2414 | 0e8578698, agora-86 | The proof no longer reproduces it (3 runs): `agora hub import` refuses both the file with no triggers and the one with the older outcome trigger. The fix's test `audit_guards_are_required_on_import_and_put_back_only_by_the_hub` passes | With only the import's requirement taken out, the proof reproduces it (2 runs: A and B both taken) and the fix's test fails (the file with no guards is imported). With only the call in `Hub::open_at` taken out, the fix's test fails (no trigger is put back). The proof opens the file with the store alone, so the hub's put-back is covered by the fix's test only |
+
+Tests on that export: `agora-hub` `audit_chain` (7), `audit::` (14, 1 ignored), `import` (7); `agora` `--test cli` `hub_audit_verify` (1).
+
+A note for later migrations, not a finding (nothing on `main` reproduces it: the schema is at 26 and the newest trigger text dates from
+24). The import compares a file of any version from 26 on with the newest text of each guard, and `verify` reads any column outside the
+covered ones as a changed trail. So a later migration that changes a guard's text would make a genuine backup made just before it
+unimportable, though that migration would bring the file up to date. And an older `agora hub audit verify` would call a file with a new
+audit column changed. The fix's note at `SCHEMA_VERSION` covers the column. The guard's text would need its own line there.
 
 The evidence (commands, outputs, both proofs) is in `.temp_files/ledger_audit-chain.md` on blackview, with the proofs in
 `.temp_files/prove_F2413_verify_trail_removed_reads_as_io/` and `.temp_files/prove_F2414_import_without_audit_triggers/`.
