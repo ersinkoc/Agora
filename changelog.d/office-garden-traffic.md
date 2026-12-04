@@ -1,0 +1,1 @@
+- In the 3D Office, walkers follow marked one-way garden paths and leave room for one another at court entrances and on the shared promenade (ADR-0129).

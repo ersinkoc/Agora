@@ -119,7 +119,8 @@ The screens `docs/ux/screens/office-agent-work-dark.png` (a figure at work) and
 `docs/ux/screens/office-agent-contact-light.png` (a figure in the garden) show them.
 
 Idle agents with no active claim spread out on the garden paths. Buildings with more desks
-open additional courts around an orchard, a flower bed and a fountain.
+open additional courts around an orchard, a flower bed and a fountain. The arrows mark the
+one-way paths. Agents leave space for the walker ahead and wait for room before entering a court.
 On the floor overview, their names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
 handoff, or change to a working state brings them back to their floor. Agents waiting
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a

@@ -80,6 +80,7 @@ function gardenCircuit(lot: Vector3, layout: GardenLayout, index: number) {
     const gate = point(-5.32, GARDEN_Z);
     return {
       approach: point(-5.64, 6.57),
+      promenade: undefined,
       path: [gate],
       loop: measureRoute([
         gate, point(-5.32, GARDEN_Z + GARDEN_PATH_OFFSET), point(-0.98, GARDEN_Z + GARDEN_PATH_OFFSET),
@@ -93,6 +94,7 @@ function gardenCircuit(lot: Vector3, layout: GardenLayout, index: number) {
   const corner = 0.49;
   return {
     approach: point(-5.64, PROMENADE_Z),
+    promenade: x + 5.64,
     path: [point(x, PROMENADE_Z), gate],
     loop: measureRoute([
       gate, point(x + w - corner, z - d), point(x + w, z - d + corner),
@@ -102,11 +104,20 @@ function gardenCircuit(lot: Vector3, layout: GardenLayout, index: number) {
   };
 }
 
-export interface GardenRoutes { commute: MeasuredRoute; loop: MeasuredRoute; board: MeasuredRoute; court: number; lift?: { from: number; to: number } }
+export interface GardenRoutes {
+  commute: MeasuredRoute;
+  loop: MeasuredRoute;
+  board: MeasuredRoute;
+  court: number;
+  promenade?: number;
+  lift?: { from: number; to: number };
+}
 export interface GardenPosition { commute: number; loop: number }
 interface LiftWalker { gardens: GardenRoutes; trip: GardenPosition; resting: boolean; home: Vector3 }
 export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[] }
 const LIFT_QUEUE_GAP = 0.91;
+const COURT_FOLLOW_GAP = 0.88;
+const GATE_EPSILON = 0.00001;
 
 const seatRoutes = new Map<string, { home: FloorPoint; door?: FloorPoint[]; board?: FloorPoint[] }>();
 
@@ -145,7 +156,7 @@ export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: 
   ] : [home, home]);
   const board = measureRoute(local.board?.map(toWorld) ?? [home, home]);
   const lift = toDoor ? { from: commute.ends[toDoor.length - 2]!, to: commute.ends[toDoor.length + 3]! } : undefined;
-  return { commute, loop: circuit.loop, board, court, lift };
+  return { commute, loop: circuit.loop, board, court, promenade: circuit.promenade, lift };
 }
 
 export function gardenPosition(routes: GardenRoutes, resting: boolean, slot: number, slots: number): GardenPosition {
@@ -173,14 +184,106 @@ function liftQueueDistance(lift: LiftUse, routes: GardenRoutes, position: Garden
   return edge + direction * Math.min(waiting, gap);
 }
 
+/**
+ * Distance along the court connector is measured from the lift, so walkers from
+ * different courts can queue behind one another on its common section.
+ */
+function followPromenade(lift: LiftUse, routes: GardenRoutes, position: GardenPosition, distance: number) {
+  const edge = routes.lift!.to;
+  if (routes.promenade === undefined || Math.max(position.commute, distance) < edge) return distance;
+  const outward = distance > position.commute;
+  const direction = outward ? 1 : -1;
+  const current = position.commute - edge;
+  let step = Math.abs(distance - position.commute);
+  let beforeSelf = true;
+  for (const walker of lift.walkers) {
+    if (walker.trip === position) {
+      beforeSelf = false;
+      continue;
+    }
+    const other = walker.gardens;
+    if (walker.resting !== outward || walker.trip.loop > 0 || !other.lift || other.promenade === undefined ||
+        walker.trip.commute < other.lift.to) continue;
+    const ahead = walker.trip.commute - other.lift.to;
+    if (other.court !== routes.court && Math.max(current, ahead) > Math.min(routes.promenade, other.promenade) + LIFT_QUEUE_GAP) continue;
+    const gap = (ahead - current) * direction;
+    if (gap > 0 || (gap === 0 && beforeSelf)) step = Math.min(step, Math.max(0, gap - LIFT_QUEUE_GAP));
+  }
+  return position.commute + direction * step;
+}
+
+function waitForCourt(lift: LiftUse, routes: GardenRoutes, position: GardenPosition, distance: number) {
+  if (routes.promenade === undefined || distance <= position.commute || distance < routes.commute.length - LIFT_QUEUE_GAP) return distance;
+  for (const walker of lift.walkers) {
+    if (walker.trip === position || walker.gardens.court !== routes.court || walker.trip.commute < walker.gardens.commute.length) continue;
+    const along = walker.trip.loop;
+    if (Math.min(along, routes.loop.length - along) < LIFT_QUEUE_GAP - GATE_EPSILON) {
+      return Math.max(position.commute, routes.commute.length - LIFT_QUEUE_GAP);
+    }
+  }
+  return distance;
+}
+
+function roomAroundCourt(lift: LiftUse | undefined, routes: GardenRoutes, position: GardenPosition, recalling = false) {
+  if (!lift) return Infinity;
+  const length = routes.loop.length;
+  const toGate = length - position.loop;
+  let room = Infinity;
+  let beforeSelf = true;
+  for (const walker of lift.walkers) {
+    if (walker.trip === position) {
+      beforeSelf = false;
+      continue;
+    }
+    const other = walker.gardens;
+    if (other.court !== routes.court) continue;
+    const beforeGate = other.commute.length - walker.trip.commute;
+    if (beforeGate > 0) {
+      if (walker.resting && beforeGate <= LIFT_QUEUE_GAP + GATE_EPSILON &&
+          toGate >= LIFT_QUEUE_GAP - GATE_EPSILON) {
+        // Clear the gate for an arrival. Walkers already inside its buffer keep going.
+        room = Math.min(room, Math.max(0, toGate - LIFT_QUEUE_GAP));
+      } else if (recalling && !walker.resting && other.lift && walker.trip.commute >= other.lift.to) {
+        room = Math.min(room, Math.max(0, toGate + beforeGate - LIFT_QUEUE_GAP));
+      }
+      continue;
+    }
+    const forward = walker.trip.loop - position.loop;
+    const gap = forward < 0 ? length + forward : forward;
+    if (gap > 0 || beforeSelf) room = Math.min(room, Math.max(0, gap - COURT_FOLLOW_GAP));
+  }
+  return room;
+}
+
+function terraceExitOccupied(lift: LiftUse) {
+  for (const { gardens, resting, trip } of lift.walkers) {
+    if (!resting || trip.loop > 0 || !gardens.lift) continue;
+    const pastExit = trip.commute - gardens.lift.to;
+    if (pastExit >= 0 && pastExit < LIFT_QUEUE_GAP - GATE_EPSILON) return true;
+  }
+  return false;
+}
+
 function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {
   if (lift && routes.lift) {
     const { from, to } = routes.lift;
-    if (lift.rider && lift.rider !== position) {
-      if (position.commute <= from && distance > position.commute) distance = liftQueueDistance(lift, routes, position, distance, true);
-      else if (position.commute >= to && distance < position.commute) distance = liftQueueDistance(lift, routes, position, distance, false);
-    }
     const before = position.commute;
+    const liftOccupied = lift.rider && lift.rider !== position;
+    // Leave the lift free for recalls until its terrace exit has room for another arrival.
+    const arrivalWaiting = !lift.rider && routes.promenade !== undefined && before <= from &&
+      distance > before && terraceExitOccupied(lift);
+    if (liftOccupied || arrivalWaiting) {
+      if (before <= from && distance > before) distance = liftQueueDistance(lift, routes, position, distance, true);
+      else if (before >= to && distance < before) distance = liftQueueDistance(lift, routes, position, distance, false);
+    }
+    if (distance !== before) {
+      // Release the lift before queuing on the terrace. A recall may need
+      // the lift before it can clear the gate for this rider's arrival.
+      const leavingLift = lift.rider === position && before < to && distance >= to;
+      distance = followPromenade(lift, routes, position, distance);
+      if (leavingLift) distance = Math.max(to, distance);
+      distance = waitForCourt(lift, routes, position, distance);
+    }
     position.commute = distance;
     if (inLift(routes, position)) lift.rider ??= position;
     else if (lift.rider === position && before !== distance) lift.rider = undefined;
@@ -189,13 +292,14 @@ function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance
   position.commute = distance;
 }
 
-/** A trip can reverse mid-way. A return from the path around the garden first takes the nearest way back to its gate. */
+/** A commute can reverse mid-way. Expanded courts keep everyone moving in the same direction. */
 export function moveInGarden(routes: GardenRoutes, position: GardenPosition, resting: boolean, seconds: number, lift?: LiftUse) {
   if (resting && routes.commute.length > 0) {
     if (position.commute < routes.commute.length) {
       advanceCommute(routes, position, Math.min(routes.commute.length, position.commute + 3.1 * seconds), lift);
     } else {
-      position.loop = (position.loop + 1.14 * seconds) % routes.loop.length;
+      const step = routes.promenade === undefined ? 1.14 * seconds : Math.min(1.14 * seconds, roomAroundCourt(lift, routes, position));
+      position.loop = (position.loop + step) % routes.loop.length;
     }
   } else if (position.loop > 0) {
     backToGate(routes, position, 3.5 * seconds, lift);
@@ -206,6 +310,12 @@ export function moveInGarden(routes: GardenRoutes, position: GardenPosition, res
 
 function backToGate(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {
   const { length } = routes.loop;
+  if (routes.promenade !== undefined) {
+    const remaining = length - position.loop;
+    const step = Math.min(distance, remaining, roomAroundCourt(lift, routes, position, true));
+    position.loop = step >= remaining ? 0 : position.loop + step;
+    return;
+  }
   const backwards = position.loop <= length / 2;
   const remaining = backwards ? position.loop : length - position.loop;
   // Extend the lift queue around the bend when its short garden approach fills up.
@@ -224,15 +334,21 @@ function backToGate(routes: GardenRoutes, position: GardenPosition, distance: nu
   position.loop = step >= remaining ? 0 : position.loop + (backwards ? -step : step);
 }
 
+function distanceToGate(routes: GardenRoutes, along: number) {
+  if (along === 0) return 0;
+  const forward = routes.loop.length - along;
+  return routes.promenade === undefined ? Math.min(along, forward) : forward;
+}
+
 export function remainingRecall(routes: GardenRoutes, position: GardenPosition) {
-  return Math.min(position.loop, routes.loop.length - position.loop) + position.commute;
+  return distanceToGate(routes, position.loop) + position.commute;
 }
 
 /** Sample the remaining return by distance, keeping corners and the path through the lift. */
 export function placeOnRecall(routes: GardenRoutes, position: GardenPosition, distance: number, out: Vector3) {
-  const around = Math.min(position.loop, routes.loop.length - position.loop);
+  const around = distanceToGate(routes, position.loop);
   if (distance < around) {
-    const along = position.loop <= routes.loop.length / 2 ? position.loop - distance : position.loop + distance;
+    const along = routes.promenade === undefined && position.loop <= routes.loop.length / 2 ? position.loop - distance : position.loop + distance;
     return placeOnRoute(routes.loop, along, out);
   }
   return placeOnRoute(routes.commute, Math.max(0, position.commute - (distance - around)), out);

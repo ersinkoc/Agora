@@ -337,6 +337,16 @@ function landscapedCourt(b: Blocks, p: Palette, lot: Vector3, court: GardenCourt
       b.add(px + (tile - (steps - 1) / 2) * 0.44, 0.122, path, 0.416, 0.014, 0.47,
         tile % 3 === 0 ? gravel : p.stone);
     }
+    const direction = -side;
+    for (const sign of [-1, 1]) {
+      const arrow = px + sign * (court.halfWidth - 0.62);
+      const paint = facade.clone().lerp(p.porcelain, p.daylight ? 0.35 : 0.59);
+      b.add(arrow - direction * 0.05, 0.134, path, 0.25, 0.009, 0.028, paint);
+      for (const edge of [-1, 1]) {
+        b.add(arrow + direction * 0.076, 0.134, path + edge * 0.042, 0.08, 0.009, 0.028, paint);
+        b.add(arrow + direction * 0.043, 0.134, path + edge * 0.067, 0.06, 0.009, 0.023, paint);
+      }
+    }
     for (const sign of [-1, 1]) {
       b.add(px + sign * (court.halfWidth - 0.31), 0.129, path + side * 0.23, 0.24, 0.014, 0.043, facade, true);
     }

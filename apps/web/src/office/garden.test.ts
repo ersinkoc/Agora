@@ -197,7 +197,99 @@ describe('the garden', () => {
     expect(distance).toBeGreaterThan(0.80);
   });
 
-  it('recalls a full building from all three courts through the same lift', () => {
+  it('keeps recalls on the one-way court path and draws the same route in the recall trail', () => {
+    const gardens = gardenRoutes(floor, lot, 3, 0, gardenLayout(36), 0);
+    const trip = { commute: gardens.commute.length, loop: gardens.loop.length * 0.18 };
+    const before = trip.loop;
+    const mark = placeOnRecall(gardens, trip, 0.35, new Vector3());
+    expect(remainingRecall(gardens, trip)).toBeCloseTo(gardens.commute.length + gardens.loop.length - before);
+    moveInGarden(gardens, trip, false, 0.10);
+    expect(trip.loop).toBeCloseTo(before + 0.35);
+    expect(placeInGarden(gardens, trip, point).distanceTo(mark)).toBeLessThan(0.00001);
+  });
+
+  it('has a recalled walker follow idle traffic without overtaking near the garden gate', () => {
+    const gardens = gardenRoutes(floor, lot, 3, 0, gardenLayout(36), 0);
+    const { length } = gardens.loop;
+    const walker = (loop: number, resting: boolean) => ({
+      gardens, home, resting, trip: { commute: gardens.commute.length, loop },
+    });
+    const lead = walker(length - 0.45, true);
+    const recalled = walker(length - 1.43, false);
+    const lift: LiftUse = { walkers: [lead, recalled] };
+    for (let frame = 0; frame < 60 && recalled.trip.loop > 0; frame++) {
+      moveInGarden(gardens, lead.trip, true, 1 / 30, lift);
+      moveInGarden(gardens, recalled.trip, false, 1 / 30, lift);
+      const gap = (length + lead.trip.loop - recalled.trip.loop) % length;
+      expect(gap).toBeGreaterThan(0.87);
+    }
+    expect(recalled.trip.loop).toBe(0);
+  });
+
+  it('maintains a gap on the common promenade even while the lift is free', () => {
+    const landscape = gardenLayout(36);
+    const west = gardenRoutes(floor, lot, 3, 0, landscape, 0);
+    const east = gardenRoutes(floor, lot, 3, 1, landscape, 2);
+    const westWalker = { gardens: west, home, resting: false, trip: { commute: west.lift!.to + 0.21, loop: 0 } };
+    const eastWalker = { gardens: east, home, resting: false, trip: { commute: east.lift!.to + 1.19, loop: 0 } };
+    const lift: LiftUse = { walkers: [westWalker, eastWalker] };
+    moveInGarden(east, eastWalker.trip, false, 0.1, lift);
+    expect(eastWalker.trip.commute - east.lift!.to).toBeCloseTo(0.21 + 0.91);
+    expect(lift.rider).toBeUndefined();
+  });
+
+  it('has arrivals wait outside an occupied court gate and enter after it clears', () => {
+    const gardens = gardenRoutes(floor, lot, 3, 0, gardenLayout(36), 2);
+    const arrival = { gardens, home, resting: true, trip: { commute: gardens.commute.length - 1, loop: 0 } };
+    const lead = { gardens, home, resting: true, trip: { commute: gardens.commute.length, loop: 0.25 } };
+    const lift: LiftUse = { walkers: [arrival, lead] };
+    moveInGarden(gardens, arrival.trip, true, 0.1, lift);
+    expect(arrival.trip.commute).toBeCloseTo(gardens.commute.length - 0.91);
+    for (let frame = 0; frame < 100; frame++) {
+      moveInGarden(gardens, lead.trip, true, 1 / 30, lift);
+      moveInGarden(gardens, arrival.trip, true, 1 / 30, lift);
+    }
+    expect(arrival.trip.commute).toBeCloseTo(gardens.commute.length);
+    expect(arrival.trip.loop).toBeGreaterThan(0);
+  });
+
+  it('lets a rider leave at a crowded exit without letting the next outbound walker stack up there', () => {
+    const landscape = gardenLayout(36);
+    const gardens = gardenRoutes(floor, lot, 3, 1, landscape, 0);
+    const walker = (commute: number, resting: boolean) => ({ gardens, home, resting, trip: { commute, loop: 0 } });
+    const onTerrace = walker(gardens.lift!.to + 0.21, true);
+    const exiting = walker(gardens.lift!.to - 0.02, true);
+    const waiting = walker(gardens.lift!.from, true);
+    const second = walker(gardens.lift!.from - 0.94, true);
+    const third = walker(gardens.lift!.from - 1.87, true);
+    const recalled = walker(gardens.lift!.to + 0.03, false);
+    const lift: LiftUse = { rider: exiting.trip, walkers: [onTerrace, exiting, waiting, second, third, recalled] };
+    moveInGarden(gardens, exiting.trip, true, 1 / 30, lift);
+    expect(exiting.trip.commute).toBe(gardens.lift!.to);
+    expect(lift.rider).toBeUndefined();
+    moveInGarden(gardens, waiting.trip, true, 1 / 30, lift);
+    expect(waiting.trip.commute).toBe(gardens.lift!.from);
+    moveInGarden(gardens, third.trip, true, 1 / 30, lift);
+    expect(second.trip.commute - third.trip.commute).toBeCloseTo(0.91);
+    moveInGarden(gardens, recalled.trip, false, 1 / 30, lift);
+    expect(lift.rider).toBe(recalled.trip);
+  });
+
+  it('opens a gap for the final arrival when a court is already nearly full', () => {
+    const gardens = gardenRoutes(floor, lot, 3, 0, gardenLayout(36), 0);
+    const nearby = Array.from({ length: 11 }, (_, slot) => ({
+      gardens, home, resting: true, trip: gardenPosition(gardens, true, slot, 11),
+    }));
+    const last = { gardens, home, resting: true, trip: { commute: gardens.commute.length - 1, loop: 0 } };
+    const lift: LiftUse = { walkers: [...nearby, last] };
+    for (let frame = 0; frame < 360; frame++) {
+      for (const walker of lift.walkers) moveInGarden(gardens, walker.trip, true, 1 / 30, lift);
+    }
+    expect(last.trip.commute).toBe(gardens.commute.length);
+    expect(last.trip.loop).toBeGreaterThan(0);
+  });
+
+  it.each([false, true])('clears a full building through a single lift with mixed directions %s', (mixed) => {
     const slots = 36;
     const landscape = gardenLayout(slots);
     const walkers = Array.from({ length: slots }, (_, index) => {
@@ -205,17 +297,20 @@ describe('the garden', () => {
       const origin = lot.clone().add(new Vector3(0, BASE_FLOOR_Y + LEVEL_H * level, -level * 0.9));
       const stop = gardenSlot(landscape, index, slots);
       const gardens = gardenRoutes(origin, lot, 9, index % 9, landscape, stop.court);
-      return { gardens, home: gardens.commute.points[0]!, trip: gardenPosition(gardens, true, stop.slot, stop.slots), resting: false };
+      const resting = mixed && index % 2 === 0;
+      return { gardens, home: gardens.commute.points[0]!, trip: gardenPosition(gardens, !resting, stop.slot, stop.slots), resting };
     });
     const lift: LiftUse = { walkers };
+    const arrived = ({ gardens, trip, resting }: typeof walkers[number]) =>
+      resting ? trip.commute === gardens.commute.length && trip.loop > 0 : !trip.commute && !trip.loop;
     let mostRiders = 0;
     for (let frame = 0; frame < 4800; frame++) {
-      for (const walker of walkers) moveInGarden(walker.gardens, walker.trip, false, 1 / 30, lift);
+      for (const walker of walkers) moveInGarden(walker.gardens, walker.trip, walker.resting, 1 / 30, lift);
       mostRiders = Math.max(mostRiders, walkers.filter(({ gardens, trip }) => inLift(gardens, trip)).length);
-      if (walkers.every(({ trip }) => !trip.commute && !trip.loop)) break;
+      if (walkers.every(arrived)) break;
     }
     expect(mostRiders).toBe(1);
-    expect(walkers.every(({ trip }) => !trip.commute && !trip.loop)).toBe(true);
+    expect(walkers.every(arrived)).toBe(true);
   });
 
   it('keeps the walker on the path when an expanded garden shrinks', () => {
