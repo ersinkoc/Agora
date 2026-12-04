@@ -236,6 +236,7 @@ pub fn run(inputs: &Inputs) -> Vec<Check> {
         out.extend(policy_paths(&policy_file));
         // ADR-0083: what keeps a confined agent off the user's other sockets here, and which variables the node leaves out.
         out.extend(socket_checks(&sandbox));
+        out.extend(shm_check());
         // t-817: Windows PowerShell 5.1 does not start confined (it reads the user's registry hive, which a confined agent is not
         // given), so the doctor says which shell a confined Shell runs instead (`%ComSpec%`, normally `cmd`).
         if std::env::consts::OS == "windows" {
@@ -653,6 +654,13 @@ fn protected_path_reachable(
 /// grants; or why not: `sockets-abstract`, `sockets-none`), which socket variables the node leaves out of an agent's environment
 /// (`env-scrubbed`), which of them the owner let through (`env-passed`) and which named pipes the owner listed in `sandbox.sockets`
 /// that no confinement grants (`sockets-pipes-ignored`). Names only, never values.
+/// A note where the confined agents of one user share POSIX shared memory (Linux: `/dev/shm`), so one can read or replace another's
+/// objects there (threat model T99, ADR-0151 proposed).
+fn shm_check() -> Option<Check> {
+    agora_platform::confined_agents_share_shm()
+        .then(|| check("confined-shared-shm", Status::Warn, ""))
+}
+
 fn socket_checks(sandbox: &crate::sandbox::SandboxPolicy) -> Vec<Check> {
     use agora_platform::SocketConfinement as C;
     let mut out = vec![match agora_platform::socket_confinement() {
@@ -1002,6 +1010,20 @@ pub fn healthy(checks: &[Check]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0151 (proposed): where confined agents share POSIX shared memory, the doctor says so, as a note.
+    #[test]
+    fn confined_agents_are_told_they_share_posix_shared_memory_where_they_do() {
+        let c = shm_check();
+        assert_eq!(c.is_some(), agora_platform::confined_agents_share_shm());
+        assert_eq!(
+            agora_platform::confined_agents_share_shm(),
+            agora_platform::SANDBOX_DEVICE_WRITES.contains(&"/dev/shm")
+        );
+        if let Some(c) = c {
+            assert_eq!((c.id, c.status), ("confined-shared-shm", Status::Warn));
+        }
+    }
 
     /// A home with no installed agents.
     fn none_home() -> PathBuf {

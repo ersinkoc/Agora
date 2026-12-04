@@ -2076,6 +2076,12 @@ pub const SANDBOX_DEVICE_WRITES: &[&str] = &[
 #[cfg(not(target_os = "linux"))]
 pub const SANDBOX_DEVICE_WRITES: &[&str] = &["/dev"];
 
+/// Whether the confined agents of one user share POSIX shared memory (`/dev/shm` in [`SANDBOX_DEVICE_WRITES`]): one can then read or
+/// replace another's shared-memory objects (`agora doctor`, `confined-shared-shm`; ADR-0151 proposes a private one per agent).
+pub fn confined_agents_share_shm() -> bool {
+    SANDBOX_DEVICE_WRITES.contains(&"/dev/shm")
+}
+
 /// G014: whether a confinement grant at `path` reaches the terminals of the user (on Linux `/dev/pts`, a folder above it, or a terminal
 /// in it), which lets a confined agent read and write every other terminal of the user. `false` where [`SANDBOX_DEVICE_WRITES`] grants
 /// `/dev` whole anyway.

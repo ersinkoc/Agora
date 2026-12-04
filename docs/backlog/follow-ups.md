@@ -318,12 +318,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The standby e2e tests run on Unix only** (t-947 4e, agent-113's review): `crates/agora/tests/hub_standby_replica.rs` and
   `crates/agora/tests/hub_takeover_standby.rs` are `#![cfg(unix)]`, because their fake `systemctl` first on `PATH` keeps the real login
   service out of reach. They need a fake for the Windows logon task before they can run on WHITE.
-- **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
-  confined agent of the user needs it for POSIX shared memory, so one confined agent can read or replace another's shared-memory objects
-  there. Not a regression (it was writable before G014 with all of `/dev`); a per-agent `/dev/shm` would come with the private devpts below.
-- **A private terminal space per confined agent** (G014 option B, an ADR candidate): today a Linux agent that must make terminals of its own
-  (`tmux`, `script`, `expect`) needs `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A mount
-  namespace with its own `devpts` instance (`newinstance`) per confined agent would let it make terminals without reaching anyone else's.
+- **Per-agent namespaces for confined agents (ADR candidate, ADR-0151 Proposed)** (G014 option B and the G014 review nit, agora-86):
+  confined agents of one user share `/dev/shm` (POSIX shared memory: one can read or replace another's objects; documented, `agora
+  doctor` line `confined-shared-shm`), and a Linux agent that must make terminals of its own (`tmux`, `script`, `expect`) needs
+  `sandbox.write = /dev/pts`, which opens every terminal of the user to every confined agent. A user and mount namespace per confined
+  agent with its own tmpfs `/dev/shm` and `devpts` instance (`newinstance`) would close both; stock Ubuntu 24.04 and later refuses
+  unprivileged user namespaces (`kernel.apparmor_restrict_unprivileged_userns = 1`; measured on gmktec, 2026-12-04), so it needs a
+  probe, a fallback to today's behaviour and a one-time root step there (ADR-0151).
 - **The rest of a pipe agent's session is ended by pid number** (M1.5 audit round 1, agora-platform unixhold.rs `kill_rest_of_session`, beside
   t-582's kill-tree note): it reads `getsid(pid)` and then `kill(pid, SIGKILL)`; a session member that ends between the two calls, with its
   pid reused at once, would be signalled. A microsecond window that needs the pid space to wrap; not reproducible without controlling pid
