@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.03.2"
+version = "2026.12.04.1"
 min_engine = 12
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -165,6 +165,32 @@ state = "blocked"
 priority = 900
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Do you want to proceed?" }, { contains = "Esc to cancel" }]
+
+# Questions the person answers in a menu, captured on Claude Code 2.1.336 (t-1109). Each has a selected row `❯ 1. …` that
+# `prompt_box` would read as idle, and under ADR-0118 decision 4 that idle replaced the hooks' blocked while the question was open.
+# The question tool (AskUserQuestion), one choice or several (`question.screen`, `question_multi.screen`).
+[[rules]]
+id = "question_menu"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Enter to select" }, { contains = "Type something" }]
+
+# The plan's approval when a plan is ready (`plan_approval.screen`).
+[[rules]]
+id = "plan_approval"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Would you like to proceed?" }, { contains = "Yes, and" }]
+
+# Any other confirm dialog, such as the new MCP server menu (`menu.screen`); after `trust_prompt`, which says the same state.
+[[rules]]
+id = "confirm_dialog"
+state = "blocked"
+priority = 900
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
 [[rules]]
 id = "esc_to_interrupt"
