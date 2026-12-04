@@ -415,8 +415,10 @@ pub(crate) fn output_within(
             let _ = tx.send(kept);
         });
     }
-    // The output to its end first, then the exit; the child is reaped only once it has ended, so the kill below still names it.
-    let ended = match rx.recv_timeout(timeout) {
+    // The output to its end first, then the exit; the child is reaped only once it has ended, so the kill below still names it. Both
+    // wait only for what is left of the limit after a busy program's retries (F2417).
+    let left = deadline.saturating_duration_since(std::time::Instant::now());
+    let ended = match rx.recv_timeout(left) {
         Err(_) => Err(Missed::OutputOpen),
         Ok(bytes) => loop {
             match child.try_wait() {
@@ -1058,14 +1060,76 @@ mod tests {
     #[test]
     #[ignore = "run alone by a_busy_program_is_run_once_it_is_free_within_the_limit"]
     fn busy_program_alone() {
+        let dir = std::env::temp_dir().join(format!("agora-busy-doctor-{}", std::process::id()));
+        let (program, sibling) = busy_program(&dir, b"#!/bin/sh\necho 'Agora 9.9.9'\n");
+        let (status, out) = output_within(
+            std::process::Command::new(&program),
+            std::time::Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        assert!(status.success());
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "Agora 9.9.9");
+        sibling.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// F2417: the time a busy program was retried counts against the caller's limit, for its output too. The program is busy for
+    /// 1.5 s and then keeps its output open: with a limit of 2 s the call ends at about 2 s, not 1.5 s more than that. Run alone,
+    /// as [`a_busy_program_is_run_once_it_is_free_within_the_limit`] is.
+    #[cfg(unix)]
+    #[test]
+    fn a_busy_wait_counts_against_the_limit_for_the_output_too() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "doctor::tests::busy_wait_limit_alone",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    /// The case of [`a_busy_wait_counts_against_the_limit_for_the_output_too`], run by it in a process of its own.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run alone by a_busy_wait_counts_against_the_limit_for_the_output_too"]
+    fn busy_wait_limit_alone() {
+        let dir = std::env::temp_dir().join(format!("agora-busy-limit-{}", std::process::id()));
+        let (program, sibling) = busy_program(&dir, b"#!/bin/sh\nsleep 6\necho late\n");
+        let limit = std::time::Duration::from_secs(2);
+        let started = std::time::Instant::now();
+        let ended = output_within(std::process::Command::new(&program), limit, 64);
+        let took = started.elapsed();
+        sibling.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(ended, Err(Missed::OutputOpen)), "{ended:?}");
+        assert!(
+            took < limit + std::time::Duration::from_millis(600),
+            "ended after {took:?}, limit {limit:?}"
+        );
+    }
+
+    /// A program written at `dir/program` while another thread forks; that thread's child waits 1.5 s before exec, so the program is
+    /// "busy" (ETXTBSY) for that long. Returns the program and the thread, to be joined.
+    #[cfg(unix)]
+    fn busy_program(
+        dir: &std::path::Path,
+        script: &[u8],
+    ) -> (std::path::PathBuf, std::thread::JoinHandle<()>) {
         use std::io::{Read, Write};
         use std::os::unix::process::CommandExt;
-        let dir = std::env::temp_dir().join(format!("agora-busy-doctor-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir).unwrap();
         let program = dir.join("program");
         let mut file = std::fs::File::create(&program).unwrap();
-        file.write_all(b"#!/bin/sh\necho 'Agora 9.9.9'\n").unwrap();
+        file.write_all(script).unwrap();
         // While the file is open for writing, another thread forks; its child says so, then waits 1.5 s before exec.
         let (mut forked, mut tell) = std::io::pipe().unwrap();
         let sibling = std::thread::spawn(move || {
@@ -1085,16 +1149,7 @@ mod tests {
         forked.read_exact(&mut byte).unwrap();
         drop(file);
         agora_platform::set_executable(&program, true).unwrap();
-        let (status, out) = output_within(
-            std::process::Command::new(&program),
-            std::time::Duration::from_secs(5),
-            64,
-        )
-        .unwrap();
-        assert!(status.success());
-        assert_eq!(String::from_utf8_lossy(&out).trim(), "Agora 9.9.9");
-        sibling.join().unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        (program, sibling)
     }
 
     /// ADR-0151 (proposed): where confined agents share POSIX shared memory, the doctor says so, as a note.
