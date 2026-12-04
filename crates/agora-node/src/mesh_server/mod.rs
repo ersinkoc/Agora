@@ -211,6 +211,14 @@ pub trait TakeNextGate: Send + Sync {
     fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         self.run(agent)
     }
+
+    fn task_anchor(
+        &self,
+        _agent: &AgentId,
+        _project: &str,
+    ) -> Option<agora_protocol::v1::TaskAnchor> {
+        None
+    }
 }
 
 /// ADR-0131: the node's side of `task_take_next`: its policy (`mesh.take_next`), whether the hub's link agreed on
@@ -240,6 +248,38 @@ impl Drop for UnderWay<'_> {
 }
 
 impl TakeNext {
+    fn capture_task_anchor(
+        &self,
+        agent: &AgentId,
+        project: &str,
+    ) -> Option<agora_protocol::v1::TaskAnchor> {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let anchor = gate.task_anchor(agent, project);
+        if anchor.is_none() {
+            crate::log_line!("local board: assignment context unavailable from the active run");
+        }
+        anchor
+    }
+
+    fn task_anchor_is_current(
+        &self,
+        agent: &AgentId,
+        anchor: &agora_protocol::v1::TaskAnchor,
+    ) -> bool {
+        let current = anchor.context.as_ref().is_some_and(|ctx| {
+            self.reporting_run(agent)
+                .is_ok_and(|observed| observed.as_slice() == ctx.run_id)
+        });
+        if !current {
+            crate::log_line!("local board: assignment context no longer matches an attested run");
+        }
+        current
+    }
+
     fn reporting_run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         let gate = self
             .gate
@@ -943,6 +983,7 @@ pub struct DispatchClaim {
     pub prompt: String,
     /// Claimed on the hub's shared board (ADR-0039), which has no release: it cannot be given back.
     pub shared: bool,
+    pub(crate) anchor: Option<crate::task_dispatch::DispatchAnchor>,
 }
 
 /// Where a board call went: the node's own broker answers it, the hub's board answered it (its MCP tool result), or the project is

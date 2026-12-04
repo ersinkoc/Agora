@@ -1100,21 +1100,71 @@ fn current_branch(worktree: &Path) -> Result<Option<String>, GitError> {
 }
 
 pub(crate) fn task_position(worktree: &Path) -> (String, String) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(3);
     with_links(worktree, || {
-        let branch = current_branch(worktree)?.unwrap_or_default();
+        let branch = task_ref(
+            worktree,
+            &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            deadline,
+        )
+        .unwrap_or_default();
         let reference = if branch.is_empty() {
             "HEAD".into()
         } else {
             format!("refs/heads/{branch}")
         };
-        let head = git_refs(
+        let head = task_ref(
             worktree,
             &["rev-parse", "--verify", "--end-of-options", &reference],
+            deadline,
         )
-        .map_or_else(|_| String::new(), |s| s.trim().to_owned());
+        .unwrap_or_default();
         Ok((branch, head))
     })
     .unwrap_or_default()
+}
+
+// These two refs-only commands have short output. Wait for exit before
+// reading it; a process that stalls or fills its pipe is stopped at the deadline.
+fn task_ref(dir: &Path, args: &[&str], deadline: std::time::Instant) -> Result<String, GitError> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+    let io = |error: std::io::Error| GitError::Io(error.to_string());
+    let expired = || GitError::Io("task Git lookup timed out".into());
+    if Instant::now() >= deadline {
+        return Err(expired());
+    }
+    let mut command = refs_only(dir);
+    agora_platform::own_process_group(&mut command.command);
+    command.command.env("GIT_NO_LAZY_FETCH", "1");
+    let mut child = command.args(args).spawn_piped()?;
+    let status = loop {
+        match agora_platform::try_wait_group(&mut child) {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+            result => {
+                agora_platform::kill_process_tree(&mut child);
+                if result.is_ok() {
+                    crate::log_line!("task anchor: Git lookup timed out");
+                }
+                return Err(result.err().map_or_else(expired, io));
+            }
+        }
+    };
+    let mut bytes = Vec::new();
+    if let Some(output) = child.stdout.take() {
+        output.take(1024).read_to_end(&mut bytes).map_err(io)?;
+    }
+    command.verify()?;
+    if status.success() {
+        Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
+    } else {
+        Err(GitError::Command {
+            args: args.join(" "),
+            stderr: String::new(),
+        })
+    }
 }
 
 /// Commits on `branch` that no other branch or remote has.

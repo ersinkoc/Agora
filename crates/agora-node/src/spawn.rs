@@ -418,6 +418,7 @@ pub struct Spawner {
     approvals: Arc<NodeApprovals>,
     events: Option<Arc<EventSink>>,
     chat: Arc<crate::chat::ChatBoard>,
+    local_anchor_git: Mutex<()>,
     git_wake: Option<Arc<AtomicBool>>,
     /// #1119 item 3: the node's stop flag; once it is set no helper is started (`node.offline`).
     stopping: Option<Arc<AtomicBool>>,
@@ -564,30 +565,68 @@ impl Spawner {
             .list()
             .into_iter()
             .find(|a| a.id == id && a.running && a.project == project)?;
-        let run = view.run_id?;
-        let conversation_id = if view.terminal {
-            Vec::new()
-        } else {
-            self.chat
-                .task_conversation(&id)
-                .map_or_else(Vec::new, |id| id.to_vec())
-        };
-        let (branch, head) = crate::git::task_position(&view.worktree);
-        if self
+        let context =
+            self.observed_task_context(&view, crate::git::task_position(&view.worktree))?;
+        (self
             .sup
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .live_run_id(&id)
-            != Some(run)
-        {
-            return None;
-        }
+            == view.run_id)
+            .then_some(context)
+    }
+
+    fn observed_task_context(
+        &self,
+        view: &AgentView,
+        (branch, head): (String, String),
+    ) -> Option<v1::TaskOwnerContext> {
+        let conversation_id = if view.terminal {
+            Vec::new()
+        } else {
+            self.chat
+                .task_conversation(&view.id)
+                .map_or_else(Vec::new, |id| id.to_vec())
+        };
         Some(v1::TaskOwnerContext {
-            run_id: run.to_vec(),
+            run_id: view.run_id?.to_vec(),
             conversation_id,
             workspace_id: String::new(),
             branch,
             head,
+        })
+    }
+
+    pub(crate) fn local_owner_anchor(
+        &self,
+        agent: &AgentId,
+        project: &str,
+    ) -> Option<v1::TaskAnchor> {
+        let view = self.sup.try_lock().ok()?.list().into_iter().find(|view| {
+            view.id == *agent && view.running && agora_core::same_project(&view.project, project)
+        })?;
+        let position = if let Ok(_capture) = self.local_anchor_git.try_lock() {
+            crate::git::task_position(&view.worktree)
+        } else {
+            crate::log_line!(
+                "local board: Git context omitted while another assignment captures it"
+            );
+            (String::new(), String::new())
+        };
+        let mut context = self.observed_task_context(&view, position)?;
+        if self.sup.try_lock().ok()?.live_run_id(agent) != view.run_id {
+            return None;
+        }
+        if let Some(events) = &self.events {
+            context.workspace_id = events.task_workspace_digest(&view);
+        }
+        if context.branch.len() > 256 || context.branch.chars().any(char::is_control) {
+            context.branch.clear();
+        }
+        Some(v1::TaskAnchor {
+            agent_id: format!("{}/{}", self.node_id, agent.as_str()),
+            captured_at_ms: crate::grants::now_ms(),
+            context: Some(context),
         })
     }
 
@@ -606,6 +645,7 @@ impl Spawner {
             approvals,
             events,
             chat,
+            local_anchor_git: Mutex::new(()),
             git_wake: None,
             stopping: None,
             names: AtomicU64::new(0),

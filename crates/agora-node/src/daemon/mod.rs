@@ -647,9 +647,14 @@ impl crate::mesh_server::StateReports for HookReports {
 /// ADR-0131: the supervisor says which run an agent is now, and whether its mode acts without asking.
 struct RunGate {
     supervisor: Arc<Mutex<Supervisor>>,
+    spawner: std::sync::Weak<crate::spawn::Spawner>,
 }
 
 impl crate::mesh_server::TakeNextGate for RunGate {
+    fn task_anchor(&self, agent: &AgentId, project: &str) -> Option<v1::TaskAnchor> {
+        self.spawner.upgrade()?.local_owner_anchor(agent, project)
+    }
+
     fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
         let sup = self.supervisor.lock().unwrap_or_else(|e| e.into_inner());
         let run = sup.live_run_id(agent).ok_or("unknown_run")?;

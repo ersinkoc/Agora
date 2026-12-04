@@ -2138,6 +2138,188 @@ mod server_tests {
     }
 
     #[test]
+    fn local_task_anchor_tracks_the_new_owner_and_a_failed_dispatch_restores_the_prior_anchor() {
+        use agora_protocol::v1::{
+            local_task_board_changed::Task, LocalTaskReviewDecide, TaskAnchor, TaskOwnerContext,
+            TaskReviewDecision,
+        };
+
+        use std::sync::atomic::AtomicUsize;
+
+        #[derive(Default)]
+        struct Anchors(AtomicUsize);
+        impl TakeNextGate for Anchors {
+            fn run(&self, agent: &AgentId) -> Result<[u8; 16], &'static str> {
+                let id = agent.as_str().as_bytes().first().ok_or("unknown_run")?;
+                Ok([*id; 16])
+            }
+
+            fn task_anchor(&self, agent: &AgentId, _: &str) -> Option<TaskAnchor> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Some(TaskAnchor {
+                    agent_id: format!(
+                        "n/{}",
+                        if agent.as_str() == "c" {
+                            "a"
+                        } else {
+                            agent.as_str()
+                        }
+                    ),
+                    captured_at_ms: 10,
+                    context: Some(TaskOwnerContext {
+                        run_id: self.run(agent).ok()?.to_vec(),
+                        branch: format!("branch-{}", agent.as_str()),
+                        workspace_id: "a".repeat(64),
+                        ..Default::default()
+                    }),
+                })
+            }
+        }
+
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-anchor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".into()].into());
+        let anchors = Arc::new(Anchors::default());
+        server.set_take_next_gate(anchors.clone());
+        let register = |name: &str| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new(name),
+                    node: "n".into(),
+                    project: "p".into(),
+                    kind: "fixture".into(),
+                    label: name.into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let public_anchor = |server: &MeshServer, task: &str| {
+            let mut found = None;
+            server.record_local_board_events(true, |events| {
+                found = events.into_iter().find_map(|body| {
+                    let Body::LocalTaskBoardChanged(change) = body else {
+                        return None;
+                    };
+                    let Some(Task::Upsert(row)) = change.task else {
+                        return None;
+                    };
+                    (row.task_id == task).then_some(row.anchor)
+                });
+                Ok(())
+            });
+            found.unwrap()
+        };
+        let mut a = Client::new(&register("a"));
+        let mut b = Client::new(&register("b"));
+        let _ = register("c");
+        let missing = a.tool("task_claim", json!({"task_id":"t-999"}));
+        assert_eq!(missing["error"]["code"], "task.not_found");
+        assert_eq!(anchors.0.load(Ordering::Relaxed), 0);
+        assert!(server
+            .dispatch_claim("p", &AgentId::new("a"), "t-999", None)
+            .is_err());
+        assert_eq!(anchors.0.load(Ordering::Relaxed), 0);
+        let result = a.tool("task_create", json!({"title":"anchored"}));
+        let task = result["task_id"].as_str().unwrap();
+        assert_eq!(a.tool("task_claim", json!({"task_id":task}))["ok"], true);
+        assert_eq!(public_anchor(&server, task).unwrap().agent_id, "n/a");
+        assert!(a.tool(
+            "handoff",
+            json!({"to":"n/b", "task_id":task, "summary":"handoff"})
+        )["handoff_id"]
+            .is_string());
+        let prior = public_anchor(&server, task).unwrap();
+        assert_eq!(prior.agent_id, "n/b");
+        assert_eq!(prior.context.as_ref().unwrap().branch, "branch-b");
+        assert_eq!(
+            b.tool(
+                "task_complete",
+                json!({"task_id":task, "summary":"checked"})
+            )["ok"],
+            true
+        );
+        server
+            .local_review_decide(
+                &LocalTaskReviewDecide {
+                    project_id: "p".into(),
+                    task_id: task.into(),
+                    report_revision: 1,
+                    decision: TaskReviewDecision::Return as i32,
+                    authorization: None,
+                },
+                "owner",
+                20,
+            )
+            .unwrap();
+        assert_eq!(public_anchor(&server, task).as_ref(), Some(&prior));
+
+        let agent = AgentId::new("a");
+        let claim = server.dispatch_claim("p", &agent, task, None).unwrap();
+        let given = crate::task_dispatch::Given {
+            agent: agent.clone(),
+            task_id: task.into(),
+            shared: false,
+            anchor: claim.anchor,
+        };
+        assert_eq!(public_anchor(&server, task).unwrap().agent_id, "n/a");
+        let already_claimed = anchors.0.load(Ordering::Relaxed);
+        assert_eq!(
+            a.tool("task_claim", json!({"task_id":task}))["error"]["code"],
+            "task.not_open"
+        );
+        assert_eq!(anchors.0.load(Ordering::Relaxed), already_claimed);
+        let file = dir.join("local-task-boards.json");
+        let temporary = dir.join("save");
+        std::fs::rename(&file, &temporary).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        server.give_back(&given);
+        assert_eq!(a.tool("task_list", json!({}))[0]["owner"], "a");
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&temporary, &file).unwrap();
+        server.give_back(&given);
+        assert_eq!(public_anchor(&server, task).as_ref(), Some(&prior));
+
+        let claim = server.dispatch_claim("p", &agent, task, None).unwrap();
+        server.give_back(&given);
+        assert_eq!(a.tool("task_list", json!({}))[0]["owner"], "a");
+        server.give_back(&crate::task_dispatch::Given {
+            anchor: claim.anchor,
+            ..given
+        });
+        let other = a.tool("task_create", json!({"title":"ownership changes"}));
+        let other = other["task_id"].as_str().unwrap();
+        assert_eq!(a.tool("task_claim", json!({"task_id":other}))["ok"], true);
+        assert_eq!(public_anchor(&server, other).unwrap().agent_id, "n/a");
+        assert!(a.tool(
+            "handoff",
+            json!({"to":"n/c", "task_id":other,"summary":"move"})
+        )["handoff_id"]
+            .is_string());
+        assert!(public_anchor(&server, other).is_none());
+        let released = a.tool("task_create", json!({"title":"owner leaves"}));
+        let released = released["task_id"].as_str().unwrap();
+        assert_eq!(
+            a.tool("task_claim", json!({"task_id":released}))["ok"],
+            true
+        );
+        drop(a);
+        server.unregister(&AgentId::new("a"));
+        assert!(public_anchor(&server, released).is_none());
+        drop(b);
+        drop(server);
+        let restarted = MeshServer::new(&dir, Limits::default()).unwrap();
+        restarted.open_local_boards(&dir, "n", &Default::default());
+        assert_eq!(public_anchor(&restarted, task), Some(prior));
+        drop(restarted);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn local_review_concurrent_creates_keep_both_tasks_after_restart() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;

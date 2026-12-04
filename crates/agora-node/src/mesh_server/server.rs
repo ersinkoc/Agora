@@ -1058,7 +1058,7 @@ impl MeshServer {
     /// board has no release: there it stays the agent's).
     pub fn give_back(&self, given: &crate::task_dispatch::Given) {
         if !given.shared {
-            self.dispatch_release(&given.agent, &given.task_id);
+            self.dispatch_release_with_anchor(&given.agent, &given.task_id, given.anchor.as_ref());
         }
     }
 
@@ -1161,6 +1161,7 @@ impl MeshServer {
                     .map(|prompt| DispatchClaim {
                         prompt,
                         shared: false,
+                        anchor: None,
                     })
                     .map_err(|e| e.to_error(&limits))
             };
@@ -1170,14 +1171,35 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .review_enabled(project);
             if persistent {
+                self.mesh
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .check_task_claim(agent, task_id)
+                    .map_err(|error| error.to_error(&limits))?;
+                let anchor = self.take_next.capture_task_anchor(agent, project);
                 if let Some(boards) = self
                     .local_boards
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .as_mut()
                 {
-                    return boards.mutate(&self.mesh, project, claim);
+                    let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
+                    let edit = local_board::AnchorEdit::Assign {
+                        task: task_id.to_owned(),
+                        owner: agent.clone(),
+                        anchor,
+                    };
+                    let (revision, previous) = boards.previous_assignment(task_id);
+                    let mut result =
+                        boards.mutate_with_anchor(&self.mesh, project, Some(&edit), claim)?;
+                    result.anchor = Some(crate::task_dispatch::DispatchAnchor {
+                        project: project.to_owned(),
+                        revision,
+                        previous,
+                    });
+                    return Ok(result);
                 }
+                return Err(board_unavailable(project));
             }
             claim(&mut self.mesh.lock().unwrap_or_else(|e| e.into_inner()))
         };
@@ -1244,17 +1266,27 @@ impl MeshServer {
                 limits.max_body_bytes,
             ),
             shared: true,
+            anchor: None,
         })
     }
 
     /// ADR-0095: give back a task claimed on the node's own broker whose prompt was not sent (open again if `agent` still holds it).
     pub fn dispatch_release(&self, agent: &AgentId, task_id: &str) -> bool {
-        let project = {
+        self.dispatch_release_with_anchor(agent, task_id, None)
+    }
+
+    fn dispatch_release_with_anchor(
+        &self,
+        agent: &AgentId,
+        task_id: &str,
+        anchor: Option<&crate::task_dispatch::DispatchAnchor>,
+    ) -> bool {
+        let project = anchor.map(|a| a.project.clone()).or_else(|| {
             let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.agent_info(agent)
                 .map(|a| a.project.clone())
                 .filter(|p| mesh.review_enabled(p))
-        };
+        });
         if let Some(project) = project {
             if let Some(boards) = self
                 .local_boards
@@ -1262,7 +1294,18 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .as_mut()
             {
-                match boards.mutate(&self.mesh, &project, |m| Ok(m.task_release(agent, task_id))) {
+                if anchor
+                    .is_some_and(|anchor| !boards.assignment_is_current(task_id, anchor.revision))
+                {
+                    return false;
+                }
+                let edit = anchor.map(|anchor| local_board::AnchorEdit::Restore {
+                    task: task_id.to_owned(),
+                    previous: anchor.previous.clone(),
+                });
+                match boards.mutate_with_anchor(&self.mesh, &project, edit.as_ref(), |m| {
+                    Ok(m.task_release(agent, task_id))
+                }) {
                     Ok(released) => return released,
                     Err(error) => crate::log_line!(
                         "local board: could not commit dispatch release: {}",
@@ -1270,6 +1313,7 @@ impl MeshServer {
                     ),
                 }
             }
+            return false;
         }
         self.mesh
             .lock()

@@ -3,6 +3,34 @@
 use super::*;
 
 impl EventSink {
+    /// The ID the hub projects for this workspace, hashed under the task-anchor domain.
+    pub(crate) fn task_workspace_digest(&self, view: &AgentView) -> String {
+        use ring::digest::{Context, SHA256};
+        let path = view.worktree.to_string_lossy();
+        let known = self.reported.lock().unwrap_or_else(|e| e.into_inner());
+        let id = match known.bound.get(view.id.as_str()) {
+            Some(id)
+                if known.workspaces.get(id).is_some_and(|w| {
+                    w.path == path && agora_core::same_project(&w.project_id, &view.project)
+                }) =>
+            {
+                id.as_str()
+            }
+            None if !view.directory => path.as_ref(),
+            _ => return String::new(),
+        };
+        let mut hash = Context::new(&SHA256);
+        hash.update(b"task-workspace-v1\0");
+        hash.update(self.producer.as_bytes());
+        hash.update(b"/");
+        hash.update(id.as_bytes());
+        hash.finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     pub fn open(dir: &Path, producer: &str) -> io::Result<Self> {
         Self::open_with_cap(dir, producer, EVENT_BUFFER_BYTES)
     }
@@ -101,6 +129,16 @@ impl EventSink {
                     r(&mut row.title);
                     let max = agora_mesh::broker::Limits::default().max_title_bytes;
                     row.title.truncate(row.title.floor_char_boundary(max));
+                    if let Some(context) = row
+                        .anchor
+                        .as_mut()
+                        .and_then(|anchor| anchor.context.as_mut())
+                    {
+                        r(&mut context.branch);
+                        context
+                            .branch
+                            .truncate(context.branch.floor_char_boundary(256));
+                    }
                 }
             }
             // G011 (t-580): the folder an agent asked a refused helper start for, as the start card's folder is replaced.

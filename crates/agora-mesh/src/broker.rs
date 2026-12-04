@@ -2094,13 +2094,26 @@ impl Mesh {
         }
     }
 
-    pub fn task_claim(&mut self, by: &AgentId, id: &str) -> Result<(), MeshError> {
+    fn claimable_task(&self, by: &AgentId, id: &str) -> Result<TaskId, MeshError> {
         let tid = self.visible_task(by, id)?;
         let rec = self
             .tasks
             .get(&tid)
             .ok_or_else(|| MeshError::TaskUnknown(id.into()))?;
         self.deps_done(id, rec)?;
+        if !matches!(rec.task.state(), TaskState::Open) {
+            return Err(MeshError::TaskNotOpen(id.to_owned()));
+        }
+        Ok(tid)
+    }
+
+    /// Validate a local claim before the node reads the candidate run's context.
+    pub fn check_task_claim(&self, by: &AgentId, id: &str) -> Result<(), MeshError> {
+        self.claimable_task(by, id).map(|_| ())
+    }
+
+    pub fn task_claim(&mut self, by: &AgentId, id: &str) -> Result<(), MeshError> {
+        let tid = self.claimable_task(by, id)?;
         let rec = self
             .tasks
             .get_mut(&tid)
@@ -2509,6 +2522,50 @@ impl Mesh {
     }
 
     // ---- handoff ----
+
+    /// Preflight an ownership-changing handoff before reading the recipient's context.
+    pub fn task_handoff_recipient(
+        &self,
+        from: &AgentId,
+        to: &str,
+        task: &str,
+        summary: &str,
+        refs: &[String],
+        now_ms: u64,
+    ) -> Option<AgentId> {
+        let tid = self.visible_task(from, task).ok()?;
+        if !matches!(self.tasks.get(&tid)?.task.state(), TaskState::Claimed(owner) if owner == from)
+            // A staged handoff also reserves space for the deferred inbox ID.
+            || !self.ids_open(3)
+            || !self.message_ids_open()
+        {
+            return None;
+        }
+        self.check_content(summary, refs).ok()?;
+        let sent = self
+            .sent
+            .get(from)
+            .into_iter()
+            .flatten()
+            .rev()
+            .take_while(|t| now_ms.saturating_sub(**t) < self.limits.window_ms)
+            .count();
+        if sent >= self.limits.messages_per_window {
+            return None;
+        }
+        let info = self.caller(from).ok()?;
+        let to = self.local_address(info, to);
+        if to.starts_with('#') {
+            return None;
+        }
+        let recipient = self.recipients(info, to).ok()?.into_iter().next()?;
+        (recipient != *from
+            && self
+                .agents
+                .get(&recipient)
+                .is_some_and(|r| r.project == info.project))
+        .then_some(recipient)
+    }
 
     /// `handoff`: tells `to` what is being handed over, and moves the task (if one is named) from `from` to `to`.
     /// The task changes owner only if `from` owns it and its dependencies are done; otherwise nothing changes.

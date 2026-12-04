@@ -38,6 +38,14 @@ pub struct Given {
     pub task_id: String,
     /// The task is on the hub's shared board, which cannot give it back.
     pub shared: bool,
+    pub(crate) anchor: Option<DispatchAnchor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DispatchAnchor {
+    pub(crate) project: String,
+    pub(crate) revision: u64,
+    pub(crate) previous: Option<Vec<u8>>,
 }
 
 /// A dispatch prompt waiting for its terminal agent to be between turns.
@@ -355,6 +363,7 @@ mod tests {
             agent: AgentId::new(agent),
             task_id: task.into(),
             shared: false,
+            anchor: None,
         }
     }
 

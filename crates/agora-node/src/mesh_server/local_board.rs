@@ -9,7 +9,7 @@ use agora_core::{AgentId, TaskId};
 use agora_mesh::broker::{Limits, Mesh, ReviewReport, TaskEntry, TaskStatus};
 use agora_protocol::v1::{
     event::Body, local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
-    LocalTaskBoardState, TaskReview, TaskReviewState,
+    LocalTaskBoardState, TaskAnchor, TaskReview, TaskReviewState,
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ pub(super) struct LocalBoards {
     revision: u64,
     failed: bool,
     committed: Option<ring::digest::Digest>,
-    committed_rows: Vec<Row>,
+    committed_rows: BTreeMap<String, Row>,
     row_sizes: BTreeMap<String, usize>,
     row_bytes: usize,
     dirty_rows: BTreeSet<String>,
@@ -45,7 +45,7 @@ struct Stored {
     tasks: Vec<Row>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum State {
     Open,
@@ -68,6 +68,22 @@ struct Row {
     creator: Option<String>,
     summary: Option<String>,
     review: Option<Report>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    assignment_revision: Option<u64>,
+}
+
+pub(super) enum AnchorEdit {
+    Assign {
+        task: String,
+        owner: AgentId,
+        anchor: Option<TaskAnchor>,
+    },
+    Restore {
+        task: String,
+        previous: Option<Vec<u8>>,
+    },
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -79,6 +95,39 @@ struct Report {
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid local board")
+}
+
+fn valid_anchor(writer: &str, bytes: &[u8]) -> bool {
+    if bytes.len() > 1024 {
+        return false;
+    }
+    let Ok(anchor) = TaskAnchor::decode(bytes) else {
+        return false;
+    };
+    let owns_agent = anchor
+        .agent_id
+        .split_once('/')
+        .is_some_and(|(node, agent)| {
+            node == writer
+                && !agent.is_empty()
+                && agent.len() <= 256
+                && !agent.contains('/')
+                && !agent.chars().any(char::is_control)
+        });
+    owns_agent
+        && anchor.context.is_some_and(|ctx| {
+            let hex = |s: &str| {
+                s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            };
+            ctx.run_id.len() == 16
+                && matches!(ctx.conversation_id.len(), 0 | 16)
+                && (ctx.workspace_id.is_empty()
+                    || (ctx.workspace_id.len() == 64 && hex(&ctx.workspace_id)))
+                && ctx.branch.len() <= 256
+                && !ctx.branch.chars().any(char::is_control)
+                && (ctx.head.is_empty() || (matches!(ctx.head.len(), 40 | 64) && hex(&ctx.head)))
+        })
 }
 
 fn task_number(id: &str) -> Option<u64> {
@@ -108,7 +157,10 @@ impl Row {
             done: matches!(self.state, State::Done),
             review,
             parent_task_id: self.parents.clone(),
-            anchor: None,
+            anchor: self
+                .anchor
+                .as_ref()
+                .and_then(|bytes| TaskAnchor::decode(bytes.as_slice()).ok()),
         }
     }
 
@@ -137,6 +189,8 @@ impl Row {
                 metadata: r.metadata.encode_to_vec(),
                 refs: r.refs,
             }),
+            anchor: None,
+            assignment_revision: None,
         }
     }
 
@@ -217,7 +271,7 @@ impl LocalBoards {
             revision: 0,
             failed: false,
             committed: None,
-            committed_rows: Vec::new(),
+            committed_rows: BTreeMap::new(),
             row_sizes: BTreeMap::new(),
             row_bytes: 0,
             dirty_rows: BTreeSet::new(),
@@ -231,9 +285,16 @@ impl LocalBoards {
                 let tasks = Self::validated_tasks(
                     stored.next,
                     &stored.projects,
-                    stored.tasks,
+                    stored.tasks.clone(),
+                    node,
+                    stored.revision,
                     mesh.limits(),
                 )?;
+                boards.committed_rows = stored
+                    .tasks
+                    .into_iter()
+                    .map(|row| (row.id.clone(), row))
+                    .collect();
                 boards.committed = Some(ring::digest::digest(&ring::digest::SHA256, &bytes));
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
@@ -260,6 +321,8 @@ impl LocalBoards {
         next: u64,
         projects: &BTreeSet<String>,
         rows: Vec<Row>,
+        writer: &str,
+        revision: u64,
         limits: Limits,
     ) -> io::Result<Vec<TaskEntry>> {
         if next == 0 || next >= super::MAX_FIRST_ID || rows.len() > MAX_TASKS {
@@ -280,6 +343,13 @@ impl LocalBoards {
                         .is_err()
                 })
                 || row.dependencies.len() > limits.max_depends_on
+                || row
+                    .assignment_revision
+                    .is_some_and(|assigned| assigned == 0 || assigned > revision)
+                || row
+                    .anchor
+                    .as_ref()
+                    .is_some_and(|anchor| !valid_anchor(writer, anchor))
                 || task_number(&row.id).is_none_or(|id| id >= next)
                 || ids.insert(row.id.as_str(), row.project.as_str()).is_some()
             {
@@ -305,8 +375,18 @@ impl LocalBoards {
         project: &str,
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
     ) -> Result<T, agora_protocol::Error> {
-        self.mutate_and_commit(mesh, project, change, |board, candidate| {
-            board.commit_project(project, candidate)
+        self.mutate_with_anchor(mesh, project, None, change)
+    }
+
+    pub(super) fn mutate_with_anchor<T>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        anchor: Option<&AnchorEdit>,
+        change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
+    ) -> Result<T, agora_protocol::Error> {
+        self.mutate_and_commit(mesh, project, anchor, change, |board, candidate| {
+            board.commit_project(project, candidate, anchor)
         })
     }
 
@@ -314,6 +394,7 @@ impl LocalBoards {
         &mut self,
         mesh: &Mutex<Mesh>,
         project: &str,
+        anchor: Option<&AnchorEdit>,
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
         commit: impl FnOnce(&mut Self, &Mesh) -> io::Result<()>,
     ) -> Result<T, agora_protocol::Error> {
@@ -328,7 +409,7 @@ impl LocalBoards {
             if candidate.task_revision() == before {
                 return Ok(answer);
             }
-            self.check_capacity(project, &candidate)?;
+            self.check_capacity(project, &candidate, anchor)?;
             active.reserve_staged_task_ids(&candidate);
             (candidate, answer)
         };
@@ -344,6 +425,7 @@ impl LocalBoards {
         mesh: &Mutex<Mesh>,
         project: &str,
         sender: &AgentId,
+        anchor: Option<&AnchorEdit>,
         change: impl FnOnce(&mut Mesh) -> Result<T, agora_protocol::Error>,
     ) -> Result<T, agora_protocol::Error> {
         if self.failed {
@@ -357,13 +439,13 @@ impl LocalBoards {
             if candidate.task_revision() == before {
                 return Ok(answer);
             }
-            self.check_capacity(project, &candidate)?;
+            self.check_capacity(project, &candidate, anchor)?;
             active
                 .reserve_staged_handoff(&candidate, sender)
                 .map_err(|error| error.to_error(&active.limits()))?;
             (candidate, answer)
         };
-        let persisted = self.commit_project(project, &candidate);
+        let persisted = self.commit_project(project, &candidate, anchor);
         let mut active = mesh.lock().unwrap_or_else(|e| e.into_inner());
         if persisted.is_err() {
             active.release_staged_handoff();
@@ -375,7 +457,12 @@ impl LocalBoards {
 
     /// Compute the encoded size from the existing rows and the few rows
     /// edited by this command, before claiming any ID or rate-window slot.
-    fn check_capacity(&self, project: &str, candidate: &Mesh) -> Result<(), agora_protocol::Error> {
+    fn check_capacity(
+        &self,
+        project: &str,
+        candidate: &Mesh,
+        anchor: Option<&AnchorEdit>,
+    ) -> Result<(), agora_protocol::Error> {
         let (next, changed) = candidate.staged_task_rows();
         let full = || {
             agora_protocol::Error::new(agora_protocol::ErrorCode::BoardFull)
@@ -390,7 +477,7 @@ impl LocalBoards {
             } else {
                 count += 1;
             }
-            bytes += serde_json::to_vec(&Row::from_entry(task))
+            bytes += serde_json::to_vec(&self.row_with_anchor(task, anchor))
                 .map_err(unavailable)?
                 .len();
         }
@@ -412,14 +499,86 @@ impl LocalBoards {
         }
     }
 
-    fn commit_project(&mut self, project: &str, mesh: &Mesh) -> io::Result<()> {
+    fn row_with_anchor(&self, task: TaskEntry, edit: Option<&AnchorEdit>) -> Row {
+        let mut row = Row::from_entry(task);
+        let before = self.committed_rows.get(&row.id);
+        if let Some(before) = before {
+            let same_assignment = row.owner == before.owner && row.state == before.state;
+            let review_transition = matches!(
+                (before.state, row.state),
+                (State::Claimed, State::Review)
+                    | (State::Review, State::Done)
+                    | (State::Review, State::Open)
+            );
+            if same_assignment || review_transition {
+                row.anchor.clone_from(&before.anchor);
+            }
+            if same_assignment && row.state == State::Claimed {
+                row.assignment_revision = before.assignment_revision;
+            }
+        }
+        match edit {
+            Some(AnchorEdit::Assign {
+                task,
+                owner,
+                anchor,
+            }) if *task == row.id
+                && matches!(row.state, State::Claimed)
+                && row.owner.as_deref() == Some(owner.as_str())
+                && !before.is_some_and(|before| {
+                    before.state == row.state && before.owner == row.owner
+                }) =>
+            {
+                row.anchor = anchor
+                    .as_ref()
+                    .filter(|anchor| anchor.agent_id == format!("{}/{}", self.node, owner.as_str()))
+                    .map(Message::encode_to_vec)
+                    .filter(|bytes| valid_anchor(&self.node, bytes));
+                row.assignment_revision = Some(self.revision.saturating_add(1));
+            }
+            Some(AnchorEdit::Restore { task, previous })
+                if *task == row.id && matches!(row.state, State::Open) =>
+            {
+                row.anchor.clone_from(previous);
+                row.assignment_revision = None;
+            }
+            _ => {}
+        }
+        row
+    }
+
+    pub(super) fn previous_assignment(&self, task: &str) -> (u64, Option<Vec<u8>>) {
+        (
+            self.revision.saturating_add(1),
+            self.committed_rows
+                .get(task)
+                .and_then(|row| row.anchor.clone()),
+        )
+    }
+
+    pub(super) fn assignment_is_current(&self, task: &str, revision: u64) -> bool {
+        self.committed_rows
+            .get(task)
+            .is_some_and(|row| row.assignment_revision == Some(revision))
+    }
+
+    fn commit_project(
+        &mut self,
+        project: &str,
+        mesh: &Mesh,
+        anchor: Option<&AnchorEdit>,
+    ) -> io::Result<()> {
         let (next, entries) = mesh.export_tasks();
         let rows = self
             .committed_rows
-            .iter()
+            .values()
             .filter(|row| row.project != project)
             .cloned()
-            .chain(entries.into_iter().map(Row::from_entry))
+            .chain(
+                entries
+                    .into_iter()
+                    .map(|task| self.row_with_anchor(task, anchor)),
+            )
             .collect();
         self.commit_rows(next, rows)?;
         let (_, changed) = mesh.staged_task_rows();
@@ -451,7 +610,7 @@ impl LocalBoards {
         }
         events.extend(
             self.committed_rows
-                .iter()
+                .values()
                 .filter(|row| full || self.dirty_rows.contains(&row.id))
                 .map(|row| {
                     event(
@@ -506,7 +665,7 @@ impl LocalBoards {
         let rows = tasks
             .into_iter()
             .filter(|task| self.projects.contains(&task.project))
-            .map(Row::from_entry)
+            .map(|task| self.row_with_anchor(task, None))
             .collect();
         self.commit_rows(next, rows)
     }
@@ -545,7 +704,11 @@ impl LocalBoards {
         self.revision = revision;
         self.row_bytes = row_sizes.values().sum();
         self.row_sizes = row_sizes;
-        self.committed_rows = stored.tasks;
+        self.committed_rows = stored
+            .tasks
+            .into_iter()
+            .map(|row| (row.id.clone(), row))
+            .collect();
         Ok(())
     }
 }
@@ -666,18 +829,20 @@ mod tests {
         // Model already-encoded rows of the rest of the board taking nearly
         // all the budget. The same handoff is admitted at the exact limit.
         board.row_bytes += MAX_BYTES as usize - serde_json::to_vec(&candidate).unwrap().len();
-        assert!(board.check_capacity("p", &staged).is_ok());
+        assert!(board.check_capacity("p", &staged, None).is_ok());
         board.row_bytes += 1;
         assert_eq!(
             board
-                .mutate_handoff(&mesh, "p", &sender, handoff)
+                .mutate_handoff(&mesh, "p", &sender, None, handoff)
                 .unwrap_err()
                 .code,
             agora_protocol::ErrorCode::BoardFull
         );
         assert_eq!(mesh.lock().unwrap().next_id(), next_before);
         board.row_bytes = canonical_bytes;
-        board.mutate_handoff(&mesh, "p", &sender, handoff).unwrap();
+        board
+            .mutate_handoff(&mesh, "p", &sender, None, handoff)
+            .unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -714,6 +879,7 @@ mod tests {
             .mutate_and_commit(
                 &mesh,
                 "p",
+                None,
                 |mesh| {
                     mesh.task_create(&a, "first", "", &[]).unwrap();
                     Ok(())
@@ -724,7 +890,7 @@ mod tests {
                     assert_eq!(active.task_list(&b, None).unwrap().len(), 1);
                     active.set_state(&b, "working");
                     drop(active);
-                    board.commit_project("p", candidate)
+                    board.commit_project("p", candidate, None)
                 },
             )
             .unwrap();

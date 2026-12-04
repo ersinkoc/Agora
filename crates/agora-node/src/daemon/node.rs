@@ -564,6 +564,7 @@ impl Node {
         mesh.set_helpers(Arc::clone(&spawner) as Arc<dyn crate::mesh_server::Helpers>);
         mesh.set_take_next_gate(Arc::new(RunGate {
             supervisor: Arc::clone(&supervisor),
+            spawner: Arc::downgrade(&spawner),
         }));
         // ADR-0118: a terminal agent's hooks report its state over its own socket; the supervisor judges each report.
         mesh.set_state_reports(Arc::new(HookReports {

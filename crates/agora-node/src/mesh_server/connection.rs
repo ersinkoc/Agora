@@ -669,11 +669,36 @@ pub(super) fn route(
         match agora_protocol::jsonrpc::parse_line(text) {
             Ok(Message::Request { id, method, params }) if method == "tools/call" => {
                 match params["name"].as_str() {
-                    Some("task_create" | SUBTASK_TOOL | "task_claim" | "task_complete") => {
-                        Some((id, false))
+                    Some("task_create" | SUBTASK_TOOL | "task_complete") => Some((id, false, None)),
+                    Some("task_claim") => {
+                        let assignment = params["arguments"]["task_id"].as_str().and_then(|task| {
+                            let owner = s.conn.agent();
+                            mesh.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .check_task_claim(owner, task)
+                                .ok()?;
+                            Some((task.to_owned(), owner.clone()))
+                        });
+                        Some((id, false, assignment))
                     }
                     Some("handoff") if params["arguments"]["task_id"].is_string() => {
-                        Some((id, true))
+                        let assignment = agora_mesh::mcp::handoff_args(&params["arguments"])
+                            .and_then(|args| {
+                                let task = args.task_id?;
+                                let owner = mesh
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .task_handoff_recipient(
+                                        s.conn.agent(),
+                                        args.to,
+                                        task,
+                                        args.summary,
+                                        &args.refs,
+                                        now_ms(),
+                                    )?;
+                                Some((task.to_owned(), owner))
+                            });
+                        Some((id, true, assignment))
                     }
                     _ => None,
                 }
@@ -685,20 +710,32 @@ pub(super) fn route(
     };
     let agent = s.conn.agent().clone();
     let mut run = |m: &mut Mesh| s.conn.handle(text, m, now_ms());
-    let outcome = if let Some((id, handoff)) = durable_call {
-        let project = mesh
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .agent_info(&agent)
-            .map(|agent| agent.project.clone())
-            .unwrap_or_default();
+    let outcome = if let Some((id, handoff, assignment)) = durable_call {
+        let project = {
+            let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            mesh.agent_info(&agent)
+                .map(|agent| agent.project.clone())
+                .unwrap_or_default()
+        };
+        let assignment = assignment.map(|(task, owner)| {
+            let anchor = links.take_next.capture_task_anchor(&owner, &project);
+            (task, owner, anchor)
+        });
         let mut boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(boards) = boards.as_mut() {
+            let assignment = assignment.map(|(task, owner, anchor)| {
+                let anchor = anchor.filter(|a| links.take_next.task_anchor_is_current(&owner, a));
+                local_board::AnchorEdit::Assign {
+                    task,
+                    owner,
+                    anchor,
+                }
+            });
             let change = |m: &mut Mesh| Ok(run(m));
             let result = if handoff {
-                boards.mutate_handoff(mesh, &project, &agent, change)
+                boards.mutate_handoff(mesh, &project, &agent, assignment.as_ref(), change)
             } else {
-                boards.mutate(mesh, &project, change)
+                boards.mutate_with_anchor(mesh, &project, assignment.as_ref(), change)
             };
             match result {
                 Ok(outcome) => outcome,

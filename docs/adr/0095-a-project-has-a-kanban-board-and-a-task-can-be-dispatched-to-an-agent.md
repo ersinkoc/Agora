@@ -99,4 +99,10 @@ Origin: the maintainer, 2026-11-20: a kanban board per project, with tasks on it
   keeps the receiver's known run and workspace, leaving unavailable fields empty. Completion, acceptance and return keep the
   last assignment. The next assignment replaces it, and compensation for a refused delivery restores the previous anchor.
   A conversation identity remains through Resume and follows its transcript into the one retained predecessor after Start again.
-  Local Review, local subtasks and node-to-hub promotion are later steps.
+  Node-to-hub promotion is covered separately by ADR-0125 Amendment A.
+- Step 4–5, node-local Review boards (t-803 B). Claims, node-local dispatch and ownership-changing handoffs record the
+  receiving run’s task-time anchor in the same durable write as the assignment. The node rechecks the run before storing
+  the anchor. Review decisions keep it, and compensation for a failed dispatch restores the preceding anchor only if
+  that dispatch still owns the assignment. The hub receives the branch name after node redaction, the HEAD commit ID,
+  the opaque conversation ID and the workspace digest when they are available. For legacy worktrees without a workspace
+  binding, the digest uses the node-qualified path and is guessable if the recipient knows likely paths.

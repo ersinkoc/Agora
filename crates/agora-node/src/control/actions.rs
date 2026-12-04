@@ -151,6 +151,7 @@ pub(super) fn task_dispatch(
         agent: id.clone(),
         task_id: d.task_id.clone(),
         shared: claim.shared,
+        anchor: claim.anchor,
     };
     let (delivered, sent) = if let Some(token) = token {
         // Decided now, after the claim (which may have waited for the hub), from its live screen read now (never the paced
