@@ -1,1 +1,0 @@
-- `agora down` no longer leaves the hub's SSH tunnels running, and a hub ended any other way has its tunnels ended at the next start, so the far machine's port is free again.

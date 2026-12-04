@@ -1,1 +1,0 @@
-- SSH installation failures explain rejected release verification in the selected language and keep the remote tool diagnostics (t-969).

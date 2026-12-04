@@ -6,6 +6,80 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.53
+
+- Pasting text with a line break into a terminal now asks first when the program treats each line as Enter, with Cancel focused by default.
+- In a window from 700 px up to the wide layout (a desktop app or browser at 120 % zoom or more), the side panel (Needs you, Changes, Board, Messages, Usage) now takes its own room and pushes the agent list and the panes aside instead of covering the terminal.
+- `agora node trust --from-hub` lists a device that another of your devices approved as trusted on this machine for now, with when that ends, instead of as a device the machine does not trust yet.
+- In the macOS desktop app, a link in an agent's reply now opens in your browser (a click did nothing), and after leaving full
+  screen you can type at once, without clicking the page first (t-395).
+- The new-machine controls tell the owner when the hub accepts direct connections on its own computer only, so they can allow local-network access or use a remote access address before joining another machine.
+- SSH installation failures explain rejected release verification in the selected language and keep the remote tool diagnostics (t-969).
+- The start window says the agent will work in an isolated copy of the folder, on a branch of its own, when "Create an isolated working copy" is checked, instead of saying it works in the folder itself.
+- The task board removes the old local cards when their tasks move to a shared board.
+- Team chat shows a message an agent sent to a channel of a project shared between machines once, to the channel, instead of once for each agent that got it.
+- A machine reconnecting after a takeover must match its enrollment exactly (ADR-0086).
+- A Claude Code agent now shows as Needs you for as long as its own question waits for you: a multiple-choice question it asks, the
+  approval of a plan it wrote, or a confirm dialog such as a new MCP server. Before, it showed as idle a few seconds after the question
+  appeared (t-1109).
+- The terminal client's start panel lists under "Running now" only the agents that run, and an agent that ended with an error reads "Failed" instead of "Finished", as in the window.
+- The desktop app on Windows no longer opens on a blank window: it shows the connect screen and the hub's page again, and still
+  goes nowhere else (t-939).
+- A node-local Review board can move to a shared project with Review enabled. The move preserves reports, subtasks, task-time anchors and file leases across reconnects and restarts.
+- On **My machines** the owner can let a machine take over this Agora, or stop it, from the machine's menu; the browser signs it, and a card shows "Can take over this Agora…" while it may (ADR-0086 Amendment B).
+- On a newly joined machine, saving the resume choice explains that it applies when Agora starts, including its first start. The guide explains how to sign in to that machine’s window.
+- Requests to join, requests that need you, and address confirmation open one at a time. The open card stays in place and shows how many are waiting; the next opens after an answer or Later.
+- The owner can allow a machine to keep a standby copy of the hub, and withdraw it, signed from one of their own devices: `agora hub standby allow|withdraw MACHINE | list` on the hub's machine; the hub checks and audits each one and never grants by itself (ADR-0086 Amendment B).
+- On Linux the node now hears a shutdown before anything is stopped (it asks logind to wait a moment) and saves its agents' state first, so they come back to be resumed after the restart.
+- The desktop app keeps its saved sign-in when a busy local port makes it use a temporary port: the next start tries the original port again (M2.5, t-967).
+- The desktop app has Zoom In, Zoom Out and Actual Size in View, with ⌘=/⌘-/⌘0 on macOS. Windows and Linux keep Control keys available to terminal programs (M2.5, t-967).
+- The desktop app signs in as "Desktop app" on its system, not as a plain "Browser"; the project filter says "1 machine", not "1 machine(s)".
+- On a Mac, Option+Left and Option+Right in a terminal move a word again (they typed `;3D` in a default zsh).
+- The audit trail is a hash chain: every row and its outcome are linked, and `agora hub audit verify [SEQ:HEX]` finds a row changed, removed or slipped in, and says whether a link seen before is still on the chain; the chain moves with an export and a takeover (ADR-0086 Amendment B).
+- The node on the hub's machine reconnects after the hub's listen address changes, using its existing enrollment.
+- Importing a Ghostty theme now uses its final foreground and background for cursor and selection colours that refer to them, regardless of line order (ADR-0113).
+- Windows confinement (still off by default): a confined agent can no longer end the node, the holder, your shell or your other
+  programs, nor take a name in your session that another program is about to use. Its token no longer holds your logon session; its
+  own identity gets just what its programs need on your window station and desktop while it runs. Windows PowerShell 5.1 still does
+  not start confined (`agora doctor` says why); a confined Shell runs cmd.
+- `agora hub token rotate` replaces the hub's token for scripts; windows and scripts that used the old one are ended within a minute.
+- A machine owner can enable a persistent local Review board and subtasks for selected projects, including while the hub is unreachable.
+- A key the node holds no longer leaves the machine in the note an agent writes in a preview
+  suggestion: the node replaces it, as it already did in messages and task titles (t-580).
+- An idle agent is now told when messages from other agents wait for it: once their oldest is 20 s old, the node types one fixed line ("[Agora] N new message(s) for you … Read them with the agora-mesh inbox tool.") into a terminal agent whose screen it can read safely, or sends it as a prompt to a chat agent between turns; again only for new messages or 5 minutes later. It never carries a message's text. Turn it off with `mesh.tell_idle = false` in the node's policy, or limit it to some kinds; `agora doctor` shows the setting (ADR-0147).
+- The window fixes from the 2026-12-03 real-machine runs: Activity gets fewer "Listed previews" rows (the window asks for
+  previews only once the Preview pane is shown) and says a refusal in words instead of its code; the mode-switch card names a
+  setting once ("Turbo", not "Turbo turbo"); two agents whose names read the same get their number, as in the terminal client
+  ("shell · rose 2"); an agent stopped with its machine says so instead of "Finished", and a stopped chat agent's pane says Resume asks
+  it to load its conversation; a request to join opens one dialog at a time and is said to be a machine's; the start window for a task
+  chooses the project's folder by itself.
+- A clipboard offer and **Copy last reply** keep emoji such as ✔️, ⚠️, 1️⃣, 👩‍💻 and 👍🏽 instead of refusing the whole text; any other invisible or direction-changing character still refuses it (ADR-0150, T106).
+- **Copy last reply** in an agent's menu and the command palette (and Shift+R in the terminal client): the whole text of a terminal agent's last reply, read by its machine from the agent's own session file, shown before anything is copied (WrongStack first; ADR-0150).
+- `agora doctor` says why an agent description in the manifests folder is not used: not valid TOML, a field that is not valid, or one made for a newer Agora ("needs a newer Agora (engine N)") (t-946).
+- A machine's agent accounts are listed only to your own devices (the ones marked as yours with `agora node trust --from-hub`), as the default login already was; another person's trusted device is refused.
+- The Usage panel opens with every machine at a glance: CPU busy, RAM used and the free space of one disk (the one running lowest,
+  else the one holding the workspaces, else the fullest), each with a small bar. A disk running low or almost full says so in words and
+  colour, an offline machine shows its last figures muted with when they were measured, and a row opens that machine on the machines
+  page (ADR-0136).
+- `agora down` no longer leaves the hub's SSH tunnels running, and a hub ended any other way has its tunnels ended at the next start, so the far machine's port is free again.
+- A request whose words were too long to show whole is never offered "always": it can be allowed once or denied, and the card
+  says that you see only its start (K13).
+- A repository that carries a `.agent-project.json` is one project: the folder you typed `agora` in now uses the file's id, as a folder chosen in the window does, so it is listed once and a team member given it can start agents there.
+- A machine that requires a signature for typing into its terminals now requires it for every way of typing into a terminal agent:
+  `terminal.input`, a prompt and a dispatched task alike, and one grant for typing into an agent covers all three (ADR-0041
+  Amendment A). A prompt to a chat agent is still gated by its own name.
+- A machine can require that a single approval names what you read: with `approvals.signed_detail = required` in its policy it takes
+  a single Allow or Deny only when the signature covers the request's action and words (`agora-approval-v2`), so a hub that shows
+  other words makes the answer fail and the request stays waiting. The web window, the desktop app and the terminal client sign that
+  way for a machine that says it checks it (ADR-0028 Amendment A).
+- `agora status` and `agora doctor` say when this machine refused the hub's record because it does not trust the signing device as one of yours, which means it would not follow a move of the hub, and how to trust that device.
+- In a structured agent's conversation, the line where a resumed conversation goes on (and where a fresh start begins) is a quiet divider, no longer a red "Something went wrong" box.
+- A program in a terminal can offer a whole multi-line reply for the clipboard (OSC 52, up to 256 KiB): the window shows it in a
+  wrapped, scrolling preview with its line count and a note that each pasted line runs as a command (and that a last line break
+  runs it at once), and copies it only on Copy (#1263).
+- `agora hub user projects`, `hub user list` and the "More than one project fits" choice name a folder reported for two projects (its checkout id and the id in its `.agent-project.json`) by each project's id, which grants it; before, both lines were identical and neither could be chosen by name.
+- `agora --help` lists `agora hub fingerprint`, which the guides use to check a hub's certificate.
+
 ## 0.3.52
 
 - WrongStack is found where its own installer puts it (`~/.wrongstack/bin`), even when the node was started from a service or a non-interactive shell whose `PATH` lacks that folder (#1262).

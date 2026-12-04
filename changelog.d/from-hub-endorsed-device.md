@@ -1,1 +1,0 @@
-- `agora node trust --from-hub` lists a device that another of your devices approved as trusted on this machine for now, with when that ends, instead of as a device the machine does not trust yet.

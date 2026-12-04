@@ -1,1 +1,0 @@
-- The desktop app signs in as "Desktop app" on its system, not as a plain "Browser"; the project filter says "1 machine", not "1 machine(s)".

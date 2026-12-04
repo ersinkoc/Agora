@@ -1,1 +1,0 @@
-- Pasting text with a line break into a terminal now asks first when the program treats each line as Enter, with Cancel focused by default.

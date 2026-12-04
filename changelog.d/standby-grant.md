@@ -1,1 +1,0 @@
-- The owner can allow a machine to keep a standby copy of the hub, and withdraw it, signed from one of their own devices: `agora hub standby allow|withdraw MACHINE | list` on the hub's machine; the hub checks and audits each one and never grants by itself (ADR-0086 Amendment B).

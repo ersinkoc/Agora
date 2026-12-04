@@ -1,1 +1,0 @@
-- **Copy last reply** in an agent's menu and the command palette (and Shift+R in the terminal client): the whole text of a terminal agent's last reply, read by its machine from the agent's own session file, shown before anything is copied (WrongStack first; ADR-0150).

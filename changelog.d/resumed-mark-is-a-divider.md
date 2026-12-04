@@ -1,1 +1,0 @@
-- In a structured agent's conversation, the line where a resumed conversation goes on (and where a fresh start begins) is a quiet divider, no longer a red "Something went wrong" box.

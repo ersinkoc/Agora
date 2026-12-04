@@ -1,1 +1,0 @@
-- The new-machine controls tell the owner when the hub accepts direct connections on its own computer only, so they can allow local-network access or use a remote access address before joining another machine.

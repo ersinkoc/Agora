@@ -1,1 +1,0 @@
-- `agora --help` lists `agora hub fingerprint`, which the guides use to check a hub's certificate.

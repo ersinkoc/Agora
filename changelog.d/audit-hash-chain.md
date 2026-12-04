@@ -1,1 +1,0 @@
-- The audit trail is a hash chain: every row and its outcome are linked, and `agora hub audit verify [SEQ:HEX]` finds a row changed, removed or slipped in, and says whether a link seen before is still on the chain; the chain moves with an export and a takeover (ADR-0086 Amendment B).

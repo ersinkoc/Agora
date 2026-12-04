@@ -1,1 +1,0 @@
-- The desktop app has Zoom In, Zoom Out and Actual Size in View, with ⌘=/⌘-/⌘0 on macOS. Windows and Linux keep Control keys available to terminal programs (M2.5, t-967).

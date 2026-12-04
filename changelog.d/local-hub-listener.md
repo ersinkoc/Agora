@@ -1,1 +1,0 @@
-- The node on the hub's machine reconnects after the hub's listen address changes, using its existing enrollment.

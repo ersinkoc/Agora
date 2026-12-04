@@ -1,1 +1,0 @@
-- A repository that carries a `.agent-project.json` is one project: the folder you typed `agora` in now uses the file's id, as a folder chosen in the window does, so it is listed once and a team member given it can start agents there.

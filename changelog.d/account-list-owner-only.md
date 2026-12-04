@@ -1,1 +1,0 @@
-- A machine's agent accounts are listed only to your own devices (the ones marked as yours with `agora node trust --from-hub`), as the default login already was; another person's trusted device is refused.

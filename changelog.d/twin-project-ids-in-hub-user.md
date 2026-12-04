@@ -1,1 +1,0 @@
-- `agora hub user projects`, `hub user list` and the "More than one project fits" choice name a folder reported for two projects (its checkout id and the id in its `.agent-project.json`) by each project's id, which grants it; before, both lines were identical and neither could be chosen by name.

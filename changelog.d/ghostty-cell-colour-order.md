@@ -1,1 +1,0 @@
-- Importing a Ghostty theme now uses its final foreground and background for cursor and selection colours that refer to them, regardless of line order (ADR-0113).

@@ -1,1 +1,0 @@
-- The start window says the agent will work in an isolated copy of the folder, on a branch of its own, when "Create an isolated working copy" is checked, instead of saying it works in the folder itself.

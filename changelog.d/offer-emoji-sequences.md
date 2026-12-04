@@ -1,1 +1,0 @@
-- A clipboard offer and **Copy last reply** keep emoji such as ✔️, ⚠️, 1️⃣, 👩‍💻 and 👍🏽 instead of refusing the whole text; any other invisible or direction-changing character still refuses it (ADR-0150, T106).

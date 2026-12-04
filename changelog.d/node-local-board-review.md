@@ -1,1 +1,0 @@
-- A machine owner can enable a persistent local Review board and subtasks for selected projects, including while the hub is unreachable.
