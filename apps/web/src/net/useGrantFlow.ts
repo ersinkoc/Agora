@@ -10,7 +10,7 @@ import { authorizeLocalReview } from './localReview';
 import type { Device } from './approval';
 
 /** `reason`: why Allow failed, as a locale key, when the machine said why (an untrusted device: `approval-not-trusted`). */
-export interface GrantQuestion { id: number; node: string; body: CommandBody; ask: GrantAsk; busy: boolean; failed: boolean; reason?: string }
+export interface GrantQuestion { id: number; node: string; body?: CommandBody; ask: GrantAsk; busy: boolean; failed: boolean; reason?: string }
 
 /** The locale key for a refused grant, from the machine's code: a device the machine does not trust yet is told how to fix it (trying
  *  again would never help); anything else is the plain failure. */
@@ -53,7 +53,8 @@ export function useGrantFlow(deps: GrantDeps) {
     if (!ask) return;
     if (open.current) { if (isGive(body)) declineGive(node, body); return; }
     open.current = true;
-    setQuestion({ id: ++seq.current, node, body, ask, busy: false, failed: false });
+    // Reviewed feedback belongs to the Preview review and receipt UI. A grant lets the person explicitly send a new review.
+    setQuestion({ id: ++seq.current, node, body: body.agentPromptBound ? undefined : body, ask, busy: false, failed: false });
   }, []);
 
   const allow = useCallback(async () => {
@@ -61,14 +62,15 @@ export function useGrantFlow(deps: GrantDeps) {
     const { command, sign, device } = latest.current;
     if (!g || busy.current) return;
     if (!command || !sign) { setQuestion((c) => c && { ...c, failed: true }); return; }
+    const body = g.body;
     busy.current = true;
     setQuestion({ ...g, busy: true, failed: false });
     try {
       const grant = await sign(g.node, g.ask);
       await command(g.node, { grantCreate: grant });
-      if (g.body.localTaskReviewDecide) {
+      if (body?.localTaskReviewDecide) {
         if (!device) throw new Error('client.sign');
-        const renewed = await authorizeLocalReview(device, g.node, g.body.localTaskReviewDecide);
+        const renewed = await authorizeLocalReview(device, g.node, body.localTaskReviewDecide);
         if (live.current !== g.id) return;
         await command(g.node, { localTaskReviewDecide: renewed });
       }
@@ -78,12 +80,12 @@ export function useGrantFlow(deps: GrantDeps) {
       live.current = undefined;
       open.current = false;
       setQuestion(undefined);
-      if (g.body.localTaskReviewDecide) return;
+      if (!body || body.localTaskReviewDecide) return;
       // A task given to an agent: the answer goes to its dialog (sent, queued or the refusal).
-      if (isGive(g.body)) await resendGive(command, g.node, g.body);
+      if (isGive(body)) await resendGive(command, g.node, body);
       // A resize is sent again with the next one, and a refused subscription is tried again on its own stream by the window: neither is
       // resent here (a subscription on the commands stream is refused).
-      else if (!('terminalResize' in g.body) && !('terminalSubscribe' in g.body) && !('chatSubscribe' in g.body)) await command(g.node, g.body).catch(() => {});
+      else if (!('terminalResize' in body) && !('terminalSubscribe' in body) && !('chatSubscribe' in body)) await command(g.node, body).catch(() => {});
     } catch (e) {
       busy.current = false;
       if (live.current === g.id) setQuestion({ ...g, busy: false, failed: true, reason: grantFailureKey(e) });
@@ -96,7 +98,7 @@ export function useGrantFlow(deps: GrantDeps) {
     if (!g || busy.current || g.busy) return;
     live.current = undefined;
     open.current = false;
-    if (isGive(g.body)) declineGive(g.node, g.body);
+    if (g.body && isGive(g.body)) declineGive(g.node, g.body);
     setQuestion(undefined);
   }, [question]);
 

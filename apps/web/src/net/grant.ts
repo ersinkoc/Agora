@@ -57,6 +57,10 @@ export function grantFor(body: Record<string, unknown>): GrantAsk | undefined {
   if (!key) return undefined;
   const name = commandName(key);
   const inner = (body[key] ?? {}) as { agentId?: string; terminalId?: string; projectId?: string };
+  if (key === 'agentPromptBoundStatus') return undefined;
+  if (key === 'agentPromptBound') {
+    return inner.agentId ? { scope: `agent:${inner.agentId}`, commands: [name], kind: 'prompt' } : undefined;
+  }
   const agentKind = AGENT_KINDS[key];
   if (agentKind) {
     const agent = inner.agentId || (inner.terminalId?.startsWith('t-') ? inner.terminalId.slice(2) : '');

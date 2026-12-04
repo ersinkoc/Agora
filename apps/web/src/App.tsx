@@ -1120,7 +1120,7 @@ export function App() {
         return response.taskReviewReport;
       },
       localGrantPending: (writer, request) => {
-        const held = grantAsk?.body.localTaskReviewDecide;
+        const held = grantAsk?.body?.localTaskReviewDecide;
         return !!held && grantAsk?.node === writer && held.projectId === request.projectId && held.taskId === request.taskId
           && held.reportRevision?.toString() === request.reportRevision?.toString();
       },
