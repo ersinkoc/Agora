@@ -92,7 +92,16 @@ All passed, on a clean export of `main` at 4e36b824b:
 
 ## Fixes verified
 
-Not yet: agent-182 checks each fix red then green when it lands, and adds the result here.
+Checked by agent-182 on a clean export of `main` at the fix's commit.
+
+| Finding | Fix | Green | Red without the fix |
+|---|---|---|---|
+| F2411 | 9333de024, agent-169 | The proof no longer reproduces it (3 runs): keep A waits at the lock before it writes, is then refused as older than the record, and the kept list stays v12 with its record at 12, so v12 is offered. The fix's test `overlapping_first_party_keeps_preserve_the_newest_signed_list` (1) and `agora-adapters` `--test agent_install` (71) pass | With `keep_first_party`'s body put back to the code before the fix (write, then lock to move the record), the proof reproduces it (2 runs) and the fix's test fails (`Err("rollback")` where v12 must open) |
+| F2412 | waits for agent-169's fix | | |
+
+The proof's wait for keep A was changed for the fix: the fix takes the lock before writing, so keep A's file never shows before the
+lock. The proof now waits at most 300 ms (well under the lock's 1 s wait) and prints which order it saw; the outcome is decided by the
+lock, as before. The changed proof still reproduces F2411 on `main` at 4e36b824b (2 runs).
 
 The evidence (commands, outputs, both proofs) is in `.temp_files/ledger_t948.md` on blackview, with the proofs in
 `.temp_files/prove_F2411_first_party_keep_race/` and `.temp_files/prove_F2412_list_fetch_error_drops_list/`.
