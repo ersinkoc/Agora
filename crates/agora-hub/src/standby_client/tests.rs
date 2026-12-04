@@ -357,6 +357,7 @@ fn what_the_copy_must_not_take_is_refused() {
             rows: vec![],
             append,
             last: true,
+            round_last: true,
         };
     let bad = |copy: &mut Copy, t| copy.table(t).unwrap().unwrap_err();
     assert_eq!(
@@ -527,6 +528,7 @@ fn an_outcome_link_its_row_does_not_take_is_refused() {
         columns: cols,
         append: true,
         last: true,
+        round_last: true,
     };
     assert_eq!(copy.table(t).unwrap(), Err(Problem::Outcome(1)));
     let links: i64 = copy
@@ -721,6 +723,7 @@ fn settings_table(
         rows,
         append: false,
         last,
+        round_last: last,
     }
 }
 
@@ -923,6 +926,7 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
             rows: f.rows,
             append: false,
             last: true,
+            round_last: true,
         }
     };
     let t = round(&copy, &[("n1", 2), ("n2", 1)]);
@@ -956,6 +960,132 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
         "a dropped producer without events stays dropped"
     );
     assert_eq!((last(&copy, "n1"), last(&copy, "n2")), (Some(9), Some(1)));
+}
+
+/// A round counts as applied (the acknowledgement's `feed_seq`) only once its last frame (`round_last`) is committed: not after its
+/// first table while the others are on their way; at once for a round of one table; and after its tail when a tail ends it (agent-113's
+/// review of t-947 4d-1: a security change must not complete with its row still on the way).
+#[test]
+fn a_round_counts_as_applied_only_once_its_last_frame_is_committed() {
+    let dir = Scratch::new("round-last");
+    let mut copy = copy_in(&dir.0.join("c"));
+    let hub = Scratch::new("round-last-hub");
+    let store = crate::store::SqliteStore::open(&hub.0.join("hub.db")).unwrap();
+    crate::store::EventStore::set_setting(&store, "k", b"v").unwrap();
+    store
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO producers (producer, last_seq) VALUES ('n1', 0)",
+            [],
+        )
+        .unwrap();
+    let whole = |name: &str, feed_seq: u64, round_last: bool| {
+        let f = crate::replica::read_table(&store.lock().unwrap(), name).unwrap();
+        v1::ReplicaTable {
+            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            feed_seq,
+            name: name.into(),
+            digest: f.digest,
+            columns: f.columns,
+            rows: f.rows,
+            append: false,
+            last: true,
+            round_last,
+        }
+    };
+    let applied = |copy: &Copy| copy.marks().unwrap().feed_seq;
+    // Two tables in round 5: not applied after the first.
+    assert_eq!(copy.table(whole("settings", 5, false)).unwrap(), Ok(true));
+    assert_eq!(
+        applied(&copy),
+        0,
+        "the round's last frame is still on its way"
+    );
+    assert_eq!(copy.table(whole("producers", 5, true)).unwrap(), Ok(true));
+    assert_eq!(applied(&copy), 5);
+    // A round of one table.
+    assert_eq!(copy.table(whole("settings", 6, true)).unwrap(), Ok(true));
+    assert_eq!(applied(&copy), 6);
+    // A round ended by the audit trail's tails: applied only once the last of them is committed.
+    let audit = crate::audit::Audit::new(&store);
+    let id = audit
+        .record(500, "owner", "NodeForget", "n3", "sent")
+        .unwrap();
+    audit.finish(id, "ok").unwrap();
+    let tails = crate::replica::tails(&store.lock().unwrap(), 0, 0, 2000).unwrap();
+    let tail = |t: crate::replica::FedTable, round_last: bool| v1::ReplicaTable {
+        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        feed_seq: 7,
+        name: t.name,
+        digest: Vec::new(),
+        columns: t.columns,
+        rows: t.rows,
+        append: true,
+        last: true,
+        round_last,
+    };
+    assert_eq!(copy.table(whole("settings", 7, false)).unwrap(), Ok(true));
+    assert_eq!(copy.table(tail(tails.audit, false)).unwrap(), Ok(true));
+    assert_eq!(applied(&copy), 6, "the round's tail is still on its way");
+    assert_eq!(copy.table(tail(tails.chain, true)).unwrap(), Ok(true));
+    assert_eq!(applied(&copy), 7);
+
+    // A standby that stops between a round's tails (agent-113's review): it committed the audit tail, not the chain tail. Opened again,
+    // it says the audit rows it holds (from its own tables, `marks`, not the position file) and the round before; the hub's tails after
+    // that are the links alone, which it applies without a repeated row, and then the round counts.
+    let id = audit
+        .record(700, "owner", "DeviceRevoke", "n4", "sent")
+        .unwrap();
+    audit.finish(id, "ok").unwrap();
+    let held = copy.marks().unwrap();
+    let tails =
+        crate::replica::tails(&store.lock().unwrap(), held.audit_id, held.chain_seq, 2000).unwrap();
+    let tail8 = |t: crate::replica::FedTable, round_last: bool| v1::ReplicaTable {
+        feed_seq: 8,
+        ..tail(t, round_last)
+    };
+    assert!(!tails.audit.rows.is_empty() && !tails.chain.rows.is_empty());
+    assert_eq!(copy.table(tail8(tails.audit, false)).unwrap(), Ok(true));
+    drop(copy);
+    let mut copy = Copy::open(&dir.0.join("c"), plain_rename()).unwrap();
+    let hello = copy.hello().unwrap();
+    assert_eq!(hello.feed_seq, 7, "the round is not counted");
+    assert!(
+        hello.audit_after_id > held.audit_id,
+        "the audit rows it committed are said"
+    );
+    assert_eq!(
+        hello.chain_after_seq, held.chain_seq,
+        "the links it did not commit are not"
+    );
+    let again = crate::replica::tails(
+        &store.lock().unwrap(),
+        hello.audit_after_id,
+        hello.chain_after_seq,
+        2000,
+    )
+    .unwrap();
+    assert!(again.audit.rows.is_empty(), "no audit row comes twice");
+    assert_eq!(copy.table(tail8(again.audit, false)).unwrap(), Ok(true));
+    assert_eq!(copy.table(tail8(again.chain, true)).unwrap(), Ok(true));
+    assert_eq!(applied(&copy), 8);
+    let m = copy.marks().unwrap();
+    let hub_max = |sql: &str| -> u64 {
+        store
+            .lock()
+            .unwrap()
+            .query_row(sql, [], |r| r.get::<_, i64>(0))
+            .map(|v| v as u64)
+            .unwrap()
+    };
+    assert_eq!(
+        (m.audit_id, m.chain_seq),
+        (
+            hub_max("SELECT MAX(id) FROM audit"),
+            hub_max("SELECT MAX(seq) FROM audit_chain")
+        )
+    );
 }
 
 /// What a hub can make the copy hold is bounded: a table's parts past the limit, a snapshot larger than allowed or than the free space

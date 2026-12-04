@@ -85,7 +85,7 @@ fn the_replication_messages_round_trip_and_decode_in_the_typed_message() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 10, "one fixture per case");
+    assert_eq!(seen, 11, "one fixture per case");
 }
 
 fn bin(name: &str) -> Vec<u8> {
@@ -167,6 +167,13 @@ fn the_typed_messages_read_the_replication_fields() {
     let tail =
         v1::ReplicaTable::decode(bin("agora.v1.ReplicaTable.append.bin").as_slice()).expect("tail");
     assert!(tail.append && tail.name == "audit_chain" && tail.rows.len() == 2);
+    assert!(
+        !tail.round_last,
+        "a fixture from before the field reads as not the round's last frame"
+    );
+    let ends = v1::ReplicaTable::decode(bin("agora.v1.ReplicaTable.round_last.bin").as_slice())
+        .expect("a round's last frame");
+    assert!(ends.round_last && ends.append && ends.last && ends.feed_seq == 814);
     let ack = v1::ReplicaAck::decode(bin("agora.v1.ReplicaAck.after_commit.bin").as_slice())
         .expect("ack");
     assert_eq!(

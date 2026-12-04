@@ -132,6 +132,13 @@ t-947 4e: the refusal of a copy behind by positions is a CLI line, section 7).
 
 ## 6. What waits for the standby
 
+**What a standby holds** (built, t-947 4d-1). The hub keeps, for each attached standby, the position and the last flush it
+acknowledged. A standby is attached from the first time it acknowledged everything sent to it outside a round in progress, so a standby
+taking a snapshot or catching up holds nothing back. It stays attached until its conversation ends or it is detached. A flush asks every
+conversation for a round at once (the events stored until then, then the tables that changed), and is held once a standby acknowledged
+that whole round, which it counts as applied only once it committed the round's last frame (`round_last`). Without a standby attached
+nothing waits, and the caller goes on as a hub without a standby does.
+
 **Semi-synchronous completion** (ADR-0086 section 2). While at least one standby is attached, the hub answers a revocation (device,
 machine, endorsement), a device removal and an approval decision as done only after a standby acknowledged the event or feed sequence
 that carries it, waiting at most **2 s**; then it answers anyway and writes "not replicated" to the audit. Without a standby nothing
@@ -424,6 +431,12 @@ Accepted section stays as it is until then:
 5. The standby process: `agora hub standby run|enable`, `standby.db`, `agora status`. **Built** (t-947 slices 4c1, 7edc62d22, and
    4c2: the standby is a role of the machine beside the hub and the node, started by `agora` and at login, stopped by `agora down`,
    shown by `agora status` and `agora doctor` from its files only).
-6. Semi-synchronous completion and replication-aware acknowledgements.
+6. Semi-synchronous completion and replication-aware acknowledgements. **In progress** (t-947 4d):
+   - 4d-1: the hub's replication state (which standbys are attached and what they acknowledged), a flush that runs a round at once, a
+     feed round that reads no table when nothing was committed, and `ReplicaTable.round_last` (a round counts as applied only once its
+     last frame is committed);
+   - 4d-2: a machine's acknowledgements wait for a standby;
+   - 4d-3: a security change completes once a standby holds it;
+   - 4d-4: the window says the standby is behind (schema first).
 7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).
 8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.

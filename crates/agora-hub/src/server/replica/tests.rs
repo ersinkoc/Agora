@@ -532,6 +532,235 @@ async fn a_standby_that_stalls_is_detached_and_one_that_acknowledges_stays() {
         .any(|(a, n, _)| a == "standby.detached" && n == "laptop"));
 }
 
+/// An acknowledgement of everything the hub could have sent but events past `pos` (t-947 4d tests).
+fn holding(pos: u64) -> v1::ReplicaAck {
+    v1::ReplicaAck {
+        pos,
+        feed_seq: u64::MAX,
+        audit_id: u64::MAX,
+        chain_seq: u64::MAX,
+    }
+}
+
+async fn eventually(what: &str, mut ok: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !ok() {
+        assert!(std::time::Instant::now() < end, "{what} did not happen");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// ADR-0086 step 4 (t-947 4d-1): a standby is attached once it acknowledged everything sent to it, and leaves the hub's replication
+/// state when its conversation ends. A flush is held once a standby acknowledged its round: at once when nothing new was in it, only
+/// after the standby's acknowledgement when an event was. Nothing waits without a standby.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_replication_state_follows_what_the_attached_standby_holds() {
+    let dir = Scratch::new("held");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let r = hub.replication();
+    assert_eq!(
+        r.wait(0, 0, Duration::from_millis(100)).await,
+        Waited::NoStandby
+    );
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let pos0 = max_of(&copy, "SELECT MAX(pos) FROM events");
+    assert!(!r.attached(), "not before it holds what was sent");
+    s.ack(holding(pos0)).await;
+    eventually("the standby attached", || r.attached()).await;
+    assert_eq!(r.held_pos(), Some(pos0));
+    // A flush with nothing new in its round: held as soon as the round is out.
+    let g = r.flush();
+    assert_eq!(
+        r.wait(pos0, g, Duration::from_secs(5)).await,
+        Waited::Replicated
+    );
+    // An event, then a flush: held only once the standby acknowledges it.
+    hub.emit_for_test(online("build"), 77).unwrap();
+    let p1 = pos0 + 1;
+    let g = r.flush();
+    assert_eq!(
+        r.wait(p1, g, Duration::from_millis(500)).await,
+        Waited::TimedOut
+    );
+    let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+    let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+    assert_eq!(events.events.last().map(|e| e.pos), Some(p1));
+    s.ack(holding(p1)).await;
+    assert_eq!(
+        r.wait(p1, g, Duration::from_secs(5)).await,
+        Waited::Replicated
+    );
+    assert_eq!(r.held_pos(), Some(p1));
+    s.end().await;
+    eventually("the standby gone from the state", || !r.attached()).await;
+    assert_eq!(
+        r.wait(p1, g, Duration::from_millis(100)).await,
+        Waited::NoStandby
+    );
+    std::fs::remove_file(copy).unwrap();
+}
+
+/// A feed round marks its last frame (`round_last`), whether a table or a tail ends it, and a flush is held only once the standby
+/// acknowledged that round: an acknowledgement of the round before (its first table applied, the rest on the way) does not do (agent-113's
+/// review of t-947 4d-1). A round with nothing in it is held on the position alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flush_is_held_only_once_its_whole_round_is_acknowledged() {
+    let dir = Scratch::new("round-last");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let r = hub.replication();
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(60),
+        ..quick()
+    };
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let pos = max_of(&copy, "SELECT MAX(pos) FROM events");
+    let ack = |feed_seq: u64| v1::ReplicaAck {
+        pos,
+        feed_seq,
+        audit_id: u64::MAX,
+        chain_seq: u64::MAX,
+    };
+    // Nothing changed since the snapshot: attached on the position alone, and an empty flush is held at once.
+    s.ack(ack(0)).await;
+    eventually("the standby attached", || r.attached()).await;
+    let g = r.flush();
+    assert_eq!(
+        r.wait(pos, g, Duration::from_secs(5)).await,
+        Waited::Replicated
+    );
+    // Rounds until one whose last frame says so: (its frames, the round).
+    async fn round(s: &mut Standby) -> (Vec<v1::ReplicaTable>, u64) {
+        let mut frames = Vec::new();
+        loop {
+            let (f, _) = s.until(kinds::REPLICA_TABLE).await;
+            let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+            let done = t.round_last;
+            frames.push(t);
+            if done {
+                let n = frames[0].feed_seq;
+                assert!(frames.iter().all(|t| t.feed_seq == n));
+                return (frames, n);
+            }
+        }
+    }
+    let change = |sql: &str| hub.store().lock().unwrap().execute(sql, []).unwrap();
+    // Two tables changed, then a flush: one round, its last frame alone marked.
+    change("INSERT INTO settings (key, value) VALUES ('round.a', X'01')");
+    change(
+        "INSERT INTO users (id, name, role, created_ms) VALUES ('u-round', 'round', 'member', 1)",
+    );
+    let g = r.flush();
+    let (frames, n) = round(&mut s).await;
+    assert!(frames.len() >= 2, "{}", frames.len());
+    assert!(frames[..frames.len() - 1].iter().all(|t| !t.round_last));
+    let names: Vec<&str> = frames.iter().map(|t| t.name.as_str()).collect();
+    assert!(
+        names.contains(&"settings") && names.contains(&"users"),
+        "{names:?}"
+    );
+    s.ack(ack(n - 1)).await;
+    assert_eq!(
+        r.wait(pos, g, Duration::from_millis(500)).await,
+        Waited::TimedOut,
+        "the round before does not hold it"
+    );
+    s.ack(ack(n)).await;
+    assert_eq!(
+        r.wait(pos, g, Duration::from_secs(5)).await,
+        Waited::Replicated
+    );
+    // A round a tail ends: a setting and an audit row, the round's last frame the audit trail's links.
+    change("INSERT INTO settings (key, value) VALUES ('round.b', X'02')");
+    let audit = crate::audit::Audit::new(hub.store());
+    let id = audit
+        .record(600, "owner", "NodeForget", "n3", "sent")
+        .unwrap();
+    audit.finish(id, "ok").unwrap();
+    let g = r.flush();
+    let (frames, n) = round(&mut s).await;
+    let last = frames.last().unwrap();
+    assert!(last.append && last.name == "audit_chain", "{}", last.name);
+    assert!(frames[..frames.len() - 1].iter().all(|t| !t.round_last));
+    s.ack(ack(n - 1)).await;
+    assert_eq!(
+        r.wait(pos, g, Duration::from_millis(500)).await,
+        Waited::TimedOut
+    );
+    s.ack(ack(n)).await;
+    assert_eq!(
+        r.wait(pos, g, Duration::from_secs(5)).await,
+        Waited::Replicated
+    );
+    s.end().await;
+    std::fs::remove_file(copy).unwrap();
+}
+
+/// A standby detached for a stall leaves the replication state, and a wait for it ends rather than running to its deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_standby_leaves_the_replication_state() {
+    let dir = Scratch::new("held-stall");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let r = hub.replication();
+    let timing = ReplicaTiming {
+        stall: Duration::from_millis(600),
+        ..quick()
+    };
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let pos0 = max_of(&copy, "SELECT MAX(pos) FROM events");
+    s.ack(holding(pos0)).await;
+    eventually("the standby attached", || r.attached()).await;
+    // An event it never acknowledges: detached after the stall, and the wait for it ends then.
+    hub.emit_for_test(online("build"), 78).unwrap();
+    let g = r.flush();
+    let at = std::time::Instant::now();
+    let waited = r.wait(pos0 + 1, g, Duration::from_secs(10)).await;
+    assert_eq!(waited, Waited::NoStandby, "{:?}", at.elapsed());
+    assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+    assert!(!r.attached());
+    while s.next_within(Duration::from_secs(3)).await.is_some() {}
+    std::fs::remove_file(copy).unwrap();
+}
+
+/// What a feed round costs on an unchanged database, before and after the `data_version` look (agent-113's review of t-947 4d-1):
+/// every fed table's digest, against one pragma. Printed; run by hand:
+/// `cargo test --release -p agora-hub --lib feed_round_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn feed_round_cost() {
+    let dir = Scratch::new("feed-cost");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let db = hub.store().path().unwrap();
+    let reader = crate::store::open_reader(&db).unwrap();
+    let rounds = 200;
+    let t = std::time::Instant::now();
+    for _ in 0..rounds {
+        for name in crate::replica::fed_tables() {
+            std::hint::black_box(crate::replica::table_digest(&reader, name).unwrap());
+        }
+    }
+    let digests = t.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    let t = std::time::Instant::now();
+    for _ in 0..rounds {
+        std::hint::black_box(crate::replica::data_version(&reader).unwrap());
+    }
+    let look = t.elapsed().as_secs_f64() * 1e6 / f64::from(rounds);
+    println!(
+        "FEED_ROUND unchanged database: every fed table digested {digests:.1} µs a round (before); one data_version look {look:.2} µs (after)"
+    );
+}
+
 /// A replication frame on a node's link or a window's connection ends it (`protocol.invalid_message`): it belongs to a standby's own
 /// connection only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

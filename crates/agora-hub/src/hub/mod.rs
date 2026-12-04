@@ -291,6 +291,8 @@ pub struct Hub {
     previews: std::sync::Arc<crate::preview_net::PreviewNet>,
     /// ADR-0108: the forgets owed to each node, kept in the store.
     forgets: Arc<crate::forgets::Forgets>,
+    /// ADR-0086 step 4 (t-947 4d): what the attached standbys hold, for what waits for them.
+    replication: crate::server::Replication,
     /// ADR-0119: the cross-machine helper starts this hub carries (chains, pending starts, per-machine limits), in memory only.
     helpers: std::sync::Mutex<crate::helpers::HelperBroker>,
     /// ADR-0019 Amendment A decision 3: the folder of the releases this hub keeps (`agora hub releases`), set once at its start.
@@ -492,6 +494,7 @@ impl Hub {
             pairing: crate::pairing_net::Shared::new(),
             prices: std::sync::RwLock::new((crate::usage::Catalog::bundled(), 0)),
             forgets: Arc::new(crate::forgets::Forgets::new(Arc::clone(&store))),
+            replication: crate::server::Replication::default(),
             helpers: std::sync::Mutex::new(crate::helpers::HelperBroker::default()),
             store,
             event_writer: Arc::new(tokio::sync::Semaphore::new(1)),
@@ -768,6 +771,11 @@ impl Hub {
     /// ADR-0108: the forgets owed to each node.
     pub fn forgets(&self) -> &Arc<crate::forgets::Forgets> {
         &self.forgets
+    }
+
+    /// ADR-0086 step 4 (t-947 4d): what the attached standbys hold.
+    pub(crate) fn replication(&self) -> &crate::server::Replication {
+        &self.replication
     }
 
     pub(crate) fn shared_store(&self) -> Arc<SqliteStore> {

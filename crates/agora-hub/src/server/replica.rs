@@ -10,7 +10,7 @@
 //! second when idle, so a revocation, a withdrawal or a grant whose signer went ends the stream within one batch or a second. A standby
 //! that acknowledges nothing for [`STANDBY_STALL`] while data waits is detached.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -106,6 +106,144 @@ impl Drop for Slot {
     }
 }
 
+/// One attached standby: the position it acknowledged, and the last flush whose round it acknowledged ([`Replication::flush`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub pos: u64,
+    pub flushed: u64,
+}
+
+/// How a wait for the standbys ended ([`Replication::wait`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Used by the machines' acknowledgements and the security changes' completion (t-947 4d-2, 4d-3), the next slices.
+#[allow(dead_code)]
+pub(crate) enum Waited {
+    /// No standby was attached (or the last one left while waiting): nothing waits, and the caller goes on unreplicated, as a hub
+    /// without a standby does. Not a failure: 4d-3's audit row is for [`Waited::TimedOut`] only.
+    NoStandby,
+    /// A standby acknowledged what was asked.
+    Replicated,
+    /// None did in time.
+    TimedOut,
+}
+
+/// ADR-0086 step 4 (t-947 4d): what the hub's attached standbys hold, published for what waits for them: a machine's
+/// acknowledgements (only past what a standby holds) and a security change's completion (only once a standby holds it).
+///
+/// A standby is attached from the first time it acknowledged everything sent to it (one taking a snapshot or catching up does not
+/// hold anything back) until its conversation ends or it is detached for a stall. [`Replication::flush`] asks every conversation for a
+/// round at once: the events stored until then, then the tables that changed; a standby's `flushed` reaches the flush's generation once
+/// it acknowledged that round.
+#[derive(Debug)]
+pub(crate) struct Replication {
+    held: tokio::sync::watch::Sender<BTreeMap<String, Held>>,
+    asked: std::sync::atomic::AtomicU64,
+}
+
+impl Default for Replication {
+    fn default() -> Self {
+        Self {
+            held: tokio::sync::watch::Sender::new(BTreeMap::new()),
+            asked: std::sync::atomic::AtomicU64::new(0),
+        }
+    }
+}
+
+impl Replication {
+    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
+    #[allow(dead_code)]
+    /// What the attached standbys hold, as it changes.
+    pub fn watch(&self) -> tokio::sync::watch::Receiver<BTreeMap<String, Held>> {
+        self.held.subscribe()
+    }
+
+    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
+    #[allow(dead_code)]
+    /// Whether a standby is attached now.
+    pub fn attached(&self) -> bool {
+        !self.held.borrow().is_empty()
+    }
+
+    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
+    #[allow(dead_code)]
+    /// The highest position an attached standby acknowledged; `None` without one.
+    pub fn held_pos(&self) -> Option<u64> {
+        self.held.borrow().values().map(|h| h.pos).max()
+    }
+
+    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
+    #[allow(dead_code)]
+    /// Asks every standby's conversation for a round now; returns the generation a standby's `flushed` reaches once it holds that
+    /// round.
+    pub fn flush(&self) -> u64 {
+        self.asked.fetch_add(1, Ordering::SeqCst).saturating_add(1)
+    }
+
+    fn asked(&self) -> u64 {
+        self.asked.load(Ordering::SeqCst)
+    }
+
+    fn set(&self, node: &str, held: Option<Held>) {
+        self.held
+            .send_if_modified(|all| match (held, all.get_mut(node)) {
+                (Some(h), Some(was)) if *was == h => false,
+                (Some(h), Some(was)) => {
+                    *was = h;
+                    true
+                }
+                (Some(h), None) => {
+                    all.insert(node.to_string(), h);
+                    true
+                }
+                (None, _) => all.remove(node).is_some(),
+            });
+    }
+
+    // Read by t-947 4d-2 (acknowledgements) and 4d-3 (completion), the next slices.
+    #[allow(dead_code)]
+    /// Waits at most `within` for one attached standby holding position `pos` and flush `flushed`. On the caller's own task: never a
+    /// lock or the store. Without a standby attached when it starts, nothing waits; one detached meanwhile ends the wait too.
+    pub async fn wait(&self, pos: u64, flushed: u64, within: Duration) -> Waited {
+        let mut rx = self.watch();
+        let covered = |all: &BTreeMap<String, Held>| {
+            all.values().any(|h| h.pos >= pos && h.flushed >= flushed)
+        };
+        if rx.borrow_and_update().is_empty() {
+            return Waited::NoStandby;
+        }
+        let waited = tokio::time::timeout(within, async {
+            loop {
+                {
+                    let all = rx.borrow_and_update();
+                    if covered(&all) {
+                        return Waited::Replicated;
+                    }
+                    if all.is_empty() {
+                        return Waited::NoStandby;
+                    }
+                }
+                if rx.changed().await.is_err() {
+                    return Waited::NoStandby;
+                }
+            }
+        })
+        .await;
+        waited.unwrap_or(Waited::TimedOut)
+    }
+}
+
+/// A standby's entry in [`Replication`], removed when its conversation ends (whatever ends it).
+struct Attachment<'a> {
+    replication: &'a Replication,
+    node: String,
+}
+
+impl Drop for Attachment<'_> {
+    fn drop(&mut self) {
+        self.replication.set(&self.node, None);
+    }
+}
+
 /// What the standby holds once it applied a frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Marks {
@@ -130,9 +268,16 @@ enum Out {
         kind: u8,
         payload: Vec<u8>,
         marks: Marks,
+        /// A table frame of a round whose last frame is still to come: a standby that acknowledged everything sent is not attached yet.
+        mid_round: bool,
     },
     Refused(v1::ReplicaRefused),
     Failed(StoreError),
+    /// A flush's round is out: once the standby acknowledges `marks`, it holds flush `generation`.
+    Flushed {
+        generation: u64,
+        marks: Marks,
+    },
 }
 
 /// Serves one standby's conversation once its certificate is known (`node_id`, `serial_hex`) and its first frame read.
@@ -381,15 +526,25 @@ where
 {
     let mut sent = Marks::default();
     let mut waiting_since: Option<Instant> = None;
+    // ADR-0086 step 4 (t-947 4d): what this standby acknowledged, the flushes whose rounds it has yet to acknowledge, and its entry in
+    // the hub's replication state once it acknowledged everything sent (removed when this ends, whatever ends it).
+    let replication = hub.replication();
+    let mut acked: Option<v1::ReplicaAck> = None;
+    let mut flushes: VecDeque<(u64, Marks)> = VecDeque::new();
+    let mut flushed = 0u64;
+    let mut attachment: Option<Attachment<'_>> = None;
+    // A round's frames are out but not its last one: not attached on an acknowledgement until it is (agent-113's review).
+    let mut mid_round = false;
     let mut tick = tokio::time::interval(Duration::from_millis(250).min(stall));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             out = rx.recv() => match out {
-                Some(Out::Frame { kind, payload, marks }) => {
+                Some(Out::Frame { kind, payload, marks, mid_round: open }) => {
                     tokio::time::timeout(silence, conn.send(&frame(STREAM_EVENTS, kind, payload)))
                         .await
                         .map_err(|_| ServeError::Silent)??;
+                    mid_round = open;
                     if marks != sent {
                         sent = marks;
                         waiting_since.get_or_insert_with(Instant::now);
@@ -407,6 +562,16 @@ where
                     return Ok(());
                 }
                 Some(Out::Failed(e)) => return Err(ServeError::Store(e)),
+                Some(Out::Flushed { generation, marks }) => {
+                    if acked.as_ref().is_some_and(|a| marks.covered_by(a)) {
+                        flushed = flushed.max(generation);
+                        if let (Some(a), Some(_)) = (acked.as_ref(), attachment.as_ref()) {
+                            replication.set(node_id, Some(Held { pos: a.pos, flushed }));
+                        }
+                    } else {
+                        flushes.push_back((generation, marks));
+                    }
+                }
                 None => return Ok(()),
             },
             f = conn.recv() => {
@@ -416,10 +581,25 @@ where
                         let ack = v1::ReplicaAck::decode(f.payload.as_slice()).map_err(|_| invalid("replica_ack"))?;
                         if sent.covered_by(&ack) {
                             waiting_since = None;
+                            if !mid_round {
+                                attachment.get_or_insert_with(|| Attachment {
+                                    replication,
+                                    node: node_id.to_string(),
+                                });
+                            }
                         } else if waiting_since.is_some() {
                             // Progress: the clock restarts from this acknowledgement.
                             waiting_since = Some(Instant::now());
                         }
+                        while flushes.front().is_some_and(|(_, m)| m.covered_by(&ack)) {
+                            if let Some((g, _)) = flushes.pop_front() {
+                                flushed = flushed.max(g);
+                            }
+                        }
+                        if attachment.is_some() {
+                            replication.set(node_id, Some(Held { pos: ack.pos, flushed }));
+                        }
+                        acked = Some(ack);
                     }
                     (STREAM_CONTROL, kinds::PING) => {
                         conn.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload)).await?;
@@ -470,6 +650,10 @@ struct State {
     checked: Instant,
     fed: Instant,
     version: i64,
+    /// The last flush ([`Replication::flush`]) whose round this conversation sent.
+    flushed: u64,
+    /// `data_version` when the last feed round looked: an unchanged database is not read again.
+    fed_version: i64,
 }
 
 impl Producer {
@@ -489,6 +673,18 @@ impl Producer {
         payload: Vec<u8>,
         marks: Marks,
     ) -> Result<Result<(), Halt>, StoreError> {
+        self.send_frame(reader, kind, payload, marks, false)
+    }
+
+    /// [`Self::send`], saying whether the frame is a round's table frame with more of the round to come.
+    fn send_frame(
+        &self,
+        reader: &Connection,
+        kind: u8,
+        payload: Vec<u8>,
+        marks: Marks,
+        mid_round: bool,
+    ) -> Result<Result<(), Halt>, StoreError> {
         if self.stop.load(Ordering::SeqCst) {
             return Ok(Err(Halt::Gone));
         }
@@ -507,6 +703,7 @@ impl Producer {
             kind,
             payload,
             marks,
+            mid_round,
         });
         Ok(Ok(()))
     }
@@ -604,6 +801,8 @@ impl Producer {
             fed: Instant::now(),
             // Never a value `data_version` gives, so the first look reads: a continued copy catches up on what was committed before.
             version: i64::MIN,
+            flushed: 0,
+            fed_version: i64::MIN,
         };
         if self
             .send(
@@ -624,11 +823,26 @@ impl Producer {
             return Ok(());
         }
         loop {
+            // A flush asked before this look is in this round: the events stored until now, then the tables (t-947 4d).
+            let asked = self.hub.replication().asked();
             if self.events(&reader, &mut st)?.is_err() {
                 return Ok(());
             }
-            if st.fed.elapsed() >= self.feed_every && self.feed(&reader, &mut st)?.is_err() {
+            let flush = asked > st.flushed;
+            if (flush || st.fed.elapsed() >= self.feed_every)
+                && self.feed(&reader, &mut st)?.is_err()
+            {
                 return Ok(());
+            }
+            if flush {
+                let out = Out::Flushed {
+                    generation: asked,
+                    marks: st.marks,
+                };
+                if self.rt.block_on(self.out.send(out)).is_err() {
+                    return Ok(());
+                }
+                st.flushed = asked;
             }
             if st.checked.elapsed() >= self.recheck {
                 if self.check(&reader)?.is_err() {
@@ -794,9 +1008,20 @@ impl Producer {
     /// only for a table that changed), whole; then the audit trail's tails. Each part is handed over only after the machine is checked.
     fn feed(&self, reader: &Connection, st: &mut State) -> Result<Result<(), Halt>, StoreError> {
         st.fed = Instant::now();
+        // Nothing committed since the last round looked (read before the tables, so a commit during the round is looked at next time):
+        // no table is read (agent-113's review: a round then costs one pragma).
+        let version = rep::data_version(reader)?;
+        if version == st.fed_version {
+            return Ok(Ok(()));
+        }
+        st.fed_version = version;
         let schema = u32::try_from(crate::store::SCHEMA_VERSION).unwrap_or(0);
-        let round = st.marks.feed_seq.saturating_add(1);
+        let before = st.marks.feed_seq;
+        let round = before.saturating_add(1);
         let mut any = false;
+        // Each frame waits for the next before it leaves, so the round's last one goes with `round_last` (agent-113's review: the
+        // standby counts a round as applied only once it committed that frame, and only that frame's marks carry the round).
+        let mut held: Option<(v1::ReplicaTable, Marks)> = None;
         for name in rep::fed_tables() {
             if st.digests.get(name) == Some(&rep::table_digest(reader, name)?) {
                 continue;
@@ -817,14 +1042,13 @@ impl Producer {
                     rows,
                     append: false,
                     last,
+                    round_last: false,
                 };
                 let marks = Marks {
                     feed_seq: round,
                     ..st.marks
                 };
-                if let Err(h) =
-                    self.send(reader, kinds::REPLICA_TABLE, table.encode_to_vec(), marks)?
-                {
+                if let Err(h) = self.put(reader, &mut held, (table, marks), before)? {
                     return Ok(Err(h));
                 }
             }
@@ -857,6 +1081,7 @@ impl Producer {
                         rows,
                         append: true,
                         last,
+                        round_last: false,
                     };
                     let marks = Marks {
                         feed_seq: round,
@@ -872,13 +1097,11 @@ impl Producer {
                         },
                         ..st.marks
                     };
-                    if let Err(h) =
-                        self.send(reader, kinds::REPLICA_TABLE, table.encode_to_vec(), marks)?
-                    {
-                        return Ok(Err(h));
-                    }
                     st.marks.audit = marks.audit;
                     st.marks.chain = marks.chain;
+                    if let Err(h) = self.put(reader, &mut held, (table, marks), before)? {
+                        return Ok(Err(h));
+                    }
                 }
             }
             st.checked = Instant::now();
@@ -886,10 +1109,39 @@ impl Producer {
                 break;
             }
         }
+        if let Some((mut table, marks)) = held.take() {
+            table.round_last = true;
+            if let Err(h) = self.send(reader, kinds::REPLICA_TABLE, table.encode_to_vec(), marks)? {
+                return Ok(Err(h));
+            }
+        }
         if any {
             st.marks.feed_seq = round;
         }
         Ok(Ok(()))
+    }
+
+    /// Sends the frame held back, as one that is not the round's last (its marks still at the round `before`), and holds `next`.
+    fn put(
+        &self,
+        reader: &Connection,
+        held: &mut Option<(v1::ReplicaTable, Marks)>,
+        next: (v1::ReplicaTable, Marks),
+        before: u64,
+    ) -> Result<Result<(), Halt>, StoreError> {
+        match held.replace(next) {
+            Some((table, marks)) => self.send_frame(
+                reader,
+                kinds::REPLICA_TABLE,
+                table.encode_to_vec(),
+                Marks {
+                    feed_seq: before,
+                    ..marks
+                },
+                true,
+            ),
+            None => Ok(Ok(())),
+        }
     }
 }
 

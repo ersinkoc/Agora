@@ -1421,6 +1421,9 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   read together so a link never comes before its row, 2000 a round each); the standby applies an `outcome` link as the change of that
   row's `outcome` and `signer_verified` from `sent` (nothing when the row already holds them). `schema_version` is the hub store's: a
   standby in another one stops applying (`hub.standby_schema`).
+- **Rounds.** Every frame of a feed round carries that round in `feed_seq`; the round's last frame (a table's last part or a tail) also
+  carries `round_last`. The standby counts the round as applied, in what it acknowledges and in its next `ReplicaHello`, only once it
+  committed that frame, so an acknowledgement never claims a round whose rows are still on their way.
 - **Acknowledgements.** `ReplicaAck { pos, feed_seq, audit_id, chain_seq }` after each commit: what the standby's copy holds. A
   standby that acknowledges nothing for 60 s while data waits for it is detached (the connection ends; it may dial again). The hub's
   audit says `standby.refused[code=…]` and `standby.detached`, at most once an hour per machine and action, never each batch.

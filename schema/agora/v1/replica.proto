@@ -22,7 +22,7 @@ message ReplicaHello {
   uint64 epoch = 2;
   // The last event position its copy holds (0: none).
   uint64 after_pos = 3;
-  // The last table feed round it applied (0: none).
+  // The last table feed round it applied whole (0: none): the last one whose `round_last` frame it committed.
   uint64 feed_seq = 4;
   // The hub store's schema version its copy is in (`PRAGMA user_version`).
   uint32 schema_version = 5;
@@ -106,11 +106,14 @@ message ReplicaTable {
   bool append = 7;
   // true on the table's last part in this round.
   bool last = 8;
+  // true on the round's last frame; the standby counts the round as applied (feed_seq) only once it has committed this one.
+  bool round_last = 9;
 }
 
 // standby -> hub, after each commit: what its copy now holds.
 message ReplicaAck {
   uint64 pos = 1;
+  // The last table feed round applied whole, as in `ReplicaHello.feed_seq`.
   uint64 feed_seq = 2;
   uint64 audit_id = 3;
   uint64 chain_seq = 4;

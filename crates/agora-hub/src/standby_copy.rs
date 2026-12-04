@@ -547,7 +547,8 @@ impl Copy {
             if let Err(p) = self.append(&t.name, &t.columns, &t.rows)? {
                 return Ok(Err(p));
             }
-            if t.last {
+            // A round counts as applied only once its last frame is committed (`round_last`): what the acknowledgement says.
+            if t.round_last {
                 self.feed_seq = self.feed_seq.max(t.feed_seq);
                 self.save_position()?;
             }
@@ -618,8 +619,10 @@ impl Copy {
             }
             tx.commit()?;
         }
-        self.feed_seq = self.feed_seq.max(t.feed_seq);
-        self.save_position()?;
+        if t.round_last {
+            self.feed_seq = self.feed_seq.max(t.feed_seq);
+            self.save_position()?;
+        }
         Ok(Ok(true))
     }
 
