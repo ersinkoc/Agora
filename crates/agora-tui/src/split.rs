@@ -172,24 +172,28 @@ pub fn start_card_fit<'a>(
 }
 
 /// Wrap review lines to the terminal's display columns, keeping the detail's text and spaces. The reader draws a left margin.
+///
+/// Every row is at most `cols - 1` columns wide whenever each character is (F2419): `fit` would draw anything wider with a "…", and
+/// that text would then be in no frame while the review counts as read. A character wider than that gets a row of its own, too wide;
+/// the reader takes no review narrower than 3 columns, where every character fits. The rows of each line, joined, are that line.
 pub fn reader_rows(lines: &[String], cols: u16) -> Vec<String> {
     let width = usize::from(cols.saturating_sub(1)).max(1);
     let mut rows = Vec::new();
     for line in lines {
         let mut row = String::new();
-        let mut used = 0;
         for ch in line.chars() {
-            let columns = crate::app::text_width(ch.encode_utf8(&mut [0; 4]));
-            if used + columns > width && !row.is_empty() {
+            // Measured as `fit` measures it, the whole row with `ch`: a sequence (a selector, a keycap, a joined emoji) is wider than
+            // the sum of its characters. Break before `ch` while it does not fit: at the row's last space, and again with the whole row
+            // when what follows that space still leaves no room (the part before it was zero-width, F2419). At most twice: the part kept
+            // holds no space.
+            while !row.is_empty() && crate::app::text_width(&format!("{row}{ch}")) > width {
                 let rest = row
                     .rfind(' ')
                     .filter(|&at| at > 0)
                     .map_or_else(String::new, |at| row.split_off(at + 1));
                 rows.push(std::mem::replace(&mut row, rest));
-                used = crate::app::text_width(&row);
             }
             row.push(ch);
-            used += columns;
         }
         rows.push(row);
     }
@@ -1931,6 +1935,74 @@ mod tests {
         let shown = fit("co\u{202e}\u{2800}dex", 20);
         assert!(!shown.chars().any(agora_core::text::is_hidden), "{shown:?}");
         assert!(shown.contains("co\\u{2800}dex"), "{shown:?}");
+    }
+
+    /// F2419: no row is wider than the reader draws, so `fit` never cuts one, and nothing is lost or moved: a fixed set of shapes
+    /// (a zero-width mark or a Hangul vowel before a space, then wide characters) and a thousand generated lines, at many widths.
+    #[test]
+    fn reader_rows_fit_the_reader_and_keep_every_character() {
+        let alphabet = [
+            "a",
+            "b",
+            " ",
+            "  ",
+            "漢",
+            "😀",
+            "e\u{301}",
+            "\u{301}",
+            "\u{1161}",
+            "\u{a0}",
+            "Ａ",
+            "ل",
+            "1\u{20e3}",
+            "-",
+            "/",
+            // Sequences whose width is not the sum of their characters' (agent-113's review).
+            "❤\u{fe0f}",
+            "1\u{fe0f}\u{20e3}",
+            "👨\u{200d}👩\u{200d}👧",
+            "🇹🇷",
+        ];
+        let mut lines: Vec<String> = vec![
+            format!("\u{301} {}漢", "a".repeat(78)),
+            format!("\u{1161} {}字", "b".repeat(18)),
+            format!("\u{301}\u{301} {}Ａ", "c".repeat(40)),
+            "漢".repeat(30),
+            String::new(),
+        ];
+        let mut seed = 0x5038_9172_u64;
+        for _ in 0..1000 {
+            let n = 1 + usize::try_from(seed % 60).unwrap();
+            let mut line = String::new();
+            for _ in 0..n {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                line.push_str(alphabet[usize::try_from(seed % alphabet.len() as u64).unwrap()]);
+            }
+            lines.push(line);
+        }
+        for cols in (3u16..=40).chain([59, 60, 79, 80, 81, 120]) {
+            for line in &lines {
+                let rows = reader_rows(std::slice::from_ref(line), cols);
+                assert_eq!(rows.concat(), *line, "cols {cols}");
+                for row in &rows {
+                    assert!(
+                        crate::app::text_width(row) < usize::from(cols),
+                        "cols {cols}: {row:?} of {line:?}"
+                    );
+                    // `fit` spells hidden characters out (`plain`); the reader's rows are plain already.
+                    if plain(row) == *row {
+                        assert_eq!(
+                            fit(&format!(" {row}"), usize::from(cols)).trim_end(),
+                            format!(" {row}").trim_end()
+                        );
+                    }
+                }
+            }
+        }
+        // Too narrow for a wide character: it ends, with the character on a row of its own.
+        assert_eq!(reader_rows(&["a漢b".to_string()], 2), ["a", "漢", "b"]);
     }
 
     #[test]

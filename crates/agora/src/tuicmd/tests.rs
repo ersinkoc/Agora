@@ -2472,6 +2472,94 @@ mod folder_role_tests {
         }
     }
 
+    /// F2419 (the long-request review audit of 50389172f): a row of the reader that started with a zero-width mark and a space was
+    /// broken at that space, and what followed it, with the next wide character, was one column too wide: the character was drawn as
+    /// "…", in no frame, while the review counted as read. Every character of the request is now in a frame before it counts.
+    #[test]
+    fn the_review_of_a_long_request_shows_every_character_before_it_counts_as_read() {
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        for detail in [
+            format!("x {}漢", "a".repeat(78)),
+            format!("\u{301} {}漢", "a".repeat(78)),
+            format!("\u{1161} {}字", "b".repeat(78)),
+            format!("\u{301} {}漢\n\u{301} {}字", "a".repeat(30), "c".repeat(78)),
+        ] {
+            let a = agora_protocol::v1::ApprovalSnapshot {
+                agent_id: "n1/agent-1".into(),
+                action: "run_command".into(),
+                detail: detail.clone(),
+                ..Default::default()
+            };
+            let lines = request_text_lines(&say, &Snapshot::default(), &a);
+            let mut ask = keys(b"                    q");
+            let read = read_request_rows(&mut ask, &text, |_| Some(lines.clone()), || (80, 10));
+            assert!(read, "{detail:?}");
+            for wide in ['漢', '字'].into_iter().filter(|c| detail.contains(*c)) {
+                assert!(
+                    ask.frames.iter().any(|f| f.contains(wide)),
+                    "{wide} of {detail:?} never drawn: {:?}",
+                    ask.frames
+                );
+            }
+            assert!(
+                ask.frames.iter().all(|f| !f.contains('…')),
+                "a row of {detail:?} was cut: {:?}",
+                ask.frames
+            );
+        }
+        // Too narrow to draw a wide character whole: never counted as read.
+        let a = agora_protocol::v1::ApprovalSnapshot {
+            agent_id: "n1/agent-1".into(),
+            action: "run_command".into(),
+            detail: "漢".into(),
+            ..Default::default()
+        };
+        let lines = request_text_lines(&say, &Snapshot::default(), &a);
+        let mut ask = keys(b"q");
+        assert!(!read_request_rows(
+            &mut ask,
+            &text,
+            |_| Some(lines.clone()),
+            || (2, 10)
+        ));
+    }
+
+    /// F2419 for a start request's reader (ADR-0057), which draws its card with the same rows. The prompt's rows are indented, but the
+    /// card's first line wraps without an indent, and it names the folder the requester gave: a folder that puts a combining mark and
+    /// a space at a wrap, then wide characters, made the same row too wide.
+    #[test]
+    fn a_start_requests_reader_draws_every_character_of_its_folder() {
+        let say = Say(Catalog::english());
+        let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+        let card = |folder: &str| agora_protocol::v1::ApprovalSnapshot {
+            approval_id: "n1/a9".into(),
+            agent_id: "n1/agent-1".into(),
+            action: "agent.start".into(),
+            detail: format!(
+                r#"{{"node":"n1","agent":"agent-1","agent_kind":"claude-code","kind":"codex","folder":"{folder}","inside":true,"worktree":false,"depth":1,"prompt":"Fix."}}"#
+            ),
+            ..Default::default()
+        };
+        // The width read_start draws at, and where the folder begins in the card's first line.
+        let cols = usize::from(agora_platform::terminal_size().unwrap_or((100, 30)).0);
+        let probe = agora_tui::split::start_card_lines(&card("/q"), cols - 3, &text).unwrap();
+        let at = probe[0].chars().position(|c| c == '/').unwrap();
+        let folder = format!(
+            "/{} \u{301} {}",
+            "p".repeat(cols - 5 - at),
+            // More than fills a row of the reader, while the card's own wrap still breaks at the space after them.
+            "漢".repeat(cols / 2 + 10)
+        );
+        let mut ask = keys(b"                    q");
+        assert!(read_start(&card(&folder), &mut ask, &text, false));
+        assert!(
+            ask.frames.iter().all(|f| !f.contains('…')),
+            "a row of the card was cut: {:?}",
+            ask.frames
+        );
+    }
+
     /// ADR-0106 (#1140): the plain list's reader of a start request (Enter) shows a viewer the whole request without how to answer it.
     #[test]
     fn a_viewers_reader_of_a_start_request_does_not_say_how_to_answer() {
