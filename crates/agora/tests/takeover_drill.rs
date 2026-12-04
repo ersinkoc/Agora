@@ -948,11 +948,47 @@ fn stall_and_detach() {
     d.standby.as_ref().unwrap().signal("STOP");
     let stopped = Instant::now();
     let users_before = max(&d.hub_db(), "SELECT COUNT(*) FROM users");
-    // The hub's writes while the standby says nothing: a user a second, each timed.
+    // n1's buffer while its acknowledgements wait for the stalled standby (t-947 4d-2): events the hub stored that n1 has not had
+    // acknowledged. It grows until the detach, then drains.
+    let n1 = &d.nodes[0];
+    let depth = || {
+        let ack = std::fs::read(n1.home.join("data").join("events").join("ack"))
+            .ok()
+            .and_then(|b| {
+                b.get(..8)
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()))
+            })
+            .unwrap_or(0);
+        let stored = max(
+            &d.hub_db(),
+            "SELECT COALESCE(MAX(seq), 0) FROM events WHERE producer = 'n1'",
+        );
+        (stored.max(0) as u64).saturating_sub(ack)
+    };
+    let (mut held_most, mut after_detach) = (0u64, None);
+    // The hub's writes while the standby says nothing: a user a second, each timed; and an agent started on n1 (its events).
     let mut writes = Vec::new();
     let mut detached_after = None;
     while stopped.elapsed() < Duration::from_secs(70) {
         let t = Instant::now();
+        let (_, started) = d.try_run(
+            &n1.home,
+            &["agent", "start", "shell", "--project", &n1.project],
+        );
+        if let Some(agent) = started.split_whitespace().find(|w| {
+            w.starts_with("agent-") && w.len() > 6 && w[6..].chars().all(|c| c.is_ascii_digit())
+        }) {
+            let _ = d.try_run(&n1.home, &["agent", "stop", agent]);
+        }
+        if detached_after.is_none() {
+            held_most = held_most.max(depth());
+        } else if after_detach.is_none()
+            && detached_after
+                .is_some_and(|at: Duration| stopped.elapsed() > at + Duration::from_secs(3))
+        {
+            after_detach = Some(depth());
+        }
+        let write = Instant::now();
         d.run(
             &d.hub_home,
             &[
@@ -964,7 +1000,7 @@ fn stall_and_detach() {
                 d.hub_dir.to_str().unwrap(),
             ],
         );
-        writes.push(t.elapsed().as_secs_f64() * 1e3);
+        writes.push(write.elapsed().as_secs_f64() * 1e3);
         if detached_after.is_none() && detached() > 0 {
             detached_after = Some(stopped.elapsed());
         }
@@ -990,7 +1026,8 @@ fn stall_and_detach() {
     let (w50, w99, wmax) = median_p99(&mut writes);
     println!(
         "DRILL stall: detached {:.1} s after SIGSTOP; {} hub writes meanwhile (a CLI process each: median {w50:.0} ms, p99 {w99:.0} ms, \
-         slowest {wmax:.0} ms); caught up {:.1} s after SIGCONT ({:.1} s after it)",
+         slowest {wmax:.0} ms); caught up {:.1} s after SIGCONT ({:.1} s after it); n1's buffer while held at most {held_most} events, \
+         {after_detach:?} three seconds after the detach",
         detached_after.as_secs_f64(),
         writes.len(),
         caught.as_secs_f64(),

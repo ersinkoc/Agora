@@ -423,6 +423,28 @@ What they say:
 - **Asynchronously nothing a machine produced was lost** in these runs: each machine's buffer resent what B lacked. 4d makes that a
   guarantee rather than an outcome.
 
+**Measured with semi-synchronous replication (2026-12-04, t-947 4d-1 to 4d-3 and the flush wake).** The drill and the in-process
+benches, release build, blackview; the load average is given for each run.
+
+| | |
+|---|---|
+| Stream lag under load (60 positions/s; load average 2.9 → 2.6) | median 20 ms, p99 60 ms: unchanged by 4d |
+| A machine's buffer while its acknowledgements wait for the standby (stored on the hub, not yet acknowledged) | median 1, p99 13, at most 16 events at 60 positions/s |
+| The same during a 60 s standby stall (SIGSTOP; an agent started every second on the machine; load average 4.4 → 2.8) | at most 470 events held; 6 three seconds after the detach at 60.3 s (released at once); the standby caught up 1.7 s after SIGCONT |
+| What waiting for a standby adds to a security change's or an approval decision's answer (500 answers, a live standby) | median 4.9 ms, p99 6.0 ms, slowest 14.9 ms; 51.8 / 54.4 / 68.7 ms before the flush wake; none timed out |
+| A machine revocation's answer end to end (`hub machines forget --refuse-return`, the CLI process included) | 89–105 ms |
+| Takeover with A killed 0.2 s after a revocation (three runs) | RTO 1.2–1.4 s; node-produced events, hub-produced events and table changes lost 0; the revocation holds on B (it did not before 4d-3) |
+| The hub's idle CPU with one standby following (60 s) | 0.22 % of a core (0.10 % without a standby); 0.40 % before the feed's `data_version` look (4d-1) |
+| A feed round on an unchanged database | 2.7 µs (one pragma); 608 µs before |
+
+What they say:
+- **Semi-synchronous replication costs a few milliseconds where it waits and nothing where it does not.** A security change's answer
+  waits about 5 ms; the stream, the feed and the idle hub are as before.
+- **A machine's buffer is the replication lag, not more**: a few events normally, and at most a minute's worth during a stall (the
+  machine's 64 MiB durable buffer holds far more), released at the detach.
+- **The drill's "lose nothing" holds**: `lose_nothing_with_semi_sync` (node-produced events lost 0, a revocation completed on A refused by
+  B) passes.
+
 **Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
 Accepted section stays as it is until then:
 - RPO: node-produced events 0; revocations, device removals and approval decisions 0 while a standby is attached (2 s wait), as the
@@ -453,12 +475,14 @@ Accepted section stays as it is until then:
 5. The standby process: `agora hub standby run|enable`, `standby.db`, `agora status`. **Built** (t-947 slices 4c1, 7edc62d22, and
    4c2: the standby is a role of the machine beside the hub and the node, started by `agora` and at login, stopped by `agora down`,
    shown by `agora status` and `agora doctor` from its files only).
-6. Semi-synchronous completion and replication-aware acknowledgements. **In progress** (t-947 4d):
+6. Semi-synchronous completion and replication-aware acknowledgements. **Built except 4d-4** (t-947 4d):
    - 4d-1: the hub's replication state (which standbys are attached and what they acknowledged), a flush that runs a round at once, a
      feed round that reads no table when nothing was committed, and `ReplicaTable.round_last` (a round counts as applied only once its
-     last frame is committed);
+     last frame is committed) (built; the flush wakes the producers at once);
    - 4d-2: a machine's acknowledgements wait for a standby (built);
    - 4d-3: a security change completes once a standby holds it (built);
-   - 4d-4: the window says the standby is behind (schema first).
+   - 4d-4: the window says how the standby machine follows (schema approved: `StandbyFollowingChanged`, in progress).
 7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).
-8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.
+8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed. **Built** (t-947 4f part A and
+   4d-5: `takeover_drill.rs`, section 9; the numbers in section 10). ADR-0086's "Built" section and its fixed numbers wait for the
+   maintainer.
