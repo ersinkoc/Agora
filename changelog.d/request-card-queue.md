@@ -1,0 +1,1 @@
+- Requests to join, requests that need you, and address confirmation open one at a time. The open card stays in place and shows how many are waiting; the next opens after an answer or Later.

@@ -11,7 +11,8 @@ import { demoStartApproval } from '../fixtures';
 import { ATTENTION_DWELL_MS, TYPING_QUIET_MS, attentionPrefs } from '../net/attention';
 import { attentionList, type AttentionItem } from '../net/fleet';
 import type { ApprovalModel } from '../net/view';
-import { AttentionLayer } from './AttentionLayer';
+import { AttentionLayer, type QueuedDialog } from './AttentionLayer';
+import { AnswerHoldsProvider } from './useAnswerGuard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,8 +70,9 @@ const mount = (items: AttentionItem[], over: Partial<Parameters<typeof Attention
   const onResolve = vi.fn(async () => undefined);
   const onReview = vi.fn();
   const props = { items, onResolve, onReview, ...over };
-  act(() => root.render(<AttentionLayer {...props} />));
-  const rerender = (next: AttentionItem[], more: Partial<Parameters<typeof AttentionLayer>[0]> = {}) => act(() => root.render(<AttentionLayer {...props} items={next} {...more} />));
+  const draw = (next: AttentionItem[], more: Partial<Parameters<typeof AttentionLayer>[0]> = {}) => <AnswerHoldsProvider listed={next.flatMap((i) => i.kind === 'approval' ? [i.approval.id] : [])}><AttentionLayer {...props} items={next} {...more} /></AnswerHoldsProvider>;
+  act(() => root.render(draw(items)));
+  const rerender = (next: AttentionItem[], more: Partial<Parameters<typeof AttentionLayer>[0]> = {}) => act(() => root.render(draw(next, more)));
   return { onResolve, onReview, rerender };
 };
 const typeInto = (tag: 'textarea' | 'input', cls = '') => {
@@ -150,7 +152,7 @@ describe('no focus is stolen', () => {
     rerender(list(ask('r1'), ask('r2', { action: 'Run tests' })));
     await wait(1500);
     expect(card()!.textContent).toContain('Edit src/auth.rs');
-    expect(card()!.textContent).toContain('1 more needs you after this');
+    expect(card()!.textContent).toContain('1 more waiting');
   });
 });
 
@@ -215,7 +217,7 @@ describe('the dialog keeps the shared guard (#1052, Codex)', () => {
     click('Allow');
     expect(onResolve).toHaveBeenCalledTimes(2);
   });
-  it('says "Answer sent" only once the answer went: while it is on its way the buttons are off and nothing says sent', async () => {
+  it('holds the card while the answer goes, then advances before the source list catches up', async () => {
     let done: (v: boolean) => void = () => undefined;
     const onResolve = vi.fn(() => new Promise<boolean>((res) => { done = res; }));
     mount(list(ask('r1')), { onResolve });
@@ -228,8 +230,8 @@ describe('the dialog keeps the shared guard (#1052, Codex)', () => {
     expect(onResolve).toHaveBeenCalledTimes(1);
     await act(async () => { done(true); });
     await wait(0);
-    expect(card()!.textContent).toContain('Answer sent');
-    expect(button('Review')).toBeTruthy();
+    expect(card()).toBeNull();
+    expect(banner()!.textContent).toContain('1 thing needs you');
   });
   it('the person coming back and a press in the same batch send nothing (focus, or the tab shown again)', async () => {
     const { onResolve } = mount(list(ask('r1')));
@@ -323,35 +325,6 @@ describe('what has to be read has no Allow', () => {
     await wait(ATTENTION_DWELL_MS + 100);
     expect(card()!.textContent).not.toContain('agent');
     expect(card()!.querySelector('.attention-announce')!.textContent).toBe('A new machine wants to join');
-  });
-  it('opens no card for a request to join the window already shows in full: one dialog at a time (F2)', async () => {
-    const card1 = { id: 'p1', kind: 'machine' as const, name: 'build-box', address: '10.0.0.2', number: '123456', expiresMs: 0, pairId: new Uint8Array() };
-    const m = mount(attentionList([ask('r1')], [agent], [card1]), { shownInFull: 'pair:p1' });
-    await wait(ATTENTION_DWELL_MS + 100);
-    // The agent's request is first in the list, so its card opens; once it is put off, nothing opens for the request to join.
-    expect(card()!.textContent).toContain('claude · amber');
-    click('Later');
-    await wait(ATTENTION_DWELL_MS + 100);
-    expect(card()).toBeNull();
-    m.rerender(attentionList([], [], [card1]), { shownInFull: 'pair:p1' });
-    await wait(ATTENTION_DWELL_MS + 100);
-    expect(card()).toBeNull();
-    expect(banner()).toBeNull();
-    // Once it no longer floats (on Home, which shows it in a row), its card opens as before.
-    m.rerender(attentionList([], [], [card1]), { shownInFull: undefined });
-    await wait(ATTENTION_DWELL_MS + 100);
-    expect(card()!.textContent).toContain('A new machine wants to join');
-  });
-  it('says when its card is on screen, and not for a request put off with Later (the address card waits only meanwhile)', async () => {
-    const onCardShown = vi.fn();
-    mount(list(ask('r1')), { onCardShown });
-    await wait(ATTENTION_DWELL_MS + 100);
-    expect(card()).not.toBeNull();
-    expect(onCardShown).toHaveBeenLastCalledWith(true);
-    click('Later');
-    await wait(ATTENTION_DWELL_MS + 100);
-    expect(card()).toBeNull();
-    expect(onCardShown).toHaveBeenLastCalledWith(false);
   });
   it('an agent that waits in its terminal has no card; the banner carries it', async () => {
     mount(attentionList([], [agent]));
@@ -621,17 +594,16 @@ describe('the dwell starts again whenever the person could be aiming elsewhere',
 });
 
 describe('one answer per request', () => {
-  it('after Allow has settled, Deny (or Allow again) for the same request sends nothing', async () => {
+  it('after an answer went, the banner cannot reopen it while the source list catches up', async () => {
     const m = mount(list(ask('r1')));
-    await wait(ATTENTION_DWELL_MS + 100);
+    await wait(ATTENTION_DWELL_MS);
     click('Allow');
-    await wait(50);
-    click('Deny');
-    click('Allow');
+    await wait(0);
+    expect(card()).toBeNull();
+    click('Review');
+    expect(card()).toBeNull();
+    expect(m.onReview).not.toHaveBeenCalled();
     expect(m.onResolve).toHaveBeenCalledTimes(1);
-    expect((m.onResolve.mock.calls[0] as unknown[])[1]).toBe(true);
-    expect(card()!.textContent).toContain('Answer sent.');
-    expect([...card()!.querySelectorAll('button')].map((b) => b.textContent)).toContain('Review');
   });
   it('the next request is answerable on its own, after its own dwell', async () => {
     const m = mount(list(ask('r1')));
@@ -705,4 +677,175 @@ describe('the setting for names', () => {
     act(() => root.render(<AttentionSettings />));
     expect(host.textContent).toContain('These names come from the agents and machines themselves');
   });
+});
+
+const queuedDialog = (key: string): QueuedDialog => ({
+  key, render: (more, done) => <section role="dialog" data-queued={key}><p>{key}</p><p>{more} waiting</p><button onClick={() => done()}>Put off {key}</button></section>,
+});
+const dialogs = () => document.querySelectorAll('[role="dialog"], [role="alertdialog"]');
+const queuedCard = (key: string) => document.querySelector(`[data-queued="${key}"]`);
+
+describe('one slot for join, attention and address cards (macOS F2)', () => {
+  it('deduplicates joins and opens all of them, then attention, then the address, without stacking', async () => {
+    const pair = { id: 'p1', kind: 'machine' as const, name: 'build-box', address: '10.0.0.2', number: '123456', expiresMs: 0, pairId: new Uint8Array() };
+    mount(attentionList([ask('r1')], [agent], [pair]), { before: [queuedDialog('pair:p1'), queuedDialog('pair:p2')], after: queuedDialog('address') });
+    await wait(0);
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('pair:p1')!.textContent).toContain('3 waiting');
+    click('Put off pair:p1');
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('pair:p2')!.textContent).toContain('2 waiting');
+    click('Put off pair:p2');
+    expect(dialogs()).toHaveLength(1);
+    expect(card()!.textContent).toContain('1 more waiting');
+    click('Later');
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('address')).not.toBeNull();
+    click('Put off address');
+    expect(dialogs()).toHaveLength(0);
+    expect(document.title).toMatch(/^\(2\)/);
+  });
+  it('keeps an open attention card when a join arrives, with a fresh dwell for the next attention card', async () => {
+    const m = mount(list(ask('r1'), ask('r2', { action: 'Run tests' })));
+    await wait(ATTENTION_DWELL_MS);
+    m.rerender(list(ask('r1'), ask('r2', { action: 'Run tests' })), { before: [queuedDialog('pair:p1')] });
+    expect(dialogs()).toHaveLength(1);
+    expect(card()!.textContent).toContain('Edit src/auth.rs');
+    click('Later');
+    expect(queuedCard('pair:p1')).not.toBeNull();
+    click('Put off pair:p1');
+    click('Allow');
+    expect(m.onResolve).not.toHaveBeenCalled();
+    await wait(ATTENTION_DWELL_MS);
+    click('Allow');
+    await wait(0);
+    expect(m.onResolve).toHaveBeenCalledTimes(1);
+    expect(card()).toBeNull();
+  });
+  it('keeps Review in the slot when a join arrives; closing it advances to the join', async () => {
+    const r = ask('start', { start: demoStartApproval.start });
+    const m = mount(list(r));
+    await wait(ATTENTION_DWELL_MS);
+    click('Review');
+    m.rerender(list(r), { before: [queuedDialog('pair:p1')], after: queuedDialog('address') });
+    expect(dialogs()).toHaveLength(1);
+    expect(document.querySelector('[data-review-dialog]')).not.toBeNull();
+    expect(document.querySelector('[data-review-dialog]')!.textContent).toContain('2 more waiting');
+    click('Close');
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('pair:p1')).not.toBeNull();
+  });
+  it('keeps the open address card when a join or attention arrives', async () => {
+    const m = mount([], { after: queuedDialog('address') });
+    m.rerender(list(ask('r1')), { before: [queuedDialog('pair:p1')] });
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('address')!.textContent).toContain('2 waiting');
+    click('Put off address');
+    expect(queuedCard('pair:p1')).not.toBeNull();
+  });
+  it('keeps an expired queued approval until the source resolves it, with the original counts intact', async () => {
+    const r = ask('r1', { expiresAtMs: Date.now() + 100 });
+    const m = mount(list(r), { before: [queuedDialog('pair:p1')], after: queuedDialog('address') });
+    await wait(2000);
+    expect(document.title).toMatch(/^\(1\)/);
+    expect(queuedCard('pair:p1')!.textContent).toContain('2 waiting');
+    click('Put off pair:p1');
+    expect(card()).not.toBeNull();
+    m.rerender([]); // authoritative approvalResolved / snapshot, rather than a local clock filter
+    expect(card()).toBeNull();
+    expect(queuedCard('address')).not.toBeNull();
+  });
+  it('an answer that rejects leaves the card open and does not advance to the address', async () => {
+    const onResolve = vi.fn(async () => { throw new Error('offline'); });
+    mount(list(ask('r1')), { onResolve, after: queuedDialog('address') });
+    await wait(ATTENTION_DWELL_MS);
+    click('Allow');
+    await wait(0);
+    expect(card()).not.toBeNull();
+    expect(queuedCard('address')).toBeNull();
+    click('Allow');
+    expect(onResolve).toHaveBeenCalledTimes(1);
+  });
+  it('an old answer finishing cannot close a newer active card', async () => {
+    let done: () => void = () => undefined;
+    const onResolve = vi.fn(() => new Promise<void>((res) => { done = res; }));
+    const m = mount(list(ask('r1')), { onResolve, after: queuedDialog('address') });
+    await wait(ATTENTION_DWELL_MS);
+    click('Allow');
+    click('Later');
+    expect(queuedCard('address')).not.toBeNull();
+    m.rerender(list(ask('r1'), ask('r2')));
+    await act(async () => done());
+    expect(dialogs()).toHaveLength(1);
+    expect(queuedCard('address')).not.toBeNull();
+  });
+  for (const setting of ['off', 'banner', 'phone'] as const) {
+    it(`still shows external requests with ${setting}, one at a time`, () => {
+      if (setting !== 'phone') attentionPrefs.setMode(setting);
+      mount(list(ask('r1')), { phone: setting === 'phone', before: [queuedDialog('pair:p1')], after: queuedDialog('address') });
+      expect(dialogs()).toHaveLength(1);
+      expect(queuedCard('pair:p1')!.textContent).toContain('1 waiting');
+      click('Put off pair:p1');
+      expect(queuedCard('address')).not.toBeNull();
+      expect(card()).toBeNull();
+    });
+  }
+});
+
+it('continues a deliberately opened queue after focus returns to a field, with a fresh answer dwell', async () => {
+  typeInto('textarea', 'xterm-helper-textarea');
+  const m = mount(list(ask('r1'), ask('r2', { action: 'Run tests', detail: '' })));
+  expect(card()).toBeNull();
+  click('Review');
+  await wait(ATTENTION_DWELL_MS);
+  click('Later');
+  expect(card()!.textContent).toContain('Run tests');
+  click('Allow');
+  expect(m.onResolve).not.toHaveBeenCalled();
+  await wait(ATTENTION_DWELL_MS);
+  click('Allow');
+  expect(m.onResolve).toHaveBeenCalledTimes(1);
+});
+
+it('says how many requests wait in Turkish too', () => {
+  setLanguage('tr');
+  mount(list(ask('r1'), ask('r2')));
+  expect(card()!.textContent).toContain('1 istek daha bekliyor');
+});
+
+it('does not continue attention into the background when an answer settles there', async () => {
+  let done: () => void = () => undefined;
+  const onResolve = vi.fn(() => new Promise<void>((res) => { done = res; }));
+  mount(list(ask('r1'), ask('r2', { action: 'Run tests' })), { onResolve });
+  await wait(ATTENTION_DWELL_MS);
+  click('Allow');
+  focused = false; visibility = 'hidden';
+  await act(async () => done());
+  expect(card()).toBeNull();
+  expect(onResolve).toHaveBeenCalledTimes(1);
+  expect(banner()!.textContent).toContain('2 things need you');
+});
+
+it('banner reveal never reopens an answered external request before its source event arrives', async () => {
+  const before: QueuedDialog[] = [{ key: 'pair:p1', render: (_more, done) => <section role="dialog"><button onClick={() => done(true)}>Pair answered</button></section> }];
+  const m = mount(list(ask('r1')), { before });
+  click('Pair answered');
+  expect(card()).not.toBeNull();
+  click('Later');
+  expect(card()).toBeNull();
+  click('Review');
+  expect(card()).not.toBeNull();
+  expect(button('Pair answered')).toBeUndefined();
+  expect(m.onResolve).not.toHaveBeenCalled();
+});
+
+it('banner fallback cannot route an answered pair back to its inline card while the source catches up', () => {
+  attentionPrefs.setMode('banner');
+  const pair = { id: 'p1', kind: 'machine' as const, name: 'box', address: '10.0.0.2', number: '123456', expiresMs: 0, pairId: new Uint8Array() };
+  const before: QueuedDialog[] = [{ key: 'pair:p1', render: (_more, done) => <section role="dialog"><button onClick={() => done(true)}>Pair answered</button></section> }];
+  const m = mount(attentionList([], [], [pair]), { before });
+  click('Pair answered');
+  click('Review');
+  expect(m.onReview).not.toHaveBeenCalled();
+  expect(dialogs()).toHaveLength(0);
 });

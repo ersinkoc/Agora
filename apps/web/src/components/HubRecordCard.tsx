@@ -3,11 +3,12 @@ import { t } from '../i18n';
 import { Icon } from './Icon';
 import { visible } from '../net/hidden';
 import { caFingerprintText, type HubRecord } from '../net/hubRecord';
+import { RequestWaiting } from './RequestWaiting';
 
 // ADR-0086 step 2 (M3.9): the owner's window shows the address of their Agora as the hub would state it next (its name, the addresses
 // machines reach it on, its certificate authority) and signs it with this device's key on Confirm, so machines can find it again at
 // another address. Nothing is signed without the owner's click. The card comes back when the addresses change.
-export function HubRecordCard({ draft, current, onConfirm, onLater, inline }: {
+export function HubRecordCard({ draft, current, onConfirm, onLater, inline, moreWaiting }: {
   draft: HubRecord;
   // The record in force; none for the first one.
   current?: HubRecord;
@@ -16,6 +17,8 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline }: {
   onLater: () => void;
   // Shown in place (the gallery) instead of floating over the window.
   inline?: boolean;
+  // Other floating requests wait behind this one. Pass zero too, to reserve the counter's line.
+  moreWaiting?: number;
 }) {
   const [state, setState] = useState<'idle' | 'busy'>('idle');
   const [failed, setFailed] = useState<string>();
@@ -73,6 +76,7 @@ export function HubRecordCard({ draft, current, onConfirm, onLater, inline }: {
         <button type="button" className="button" disabled={state === 'busy'} onClick={onLater}>{t('hub-record-later')}</button>
         <button type="button" className="button button--primary" disabled={state === 'busy'} onClick={() => void confirm()}>{t('hub-record-confirm')}</button>
       </div>
+      {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}
     </section>
   );
 }

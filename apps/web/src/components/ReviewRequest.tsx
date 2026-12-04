@@ -11,6 +11,7 @@ import { AgentAvatar, Button } from './kit';
 import { SkipApproval, SkipSummary, SkipUnknown, skipTitle, useSkipAnswer } from './SkipApproval';
 import { StartApproval, StartSummary, startTitle, type StartChoice } from './StartApproval';
 import { requestShown, ShareHolds, useAnswerGuard, type AnswerGuard, type AnswerResult } from './useAnswerGuard';
+import { RequestWaiting } from './RequestWaiting';
 
 // Redesign PR 5: a request to start an agent (ADR-0057) or to let a running agent act without asking (ADR-0090 Amendment A), where it
 // waits in chrome (the side panel, above a terminal, above a chat's composer): a card in the one request frame with a short summary (two
@@ -88,13 +89,15 @@ function SkipDeny({ approval, busy, onResolve }: { approval: ApprovalModel; busy
 // Escape, a click outside and Close only close it: never an answer. What it shows is the request itself, so a change of it starts the
 // dwell again; a request that leaves the list takes its card, and this dialog, with it. Opened by a card, Home's row or the attention
 // dialog (#1070): each draws it only while the request is listed, under its own holds (`ShareHolds`), and passes the raw answer.
-export function ReviewDialog({ approval: x, agent, busy, stale, onResolve, onClose }: {
+export function ReviewDialog({ approval: x, agent, busy, stale, onResolve, onClose, moreWaiting }: {
   approval: ApprovalModel;
   agent?: RequestAgent;
   busy?: boolean;
   stale: boolean;
   onResolve?: ReviewResolve;
   onClose: () => void;
+  // Other floating requests wait behind this one. Pass zero too, to reserve the counter's line.
+  moreWaiting?: number;
 }) {
   const content = useRef<HTMLDivElement>(null);
   const close = <Button size="sm" onClick={onClose}>{t('approval-review-close')}</Button>;
@@ -111,6 +114,7 @@ export function ReviewDialog({ approval: x, agent, busy, stale, onResolve, onClo
           {x.start
             ? <ReviewStart approval={x} agent={agent} busy={busy} stale={stale} onResolve={onResolve} titleWrap={titleWrap} lead={close} />
             : <SkipApproval key={`${x.id}:${x.detail}`} approval={x} density="full" titleWrap={titleWrap} lead={close} denyWaits busy={busy || stale} onResolve={onResolve ? (ok) => onResolve(ok) : undefined} />}
+          {moreWaiting !== undefined && <div className="shrink-0 rounded-b-m bg-surface-1 px-4 py-2"><RequestWaiting count={moreWaiting} /></div>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

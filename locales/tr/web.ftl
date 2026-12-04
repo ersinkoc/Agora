@@ -2107,8 +2107,8 @@ attention-pair = Onaylamadan önce, tam kartta numarasını ekranındaki numaray
 attention-later = Sonra
 attention-review = İncele
 attention-more = { $count ->
-    [one] Bundan sonra 1 şey daha sana ihtiyaç duyuyor
-   *[other] Bundan sonra { $count } şey daha sana ihtiyaç duyuyor
+    [one] 1 istek daha bekliyor
+   *[other] { $count } istek daha bekliyor
 }
 attention-banner = { $count ->
     [one] 1 şey sana ihtiyaç duyuyor

@@ -4,6 +4,7 @@ import { span } from '../net/fleet';
 import { Icon } from './Icon';
 import { Button } from './kit';
 import { initialPairCard, isolated, MIN_THINK_MS, pairCardReducer, pairTitle, peerText, systemName, type PairCardState, type PairRequestModel } from './pairChoice';
+import { RequestWaiting } from './RequestWaiting';
 
 /** What the hub answered when the owner decided: `taken` is `pair.state name_in_use` (the name already belongs to an enrolled machine). */
 export type PairAnswer = 'ok' | 'taken' | 'failed';
@@ -26,11 +27,15 @@ export function PairRequest(props: {
   offline?: boolean;
   // The time to count down from; by default the clock, once a second.
   now?: number;
+  // Other floating requests wait behind this one. Pass zero too, to reserve the counter's line.
+  moreWaiting?: number;
+  // Puts a floating card off without answering the request. Inline cards keep their existing controls.
+  onLater?: () => void;
 }) {
   return <PairRequestInner key={props.request.id} {...props} />;
 }
 
-function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock }: {
+function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock, moreWaiting, onLater }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   // Shown in place (the gallery, the queue) instead of floating over the window.
   inline?: boolean;
@@ -42,6 +47,8 @@ function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock
   offline?: boolean;
   // The time to count down from; by default the clock, once a second.
   now?: number;
+  moreWaiting?: number;
+  onLater?: () => void;
 }) {
   const [state, act] = useReducer(pairCardReducer, initialPairCard);
   const [ticked, setTicked] = useState(() => Date.now());
@@ -70,12 +77,12 @@ function PairRequestInner({ request, onAnswer, inline, wide, offline, now: clock
     busyRef.current = false;
     if (mounted.current) act({ type: 'answered', answer: r });
   };
-  return <PairCardView request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked}
+  return <PairCardView request={request} state={state} inline={inline} wide={wide} offline={offline} now={clock ?? ticked} moreWaiting={moreWaiting} onLater={onLater}
     onApprove={() => act({ type: 'approve' })} onBack={() => act({ type: 'back' })} onSend={(a) => void send(a)} onReplace={(on) => act({ type: 'replace', on })} />;
 }
 
 // The card as a pure function of its state (render is pure): what it shows for the request, the clock, the link and the owner's steps.
-export function PairCardView({ request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace }: {
+export function PairCardView({ request, state, inline, wide, offline, now, onApprove, onBack, onSend, onReplace, moreWaiting, onLater }: {
   request: PairRequestModel & { expiresMs?: number; nameTaken?: boolean };
   state: PairCardState;
   inline?: boolean;
@@ -86,6 +93,8 @@ export function PairCardView({ request, state, inline, wide, offline, now, onApp
   onBack: () => void;
   onSend: (approve: boolean) => void;
   onReplace: (on: boolean) => void;
+  moreWaiting?: number;
+  onLater?: () => void;
 }) {
   const { step, failed, replace } = state;
   const name = peerText(request.name);
@@ -98,6 +107,7 @@ export function PairCardView({ request, state, inline, wide, offline, now, onApp
   const why = offline ? 'pair-offline' : expired ? 'pair-ran-out' : undefined;
   const digits = /^\d{6}$/.test(request.number) ? [request.number.slice(0, 3), request.number.slice(3)] : [request.number];
   const busy = step === 'busy' || step === 'sent';
+  const later = !inline && !wide && onLater ? <Button disabled={busy} onClick={onLater}>{t('attention-later')}</Button> : undefined;
   // A request that waits on the owner: the "needs you" tint and hairline, an icon chip, never a bar on one side (ADR-0102). Floating, it is
   // an overlay and takes the one overlay shadow.
   const where = wide ? 'pair-card--wide w-full ' : inline ? 'w-full max-w-[24rem] ' : 'pair-card--float fixed bottom-4 end-4 z-40 w-[min(24rem,calc(100vw-2rem))] ';
@@ -145,15 +155,18 @@ export function PairCardView({ request, state, inline, wide, offline, now, onApp
         <p role={step === 'confirm' ? 'alert' : undefined} className="m-0 min-h-[1.25rem] text-xs font-semibold text-ink">{step === 'confirm' ? t('pair-confirm') : ''}</p>
         {step === 'confirm' ? (
           <div className="flex flex-wrap justify-end gap-2">
+            {later}
             <Button onClick={onBack}>{t('pair-back')}</Button>
             <Button variant="primary" disabled={blocked || !state.armed} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(true)}>{t('pair-confirm-yes')}</Button>
           </div>
         ) : (
           <div className="flex flex-wrap justify-end gap-2">
+            {later}
             <Button disabled={busy || blocked} aria-describedby={why ? `${id}-why` : undefined} onClick={() => onSend(false)}>{t('pair-deny')}</Button>
             <Button variant="primary" disabled={busy || blocked} aria-describedby={why ? `${id}-why` : undefined} onClick={onApprove}>{t('pair-approve')}</Button>
           </div>
         )}
+        {moreWaiting !== undefined && <RequestWaiting count={moreWaiting} />}
       </div>
     </section>
   );

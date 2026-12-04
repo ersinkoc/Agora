@@ -1,5 +1,5 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { type AttentionMode, attentionPrefs, isTypingTarget, mayInterrupt, modalKind, notifyDelay, notifyText, shorten, shownKey, WHO_MAX, whoOf, type NotifyMode, type Presence } from '../net/attention';
 import { appNotify } from '../net/desktopNotify';
@@ -16,6 +16,7 @@ import { AgentAvatar, Button, Tag } from './kit';
 import { ReviewDialog, type ReviewResolve } from './ReviewRequest';
 import type { StartChoice } from './StartApproval';
 import { ShareHolds, useAnswerGuard, useAnswerHolds } from './useAnswerGuard';
+import { RequestWaiting } from './RequestWaiting';
 
 // "Needs you" must never be invisible (docs/ux/main-window.md): the list, the counts and the tab stay where they are; this layer adds, by
 // this device's choice, a card over the window and a notification while the window is in the background. It holds only memory: what was
@@ -57,22 +58,27 @@ function usePresence(waiting: boolean) {
 }
 const inFront = () => document.visibilityState === 'visible' && document.hasFocus();
 
-export function AttentionLayer({ items, stale = false, phone = false, shownInFull, onCardShown, onResolve, onReview }: {
+/** Other requests share this layer's one slot, keeping their own answer steps and guards. */
+export interface QueuedDialog {
+  key: string;
+  // done() defers; done(true) finishes presentation until the source removes this request. Neither is an answer itself.
+  render: (more: number, done: (answered?: boolean) => void) => ReactNode;
+}
+const NO_DIALOGS: readonly QueuedDialog[] = [];
+
+export function AttentionLayer({ items, stale = false, phone = false, before = NO_DIALOGS, after, onResolve, onReview }: {
   items: readonly AttentionItem[];
   stale?: boolean;
   phone?: boolean;
-  // The key of an item the window already shows in full over everything (a request to join floating over a page): no card opens for
-  // it here, so one dialog at a time takes the clicks (real-machine run 2026-12-03, F2). It still counts in the title and the badge.
-  shownInFull?: string;
-  // Told whether this layer has a card (or a Review opened from one) on screen, so the window holds other cards back only meanwhile.
-  onCardShown?: (shown: boolean) => void;
+  // Floating requests to join precede attention; confirming the address follows it. The open card always keeps its place.
+  before?: readonly QueuedDialog[];
+  after?: QueuedDialog;
   onResolve?: Resolve;
-  // Goes to the full card of an item (its agent, or the Needs you list). A start or a switch is read in Review here instead (#1070).
   onReview: (it: AttentionItem) => void;
 }) {
   const mode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.mode(), () => 'modal' as AttentionMode);
   const notifyMode = useSyncExternalStore(attentionPrefs.subscribe, () => attentionPrefs.notify(), () => 'off' as NotifyMode);
-  const [later, setLater] = useState<ReadonlySet<string>>(new Set());
+  const [later, setLater] = useState<ReadonlyMap<string, 'later' | 'answered'>>(new Map());
   const [openKey, setOpenKey] = useState<string | undefined>();
   // The start or switch whose Review this layer opened, by request id: drawn from the list as it is now, so a request that leaves the list
   // takes the dialog with it. While it is open no card opens over it.
@@ -81,15 +87,17 @@ export function AttentionLayer({ items, stale = false, phone = false, shownInFul
   const holds = useAnswerHolds([]);
   // Gone from the list: forgotten, so the same request asked again later does not open Review by itself.
   useEffect(() => { if (reviewId !== undefined && !reviewing) setReviewId(undefined); }, [reviewId, reviewing]);
-  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && i.key !== shownInFull), [items, later, shownInFull]);
+  const external = useMemo(() => after ? [...before, after] : before, [before, after]);
+  const externalKeys = useMemo(() => new Set(external.map((d) => d.key)), [external]);
+  const candidates = useMemo(() => items.filter((i) => modalKind(i) && !later.has(i.key) && !externalKeys.has(i.key)), [items, later, externalKeys]);
   const modalOn = mode === 'modal' && !phone;
-  const open = modalOn ? items.find((i) => i.key === openKey && modalKind(i) && i.key !== shownInFull) : undefined;
-  const { read, tick } = usePresence(modalOn && !open && candidates.length > 0);
-  const cardShown = !!open || !!reviewing;
-  const tellShown = useRef(onCardShown);
-  tellShown.current = onCardShown;
-  useEffect(() => { tellShown.current?.(cardShown); }, [cardShown]);
-  useEffect(() => () => tellShown.current?.(false), []);
+  const other = external.find((d) => d.key === openKey && !later.has(d.key));
+  const open = modalOn && !other && !reviewing ? candidates.find((i) => i.key === openKey) : undefined;
+  const active = !!other || !!open || !!reviewing;
+  const activeKey = useRef<string | undefined>(undefined);
+  activeKey.current = reviewing?.key ?? other?.key ?? open?.key;
+  const advance = useRef(false);
+  const { read, tick } = usePresence(modalOn && !active && candidates.length > 0);
 
   // The tab title and the app badge carry the count whatever the choice: they are the quietest way and they are never taken away.
   const baseTitle = useRef(document.title);
@@ -99,33 +107,42 @@ export function AttentionLayer({ items, stale = false, phone = false, shownInFul
     try { const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> }; void (items.length > 0 ? nav.setAppBadge?.(items.length) : nav.clearAppBadge?.())?.catch(() => {}); } catch { /* no badge here */ }
   }, [items.length]);
 
-  // Things put off with Later come back when they are gone and asked again; a gone one is forgotten.
+  // Later can be revealed again; an answered request stays suppressed until it leaves the source list. Neither removes source data.
   useEffect(() => {
-    const here = new Set(items.map((i) => i.key));
-    setLater((l) => (l.size === 0 || [...l].every((k) => here.has(k)) ? l : new Set([...l].filter((k) => here.has(k)))));
-  }, [items]);
+    const here = new Set([...items.map((i) => i.key), ...externalKeys]);
+    setLater((l) => (l.size === 0 || [...l.keys()].every((k) => here.has(k)) ? l : new Map([...l].filter(([k]) => here.has(k)))));
+  }, [items, externalKeys]);
 
-  // A card opens only while the window is in front and nobody is typing; one that is open stays what it is until it is answered, sent
-  // to Review or put off (a newer request waits behind it), so what is under the pointer never changes by itself.
+  // New attention interrupts only in front without typing. Once open, a card stays until answered, reviewed or put off; new requests
+  // wait behind it, so what is under the pointer never changes by itself.
   useEffect(() => {
-    if (!modalOn) { if (openKey !== undefined) setOpenKey(undefined); return; }
-    if (open || reviewing) return;
-    const first = candidates[0];
-    if (first && mayInterrupt(read())) setOpenKey(first.key);
-    else if (openKey !== undefined) setOpenKey(undefined);
+    if (active) return;
+    const join = before.find((d) => !later.has(d.key));
+    const first = modalOn ? candidates[0] : undefined;
+    const address = after && !later.has(after.key) ? after : undefined;
+    // Attention waiting for the keyboard never lets an address card jump ahead of it.
+    const presence = read();
+    // Following an explicit answer/Later continues this queue even if the departing dialog restores focus to a field. Every new
+    // attention card still earns its own dwell; a background window never gets a new attention card.
+    const continuing = advance.current && presence.focused;
+    advance.current = false;
+    const next = join?.key ?? (first ? (continuing || mayInterrupt(presence) ? first.key : undefined) : address?.key);
+    if (next !== openKey) setOpenKey(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modalOn, open, reviewing, candidates, tick]);
+  }, [active, before, after, later, modalOn, candidates, openKey, tick]);
 
-  // Showing what needs the person, on their own act (a click on the banner or on a notification): the card opens whatever they were doing.
-  const latest = useRef({ items, candidates, modalOn, onReview, reviewing, shownInFull });
-  latest.current = { items, candidates, modalOn, onReview, reviewing, shownInFull };
+  // A notification or banner never replaces a card already under the pointer.
+  const latest = useRef({ items, modalOn, onReview, active, before, after, externalKeys, later });
+  latest.current = { items, modalOn, onReview, active, before, after, externalKeys, later };
   const reveal = () => {
     const c = latest.current;
-    if (c.reviewing) return; // Review is open over the window already
-
-    const all = c.items.filter((i) => modalKind(i) && i.key !== c.shownInFull);
-    if (c.modalOn && all[0]) { setLater(new Set()); setOpenKey(all[0].key); return; }
-    if (c.items[0]) c.onReview(c.items[0]);
+    if (c.active) return;
+    const unanswered = (key: string) => c.later.get(key) !== 'answered';
+    const all = c.items.filter((i) => modalKind(i) && !c.externalKeys.has(i.key) && unanswered(i.key));
+    const next = c.before.find((d) => unanswered(d.key))?.key ?? (c.modalOn ? all[0]?.key : undefined) ?? (c.after && unanswered(c.after.key) ? c.after.key : undefined);
+    if (next) { setLater((l) => new Map([...l].filter(([, state]) => state === 'answered'))); setOpenKey(next); return; }
+    const first = c.items.find((i) => unanswered(i.key));
+    if (first) c.onReview(first);
   };
 
   // A notification while the window is in the background, once per burst, only when the person turned it on here.
@@ -160,14 +177,27 @@ export function AttentionLayer({ items, stale = false, phone = false, shownInFul
   }, [items, mode, notifyMode, tick]);
   useEffect(() => () => { if (timer.current !== undefined) clearTimeout(timer.current); }, []);
 
-  const putOff = (key: string) => { setLater((l) => new Set(l).add(key)); setOpenKey(undefined); };
+  const putOff = (key: string, answered = false) => { if (activeKey.current === key) advance.current = true; setLater((l) => new Map(l).set(key, answered ? 'answered' : l.get(key) ?? 'later')); setOpenKey((current) => current === key ? undefined : current); };
 
   // The banner: not modal, in a corner, never over what is typed into. Banner mode shows it whenever something needs the person; modal
   // mode shows it for what the card is holding back (waiting for focus, or put off).
   // Hidden while a Needs you list is on screen (the side panel on that subject, or a panel of the layout): it would be a third copy.
   const listShown = useSyncExternalStore(needsPanel.subscribe, needsPanel.isShown, () => false);
-  const queued = items.filter((i) => modalKind(i) && i.key !== open?.key && i.key !== shownInFull).length;
-  const showBanner = !phone && mode !== 'off' && !open && !reviewing && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
+  const queued = items.filter((i) => modalKind(i) && !externalKeys.has(i.key)).length;
+  const waitingKeys = new Set([...external.filter((d) => !later.has(d.key)).map((d) => d.key), ...(modalOn ? candidates.map((i) => i.key) : [])]);
+  if (reviewing) waitingKeys.delete(reviewing.key);
+  if (openKey) waitingKeys.delete(openKey);
+  const more = waitingKeys.size;
+  const resolved: Resolve | undefined = onResolve ? async (a, ...args) => {
+    const result = await onResolve(a, ...args);
+    if (result !== false) {
+      const item = items.find((i) => i.kind === 'approval' && i.approval.id === a.id);
+      if (item) putOff(item.key, true);
+      setReviewId((current) => current === a.id ? undefined : current);
+    }
+    return result;
+  } : undefined;
+  const showBanner = !phone && mode !== 'off' && !active && !listShown && (mode === 'banner' ? items.length > 0 : queued > 0);
   return (
     <>
       {showBanner && (
@@ -176,13 +206,10 @@ export function AttentionLayer({ items, stale = false, phone = false, shownInFul
           <button type="button" className="button" onClick={reveal}>{t('attention-review')}</button>
         </div>
       )}
-      {open && <AttentionCard item={open} more={items.length - 1} stale={stale} onResolve={onResolve} onLater={() => putOff(open.key)}
-        onReview={(it) => { putOff(open.key); if (reviewsHere(it)) setReviewId(it.approval.id); else onReview(it); }} />}
-      {/* Review in the card's place: its own dwell and guards (a start's `useAnswerGuard`, a switch's `useSkipAnswer`), in the window's
-          holds, with the raw answer. Closing it leaves the request put off, as Later does (the banner brings it back). */}
-      {reviewing && <ShareHolds holds={holds}>
-        <ReviewDialog approval={reviewing.approval} agent={reviewing.agent} stale={stale} onResolve={onResolve ? (ok, choice) => onResolve(reviewing.approval, ok, choice) as ReturnType<ReviewResolve> : undefined} onClose={() => setReviewId(undefined)} />
-      </ShareHolds>}
+      {other ? <div key={other.key}>{other.render(more, (answered) => putOff(other.key, answered))}</div> : reviewing ? <ShareHolds holds={holds}>
+        <ReviewDialog approval={reviewing.approval} agent={reviewing.agent} moreWaiting={more} stale={stale} onResolve={resolved ? (ok, choice) => resolved(reviewing.approval, ok, choice) as ReturnType<ReviewResolve> : undefined} onClose={() => { putOff(reviewing.key); setReviewId((current) => current === reviewing.approval.id ? undefined : current); }} />
+      </ShareHolds> : open ? <AttentionCard key={open.key} item={open} more={more} stale={stale} onResolve={resolved} onLater={() => putOff(open.key)}
+        onReview={(it) => { putOff(open.key); if (reviewsHere(it)) setReviewId(it.approval.id); else onReview(it); }} /> : null}
     </>
   );
 }
@@ -271,7 +298,7 @@ function AttentionCard({ item, more, stale, onResolve, onReview, onLater }: {
               </>}
               {item.kind === 'pair' && <p className="m-0 text-sm text-ink">{t('attention-pair')}</p>}
             </div>
-            {more > 0 && <p className="m-0 text-xs text-muted">{t('attention-more', { count: more })}</p>}
+            <RequestWaiting count={more} />
             {kind === 'answer' && sentHere && <p role="status" className="attention-sent m-0 text-sm text-muted">{t('attention-sent')}</p>}
             {stale && kind === 'answer' && onResolve && <p id={why} className="m-0 text-sm text-muted">{t('fleet-stale-no-answer')}</p>}
             {kind === 'answer' && !onResolve && <p className="m-0 text-sm text-muted" data-watching>{t('approval-watching')}</p>}

@@ -83,7 +83,7 @@ import { catalogAskFor, setCatalogSource } from './themes/catalog';
 import { sharedSourceFor } from './net/share';
 import { useKnownKinds } from './app/useKnownKinds';
 import { usePreviews } from './app/usePreviews';
-import { addressCardWaits, floatingPairOf, shownInFullKey } from './app/overlayOrder';
+import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
 import { usableId } from './components/launchChoice';
@@ -188,8 +188,6 @@ export function App() {
   const [signInLater, setSignInLater] = useState<Set<string>>(new Set());
   // ADR-0086 step 2: the hub record the hub would publish next, for the owner to confirm, and the drafts put off for now.
   const [recordDraft, setRecordDraft] = useState<HubRecord>();
-  // Whether the attention layer has its card (or a Review from it) open: the address card waits only for that (app/overlayOrder.ts).
-  const [attentionCardOpen, setAttentionCardOpen] = useState(false);
   const [recordLater, setRecordLater] = useState<Set<string>>(new Set());
   const [signing, setSigning] = useState<PendingSignIn>();
   const [proven, setProven] = useState<Set<string>>(new Set());
@@ -942,7 +940,7 @@ export function App() {
   // The theme editor is a panel of the window: from any other page, back to the window first.
   // A phone has no panels: there the editor is a screen of its own (ADR-0067 rung 2).
   const editTheme = useCallback(() => { if (phone) { go('#/theme'); return; } if (!['', '#/', '#/demo'].includes(hash)) go('#/'); requestPanel('theme'); }, [go, hash, phone]);
-  // Home is what Console / PhoneHome draw (the chain below); any other page gets the first request as a floating card.
+  // Home is what Console / PhoneHome draw (the chain below); any other page gets requests as queued floating cards.
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
   const phoneDetails = phone && screenNow.kind === 'details' ? screenNow.tab : undefined;
@@ -950,8 +948,8 @@ export function App() {
   // ADR-0120: the Gallery of the community catalogs (#/catalog, #/catalog/plugins).
   const catalogTab = hash === '#/catalog' ? 'themes' as const : hash === '#/catalog/plugins' ? 'plugins' as const : undefined;
   const showsHome = current === undefined && hash !== '#/gallery' && !catalogTab && !settingsDemo && !isSettingsHash(hash) && !isMachinesHash(hash) && !(hash === '#/audit' && hub) && !(hash === '#/theme' && phone) && !phoneDetails;
-  // Away from Home and My machines, the first request to join floats over the window (below).
-  const floatingPair = floatingPairOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
+  // Away from Home and My machines, requests to join share the floating card slot (below).
+  const floatingPairs = floatingPairsOf(pairing.ui?.cards, showsHome, isMachinesHash(hash));
   // "Allow a new machine to join": back to Home, where the window for new machines is; its own button asks, this only brings it into view.
   const pairingFocusTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (pairingFocusTimer.current !== undefined) window.clearTimeout(pairingFocusTimer.current); }, []);
@@ -1131,12 +1129,13 @@ export function App() {
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
           start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions })} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
-      {/* Away from Home (an agent, a page) a request to join still reaches the owner: the first card floats over the window. My machines
-          shows every request in full itself, so nothing floats there. */}
-      {floatingPair && pairing.ui && <PairRequest key={floatingPair.id} request={floatingPair} offline={pairing.ui.offline} onAnswer={(a, r) => pairing.ui!.onAnswer(floatingPair, a, r)} />}
-      {/* The demo Settings page shows Settings only: no demo requests over it. */}
+      {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />
-      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} shownInFull={shownInFullKey(floatingPair)} onCardShown={setAttentionCardOpen} onResolve={answerRequest} onReview={reviewAttention} />
+      <AttentionLayer items={settingsDemo && !hub ? [] : attention} stale={hub ? link !== 'live' : false} phone={phone} onResolve={answerRequest} onReview={reviewAttention}
+        before={floatingPairs.map((request) => ({ key: `pair:${request.id}`, render: (more, done) => <PairRequest request={request} offline={pairing.ui?.offline} moreWaiting={more} onLater={() => done()}
+          onAnswer={async (approve, replace) => { const result = await pairing.ui!.onAnswer(request, approve, replace); if (result === 'ok') done(true); return result; }} /> }))}
+        after={recordOwner && changes && !waiting[0] && !shownSignIn && recordToConfirm ? { key: `address:${recordDraftKey}`, render: (more, done) => <HubRecordCard draft={recordToConfirm} current={recordInForce ?? undefined} moreWaiting={more}
+          onConfirm={async () => { const result = await confirmRecord(); if (result === undefined) done(true); return result; }} onLater={() => { setRecordLater((l) => new Set(l).add(recordDraftKey)); done(); }} /> } : undefined} />
       {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}
       <LastReplyDialog agents={agents} access={lastReplyAccess} />
       {pluginsOpen && <PluginsDialog onClose={() => setPluginsOpen(false)} />}
@@ -1152,10 +1151,6 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
-      {/* The address card waits while a machine asks to join or a request waits for an answer: one at a time, and it never covers an
-          Allow (real-machine run 2026-12-03, F2; app/overlayOrder.ts). */}
-      {recordOwner && changes && !waiting[0] && !shownSignIn && !addressCardWaits(!!floatingPair, attentionCardOpen) && recordToConfirm && <HubRecordCard key={recordDraftKey} draft={recordToConfirm} current={recordInForce ?? undefined}
-        onConfirm={confirmRecord} onLater={() => setRecordLater((l) => new Set(l).add(recordDraftKey))} />}
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </PublicNames.Provider>

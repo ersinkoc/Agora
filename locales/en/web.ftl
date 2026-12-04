@@ -2171,8 +2171,8 @@ attention-pair = Compare its number with the one on its screen in the full card 
 attention-later = Later
 attention-review = Review
 attention-more = { $count ->
-    [one] 1 more needs you after this
-   *[other] { $count } more need you after this
+    [one] 1 more waiting
+   *[other] { $count } more waiting
 }
 attention-banner = { $count ->
     [one] 1 thing needs you

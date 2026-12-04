@@ -282,17 +282,23 @@ only, default **A card over the window**): a card, a small banner only, or nothi
 - **It never takes the keyboard.** It opens only while the window is the one in front and the person is not typing: not with the cursor in
   a field or a terminal, and not within 1.5 s of the last key typed into one. Otherwise it waits, the banner (bottom corner at the end of the line, not modal)
   shows how many wait, and it opens when the person stops. A card that is open stays what it is; a newer request waits behind it
-  ("1 more needs you after this").
+  ("1 more waiting"). Answering or choosing Later continues the already-open queue while the window is in front, with a fresh
+  dwell for each attention card.
 - **It cannot be clicked by accident.** Allow and Deny do nothing for 600 ms after the card appeared or anything it shows changed (the
   request, the agent's name, the machine's name; the same dwell as the phone bar, restarted by every change), after the person comes
-  back to the window (focus, or the tab shown again) and after the link comes back. Nothing is focused when it opens (Enter answers
-  nothing), and the link must be up. A request is answered once: after Allow or Deny its buttons stay dead (the card says the answer was
-  sent and offers Review). The card is an alert dialog and says "An agent needs you" in an assertive live region when it opens; a long
+  back to the window (focus, or the tab shown again) and after the link comes back. No answer button is focused when it opens (Enter answers
+  nothing), and the link must be up. A request is answered once: a successful answer advances to the next card, and its shared
+  answer hold remains while the source list catches up; an answer that fails leaves the card open with a fresh dwell. The card is an alert dialog and says "An agent needs you" in an assertive live region when it opens; a long
   name is cut and wraps, so the buttons are never pushed out of view.
   **Esc, a click outside the card and Later all mean Later**: nothing is sent, and it comes back only through the banner, or is read and
   answered in a Needs you list. The banner is hidden while a Needs you list is on screen (the side panel on Needs you, or a panel of the
   layout showing it), since that list shows the same requests; it comes back when the list closes. Nothing about a request is stored
   anywhere; only the two choices of This device are.
+- **One floating request at a time.** Away from Home and My machines, requests to join share the same slot as attention and address
+  confirmation. The open card, including Review, stays open; next come the requests to join in order, then other attention requests,
+  then address confirmation. Each card reserves a line for how many more wait, so a changing count cannot move its answer buttons.
+  Later sends no answer and keeps the request in its list. Waiting approvals stay in Needs you until the machine resolves them, even
+  if their expiry passes while another card is open.
 - **Notifications** (only after the person presses **Turn on notifications** in This device; the window never asks on its own): while the
   window is in the background, one system notification says "An agent needs you"; an option adds the agent's and the machine's name, only when it is a plain name
   (letters, digits, spaces, `. _ - @`, at most 24 characters, one request) and otherwise the generic text. A request that arrived while the
