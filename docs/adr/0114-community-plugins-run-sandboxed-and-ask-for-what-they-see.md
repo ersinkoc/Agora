@@ -4,6 +4,7 @@ Date: 2026-11-25
 
 Accepted: 2026-11-25 (the maintainer, in the merger chat, chose "Sandboxed" for decision 1, the trade-off). The open questions were not answered; the proposed answers stand.
 Amended: 2026-11-26 (Amendment A below: the frame is a page the hub serves under its own header policy).
+Amendment C (P3, a status-line segment and notices the host draws): Proposed 2026-12-04, below; not to be built until accepted.
 
 Answers ADR-0068's open question on custom panels ("the contract first, the loader later, or a plugin system now?"). Touches
 ADR-0020 and ADR-0028 (approvals are signed by a device key in the window), ADR-0048 (the desktop app), ADR-0097 (Proposed: the hub
@@ -533,3 +534,147 @@ T63 changes with it: "there are no write messages at all" becomes the three acti
 - Keep the bounds of 16 commands per plugin, 4,096 characters per prepared prompt and one action per second.
 - Where the host lacks usable activation evidence, only its explicit command path can authorize a plugin action.
 - Host clipboard actions require a future amendment.
+
+## Amendment C (Proposed, 2026-12-04): P3, a status-line segment and notices the host draws
+
+Proposed by gmktec/agent-2 for agent-113 (decision K20, 2026-12-03: "plugins: P3 next, its amendment written first"). Not to be built
+until the maintainer accepts it. Roadmap M5.4, step P3.
+
+### Context
+
+- **Rung 1 reads, Amendment B acts on the person's gesture.** A plugin still cannot tell the person anything outside its own pane:
+  decision 4 says it "opens no overlays, dialogs or notifications in rung 1", and B1 keeps "overlays and notifications (P3)" out.
+- **What people want from it:** a build or a test watcher, a quota or cost meter, a deploy's state; a short value always in view, and a
+  word when something they wait for happens.
+- **What must not move:**
+  - decision 3's "never" list (no signing, no answers, no typing, no prompting on its own, no settings);
+  - decision 4: the window draws; a plugin draws only inside its pane; the approvals area, the "needs you" list, the attention card and
+    banner and the sign-in screens never host plugin content; safe mode cannot be rebound;
+  - ADR-0102: amber means "needs you" and red means danger, failure or acting without asking; nothing else may wear them;
+  - "Needs you, loudly" (`main-window.md`): nothing may hide or out-shout a request.
+- **What exists:** the status line (`Console.tsx`, `data-region="status-line"`: machines online, agents, "N need you", the public-reach
+  sign), the window's icon set (`Icon.tsx`), the message filter with its rates (`plugins/protocol.ts`), grants with a held version, and
+  This device's notification switch (the window never asks for the browser's permission on its own).
+
+### Decision
+
+**C1. Two capabilities, granted like the others, none by default.**
+
+| Capability | What it lets the plugin do | The install screen says (`plugin-cap-*`) |
+| --- | --- | --- |
+| `status.show` | keep one short segment in the window's status line | "Show a short line at the bottom of the window" |
+| `notice.show` | ask the window to show a short notice | "Show you a short notice" |
+
+- Listed under **What it can do** (B1). A version that adds one is held until the person looks again.
+- **Not in P3:** a system (OS) notification for a plugin, a sound, the tab title or its count, a badge, buttons or links in either, and
+  anything in the terminal client or the phone layout. The desktop app's one notification command (ADR-0048 Amendment A) stays the
+  window's own for agents; a plugin notification there would need its own amendment.
+
+**C2. What a plugin may contribute: plain words and one icon of the window's own.**
+
+- **Text:** one line, at most 32 characters for a segment and 120 for a notice. Refused (`bad-text`), as for a prepared prompt (B5):
+  control characters, a new line, invisible and direction-changing characters. Drawn as text, never as HTML, markdown or a link.
+- **Icon:** optional, a name from a fixed allow-list of the window's icons (`Icon.tsx`; neutral ones such as `check`, `clock`, `gauge`,
+  `branch`, `terminal`, `code`, `upload`, `download`, `puzzle`); never `warn`, `bolt` (acts without asking), `bell`, `lock`, `key` or
+  any request or danger mark. An unknown name is `bad-icon`.
+  No image, colour or style of the plugin's own.
+- **Tone:** `neutral` (default), `working` or `done`, drawn from theme tokens. Never the "needs you" amber or the danger red (ADR-0102):
+  a plugin cannot look like a request or a failure of the window's.
+- **Marked as the plugin's:** the host prefixes every segment and notice with the plugin's **Plugin** marker (theme floor, ADR-0113),
+  and its tooltip and accessible name start with the plugin's name ("⟨plugin⟩: ⟨text⟩"). A plugin's words never stand alone as the
+  window's.
+
+**C3. Where the host draws them.**
+
+- **The segment:** in the status line, after a separator the window draws, to the right of the window's own items (machines, agents,
+  "N need you", the public-reach sign), which keep their place and are never pushed out: the plugin segments are cut first.
+  - At most three plugin segments at once, in the order the person sets in the Plugins list; others wait unseen.
+  - A click opens or brings forward that plugin's panel (the window's own action, as `pane.open`); it gives the plugin no gesture.
+  - The segment lives while one of the plugin's panels is open in the layout (any tab), with its last value; it goes with the last
+    panel, with a held, stopped or removed plugin, and in safe mode. No hidden frame keeps it (decision 4, B6).
+  - The phone layout and a narrow window show no plugin segment.
+- **The notice:** one at a time, in a host-drawn strip just above the status line at the window's start edge (the attention banner
+  keeps the end edge), with the plugin's marker and name, its text, **Open** (its panel) and **Dismiss**, all the window's.
+  - It is not modal, takes no focus and no key, and goes after 6 s or on Dismiss; an assertive live region is never used (only the
+    window's own "An agent needs you" uses one), a polite one says it.
+  - **Never over the person's decisions:** while a request card, Review, a dialog of the window, the sign-in screen or the lock is
+    open, or a Needs you list has the focus, a notice is not shown and its call answers `busy` (it is not queued: a plugin may try
+    again later, within its rate).
+  - It never shows while the window is in the background (no OS notification in P3); it answers `unavailable` then.
+  - The newest notice replaces an older one of the same plugin; another plugin's notice waits until the strip is free, at most 3 in
+    the queue, and one older than 30 s is dropped.
+
+**C4. Rate limits** (on top of B2's 20 messages a second and the action rate):
+
+- A segment's update is taken at most once a second per plugin; faster updates keep only the last value (coalesced, no error).
+- A notice: at most one every 30 s per plugin and 10 an hour; over it answers `too-fast`. The same text again within 5 minutes is
+  dropped quietly.
+- A plugin that keeps sending past its rate is stopped as today (`STOP_AFTER_RATE`).
+
+**C5. Messages.** Version 1 still; new types only.
+
+| From | Type | Fields | |
+| --- | --- | --- | --- |
+| frame | `status` | `id`, `text`, `icon`, `tone` | `text`: a string or `null` (clears the segment); `icon` and `tone` optional |
+| frame | `notice` | `id`, `text`, `icon` | |
+| window | `result` | `id`, `ok`, `data` or `error` | as today |
+
+- Codes: `not-granted`, `bad-text`, `bad-icon`, `too-fast`, `busy`, `unavailable`. Over a size bound is `size`, which stops the frame;
+  the loader checks first and rejects with `too-long`.
+- The loader adds `agora.status(text, { icon, tone })` and `agora.notice(text, { icon })`, each a Promise rejected with the code.
+- An older window never loads a plugin that asks for these (an unknown capability refuses the package, B2); the hub's list of
+  capability names grows with the window's. No schema message changes.
+
+**C6. Inside the sandbox.**
+
+- Nothing new reaches the frame: the frame keeps its opaque origin, its page policy and no network. The segment and the notice are
+  drawn by the window from the message's fields, after its own checks; no plugin markup, style, script or URL enters the window.
+- No gesture is needed for either (they change nothing and act on nothing), and neither gives one: a click on a segment or a notice
+  is the window's own and does not reach the frame.
+- Nothing is stored on the hub or sent to a node; a segment's value lives in this window only.
+
+**C7. Threat model.** A new row, numbered when built:
+
+- **The attacks:** a segment or notice posing as the window's ("1 needs you", "Machine offline", "Update ready: run …"); one that
+  draws the eye or the click away from a request card (T44); notice spam; text that hides words (invisible or bidi characters, T46);
+  a phishing line that tells the person to run a command or open a site.
+- **The answers:** C2 (marker, name, no amber or red, no request or warning icons, plain filtered text, no links or buttons of its own),
+  C3 (never over a decision, never takes focus, the window's items keep their place), C4 (rates), safe mode.
+- **Residuals:** a plugin can still show a misleading value or sentence under its own name, and a person may act on it outside the
+  window; a granted plugin can show a notice that is merely annoying within its rate.
+
+T63 changes with it: "It opens no overlays, dialogs or notifications in rung 1" becomes "it opens no overlays or dialogs; a segment
+and notices drawn by the window under C2 to C4".
+
+### Alternatives considered
+
+- **Let the frame draw its own toast or bar (an overlay frame).** Breaks decision 4 (the window draws, nothing over it) and invites
+  clickjacking over request cards. Rejected.
+- **OS notifications for plugins now.** The browser's permission is the window's, which the person gave for agents; sharing it lets any
+  granted plugin speak on the desktop under the window's name. Left for a later amendment, with its own grant and the desktop app's.
+- **Free-form colours and icons.** Would let a plugin wear the needs-you amber or the danger red, or a request icon. Rejected for theme
+  tokens and an allow-list.
+- **Queue notices that came while the person decides.** A plugin could time a burst for the moment a card closes. Rejected: `busy`, and
+  the plugin tries again within its rate.
+
+### Build order
+
+1. The capability names and words, the filter's new types and bounds, the loader's two calls, the grant screen.
+2. The status-line segment (C3): order in the Plugins list, the three-segment cap, cutting before the window's items, its lifetime.
+3. The notice strip (C3): suppression while deciding, the queue, Dismiss and Open, the live region.
+4. The hub's capability list, the threat-model row, `plugins.md`, and screenshots in both themes at 1000 px and a narrow window.
+
+### Verification
+
+- **Unit:** the filter (types, bounds, `bad-text`, `bad-icon`, tones); the rates (coalesced segments, `too-fast` notices, repeated
+  text dropped); grants held for a version that adds one.
+- **Real browser** (`scripts/e2e-plugin-sandbox.mjs`): a segment appears with the marker and goes with the panel; a notice is refused
+  (`busy`) while a request card, Review or a dialog is open, and never takes the focus; four plugins show three segments; the window's
+  own status items are never cut first.
+- **Visual:** the status line with segments and a notice strip, dark and light, at 1000 px; no amber or red in either from a plugin.
+
+### Open questions
+
+- Should a notice be allowed to name an agent the plugin can see (`agents.read`), shown by the window as that agent's name and avatar?
+  Proposed: no in P3.
+- Should a person be able to mute one plugin's notices without taking away `notice.show`? Proposed: yes, a switch in the Plugins list.

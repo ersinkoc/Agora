@@ -325,7 +325,8 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
     `prompt.prepare` (build steps 2 and 3; [plugins](../ux/plugins.md#actions-adr-0114-amendment-b-p1), T82)
   - [x] P2 palette commands and keybindings declared by a plugin (the safe-mode key stays unbindable): `commands` in the manifest with
     `commands.add`, listed under Plugins, keys the person gives, never the palette's or Needs you's ([keybindings](../ux/keybindings.md#plugins-commands-adr-0114-amendment-b-b6), T82)
-  - [ ] P3 a status-line segment and notifications the host draws
+  - [ ] P3 a status-line segment and notifications the host draws (ADR-0114 Amendment C, Proposed 2026-12-04: waits for the
+    maintainer's **decision**)
   - [ ] P4 link handlers: a declared pattern in terminal output opens the plugin's panel
   - [ ] P5 window-side events, read-only; node-side automations need their own ADR (**decision**: now or after P5)
 - [x] **M5.5 A gallery** for the theme and plugin catalogs (ADR-0120): previews, sort by popular, new, name or author, search, plugin
