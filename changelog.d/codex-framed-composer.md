@@ -1,0 +1,1 @@
+- Agora recognises Codex 0.174's framed input box after typing and submits a notice when it can confirm the whole line.

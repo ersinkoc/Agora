@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use agora_adapters::{Detector, Manifest, RuleOutcome};
 use agora_vt::{AlacrittyTerminal, Size, Terminal};
 
+const MESH_NOTICE: &str =
+    "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents")
 }
@@ -127,20 +130,25 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
             let name = f.file_stem().unwrap().to_string_lossy().into_owned();
             // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
-            let empty_box = (name == "idle" || name == "answered") && !in_shell_only;
-            // `typed.screen` (constructed from the captured idle screen with text in the box, since a real capture of that moment is
-            // not kept): `[[typed]]` matches it and nothing else, and `input_box` reads exactly the typed text from it.
+            let empty_box =
+                (name == "idle" || name == "answered" || name.starts_with("ready_framed@"))
+                    && !in_shell_only;
+            let typed_text = match name.split('@').next() {
+                Some("typed") => Some("write the tests"),
+                Some("typed_framed") => Some(MESH_NOTICE),
+                _ => None,
+            };
             assert_eq!(
                 typed.detect(&term).is_some(),
-                name == "typed",
+                typed_text.is_some(),
                 "{}: typed rules\n{screen}",
                 f.display()
             );
-            if name == "typed" {
+            if let Some(text) = typed_text {
                 let pattern = manifest.input_box.as_deref().expect("input_box");
                 assert_eq!(
                     Detector::input_box(pattern, &term).as_deref(),
-                    Some("write the tests"),
+                    Some(text),
                     "{}\n{screen}",
                     f.display()
                 );
@@ -157,6 +165,33 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
         kinds += 1;
     }
     assert!(kinds >= 1);
+}
+
+#[test]
+fn codex_framed_composer_does_not_confirm_an_edit_or_two_prompt_rows() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("codex.toml")).unwrap()).unwrap();
+    let typed = Detector::typed(&manifest);
+    let input_box = manifest.input_box.as_deref().unwrap();
+    let path = root.join("fixtures/codex/typed_framed@100x24.screen");
+    let captured = std::fs::read_to_string(&path).unwrap();
+    let inspect = |screen: &str| {
+        let mut term = AlacrittyTerminal::new(screen_size(&path));
+        term.feed(screen.as_bytes());
+        (
+            typed.detect(&term).is_some(),
+            Detector::input_box(input_box, &term),
+        )
+    };
+
+    let edited = MESH_NOTICE.replace("your inbox", "our inbox");
+    assert_eq!(
+        inspect(&captured.replace(MESH_NOTICE, &edited)),
+        (true, Some(edited))
+    );
+    let two_rows = captured.replace(MESH_NOTICE, &format!("{MESH_NOTICE}\r\n› Other draft"));
+    assert!(!inspect(&two_rows).0);
 }
 
 /// The usage files the manifests describe (ADR-0042): lines of the real shape (scrubbed) read through the manifest's own paths.
