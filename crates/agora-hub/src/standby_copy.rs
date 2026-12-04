@@ -25,6 +25,13 @@ pub const COPY_FILE: &str = "standby.db";
 pub const POSITION_FILE: &str = "position";
 /// A snapshot being received.
 pub const INCOMING_FILE: &str = "standby.db.incoming";
+/// The hub's head as it last announced it: `<last_pos> <when_ms>` (its `ReplicaWelcome`, on this machine's clock). With the copy's
+/// last commit it says how far behind the copy was at its last contact (a takeover from the copy shows it and `--max-behind` measures
+/// it).
+pub const HEAD_FILE: &str = "head";
+/// The copy fenced off by the hub it followed (written by the standby program: `<word> <at_ms>`); removed only by a welcome at the
+/// copy's own group and epoch.
+pub const FENCED_FILE: &str = "fenced";
 /// The one copy kept aside after it diverged.
 pub const DIVERGED_FILE: &str = "standby.db.diverged";
 /// The highest serial of this machine's grants and withdrawals ever seen, per group: `<group> <serial>`. Raised by every one the copy
@@ -271,6 +278,18 @@ impl Copy {
         (self.replace)(&tmp, &self.dir.join(POSITION_FILE)).map_err(io)
     }
 
+    fn save_head(&self, last_pos: u64) -> Result<(), StoreError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+        let tmp = self.dir.join(format!("{HEAD_FILE}.new"));
+        let mut f = std::fs::File::create(&tmp).map_err(io)?;
+        writeln!(f, "{last_pos} {now}").map_err(io)?;
+        f.sync_all().map_err(io)?;
+        drop(f);
+        (self.replace)(&tmp, &self.dir.join(HEAD_FILE)).map_err(io)
+    }
+
     fn max(&self, sql: &str) -> Result<u64, StoreError> {
         let conn = self.store()?.lock()?;
         let v: Option<i64> = conn.query_row(sql, [], |r| r.get(0))?;
@@ -328,6 +347,14 @@ impl Copy {
         }
         if own.is_empty() && !w.snapshot {
             return Ok(Err(Problem::NeedsSnapshot));
+        }
+        self.save_head(w.last_pos)?;
+        // A hub of the copy's own group at its own epoch: whatever fenced the copy off before no longer holds.
+        if !own.is_empty() && w.group_id == own && w.epoch == self.epoch {
+            match std::fs::remove_file(self.dir.join(FENCED_FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+                _ => {}
+            }
         }
         self.following = Some((w.group_id.clone(), w.epoch));
         self.pending = None;
@@ -684,6 +711,7 @@ pub fn delete_copy_only(dir: &Path) {
         INCOMING_FILE,
         POSITION_FILE,
         position_new.as_str(),
+        HEAD_FILE,
     ] {
         let _ = std::fs::remove_file(dir.join(name));
     }

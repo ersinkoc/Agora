@@ -52,6 +52,7 @@ cli-usage =
       agora hub export DOSYA [--hub-dir DİZİN]
       agora hub record [--hub-dir DİZİN]
       agora hub takeover --from DOSYA [--listen ADRES] [--name AD]... [--replace] [--yes --old-hub AD] [--hub-dir DİZİN]
+      agora hub takeover --from-standby [--listen ADRES] [--name AD]... [--yes --old-hub AD [--max-behind-positions N]] [--hub-dir DİZİN]
       agora node follow DOSYA [--yes --fingerprint FP]
       agora hub import DOSYA [--replace] [--hub-dir DİZİN]
       agora hub machines [forget AD | forget --old] [--refuse-return] [--yes] [--hub-dir DİZİN]
@@ -461,6 +462,29 @@ cli-takeover-not-asked = Hiçbir şey değişmedi: bu etkileşimli bir terminal 
 cli-takeover-old-hub-mismatch = Dışa aktarma "{ $old }" hub'ına ait, "{ $given }" değil. Hiçbir şey değişmedi.
 cli-takeover-no-address = { $listen } adresini dinleyen bir hub, başka bir makinenin arayabileceği bir adres göstermiyor. Bu makinenin adresiyle --listen verin (örneğin 0.0.0.0:7443). Hiçbir şey değişmedi.
 cli-takeover-done = Bu makine artık { $epoch }. dönemin kaydını tutuyor. Hub'ını { $listen } üzerinde başlatın ("agora hub run --listen { $listen }" ya da "agora up"); onu bulan makineler izler. Bu makinenin kendi node'u hâlâ eski hub'ın sertifikasına bağlı: burada da "agora node follow { $file }" çalıştırın. Onu bulamayan bir makine için: "agora node follow { $file }".
+cli-takeover-offer-standby = { $old } dönem { $epoch } olarak, bu makinenin yedek kopyasından devralınsın ({ $pos } konumu kaydedilmiş).
+cli-takeover-standby-behind = Hub ile son temasında kopya { $positions } konum ve { $seconds } sn gerideydi.
+cli-takeover-standby-behind-unknown = Kopyanın son temasında ne kadar geride olduğu bilinmiyor: yedek o zamandan beri kesintisiz çalışmıyordu ya da hub'ın başını hiç duymadı.
+cli-takeover-standby-heard = Hub'dan en son { $seconds } sn önce haber alındı; sonraki yazmalar bu kopyada yok.
+cli-takeover-standby-done = Bu makine artık yedek kopya tutmuyor: artık hub o. Son kopya { $dir } içinde tutuluyor.
+cli-takeover-standby-revoked = Hub bu makinenin kaldırıldığını söyledi, bu yüzden yedek kopyası devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-no-copy = Bu makinenin devralınacak bir yedek kopyası yok ({ $dir } içinde). Hiçbir şey değiştirilmedi.
+cli-takeover-standby-diverged = Bu makinenin yedek kopyası hub'ın en son gönderdiğini almadı, bu yüzden devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-broken = Bu makinenin yedek kopyası okunamadı ya da yazılamadı, bu yüzden devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-schema = Bu makinenin yedek kopyası bu Agora'nın yazdığından farklı bir biçimde. Önce burada Agora'yı güncelleyin. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-other-group = Bu makinenin yedek kopyası, bu makinenin katıldığından başka bir Agora'ya ait. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-newer = Burada bu kopyanınkinden daha yeni bir hub kaydı biliniyor: biri zaten devraldı. Bunun yerine o hub'ı izleyin (`agora node follow`). Hiçbir şey değiştirilmedi.
+cli-takeover-standby-still-running = Yedek kopya durdurulamadı, bu yüzden devralınmadı. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-lag-unknown = Yedek kopyanın ne kadar geride olduğu bilinmiyor (yedek, hub ile son temasından beri kesintisiz çalışmıyordu), bu yüzden bir kişi olmadan devralınmıyor: bir terminalde çalıştırın. Hiçbir şey değiştirilmedi.
+cli-takeover-old-hub-answers = Eski hub adresinde hâlâ yanıt veriyor, bu yüzden bir kişi olmadan devralınmıyor. Gerçekten kaybolduğunu kontrol edin, sonra bir terminalde çalıştırın. Hiçbir şey değiştirilmedi.
+cli-takeover-old-hub-answers-warn = Dikkat: eski hub adresinde hâlâ yanıt veriyor. Yalnızca gerçekten kaybolduysa devralın; yeni hub'ı izleyen makineler onu geri çekilmeye zorlar.
+cli-takeover-old-hub-unknown = Eski hub'ın hâlâ yanıt verip vermediği anlaşılamadı (adresi zamanında çözülmedi), bu yüzden bir kişi olmadan devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-old-hub-unknown-warn = Dikkat: eski hub'ın hâlâ yanıt verip vermediği anlaşılamadı (adresi zamanında çözülmedi). Yalnızca gerçekten kaybolduysa devralın.
+cli-takeover-standby-unsure = Bu makinenin yedek kopyası en son "{ $state }" dedi; bu, kopyanın hub'ın durumunu tuttuğunu göstermiyor, bu yüzden devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-record-unreadable = Bu makinenin node'u okunamayan bir hub kaydı tutuyor ({ $path }), bu yüzden birinin zaten devralıp devralmadığı anlaşılamıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-positions = Hub ile son temasında kopyada { $positions } konum eksikti, izin verilen { $allowed } konumdan fazla (--max-behind-positions), bu yüzden bir kişi olmadan devralınmıyor. Hiçbir şey değiştirilmedi.
+cli-takeover-standby-hub-dir-used = { $dir } hub klasörü kullanımda (boş değil ya da klasör değil). --hub-dir ile başka bir klasöre devralın (içindekini değiştirmek için --from ve --replace ile bir dışa aktarmadan devralın). Hiçbir şey değiştirilmedi.
+cli-takeover-standby-role-left = Yedek, bu makinenin açılışından her yerde kaldırılamadı. Agora burada yeniden başlamadan önce `agora hub standby disable` çalıştırın; yoksa yedek yeniden başlar ve eski hub'a sorar.
 cli-hub-user-added = { $id } kullanıcısı { $role } rolüyle eklendi. Giriş kodu: { $code } (10 dakika geçerli). Hub adresini açıp kodu girsin; yenisi için `agora hub user login { $id }` çalıştırın.
 cli-hub-user-none = Henüz ekip üyesi yok. `agora hub user add AD --role member` ile ekleyin.
 cli-hub-fleet-solo = Ajanlar bu hub'ın her makinesini ve ajanını görür: onu sizden başka kimse kullanmıyor. Kişi eklediğinizde bunları yalnızca `agora hub fleet on` çalıştırırsanız görürler.

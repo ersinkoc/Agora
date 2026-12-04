@@ -332,6 +332,9 @@ pub(crate) struct Opts {
     allow_unlinked: bool,
     /// ADR-0086 step 4: `agora hub standby disable --delete-copy`.
     delete_copy: bool,
+    /// ADR-0086 step 4: `agora hub takeover --from-standby [--max-behind-positions N]`.
+    from_standby: bool,
+    max_behind_positions: Option<u64>,
     release_url: Option<String>,
     release_key: Option<PathBuf>,
     /// `agora hub releases add VERSION --channel C`: the channel the version must belong to.
@@ -473,6 +476,8 @@ fn parse(args: &[String]) -> Option<Opts> {
             "--unsigned" => o.unsigned = true,
             "--allow-unlinked" => o.allow_unlinked = true,
             "--delete-copy" => o.delete_copy = true,
+            "--from-standby" => o.from_standby = true,
+            "--max-behind-positions" => o.max_behind_positions = Some(it.next()?.parse().ok()?),
             "--release-url" => o.release_url = Some(it.next()?.clone()),
             "--release-key" => o.release_key = Some(it.next()?.into()),
             "--channel" => o.channel = Some(it.next()?.clone()),

@@ -81,6 +81,24 @@ imports, rotates the CA, signs and publishes the record, then starts the hub uni
 
 The step also writes `<hub dir>/hub-record-epoch<E>.bin` (the signed record) for `agora node follow` (section 2, iv).
 
+**From a standby copy (step 4).** On a machine that keeps a standby copy of the hub, `agora hub takeover --from-standby` takes the
+place of `--from EXPORT`: the copy is exported into the hub folder and this same takeover runs on it, with the standby's own refusals
+and its lag check (`docs/design/hub-replication.md` section 7). The RPO is then the copy's lag, seconds, not an export's age. Beside
+this section's refusals it refuses:
+- a copy whose standby last said anything but that it follows, dials, has no link, or was refused for a reason neutral to group and
+  epoch (an allow-list). That covers `hub.superseded` and `older_epoch` (someone took over already), a revocation, a withdrawal, a
+  divergence, another schema or group, and any word this build does not know. A copy the standby saw fenced off (`hub.superseded`,
+  `older_epoch`, `other_group`) stays refused (`standby/fenced`) even when it said `down` since, and a `state` that is there but not a
+  state refuses too;
+- a hub record kept by this machine's node with a newer epoch than the copy's, and, failing closed, a kept record that is there but
+  cannot be read, or a node folder that cannot be looked in;
+- `--replace` (a standby machine has no hub of its own: a folder in use takes `--from EXPORT --replace`);
+- unattended (`--yes`): a lag that cannot be told, any position behind beyond `--max-behind-positions`, and an old hub that answers or
+  cannot be asked.
+
+**Known limit:** a standby that kept running but was cut off from a hub that lived on shows 0 behind from its last contact. Only "last
+heard … ago; writes after that are not in this copy" says how old it is.
+
 ## 2. A node follows the epoch bump
 
 **Rule change from step 2.** Today a record must name a CA the node already pins. A record of a **higher epoch** may name a new CA

@@ -310,6 +310,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **The standby e2e tests run on Unix only** (t-947 4e, agent-113's review): `crates/agora/tests/hub_standby_replica.rs` and
+  `crates/agora/tests/hub_takeover_standby.rs` are `#![cfg(unix)]`, because their fake `systemctl` first on `PATH` keeps the real login
+  service out of reach. They need a fake for the Windows logon task before they can run on WHITE.
 - **`/dev/shm` is shared between confined agents** (G014 review nit, agora-86): the Linux device list keeps `/dev/shm` writable, as every
   confined agent of the user needs it for POSIX shared memory, so one confined agent can read or replace another's shared-memory objects
   there. Not a regression (it was writable before G014 with all of `/dev`); a per-agent `/dev/shm` would come with the private devpts below.

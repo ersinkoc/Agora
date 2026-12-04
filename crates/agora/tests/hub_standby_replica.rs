@@ -2,6 +2,8 @@
 //! trusts the owner's terminal key as the owner's, and is allowed; its standby then keeps a copy that follows the hub, listens on no
 //! port, keeps its copy when the hub refuses it without a signed withdrawal, deletes it on the owner's signed withdrawal, makes it
 //! again when allowed again, and deletes it when the machine itself is revoked.
+// Unix only: the fake `systemctl` stands in for the login service; Windows needs a fake for its logon task (docs/backlog/follow-ups.md).
+#![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::{BufRead, BufReader};

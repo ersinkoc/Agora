@@ -768,6 +768,8 @@ fn only_a_hub_of_the_copys_group_and_epoch_feeds_it() {
         copy.welcome(&welcome(&g, 3)).unwrap(),
         Err(Problem::NeedsSnapshot)
     );
+    let head = dir.0.join("c").join(crate::standby_copy::HEAD_FILE);
+    assert!(!head.exists(), "a refused welcome records no head");
     let snapshot = v1::ReplicaWelcome {
         snapshot: true,
         ..welcome(&g, 3)
@@ -803,6 +805,28 @@ fn only_a_hub_of_the_copys_group_and_epoch_feeds_it() {
     );
     assert!(Problem::Digest("x".into()).diverged());
     assert_eq!(copy.welcome(&welcome(&g, 3)).unwrap(), Ok(()));
+    // An accepted welcome records the hub's head and when (`agora hub takeover --from-standby` reads it); deleting the copy removes it.
+    let head_now = v1::ReplicaWelcome {
+        last_pos: 77,
+        ..welcome(&g, 4)
+    };
+    // A copy fenced off before (agent-113's review): a welcome at a newer epoch keeps the mark; one at the copy's own group and epoch
+    // clears it.
+    let fenced = dir.0.join("c").join(crate::standby_copy::FENCED_FILE);
+    std::fs::write(&fenced, "hub.superseded 1\n").unwrap();
+    assert_eq!(copy.welcome(&welcome(&g, 4)).unwrap(), Ok(()));
+    assert!(fenced.exists(), "a newer epoch keeps the mark");
+    // The copy follows epoch 4 now: a welcome at it is at the copy's own group and epoch.
+    assert_eq!(copy.welcome(&head_now).unwrap(), Ok(()));
+    assert!(!fenced.exists(), "the copy's own group and epoch clear it");
+    let text = std::fs::read_to_string(&head).unwrap();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    assert_eq!(words.len(), 2, "{text:?}");
+    assert_eq!(words[0], "77");
+    assert!(words[1].parse::<u64>().unwrap() > 0, "{text:?}");
+    drop(copy);
+    crate::standby_copy::delete_copy_only(&dir.0.join("c"));
+    assert!(!head.exists(), "the head goes with the copy");
 }
 
 /// A table whose rows do not give the digest sent is never kept: the transaction rolls back and the table holds what it held.

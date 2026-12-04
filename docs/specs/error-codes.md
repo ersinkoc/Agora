@@ -192,7 +192,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `hub.standby_other_group` | | ADR-0086 Amendment B: the grant names another installation's `group_id`. |
 | `hub.standby_not_allowed` | `node_id` | ADR-0086 step 4 (t-947): the hub does not serve a replication connection from this machine: it holds no standby grant in force (none, withdrawn, its signer no longer one of the owner's unrevoked devices, or the machine's certificates not covering every moment since it was given). Sent in `ReplicaRefused`, then the connection ends; with the owner-signed withdrawal when the latest grant is one (the standby then deletes its copy), without it the standby only stops and keeps its copy. |
 | `hub.standby_schema` | `hub_version`, `standby_version` | ADR-0086 step 4: the standby's copy and the hub's store are in different schema versions (`PRAGMA user_version`); the standby stops applying until its machine runs an Agora that knows the hub's. |
-| `hub.standby_behind` | `behind_s`, `max_s` | ADR-0086 step 4: `agora hub takeover --from-standby --yes` refused a copy `behind_s` seconds behind the hub, more than `--max-behind` (`max_s`); nothing changed. Without `--yes` the takeover shows how far behind and asks. |
+| `hub.standby_behind` | `behind_s`, `max_s` | ADR-0086 step 4: defined, not raised since t-947 4e; the positions refusal is a CLI line (`agora hub takeover --from-standby --yes` refuses a copy behind by more positions than `--max-behind-positions`, or whose lag cannot be told; nothing changed). |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

@@ -1,0 +1,537 @@
+//! ADR-0086 step 4 (t-947 slice 4e): `agora hub takeover --from-standby`, real processes in scratch homes. A hub with a record of
+//! epoch 1, a machine whose standby follows it; while the old hub answers, or the lag is not known, or this machine knows a newer
+//! record, or the old hub's name is wrong, nothing is taken over and the machine is as it was (no hub folder, the standby listed and
+//! running again). The hub killed (by its own process only), the takeover makes epoch 2 from the copy, ends the standby role, and the
+//! new hub starts with an audit chain that verifies across the epoch. No real login service is ever reached (a fake `systemctl` first on
+//! `PATH`, a scratch `HOME` and `XDG_CONFIG_HOME`).
+// Unix only: the fake `systemctl` stands in for the login service; Windows needs a fake for its logon task (docs/backlog/follow-ups.md).
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+const AGORA: &str = env!("CARGO_BIN_EXE_agora");
+
+struct Proc(Child);
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn agora(home: &Path, args: &[&str]) -> Command {
+    let mut c = Command::new(AGORA);
+    c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
+    c
+}
+
+fn run(home: &Path, args: &[&str]) -> String {
+    let out = agora(home, args).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "agora {args:?}: {text}");
+    text
+}
+
+fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
+    let end = Instant::now() + within;
+    while !ok() {
+        assert!(Instant::now() < end, "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn max(db: &Path, sql: &str) -> i64 {
+    if !db.exists() {
+        return -1;
+    }
+    let Ok(conn) =
+        rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+    else {
+        return -1;
+    };
+    conn.query_row(sql, [], |r| r.get::<_, Option<i64>>(0))
+        .ok()
+        .flatten()
+        .unwrap_or(-1)
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// A hub running on `port` from `hub_dir`; its first line read (it is up).
+fn hub(home: &Path, hub_dir: &Path, port: u16) -> Proc {
+    let mut child = agora(
+        home,
+        &[
+            "hub",
+            "run",
+            "--listen",
+            &format!("127.0.0.1:{port}"),
+            "--hub-dir",
+        ],
+    )
+    .arg(hub_dir)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    let mut out = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert!(line.contains("running on"), "{line}");
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+    Proc(child)
+}
+
+struct Machine {
+    root: PathBuf,
+    laptop: PathBuf,
+}
+
+impl Machine {
+    /// A command on the standby machine, with no login service anywhere.
+    fn agora(&self, args: &[&str]) -> (bool, String) {
+        let fake = self.root.join("fake-bin");
+        std::fs::create_dir_all(&fake).unwrap();
+        let ctl = fake.join("systemctl");
+        if !ctl.exists() {
+            std::fs::write(&ctl, "#!/bin/sh\necho not-found\nexit 1\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        let path = format!(
+            "{}:{}",
+            fake.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = agora(&self.laptop, args)
+            .env("PATH", path)
+            .env("HOME", self.root.join("fake-home"))
+            .env("XDG_CONFIG_HOME", self.root.join("fake-config"))
+            .env("AGORA_STANDBY_RETRY_MS", "300")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    }
+
+    fn standby_running(&self) -> bool {
+        std::fs::read_to_string(self.laptop.join("run").join("standby.lock"))
+            .ok()
+            .is_some_and(|t| {
+                let mut w = t.split_whitespace();
+                match (
+                    w.next().and_then(|p| p.parse::<u32>().ok()),
+                    w.next().and_then(|s| s.parse::<u64>().ok()),
+                ) {
+                    (Some(pid), Some(start)) => {
+                        agora_platform::process_start_time(pid) == Some(start)
+                    }
+                    _ => false,
+                }
+            })
+    }
+
+    fn standby_listed(&self) -> bool {
+        std::fs::read_to_string(self.laptop.join("machine.toml"))
+            .is_ok_and(|m| m.contains("\"standby\""))
+    }
+
+    /// Nothing was taken over from a standby that was not running: no hub folder here, the standby still listed, not started by it.
+    fn as_it_was_stopped(&self, out: &str) {
+        assert!(
+            !self.laptop.join("hub").exists(),
+            "a hub folder was left: {out}"
+        );
+        assert!(self.standby_listed(), "{out}");
+        assert!(!self.standby_running(), "{out}");
+    }
+
+    /// Nothing was taken over: no hub folder here, the standby still listed and (again) running.
+    fn as_it_was(&self, out: &str) {
+        assert!(
+            !self.laptop.join("hub").exists(),
+            "a hub folder was left: {out}"
+        );
+        assert!(self.standby_listed(), "{out}");
+        wait("the standby running again", Duration::from_secs(15), || {
+            self.standby_running()
+        });
+    }
+}
+
+#[test]
+fn a_standby_copy_takes_over_only_when_it_should() {
+    let root = std::env::temp_dir().join(format!("agora-takeover-standby-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (hub_home, hub_dir, laptop) =
+        (root.join("hub-home"), root.join("hub"), root.join("laptop"));
+    for d in [&hub_home, &laptop, &hub_dir] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let port = free_port();
+    // The owner's terminal key, on both machines (the owner's device, signing the old record and the takeover).
+    let (device, pkcs8) = agora_tui::device::Device::generate().unwrap();
+    std::fs::write(hub_home.join("tui-device.p8"), &pkcs8).unwrap();
+    std::fs::write(laptop.join("tui-device.p8"), &pkcs8).unwrap();
+    // The old hub before its first start: its CA, the owner's device, and its record of epoch 1 (as the owner's window publishes it).
+    let ca = agora_hub::ca::Ca::generate("blackview").unwrap();
+    std::fs::write(hub_dir.join("ca.pem"), ca.cert_pem()).unwrap();
+    std::fs::write(hub_dir.join("ca.key"), ca.key_pem()).unwrap();
+    {
+        let hub = agora_hub::hub::Hub::open(
+            agora_hub::store::SqliteStore::open(&hub_dir.join("hub.db")).unwrap(),
+        )
+        .unwrap();
+        agora_hub::devices::Devices::new(hub.store())
+            .register("owner", &device.registration("Terminal", 1).unwrap(), 1)
+            .unwrap();
+        let mut r = agora_protocol::v1::HubRecord {
+            group_id: hub.group_id().unwrap(),
+            epoch: 1,
+            serial: 1,
+            hub_name: "blackview".into(),
+            addresses: vec![format!("127.0.0.1:{port}")],
+            ca_fingerprint: agora_hub::hub_record::ca_fingerprint(ca.cert_pem()).unwrap(),
+            ca_cert_pem: ca.cert_pem().to_string(),
+            issued_at_ms: 1,
+            signer_device_id: device.id.clone(),
+            ..Default::default()
+        };
+        r.signature = device
+            .sign(&agora_protocol::hub_record::signed_message(&r))
+            .unwrap();
+        hub.publish_hub_record(r, 1).unwrap();
+    }
+    let mut old_hub = Some(hub(&hub_home, &hub_dir, port));
+    let hub_db = hub_dir.join("hub.db");
+
+    // The machine joins, trusts the owner's key as the owner's, is allowed, and keeps the standby copy.
+    let code_text = run(
+        &hub_home,
+        &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+    );
+    let code = code_text
+        .split("Enrollment code: ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .expect(&code_text)
+        .to_string();
+    run(
+        &laptop,
+        &[
+            "node",
+            "enroll",
+            "--hub",
+            &format!("wss://localhost:{port}"),
+            "--ca",
+            hub_dir.join("ca.pem").to_str().unwrap(),
+            "--code",
+            &code,
+            "--id",
+            "laptop",
+        ],
+    );
+    let fp = agora_node::device_trust::fingerprint(&device.public_key())
+        .to_uppercase()
+        .replace('-', " ");
+    run(
+        &laptop,
+        &[
+            "node",
+            "trust",
+            "--from-hub",
+            "--yes",
+            "--fingerprint",
+            &fp,
+            "--data",
+            laptop.join("data").to_str().unwrap(),
+        ],
+    );
+    run(
+        &hub_home,
+        &[
+            "hub",
+            "standby",
+            "allow",
+            "laptop",
+            "--hub-dir",
+            hub_dir.to_str().unwrap(),
+        ],
+    );
+    let m = Machine {
+        root: root.clone(),
+        laptop: laptop.clone(),
+    };
+    let (ok, out) = m.agora(&["hub", "standby", "enable"]);
+    assert!(ok, "{out}");
+    let copy = laptop.join("standby").join("standby.db");
+    wait("the copy catching up", Duration::from_secs(30), || {
+        max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+            && max(&copy, "SELECT MAX(id) FROM audit") == max(&hub_db, "SELECT MAX(id) FROM audit")
+    });
+    let takeover = |extra: &[&str]| {
+        let new_port = free_port().to_string();
+        let mut args = vec!["hub", "takeover", "--from-standby", "--listen"];
+        let listen = format!("127.0.0.1:{new_port}");
+        args.push(&listen);
+        args.extend_from_slice(extra);
+        m.agora(&args)
+    };
+    let standby = laptop.join("standby");
+    let words = |name: &str| -> Vec<u64> {
+        std::fs::read_to_string(standby.join(name))
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|w| w.parse().ok())
+            .collect()
+    };
+    // The lag can be told: the run keeping the copy is alive and learned the hub's head after it started (ruling (a)).
+    let known = || {
+        let (s, h) = (words("session"), words("head"));
+        s.len() == 3
+            && h.len() == 2
+            && s[2] <= h[1]
+            && agora_platform::process_start_time(s[0] as u32) == Some(s[1])
+    };
+    let wait_known = || wait("the lag known", Duration::from_secs(30), known);
+    let hub_writes = || {
+        run(
+            &hub_home,
+            &["hub", "code", "--hub-dir", hub_dir.to_str().unwrap()],
+        );
+    };
+    wait_known();
+
+    // The interactive decline (a wrong name typed at the question) needs a terminal, which this test has none of: it ends on the same
+    // path (`Err` → restore) as the not-asked case right below.
+    // Without `--yes` and with nobody to ask: the offer, a warning that the old hub answers, and nothing taken over.
+    let (ok, out) = takeover(&[]);
+    assert!(
+        !ok && out.contains("Careful: the old hub still answers"),
+        "{out}"
+    );
+    m.as_it_was(&out);
+    wait_known();
+    // The old hub still answers: unattended, nothing is taken over.
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("old hub still answers"), "{out}");
+    m.as_it_was(&out);
+    wait_known();
+    // At its last contact the copy lacked 50 positions, a second after the head (agent-113's review: positions, not seconds):
+    // unattended, refused; `--max-behind-positions 100` lets it through (then refused here by the old hub that answers).
+    let lacking = || {
+        let (s, a) = (words("session"), words("acked"));
+        std::fs::write(standby.join("head"), format!("{} {}\n", a[0] + 50, s[2])).unwrap();
+        std::fs::write(
+            standby.join("acked"),
+            format!("{} {} {}\n", a[0], a[1], s[2] + 1000),
+        )
+        .unwrap();
+    };
+    lacking();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("lacked 50 positions"), "{out}");
+    m.as_it_was(&out);
+    wait_known();
+    lacking();
+    let (ok, out) = takeover(&[
+        "--yes",
+        "--old-hub",
+        "blackview",
+        "--max-behind-positions",
+        "100",
+    ]);
+    assert!(
+        !ok && !out.contains("lacked") && out.contains("old hub still answers"),
+        "{out}"
+    );
+    m.as_it_was(&out);
+    wait_known();
+
+    // Ruling (a): the standby stopped, the hub wrote more, then the hub was lost: how far behind the copy is cannot be told, so an
+    // unattended takeover is refused.
+    let (ok, out) = m.agora(&["down"]);
+    assert!(ok && !m.standby_running(), "{out}");
+    hub_writes();
+    drop(old_hub.take());
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("is not known"), "{out}");
+    m.as_it_was_stopped(&out);
+    // The standby stopped (nothing writes its files now), each refused before anything changes:
+    // the hub it last asked stepped down for a newer epoch (agent-113's review: someone took over already);
+    let state = standby.join("state");
+    let state_text = std::fs::read_to_string(&state).unwrap();
+    std::fs::write(&state, "refused 1 hub.superseded\n").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(
+        !ok && out.contains("someone has taken over already"),
+        "{out}"
+    );
+    m.as_it_was_stopped(&out);
+    // fenced off by it before, and only `down` since (agent-113's review: the last word does not hide it);
+    std::fs::write(&state, "down 1 closed\n").unwrap();
+    std::fs::write(standby.join("fenced"), "hub.superseded 1\n").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(
+        !ok && out.contains("someone has taken over already"),
+        "{out}"
+    );
+    m.as_it_was_stopped(&out);
+    std::fs::remove_file(standby.join("fenced")).unwrap();
+    // `--replace` with a standby copy: refused as a wrong use, before anything;
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview", "--replace"]);
+    assert!(!ok, "{out}");
+    m.as_it_was_stopped(&out);
+    // a word this build does not know;
+    std::fs::write(&state, "a_newer_word 1 \n").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("last said \"a_newer_word\""), "{out}");
+    m.as_it_was_stopped(&out);
+    std::fs::write(&state, &state_text).unwrap();
+    // a hub record kept by this machine's node that cannot be read (it could be a newer one);
+    let kept = laptop.join("data").join(agora_node::hub_record::FILE);
+    assert!(!kept.exists());
+    std::fs::write(&kept, b"not a record").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("cannot be read"), "{out}");
+    m.as_it_was_stopped(&out);
+    // a record of epoch 2, of this group, kept by this machine's node (as a node that followed a takeover keeps it);
+    {
+        use prost::Message;
+        let group = rusqlite::Connection::open_with_flags(
+            &copy,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap()
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'hub.group_id'",
+            [],
+            |r| r.get::<_, Vec<u8>>(0),
+        )
+        .unwrap();
+        let newer = agora_protocol::v1::HubRecord {
+            group_id: String::from_utf8(group).unwrap(),
+            epoch: 2,
+            serial: 1,
+            hub_name: "mac".into(),
+            ..Default::default()
+        };
+        std::fs::write(&kept, newer.encode_to_vec()).unwrap();
+    }
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(
+        !ok && out.contains("someone has taken over already"),
+        "{out}"
+    );
+    m.as_it_was_stopped(&out);
+    std::fs::remove_file(&kept).unwrap();
+    // the hub said this machine was removed;
+    std::fs::write(standby.join("revoked"), "revoked 1\n").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("this machine was removed"), "{out}");
+    m.as_it_was_stopped(&out);
+    std::fs::remove_file(standby.join("revoked")).unwrap();
+    // the hub folder holds something already (kept as it was, nothing added).
+    let used = laptop.join("hub");
+    std::fs::create_dir(&used).unwrap();
+    std::fs::write(used.join("mine"), b"x").unwrap();
+    let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
+    assert!(!ok && out.contains("is in use"), "{out}");
+    let names: Vec<_> = std::fs::read_dir(&used)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(names, vec![std::ffi::OsString::from("mine")], "{out}");
+    std::fs::remove_dir_all(&used).unwrap();
+
+    // The old hub back, the standby again and caught up with it; then the old hub lost (killed by its own process only).
+    let back = |old_hub: &mut Option<Proc>| {
+        *old_hub = Some(hub(&hub_home, &hub_dir, port));
+        let (ok, out) = m.agora(&["hub", "standby", "enable"]);
+        assert!(ok, "{out}");
+        wait("the standby running", Duration::from_secs(15), || {
+            m.standby_running()
+        });
+        wait_known();
+        wait("the copy catching up", Duration::from_secs(30), || {
+            max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
+        });
+        drop(old_hub.take());
+    };
+    back(&mut old_hub);
+    // The old hub's name typed wrong: nothing changes (and the standby, started again, no longer knows its lag: the hub is gone).
+    let (ok, out) = takeover(&["--yes", "--old-hub", "mac"]);
+    assert!(!ok && out.contains("not \"mac\""), "{out}");
+    m.as_it_was(&out);
+    back(&mut old_hub);
+
+    // The takeover: epoch 2 from the copy, the standby role ended, the copy kept.
+    let new_port = free_port();
+    let (ok, out) = m.agora(&[
+        "hub",
+        "takeover",
+        "--from-standby",
+        "--listen",
+        &format!("127.0.0.1:{new_port}"),
+        "--yes",
+        "--old-hub",
+        "blackview",
+    ]);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("0 positions and 0 s behind")
+            && out.contains("no longer keeps a standby copy"),
+        "{out}"
+    );
+    let new_dir = laptop.join("hub");
+    assert!(new_dir.join("hub-record-epoch2.bin").exists(), "{out}");
+    assert!(
+        !new_dir.join("hub.db.from-standby").exists(),
+        "the export goes"
+    );
+    assert!(
+        !m.standby_listed() && !m.standby_running(),
+        "the standby role ends"
+    );
+    assert!(copy.exists(), "the copy is kept");
+    // The new hub starts on the copy, and its audit chain verifies across the epoch.
+    let new_hub = hub(&laptop, &new_dir, new_port);
+    drop(new_hub);
+    let out = agora(
+        &laptop,
+        &[
+            "hub",
+            "audit",
+            "verify",
+            "--hub-dir",
+            new_dir.to_str().unwrap(),
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

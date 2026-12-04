@@ -127,8 +127,8 @@ link):
 - `ReplicaEvents { events: [StoredEvent] }`, `ReplicaSnapshotChunk { offset, bytes, last }`, `ReplicaTable { feed_seq, name,
   digest, rows, last }`, `ReplicaAck { pos, feed_seq }`.
 
-Error codes with locale lines: `hub.standby_not_allowed`, `hub.standby_schema`, `hub.standby_behind` (a takeover from a copy older
-than the owner allowed, section 7).
+Error codes with locale lines: `hub.standby_not_allowed`, `hub.standby_schema`, `hub.standby_behind` (defined, not raised since
+t-947 4e: the refusal of a copy behind by positions is a CLI line, section 7).
 
 ## 6. What waits for the standby
 
@@ -148,11 +148,58 @@ It reattaches by itself when it catches up.
 
 ## 7. The takeover from the standby
 
-`agora hub takeover --from-standby [--listen ADDR] [--name N]… [--yes --old-hub NAME]` on the standby machine: step 3's takeover with
-`standby.db` as the export (the same tables, so the same import, CA rotation, signed record, step-down by proof and partition
-behaviour). Before the change it stops the standby process, verifies `standby.db` and says how far behind the copy is (its last event's
-time and the time of its last feed) beside step 3's "machines that will have to join again". With `--yes`, a copy older than
-`--max-behind` (default 5 minutes) is refused (`hub.standby_behind`) so an unattended takeover never brings back a stale copy silently.
+`agora hub takeover --from-standby [--listen ADDR] [--name N]… [--yes --old-hub NAME [--max-behind-positions N]]` on the
+standby machine: step 3's takeover from an export of `standby.db` (the same tables, so the same checks, import, CA rotation, signed
+record, step-down by proof and partition behaviour). **Built** (t-947 slice 4e, `crates/agora/src/standbyrun.rs` `take_over`).
+
+1. **Refused before any change** when the copy is **fenced** (`standby/fenced`, sticky: written whenever the standby is told
+   `hub.superseded`, `older_epoch` or `other_group`, and cleared only by a welcome at the copy's own group and epoch, so a later
+   `down` does not hide it), when `state` is there but is not a state (malformed, too long, a link), and
+   unless the standby last said it follows, dials, has no link, or was refused for a reason that says
+   nothing of the copy's group or epoch (`hub.standby_not_allowed`, `rate.limited`). This is an allow-list: every other word refuses,
+   one this build does not know included. Named refusals: the hub said this machine was removed (`revoked`); the owner withdrew the
+   permission, or there is no `standby.db`; the copy diverged, or could not be read or written; another schema (`hub.standby_schema`);
+   another group (`other_group`); the hub follows a newer epoch than the copy (`older_epoch`), or it stepped down for one
+   (`hub.superseded`): someone took over already. Each is a locale line ending in "Nothing was changed".
+2. The standby role is stopped (and must stay stopped: a holder of its lock refuses the takeover). Its files are read again and step 1
+   runs again, since a revocation, a withdrawal or a newer epoch can land during the stop.
+3. **The hub folder** is taken only when it does not exist or is empty. `--replace` is refused with `--from-standby` (a standby machine
+   has no hub of its own, and a late failure could otherwise remove the only backup of what was there); a folder in use takes
+   `--from EXPORT --replace` instead. A hub's backup before an import (`hub.db.before-import-*`) is never removed. A missing folder is
+   created with each missing parent, one at a time, so that a decline or a failure removes exactly what this run made. That covers the
+   export, the CA, the certificate, an import and a record, and for a folder that was there it is every name it did not hold before.
+4. The copy is exported through a read-only connection with the export's own allow-list into the hub folder (`hub.db.from-standby`),
+   and step 3 checks that export from end to end before anything opens it.
+5. **A newer record kept here** refuses too: a hub record kept by this machine's node with a newer epoch than the copy's means someone
+   took over already. It fails closed. A kept record that is there but cannot be read (damaged, a link, too large), or a node folder
+   that cannot be looked in, refuses as well. The node's folder is found as the node finds it: `--data`, else `<Agora folder>/data`. A
+   node run with another `--data` needs the same `--data` here.
+6. **How far behind.** `standby/head` holds the hub's head position as the last `ReplicaWelcome` announced it and when (this
+   machine's clock). `standby/acked` holds the last committed position and when. `standby/session` names the run that keeps the copy
+   (its process and start time) and when it started; only a run under the role's lock (started by its supervisor) writes it.
+   - Behind means the positions the copy lacked at its last contact, and how long it had been catching up then. It is 0 and 0 once
+     caught up.
+   - It is known only when that run was running when the takeover began and started no later than the head was learned (agent-113's
+     ruling): that run heard every write after it, or kept dialling for it.
+   - It is not known without a head, when no run was running, when one started after the head (writes made while none ran are not in
+     the copy and cannot be counted), or when nothing was committed since the head was learned.
+   - With `--yes`, an unknown lag refuses, and so does any position behind beyond `--max-behind-positions` (0 by default). The head
+     moves only at a welcome, so a position behind means the copy never caught up after its last one, however short the time.
+   - The seconds are shown, never refused for: a takeover an hour after the hub died is normal.
+7. The offer names the position the copy committed, how far behind it was, and when the hub was last heard ("writes after that are
+   not in this copy").
+8. **The old hub is probed** at each address of its record and the link's `host:port` (its path dropped). An IP address is used as it
+   is; a name is resolved on a thread, waited for at most a second. Each connection gets a second. If it answers, or a name does not
+   resolve in time or the resolver fails in any way (std cannot tell "no such name" from "resolver unreachable": it cannot be told),
+   `--yes` refuses; in a terminal the offer warns.
+9. **Declined or failed:** what this run made in the hub folder goes, and the standby role starts again when it was running: the
+   machine is as it was. Since the standby then runs anew, a later `--yes` takeover knows the lag only after it hears the hub again.
+10. **Done:** the standby role ends (removed from the login start and from `machine.toml`), the copy is kept in `standby/`, and the hub
+    starts as in step 3. If the role cannot be removed everywhere, the takeover says so with what is left to do
+    (`agora hub standby disable`) and exits non-zero, since a standby left listed would start again against the old hub.
+
+**Known limit.** A standby that kept running but stayed cut off from the hub for hours while the hub lived on (a partition) shows 0
+and 0 behind from its last contact; only "last heard" shows how long ago that was. The probe of the old hub covers this case in part.
 
 The old hub, when it comes back, steps down on a machine's proof exactly as in step 3; its standby connection (if it was itself a
 standby of someone) is refused with `hub.superseded`.
@@ -327,5 +374,5 @@ Accepted section stays as it is until then:
    4c2: the standby is a role of the machine beside the hub and the node, started by `agora` and at login, stopped by `agora down`,
    shown by `agora status` and `agora doctor` from its files only).
 6. Semi-synchronous completion and replication-aware acknowledgements.
-7. `agora hub takeover --from-standby`.
+7. `agora hub takeover --from-standby`. **Built** (t-947 slice 4e, section 7).
 8. The drill, the stall and cold-start cases, the measurements; ADR-0086 "Built" and its numbers fixed.

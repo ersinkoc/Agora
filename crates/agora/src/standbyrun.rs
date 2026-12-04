@@ -37,6 +37,15 @@ pub const DELETED_FILE: &str = "deleted";
 /// compromised one or an old one with the same CA, can say it to every standby, and a revoked machine's deletion cannot be relied on);
 /// the owner removes it by hand.
 pub const REVOKED_FILE: &str = "revoked";
+/// The run that keeps the copy now: `<pid> <start> <started_ms>` (its process and when it started, on this machine's clock), written
+/// as it starts. `agora hub takeover --from-standby` knows how far behind the copy is only when this run was the one running when the
+/// takeover began and it started before the head it last learned (it heard every write since, or dialled for it).
+pub const SESSION_FILE: &str = "session";
+/// The copy was fenced off by the hub it followed (agent-113's review): `<word> <at_ms>`, written whenever the standby is told the hub
+/// stepped down for a newer epoch (`hub.superseded`), or follows an older epoch or another group than the copy's (`older_epoch`,
+/// `other_group`). Sticky: a later `down` or `connecting` does not clear it; only a welcome at the copy's own group and epoch does
+/// (`agora_hub::standby_copy::FENCED_FILE`). A takeover from a fenced copy is refused.
+pub const FENCED_FILE: &str = standby_copy::FENCED_FILE;
 /// Divergences counted within this long set the copy aside at [`DIVERGED_LIMIT`].
 pub const DIVERGED_WINDOW: Duration = Duration::from_secs(10 * 60);
 /// A session that ran this long ends the backoff (the next dial waits the least again).
@@ -157,6 +166,10 @@ pub struct Files {
     pub revoked: Option<u64>,
     /// `deleted`: when the copy was deleted and who signed the withdrawal.
     pub withdrawn: Option<(u64, String)>,
+    /// `fenced`: what fenced the copy off (`hub.superseded`, `older_epoch`, `other_group`).
+    pub fenced: Option<String>,
+    /// `state` is there but is not a state (malformed, too long, a link): not the same as no state.
+    pub state_unreadable: bool,
 }
 
 impl Files {
@@ -180,11 +193,18 @@ impl Files {
         let withdrawn = words(DELETED_FILE).and_then(|w| {
             (w.first()? == "withdrawn").then(|| Some((num(w.get(1))?, w.get(2)?.clone())))?
         });
+        let fenced = words(FENCED_FILE)
+            .and_then(|w| w.first().cloned())
+            .or_else(|| dir.join(FENCED_FILE).exists().then(String::new));
+        let state_unreadable = state.is_none()
+            && !matches!(std::fs::symlink_metadata(dir.join(STATE_FILE)), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
         Self {
             state,
             acked,
             revoked,
             withdrawn,
+            fenced,
+            state_unreadable,
         }
     }
 }
@@ -462,6 +482,353 @@ pub fn disable(say: &Say, o: &Opts, delete_copy: bool) -> ExitCode {
     }
 }
 
+/// The hub's head as the standby last learned it (`head`: exactly two integers, its position and when, on this machine's clock), read
+/// as the other state files are; anything else is not known.
+pub(crate) fn read_head(dir: &Path) -> Option<(u64, u64)> {
+    let line = read_line(dir, standby_copy::HEAD_FILE)?;
+    let mut w = line.split_whitespace();
+    let (pos, at) = (w.next()?.parse().ok()?, w.next()?.parse().ok()?);
+    w.next().is_none().then_some((pos, at))
+}
+
+/// When the run named in `session` started, if that process still runs; `None` otherwise (or when the file is not exactly three
+/// integers).
+fn running_since(dir: &Path) -> Option<u64> {
+    let line = read_line(dir, SESSION_FILE)?;
+    let w = line
+        .split_whitespace()
+        .map(|v| v.parse::<u64>().ok())
+        .collect::<Option<Vec<_>>>()?;
+    let [pid, start, since] = w[..] else {
+        return None;
+    };
+    (agora_platform::process_start_time(u32::try_from(pid).ok()?) == Some(start)).then_some(since)
+}
+
+/// How far behind the hub the copy was, from its files: the positions it lacked at its last contact and how long it had been catching
+/// up then (0 and 0 once caught up). Known only when `running_since` (the run that was running when the takeover began, and since when)
+/// started no later than the head was learned: that run heard every write after it, or kept dialling for it. `None` (not known) without a
+/// head, when no run was running or it started after the head (writes made while none ran are not in the copy and cannot be counted), or
+/// when nothing was committed since the head was learned.
+pub(crate) fn behind(
+    head: Option<(u64, u64)>,
+    acked: Option<(u64, u64)>,
+    running_since: Option<u64>,
+) -> Option<(u64, u64)> {
+    let (head_pos, head_at) = head?;
+    if running_since? > head_at {
+        return None;
+    }
+    let (pos, at) = acked.unwrap_or((0, 0));
+    if pos >= head_pos {
+        return Some((0, 0));
+    }
+    (at >= head_at).then(|| (head_pos - pos, (at - head_at) / 1000))
+}
+
+/// Marks the copy fenced off (`FENCED_FILE`) when `word` (a refusal's code or a problem's word) says the hub it followed stepped down
+/// for a newer epoch, or follows an older epoch or another group than the copy's; anything else leaves it as it is. `Err` when the
+/// mark could not be written: the caller then keeps the copy unpromotable until it is (agent-113's review: a missing mark must never
+/// come from a failed write).
+fn fence(dir: &Path, word: &str) -> std::io::Result<()> {
+    if !fences(word) {
+        return Ok(());
+    }
+    agora_platform::write_private(
+        &dir.join(FENCED_FILE),
+        format!("{word} {}\n", now_ms()).as_bytes(),
+    )
+}
+
+/// Whether `word` fences the copy off.
+fn fences(word: &str) -> bool {
+    word == "older_epoch"
+        || word == "other_group"
+        || word == agora_protocol::ErrorCode::HubSuperseded.as_str()
+}
+
+/// Refusals that say nothing of the copy's group or epoch (agent-113's review): no grant in force now, too many dials.
+const NEUTRAL_REFUSALS: [agora_protocol::ErrorCode; 2] = [
+    agora_protocol::ErrorCode::HubStandbyNotAllowed,
+    agora_protocol::ErrorCode::RateLimited,
+];
+
+/// Why the copy cannot be taken over from, as the sentence that says so; `None` when it can. An allow-list (agent-113's review): only
+/// a copy whose standby last said it follows, dials, or was refused for a reason that says nothing of its group or epoch is taken over;
+/// any other word, one this build does not know included, refuses.
+fn unpromotable(f: &Files, dir: &Path) -> Option<&'static str> {
+    if f.revoked.is_some() {
+        return Some(key!("cli-takeover-standby-revoked"));
+    }
+    if f.withdrawn.is_some() || !dir.join(standby_copy::COPY_FILE).exists() {
+        return Some(key!("cli-takeover-standby-no-copy"));
+    }
+    // Fenced off by the hub it followed, whatever it said since (a later `down` does not undo it).
+    if let Some(why) = f.fenced.as_deref() {
+        return Some(if why == "other_group" {
+            key!("cli-takeover-standby-other-group")
+        } else if why == "older_epoch" || why == agora_protocol::ErrorCode::HubSuperseded.as_str() {
+            key!("cli-takeover-standby-newer")
+        } else {
+            key!("cli-takeover-standby-unsure")
+        });
+    }
+    // A state file that is there but is not a state says nothing of the copy: not the same as none.
+    if f.state_unreadable {
+        return Some(key!("cli-takeover-standby-unsure"));
+    }
+    let (word, _, detail) = f.state.as_ref()?;
+    let is = |c: agora_protocol::ErrorCode| detail == c.as_str();
+    match word.as_str() {
+        "following" | "connecting" | "down" | "no_link" => None,
+        "refused" if NEUTRAL_REFUSALS.into_iter().any(is) => None,
+        "refused" if is(agora_protocol::ErrorCode::HubStandbySchema) => {
+            Some(key!("cli-takeover-standby-schema"))
+        }
+        // The hub stepped down for a newer epoch (or follows one the copy does not): someone took over already.
+        "refused" if is(agora_protocol::ErrorCode::HubSuperseded) => {
+            Some(key!("cli-takeover-standby-newer"))
+        }
+        "older_epoch" => Some(key!("cli-takeover-standby-newer")),
+        "diverged" | "diverged_kept" => Some(key!("cli-takeover-standby-diverged")),
+        "copy_unwritable" | "copy_unreadable" => Some(key!("cli-takeover-standby-broken")),
+        "other_group" => Some(key!("cli-takeover-standby-other-group")),
+        _ => Some(key!("cli-takeover-standby-unsure")),
+    }
+}
+
+/// What a takeover made in the hub folder, removed again when it is declined or fails: the folders it created (outermost first), or,
+/// for a folder that was there, the names it already held (everything else in it is this run's).
+struct Made {
+    dir: PathBuf,
+    created: Vec<PathBuf>,
+    before: Option<std::collections::HashSet<std::ffi::OsString>>,
+}
+
+impl Made {
+    fn names(dir: &Path) -> std::io::Result<std::collections::HashSet<std::ffi::OsString>> {
+        std::fs::read_dir(dir)?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect()
+    }
+
+    /// The hub folder, made ready: a folder that is there is taken only when empty (a standby machine has no hub of its own, so
+    /// `--replace` is refused with `--from-standby`); one that is not is created with each missing parent, one `create_dir` each, so
+    /// only what this run made is ever removed. `Err(None)`: the folder is in use.
+    fn prepare(dir: &Path) -> Result<Made, Option<String>> {
+        let failed = |e: std::io::Error| Some(format!("{}: {e}", dir.display()));
+        let mut made = Made {
+            dir: dir.to_path_buf(),
+            created: Vec::new(),
+            before: None,
+        };
+        match std::fs::metadata(dir) {
+            Ok(m) if m.is_dir() => {
+                let names = Self::names(dir).map_err(failed)?;
+                if !names.is_empty() {
+                    return Err(None);
+                }
+                made.before = Some(names);
+            }
+            Ok(_) => return Err(None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut missing = vec![dir.to_path_buf()];
+                let mut at = dir;
+                while let Some(parent) = at.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    if std::fs::symlink_metadata(parent).is_ok() {
+                        break;
+                    }
+                    missing.push(parent.to_path_buf());
+                    at = parent;
+                }
+                for d in missing.into_iter().rev() {
+                    if let Err(e) = std::fs::create_dir(&d) {
+                        made.undo();
+                        return Err(Some(format!("{}: {e}", d.display())));
+                    }
+                    made.created.push(d);
+                }
+            }
+            Err(e) => return Err(failed(e)),
+        }
+        if let Err(e) = agora_platform::restrict_to_owner(dir) {
+            made.undo();
+            return Err(failed(e));
+        }
+        Ok(made)
+    }
+
+    /// Removes what this run made, and nothing else. A hub's backup before an import (`hub.db.before-import-*`) is never removed, as a
+    /// second belt: it may be the only copy of what was there.
+    fn undo(&self) {
+        if let Some(before) = &self.before {
+            for name in Self::names(&self.dir).unwrap_or_default() {
+                if before.contains(&name)
+                    || name.to_string_lossy().starts_with("hub.db.before-import-")
+                {
+                    continue;
+                }
+                let p = self.dir.join(&name);
+                match std::fs::symlink_metadata(&p) {
+                    Ok(m) if m.is_dir() => {
+                        let _ = std::fs::remove_dir_all(&p);
+                    }
+                    Ok(_) => {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        for d in self.created.iter().rev() {
+            if d == &self.dir {
+                if std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()) {
+                    let _ = std::fs::remove_dir_all(d);
+                }
+            } else {
+                let _ = std::fs::remove_dir(d);
+            }
+        }
+    }
+}
+
+/// `agora hub takeover --from-standby`: step 3's takeover from this machine's standby copy. The standby is stopped first (and must
+/// stay stopped), its files read again, its copy exported (only what it committed, by the export's own allow-list) into the hub folder
+/// and checked from end to end before anything opens it; then step 3's takeover from that export. Done: the standby role ends here (this
+/// machine is the hub now) and the copy is kept. Declined or failed: what this run made in the hub folder goes, and the standby starts
+/// again when it was running: the machine is as it was.
+pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
+    let h = crate::home();
+    let dir = standby_dir();
+    let refuse = |files: &Files| {
+        let why = unpromotable(files, &dir)?;
+        let state = files.state.as_ref().map_or(String::new(), |(w, _, _)| {
+            agora_node::device_trust::shown(w, 32)
+        });
+        say.err(
+            why,
+            &[
+                ("dir", dir.display().to_string().into()),
+                ("state", state.into()),
+            ],
+        );
+        Some(ExitCode::from(1))
+    };
+    if let Some(code) = refuse(&Files::read(&dir)) {
+        return code;
+    }
+    let machine = crate::frontdoor::load(&h);
+    let role = crate::frontdoor::Role::Standby;
+    let was_running = crate::frontdoor::holder(&h, role).is_some();
+    // Before the stop: the run that keeps the copy, and since when (agent-113's ruling: the lag is known only through a run that was
+    // running when the takeover began).
+    let since = if was_running {
+        running_since(&dir)
+    } else {
+        None
+    };
+    if was_running {
+        let mut stopped = ExitCode::SUCCESS;
+        crate::frontdoor::stop_role(say, &h, machine.as_ref(), role, &mut stopped);
+    }
+    if crate::frontdoor::holder(&h, role).is_some() {
+        say.err(key!("cli-takeover-standby-still-running"), &[]);
+        return ExitCode::from(1);
+    }
+    let restart = |say: &Say| {
+        if let Some(m) = machine.as_ref().filter(|m| was_running && m.has("standby")) {
+            let _ = crate::frontdoor::ensure(say, &h, m, role, None);
+        }
+    };
+    // Read again now that nothing writes them: a revocation, a withdrawal, a newer epoch or a divergence may have landed during the
+    // stop.
+    let files = Files::read(&dir);
+    let head = read_head(&dir);
+    if let Some(code) = refuse(&files) {
+        restart(say);
+        return code;
+    }
+    let hub_dir = crate::hubcli::hub_dir(o);
+    let made = match Made::prepare(&hub_dir) {
+        Ok(m) => m,
+        Err(reason) => {
+            match reason {
+                None => say.err(
+                    key!("cli-takeover-standby-hub-dir-used"),
+                    &[("dir", hub_dir.display().to_string().into())],
+                ),
+                Some(reason) => {
+                    say.err(key!("cli-standby-run-failed"), &[("reason", reason.into())])
+                }
+            }
+            restart(say);
+            return ExitCode::from(1);
+        }
+    };
+    let export = hub_dir.join("hub.db.from-standby");
+    let remove_export = || {
+        for ext in ["", "-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", export.display()));
+        }
+    };
+    // Back as it was: what this run made in the hub folder goes (the export, the CA, the certificate, an import, a record), and the
+    // standby runs again.
+    let restore = |say: &Say| {
+        remove_export();
+        made.undo();
+        restart(say);
+    };
+    let exported = agora_hub::store::open_reader(&dir.join(standby_copy::COPY_FILE))
+        .map_err(|e| e.to_string())
+        .and_then(|reader| {
+            agora_hub::store::export_from(&reader, &export).map_err(|e| e.to_string())
+        });
+    if let Err(reason) = exported {
+        say.err(key!("cli-standby-run-failed"), &[("reason", reason.into())]);
+        restore(say);
+        return ExitCode::from(1);
+    }
+    let last_contact = files.acked.map(|(_, at)| at).max(head.map(|(_, at)| at));
+    let facts = crate::takeovercmd::StandbyFacts {
+        committed_pos: files.acked.map_or(0, |(pos, _)| pos),
+        behind: behind(head, files.acked, since),
+        heard_s: last_contact.map(|at| now_ms().saturating_sub(at) / 1000),
+    };
+    match crate::takeovercmd::take_over_from(
+        say,
+        o,
+        &export,
+        &crate::takeovercmd::Source::Standby(facts),
+    ) {
+        Ok(()) => {
+            remove_export();
+            // This machine is the hub now: it keeps no standby copy any more (the last one stays, named). A role left registered or
+            // listed would start the standby again against the old hub: said, with what is left to do.
+            let mut left = false;
+            if let Some(mut m) = machine.filter(|m| m.has("standby")) {
+                let mut code = ExitCode::SUCCESS;
+                let removed = crate::servicecmd::remove_role(say, &h, &m, role, &mut code);
+                m.roles.retain(|r| r != "standby");
+                let saved = crate::frontdoor::save(&h, &m);
+                left = removed == crate::servicecmd::Removed::Failed || saved.is_err();
+            }
+            say.out(
+                key!("cli-takeover-standby-done"),
+                &[("dir", dir.display().to_string().into())],
+            );
+            if left {
+                say.err(key!("cli-takeover-standby-role-left"), &[]);
+                return ExitCode::from(1);
+            }
+            ExitCode::SUCCESS
+        }
+        Err(code) => {
+            restore(say);
+            code
+        }
+    }
+}
+
 pub fn run(say: &Say, o: &Opts) -> ExitCode {
     let dir = standby_dir();
     if let Err(e) = agora_platform::ensure_private_dir(&dir) {
@@ -470,6 +837,17 @@ pub fn run(say: &Say, o: &Opts) -> ExitCode {
             &[("reason", format!("{}: {e}", dir.display()).into())],
         );
         return ExitCode::from(1);
+    }
+    // The run the role's lock covers (its supervisor took it before starting this run) is the one a takeover may count on; a run
+    // started by hand beside it writes no session.
+    let pid = std::process::id();
+    let under_lock =
+        crate::frontdoor::holder(&crate::home(), crate::frontdoor::Role::Standby).is_some();
+    if let Some(start) = agora_platform::process_start_time(pid).filter(|_| under_lock) {
+        let _ = agora_platform::write_private(
+            &dir.join(SESSION_FILE),
+            format!("{pid} {start} {}\n", now_ms()).as_bytes(),
+        );
     }
     let _ = agora_platform::catch_stop_requests();
     let data = o.data.clone().unwrap_or_else(|| crate::home().join("data"));
@@ -503,9 +881,22 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
     let mut attempt = 0u32;
     let mut diverged: std::collections::VecDeque<Instant> = std::collections::VecDeque::new();
     let mut away_since = Instant::now();
+    // A fence mark that could not be written: until it is, the standby dials no hub and says `copy_unwritable`, so no later word
+    // (`connecting`, `down`) makes the copy look promotable.
+    let mut unfenced: Option<String> = None;
     loop {
         if agora_platform::stop_requested() {
             return;
+        }
+        if let Some(word) = unfenced.as_deref() {
+            if fence(dir, word).is_err() {
+                write_state(dir, "copy_unwritable", "fence");
+                if wait(retry_refused()).await {
+                    return;
+                }
+                continue;
+            }
+            unfenced = None;
         }
         // The node's link, read again each time: a renewed certificate, a new hub after a takeover.
         let (node_id, link) = match crate::hubcli::load_link(socket.to_path_buf()) {
@@ -606,7 +997,12 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
                     key!("cli-standby-run-refused"),
                     &[("code", p.word().into())],
                 );
-                write_state(dir, p.word(), "");
+                if fence(dir, p.word()).is_err() {
+                    unfenced = Some(p.word().to_string());
+                    write_state(dir, "copy_unwritable", "fence");
+                } else {
+                    write_state(dir, p.word(), "");
+                }
                 retry_refused()
             }
             Ok(Ended::Problem(p)) => {
@@ -693,7 +1089,12 @@ async fn follow_forever(say: &Say, dir: &Path, data: &Path, socket: &Path) {
                         key!("cli-standby-run-refused"),
                         &[("code", code.clone().into())],
                     );
-                    write_state(dir, "refused", &code);
+                    if fence(dir, &code).is_err() {
+                        unfenced = Some(code.clone());
+                        write_state(dir, "copy_unwritable", "fence");
+                    } else {
+                        write_state(dir, "refused", &code);
+                    }
                 }
                 if code == agora_protocol::ErrorCode::RateLimited.as_str() {
                     Duration::from_secs(60).min(retry_refused())
@@ -979,5 +1380,318 @@ mod tests {
             "a copy with no group: nothing to bind it to"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `head` is exactly two integers; anything else (one, three, a word, a link, too long) is not known.
+    #[test]
+    fn the_head_is_read_strictly() {
+        let dir = scratch("head");
+        let head = |text: &str| {
+            std::fs::write(dir.join(standby_copy::HEAD_FILE), text).unwrap();
+            read_head(&dir)
+        };
+        assert_eq!(read_head(&dir), None, "no head file");
+        assert_eq!(head("120 5000\n"), Some((120, 5000)));
+        assert_eq!(head("120 5000"), Some((120, 5000)));
+        for bad in [
+            "",
+            "120\n",
+            "120 5000 7\n",
+            "x 5000\n",
+            "120 -5\n",
+            "120 5000x\n",
+        ] {
+            assert_eq!(head(bad), None, "{bad:?}");
+        }
+        assert_eq!(head(&"1".repeat(10_000)), None, "too long");
+        #[cfg(unix)]
+        {
+            let elsewhere = dir.join("elsewhere");
+            std::fs::write(&elsewhere, "120 5000\n").unwrap();
+            std::fs::remove_file(dir.join(standby_copy::HEAD_FILE)).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.join(standby_copy::HEAD_FILE)).unwrap();
+            assert_eq!(read_head(&dir), None, "through a link");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The lag is the positions the copy lacked and how long it had been catching up; unknown without a head, without a run that was
+    /// running all along since the head was learned, or with nothing committed since then.
+    #[test]
+    fn the_lag_is_measured_from_the_head_and_what_was_committed() {
+        let ran = Some(1_000);
+        assert_eq!(behind(None, Some((10, 9_000)), ran), None, "no head");
+        assert_eq!(behind(None, None, ran), None);
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((10, 9_000)), ran),
+            Some((0, 0))
+        );
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((12, 1_000)), ran),
+            Some((0, 0))
+        );
+        assert_eq!(
+            behind(Some((0, 5_000)), None, ran),
+            Some((0, 0)),
+            "an empty hub"
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 65_000)), ran),
+            Some((60, 60))
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 5_000)), ran),
+            Some((60, 0))
+        );
+        // agent-113's review: a copy far behind that committed a little a second after the head is behind by its positions, whatever the
+        // seconds (a `--yes` takeover refuses any position beyond `--max-behind-positions`).
+        assert_eq!(
+            behind(Some((1_000_000, 5_000)), Some((40, 6_000)), ran),
+            Some((999_960, 1))
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 4_999)), ran),
+            None,
+            "committed before the head was learned"
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), None, ran),
+            None,
+            "nothing committed"
+        );
+        // Ruling (a): no run running when the takeover began, or one started after the head was learned: writes made while none ran
+        // are not in the copy and cannot be counted, so even a copy that was caught up is not known to be.
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((10, 9_000)), None),
+            None,
+            "not running"
+        );
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_001)),
+            None,
+            "started after the head"
+        );
+        assert_eq!(
+            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_000)),
+            Some((0, 0)),
+            "started as the head was learned"
+        );
+    }
+
+    /// `session` names the running run only while its process (pid and start time) runs; anything else is no run.
+    #[test]
+    fn the_session_names_only_a_live_run() {
+        let dir = scratch("session");
+        let session = |text: &str| {
+            std::fs::write(dir.join(SESSION_FILE), text).unwrap();
+            running_since(&dir)
+        };
+        assert_eq!(running_since(&dir), None, "no session file");
+        let pid = std::process::id();
+        let start = agora_platform::process_start_time(pid).unwrap();
+        assert_eq!(session(&format!("{pid} {start} 1234\n")), Some(1234));
+        assert_eq!(
+            session(&format!("{pid} {} 1234\n", start + 1)),
+            None,
+            "another process of that pid"
+        );
+        assert_eq!(session(&format!("{pid} {start}\n")), None);
+        assert_eq!(session(&format!("{pid} {start} 1234 5\n")), None);
+        assert_eq!(session(&format!("{pid} {start} x\n")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A takeover from the copy is refused for each state that says the copy is not the hub's.
+    #[test]
+    fn unpromotable_copies_are_named() {
+        let dir = scratch("unpromotable");
+        let files = |state: Option<&str>| Files {
+            state: state.map(|w| {
+                let (word, detail) = w.split_once(' ').unwrap_or((w, ""));
+                (word.to_string(), 1, detail.to_string())
+            }),
+            ..Files::default()
+        };
+        assert_eq!(
+            unpromotable(&files(Some("following wss://h")), &dir),
+            Some("cli-takeover-standby-no-copy"),
+            "no copy file"
+        );
+        std::fs::write(dir.join(standby_copy::COPY_FILE), b"").unwrap();
+        assert_eq!(unpromotable(&files(Some("following wss://h")), &dir), None);
+        assert_eq!(unpromotable(&files(None), &dir), None);
+        assert_eq!(unpromotable(&files(Some("down closed")), &dir), None);
+        let revoked = Files {
+            revoked: Some(5),
+            ..files(Some("following wss://h"))
+        };
+        assert_eq!(
+            unpromotable(&revoked, &dir),
+            Some("cli-takeover-standby-revoked")
+        );
+        let withdrawn = Files {
+            withdrawn: Some((5, "tui-1".into())),
+            ..files(None)
+        };
+        assert_eq!(
+            unpromotable(&withdrawn, &dir),
+            Some("cli-takeover-standby-no-copy")
+        );
+        for (state, want) in [
+            ("diverged digest", "cli-takeover-standby-diverged"),
+            ("diverged_kept digest", "cli-takeover-standby-diverged"),
+            ("copy_unwritable", "cli-takeover-standby-broken"),
+            ("copy_unreadable", "cli-takeover-standby-broken"),
+            ("refused hub.standby_schema", "cli-takeover-standby-schema"),
+            ("other_group", "cli-takeover-standby-other-group"),
+            ("older_epoch", "cli-takeover-standby-newer"),
+            ("refused hub.superseded", "cli-takeover-standby-newer"),
+            ("withdrawal_replayed", "cli-takeover-standby-unsure"),
+            ("withdrawn tui-1", "cli-takeover-standby-unsure"),
+            ("revoked", "cli-takeover-standby-unsure"),
+            ("refused internal", "cli-takeover-standby-unsure"),
+            ("refused", "cli-takeover-standby-unsure"),
+            ("needs_snapshot", "cli-takeover-standby-unsure"),
+            ("too_big", "cli-takeover-standby-unsure"),
+            ("no_space", "cli-takeover-standby-unsure"),
+            ("a_word_of_a_newer_build", "cli-takeover-standby-unsure"),
+        ] {
+            assert_eq!(
+                unpromotable(&files(Some(state)), &dir),
+                Some(want),
+                "{state}"
+            );
+        }
+        // Fenced off by the hub it followed, whatever it said since (agent-113's review: superseded, then down).
+        for (why, want) in [
+            ("hub.superseded", "cli-takeover-standby-newer"),
+            ("older_epoch", "cli-takeover-standby-newer"),
+            ("other_group", "cli-takeover-standby-other-group"),
+            ("", "cli-takeover-standby-unsure"),
+        ] {
+            let fenced = Files {
+                fenced: Some(why.into()),
+                ..files(Some("down closed"))
+            };
+            assert_eq!(unpromotable(&fenced, &dir), Some(want), "{why}");
+        }
+        // A state file that is there but is not a state.
+        let unreadable = Files {
+            state_unreadable: true,
+            ..files(None)
+        };
+        assert_eq!(
+            unpromotable(&unreadable, &dir),
+            Some("cli-takeover-standby-unsure")
+        );
+        for neutral in [
+            "refused hub.standby_not_allowed",
+            "refused rate.limited",
+            "connecting wss://h",
+            "no_link",
+        ] {
+            assert_eq!(unpromotable(&files(Some(neutral)), &dir), None, "{neutral}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What fences the copy off is marked and stays; anything else leaves the mark as it is.
+    #[test]
+    fn only_a_newer_epoch_or_another_group_fences_the_copy() {
+        let dir = scratch("fence");
+        for word in [
+            "hub.standby_not_allowed",
+            "rate.limited",
+            "digest",
+            "too_big",
+            "closed",
+        ] {
+            fence(&dir, word).unwrap();
+            assert!(!dir.join(FENCED_FILE).exists(), "{word}");
+        }
+        for word in ["hub.superseded", "older_epoch", "other_group"] {
+            fence(&dir, word).unwrap();
+            assert_eq!(Files::read(&dir).fenced.as_deref(), Some(word));
+            // A later word that does not fence leaves it.
+            fence(&dir, "closed").unwrap();
+            assert_eq!(Files::read(&dir).fenced.as_deref(), Some(word));
+            std::fs::remove_file(dir.join(FENCED_FILE)).unwrap();
+        }
+        // A mark that cannot be written is an error (the caller then says `copy_unwritable`, which refuses), never a silent miss.
+        std::fs::create_dir(dir.join(FENCED_FILE)).unwrap();
+        assert!(fence(&dir, "older_epoch").is_err());
+        assert!(fence(&dir, "closed").is_ok(), "nothing to write");
+        std::fs::remove_dir(dir.join(FENCED_FILE)).unwrap();
+        std::fs::write(dir.join(standby_copy::COPY_FILE), b"").unwrap();
+        let unwritable = Files {
+            state: Some(("copy_unwritable".into(), 1, "fence".into())),
+            ..Files::default()
+        };
+        assert_eq!(
+            unpromotable(&unwritable, &dir),
+            Some("cli-takeover-standby-broken")
+        );
+        std::fs::remove_file(dir.join(standby_copy::COPY_FILE)).unwrap();
+        // A state file that is there but not a state is told apart from none.
+        assert!(!Files::read(&dir).state_unreadable);
+        std::fs::write(dir.join(STATE_FILE), "\n").unwrap();
+        assert!(Files::read(&dir).state_unreadable);
+        std::fs::write(dir.join(STATE_FILE), "following 1 x\n").unwrap();
+        assert!(!Files::read(&dir).state_unreadable);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The hub folder: a missing one is made with its missing parents and all of them go again; one that was there and empty keeps
+    /// only what it held; one in use is refused unless `--replace`.
+    #[test]
+    fn the_hub_folder_loses_only_what_the_takeover_made() {
+        let root = scratch("made");
+        let names = |d: &Path| {
+            let mut v: Vec<String> = std::fs::read_dir(d)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        // Missing, two parents missing too: all three made, all three gone again; the folder above untouched.
+        let deep = root.join("a").join("b").join("hub");
+        let made = Made::prepare(&deep).unwrap();
+        std::fs::write(deep.join("ca.pem"), b"x").unwrap();
+        std::fs::write(deep.join("hub.db.importing"), b"x").unwrap();
+        made.undo();
+        assert!(!root.join("a").exists());
+        assert!(root.exists());
+        // There and empty: what the takeover wrote goes, the folder stays.
+        let empty = root.join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let made = Made::prepare(&empty).unwrap();
+        std::fs::write(empty.join("hub-record-epoch2.bin"), b"x").unwrap();
+        std::fs::create_dir(empty.join("sub")).unwrap();
+        made.undo();
+        assert!(empty.is_dir() && names(&empty).is_empty());
+        // A hub's backup before an import is never removed (agent-113's review: it may be the only copy of what was there).
+        let made = Made::prepare(&empty).unwrap();
+        std::fs::write(empty.join("hub.db.before-import-20261204"), b"x").unwrap();
+        std::fs::write(empty.join("hub.db.before-import-20261204-wal"), b"x").unwrap();
+        std::fs::write(empty.join("hub.db"), b"x").unwrap();
+        made.undo();
+        assert_eq!(
+            names(&empty),
+            vec![
+                "hub.db.before-import-20261204".to_string(),
+                "hub.db.before-import-20261204-wal".to_string()
+            ]
+        );
+        // In use: refused, untouched.
+        let used = root.join("used");
+        std::fs::create_dir(&used).unwrap();
+        std::fs::write(used.join("mine"), b"x").unwrap();
+        assert!(matches!(Made::prepare(&used), Err(None)));
+        assert_eq!(names(&used), vec!["mine".to_string()]);
+        // A file where the folder should be: in use.
+        std::fs::write(root.join("file"), b"x").unwrap();
+        assert!(matches!(Made::prepare(&root.join("file")), Err(None)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -115,10 +115,25 @@ agora hub standby enable
 It keeps the copy in its Agora folder (`standby/`), seconds behind the hub, and starts it with Agora (also at login when Agora starts
 there at login). It listens on nothing. `agora status` says how it follows (`Standby copy: following the hub; …`), or why not.
 
+So that this machine can take over later, sign in there once as the owner with `agora tui` while the hub runs, and trust your devices
+on it with `agora node trust --from-hub` (step 4); a takeover is signed by your device on this machine.
+
 It deletes the copy only when you withdraw the permission (signed by your device, which the machine checks itself). When the hub says
 the machine was removed, or refuses it for another reason, the copy is kept and `agora status` and `agora doctor` say so; remove it by
 hand if it should go. `agora hub standby disable` stops keeping a copy and keeps the last one (it says where);
 `agora hub standby disable --delete-copy` deletes it after asking.
+
+### If the hub's machine is lost
+
+On the machine that keeps the copy, from a terminal where you signed in as the owner with `agora tui`:
+```
+agora hub takeover --from-standby
+```
+It says how far behind the copy was at its last contact with the hub and when it last heard the hub, and asks before it takes over
+(declined, the machine is as it was and keeps following). Run it in a terminal: an unattended takeover (`--yes --old-hub NAME`) is
+refused when how far behind the copy was cannot be told, for example when this machine restarted after the hub was lost. Answer yes only if the hub's machine is really lost: it warns when the old hub still answers. Then this machine is the hub;
+it no longer keeps a standby copy and keeps the last one in `standby/`. The other machines follow it: some may have to join again, the
+takeover lists them. If the old hub comes back later, it stops serving when it learns of the new one.
 
 ## If something goes wrong
 
