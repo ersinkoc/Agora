@@ -1,0 +1,13 @@
+{
+ "about": "ADR-0086 Amendment B (t-947): a standby grant signed with WebCrypto (ECDSA P-256, SHA-256, 64-byte r||s), as the window signs it, over signing-v1.json's first case. Its public key is the raw uncompressed point. Verified by the hub (crates/agora-hub/src/standby.rs) and by the window's test (apps/web/src/net/standbyGrant.test.ts).",
+ "case": "the first grant of a machine",
+ "group_id": "0123456789abcdef0123456789abcdef",
+ "node_id": "laptop",
+ "allowed": true,
+ "serial": 1,
+ "issued_at_ms": 1700000000000,
+ "signer_device_id": "browser-1",
+ "signed_hex": "61676f72612d7374616e6462792d6772616e742d76310033323a3031323334353637383961626364656630313233343536373839616263646566363a6c6170746f70313a31313a3131333a31373030303030303030303030393a62726f777365722d31",
+ "public_key_hex": "043c8d8c74554c10ef283ecf74414d66826d9c7b15d8368d92b4b4bbc6e0ead90c29cc9b457615bbc835470cf1d56726aaa4182d9781c0c82d92d54f8f98dd2f3d",
+ "signature_hex": "b2ed6a7abbc2609b666f502a4c3c0fcb37c393b1fbf7a655f424e717e4a74c3ec55415d55de29e80fca05b6529c1b30877b5c0b14327012aa42e121fd79f0367"
+}

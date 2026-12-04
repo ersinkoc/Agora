@@ -197,6 +197,23 @@ says it; without the mark, both dialogs say it for any of them. Screens: `screen
 ![Cleaning up a machine's workspaces, light](screens/machines-workspace-cleanup-light.png)
 ![My machines on a phone](screens/machines-redesign-list-phone-dark.png)
 
+### Letting a machine take over
+
+ADR-0086 Amendment B (t-947). In the owner's window (the owner of the whole Agora, with this browser's key), a machine card's **⋯** menu
+has **Let this machine take over…**, or **Stop letting it take over…** once it may; never on the card of the machine this Agora runs
+on, and not for a member, a viewer or the demo of a built app. Each opens a confirm in the kit's dialog style: "Let Laptop take over?"
+says what it means (the machine may keep an up-to-date copy of this Agora, its people, machines and activity, never its keys, so it can
+take over if the machine this Agora runs on is lost; this browser signs it; it can be stopped at any time), or "Stop letting Laptop take
+over?" (it deletes its copy). **Cancel** comes first with the focus; nothing is sent before the second button. Then the hub drafts the
+permission, this browser signs it with its device key, and the hub checks and keeps it (docs/specs/protocol.md "The standby grant"); a
+refusal says why in words (this browser no longer trusted, changed meanwhile, the machine gone, not the owner) and the dialog stays open.
+A card whose machine may take over shows one muted line, "Can take over this Agora if the machine it runs on is lost". The words never
+say standby, grant or serial. Screens: `screens/take-over-card-{dark,light}.png`, `take-over-menu-{dark,light}.png`,
+`take-over-confirm-{dark,light}.png` (`scripts/screenshots-standby.mjs`).
+
+![A machine that may take over](screens/take-over-card-dark.png)
+![The confirm, light](screens/take-over-confirm-light.png)
+
 ## Earlier saved session
 
 After **Start again**, an agent's conversation can offer **Earlier saved session** on its latest fresh-start notice when

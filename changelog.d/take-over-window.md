@@ -1,0 +1,1 @@
+- On **My machines** the owner can let a machine take over this Agora, or stop it, from the machine's menu; the browser signs it, and a card shows "Can take over this Agora…" while it may (ADR-0086 Amendment B).

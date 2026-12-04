@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { takeOverItems, TakeOverConfirm, TakeOverLine, type TakeOverAsk } from './StandbyGrant';
+import { useTakeOverAccess } from '../net/standbyGrant';
 import { shownState } from './StateBadge';
 import { assignMachineColours, chooseMachineColour, knownMachineIds, machineColourVar, MACHINE_COLOURS, useMachineColours, type MachineColour } from '../net/machineColour';
 import { canCleanWorkspaces } from '../net/workspaces';
@@ -7,7 +9,7 @@ import { FleetUpdate } from './FleetUpdate';
 import { MachineUpdate } from './MachineUpdate';
 import { offerFor, updatable, updateErrorKey, type UpdateActions, type UpdateOffer } from '../net/nodeUpdate';
 import { t } from '../i18n';
-import { Menu } from '../layout/Menu';
+import { Menu, type MenuItem } from '../layout/Menu';
 import { endedWithError, machineKey, type AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { bytesLabel, diskAlerts, isOld, type MachineModel } from '../net/view';
@@ -55,6 +57,9 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
   // list and a put-back, and closes only when the person closes it.
   const [offers, setOffers] = useState<{ hubVersion: string; byMachine: Map<string, UpdateOffer> }>();
   const [opened, setOpened] = useState<{ machine: MachineModel; offer: UpdateOffer; hubVersion: string }>();
+  // ADR-0086 Amendment B (t-947): a machine's permission to take over this Agora, being changed (the owner's window with this device's key).
+  const takeOver = useTakeOverAccess();
+  const [takingOver, setTakingOver] = useState<TakeOverAsk>();
   // The whole fleet (t-645 step 3): the machines with an offer, frozen when the dialog opens.
   const [fleet, setFleet] = useState<{ entries: { machine: MachineModel; offer: UpdateOffer }[]; hubVersion: string }>();
   const updateKey = all.filter(updatable).map((m) => `${m.id}:${m.build}:${m.releaseTarget}:${m.updateChannel}`).join('|');
@@ -138,6 +143,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
           onCleanUp={workspaces && canCleanWorkspaces(m) ? () => setCleaning(m) : undefined}
           updateTo={offers?.byMachine.get(m.id)?.version} onUpdate={offers?.byMachine.has(m.id) ? () => { const offer = offers.byMachine.get(m.id); if (offer) setOpened({ machine: m, offer, hubVersion: offers.hubVersion }); } : undefined}
           colour={colourIds.length > 1 ? frameColours.get(m.id) : undefined}
+          takeOverItems={takeOverItems(m, takeOver, setTakingOver)}
           held={heldGrants && revokeHeld ? { list: () => heldGrants(m.id), revoke: (g) => revokeHeld(m.id, g) } : undefined} />
       </li>)}
       <li>
@@ -164,6 +170,7 @@ export function NetworkView({ machines: all, agents, hubName, onForget, focus, n
     {opened && updating && updates && <MachineUpdate machine={updating} offer={opened.offer} hubVersion={opened.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setOpened(undefined)} />}
     {fleet && updates && <FleetUpdate machines={all} entries={fleet.entries} hubVersion={fleet.hubVersion} hubMachine={hubHome} actions={updates} onClose={() => setFleet(undefined)} />}
     {cleaning && workspaces && <WorkspaceCleanup machine={cleaning} actions={workspaces} onClose={() => setCleaning(undefined)} />}
+    {takingOver && <TakeOverConfirm ask={takingOver} onClose={() => setTakingOver(undefined)} />}
     {forgetting && onForget && <ForgetMachines machines={forgetting.list} now={now} cleanup={forgetting.cleanup} onForget={onForget} onClose={() => setForgetting(undefined)} />}
   </div>;
 }
@@ -173,7 +180,7 @@ function Stat({ value, label, needs }: { value: ReactNode; label: string; needs?
   return <div className="hub-stat"><dt className={needs ? 'text-needs-you' : undefined}>{label}</dt><dd>{value}</dd></div>;
 }
 
-function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour }: {
+function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewTerminal, held, onCleanUp, updateTo, onUpdate, colour, takeOverItems: takeOverMenu = [] }: {
   m: MachineModel; now: number; focused: boolean; agents: readonly AgentTileModel[]; share?: number;
   onForget?: () => void; onStart?: (node: string) => void; onNewTerminal?: (node: string) => void; onCleanUp?: () => void;
   /** ADR-0019 Amendment A (t-645): the release this machine can be updated to, and opening its update. */
@@ -181,6 +188,8 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
   /** ADR-0113 amendment: the machine's frame colour, when the window shows one (two machines or more). */
   colour?: MachineColour;
   held?: { list: () => Promise<HelperGrant[]>; revoke: (g: HelperGrant) => Promise<void> };
+  /** ADR-0086 Amendment B (t-947): the menu item that lets the machine take over this Agora, or stops it. */
+  takeOverItems?: MenuItem[];
 }) {
   const nameId = `machine-${m.id}-name`;
   // The meter is this machine's share of the memory Agora uses on all the machines listed: the one total the window knows.
@@ -206,6 +215,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
       {held && <div data-held-grants><HelperGrants view={m.id} list={held.list} revoke={held.revoke} refresh={m.agentsRunning} /></div>}
       <MachineGauges figures={m.machine} online now={now} />
       <SelfUpdate m={m} />
+      <TakeOverLine m={m} />
       {colour && <FrameColour machine={m} colour={colour} />}
       {!!m.memoryBytes && <div className="machine-meter">
         <div className="machine-meter__row"><span>{t('machine-memory')}</span><span>{bytesLabel(m.memoryBytes)}{m.terminalsOpen ? ` · ${t('network-terminals', { count: m.terminalsOpen })}` : ''}</span></div>
@@ -222,6 +232,7 @@ function MachineCard({ m, now, focused, agents, share, onForget, onStart, onNewT
           { label: t('machine-agent-settings'), run: () => { window.location.hash = '#/device/agents'; } },
           ...(onCleanUp ? [{ label: t('machine-clean-up'), run: onCleanUp }] : []),
           ...(onUpdate && updateTo ? [{ label: t('machine-update-menu', { version: updateTo }), run: onUpdate }] : []),
+          ...takeOverMenu,
         ]}><Icon name="more" /></Menu>
       </div>
     </> : <>

@@ -35,7 +35,9 @@ export const demoMachines = [
       disks: [{ mount: '/', total: 512 * 1024 ** 3, free: 140 * 1024 ** 3, data: true, workspaces: true }] } },
   { id: 'build', name: 'Build server', os: 'linux', online: true, agentsRunning: 1, lastSeenMs: Date.now() - 4000,
     machine: { cpuCount: 4, cpuBusy: 910, memTotal: 8 * 1024 ** 3, memAvailable: 1.2 * 1024 ** 3, workspaces: 31 * 1024 ** 3, atMs: Date.now() - 20_000,
-      disks: [{ mount: '/', total: 80 * 1024 ** 3, free: 2.4 * 1024 ** 3, data: true, workspaces: true }] } },
+      disks: [{ mount: '/', total: 80 * 1024 ** 3, free: 2.4 * 1024 ** 3, data: true, workspaces: true }] },
+    // ADR-0086 Amendment B (t-947): the owner let it take over this Agora.
+    takeOver: { allowed: true, serial: 1, signer: 'browser-1' } },
   { id: 'winpc', name: 'Windows PC', os: 'windows', online: false, agentsRunning: 0, lastSeenMs: 0 },
 ];
 export const demoProjects = [

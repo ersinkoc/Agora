@@ -1,6 +1,7 @@
 // The client's copy of the hub's view (crates/agora-hub/src/projection.rs): built from a Snapshot, then advanced by
 // positioned events. Keys are hub-wide `<producer>/<local id>`. Pure: no sockets, no React.
 
+import { takeOverOf, type TakeOver } from './standbyGrant';
 import { agora } from '../gen/agora.js';
 import { outcomeOf, pendingOf, SIGN_INS_PER_NODE, type PendingSignIn, type SignInOutcome } from './signIn';
 import type { QuotaObs } from './quota';
@@ -37,7 +38,9 @@ export interface NodeV { hostname: string; os: string; online: boolean; lastEven
   // ADR-0019 Amendment A decision 9: the hub marked it as the node of its own home (the snapshot only; the owner's window only).
   hubLocal?: boolean;
   // t-645 step 4: its `update.auto` and why it does nothing, from its latest start.
-  updateAuto?: string; updateAutoOff?: string }
+  updateAuto?: string; updateAutoOff?: string;
+  // ADR-0086 Amendment B (t-947): the owner's permission for it to take over the hub (the owner's window only).
+  takeOver?: TakeOver }
 /** A machine's latest `NodeUpdateProgress`: the release, the stage (downloading, verifying, restarting, done, refused, put_back), its
  *  refusal code, when. */
 export interface NodeUpdateState { version: string; stage: string; code: string; atMs: number; byPolicy?: boolean }
@@ -366,6 +369,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(n.hubLocal ? { hubLocal: true } : {}),
       ...(autoWord(n.updateAuto, AUTO_WORDS) ? { updateAuto: autoWord(n.updateAuto, AUTO_WORDS) } : {}),
       ...(autoWord(n.updateAutoOff, AUTO_OFF_WORDS) ? { updateAutoOff: autoWord(n.updateAutoOff, AUTO_OFF_WORDS) } : {}),
+      ...(takeOverOf(n.nodeId ?? '', n.standbyGrant) ? { takeOver: takeOverOf(n.nodeId ?? '', n.standbyGrant) } : {}),
     });
   }
   for (const n of s.nodes ?? []) if (n.trustedDeviceIds?.length) (v.trusted ??= new Map()).set(n.nodeId ?? '', [...n.trustedDeviceIds]);
@@ -527,6 +531,14 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'hubRecordPublished':
       if (producer === 'hub' && e.hubRecordPublished?.record) v.hubRecord = e.hubRecordPublished.record;
       break;
+    // ADR-0086 Amendment B (t-947): only the hub's own event changes a machine's permission to take over.
+    case 'standbyGrantChanged': {
+      const g = e.standbyGrantChanged?.grant;
+      const n = producer === 'hub' && g?.nodeId ? v.nodes.get(g.nodeId) : undefined;
+      const k = n && g ? takeOverOf(g.nodeId ?? '', g) : undefined;
+      if (n && k) n.takeOver = k;
+      break;
+    }
     // t-606: a machine speaks for its own pending sign-ins only.
     case 'agentSignInRequired': {
       const p = pendingOf(producer, e.agentSignInRequired);
@@ -558,7 +570,9 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         // ADR-0132: the hub's word on the current link stays: after a restart the node's buffered start arrives after that word.
         ...(was?.capabilities ? { capabilities: was.capabilities } : {}), ...(was?.takesUpdates ? { takesUpdates: true } : {}),
         // Which machine runs from the hub's home does not change with its start: only a snapshot says it.
-        ...(was?.hubLocal ? { hubLocal: true } : {}) });
+        ...(was?.hubLocal ? { hubLocal: true } : {}),
+        // Neither does the owner's permission for it to take over: only the hub's word changes it.
+        ...(was?.takeOver ? { takeOver: was.takeOver } : {}) });
       break;
     }
     // ADR-0070: the hub's record of a node's connection decides whether the machine is online; it never touches what the machine runs
@@ -1226,12 +1240,12 @@ export function quotaObs(v: View): QuotaObs[] {
   return [...(v.quota?.values() ?? [])].flatMap((m) => [...m.values()]).map((q) => ({ machineId: q.nodeId, tool: q.tool, window: q.window, usedPercent: q.usedPercent, resetsAtMs: q.resetsAtMs, observedAtMs: q.observedAtMs }));
 }
 
-export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string }
+export interface MachineModel { id: string; name: string; os: string; online: boolean; agentsRunning: number; lastSeenMs: number; memoryBytes?: number; build?: string; terminalsOpen?: number; binary?: string; machine?: MachineFigures; capabilities?: string[]; releaseTarget?: string; updateChannel?: string; takesUpdates?: boolean; update?: NodeUpdateState; hubLocal?: boolean; updateAuto?: string; updateAutoOff?: string; takeOver?: TakeOver }
 
 // Online machines first, then by name.
 export function machines(v: View): MachineModel[] {
   return [...v.nodes.entries()]
-    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}) }))
+    .map(([id, n]) => ({ id, name: visible(n.hostname || id), os: visible(n.os), online: n.online, agentsRunning: n.agentsRunning, lastSeenMs: n.lastEventMs, memoryBytes: n.memoryBytes, build: n.build === undefined ? undefined : visible(n.build), terminalsOpen: n.terminalsOpen, binary: n.binary === undefined ? undefined : visible(n.binary), ...(n.machine ? { machine: { ...n.machine, disks: n.machine.disks.map((d) => ({ ...d, mount: visible(d.mount) })) } } : {}), ...(n.capabilities ? { capabilities: n.capabilities } : {}), ...(n.releaseTarget ? { releaseTarget: visible(n.releaseTarget) } : {}), ...(n.updateChannel ? { updateChannel: visible(n.updateChannel) } : {}), ...(n.takesUpdates ? { takesUpdates: true } : {}), ...(n.update ? { update: n.update } : {}), ...(n.hubLocal ? { hubLocal: true } : {}), ...(n.updateAuto ? { updateAuto: n.updateAuto } : {}), ...(n.updateAutoOff ? { updateAutoOff: n.updateAutoOff } : {}), ...(n.takeOver ? { takeOver: n.takeOver } : {}) }))
     .sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name));
 }
 
