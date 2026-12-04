@@ -785,8 +785,18 @@ fn a_service_started_supervisor_finds_its_folder_and_writes_its_log() {
         !elsewhere.join("run").exists(),
         "it used the environment's folder"
     );
-    let log = std::fs::read_to_string(home.join("logs/node.log")).unwrap();
-    assert!(log.contains("Node is running"), "{log}");
+    // The node answers on its socket before it says it is running: between the two it writes its start record, with two fsyncs that a
+    // slow disk makes last (an empty log here on a busy Linux machine and on Windows CI). Waited for, not read once.
+    let mut log = String::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !log.contains("Node is running") {
+        assert!(
+            Instant::now() < end,
+            "the node never said it runs in its log:\n{log}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        log = std::fs::read_to_string(home.join("logs/node.log")).unwrap_or_default();
+    }
     let (code, out, err) = run(&home, &["down"]);
     assert_eq!(code, 0, "{out}{err}");
     let end = Instant::now() + Duration::from_secs(10);
