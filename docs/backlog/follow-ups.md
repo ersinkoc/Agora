@@ -309,6 +309,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   dispatch provenance, owed board notices) can change every 5 s round: up to about 53 KB/s to each standby on a busy hub. Sending only
   the changed keys needs a later schema item (an additive field or a new message meaning "replace only these keys"; today a
   non-append `ReplicaTable` replaces the whole table), with a digest per key prefix.
+- ADR-0142 Amendment B (t-948, 49f171137): the hub reads a kept release's files (`releases::read_bounded`) only as regular files of
+  their own, checked without following a link before the open and again on the opened handle, but with a plain `open`: a link
+  swapped in between the two is followed. That needs write access to the hub's private releases folder, so it is accepted for now
+  (agent-113, 2026-12-04). Closing it means passing the platform's no-follow opener in, as `proxy::read_from` takes one.
 
 ## Windows (**win**)
 
