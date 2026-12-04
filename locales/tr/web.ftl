@@ -2614,6 +2614,7 @@ shared-skill-files-kept = { $count ->
     [one] Bu becerinin 1 dosyası daha olduğu gibi kalır.
    *[other] Bu becerinin { $count } dosyası daha olduğu gibi kalır.
 }
+# M8.4: changed with the English text; needs a native read.
 shared-skill-title = Claude Code ve opencode ajanları becerileri yükler
 shared-skill-note = Başka türden bir ajan henüz paylaşılan becerileri almıyor. Bir beceri, onu yükleyen her ajanı yönlendirir: yalnızca her birine söyleyeceğiniz şeyi paylaşın.
 shared-check-description = Bir ajanın onu ne zaman kullanacağını tek satırda, en fazla 512 baytla yazın.
