@@ -351,15 +351,27 @@ const VERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// [`VERSION_WAIT`]. Only run after its checksum (and, unless `--unsigned`, its signature) checked out.
 fn program_version(file: &Path) -> Option<String> {
     agora_platform::set_executable(file, true).ok()?;
-    let mut child = Command::new(file)
-        .arg("--version")
+    let mut cmd = Command::new(file);
+    cmd.arg("--version")
         .env("AGORA_LANG", "en")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
     let end = std::time::Instant::now() + VERSION_WAIT;
+    // A program just written can be "busy" while a child that some thread of this process forked before the file was closed has not
+    // exec'd yet (ETXTBSY): tried again until the same limit (F2451's review).
+    let mut child = loop {
+        match cmd.spawn() {
+            Ok(c) => break c,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < end =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(_) => return None,
+        }
+    };
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
@@ -519,8 +531,69 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// F2451's review: a program just written is "busy" while a child some other thread forked before the file was closed has not
+    /// exec'd yet. Here that child waits 1.5 s before exec, longer than the old 1 s of retries: the program is run once it is free,
+    /// within the limit. It holds a copy of every descriptor of the test process meanwhile, so the case runs alone in a process of its
+    /// own (this test binary again, with only it selected).
+    #[cfg(unix)]
+    #[test]
+    fn a_busy_program_is_run_once_it_is_free_within_the_limit() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "update::tests::busy_program_alone",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    /// The case of [`a_busy_program_is_run_once_it_is_free_within_the_limit`], run by it in a process of its own.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run alone by a_busy_program_is_run_once_it_is_free_within_the_limit"]
+    fn busy_program_alone() {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("agora-busy-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("program");
+        let mut file = std::fs::File::create(&program).unwrap();
+        file.write_all(b"#!/bin/sh\necho 'Agora 9.9.9'\n").unwrap();
+        // While the file is open for writing, another thread forks; its child says so, then waits 1.5 s before exec.
+        let (mut forked, mut tell) = std::io::pipe().unwrap();
+        let sibling = std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", "exit 0"]);
+            // SAFETY: between fork and exec the child only writes one byte to a pipe and sleeps.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let _ = tell.write(b"f");
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    Ok(())
+                });
+            }
+            let _ = cmd.status();
+        });
+        let mut byte = [0u8; 1];
+        forked.read_exact(&mut byte).unwrap();
+        drop(file);
+        agora_platform::set_executable(&program, true).unwrap();
+        assert_eq!(program_version(&program).as_deref(), Some("9.9.9"));
+        sibling.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_newest_version_comes_from_the_end_of_the_redirect() {

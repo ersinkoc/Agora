@@ -379,20 +379,22 @@ pub(crate) fn output_within(
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    // A program just written (an update, an install, a test's script) can be "busy" for a moment when another thread forked while its
-    // file was still open for writing (ETXTBSY): tried again for up to a second, as `agent_install` does.
-    let mut tries = 0;
+    // A program just written (an update, an install, a test's script) can be "busy" while a child some thread of this process forked
+    // before its file was closed has not exec'd yet (ETXTBSY): tried again within the caller's own limit, as `agent_install` does
+    // (F2451's review), and the time spent waiting counts against that limit.
+    let deadline = std::time::Instant::now() + timeout;
     let mut child = loop {
         match cmd.spawn() {
             Ok(c) => break c,
-            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 40 => {
-                tries += 1;
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy
+                    && std::time::Instant::now() < deadline =>
+            {
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
             Err(e) => return Err(Missed::Spawn(e.kind())),
         }
     };
-    let deadline = std::time::Instant::now() + timeout;
     let (tx, rx) = std::sync::mpsc::channel();
     if let Some(mut stdout) = child.stdout.take() {
         std::thread::spawn(move || {
@@ -1027,6 +1029,73 @@ pub fn healthy(checks: &[Check]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// F2451's review: a program just written is "busy" while a child some other thread forked before the file was closed has not
+    /// exec'd yet. Here that child waits 1.5 s before exec, longer than the old 1 s of retries: the program is run once it is free,
+    /// within the limit. It holds a copy of every descriptor of the test process meanwhile, so the case runs alone in a process of its
+    /// own (this test binary again, with only it selected).
+    #[cfg(unix)]
+    #[test]
+    fn a_busy_program_is_run_once_it_is_free_within_the_limit() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "doctor::tests::busy_program_alone",
+                "--test-threads",
+                "1",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+    }
+
+    /// The case of [`a_busy_program_is_run_once_it_is_free_within_the_limit`], run by it in a process of its own.
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "run alone by a_busy_program_is_run_once_it_is_free_within_the_limit"]
+    fn busy_program_alone() {
+        use std::io::{Read, Write};
+        use std::os::unix::process::CommandExt;
+        let dir = std::env::temp_dir().join(format!("agora-busy-doctor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let program = dir.join("program");
+        let mut file = std::fs::File::create(&program).unwrap();
+        file.write_all(b"#!/bin/sh\necho 'Agora 9.9.9'\n").unwrap();
+        // While the file is open for writing, another thread forks; its child says so, then waits 1.5 s before exec.
+        let (mut forked, mut tell) = std::io::pipe().unwrap();
+        let sibling = std::thread::spawn(move || {
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args(["-c", "exit 0"]);
+            // SAFETY: between fork and exec the child only writes one byte to a pipe and sleeps.
+            unsafe {
+                cmd.pre_exec(move || {
+                    let _ = tell.write(b"f");
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    Ok(())
+                });
+            }
+            let _ = cmd.status();
+        });
+        let mut byte = [0u8; 1];
+        forked.read_exact(&mut byte).unwrap();
+        drop(file);
+        agora_platform::set_executable(&program, true).unwrap();
+        let (status, out) = output_within(
+            std::process::Command::new(&program),
+            std::time::Duration::from_secs(5),
+            64,
+        )
+        .unwrap();
+        assert!(status.success());
+        assert_eq!(String::from_utf8_lossy(&out).trim(), "Agora 9.9.9");
+        sibling.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// ADR-0151 (proposed): where confined agents share POSIX shared memory, the doctor says so, as a note.
     #[test]
