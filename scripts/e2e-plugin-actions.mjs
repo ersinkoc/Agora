@@ -64,6 +64,7 @@ var clicks = 0;
 addEventListener('click', function () {
   clicks++;
   if (agora.panel !== 'main') return;
+  console.log('agora-e2e-click ' + clicks);
   if (clicks === 1) { run('click-open', agora.open('side')); run('click-again', agora.open('side')); }
   if (clicks === 2) { run('not-granted', agora.focus('someone')); run('too-long', agora.open('x'.repeat(41))); }
   if (clicks === 3) run('busy', agora.open('side'));
@@ -98,6 +99,9 @@ try {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { const r = /^agora-e2e-act (\S+) (.*)$/.exec(m.text()); if (r) said.set(r[1], r[2]); });
+  // How many clicks the plugin's first panel got: each click below is done when the frame says it got it.
+  let reached = 0;
+  page.on('console', (m) => { const r = /^agora-e2e-click (\d+)$/.exec(m.text()); if (r) reached = Number(r[1]); });
   const heard = async (step, ms = 5000) => {
     for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(50)) if (said.has(step)) return said.get(step);
     return undefined;
@@ -113,11 +117,22 @@ try {
   // Into the frame: the first click puts it in use (it lands on the window's box), the second is the plugin's.
   // Where the frame is now (a split narrows it). An inert frame takes a first click to be in use; one still in use (no action was taken,
   // so its turn did not end) takes the plugin's click at once.
+  // The plugin's click is done when its frame says it got it. Chromium, which runs the opaque frame in a process of its own, drops a
+  // click that comes soon after the frame stopped being inert: on the Mac, 6 of 36 such clicks 150 ms after the first click never
+  // reached the frame (and none came later), 0 of 36 after 500 ms; waiting for two animation frames instead did not help. A dropped
+  // click is sent again, at most twice; one that never arrives fails the check.
   const clickFrame = async () => {
-    const box = await main.boundingBox();
-    const at = [box.x + box.width / 2, box.y + box.height / 2];
-    if (await main.getAttribute('inert') !== null) { await page.mouse.click(...at); await page.waitForTimeout(150); }
-    await page.mouse.click(...at);
+    const want = reached + 1;
+    for (let tries = 1; tries <= 3; tries++) {
+      const box = await main.boundingBox();
+      const at = [box.x + box.width / 2, box.y + box.height / 2];
+      if (await main.getAttribute('inert') !== null) { await page.mouse.click(...at); await page.waitForTimeout(150); }
+      await page.mouse.click(...at);
+      for (const end = Date.now() + 1000; Date.now() < end && reached < want; await page.waitForTimeout(25));
+      if (reached >= want) return;
+      console.log(`(click ${want} did not reach the plugin's frame; sent again)`);
+    }
+    check(false, `click ${want} reached the plugin's frame`);
   };
   await clickFrame();
   check(await heard('click-open') === 'ok', `on a click in the frame, open is taken (${said.get('click-open')})`);

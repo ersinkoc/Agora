@@ -99,5 +99,10 @@ A count of `ok` lines is given where a script prints them; the others check with
   - `board-start` and `helper` wait for the folder the start window chose for the task and check that it is the project's.
   - `board-view` makes a title of 504 bytes and names the task's title button exactly, since its card now has a Details button too.
   - `multiple-machines` looks for `2 machines`.
-- Note 6, with the phone note: in [follow-ups](../backlog/follow-ups.md), "Flaky tests".
+- Note 6, found: Chromium runs the plugin's opaque frame in a process of its own and drops a click that comes soon after the frame
+  stopped being inert. Of 36 such clicks 150 ms after the first click, 6 never reached the frame (none came later), and 0 of 36
+  after 500 ms; waiting for two animation frames did not help (6 of 16 runs failed). The script now waits for the frame's own word
+  that it got each click and sends a dropped one again (at most twice, each logged): 20 of 20 runs passed in Chromium, with 21 clicks
+  sent again, all right after an inert frame, and 3 of 3 in WebKit with none.
+- The phone note: in [follow-ups](../backlog/follow-ups.md), "Flaky tests".
 - The Chromium-only scripts: in follow-ups, "More of the browser e2e scripts in WebKit" (optional).
