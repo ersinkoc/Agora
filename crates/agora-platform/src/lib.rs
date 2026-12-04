@@ -226,6 +226,51 @@ pub fn collect_empty_scopes() {
     linux::collect_empty_scopes();
 }
 
+/// ADR-0151: whether a confined agent gets a user and mount namespace of its own (a private `/dev/shm`, its own terminal space) on this
+/// machine, and if not, why. Where it does not, confined agents start as before (never refused for it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamespaceSupport {
+    Yes,
+    /// Ubuntu 24.04 and later: unprivileged user namespaces only under an AppArmor profile that allows them
+    /// (`sudo agora confinement enable-namespaces`).
+    UsernsRestricted,
+    /// `kernel.unprivileged_userns_clone = 0`.
+    UsernsDisabled,
+    /// `user.max_user_namespaces` is 0, or the limit is reached.
+    MaxUserNamespaces,
+    /// The namespace was made but a mount in it was refused.
+    MountRefused,
+    /// Anything else, and every system other than Linux.
+    Unavailable,
+}
+
+impl NamespaceSupport {
+    /// A stable code (for `agora doctor` and logs; the words live in the locales).
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Yes => "yes",
+            Self::UsernsRestricted => "userns_restricted",
+            Self::UsernsDisabled => "userns_disabled",
+            Self::MaxUserNamespaces => "max_user_namespaces",
+            Self::MountRefused => "mount_refused",
+            Self::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// Probes [`NamespaceSupport`] now: on Linux a child forked for the purpose tries what a confined agent's start would do and reports
+/// back; this process never enters a namespace. Not cached (the node probes once at start).
+pub fn probe_agent_namespaces() -> NamespaceSupport {
+    #[cfg(target_os = "linux")]
+    {
+        linux::probe_agent_namespaces()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        NamespaceSupport::Unavailable
+    }
+}
+
 /// Whether an agent started now gets a scope of its own ([`in_own_scope`]); `false` while that is being checked.
 pub fn own_scopes() -> bool {
     #[cfg(target_os = "linux")]

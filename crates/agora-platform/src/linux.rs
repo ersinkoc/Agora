@@ -4928,3 +4928,423 @@ mod shutdown_notice_tests {
         m
     }
 }
+
+// ---- ADR-0151: a user and mount namespace of its own for each confined agent ----
+
+/// What a confined child does, before Landlock, to get a `/dev/shm` of its own and, when it may make terminals, a terminal space of
+/// its own (a `devpts` instance with its own `ptmx`). Made before the fork, so the child only makes system calls on what it holds.
+pub(crate) struct NamespacePlan {
+    /// `<uid> <uid> 1`: the agent's own id maps to itself, never to 0, so it is no one more inside and `execve` drops the
+    /// namespace's capabilities (no setuid or file-capability program gains anything).
+    uid_map: Vec<u8>,
+    gid_map: Vec<u8>,
+    /// The tmpfs's options: `mode=1777,size=<bytes>`.
+    shm_options: std::ffi::CString,
+    terminals: bool,
+}
+
+impl NamespacePlan {
+    pub(crate) fn new(terminals: bool) -> Self {
+        // SAFETY: getuid and getgid cannot fail.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        Self {
+            uid_map: format!("{uid} {uid} 1\n").into_bytes(),
+            gid_map: format!("{gid} {gid} 1\n").into_bytes(),
+            // Digits and plain characters only, so it holds no NUL.
+            shm_options: std::ffi::CString::new(format!("mode=1777,size={}", shm_size()))
+                .unwrap_or_default(),
+            terminals,
+        }
+    }
+}
+
+/// The private `/dev/shm`'s size: a quarter of the machine's memory, at most 1 GiB (256 MiB when the system does not say).
+fn shm_size() -> u64 {
+    const GIB: u64 = 1 << 30;
+    // SAFETY: sysinfo fills the struct it is given and touches nothing else.
+    let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
+    if unsafe { libc::sysinfo(&mut info) } != 0 {
+        return GIB / 4;
+    }
+    // `c_ulong` is `u64` here but `u32` on 32-bit targets.
+    #[allow(clippy::useless_conversion)]
+    let total = u64::from(info.totalram).saturating_mul(u64::from(info.mem_unit).max(1));
+    (total / 4).clamp(16 << 20, GIB)
+}
+
+/// The steps of [`enter_namespaces`], in order; the probe reports the one that failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NamespaceStep {
+    Unshare,
+    Setgroups,
+    UidMap,
+    GidMap,
+    Private,
+    Shm,
+    Devpts,
+    Ptmx,
+}
+
+const NAMESPACE_STEPS: [NamespaceStep; 8] = [
+    NamespaceStep::Unshare,
+    NamespaceStep::Setgroups,
+    NamespaceStep::UidMap,
+    NamespaceStep::GidMap,
+    NamespaceStep::Private,
+    NamespaceStep::Shm,
+    NamespaceStep::Devpts,
+    NamespaceStep::Ptmx,
+];
+
+/// Enters a user and a mount namespace of its own and mounts what `plan` says: the agent's own ids mapped to themselves, every mount
+/// made private (nothing mounted here reaches the user's namespace), a tmpfs on `/dev/shm`, and with `terminals` a `devpts` instance
+/// on `/dev/pts` with `/dev/ptmx` bound to its `ptmx`. Only async-signal-safe system calls on values made before the fork, so it may
+/// run between fork and exec; it must run before Landlock, which then refuses the agent any mount of its own.
+pub(crate) fn enter_namespaces(plan: &NamespacePlan) -> Result<(), (NamespaceStep, i32)> {
+    fn errno() -> i32 {
+        // SAFETY: errno is thread-local and always readable.
+        unsafe { *libc::__errno_location() }
+    }
+    let null = std::ptr::null::<libc::c_char>();
+    // SAFETY: every pointer is a NUL-terminated constant or a CString of `plan`, alive for the call.
+    unsafe {
+        if libc::unshare(libc::CLONE_NEWUSER | libc::CLONE_NEWNS) != 0 {
+            return Err((NamespaceStep::Unshare, errno()));
+        }
+        for (step, path, bytes) in [
+            (
+                NamespaceStep::Setgroups,
+                c"/proc/self/setgroups",
+                b"deny".as_slice(),
+            ),
+            (NamespaceStep::UidMap, c"/proc/self/uid_map", &plan.uid_map),
+            (NamespaceStep::GidMap, c"/proc/self/gid_map", &plan.gid_map),
+        ] {
+            if !write_whole(path, bytes) {
+                return Err((step, errno()));
+            }
+        }
+        if libc::mount(
+            null,
+            c"/".as_ptr(),
+            null,
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        ) != 0
+        {
+            return Err((NamespaceStep::Private, errno()));
+        }
+        if libc::mount(
+            c"tmpfs".as_ptr(),
+            c"/dev/shm".as_ptr(),
+            c"tmpfs".as_ptr(),
+            libc::MS_NOSUID | libc::MS_NODEV,
+            plan.shm_options.as_ptr().cast(),
+        ) != 0
+        {
+            return Err((NamespaceStep::Shm, errno()));
+        }
+        if plan.terminals {
+            if libc::mount(
+                c"devpts".as_ptr(),
+                c"/dev/pts".as_ptr(),
+                c"devpts".as_ptr(),
+                libc::MS_NOSUID | libc::MS_NOEXEC,
+                c"newinstance,ptmxmode=0666,mode=0620".as_ptr().cast(),
+            ) != 0
+            {
+                return Err((NamespaceStep::Devpts, errno()));
+            }
+            if libc::mount(
+                c"/dev/pts/ptmx".as_ptr(),
+                c"/dev/ptmx".as_ptr(),
+                null,
+                libc::MS_BIND,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err((NamespaceStep::Ptmx, errno()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Writes `bytes` to `path` in one write (a `/proc` map file takes its whole content at once). Async-signal-safe; the error is left
+/// in errno.
+///
+/// # Safety
+/// `path` is NUL-terminated (a `CStr`).
+unsafe fn write_whole(path: &std::ffi::CStr, bytes: &[u8]) -> bool {
+    // SAFETY: plain system calls on a NUL-terminated path and a live buffer; errno is kept across the close.
+    unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+        if fd < 0 {
+            return false;
+        }
+        let n = libc::write(fd, bytes.as_ptr().cast(), bytes.len());
+        let saved = *libc::__errno_location();
+        libc::close(fd);
+        *libc::__errno_location() = saved;
+        usize::try_from(n).is_ok_and(|n| n == bytes.len())
+    }
+}
+
+/// A probe child's exit code for a failed step: 1 + the step's place × 30 + errno (at most 29), so 0 stays "every step worked".
+fn step_code(step: NamespaceStep, errno: i32) -> i32 {
+    let place = NAMESPACE_STEPS.iter().position(|s| *s == step).unwrap_or(0);
+    1 + i32::try_from(place).unwrap_or(0) * 30 + errno.clamp(0, 29)
+}
+
+/// [`step_code`] read back: `None` for 0 (every step worked), the step and errno otherwise.
+fn code_step(code: i32) -> Option<(NamespaceStep, i32)> {
+    let c = usize::try_from(code.checked_sub(1)?).ok()?;
+    let step = *NAMESPACE_STEPS.get(c / 30)?;
+    Some((step, i32::try_from(c % 30).unwrap_or(0)))
+}
+
+/// What the kernel's settings say about unprivileged user namespaces (absent where the kernel has no such setting).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct UsernsSettings {
+    /// `kernel.apparmor_restrict_unprivileged_userns` (Ubuntu 24.04 and later: 1).
+    pub(crate) apparmor_restrict: Option<u64>,
+    /// `kernel.unprivileged_userns_clone` (Debian's older switch).
+    pub(crate) unprivileged_clone: Option<u64>,
+    /// `user.max_user_namespaces`.
+    pub(crate) max_user_namespaces: Option<u64>,
+}
+
+impl UsernsSettings {
+    fn read() -> Self {
+        let read = |p: &str| {
+            fs::read_to_string(p)
+                .ok()
+                .and_then(|s| s.trim().parse().ok())
+        };
+        Self {
+            apparmor_restrict: read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns"),
+            unprivileged_clone: read("/proc/sys/kernel/unprivileged_userns_clone"),
+            max_user_namespaces: read("/proc/sys/user/max_user_namespaces"),
+        }
+    }
+}
+
+/// Why the probe's step failed, from the step, its errno and the kernel's settings. Ubuntu's restriction lets `unshare` succeed and
+/// refuses what follows (the map, then every mount) with `EPERM`; Debian's switch and a zero namespace limit refuse `unshare` itself.
+pub(crate) fn classify_namespaces(
+    failed: Option<(NamespaceStep, i32)>,
+    s: UsernsSettings,
+) -> crate::NamespaceSupport {
+    use crate::NamespaceSupport as N;
+    let Some((step, errno)) = failed else {
+        return N::Yes;
+    };
+    if s.max_user_namespaces == Some(0) || (step == NamespaceStep::Unshare && errno == libc::ENOSPC)
+    {
+        return N::MaxUserNamespaces;
+    }
+    if s.unprivileged_clone == Some(0) {
+        return N::UsernsDisabled;
+    }
+    if s.apparmor_restrict == Some(1) {
+        return N::UsernsRestricted;
+    }
+    match step {
+        NamespaceStep::Private
+        | NamespaceStep::Shm
+        | NamespaceStep::Devpts
+        | NamespaceStep::Ptmx => N::MountRefused,
+        _ => N::Unavailable,
+    }
+}
+
+/// [`crate::probe_agent_namespaces`] on Linux: a child forked for the purpose enters namespaces as a confined agent would (both mounts
+/// and the terminal space) and ends saying which step failed, if any; the calling process never enters one.
+pub(crate) fn probe_agent_namespaces() -> crate::NamespaceSupport {
+    let plan = NamespacePlan::new(true);
+    // SAFETY: the child only makes async-signal-safe system calls on `plan`, made before the fork, and ends with `_exit`.
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return crate::NamespaceSupport::Unavailable;
+    }
+    if pid == 0 {
+        let code = match enter_namespaces(&plan) {
+            Ok(()) => 0,
+            Err((step, errno)) => step_code(step, errno),
+        };
+        // SAFETY: ends the forked child at once, running nothing of the parent's.
+        unsafe { libc::_exit(code) }
+    }
+    let mut status = 0;
+    loop {
+        // SAFETY: waits for the child this call forked.
+        let r = unsafe { libc::waitpid(pid, &mut status, 0) };
+        if r == pid {
+            break;
+        }
+        if r < 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return crate::NamespaceSupport::Unavailable;
+        }
+    }
+    if !libc::WIFEXITED(status) {
+        return crate::NamespaceSupport::Unavailable;
+    }
+    let code = libc::WEXITSTATUS(status);
+    classify_namespaces(code_step(code), UsernsSettings::read())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod namespace_tests {
+    use super::*;
+    use crate::NamespaceSupport as N;
+
+    /// The agent's own ids map to themselves, never to 0; the tmpfs is world-writable with the sticky bit and a bounded size.
+    #[test]
+    fn the_plan_maps_the_agents_own_ids_to_themselves() {
+        // SAFETY: getuid and getgid cannot fail.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        let plan = NamespacePlan::new(false);
+        assert_eq!(plan.uid_map, format!("{uid} {uid} 1\n").into_bytes());
+        assert_eq!(plan.gid_map, format!("{gid} {gid} 1\n").into_bytes());
+        let opts = plan.shm_options.to_str().unwrap();
+        let size: u64 = opts
+            .strip_prefix("mode=1777,size=")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((16 << 20..=1 << 30).contains(&size), "{size}");
+        assert!(!plan.terminals);
+    }
+
+    /// Every step and errno survive the probe child's exit code, and 0 says every step worked.
+    #[test]
+    fn a_failed_step_survives_the_exit_code() {
+        assert_eq!(code_step(0), None);
+        for step in NAMESPACE_STEPS {
+            for errno in [0, libc::EPERM, libc::EACCES, libc::EINVAL, libc::ENOSPC, 99] {
+                let code = step_code(step, errno);
+                assert!((1..=255).contains(&code), "{step:?} {errno}");
+                assert_eq!(
+                    code_step(code),
+                    Some((step, errno.min(29))),
+                    "{step:?} {errno}"
+                );
+            }
+        }
+    }
+
+    /// Why a probe failed, by step, errno and the kernel's settings.
+    #[test]
+    fn a_failed_probe_says_why() {
+        let ubuntu = UsernsSettings {
+            apparmor_restrict: Some(1),
+            unprivileged_clone: Some(1),
+            max_user_namespaces: Some(100_000),
+        };
+        let open = UsernsSettings {
+            apparmor_restrict: None,
+            unprivileged_clone: None,
+            max_user_namespaces: Some(100_000),
+        };
+        assert_eq!(classify_namespaces(None, ubuntu), N::Yes);
+        assert_eq!(
+            classify_namespaces(Some((NamespaceStep::UidMap, libc::EPERM)), ubuntu),
+            N::UsernsRestricted
+        );
+        assert_eq!(
+            classify_namespaces(Some((NamespaceStep::Shm, libc::EPERM)), ubuntu),
+            N::UsernsRestricted
+        );
+        assert_eq!(
+            classify_namespaces(
+                Some((NamespaceStep::Unshare, libc::EPERM)),
+                UsernsSettings {
+                    unprivileged_clone: Some(0),
+                    ..open
+                }
+            ),
+            N::UsernsDisabled
+        );
+        assert_eq!(
+            classify_namespaces(
+                Some((NamespaceStep::Unshare, libc::ENOSPC)),
+                UsernsSettings {
+                    max_user_namespaces: Some(0),
+                    ..open
+                }
+            ),
+            N::MaxUserNamespaces
+        );
+        assert_eq!(
+            classify_namespaces(Some((NamespaceStep::Unshare, libc::ENOSPC)), open),
+            N::MaxUserNamespaces
+        );
+        assert_eq!(
+            classify_namespaces(Some((NamespaceStep::Devpts, libc::EPERM)), open),
+            N::MountRefused
+        );
+        assert_eq!(
+            classify_namespaces(Some((NamespaceStep::Unshare, libc::EINVAL)), open),
+            N::Unavailable
+        );
+    }
+
+    /// Where the probe says yes: a child that entered the namespaces sees an empty `/dev/shm` of its own, and what it makes there
+    /// never reaches the machine's; with `terminals` its `/dev/pts` is a `devpts` of its own, holding only its `ptmx`. Skipped,
+    /// saying why, where the probe says no.
+    #[test]
+    fn a_child_in_its_namespaces_has_a_dev_shm_and_terminals_of_its_own() {
+        use std::os::unix::process::CommandExt;
+        let answer = probe_agent_namespaces();
+        if answer != N::Yes {
+            eprintln!(
+                "skipped: no namespaces for confined agents here ({})",
+                answer.code()
+            );
+            return;
+        }
+        let name = format!("agora-ns-test-{}", std::process::id());
+        let plan = NamespacePlan::new(true);
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            // Its own /dev/shm starts empty; its own devpts holds only its `ptmx` (the machine's lists every open terminal).
+            "test -z \"$(ls -A /dev/shm)\" && touch /dev/shm/$1 && test -e /dev/shm/$1 && test \"$(ls /dev/pts)\" = ptmx",
+            "sh",
+            &name,
+        ]);
+        // SAFETY: the closure only makes async-signal-safe system calls on `plan`, made before the fork.
+        unsafe {
+            cmd.pre_exec(move || {
+                enter_namespaces(&plan).map_err(|(_, errno)| io::Error::from_raw_os_error(errno))
+            })
+        };
+        assert!(
+            cmd.status().unwrap().success(),
+            "inside: an empty /dev/shm of its own, a devpts with its own ptmx"
+        );
+        assert!(
+            !std::path::Path::new("/dev/shm").join(&name).exists(),
+            "nothing reached the machine's /dev/shm"
+        );
+    }
+
+    /// The real probe answers without entering anything in this process; where Ubuntu's restriction is on (and no profile lets this
+    /// program have user namespaces), it says so.
+    #[test]
+    fn the_probe_answers_and_names_ubuntus_restriction() {
+        let before = fs::read_link("/proc/self/ns/user").unwrap();
+        let answer = probe_agent_namespaces();
+        eprintln!("namespace probe on this machine: {}", answer.code());
+        assert_eq!(
+            fs::read_link("/proc/self/ns/user").unwrap(),
+            before,
+            "the probe left this process as it was"
+        );
+        let s = UsernsSettings::read();
+        if answer != N::Yes && s.apparmor_restrict == Some(1) {
+            assert_eq!(answer, N::UsernsRestricted);
+        }
+    }
+}
