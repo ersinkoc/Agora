@@ -83,6 +83,13 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
   agora binary (`userns` only). Options: (a) approve (recommended); (b) without the Ubuntu root step; (c) keep today's documented
   residual. Unblocks the per-agent namespaces follow-up.
 
+- **ADR-0122 Amendment C (Proposed 2026-12-04, step 3b): WrongStack gets shared MCP servers through one file.** WrongStack's second
+  `--mcp-config` replaces the first (checked on 1.7.31, no account), so a `shared_flag` would drop the agent's own mesh server.
+  Proposal: `[mcp] shared_in_config = true` (new engine); when the agent gets shared servers the node writes `agora-mesh` and them into
+  the one file it keeps outside the worktree for that agent and passes only that; without shared servers, launches as today. No
+  schema change. Options: (a) approve (recommended: the shared definitions stay out of the worktree, other kinds unchanged); (b) leave
+  WrongStack without shared MCP servers. Unblocks the follow-up "Shared MCP servers for WrongStack".
+
 - **The desktop app shows no preview (t-395, mac, 2026-12-04): reopens K21's "keep the desktop preview in its pane".** K21 assumed
   the pane works in the app; it never does. Cause, read on the Mac: the app's page is `http://127.0.0.1:<tunnel>/`, and the tunnel
   passes the page's `Host: 127.0.0.1:<tunnel>` on unchanged (`crates/agora-desktop-tunnel/src/lib.rs:394`, `:411`). The hub enters a

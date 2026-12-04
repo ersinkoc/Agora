@@ -232,7 +232,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   start: `--mcp-config A --mcp-config B` starts only B's, `B A` only A's, one file holding both starts both). So a `shared_flag` like
   Claude Code's would drop the agent's own `agora-mesh` server; it is not a manifest-only change. What would work: for a kind that
   takes one config, the node writes one file outside the worktree holding `agora-mesh` and the shared servers (shared secrets stay
-  out of the worktree, as ADR-0122 keeps them) and passes only that one; a manifest key says so. Needs an ADR-0122 amendment. (Codex
+  out of the worktree, as ADR-0122 keeps them) and passes only that one; a manifest key says so: ADR-0122 Amendment C (Proposed). (Codex
   gets them as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained

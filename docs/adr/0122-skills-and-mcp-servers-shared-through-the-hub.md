@@ -1,8 +1,10 @@
 # 0122. Skills and MCP servers shared through the hub
-Status: Accepted (Amendment B: Proposed)
+Status: Accepted (Amendments B and C: Proposed)
 Date: 2026-11-27
 Amended: Amendment A (Accepted 2026-11-27, the maintainer's answer "Accept"): the node's launcher gives a shared MCP server its secrets.
 Amendment B (Codex loads shared skills from a folder of the node's in its plugin cache): Proposed 2026-12-04, below; not to be built until accepted.
+Amendment C (a kind that takes one MCP file gets the mesh server and the shared servers in one file outside the worktree): Proposed
+2026-12-04, below; not to be built until accepted.
 
 Accepted: 2026-11-27 (the maintainer's answer to the question listing the written decisions). The open questions' proposed answers stand.
 Decided later the same day (the maintainer): the additive `ShareItemSigned.name` (7), for a removal that carries no item, is covered
@@ -273,3 +275,46 @@ list with and without a reason, removal at each end, cleanup at start and prunin
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's
 rule that `-c` means embedded, is a separate change to its manifest, not part of this amendment.)
+
+## Amendment C (Proposed 2026-12-04, step 3b): a kind that takes one MCP file gets one file, outside the worktree
+
+Not to be built until accepted. Origin: the follow-up "Shared MCP servers for WrongStack"; agent-113's assignment (2026-12-04).
+
+**Context.** Decision 5 gives a kind the shared servers through the file it already takes for the mesh server, or a second one:
+Claude Code takes `--mcp-config` again (`[mcp] shared_flag`), Codex takes them as flags (`server_flag`). WrongStack takes
+`--mcp-config <file|json>` too, but given twice the last one replaces the first. Checked on gmktec on 2026-12-04 with WrongStack 1.7.31
+in its setup mode (`--provider wrongstack-setup --model no-api-key`: no account, nothing sent to a provider), a scratch `HOME` and two
+stub stdio servers that mark their start: `--mcp-config A --mcp-config B` starts only B's servers, `B A` only A's, one file holding
+both starts both. A `shared_flag` for WrongStack would therefore drop the agent's own `agora-mesh` server whenever it gets a shared
+one. The mesh server's file is in the worktree (`[mcp] path`, `.agora-mcp.json`), and the shared servers' file is outside it
+(`<data>/shared-items/agents/<agent>.json`, readable by the agent's user only, removed when the agent ends) because a shared item's
+definition is the owner's and must not land in a repository (decision 5).
+
+**Decision (proposed).**
+
+1. **A manifest key says the kind takes one file.** `[mcp] shared_in_config = true` (a new engine version; only with
+   `method = "cli_flag"`, `format = "json"` and a `flag` naming `{config_file}`; not with `shared_flag` or `server_flag`).
+2. **What the node writes.** For such a kind, when the agent gets at least one shared server, the node writes `agora-mesh` and the
+   shared servers into the one file it already keeps outside the worktree for that agent (`<data>/shared-items/agents/<agent>.json`,
+   the same mode, the same removal when the agent ends), and `{config_file}` in `flag` names that file. `agora-mesh` comes from the
+   same code that writes the worktree file, so the two never differ. A shared item named `agora-mesh` is not given to such an agent
+   (refused with a new reason, `reserved_name`), so it cannot take the mesh server's place in the one file. The
+   worktree file is written as today, so a person who runs the tool by hand in that folder still gets the mesh server.
+3. **Without shared servers nothing changes.** An agent that gets none is launched exactly as today, with the worktree file.
+4. **Secrets as today.** A server that names a secret is still the launcher line of Amendment A (no value in the file); a URL server
+   with secret headers is still the bridge of ADR-0133. The mesh server's entry names only the agent's own socket, which the agent
+   already reads from the worktree file.
+5. **WrongStack's manifest** gets `shared_in_config = true` once built, with the check above in its comment; its started-with list
+   and the window's Shared section then say it takes shared servers.
+
+**Alternatives.** Move every kind's mesh server out of the worktree: wider, changes what a person running the tool by hand gets,
+and gains nothing for kinds that take a second file. A `--mcp-config` with inline JSON: puts the shared definitions on the command line,
+where any process of the user can read them. `--strict-mcp-config`: unrelated (it drops the person's own WrongStack servers).
+
+**Tests.** `agora-fake-agent` only: a fake kind with `shared_in_config` records its argv; with a shared item, one `--mcp-config`
+naming the file outside the worktree that holds both entries; without one, today's flag and file; the file is gone when the agent
+ends; the manifest is refused with `shared_flag`, `server_flag`, another method or format, or below the engine. A real WrongStack
+session listing a shared server's tools stays a person's check.
+
+No schema change. Open question (with a proposed answer): keep writing the worktree file for such a kind when it gets shared
+servers: yes (point 2), since the person's own runs in that folder use it.
