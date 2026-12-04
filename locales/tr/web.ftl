@@ -320,6 +320,8 @@ start-program-missing = O makine bu ajanın programını PATH içinde bulamıyor
 start-limit = Makine kapasitesine ulaştı. Bir ajanı durdurup yeniden deneyin.
 start-failed = Ajan başlamadı. Yeniden deneyin.
 start-needs-sign-in = Bu ajanın başlayabilmesi için o makinede oturum açılması gerekiyor. Makinenin sahibi kendi penceresinden oturum açtırabilir ya da orada ajanın kendi girişiyle oturum açılabilir; sonra yeniden başlatın.
+# t-606 (mac/agent-40): needs a native read.
+start-sign-in-confined = Bu ajan yalnızca bir tarayıcıyla oturum açıyor, ama o makinede klasörüyle sınırlıyken tarayıcı açamıyor. Orada bir terminalde ajanın kendi girişiyle oturum açın, sonra ajanı yeniden başlatın.
 signin-passkey = Geçiş anahtarı kullan
 signin-passkey-failed = Geçiş anahtarıyla giriş yapılamadı. Bunun yerine kod kullanın.
 device-passkey-intro = Bu cihazda kodsuz giriş yapmak için bir geçiş anahtarı ekleyin.
