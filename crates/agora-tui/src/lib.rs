@@ -26,6 +26,7 @@ pub mod preview;
 pub mod render;
 pub mod review;
 pub mod role;
+pub mod sessions;
 pub mod split;
 pub mod termio;
 pub mod theme;

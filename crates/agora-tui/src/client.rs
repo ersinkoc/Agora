@@ -730,6 +730,8 @@ pub struct Kind {
     pub program: String,
     /// The kind's integration level (`IntegrationLevel`: 1 generic, 2 manifest, 3 ACP, 4 adapter; 0 from a machine that does not say).
     pub level: i32,
+    /// ADR-0154: whether the machine lists the kind's earlier conversations (`AgentSessions`); false from an older machine.
+    pub sessions: bool,
 }
 
 /// ADR-0092: the prefix of every kind a machine converted from the ACP registry (`agora_adapters::registry_convert`); such a kind is
@@ -1783,6 +1785,34 @@ impl Session {
         }
     }
 
+    /// ADR-0154: the earlier conversations of `kind` in the folder `path` on `node` (`agent.sessions`), with this device's signature for
+    /// exactly that folder and kind; newest first, as the machine sends them. Errors keep their parameters.
+    pub fn agent_sessions(
+        &mut self,
+        node: &str,
+        kind: &str,
+        path: &str,
+        authorization: agora_protocol::v1::DirectoryAuthorization,
+    ) -> Result<Vec<agora_protocol::v1::NativeSession>, ErrorInfo> {
+        let ok = self.command_info(
+            node,
+            command_request::Command::AgentSessions(agora_protocol::v1::AgentSessions {
+                kind: kind.to_string(),
+                path: path.to_string(),
+                account_id: String::new(),
+                authorization: Some(authorization),
+            }),
+            Duration::from_secs(30),
+        )?;
+        match ok.result {
+            Some(command_ok::Result::AgentSessions(r)) => Ok(r.sessions),
+            _ => Err(ErrorInfo {
+                code: "protocol.invalid_message".into(),
+                ..Default::default()
+            }),
+        }
+    }
+
     /// Starts an agent of `launch.kind` in an inspected folder (ADR-0052 `agent.launch`); answers its hub-wide id.
     pub fn launch_in(
         &mut self,
@@ -1854,6 +1884,7 @@ impl Session {
                     installed: k.installed,
                     program: k.program,
                     level: k.level,
+                    sessions: k.sessions,
                 }
             })
             .collect())
@@ -4015,6 +4046,7 @@ mod start_kinds_tests {
             installed,
             program: String::new(),
             level: 0,
+            sessions: false,
         }
     }
 

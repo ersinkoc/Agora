@@ -227,6 +227,19 @@ tui-start-acts = Nasıl çalışsın? Numarasına basın; Enter ya da başka bir
 tui-start-confirm-skip = Ajan sormadan çalışsın mı? "{ $name }" seçiliyken çalıştığı sürece komut çalıştırır ve dosyaları size sormadan değiştirir. Sormadan başlatmak için y'ye basın; başka bir tuş sormaya devam ettirir.
 tui-badge-no-ask = sormuyor
 tui-badge-asks-less = daha az sorar
+# ADR-0154: which conversation a start in a folder begins with. Needs a native read.
+tui-session-question = Hangi konuşmayla başlasın? Numarasına basın; Enter yeni bir konuşma başlatır.
+tui-session-new = Yeni konuşma
+tui-session-untitled = Başlıksız konuşma
+tui-session-open = Agora'da { $agent } olarak açık
+tui-session-interrupted = yeniden başlatmayla durdu, { $agent } tutuyor
+tui-session-recent = az önce yazıldı, başka bir terminalde açık olabilir
+tui-session-failed = Önceki konuşmalar listelenemedi ({ $code }). Yeni bir konuşma yine başlatılabilir.
+tui-session-page = Sayfa { $page } / { $pages }. Sonraki için n'ye basın.
+tui-session-held = O konuşma Agora'da { $agent } olarak açık. Bunun yerine o ajana gidin; hiçbir şey başlatılmadı.
+tui-session-held-interrupted = O konuşma, bir yeniden başlatmanın durdurduğu { $agent } ajanına ait. Bunun yerine o ajanı sürdürün; hiçbir şey başlatılmadı.
+tui-session-not-found = O konuşma artık makinede bu klasörde değil. Hiçbir şey başlatılmadı; yeniden seçin.
+tui-session-in-use = Bu makinedeki bir ajan o konuşmayı zaten açık tutuyor. Hiçbir şey başlatılmadı.
 # ADR-0094: a person runs an agent by hand in this Shell.
 tui-runs-inside = Shell içinde { $name }
 

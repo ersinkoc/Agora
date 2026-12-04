@@ -749,9 +749,11 @@ impl Scope {
             // A start names the project of its folder: the machine starts only in the exact real folder named (a path through a link
             // is refused there) and only when that folder is of the project named.
             // ADR-0134 decision 4: an account (or `none`) is the owner's to choose; sharing accounts with members is a decision of its own.
+            // ADR-0154: so is an earlier conversation of the tool (its list, `AgentSessions`, is the owner's alone).
             C::AgentLaunch(c) => {
                 !c.accept_identity_change
                     && c.account_id.is_empty()
+                    && c.resume_session_id.is_empty()
                     && self.granted_folder(node, &c.path) == Some(pq(node, &c.project_id).as_str())
             }
             _ => false,
@@ -2252,6 +2254,25 @@ mod tests {
                 &Command::AgentAccounts(v1::AgentAccounts {
                     kind: "shell".into(),
                     ..Default::default()
+                })
+            ));
+            // ADR-0154: nor may they list the tool's earlier conversations in their folder or start one of them.
+            assert!(!s.command_allowed(
+                "n1",
+                &Command::AgentSessions(v1::AgentSessions {
+                    kind: "claude-code".into(),
+                    path: "/srv/mine".into(),
+                    ..Default::default()
+                })
+            ));
+            assert!(!s.command_allowed(
+                "n1",
+                &Command::AgentLaunch(v1::AgentLaunch {
+                    resume_session_id: "0f3c2a9e-1b2d-4c5e-8f00-123456789abc".into(),
+                    ..match launch("/srv/mine", "mine") {
+                        Command::AgentLaunch(a) => a,
+                        _ => unreachable!(),
+                    }
                 })
             ));
         }

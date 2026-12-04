@@ -2147,6 +2147,14 @@ mod audit_cleanup_tests {
             audit_action(&with_account),
             "AgentLaunch[model=x,account=acct-0123456789abcdef]"
         );
+        // ADR-0154: the conversation it picked, last.
+        if let Some(command_request::Command::AgentLaunch(a)) = &mut with_account.command {
+            a.resume_session_id = "0f3c2a9e-1b2d-4c5e-8f00-123456789abc".into();
+        }
+        assert_eq!(
+            audit_action(&with_account),
+            "AgentLaunch[model=x,account=acct-0123456789abcdef,session=0f3c2a9e-1b2d-4c5e-8f00-123456789abc]"
+        );
     }
 
     #[tokio::test]

@@ -756,6 +756,10 @@ pub(super) fn audit_action(req: &v1::CommandRequest) -> String {
         if !a.account_id.is_empty() {
             chosen.push(format!("account={}", clip_for_audit(&a.account_id)));
         }
+        // ADR-0154: and the earlier conversation it picked (the tool's own id, never its title), `AgentLaunch[session=…]`.
+        if !a.resume_session_id.is_empty() {
+            chosen.push(format!("session={}", clip_for_audit(&a.resume_session_id)));
+        }
     }
     if chosen.is_empty() {
         name

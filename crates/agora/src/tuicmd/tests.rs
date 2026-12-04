@@ -808,6 +808,7 @@ mod adr0069_tests {
             installed,
             program: program.into(),
             level: 0,
+            sessions: false,
         }
     }
 
@@ -3328,6 +3329,7 @@ mod viewer_console_tests {
             false,
             (vec!["fast".into()], Vec::new()),
             chosen,
+            "",
             1_000,
         )
         .unwrap();
@@ -3358,6 +3360,125 @@ mod viewer_console_tests {
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
             .verify(&message, &auth.signature)
             .expect("the node's v4 message verifies");
+        // ADR-0154: a picked conversation is sent and signed over `directory-action-v6`, so no hub can add, swap or drop it.
+        let launch = signed_launch(
+            &device,
+            "laptop",
+            ("/home/me/app", "proj-1", "codex"),
+            false,
+            (Vec::new(), Vec::new()),
+            sent.clone(),
+            "0f3c2a9e-1b2d",
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(launch.resume_session_id, "0f3c2a9e-1b2d");
+        let auth = launch.authorization.unwrap();
+        let message = agora_node::directory::launch_signed_message_v6(
+            "laptop",
+            "/home/me/app",
+            "codex",
+            "proj-1",
+            false,
+            false,
+            &[],
+            &[],
+            &sent,
+            "",
+            "0f3c2a9e-1b2d",
+            &auth.nonce,
+            auth.expires_at_ms,
+        );
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &key)
+            .verify(&message, &auth.signature)
+            .expect("the node's v6 message verifies");
+    }
+
+    /// ADR-0154: the conversation question of a start in a folder: nothing asked when the machine lists none; Enter starts a new one; a
+    /// number picks an earlier one; one an agent holds starts nothing and names that agent; a list that failed still offers a new one.
+    #[test]
+    fn the_start_offers_the_earlier_conversations_and_never_one_an_agent_holds() {
+        use agora_protocol::v1::{NativeSession, NativeSessionOpenState as S};
+        struct Keys {
+            rx: mpsc::Receiver<u8>,
+            shown: Vec<String>,
+        }
+        impl Asker for Keys {
+            fn rx(&self) -> &mpsc::Receiver<u8> {
+                &self.rx
+            }
+            fn show(&mut self, lines: &[String]) {
+                self.shown = lines.to_vec();
+            }
+            fn frame(&mut self, _: &[u8]) {}
+        }
+        let keys = |bytes: &[u8]| {
+            let (tx, rx) = mpsc::channel();
+            for b in bytes {
+                tx.send(*b).unwrap();
+            }
+            Keys {
+                rx,
+                shown: Vec::new(),
+            }
+        };
+        let say = Say(agora_i18n::Catalog::english());
+        let one = |id: &str, title: &str, state: S, agent: &str| NativeSession {
+            session_id: id.into(),
+            title: title.into(),
+            updated_at_ms: now_ms(),
+            open_state: state as i32,
+            open_agent_id: agent.into(),
+            ..Default::default()
+        };
+        let listed = || {
+            Ok(vec![
+                one("a1", "fix the build", S::None, ""),
+                one("b2", "", S::Running, "agent-3"),
+                one("c3", "", S::Interrupted, "agent-4"),
+            ])
+        };
+        assert_eq!(
+            ask_session(&say, &mut keys(b""), "n1", || Ok(Vec::new())),
+            Picked::New
+        );
+        assert_eq!(
+            ask_session(&say, &mut keys(b"\r"), "n1", listed),
+            Picked::New
+        );
+        let mut ask = keys(b"2");
+        assert_eq!(
+            ask_session(&say, &mut ask, "n1", listed),
+            Picked::Earlier("a1".into())
+        );
+        assert!(
+            ask.shown.iter().any(|l| l.contains("fix the build")),
+            "{:?}",
+            ask.shown
+        );
+        let Picked::Said(line) = ask_session(&say, &mut keys(b"3"), "n1", listed) else {
+            panic!("a running one is not started");
+        };
+        assert!(line.contains("n1/agent-3"), "{line}");
+        let Picked::Said(line) = ask_session(&say, &mut keys(b"4"), "n1", listed) else {
+            panic!("an interrupted one is not started");
+        };
+        assert!(
+            line.contains("n1/agent-4") && line.contains("Resume"),
+            "{line}"
+        );
+        assert_eq!(
+            ask_session(&say, &mut keys(b"\x1b"), "n1", listed),
+            Picked::Said(String::new())
+        );
+        let mut ask = keys(b"\r");
+        let failed = || Err("node.timeout".to_string());
+        assert_eq!(ask_session(&say, &mut ask, "n1", failed), Picked::New);
+        assert!(
+            ask.shown.iter().any(|l| l.contains("node.timeout")),
+            "{:?}",
+            ask.shown
+        );
     }
 
     /// Review of #1242, F2: Stop turn and showing the thinking go through while the agent's request waits (a turn that waits for an
@@ -3848,6 +3969,7 @@ mod registry_picker_tests {
             installed,
             program: program.into(),
             level: 0,
+            sessions: false,
         }
     }
 

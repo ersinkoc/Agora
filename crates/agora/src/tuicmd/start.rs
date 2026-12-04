@@ -437,9 +437,11 @@ pub(super) fn start_folder(
     // Which agent: the machine's installed kinds by number, as `s` asks.
     let machine = [("machine", Arg::Str(node.clone()))];
     let mut levels = std::collections::HashMap::new();
+    let mut listing = std::collections::HashSet::new();
     let (kinds, missing) = match session.agent_kinds_all(&node) {
         Ok(all) => {
             levels.extend(all.iter().map(|k| (k.kind.clone(), k.level)));
+            listing.extend(all.iter().filter(|k| k.sessions).map(|k| k.kind.clone()));
             split_kinds(say, all)
         }
         Err(code) => return say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
@@ -478,6 +480,36 @@ pub(super) fn start_folder(
         let question = lines_of(&say.text(key!("tui-folder-identity"), &[]));
         if ask.answer(&question, Duration::from_secs(60)) != Some(b'y') {
             return String::new();
+        }
+    }
+    // ADR-0154: which conversation it starts with, for a kind whose machine lists them (a Helper always starts a new one).
+    let lists = snapshot
+        .nodes
+        .iter()
+        .find(|n| n.node_id == node)
+        .and_then(|n| n.capabilities.as_ref())
+        .is_some_and(|c| c.names.iter().any(|n| n == agora_tui::sessions::CAPABILITY));
+    let mut resume = String::new();
+    if helper.is_none() && lists && listing.contains(kind) {
+        let list = || match device.authorize(
+            &node,
+            "sessions",
+            &info.path,
+            kind,
+            "",
+            false,
+            false,
+            now_ms(),
+        ) {
+            Some(auth) => session
+                .agent_sessions(&node, kind, &info.path, auth)
+                .map_err(|e| e.code),
+            None => Err("client.sign".into()),
+        };
+        match ask_session(say, ask, &node, list) {
+            Picked::New => {}
+            Picked::Earlier(id) => resume = id,
+            Picked::Said(line) => return line,
         }
     }
     // ADR-0059: how it acts. "Ask before acting" is the default (Enter, 1, or any key that is not an option); an option that lets the
@@ -554,6 +586,7 @@ pub(super) fn start_folder(
         accept,
         (launch_options, confirmed_launch_options),
         settings,
+        &resume,
         now_ms(),
     ) else {
         return say.text(
@@ -596,7 +629,63 @@ pub(super) fn start_folder(
             line
         }
         Err(code) if code == "approval.signature_invalid" => not_trusted(&device, &node),
+        Err(code) if code == "agent.session_not_found" => {
+            say.text(key!("tui-session-not-found"), &[])
+        }
+        Err(code) if code == "agent.session_in_use" => say.text(key!("tui-session-in-use"), &[]),
         Err(code) => say.text(key!("tui-start-failed"), &[("code", Arg::Str(code))]),
+    }
+}
+
+/// What the conversation question answered.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Picked {
+    /// A new conversation (also when the machine listed none).
+    New,
+    /// This earlier conversation (the tool's own id).
+    Earlier(String),
+    /// No start: this line to show (empty when cancelled).
+    Said(String),
+}
+
+/// ADR-0154: asks which conversation a start begins with, from what `list` answers (the machine's earlier conversations of the kind in
+/// the folder, or an error code). Nothing is asked when it lists none; a list that failed still offers a new one. Picking one that an
+/// agent of `node` holds starts nothing and names that agent.
+pub(super) fn ask_session(
+    say: &Say,
+    ask: &mut dyn Asker,
+    node: &str,
+    list: impl FnOnce() -> Result<Vec<agora_protocol::v1::NativeSession>, String>,
+) -> Picked {
+    use agora_tui::sessions::{rows, Choice, Pick, State};
+    let (listed, failed) = match list() {
+        Ok(l) => (rows(l), None),
+        Err(code) => (Vec::new(), Some(code)),
+    };
+    let Some(mut pick) = Pick::new(listed, failed) else {
+        return Picked::New;
+    };
+    let text = |id: &str, args: &[(&str, Arg)]| say.text(id, args);
+    loop {
+        let Some(k) = ask.key(&pick.lines(&text, now_ms()), Duration::from_secs(60)) else {
+            return Picked::Said(String::new());
+        };
+        match pick.key(k) {
+            Choice::Ask => {}
+            Choice::New => return Picked::New,
+            Choice::Earlier(id) => return Picked::Earlier(id),
+            Choice::Held(r) => {
+                let id = if r.state == State::Interrupted {
+                    key!("tui-session-held-interrupted")
+                } else {
+                    key!("tui-session-held")
+                };
+                return Picked::Said(
+                    say.text(id, &[("agent", Arg::Str(format!("{node}/{}", r.agent_id)))]),
+                );
+            }
+            Choice::Cancelled => return Picked::Said(String::new()),
+        }
     }
 }
 
@@ -676,7 +765,9 @@ pub(super) fn ask_settings(
 }
 
 /// The launch a start in a folder sends: signed by `device` over exactly its options and settings, in the order sent
-/// (`directory-action-v4` when it has settings). `None` when it could not be signed.
+/// (`directory-action-v4` when it has settings), and the earlier conversation it picked (`resume`, empty for a new one;
+/// `directory-action-v6`, ADR-0154). `None` when it could not be signed.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn signed_launch(
     device: &Device,
     node: &str,
@@ -684,9 +775,10 @@ pub(super) fn signed_launch(
     accept: bool,
     (launch_options, confirmed_launch_options): (Vec<String>, Vec<String>),
     settings: Vec<(String, String)>,
+    resume: &str,
     now: u64,
 ) -> Option<agora_protocol::v1::AgentLaunch> {
-    let auth = device.authorize_launch_with_settings(
+    let auth = device.authorize_launch_with_session(
         node,
         path,
         kind,
@@ -696,11 +788,13 @@ pub(super) fn signed_launch(
         &launch_options,
         &confirmed_launch_options,
         &settings,
+        "",
+        resume,
         now,
     )?;
     Some(agora_protocol::v1::AgentLaunch {
         account_id: String::new(),
-        resume_session_id: String::new(),
+        resume_session_id: resume.to_string(),
         path: path.to_string(),
         project_id: project.to_string(),
         kind: kind.to_string(),

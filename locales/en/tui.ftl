@@ -238,6 +238,19 @@ tui-start-acts = How should it act? Press its number; Enter or any other key ask
 tui-start-confirm-skip = Let the agent act without asking? With "{ $name }" it runs commands and changes files without asking you first, for as long as it runs. Press y to start without asking; any other key keeps asking.
 tui-badge-no-ask = does not ask
 tui-badge-asks-less = asks less
+# ADR-0154: which conversation a start in a folder begins with.
+tui-session-question = Which conversation should it start with? Press its number; Enter starts a new one.
+tui-session-new = New conversation
+tui-session-untitled = Conversation without a title
+tui-session-open = open in Agora as { $agent }
+tui-session-interrupted = stopped by a restart, held by { $agent }
+tui-session-recent = written to a moment ago, may be open in another terminal
+tui-session-failed = The earlier conversations could not be listed ({ $code }). A new one can still start.
+tui-session-page = Page { $page } of { $pages }. Press n for the next.
+tui-session-held = That conversation is open in Agora as { $agent }. Go to that agent instead; nothing was started.
+tui-session-held-interrupted = That conversation belongs to { $agent }, which a restart stopped. Resume that agent instead; nothing was started.
+tui-session-not-found = That conversation is no longer in this folder on the machine. Nothing was started; choose again.
+tui-session-in-use = An agent on this machine already has that conversation open. Nothing was started.
 # ADR-0094: a person runs an agent by hand in this Shell.
 tui-runs-inside = { $name } in Shell
 
