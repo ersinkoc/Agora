@@ -166,9 +166,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **The visual regression only reports in the by-hand CI** (2026-12-01): ubuntu-latest's fonts differ from the baseline machine's, so
   every screen differs there; the CI step is `continue-on-error` and keeps `apps/web/visual/diff`, and `scripts/local-ci.sh` on the
   baseline machine is the gate. To make CI a gate again, give the runner the same font set and Chromium flags and prove it green once.
-- **File lease path aliases beyond NFC and case folding** (t-581, t-702, t-780). Windows aliases such as trailing dots and 8.3
-  names can still name the same file. On upgrade, the projection can briefly show no holder when one agent held two spellings
-  that now compare equal and an old event releases one. A new grant restores the projected holder.
 - **Old project ids that held a remote's query** (G008, t-575, 2026-12-01): until 26e6aa54's release, a remote with a token in its query
   (`?private_token=…`) made it part of the project id, which reached the hub, its append-only event log and every window. Entries
   written before keep the old id and there is no scrub; the changelog tells the owner to revoke such a token. Whether the hub should
@@ -305,8 +302,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   - A change undone between the check before a command and the one after it (t-688 checks both) is not seen: a `.git`, `objects` or
     `refs` swapped for a link and back, or an alternates file written and removed, timed by the agent (inotify on its own `.git`).
     Closing it needs the Git folder held open (fd-based pinning) or git itself refusing links in its folder; record the decision.
-  - The node forces short submodule diffs (t-767). Git still resolves the checked-out submodule's HEAD for work-tree comparisons.
-    Constraining that lookup to the expected Git directory remains open.
+  - Since F2410 (cd934136b, 2026-12-04) the node's work-tree reads (`status`, `diff`, the changed-file list, the removal checks, the
+    ignored-file list) refuse a checked-out submodule whose Git data is not where git puts it (`submodules_contained`, before and after
+    each read; the submodule list is cached by a hash of the index and listed from a private copy of the hashed bytes). Left:
+    - a submodule `.git` or the index swapped and put back between the two checks (as above);
+    - a process without the node's data folder (the command line), or an index over 64 MiB, lists the live index on every call and
+      keeps nothing;
+    - a node killed between writing its private index copy and removing it leaves a `git-index-<pid>-<n>` in the data folder, which
+      no later run removes (another pid);
+    - an untracked nested repository (`nest/.git` naming another Git folder) still makes `status`/`ls-files --others` open that
+      folder's `HEAD`. The answer is only whether `nest/` is listed as one entry, a yes/no on "is there a repository there", never
+      its contents;
+    - the index read and hash on every status poll (+2.8 ms per poll for 4.6k files on blackview) still needs a Windows number
+      (WHITE).
   - What a refused folder loses: a folder whose `.git` names a Git folder outside it (a submodule, a separate git dir), a linked
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
