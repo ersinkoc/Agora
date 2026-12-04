@@ -8,6 +8,22 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **F2400 (high): a takeover can lose node-produced events** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04). The feed can carry a machine's
+  `producers` number past the events the standby's copy holds, and the hub takes a resend at or below that number as a duplicate.
+  Fix: the standby never holds a producer's row above the highest number its events hold for it. Owner: agora-86. The proof
+  (`.temp_files/prove_F2400_producers_ahead` on blackview) becomes the regression test; agent-182 verifies it red then green.
+- **F2401 (medium): a hub restored from an older export continues a standby's diverged copy** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04).
+  (i) The standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is refused at its first new
+  link. Owner: agora-86, after F2400. (ii) A last-event hash in `ReplicaHello`: a schema change, **waiting for the Proposed ADR-0086
+  amendment** (drafted by agora-86, for the maintainer).
+- **F2402 (medium): revocations and registrations made in the hub process do not wait for a standby** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md),
+  2026-12-04): a session's sign-out, a password change, a passkey added, a machine's enrolment, pairing, renewal and superseded
+  certificates, a device's registration. Fix: full completion as ADR-0086 section 2 says (the answer waits for a standby, at most 2 s,
+  then `standby.not_replicated`), each writer named by a regression test. Owner: agent-169.
+- **F2403 (medium): the takeover's lag check says 0 behind for a connected standby that is behind** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md),
+  2026-12-04): the standby learns the hub's head only at a welcome. Interim: once the copy's position passed that head, behind is
+  "unknown, head as of <time>" and `--max-behind-positions 0` refuses it (en and tr). Owner: agora-86, with F2400. (a) The hub's head
+  on the stream: a schema change, **waiting for the Proposed ADR-0086 amendment**.
 - **Codex launches rely on Codex's rule that `-c` means embedded** (M8.4 F8, 2026-12-04, checked on codex-cli 0.172.0 and 0.174.0 with
   a scratch home and no account). Codex's terminal UI joins a running shared background server (`codex app-server daemon`) unless it is
   given `--no-daemon` or any `-c`, `--enable`, `--disable` or `--search` ("command-line configuration overrides ... requires embedded
