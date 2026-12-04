@@ -33,6 +33,15 @@ describe('quoting for a POSIX shell', () => {
   it("ends the quotes around a single quote in the name and escapes it", () => {
     expect(quotePath("/tmp/it's", false)).toBe(`'/tmp/it'\\''s'`);
   });
+  it('refuses any name with a backslash, which fish reads as an escape inside single quotes (F2424)', () => {
+    for (const p of ["/tmp/a\\';echo PWNED #", '/tmp/a\\', '/tmp/a\\\\b', '/tmp/a\\nb', '/tmp/plain\\name']) expect(quotePath(p, false)).toBeUndefined();
+    expect(dropText(['/tmp/a\\', '/tmp/;echo PWNED #'], false)).toBeUndefined();
+    expect(dropText(['/ok', "/tmp/x\\';echo PWNED #"], false)).toBeUndefined();
+  });
+  it('still quotes a typographic apostrophe, which no POSIX shell treats as a quote', () => {
+    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`'/Users/p/John’s file.txt'`);
+    expect(quotePath('/tmp/“quoted” ‘name’', false)).toBe(`'/tmp/“quoted” ‘name’'`);
+  });
   it('refuses a name with a line break or any other control character', () => {
     for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
   });
@@ -52,6 +61,13 @@ describe('quoting on Windows', () => {
   it('puts a path with spaces, & and the like in double quotes, which cmd and PowerShell both read as one word', () => {
     expect(quotePath('C:\\Users\\p\\My Files & More (1)\\a;b^c\'d.txt', true)).toBe(`"C:\\Users\\p\\My Files & More (1)\\a;b^c'd.txt"`);
     expect(quotePath('D:\\New folder\\', true)).toBe(`"D:\\New folder\\\\"`);
+  });
+  it('refuses the typographic quotes PowerShell honours, which would close the double quotes (F2424)', () => {
+    expect(quotePath('C:\\a” ; echo PWNED ; “b', true)).toBeUndefined();
+    expect(quotePath('C:\\a„ ; echo PWNED', true)).toBeUndefined();
+    for (const q of ['\u2018', '\u2019', '\u201a', '\u201b', '\u201c', '\u201d', '\u201e']) expect(quotePath(`C:\\My ${q}file`, true)).toBeUndefined();
+    expect(dropText(['C:\\ok', 'C:\\a” & calc & “b'], true)).toBeUndefined();
+    expect(quotePath('C:\\My Files\\it\'s ok', true)).toBe(`"C:\\My Files\\it's ok"`);
   });
   it('refuses what cmd or PowerShell would still expand inside double quotes', () => {
     for (const p of ['C:\\a %PATH% b', 'C:\\Hi!', 'C:\\$env:USERPROFILE', 'C:\\a`b', 'C:\\a"b', 'C:\\a\nb']) expect(quotePath(p, true)).toBeUndefined();

@@ -56,15 +56,17 @@ export function parseDrop(raw: unknown): DropEvent | undefined {
 // runs once the person presses Enter.
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/u;
 // POSIX shells (sh, bash, zsh): a name of only these characters needs no quotes; anything else goes in single quotes, where nothing
-// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. fish reads it the same, except that it
-// takes `\\` inside single quotes as one backslash.
+// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. A name with a backslash is refused:
+// fish takes `\'` and `\\` inside single quotes as escapes, so `a\';cmd #` would end the quotes there and run `cmd` (F2424). Without
+// a backslash, sh, bash, zsh and fish read the quoted name alike.
 const POSIX_PLAIN = /^[A-Za-z0-9_+:,./-]+$/;
 // Windows: double quotes, which both cmd and PowerShell read as one word with spaces, `&`, `^`, `(`, `)`, `'` and `;` inside. What
 // either still expands there is refused rather than escaped, since the pane's shell may be either: `%` (cmd's variables, which no
 // escape stops on a command line), `!` (cmd's delayed expansion), `$` and the backtick (PowerShell's variables and escapes). `"` is
-// not allowed in a Windows name anyway.
+// not allowed in a Windows name anyway. PowerShell also takes the typographic quotes U+2018 to U+201E as quotes: `”` would close
+// our `"` (F2424), so those are refused too.
 const WINDOWS_PLAIN = /^[A-Za-z0-9_.:\\/-]+$/;
-const WINDOWS_REFUSED = /["%!$`]/;
+const WINDOWS_REFUSED = /["%!$`\u2018-\u201e]/;
 
 // One path quoted for the pane's shell, or undefined when it cannot be pasted safely.
 export function quotePath(path: string, windows: boolean): string | undefined {
@@ -75,6 +77,7 @@ export function quotePath(path: string, windows: boolean): string | undefined {
     // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
     return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
   }
+  if (path.includes('\\')) return undefined;
   if (POSIX_PLAIN.test(path)) return path;
   return `'${path.replace(/'/g, `'\\''`)}'`;
 }

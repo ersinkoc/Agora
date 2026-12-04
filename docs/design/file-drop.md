@@ -81,6 +81,18 @@ and the same node-side storage question as (b). Cost: large, and it leaves the t
 people ask to drop files on agents on other machines; then as an ADR with `files.drop` as above. (c) with a later ADR for rich chat
 prompts, if ACP attachments are wanted for their own sake.
 
+## Quoting, as built (F2424)
+
+The page cannot know a pane's shell, so it uses one form per system that no shell it may be reads as more than the dropped names.
+- **POSIX** (sh, bash, zsh, fish): single quotes, a `'` in the name as `'\''`. A name with a backslash is not pasted: fish reads `\'` and
+  `\\` inside single quotes as escapes, so a name like `a\';cmd #` ran `cmd` in fish once the person pressed Enter (found in CI run
+  47424308369 on real shells). A typographic apostrophe (`John’s file`) is pasted: no POSIX shell treats it as a quote.
+- **Windows** (cmd, PowerShell 5.1, pwsh): double quotes. A name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to
+  U+201E, which PowerShell reads as quotes, so `”` closed ours) is not pasted.
+- **Residual, open:** pwsh as the pane's shell on macOS or Linux gets the POSIX form, which it does not read as one word (it takes
+  `''` inside single quotes as a quote, and U+2018 to U+201B as closing quotes). Whether a name with `'` or a typographic single quote
+  can then run a command in pwsh is not settled; until it is, do not use pwsh as a pane's shell there with dropped files.
+
 ## Not measured
 
 A real drop needs an unlocked screen (the review runs behind a locked one), so what the native handler reports on a Mac with
