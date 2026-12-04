@@ -13,7 +13,9 @@ use agora_i18n::key;
 use agora_node::release;
 
 use crate::hubcli::hub_dir;
-use crate::update::{create_staging_dir, curl, fetch_small, release_agent_list, RELEASE_BASE};
+use crate::update::{
+    create_staging_dir, curl, fetch_small, release_agent_list, small_fetch_error, RELEASE_BASE,
+};
 use crate::{Opts, Say};
 
 fn now_ms() -> u64 {
@@ -95,7 +97,14 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
             )
         };
         // A list that is there without its signature refuses the release too, never counting as no list.
-        if let Some((payload, list_sig)) = release_agent_list(&root).map_err(|_| bad_list())? {
+        let list = release_agent_list(&root).map_err(|reason| match reason {
+            "fetch_failed" => fail(small_fetch_error(&format!(
+                "{root}/{}",
+                agora_protocol::release::AGENT_LIST_FILE
+            ))),
+            _ => bad_list(),
+        })?;
+        if let Some((payload, list_sig)) = list {
             agora_adapters::agent_packages::verify_first_party_list(
                 &payload,
                 &list_sig,

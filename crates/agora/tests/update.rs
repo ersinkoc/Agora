@@ -193,6 +193,7 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
             .arg(&dir)
             .arg("--release-key")
             .arg(&pin)
+            .env("LC_ALL", "en_US.UTF-8")
             .env("no_proxy", "127.0.0.1")
             .output()
             .unwrap()
@@ -208,6 +209,14 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
         !transient.status.success() && !kept.exists(),
         "a 503 must refuse the release: {transient:?}"
     );
+    let said = String::from_utf8_lossy(&transient.stderr);
+    assert!(
+        said.contains(&format!(
+            "The release could not be added: could not fetch {base}/v9.9.9/agora-agent-list.json"
+        )),
+        "{said}"
+    );
+    assert!(!said.contains("update.signature"), "{said}");
     let retried = add("9.9.9");
     assert!(retried.status.success(), "{retried:?}");
     assert_eq!(
@@ -761,6 +770,12 @@ fn a_hub_keeps_a_release_only_as_its_signed_manifest_names_it() {
             _ => "update.signature agent_list",
         };
         assert!(said.contains(why), "{v}: {said}");
+        if v == "9.9.6" {
+            assert!(
+                said.contains("The release was not kept: it did not check out"),
+                "{said}"
+            );
+        }
     }
     // No release kept yet: the folder may not even exist.
     let left: Vec<_> = std::fs::read_dir(hub.join("releases"))

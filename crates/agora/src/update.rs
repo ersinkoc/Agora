@@ -56,7 +56,11 @@ const SMALL_FETCH_SECONDS: &str = "60";
 /// `url`'s body, at most `max` bytes (ADR-0019 Amendment A: the manifest and its signature): curl is told the limit, and the body is
 /// read through it too, since a body sent without a length passes curl's own check. Larger, or a failed fetch: `Err`.
 pub(crate) fn fetch_small(url: &str, max: usize) -> Result<Vec<u8>, String> {
-    fetch_optional_small(url, max)?.ok_or_else(|| format!("could not fetch {url}"))
+    fetch_optional_small(url, max)?.ok_or_else(|| small_fetch_error(url))
+}
+
+pub(crate) fn small_fetch_error(url: &str) -> String {
+    format!("could not fetch {url}")
 }
 
 /// Like `fetch_small`, with a clean HTTP 404 reported separately from other fetch failures.
@@ -99,10 +103,10 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
     match child.wait() {
         Ok(status) if status.success() => {
             let Some(end) = body.len().checked_sub(STATUS_BYTES) else {
-                return Err(format!("could not fetch {url}"));
+                return Err(small_fetch_error(url));
             };
             if body[end] != b'\n' || !body[end + 1..].iter().all(u8::is_ascii_digit) {
-                return Err(format!("could not fetch {url}"));
+                return Err(small_fetch_error(url));
             }
             body.truncate(end);
             Ok(Some(body))
@@ -111,7 +115,7 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
         Ok(status) if status.code() == Some(22) && body == b"\n404" => Ok(None),
         // curl's own "maximum file size exceeded": the length the host announced is over the limit, so nothing was read.
         Ok(status) if status.code() == Some(63) => Err(too_large()),
-        _ => Err(format!("could not fetch {url}")),
+        _ => Err(small_fetch_error(url)),
     }
 }
 
