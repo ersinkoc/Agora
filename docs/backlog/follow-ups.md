@@ -38,9 +38,26 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). In an optimized Blackview fixture with 500
   cards and about 60 local board events/s, 1, 10 and 50 legacy windows each saw about 0.95 replacement snapshots/s and 60 KiB/s.
   At 50 windows the aggregate was 2.94 MiB/s and the hub thread used 4.35% of one core. The 50-window modern case used
-  0.15 MiB/s and 2.19% of one core. Every window reached the same final state. The measured workload supports the current
-  coalescing interval at 50 windows. The 5,000 events/s and 300 MB RSS targets, larger boards and bandwidth-limited links
-  remain open.
+  0.15 MiB/s and 2.19% of one core. Every window reached the same final state. The ignored fixture now also measures
+  paced ingest at larger board sizes, framed traffic, and the time from accepting a batch to a window reaching its log position.
+  At 2,000 cards and 50 measured modern windows, 78,000 events applied at 5,193/s with no drops. They received 280.1 MiB
+  (18.6 MiB/s), and the slowest window's p95 catch-up delay was 22.4 ms. Peak fixture RSS was 101.9 MiB.
+  At 4,095 cards, offering 5,200 events/s in 10 ms batches, all 50 measured windows caught up in both runs. Legacy applied
+  4,527/s, carried 462.2 MiB, peaked at 358.4 MiB RSS, and had 1.245 s worst-window p95. Modern applied 4,959/s, carried
+  278.5 MiB, peaked at 154.3 MiB RSS, and had 26.3 ms worst-window p95. Both rates fell below the
+  [5,000 events/s target](../design/performance.md). At 1,000/s offered, the near-cap legacy fixture applied 874/s, kept all
+  50 windows and peaked at 352.5 MiB. Both near-cap legacy process peaks exceed the 300 MB hub RSS threshold. The fixture
+  shares two pinned Blackview cores across one hub runtime thread, an in-memory store, one producer, and its clients, including
+  an additional modern reference. Measure hub-only RSS and sustained rate with 100 nodes and bandwidth-limited clients.
+
+- **Legacy local-board streams drop subscribers near the hub throughput target** (t-803, 2026-12-04). At 2,000 cards and
+  50 measured legacy windows the same fixture applied 5,175 events/s. The hub's 1,024-event subscriber queues dropped 34
+  windows. Each server exited normally, and those clients saw a WebSocket reset. The largest replacement frame was 125,004
+  bytes against the 1 MiB payload cap. All 34 resumed from their previous cursor after ingest stopped, received a snapshot at
+  the final position, and matched the modern reference. The legacy windows received 224.4 MiB (14.7 MiB/s, excluding reconnect
+  snapshots). The slowest surviving window's p95 catch-up delay was 1.08 s. Peak RSS for the whole fixture was 196.3 MiB.
+  The fixture missed sustained delivery to 50 legacy clients at the target rate. Measure the same load with independently
+  scheduled clients before tuning the queue or refresh cadence.
 
 - **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events

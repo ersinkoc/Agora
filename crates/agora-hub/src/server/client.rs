@@ -1432,11 +1432,19 @@ mod local_board_snapshot_tests {
         hub: std::sync::Arc<Hub>,
         sub: v1::Subscribe,
     ) -> Conn<tokio::io::DuplexStream> {
+        connect_window_reporting(hub, sub, |result| result.unwrap()).await
+    }
+
+    pub(super) async fn connect_window_reporting(
+        hub: std::sync::Arc<Hub>,
+        sub: v1::Subscribe,
+        finished: impl FnOnce(Result<(), ServeError>) + Send + 'static,
+    ) -> Conn<tokio::io::DuplexStream> {
         let (client, server) = tokio::io::duplex(8192);
         tokio::spawn(async move {
             let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
             let first = conn.recv().await.unwrap().unwrap();
-            serve_client(conn, &hub, first).await.unwrap();
+            finished(serve_client(conn, &hub, first).await);
         });
         let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
             .await

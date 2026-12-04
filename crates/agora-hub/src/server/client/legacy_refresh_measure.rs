@@ -2,19 +2,17 @@
 
 #![allow(clippy::unwrap_used)]
 
-use super::local_board_snapshot_tests::connect_window;
+use super::local_board_snapshot_tests::{connect_window, connect_window_reporting};
 use super::*;
 use crate::session::{Ingest, NodeSession};
 use crate::store::SqliteStore;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::Instant;
 use tokio::sync::{mpsc, oneshot};
 use v1::event::Body;
 use v1::local_task_board_changed::Task;
 
-const TASKS: usize = 500;
-const BATCHES: usize = 100;
-const INTERVAL: Duration = Duration::from_millis(50);
 const LAST_TITLE: &str = "The final retained card";
 const TRANSIENT: &str = "t-transient";
 type Publish = (Vec<Body>, oneshot::Sender<u64>);
@@ -106,31 +104,61 @@ struct Traffic {
     snapshots: usize,
     bytes: usize,
     largest_snapshot: usize,
+    observed: Vec<(u64, Instant)>,
+}
+
+struct WindowRead {
+    traffic: Traffic,
+    cards: Cards,
+    pos: u64,
+    close: Option<String>,
+}
+
+// A batch becomes visible when a window reaches or passes its final position. A legacy snapshot can cover several batches.
+fn visibility_delays(accepted: &[(u64, Instant)], observed: &[(u64, Instant)]) -> Vec<Duration> {
+    let mut checkpoints = observed.iter().peekable();
+    accepted
+        .iter()
+        .map(|&(pos, at)| {
+            while checkpoints.peek().is_some_and(|&&(seen, _)| seen < pos) {
+                checkpoints.next();
+            }
+            checkpoints.peek().unwrap().1.saturating_duration_since(at)
+        })
+        .collect()
 }
 
 async fn read_burst(
     mut conn: Conn<tokio::io::DuplexStream>,
     mut cards: Cards,
+    mut pos: u64,
     modern: bool,
-) -> (Traffic, Cards, u64) {
+) -> WindowRead {
     let mut traffic = Traffic::default();
-    loop {
-        let frame = conn.recv().await.unwrap().unwrap();
+    let close = loop {
+        let frame = match conn.recv().await {
+            Ok(Some(frame)) => frame,
+            Ok(None) => break Some("EOF".into()),
+            Err(error) => break Some(error.to_string()),
+        };
+        let received = Instant::now();
         let bytes = frame.encode(DEFAULT_MAX_PAYLOAD).unwrap().len();
         traffic.bytes += bytes;
         match frame.kind {
             kinds::SNAPSHOT => {
                 traffic.snapshots += 1;
                 traffic.largest_snapshot = traffic.largest_snapshot.max(bytes);
-                let pos = replace_cards(&mut cards, frame);
+                pos = replace_cards(&mut cards, frame);
+                traffic.observed.push((pos, received));
                 if cards.values().any(|title| title == LAST_TITLE)
                     && cards.keys().all(|id| !id.ends_with(TRANSIENT))
                 {
-                    return (traffic, cards, pos);
+                    break None;
                 }
             }
             kinds::POSITIONED_EVENT => {
                 let event = v1::PositionedEvent::decode(frame.payload.as_slice()).unwrap();
+                pos = event.pos;
                 match event.event.and_then(|event| event.body) {
                     Some(Body::TaskChanged(row)) if !modern => {
                         cards.insert(row.task_id, row.title);
@@ -141,8 +169,11 @@ async fn read_burst(
                         }
                         Some(Task::RemoveTaskId(id)) => {
                             cards.remove(&id);
-                            if id == TRANSIENT && cards.values().any(|title| title == LAST_TITLE) {
-                                return (traffic, cards, event.pos);
+                            if id == TRANSIENT {
+                                traffic.observed.push((event.pos, received));
+                                if cards.values().any(|title| title == LAST_TITLE) {
+                                    break None;
+                                }
                             }
                         }
                         None => {}
@@ -152,24 +183,45 @@ async fn read_burst(
             }
             _ => {}
         }
+    };
+    WindowRead {
+        traffic,
+        cards,
+        pos,
+        close,
     }
 }
 
 /// Run one case with the indicated window count (1, 10 or 50) and mode (0 for legacy, 1 for modern).
+/// The default is 500 cards and 100 batches of three events. Set `AGORA_REFRESH_TASKS=2000`,
+/// `AGORA_REFRESH_BATCHES=1500`, `AGORA_REFRESH_INTERVAL_MS=10` and `AGORA_REFRESH_EVENTS_PER_BATCH=50`
+/// to offer 5,000 events/s for 15 s.
 ///
 /// ```text
 /// AGORA_REFRESH_WINDOWS=50 AGORA_REFRESH_MODERN=0 cargo test --release -p agora-hub --lib legacy_local_board_refresh -- --ignored --nocapture
 /// ```
 ///
 /// The `board-hub` thread ingests events and serves clients. The test thread drives the node and reads the
-/// frames. Sample CPU for `board-hub` between `PERF_START` and `PERF_END`.
+/// frames. Sample CPU for `board-hub` between `PERF_START` and `PERF_END`, and measure peak RSS of the whole test process.
 #[tokio::test]
 #[ignore = "manual ADR-0125 fanout measurement"]
 async fn legacy_local_board_refresh() {
     let windows = std::env::var("AGORA_REFRESH_WINDOWS").map_or(1, |n| n.parse().unwrap());
     assert!([1, 10, 50].contains(&windows));
     let modern = std::env::var("AGORA_REFRESH_MODERN").as_deref() == Ok("1");
+    let tasks = std::env::var("AGORA_REFRESH_TASKS").map_or(500, |n| n.parse().unwrap());
+    // Keep room for the transient card within the node-local ceiling of 4,096 cards.
+    assert!((2..4096).contains(&tasks));
+    let batches = std::env::var("AGORA_REFRESH_BATCHES").map_or(100_usize, |n| n.parse().unwrap());
+    assert!(batches > 0);
+    let interval_ms = std::env::var("AGORA_REFRESH_INTERVAL_MS").map_or(50, |n| n.parse().unwrap());
+    assert!(interval_ms > 0);
+    let interval = Duration::from_millis(interval_ms);
+    let events_per_batch =
+        std::env::var("AGORA_REFRESH_EVENTS_PER_BATCH").map_or(3, |n| n.parse().unwrap());
+    assert!(events_per_batch >= 3);
     let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+    hub.enable_metrics();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -191,7 +243,7 @@ async fn legacy_local_board_refresh() {
         project_id: "p".into(),
         path: "/project".into(),
     })];
-    seed.extend((1..=TASKS).map(|id| {
+    seed.extend((1..=tasks).map(|id| {
         let title = format!("Card {id} {}", "existing project task ".repeat(4));
         change(row(&format!("t-{id}"), title), id == 1)
     }));
@@ -199,12 +251,16 @@ async fn legacy_local_board_refresh() {
 
     let mut readers = Vec::new();
     for mode in std::iter::repeat_n(modern, windows).chain([true]) {
+        let (finished, server_result) = oneshot::channel();
         let mut conn = handle
-            .spawn(connect_window(
+            .spawn(connect_window_reporting(
                 Arc::clone(&hub),
                 v1::Subscribe {
                     local_review_boards: mode,
                     ..Default::default()
+                },
+                |reason| {
+                    let _ = finished.send(reason);
                 },
             ))
             .await
@@ -212,42 +268,62 @@ async fn legacy_local_board_refresh() {
         let initial = conn.recv().await.unwrap().unwrap();
         assert_eq!(initial.kind, kinds::SNAPSHOT);
         let mut cards = Cards::new();
-        replace_cards(&mut cards, initial);
-        assert_eq!(cards.len(), TASKS);
-        readers.push(tokio::spawn(read_burst(conn, cards, mode)));
+        let pos = replace_cards(&mut cards, initial);
+        assert_eq!(cards.len(), tasks);
+        readers.push((
+            tokio::spawn(read_burst(conn, cards, pos, mode)),
+            server_result,
+        ));
     }
 
     println!("PERF_START pid={}", std::process::id());
-    let start = std::time::Instant::now();
-    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + INTERVAL, INTERVAL);
+    let start = Instant::now();
+    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut last_pos = 0;
-    for batch in 1..=BATCHES {
+    let mut accepted = Vec::new();
+    for batch in 1..=batches {
         ticker.tick().await;
-        let title = if batch == BATCHES {
+        let mut events = Vec::with_capacity(events_per_batch);
+        for offset in 0..events_per_batch - 3 {
+            let card = 2 + ((batch - 1) * (events_per_batch - 3) + offset) % (tasks - 1);
+            events.push(change(
+                row(
+                    &format!("t-{card}"),
+                    format!("Card {card} in batch {batch}, update {offset}"),
+                ),
+                false,
+            ));
+        }
+        let title = if batch == batches {
             LAST_TITLE.to_owned()
         } else {
             format!("Updated card {batch}")
         };
-        last_pos = publish(
-            &tx,
-            vec![
-                change(row("t-1", title), false),
-                change(row(TRANSIENT, format!("Transient card {batch}")), false),
-                change(Task::RemoveTaskId(TRANSIENT.into()), false),
-            ],
-        )
-        .await;
+        events.extend([
+            change(row("t-1", title), false),
+            change(row(TRANSIENT, format!("Transient card {batch}")), false),
+            change(Task::RemoveTaskId(TRANSIENT.into()), false),
+        ]);
+        let pos = publish(&tx, events).await;
+        accepted.push((pos, Instant::now()));
     }
+    let (last_pos, last_accepted) = *accepted.last().unwrap();
+    let ingest_elapsed = last_accepted.duration_since(start).as_secs_f64();
+    let event_count = batches * events_per_batch;
+    println!(
+        "PERF_INGEST tasks={tasks} events={event_count} elapsed={ingest_elapsed:.6} events_per_second={:.2}",
+        event_count as f64 / ingest_elapsed
+    );
 
     let mut result = Vec::new();
-    for reader in readers {
-        result.push(
+    for (reader, server_result) in readers {
+        result.push((
             tokio::time::timeout(Duration::from_secs(5), reader)
                 .await
                 .unwrap()
                 .unwrap(),
-        );
+            server_result,
+        ));
     }
     let elapsed = start.elapsed().as_secs_f64();
     println!("PERF_END elapsed={elapsed:.6}");
@@ -257,9 +333,67 @@ async fn legacy_local_board_refresh() {
         titles.sort();
         titles
     };
-    let expected = titles(&result.last().unwrap().1);
-    assert_eq!(expected.len(), TASKS);
-    for (index, (traffic, cards, pos)) in result.into_iter().enumerate() {
+    let metrics = hub.metrics_text().unwrap();
+    println!(
+        "PERF_DROPS {}",
+        metrics
+            .lines()
+            .find(|line| line.starts_with("agora_hub_subscribers_dropped_total "))
+            .unwrap()
+    );
+    let reference = &result.last().unwrap().0;
+    let expected = if reference.close.is_none() {
+        titles(&reference.cards)
+    } else {
+        let mut conn = handle
+            .spawn(connect_window(
+                Arc::clone(&hub),
+                v1::Subscribe {
+                    local_review_boards: true,
+                    ..Default::default()
+                },
+            ))
+            .await
+            .unwrap();
+        let mut cards = Cards::new();
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), conn.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(snapshot.kind, kinds::SNAPSHOT);
+        assert_eq!(replace_cards(&mut cards, snapshot), last_pos);
+        conn.close().await;
+        titles(&cards)
+    };
+    assert_eq!(expected.len(), tasks);
+    assert!(expected.iter().any(|title| title == LAST_TITLE));
+    let mut disconnected = Vec::new();
+    for (
+        index,
+        (
+            WindowRead {
+                traffic,
+                cards,
+                pos,
+                close,
+            },
+            server_result,
+        ),
+    ) in result.into_iter().enumerate()
+    {
+        if let Some(reason) = close {
+            let server = tokio::time::timeout(Duration::from_secs(5), server_result)
+                .await
+                .unwrap()
+                .unwrap();
+            println!(
+                "PERF_DISCONNECT index={index} pos={pos} snapshots={} bytes={} largest_snapshot={} server={server:?} client={reason}",
+                traffic.snapshots, traffic.bytes, traffic.largest_snapshot
+            );
+            disconnected.push((index, pos));
+            continue;
+        }
         assert_eq!(pos, last_pos);
         assert_eq!(titles(&cards), expected);
         if modern || index == windows {
@@ -267,10 +401,42 @@ async fn legacy_local_board_refresh() {
         } else {
             assert!(traffic.snapshots > 0);
         }
+        let mut delays = visibility_delays(&accepted, &traffic.observed);
+        let final_delay = delays[batches - 1];
+        delays.sort_unstable();
+        let p95 = delays[(batches * 95).div_ceil(100) - 1];
         println!(
-            "PERF_WINDOW index={index} snapshots={} bytes={} largest_snapshot={}",
-            traffic.snapshots, traffic.bytes, traffic.largest_snapshot
+            "PERF_WINDOW index={index} snapshots={} bytes={} largest_snapshot={} p95_delay_ms={:.3} max_delay_ms={:.3} final_delay_ms={:.3}",
+            traffic.snapshots, traffic.bytes, traffic.largest_snapshot,
+            p95.as_secs_f64() * 1_000.0, delays.last().unwrap().as_secs_f64() * 1_000.0,
+            final_delay.as_secs_f64() * 1_000.0
         );
+    }
+    if !modern {
+        let legacy = disconnected.iter().filter(|(index, _)| *index < windows);
+        for &(_, pos) in legacy.clone() {
+            let mut conn = handle
+                .spawn(connect_window(
+                    Arc::clone(&hub),
+                    v1::Subscribe {
+                        after_pos: Some(pos),
+                        ..Default::default()
+                    },
+                ))
+                .await
+                .unwrap();
+            let snapshot = tokio::time::timeout(Duration::from_secs(5), conn.recv())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(snapshot.kind, kinds::SNAPSHOT);
+            let mut cards = Cards::new();
+            assert_eq!(replace_cards(&mut cards, snapshot), last_pos);
+            assert_eq!(titles(&cards), expected);
+            conn.close().await;
+        }
+        println!("PERF_LEGACY_RECONNECT recovered={}", legacy.count());
     }
     drop(tx);
     producer.await.unwrap();
@@ -278,4 +444,9 @@ async fn legacy_local_board_refresh() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     stop.send(()).unwrap();
     thread.join().unwrap();
+    assert!(
+        disconnected.is_empty(),
+        "{} windows disconnected under load",
+        disconnected.len()
+    );
 }
