@@ -1,9 +1,11 @@
 # 0152. Select a preview element and send feedback to an agent
-Status: Proposed
+Status: Accepted, option A, web first
 Date: 2026-12-04
 
-Not accepted. Nothing here may be built before the maintainer decides. The separate tool-discovery work below uses already accepted
-panel and preview contracts and does not depend on this proposal.
+Accepted: 2026-12-04. The maintainer replied "devam et" to the explicit approval question naming ADR-0152/A, the development-app
+selection integration and a web-first release. The concrete run-bound input schema still needs the explicit schema approval below;
+the desktop-preview decision is separate. Options B and C are not accepted. The tool-discovery work uses the existing panel and
+preview contracts and is independent of the inspector.
 
 Origin: the maintainer finds Preview hard to discover under a pane's **... > Show** and wants both easier access and a better browser
 workflow. Their chosen advanced feature is: select something on the page and tell an agent what to change.
@@ -157,9 +159,9 @@ Scoped areas for the frontend owner: `apps/web/src/components/Console.tsx`, `Hea
 `apps/web/src/phone/Phone.tsx`, EN/TR web locales and the matching focused tests/styles. Do not touch the 3D Office implementation.
 The new control names use the UI vocabulary. Screenshots cover dark/light themes, wide/narrow windows and keyboard focus.
 
-## Build order after a decision
+## Build order
 
-1. Accept or change the capture option and permission/data boundaries. Decide the existing desktop question separately.
+1. Option A and the permission/data boundaries are accepted. Decide the existing desktop question separately.
 2. Specify the versioned app bridge and data envelope, including exactly what is rejected; add no agent/terminal authority to it.
    Propose the run-bound input schema and obtain explicit schema approval before any schema or delivery implementation.
 3. Build the opt-in development inspector and selection UI with synthetic malicious app fixtures; no real accounts or credentials.
@@ -173,8 +175,8 @@ a target that closed or changed run; sending to a forbidden agent; selecting whi
 the ordinary preview sandbox, cookie partition, terminal input priority and signed-open checks. Hot-path/networking changes require
 benchmarks and independent review. No production code is part of this proposal.
 
-## Maintainer's decision requested
+## Decision record
 
-Accept A with the selection-only, opener-only bridge and reviewed ordinary agent input, or choose another capture option? The trade-off
-is explicit: A needs development-app setup; B targets broader automatic support with a larger transport and security change; C owns
-a browser on the node. No option is implied approved by the request for a better Preview.
+The maintainer accepted A after being shown the interaction concept and its development-app setup trade-off. The selection-only,
+opener-only bridge and reviewed feedback are the chosen direction. This acceptance does not choose HTML rewriting, a node-owned
+browser, the separate desktop option, or an unspecified wire schema. The concrete run-bound delivery schema is the next approval gate.
