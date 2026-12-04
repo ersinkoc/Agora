@@ -15,6 +15,8 @@ import { isBareName, machineFor, missingNote, shortBinary, trustCommand } from '
 import { LaunchSettings } from './LaunchSettings';
 import { AccountPick } from './AccountPick';
 import type { AccountRow } from '../net/accounts';
+import { SessionPick } from './SessionPick';
+import type { SessionRow } from '../net/sessions';
 import { recall, remember } from './launchMemory';
 import { anyAgent, pickKind, rememberKind, rememberedKind, type ReadyPreset } from '../readyAgent/presets';
 import { firstMessageFor, type FirstMessage } from '../readyAgent/instruction';
@@ -28,7 +30,9 @@ export function refusalWords(error: string, program: string | undefined): [strin
 }
 
 // ADR-0134 decision 4 (M3.10): `accounts`, the kind can start in one of the machine's accounts (none from an older machine).
-export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean }
+export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean;
+  // ADR-0154: the machine lists the kind's earlier conversations in a folder and starts a picked one.
+  sessions?: boolean }
 
 // The command a machine's owner runs once so the machine trusts this device (ADR-0020), with a Copy button: no hunting for it on another page.
 function TrustCommand({ command }: { command: string }) {
@@ -98,7 +102,7 @@ function presetSettings(preset: ReadyPreset, listed: readonly LaunchSettingChoic
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, loadAccounts, inspect, list, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
@@ -120,13 +124,17 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   loadKinds: (node: string) => Promise<KindChoice[]>;
   // ADR-0134 decision 4 (M3.10): a machine's accounts for a kind, for the owner's window only (absent elsewhere: no account row).
   loadAccounts?: (node: string, kind: string) => Promise<AccountRow[]>;
+  // ADR-0154: the kind's earlier conversations in the chosen folder (and account), for the owner's window only (absent: no list), and
+  // opening an agent of that machine that holds one ("Go to it").
+  loadSessions?: (node: string, path: string, kind: string, account: string) => Promise<SessionRow[]>;
+  onOpenAgent?: (node: string, agentId: string) => void;
   inspect: (node: string, path: string, createIdentity: boolean) => Promise<DirectoryInfo>;
   // ADR-0053: the sub-folders of a folder on the machine (empty path: its home folder). Missing, or refused by an older machine: the path is typed.
   list?: (node: string, path: string) => Promise<DirectoryListing>;
   // A failure is a Fluent message id, translated when rendered so an open form follows a language change.
   // `level` is the chosen kind's integration level as the machine listed it (3 ACP, 4 adapter: it has a conversation); it is not sent.
   // `launch.account`: an account id, or `none` (ADR-0134); absent, the machine's own choice as before.
-  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string }, first?: FirstMessage) => Promise<string | undefined>;
+  onStart: (node: string, info: DirectoryInfo, kind: string, separate: boolean, acceptIdentityChange: boolean, launch: { ids: string[]; confirmed: string[]; settings: [string, string][]; account?: string; session?: string }, first?: FirstMessage) => Promise<string | undefined>;
   onClose: () => void;
 }) {
   const online = machines.filter(m => m.online);
@@ -168,6 +176,21 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     loadAccounts(node, kind).then((rows) => { if (accountGen.current === gen) setAccounts(rows); }, () => { if (accountGen.current === gen) setAccounts('failed'); });
   };
   useEffect(loadAccountRows, [node, kind, kindTakesAccounts]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ADR-0154: the kind's earlier conversations in the chosen folder and account, and the one picked ('' a new conversation, as before).
+  const [sessions, setSessions] = useState<SessionRow[] | 'loading' | 'failed'>([]);
+  const [session, setSession] = useState('');
+  const sessionGen = useRef(0);
+  const [listedAt, setListedAt] = useState(0);
+  const kindTakesSessions = kinds !== 'loading' && kinds !== 'failed' && !!kinds.find((k) => k.kind === kind && k.installed)?.sessions;
+  const sessionFolder = info?.path ?? '';
+  const loadSessionRows = () => {
+    const gen = ++sessionGen.current;
+    setSession('');
+    if (!loadSessions || !kindTakesSessions || !sessionFolder) { setSessions([]); return; }
+    setSessions('loading');
+    loadSessions(node, sessionFolder, kind, account).then((rows) => { if (sessionGen.current === gen) { setListedAt(Date.now()); setSessions(rows); } }, () => { if (sessionGen.current === gen) setSessions('failed'); });
+  };
+  useEffect(loadSessionRows, [node, kind, kindTakesSessions, sessionFolder, account]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   // The folder picker: what the machine answered for the folder being looked at.
@@ -280,7 +303,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
     const gen = chooseGen.current;
     setBusy(true);
     try {
-      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending, ...(account && kindTakesAccounts ? { account } : {}) }, first);
+      const failure = await onStart(node, info, kind, separate, acceptIdentityChange, { ids: chosenIds(launch, offered), confirmed: confirmedIds(launch, offered), settings: sending, ...(account && kindTakesAccounts ? { account } : {}), ...(session && kindTakesSessions ? { session } : {}) }, first);
       if (chooseGen.current !== gen) return;
       if (!failure) { remember(node, kind, sending, takes); if (ready) rememberKind(ready.id, node, kind); }
       setError(failure);
@@ -415,6 +438,8 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
             </div>}
             {takes.length > 0 && <LaunchSettings settings={takes} chosen={chosen} onChange={setChosen} disabled={busy} />}
             {startable && kindTakesAccounts && loadAccounts && <AccountPick rows={accounts} value={account} onChange={setAccount} onRefresh={loadAccountRows} disabled={busy} />}
+            {startable && kindTakesSessions && loadSessions && <SessionPick rows={sessions} value={session} onChange={setSession} onRefresh={loadSessionRows} now={listedAt}
+              onOpen={onOpenAgent ? (agentId) => onOpenAgent(node, agentId) : undefined} disabled={busy} />}
             {offered.length > 0 && <div className="grid gap-2">
               <h2 className={H}>{t('start-how-it-acts')}</h2>
               {/* ADR-0059: "Ask before acting" is the default; picking an option that skips permissions only opens the confirmation below,

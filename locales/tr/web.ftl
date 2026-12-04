@@ -3342,6 +3342,21 @@ start-account-missing = O hesap artık bu makinede yok. Yeniden bakın ve başka
 start-account-no-isolation = Bu ajan bu makinede hesapları ayrı tutamıyor, bu yüzden yalnızca bu makinenin seçimiyle başlar.
 start-account-confined = Bu makinede ajanlar kısıtlı çalışıyor ve bu hesap burada kısıtlı bir ajana verilemiyor.
 start-account-refused = Ajan o hesapla başlatılmadı. Onun yerine başka hiçbir şey kullanılmadı.
+# ADR-0154: needs a native read.
+start-session = Konuşma
+start-session-new = Yeni konuşma
+start-session-loading = Bu klasördeki önceki konuşmalara bakılıyor…
+start-session-failed = Önceki konuşmalar listelenemedi. Yeni bir konuşma yine başlatılabilir.
+start-session-refresh = Yeniden bak
+start-session-untitled = Başlıksız konuşma
+start-session-open = Agora'da açık
+start-session-interrupted = Yeniden başlatmayla durdu
+start-session-recent-tag = Az önce yazıldı
+start-session-recent = Bu konuşmaya az önce yazıldı. Başka bir terminalde açık olabilir; aynı konuşmada iki program geçmişini karıştırabilir.
+start-session-go = Ona git
+start-session-not-found = O konuşma artık makinede bu klasörde değil. Hiçbir şey başlatılmadı; yeniden seçin.
+start-session-in-use = Bu makinedeki bir ajan o konuşmayı zaten açık tutuyor. Hiçbir şey başlatılmadı.
+start-session-unsupported = Bu makine henüz önceki bir konuşmayı sürdüremiyor. Oradaki Agora'yı güncelleyin ya da yeni bir konuşma başlatın.
 agent-account = Hesap: { $label }
 agent-account-unnamed = Bu makinenin bir hesabı
 

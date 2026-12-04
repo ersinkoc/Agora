@@ -1,5 +1,6 @@
 import type { PairingUi } from './components/Pairing';
 import type { AccountRow } from './net/accounts';
+import type { SessionRow } from './net/sessions';
 import type { Workspace } from './net/workspaces';
 import type { AgentTileModel } from './model';
 import type { MachineModel } from './net/view';
@@ -10,6 +11,13 @@ import type { QuotaObs } from './net/quota';
 export const demoAccounts: AccountRow[] = [
   { id: 'acct-0123456789abcdef', label: 'Work plan', status: 'ready', chosen: true },
   { id: 'acct-fedcba9876543210', label: 'Personal', status: 'needs-login', chosen: false },
+];
+// ADR-0154: the demo folder's earlier Claude Code conversations, for the start window's Conversation list.
+export const demoSessions = (now: number): SessionRow[] => [
+  { id: 'b6f0c1d2-1111-4a1b-8c1d-000000000001', title: 'Fix the login redirect after a password reset', startedAtMs: now - 3 * 3_600_000, updatedAtMs: now - 4 * 60_000, state: 'running', agentId: 'a1' },
+  { id: 'b6f0c1d2-1111-4a1b-8c1d-000000000002', title: 'Add tests for the session cookie expiry', startedAtMs: now - 900_000, updatedAtMs: now - 40_000, state: 'recent', agentId: '' },
+  { id: 'b6f0c1d2-1111-4a1b-8c1d-000000000003', title: 'Why does the rate limiter count OPTIONS requests?', startedAtMs: now - 26 * 3_600_000, updatedAtMs: now - 22 * 3_600_000, state: 'none', agentId: '' },
+  { id: 'b6f0c1d2-1111-4a1b-8c1d-000000000004', title: '', startedAtMs: now - 4 * 86_400_000, updatedAtMs: now - 3 * 86_400_000, state: 'none', agentId: '' },
 ];
 export const demoAgents: AgentTileModel[] = [
   { id: 'a1', workspaceRef: { node: 'laptop', id: 'login-fix' }, name: 'claude · amber', model: 'opus', effort: 'high', provider: 'anthropic', accent: 'var(--agent-amber)', machineId: 'laptop', machine: 'Laptop', workspace: 'login-fix', shared: true, state: 'needs-you', since: Date.now() - 8 * 60_000, reportedBy: 'agent', project: 'login-fix', projectId: 'demo-login', filesChanged: 4, preview: '> Allow editing src/auth.rs?\n  1. Yes   2. No' },
