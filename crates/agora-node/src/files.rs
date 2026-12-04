@@ -629,7 +629,7 @@ impl Files {
             root: self.root.clone(),
             seen: BTreeMap::new(),
         };
-        w.seen = w.scan();
+        w.seen = w.scan(MAX_ENTRIES);
         w
     }
 }
@@ -647,11 +647,12 @@ const SKIP_DIRS: &[&str] = &[".git"];
 const MAX_ENTRIES: usize = 50_000;
 
 impl Watcher {
-    fn scan(&self) -> BTreeMap<String, (SystemTime, u64)> {
+    fn scan(&self, max_entries: usize) -> BTreeMap<String, (SystemTime, u64)> {
         let mut out = BTreeMap::new();
         let mut stack = vec![self.root.clone()];
+        let mut remaining = max_entries;
         while let Some(dir) = stack.pop() {
-            if out.len() >= MAX_ENTRIES {
+            if remaining == 0 {
                 break;
             }
             // Through the folder's own handle, checked to be below the root: a folder found here can be a link by the time it
@@ -659,19 +660,17 @@ impl Watcher {
             // Stop the handle's enumeration at the budget; collecting a directory first defeats this bound.
             // As before, a failed directory scan does not stop watching other directories.
             let _ = visit_inside(&self.root, &dir, |_, item| {
+                remaining -= 1;
                 let path = dir.join(&item.name);
                 if item.is_dir {
                     if !SKIP_DIRS.iter().any(|s| item.name == *s) {
                         stack.push(path);
                     }
-                } else {
-                    let Ok(rel) = path.strip_prefix(&self.root).map(Path::to_path_buf) else {
-                        return ControlFlow::Continue(());
-                    };
+                } else if let Ok(rel) = path.strip_prefix(&self.root) {
                     let rel = rel.to_string_lossy().replace('\\', "/");
                     out.insert(rel, (item.modified, item.len));
                 }
-                if out.len() >= MAX_ENTRIES {
+                if remaining == 0 {
                     ControlFlow::Break(())
                 } else {
                     ControlFlow::Continue(())
@@ -684,7 +683,7 @@ impl Watcher {
     /// Paths (relative to the root, `/`-separated, sorted) that were added, changed, or removed since the
     /// previous call.
     pub fn poll(&mut self) -> Vec<String> {
-        let now = self.scan();
+        let now = self.scan(MAX_ENTRIES);
         let mut changed: Vec<String> = now
             .iter()
             .filter(|(p, v)| self.seen.get(*p) != Some(v))
@@ -1615,6 +1614,38 @@ mod tests {
         fs::remove_file(root.join("README.md")).unwrap();
         assert_eq!(w.poll(), vec!["README.md", "src/a.rs", "src/b.rs"]);
         assert!(w.poll().is_empty());
+    }
+
+    #[test]
+    fn watcher_counts_directories_toward_the_walk_limit() {
+        let root = tmp();
+        let folders = 12;
+        for i in 0..folders {
+            fs::create_dir(root.join(format!("folder-{i}"))).unwrap();
+        }
+        fs::create_dir(root.join("folder-0/nested")).unwrap();
+        fs::write(root.join("folder-0/nested/note.txt"), "hello").unwrap();
+        let watcher = Files::open(&root, 1024).unwrap().watch();
+        let at_root_bound = watcher.scan(folders);
+        let at_nested_bound = watcher.scan(folders + 1);
+        let with_room_for_file = watcher.scan(folders + 2);
+        fs::remove_dir_all(&root).unwrap();
+
+        assert!(
+            at_root_bound.is_empty(),
+            "root folders used the entire budget"
+        );
+        assert!(
+            at_nested_bound.is_empty(),
+            "the nested folder used the last slot"
+        );
+        assert_eq!(
+            with_room_for_file
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["folder-0/nested/note.txt"]
+        );
     }
 
     fn secret_setup() -> (PathBuf, PathBuf) {
