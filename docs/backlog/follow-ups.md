@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Claude Code's question menu loses "Needs you"** (t-1109, agent-182, 2026-12-04). While an `AskUserQuestion` menu was open,
+  `agora events --agent agent-182` read working→blocked (a hook) at 02:30:03, blocked→idle at 02:30:14 with the menu still open, and
+  idle→working after the answer. No rule in `claude-code.toml` knows the menu, and `prompt_box` (`^\s*❯`) reads its selected row
+  `❯ 1. …` as idle (`fixtures/claude-code/menu.screen` expects Idle too). Under ADR-0118 decision 4 that screen idle replaces the
+  hook's blocked after input (arrow keys) or `trust_ms`. To fix as manifest data: captured fixtures of the menu (and ExitPlanMode's
+  plan approval) expecting Blocked, and a `blocked` rule above `prompt_box`. A `PreToolUse` matcher for `AskUserQuestion` → blocked
+  would change decision 9's list (**decision**).
+
 - **Legacy local board refresh cost** (ADR-0125 Amendment A, t-803, 2026-12-04). Repeated local task upserts and removals can
   cause one full snapshot per older window per second. The hub groups removals in a bounded interval. A per-window byte budget
   or a longer interval may be needed when many older windows are open.
