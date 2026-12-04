@@ -263,6 +263,29 @@ pub(super) async fn handle_within(
             if (first.stream_id, first.kind) == (STREAM_COMMANDS, 0) {
                 return serve_node_query(conn, &state.hub, state.ca.as_ref(), &id, first).await;
             }
+            // ADR-0086 step 4: a standby's replication connection says so in its `Hello` (never with a certificate of the CA before a
+            // takeover: a standby follows only this hub's own).
+            if (first.stream_id, first.kind) == (STREAM_CONTROL, kinds::HELLO)
+                && v1::Hello::decode(first.payload.as_slice())
+                    .is_ok_and(|h| h.role == v1::Role::Standby as i32)
+            {
+                if id.from_previous_ca {
+                    return Err(ServeError::Protocol(
+                        Error::new(ErrorCode::HubStandbyNotAllowed)
+                            .with("node_id", id.node_id.as_str()),
+                    ));
+                }
+                return serve_replica(
+                    conn,
+                    first,
+                    &state.hub,
+                    &state.support,
+                    &id.node_id,
+                    &id.serial_hex,
+                    ReplicaTiming::default(),
+                )
+                .await;
+            }
             // Revoking a node ends its connection, not only its next one (checked inside the conversation, so it ends as any other).
             // While the connection is open, only a record that says "revoked" ends it: a store that cannot be read right now is
             // logged and the connection kept (#558 review), where the check at connect time above refuses on any doubt.

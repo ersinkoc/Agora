@@ -664,6 +664,10 @@ where
                     (stream, kind) if stream >= FIRST_DYNAMIC_STREAM => {
                         hub.router().relay_frame(node_id, stream, kind, f.payload);
                     }
+                    // ADR-0086 step 4: a replication frame belongs to a standby's own connection only, never to a node's link.
+                    (STREAM_EVENTS, kind) if kinds::is_replica(kind) => {
+                        return Err(invalid("kind"));
+                    }
                     // Unknown frames are ignored (newer peers may send more).
                     _ => {}
                 }

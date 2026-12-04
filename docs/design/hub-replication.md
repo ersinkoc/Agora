@@ -250,9 +250,36 @@ What they add:
 - **The first copy is larger and slower in proportion**: 8.8 s of work for a hub ten times blackview's (it was 5.1 s), still under the
   10 s proposed below, with less room; the transfer comes on top (about 13 s for 650 MB at 50 MB/s).
 - **The standby grant adds nothing measurable**: one hub event per owner's change.
-- **Still to measure, with step 4's code and drill** (nothing exists to measure yet): the stream's lag (median, p99), a machine's buffer
-  while acknowledgements wait for the standby, the hub's CPU and memory per standby, `standby.db` against `hub.db`, and the snapshot's
-  time on the wire.
+- **Still to measure, with step 4's code and drill:** a machine's buffer while acknowledgements wait for the standby, the hub's CPU and
+  memory per standby, `standby.db` against `hub.db`, and the snapshot's time on a real wire.
+
+**Measured with the hub's replication server (2026-12-04, t-947 slice 4b).** Blackview's live hub copied read only by SQLite's online
+backup into a private 0700 folder (deleted afterwards), as is (73 MB once migration 26 ran: 149,094 events, 328,058 audit rows) and with
+its events and audit rows made ten times as many (660 MB); `crates/agora-hub/tests/replication.rs`, release build, blackview at load 1.7.
+The lag and the check in-process (`server/replica/tests.rs` `stream_lag`, `check_cost`), a standby over an in-memory connection.
+
+| | blackview's hub | ten times that |
+|---|---|---|
+| A feed round (22 tables digested on the reader as their rows go by; a changed table read once more, whole) | 1.0 ms idle, no rows held; 1.5 ms after one change, which sends that table whole (`settings`, 265 KB) | 0.9 ms idle; 1.6 ms after one change |
+| The audit tails read from the start (the most rounds ever read) | 656,116 rows and links, 64 MB, 0.43 s | 6.56 M, 558 MB, 4.1–4.4 s |
+| The stream, read and encoded | 1.35 M events/s (17.6 MB) | 1.2–1.3 M events/s (181 MB) |
+| The snapshot, made from a reader | 0.76–0.85 s, 73 MB | 6.8–8.1 s, 658 MB |
+| The hub's writes meanwhile (a write every 2 ms on its own connection) | median 0.03 ms, p99 0.1–0.2 ms, slowest 10–23 ms (0.1–0.3 ms without a snapshot) | median 0.03–0.04 ms, p99 0.1–1.1 ms, slowest 57–61 ms (0.1–0.3 ms without) |
+| WAL growth while the snapshot's long read runs (from an emptied WAL) | 1.5–1.7 MB, all taken back by the next checkpoint | 4.1 MB, all taken back |
+| Stream lag, from stored on the hub to received by the standby | 30 events/s: median 25–26 ms, p99 51 ms; 2000 at once: median 54–56 ms, p99 107 ms (0.18 s for all) | |
+| The grant check (before every frame, at least every second) | 61 µs idle, 66–71 µs with a writer on the hub's connection without pause (slowest 0.3–1.1 ms); the hub's connection never taken | |
+
+What they say:
+- **Reading off the hub's connection was the change that mattered.** `backup_to` made its `VACUUM INTO` while holding the hub's
+  connection: a snapshot made that way would have stopped every write of the hub for 0.8 s at blackview's size and 7 s at ten times.
+  From a reader of its own, the hub's writes go on at their usual median; the slowest ones during a snapshot (10–60 ms) are the disk
+  shared with the copy being written, and come only when a standby needs a snapshot (a new standby, or one whose copy cannot be
+  continued).
+- **A feed round stays near a millisecond** at both sizes, as section 10 expected once `audit` and `audit_chain` go by their tail.
+  `settings` is the largest table it sends whole (265 KB), on any change of a setting.
+- **The lag is the 50 ms look for new events plus sending**: 26 ms at the median at blackview's peak rate, well inside the 5 s of
+  Amendment B, change 3.
+- **The long read costs only WAL space while it runs** (a few MB at ten times blackview's size, taken back by the next checkpoint).
 
 **Proposed numbers for ADR-0086 section 2**, in Amendment B (Proposed) so the maintainer decides them with decisions 1 and 4; the
 Accepted section stays as it is until then:

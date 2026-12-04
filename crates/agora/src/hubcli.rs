@@ -33,6 +33,7 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0086 Amendment B (t-947): the owner's standby grants (`StandbyGrantDraft`, `StandbyGrantSet`).
     agora_protocol::handshake::HUB_STANDBY_V1,
+    agora_protocol::handshake::HUB_REPLICA_V1,
     "terminal.raw",
     "workspace.directory",
     "directory.list",
@@ -304,6 +305,11 @@ pub fn hub_run(say: &Say, o: &Opts) -> ExitCode {
         load_or_create_token(&dir.join("token"))?;
         let has_web = web_assets(o).is_some();
         let store = SqliteStore::open(&dir.join("hub.db")).map_err(|e| e.to_string())?;
+        // ADR-0086 step 4: the folder a standby's snapshot is made in, private like the hub's own (0700, an owner-only ACL), cleared of
+        // what a hub that stopped while sending one left, before any standby is served.
+        agora_platform::ensure_private_dir(&dir.join("replica"))
+            .map_err(|e| format!("{}: {e}", dir.join("replica").display()))?;
+        agora_hub::replica::clear_snapshots(&dir.join("hub.db")).map_err(|e| e.to_string())?;
         let hub = Arc::new(Hub::open(store).map_err(|e| e.to_string())?);
         // ADR-0086 step 3: where a hub that steps down keeps its database (`superseded-<epoch>.db`).
         hub.set_hub_dir(dir.clone());

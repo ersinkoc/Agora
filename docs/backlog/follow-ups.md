@@ -305,6 +305,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
     worktree `git_dirs` cannot verify (a moved worktree with a stale back-pointer), or a Git folder with links inside (an old `repo`
     layout) is no longer read by the node at all: no changes, no log or status, and it cannot be added as a project
     (`discover_checkout` says it is not a repository). Allowing a verified superproject path for submodules would bring that case back.
+- t-947 4b (replication): the table feed sends `settings` whole on any change (265 KB on blackview), and busy keys (task pickup outcomes,
+  dispatch provenance, owed board notices) can change every 5 s round: up to about 53 KB/s to each standby on a busy hub. Sending only
+  the changed keys needs a later schema item (an additive field or a new message meaning "replace only these keys"; today a
+  non-append `ReplicaTable` replaces the whole table), with a digest per key prefix.
 
 ## Windows (**win**)
 

@@ -1,0 +1,917 @@
+use super::*;
+use crate::replica::tests::{enrol, grant, hub_with_standby, mark, step_down, Scratch};
+use crate::replica::TableDigest;
+use agora_protocol::v1::event::Body;
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use tokio::io::DuplexStream;
+
+fn support() -> Support {
+    Support {
+        generations: vec![1],
+        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        required: vec![],
+    }
+}
+
+fn quick() -> ReplicaTiming {
+    ReplicaTiming {
+        silence: Duration::from_secs(3),
+        stall: Duration::from_secs(30),
+        feed: Duration::from_millis(200),
+        recheck: Duration::from_millis(100),
+    }
+}
+
+/// A standby's end of the conversation: everything it received is kept, so the test can look for what must never be in it.
+struct Standby {
+    conn: Conn<DuplexStream>,
+    serving: tokio::task::JoinHandle<Result<(), ServeError>>,
+    seen: Vec<u8>,
+}
+
+async fn connect(hub: &Arc<Hub>, timing: ReplicaTiming) -> Standby {
+    connect_as(hub, "laptop", "s-1", timing).await
+}
+
+async fn connect_as(
+    hub: &Arc<Hub>,
+    node: &'static str,
+    serial: &'static str,
+    timing: ReplicaTiming,
+) -> Standby {
+    let (client, server) = tokio::io::duplex(4 << 20);
+    let hub = Arc::clone(hub);
+    let serving = tokio::spawn(async move {
+        let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+        let first = conn.recv().await.unwrap().unwrap();
+        serve_replica(conn, first, &hub, &support(), node, serial, timing).await
+    });
+    let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+        .await
+        .unwrap();
+    let hello = v1::Hello {
+        role: v1::Role::Standby as i32,
+        protocol_generations: vec![1],
+        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        ..Default::default()
+    };
+    conn.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+        .await
+        .unwrap();
+    let f = tokio::time::timeout(Duration::from_secs(3), conn.recv())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.kind, kinds::WELCOME);
+    let welcome = v1::Welcome::decode(f.payload.as_slice()).unwrap();
+    assert!(welcome
+        .capabilities
+        .contains(&agora_protocol::handshake::HUB_REPLICA_V1.to_string()));
+    Standby {
+        conn,
+        serving,
+        seen: Vec::new(),
+    }
+}
+
+impl Standby {
+    async fn ask(&mut self, hello: v1::ReplicaHello) {
+        self.conn
+            .send(&frame(
+                STREAM_EVENTS,
+                kinds::REPLICA_HELLO,
+                hello.encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+    }
+
+    async fn ack(&mut self, ack: v1::ReplicaAck) {
+        self.conn
+            .send(&frame(
+                STREAM_EVENTS,
+                kinds::REPLICA_ACK,
+                ack.encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+    }
+
+    /// The next frame from the hub, or `None` once it closed the connection (within `within`).
+    async fn next_within(&mut self, within: Duration) -> Option<Frame> {
+        let f = tokio::time::timeout(within, self.conn.recv())
+            .await
+            .expect("the hub said nothing in time")
+            .ok()
+            .flatten()?;
+        self.seen.extend_from_slice(&f.payload);
+        Some(f)
+    }
+
+    async fn next(&mut self) -> Option<Frame> {
+        self.next_within(Duration::from_secs(3)).await
+    }
+
+    /// Frames until one of `kind` (others are kept in `seen` and returned).
+    async fn until(&mut self, kind: u8) -> (Frame, Vec<Frame>) {
+        let mut before = Vec::new();
+        loop {
+            let f = self.next().await.expect("open");
+            if f.kind == kind {
+                return (f, before);
+            }
+            before.push(f);
+        }
+    }
+
+    /// The snapshot after a `ReplicaWelcome` with `snapshot`: the whole file, checked against its size and SHA-256, written to `dir`.
+    async fn snapshot(&mut self, dir: &Path) -> PathBuf {
+        let mut file = Vec::new();
+        loop {
+            let f = self.next().await.expect("a chunk");
+            assert_eq!(
+                (f.stream_id, f.kind),
+                (STREAM_EVENTS, kinds::REPLICA_SNAPSHOT_CHUNK)
+            );
+            let c = v1::ReplicaSnapshotChunk::decode(f.payload.as_slice()).unwrap();
+            assert_eq!(c.offset, file.len() as u64);
+            file.extend_from_slice(&c.bytes);
+            if c.last {
+                assert_eq!(c.size, file.len() as u64);
+                assert_eq!(c.sha256, Sha256::digest(&file).to_vec());
+                break;
+            }
+        }
+        let path = dir.join("standby.db");
+        std::fs::write(&path, &file).unwrap();
+        path
+    }
+
+    /// Leaves as a standby that went away does: the conversation ends by its own path and joins its producer (an aborted task would
+    /// leave the producer running on).
+    async fn end(self) {
+        drop(self.conn);
+        let _ = tokio::time::timeout(Duration::from_secs(10), self.serving).await;
+    }
+
+    fn holds(&self, needle: &[u8]) -> bool {
+        self.seen.windows(needle.len()).any(|w| w == needle)
+    }
+}
+
+fn welcome_of(f: &Frame) -> v1::ReplicaWelcome {
+    assert_eq!(
+        (f.stream_id, f.kind),
+        (STREAM_EVENTS, kinds::REPLICA_WELCOME)
+    );
+    v1::ReplicaWelcome::decode(f.payload.as_slice()).unwrap()
+}
+
+fn cold() -> v1::ReplicaHello {
+    v1::ReplicaHello {
+        schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+        ..Default::default()
+    }
+}
+
+fn max_of(db: &Path, sql: &str) -> u64 {
+    let conn = crate::store::open_reader(db).unwrap();
+    let v: Option<i64> = conn.query_row(sql, [], |r| r.get(0)).unwrap();
+    v.map_or(0, |v| u64::try_from(v).unwrap())
+}
+
+fn audit_rows(hub: &Hub) -> Vec<(String, String, String)> {
+    crate::audit::Audit::new(hub.store())
+        .list(0, None, 100)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.action, r.node, r.outcome))
+        .collect()
+}
+
+fn online(node: &str) -> Body {
+    Body::NodeOnline(v1::NodeOnline {
+        node_id: node.into(),
+        hostname: node.into(),
+        ..Default::default()
+    })
+}
+
+/// A cold standby gets a snapshot, then each new event, then a table that changed (whole, its digest what the standby computes over
+/// the rows it got), then new audit rows and links by their tail; nothing from the hub's folder or its unexported tables ever crosses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cold_standby_gets_a_snapshot_then_the_stream_the_tables_and_the_tails() {
+    let dir = Scratch::new("cold");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let markers = mark(&hub, &dir.0);
+    let hub = Arc::new(hub);
+    let mut s = connect(&hub, quick()).await;
+    s.ask(cold()).await;
+    let w = welcome_of(&s.next().await.unwrap());
+    assert!(w.snapshot);
+    assert_eq!(
+        (w.group_id.as_str(), w.epoch),
+        (hub.group_id().unwrap().as_str(), hub.hub_epoch())
+    );
+    let copy = s.snapshot(&dir.0).await;
+    crate::store::verify(&copy).unwrap();
+    let pos = max_of(&copy, "SELECT MAX(pos) FROM events");
+    assert_eq!(pos, w.last_pos);
+    s.ack(v1::ReplicaAck {
+        pos,
+        feed_seq: 0,
+        audit_id: max_of(&copy, "SELECT MAX(id) FROM audit"),
+        chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
+    })
+    .await;
+
+    // A new event: it comes next, at the next position, with its producer, number and time as stored.
+    hub.emit_for_test(online("build"), 77).unwrap();
+    let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+    let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+    assert_eq!(events.events.len(), 1);
+    let e = &events.events[0];
+    assert_eq!(e.pos, pos + 1);
+    assert_eq!(e.event.as_ref().unwrap().at_ms, 77);
+
+    // A changed table: whole, with a digest the standby can check.
+    hub.store()
+        .lock()
+        .unwrap()
+        .execute(
+            "INSERT INTO settings (key, value) VALUES ('test.replica', X'01')",
+            [],
+        )
+        .unwrap();
+    let table = loop {
+        let (f, _) = s.until(kinds::REPLICA_TABLE).await;
+        let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+        if t.name == "settings" {
+            break t;
+        }
+    };
+    assert!(!table.append && table.last && table.feed_seq >= 1);
+    let mut d = TableDigest::new("settings", &table.columns);
+    for r in &table.rows {
+        d.row(&r.cells);
+    }
+    assert_eq!(d.finish(), table.digest);
+    assert!(s.holds(b"test.replica"));
+
+    // New audit rows and their links: by their tail.
+    let audit = crate::audit::Audit::new(hub.store());
+    let id = audit
+        .record(500, "owner", "x.replicated", "laptop", "sent")
+        .unwrap();
+    audit.finish(id, "ok").unwrap();
+    let mut names = Vec::new();
+    while names.len() < 2 {
+        let (f, _) = s.until(kinds::REPLICA_TABLE).await;
+        let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+        if t.append {
+            assert!(t.digest.is_empty());
+            names.push(t.name);
+        }
+    }
+    assert_eq!(names, vec!["audit".to_string(), "audit_chain".to_string()]);
+    assert!(s.holds(b"x.replicated"));
+
+    for needle in &markers.absent {
+        assert!(
+            !s.holds(needle),
+            "{} crossed",
+            String::from_utf8_lossy(needle)
+        );
+    }
+    for needle in &markers.present {
+        assert!(
+            s.holds(needle),
+            "{} did not cross",
+            String::from_utf8_lossy(needle)
+        );
+    }
+    s.end().await;
+}
+
+/// A standby that holds a copy of this group, under this epoch, continues from its position with no snapshot; one ahead of the log, of
+/// another group or of an older epoch gets a snapshot; one of another schema is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_continues_only_when_it_can() {
+    let dir = Scratch::new("continue");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let group = hub.group_id().unwrap();
+    let epoch = hub.hub_epoch();
+    let at = max_of(&dir.0.join("hub.db"), "SELECT MAX(pos) FROM events");
+    for n in ["a", "b", "c"] {
+        hub.emit_for_test(online(n), 5).unwrap();
+    }
+    let mut s = connect(&hub, quick()).await;
+    s.ask(v1::ReplicaHello {
+        group_id: group.clone(),
+        epoch,
+        after_pos: at,
+        ..cold()
+    })
+    .await;
+    let w = welcome_of(&s.next().await.unwrap());
+    assert!(!w.snapshot);
+    assert_eq!(w.last_pos, at + 3);
+    let mut got = Vec::new();
+    while got.len() < 3 {
+        let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+        got.extend(
+            v1::ReplicaEvents::decode(f.payload.as_slice())
+                .unwrap()
+                .events
+                .into_iter()
+                .map(|e| e.pos),
+        );
+    }
+    assert_eq!(got, vec![at + 1, at + 2, at + 3]);
+    s.end().await;
+
+    for hello in [
+        v1::ReplicaHello {
+            group_id: group.clone(),
+            epoch,
+            after_pos: at + 99,
+            ..cold()
+        },
+        v1::ReplicaHello {
+            group_id: "f".repeat(32),
+            epoch,
+            after_pos: at,
+            ..cold()
+        },
+        v1::ReplicaHello {
+            group_id: group.clone(),
+            epoch: epoch + 1,
+            after_pos: at,
+            ..cold()
+        },
+        v1::ReplicaHello {
+            group_id: group.clone(),
+            epoch,
+            after_pos: at,
+            audit_after_id: 1 << 40,
+            ..cold()
+        },
+        v1::ReplicaHello {
+            group_id: group.clone(),
+            epoch,
+            after_pos: at,
+            chain_after_seq: 1 << 40,
+            ..cold()
+        },
+    ] {
+        let mut s = connect(&hub, quick()).await;
+        s.ask(hello).await;
+        assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+        s.end().await;
+    }
+
+    let mut s = connect(&hub, quick()).await;
+    s.ask(v1::ReplicaHello {
+        schema_version: 25,
+        ..cold()
+    })
+    .await;
+    let f = s.next().await.unwrap();
+    assert_eq!(f.kind, kinds::REPLICA_REFUSED);
+    let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
+    assert_eq!(r.error.unwrap().code, "hub.standby_schema");
+    assert!(s.next().await.is_none(), "the connection ends");
+}
+
+/// A grant that stops being in force mid-stream ends it within the recheck, not at the next feed round: withdrawn (with the signed
+/// withdrawal), its signer removed, the machine revoked; each refusal is audited. A machine with no grant is refused at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_stream_ends_soon_after_the_grant_stops_being_in_force() {
+    for case in [
+        "withdrawn",
+        "signer removed",
+        "machine revoked",
+        "never allowed",
+    ] {
+        let dir = Scratch::new("refused");
+        let (hub, owner) = hub_with_standby(&dir.0);
+        if case == "never allowed" {
+            grant(&hub, &owner, "laptop", false, 15);
+        }
+        let hub = Arc::new(hub);
+        let timing = ReplicaTiming {
+            feed: Duration::from_secs(30),
+            ..quick()
+        };
+        let mut s = connect(&hub, timing).await;
+        s.ask(cold()).await;
+        let first = s.next().await.unwrap();
+        if case != "never allowed" {
+            assert!(welcome_of(&first).snapshot, "{case}");
+            s.snapshot(&dir.0).await;
+            let at = std::time::Instant::now();
+            match case {
+                "withdrawn" => grant(&hub, &owner, "laptop", false, 20),
+                "signer removed" => {
+                    hub.store()
+                        .lock()
+                        .unwrap()
+                        .execute(
+                            "UPDATE user_devices SET revoked_ms = 50 WHERE device_id = 'browser-1'",
+                            [],
+                        )
+                        .unwrap();
+                }
+                _ => {
+                    hub.store()
+                        .lock()
+                        .unwrap()
+                        .execute(
+                            "UPDATE devices SET revoked_ms = 50 WHERE serial = 's-1'",
+                            [],
+                        )
+                        .unwrap();
+                }
+            }
+            let (f, _) = s.until(kinds::REPLICA_REFUSED).await;
+            assert!(
+                at.elapsed() < Duration::from_secs(2),
+                "{case}: {:?}",
+                at.elapsed()
+            );
+            let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
+            assert_eq!(r.error.unwrap().code, "hub.standby_not_allowed", "{case}");
+            assert_eq!(r.withdrawal.is_some(), case == "withdrawn", "{case}");
+            if let Some(w) = r.withdrawal {
+                assert!(!w.allowed && w.serial == 2);
+            }
+        } else {
+            assert_eq!(first.kind, kinds::REPLICA_REFUSED);
+            let r = v1::ReplicaRefused::decode(first.payload.as_slice()).unwrap();
+            assert!(r.withdrawal.is_some_and(|w| !w.allowed));
+        }
+        assert!(s.next().await.is_none(), "{case}: the connection ends");
+        let rows = audit_rows(&hub);
+        assert!(
+            rows.iter().any(
+                |(a, n, o)| a == "standby.refused[code=hub.standby_not_allowed]"
+                    && n == "laptop"
+                    && o == "hub.standby_not_allowed"
+            ),
+            "{case}: {rows:?}"
+        );
+    }
+}
+
+/// A standby that acknowledges nothing while data waits for it is detached after the stall deadline, and audited; one that
+/// acknowledges what it got stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_standby_that_stalls_is_detached_and_one_that_acknowledges_stays() {
+    let dir = Scratch::new("stall");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        stall: Duration::from_millis(600),
+        feed: Duration::from_secs(30),
+        ..quick()
+    };
+    // Acknowledges: still served after more than twice the deadline.
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let ack = v1::ReplicaAck {
+        pos: max_of(&copy, "SELECT MAX(pos) FROM events"),
+        feed_seq: 0,
+        audit_id: max_of(&copy, "SELECT MAX(id) FROM audit"),
+        chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
+    };
+    s.ack(ack).await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    s.conn
+        .send(&frame(STREAM_CONTROL, kinds::PING, b"p".to_vec()))
+        .await
+        .unwrap();
+    let (pong, _) = s.until(kinds::PONG).await;
+    assert_eq!(pong.payload, b"p");
+    assert!(!s.serving.is_finished());
+    s.end().await;
+    std::fs::remove_file(copy).unwrap();
+
+    // Says nothing after the snapshot: detached.
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    s.snapshot(&dir.0).await;
+    let at = std::time::Instant::now();
+    loop {
+        if s.next_within(Duration::from_secs(3)).await.is_none() {
+            break;
+        }
+    }
+    assert!(
+        at.elapsed() >= Duration::from_millis(500),
+        "{:?}",
+        at.elapsed()
+    );
+    assert!(s.serving.await.unwrap().is_ok());
+    assert!(audit_rows(&hub)
+        .iter()
+        .any(|(a, n, _)| a == "standby.detached" && n == "laptop"));
+}
+
+/// A replication frame on a node's link or a window's connection ends it (`protocol.invalid_message`): it belongs to a standby's own
+/// connection only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replication_frame_elsewhere_ends_the_connection() {
+    let hub = Arc::new(Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap());
+    for kind in [
+        kinds::REPLICA_HELLO,
+        kinds::REPLICA_EVENTS,
+        kinds::REPLICA_ACK,
+    ] {
+        // A node's link (each its own machine).
+        let node_id: &'static str = match kind {
+            kinds::REPLICA_HELLO => "n10",
+            kinds::REPLICA_EVENTS => "n13",
+            _ => "n16",
+        };
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let serving = Arc::clone(&hub);
+        let link = tokio::spawn(async move {
+            let (conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            serve_node(
+                conn,
+                node_id,
+                &serving,
+                &Support {
+                    capabilities: vec![],
+                    ..support()
+                },
+            )
+            .await
+        });
+        let mut node = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let hello = v1::Hello {
+            role: v1::Role::Node as i32,
+            protocol_generations: vec![1],
+            ..Default::default()
+        };
+        node.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+            .await
+            .unwrap();
+        node.recv().await.unwrap().unwrap();
+        node.send(&frame(STREAM_CONTROL, kinds::RESUME, Vec::new()))
+            .await
+            .unwrap();
+        node.recv().await.unwrap().unwrap();
+        node.send(&frame(STREAM_EVENTS, kind, Vec::new()))
+            .await
+            .unwrap();
+        // Gone at once, so the hub's close does not wait for an answer (its `close_with` waits up to 5 s for one).
+        drop(node);
+        let ended = tokio::time::timeout(Duration::from_secs(3), link)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&ended, Err(ServeError::Protocol(e)) if e.code == ErrorCode::ProtocolInvalidMessage),
+            "node link, kind {kind}: {ended:?}"
+        );
+
+        // A window.
+        let (client, server) = tokio::io::duplex(1 << 20);
+        let serving = Arc::clone(&hub);
+        let window = tokio::spawn(async move {
+            let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+            let first = conn.recv().await.unwrap().unwrap();
+            serve_client(conn, &serving, first).await
+        });
+        let mut c = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        c.send(&frame(
+            STREAM_EVENTS,
+            kinds::SUBSCRIBE,
+            v1::Subscribe::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::WELCOME);
+        c.send(&frame(STREAM_EVENTS, kind, Vec::new()))
+            .await
+            .unwrap();
+        // Read on (the snapshot, then the hub's close, which reading answers) until the hub ends the connection.
+        while let Ok(Ok(Some(_))) = tokio::time::timeout(Duration::from_secs(3), c.recv()).await {}
+        let ended = tokio::time::timeout(Duration::from_secs(3), window)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            matches!(&ended, Err(ServeError::Protocol(e)) if e.code == ErrorCode::ProtocolInvalidMessage),
+            "window, kind {kind}: {ended:?}"
+        );
+    }
+}
+
+fn refused_code(f: &Frame) -> (String, Option<v1::StandbyGrant>) {
+    assert_eq!(f.kind, kinds::REPLICA_REFUSED);
+    let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
+    (r.error.unwrap().code, r.withdrawal)
+}
+
+/// A hub that steps down while a standby is connected stops serving it within the recheck (agent-113's review), and refuses the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_that_steps_down_stops_serving_its_standby() {
+    let dir = Scratch::new("superseded");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(30),
+        ..quick()
+    };
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+    s.snapshot(&dir.0).await;
+    let at = Instant::now();
+    step_down(&hub, &owner);
+    let (f, _) = s.until(kinds::REPLICA_REFUSED).await;
+    assert!(at.elapsed() < Duration::from_secs(2), "{:?}", at.elapsed());
+    assert_eq!(refused_code(&f).0, "hub.superseded");
+    assert!(s.next().await.is_none());
+}
+
+/// One conversation per machine and at most four in all (agent-113's review): a second for the same machine, or a fifth machine, is
+/// refused (`rate.limited` with the limit) before any thread or reader is made; a place is given back when its conversation ends. A
+/// machine refused again and again is audited once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn standbys_are_one_per_machine_and_four_in_all() {
+    let dir = Scratch::new("slots");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    let names: [(&'static str, &'static str); 4] = [
+        ("m1", "s-m1"),
+        ("m2", "s-m2"),
+        ("m3", "s-m3"),
+        ("m4", "s-m4"),
+    ];
+    for (i, (node, serial)) in names.iter().enumerate() {
+        enrol(hub.store(), node, serial, 1);
+        grant(&hub, &owner, node, true, 20 + i as u64);
+    }
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(30),
+        ..quick()
+    };
+    let mut first = connect(&hub, timing).await;
+    first.ask(cold()).await;
+    welcome_of(&first.next().await.unwrap());
+    for _ in 0..2 {
+        let mut again = connect(&hub, timing).await;
+        again.ask(cold()).await;
+        let f = again.next().await.unwrap();
+        assert_eq!(refused_code(&f).0, "rate.limited");
+        assert!(again.next().await.is_none());
+    }
+    let mut held = Vec::new();
+    for (node, serial) in &names[..3] {
+        let mut s = connect_as(&hub, node, serial, timing).await;
+        s.ask(cold()).await;
+        welcome_of(&s.next().await.unwrap());
+        held.push(s);
+    }
+    let (node, serial) = names[3];
+    let mut fifth = connect_as(&hub, node, serial, timing).await;
+    fifth.ask(cold()).await;
+    let f = fifth.next().await.unwrap();
+    assert_eq!(refused_code(&f).0, "rate.limited");
+    let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
+    assert_eq!(
+        r.error.unwrap().params["limit"].value,
+        Some(v1::param_value::Value::Int(4))
+    );
+    assert!(fifth.next().await.is_none());
+    // One leaves: the fifth machine is served.
+    held.pop().unwrap().end().await;
+    let mut fifth = connect_as(&hub, node, serial, timing).await;
+    fifth.ask(cold()).await;
+    assert!(welcome_of(&fifth.next().await.unwrap()).snapshot);
+    let rows = audit_rows(&hub);
+    let refused: Vec<_> = rows
+        .iter()
+        .filter(|(a, n, _)| a == "standby.refused[code=rate.limited]" && n == "laptop")
+        .collect();
+    assert_eq!(refused.len(), 1, "audited once: {rows:?}");
+    fifth.end().await;
+    first.end().await;
+    for s in held {
+        s.end().await;
+    }
+}
+
+/// The position of the newest `StandbyGrantChanged` in the hub's log (a withdrawal's own event).
+fn grant_change_pos(db: &Path) -> u64 {
+    let conn = crate::store::open_reader(db).unwrap();
+    let mut st = conn
+        .prepare("SELECT pos, payload FROM events ORDER BY pos DESC")
+        .unwrap();
+    let mut rows = st.query([]).unwrap();
+    while let Some(r) = rows.next().unwrap() {
+        let payload: Vec<u8> = r.get(1).unwrap();
+        if matches!(
+            v1::Event::decode(payload.as_slice()).map(|e| e.body),
+            Ok(Some(Body::StandbyGrantChanged(_)))
+        ) {
+            return u64::try_from(r.get::<_, i64>(0).unwrap()).unwrap();
+        }
+    }
+    panic!("no grant change");
+}
+
+/// After a cutoff little is handed over (agent-113's review): with events stored without pause and the standby reading slowly, nothing
+/// stored after the withdrawal reaches the standby but at most one frame (checked in the moment between the withdrawal's commit and the
+/// hub's view taking it); frames handed over before the cutoff may still be on their way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn little_leaves_after_a_cutoff() {
+    let dir = Scratch::new("cutoff");
+    let (hub, owner) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(30),
+        ..quick()
+    };
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    s.snapshot(&dir.0).await;
+    let stop = Arc::new(AtomicBool::new(false));
+    let emitter = {
+        let (hub, stop) = (Arc::clone(&hub), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut i = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                hub.emit_for_test(online(&format!("e{}", i % 50)), i)
+                    .unwrap();
+                i += 1;
+            }
+        })
+    };
+    for _ in 0..5 {
+        let (_, _) = s.until(kinds::REPLICA_EVENTS).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    grant(&hub, &owner, "laptop", false, 99);
+    let cutoff = grant_change_pos(&dir.0.join("hub.db"));
+    let mut after = 0;
+    loop {
+        let f = s.next().await.expect("open until the refusal");
+        if f.kind == kinds::REPLICA_REFUSED {
+            break;
+        }
+        let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+        if events.events.iter().any(|e| e.pos > cutoff) {
+            after += 1;
+        }
+    }
+    stop.store(true, Ordering::SeqCst);
+    emitter.join().unwrap();
+    assert!(
+        after <= 1,
+        "{after} frames with events stored after the withdrawal"
+    );
+}
+
+/// The grant check itself, measured (it runs before every batch and at least every second): on the reader, never the hub's
+/// connection; idle, and while a writer keeps writing on the hub's connection. Run by hand:
+/// `cargo test --release -p agora-hub --lib server::replica::tests::check_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn check_cost() {
+    let dir = Scratch::new("check-cost");
+    let (hub, _) = hub_with_standby(&dir.0);
+    for i in 0..50 {
+        enrol(hub.store(), &format!("m{i}"), &format!("s-m{i}"), 1);
+    }
+    let hub = Arc::new(hub);
+    let reader = crate::store::open_reader(&dir.0.join("hub.db")).unwrap();
+    let measure = |label: &str| {
+        let mut best = f64::MAX;
+        let mut worst = Duration::ZERO;
+        for _ in 0..8 {
+            let t = Instant::now();
+            for _ in 0..2000 {
+                let one = Instant::now();
+                let kept = hub.standby_kept("laptop");
+                assert_eq!(
+                    crate::replica::served(&reader, kept.as_ref(), "laptop", "s-1", now_ms())
+                        .unwrap(),
+                    crate::replica::Served::Yes
+                );
+                worst = worst.max(one.elapsed());
+            }
+            best = best.min(t.elapsed().as_secs_f64() / 2000.0 * 1e6);
+        }
+        println!(
+            "REPLICA_CHECK_COST {label}: best of 8 x 2000 {best:.1} us per check, slowest one {:.2} ms (reader; the hub's connection not taken)",
+            worst.as_secs_f64() * 1e3
+        );
+    };
+    measure("idle hub");
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer = {
+        let (hub, stop) = (Arc::clone(&hub), Arc::clone(&stop));
+        std::thread::spawn(move || {
+            let mut n = 0u64;
+            while !stop.load(Ordering::SeqCst) {
+                crate::store::EventStore::set_setting(
+                    hub.store(),
+                    "measure.busy",
+                    &n.to_be_bytes(),
+                )
+                .unwrap();
+                n += 1;
+            }
+            n
+        })
+    };
+    measure("busy hub (a writer on the hub's connection without pause)");
+    stop.store(true, Ordering::SeqCst);
+    let writes = writer.join().unwrap();
+    println!("REPLICA_CHECK_COST the writer made {writes} writes meanwhile");
+}
+
+/// The stream's lag: from an event stored on the hub to the standby holding it, at blackview's peak rate (30 events a second for 10 s)
+/// and as fast as the hub stores them (2000 at once). Run by hand:
+/// `cargo test --release -p agora-hub --lib server::replica::tests::stream_lag -- --ignored --nocapture`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore]
+async fn stream_lag() {
+    let dir = Scratch::new("lag");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let timing = ReplicaTiming {
+        feed: Duration::from_secs(3600),
+        ..ReplicaTiming::default()
+    };
+    let mut s = connect(&hub, timing).await;
+    s.ask(cold()).await;
+    welcome_of(&s.next().await.unwrap());
+    let copy = s.snapshot(&dir.0).await;
+    let mut acked = v1::ReplicaAck {
+        pos: max_of(&copy, "SELECT MAX(pos) FROM events"),
+        feed_seq: 0,
+        audit_id: max_of(&copy, "SELECT MAX(id) FROM audit"),
+        chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
+    };
+    s.ack(acked).await;
+    for (label, count, every) in [
+        ("30/s for 10 s", 300u64, Duration::from_millis(33)),
+        ("2000 at once", 2000, Duration::ZERO),
+    ] {
+        let sent: Arc<std::sync::Mutex<Vec<Instant>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let emitter = {
+            let (hub, sent) = (Arc::clone(&hub), Arc::clone(&sent));
+            std::thread::spawn(move || {
+                for i in 0..count {
+                    sent.lock().unwrap().push(Instant::now());
+                    hub.emit_for_test(online(&format!("m{i}")), i).unwrap();
+                    if !every.is_zero() {
+                        std::thread::sleep(every);
+                    }
+                }
+            })
+        };
+        let start = Instant::now();
+        let mut lags = Vec::new();
+        while (lags.len() as u64) < count {
+            let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+            let got = Instant::now();
+            let events = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+            for e in &events.events {
+                let i = usize::try_from(e.event.as_ref().unwrap().at_ms).unwrap();
+                let at = sent.lock().unwrap()[i];
+                lags.push(got.duration_since(at).as_secs_f64() * 1e3);
+                acked.pos = e.pos;
+            }
+            s.ack(acked).await;
+        }
+        let total = start.elapsed().as_secs_f64();
+        emitter.join().unwrap();
+        lags.sort_by(f64::total_cmp);
+        let at = |q: f64| lags[((lags.len() - 1) as f64 * q) as usize];
+        println!(
+            "REPLICA_LAG {label}: {} events in {total:.2} s, lag median {:.1} ms, p99 {:.1} ms, max {:.1} ms",
+            lags.len(),
+            at(0.5),
+            at(0.99),
+            at(1.0)
+        );
+    }
+    s.end().await;
+}

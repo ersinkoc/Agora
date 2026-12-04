@@ -39,6 +39,7 @@ mod commands;
 mod github_prepare;
 mod node;
 mod node_calls;
+mod replica;
 mod settings;
 
 use crate::dispatch::command_name;
@@ -54,6 +55,7 @@ use node::*;
 pub use node::{serve_node, serve_node_while, serve_node_within};
 use node_calls::*;
 pub(crate) use node_calls::{board_notice, MAX_BOARD_RESULT};
+pub use replica::{serve_replica, ReplicaTiming, STANDBY_STALL};
 pub use settings::HUB_RECORD_CAPABILITY;
 use settings::*;
 pub(crate) use settings::{

@@ -1347,6 +1347,8 @@ where
                     conn.send(&frame(STREAM_CONTROL, kinds::PONG, f.payload))
                         .await?;
                 }
+                // ADR-0086 step 4: a replication frame belongs to a standby's own connection only, never to a window's.
+                (STREAM_EVENTS, kind) if kinds::is_replica(kind) => return Err(invalid("kind")),
                 _ => {}
             },
             Err(_) => {}

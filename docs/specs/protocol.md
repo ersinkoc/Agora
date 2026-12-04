@@ -1369,8 +1369,9 @@ says, and the new fields are absent or ignored.
 
 ### Replication (ADR-0086 step 4, t-947)
 
-A standby machine keeps a copy of the hub seconds behind (docs/design/hub-replication.md). Wire types in `replica.proto`; what each
-side does with them is built in t-947 slices 4b and later, and described here as it lands.
+A standby machine keeps a copy of the hub seconds behind (docs/design/hub-replication.md). Wire types in `replica.proto`. Built: the
+hub's side (t-947 slice 4b, `crates/agora-hub/src/server/replica.rs`, `crates/agora-hub/src/replica.rs`; capability `hub.replica.v1`);
+the standby's side, the waiting described in ADR-0086 section 2 and the takeover from the copy come in later slices.
 
 - **The connection.** The standby dials the hub as its machine's node does (the same address, the machine's own node certificate,
   the pinned CA) on a connection of its own and sends `Hello` with `role` `ROLE_STANDBY` (4) on stream 0; the hub answers `Welcome`.
@@ -1380,23 +1381,51 @@ side does with them is built in t-947 slices 4b and later, and described here as
   stream id: the connection's role gives stream 2 this meaning, and the kinds sit above stream 2's others (0 to 6) so a frame is never
   read as both. A node's link or a window's connection that receives a frame of kind 10 to 16 on stream 2 ends with
   `protocol.invalid_message`. A hub that does not know `ROLE_STANDBY` refuses the `Hello`.
-- **Who is served.** Only a machine whose standby grant is in force (section "The standby grant"), checked when the conversation
-  starts and while it runs; otherwise `ReplicaRefused { error: hub.standby_not_allowed, withdrawal }` and the connection ends.
+- **Who is served.** Only a machine whose standby grant is in force (section "The standby grant") and whose connecting certificate is
+  not revoked (a certificate of the CA before a takeover is refused), checked when the conversation starts, before every batch the hub
+  sends (an events frame, a snapshot chunk, a feed round) and at least every second when idle; so a withdrawal, a removed signer or a
+  revoked machine ends the stream within one batch or a second. Otherwise `ReplicaRefused { error: hub.standby_not_allowed, withdrawal }`
+  and the connection ends. A hub that steps down for a takeover's record stops serving its standbys the same way
+  (`hub.superseded`). The check is made after the frame has room to wait in and before it is handed over, with room for one frame,
+  so after a cutoff at most the frame being sent and the one waiting leave. A hub serves at most 4 standbys, one conversation per
+  machine: a second for the same machine or a fifth machine gets `ReplicaRefused { error: rate.limited { limit } }` before anything
+  is read for it.
   `withdrawal` is the owner-signed grant with `allowed` false when the machine's latest grant is one: the standby deletes its copy only
   after checking that signature against its machine's owner devices. Without it the standby stops and keeps its copy, marked "not
   allowed by the hub since …" (a hub restored from an older export, or one that lies, cannot make a standby throw its copy away).
+- **Continued or a snapshot.** The hub continues a copy only when `ReplicaHello` names its group and its epoch and positions not
+  ahead of its own (the log, the audit trail, the audit chain); otherwise `ReplicaWelcome.snapshot`. `schema_version` is the version the standby's Agora writes; another than the hub's is
+  refused (`hub.standby_schema`).
 - **Events.** `ReplicaEvents` carries stored events after the standby's position as `PositionedEvent`s, in order, `pos`,
-  `producer_id` and `seq` exactly as stored; the standby appends each at that position and treats a gap as a resync, never a hole.
+  `producer_id`, `seq` and `at_ms` as the hub's log holds them (a payload that does not decode is carried as those alone, so the copy
+  has no hole), as many as fit half a frame; the standby appends each at that position and treats a gap as a resync, never a hole. The
+  hub looks for new events every 50 ms (SQLite's `data_version`, no table read).
 - **Snapshot.** When the standby's copy cannot be continued (`ReplicaWelcome.snapshot`: none, another group, a position the hub does
-  not know or is ahead of it), the hub sends an export of itself (the exported tables only, made by SQLite's online backup, never a copy
-  of its files) as `ReplicaSnapshotChunk`s in order, the last one with the SHA-256 of the whole file; then the events after its last
-  position.
+  not know or is ahead of it), the hub sends an export of itself (the exported tables only, made by `VACUUM INTO` from a read-only connection, never a
+  copy of its files) as `ReplicaSnapshotChunk`s of 512 KiB in order, the last one with the SHA-256 of the whole file; then the events after
+  its last position. It is made in `replica/` in the hub's folder (which only its user can enter), one at a time for the whole hub, and
+  deleted once sent (an export that fails removes what it made: a half-made copy holds the tables an export leaves out). `agora hub
+  run` makes `replica/` private itself (0700, an owner-only ACL) and clears what a hub that stopped while sending one left, at its
+  start only, never while it serves.
 - **Tables.** `ReplicaTable` carries one exported table (its name is checked against the export's list) as typed rows
-  (`ReplicaCell`: null, integer, real, text, blob) with its columns: whole when its digest (SHA-256 over its rows in primary-key order)
-  changed since the standby's last round, replaced in one transaction once its `last` part arrived; `audit` and `audit_chain` by their
-  tail (`append`: rows after the standby's `audit_after_id` / `chain_after_seq`). `schema_version` is the hub store's: a standby in
-  another one stops applying (`hub.standby_schema`).
-- **Acknowledgements.** `ReplicaAck { pos, feed_seq, audit_id, chain_seq }` after each commit: what the standby's copy holds.
+  (`ReplicaCell`: null, integer, real, text, blob) with its columns (`PRAGMA table_info` order): every 5 s, whole when its digest
+  changed since the standby last had it (the digest computed as the rows go by, the rows read, in one statement, only for a table
+  that changed), in parts that each fit half a frame, the digest on the part with `last`, and replaced in one
+  transaction once that part arrived; a standby refuses a name outside the list or columns that differ from its own. The digest is
+  SHA-256 over `agora-replica-table-v1`, a NUL byte, F(name), the number of columns as 8 bytes big-endian and F(each column), then each
+  cell of each row in primary-key order (`rowid` order for a table without one, the standby inserting the rows in the order sent) as a
+  type byte and its value: 0 null; 1 integer, 8 bytes big-endian; 2 real, its IEEE-754 bits big-endian; 3 text, F(bytes); 4 blob,
+  F(bytes); F(x) is x's length as 8 bytes big-endian, then x (`agora_hub::replica::TableDigest`). The standby computes it over the rows
+  it applied. `audit` and `audit_chain` come by their tail (`append`: rows after the standby's `audit_after_id` / `chain_after_seq`,
+  read together so a link never comes before its row, 2000 a round each); the standby applies an `outcome` link as the change of that
+  row's `outcome` and `signer_verified` from `sent` (nothing when the row already holds them). `schema_version` is the hub store's: a
+  standby in another one stops applying (`hub.standby_schema`).
+- **Acknowledgements.** `ReplicaAck { pos, feed_seq, audit_id, chain_seq }` after each commit: what the standby's copy holds. A
+  standby that acknowledges nothing for 60 s while data waits for it is detached (the connection ends; it may dial again). The hub's
+  audit says `standby.refused[code=…]` and `standby.detached`, at most once an hour per machine and action, never each batch.
+- **Off the hub's connection.** Each conversation reads with a read-only connection of its own to the hub's database, on a thread of
+  its own, in short read transactions (the snapshot is the one long read, which keeps the WAL from being checkpointed past it while it
+  runs); the hub's own connection and the runtime are never held by it.
 - **Nothing secret.** No message carries the hub's CA key, its token, its server key or any private key (ADR-0086 section 2): they
   are not tables of the export, and the snapshot is assembled from named tables only.
 

@@ -84,7 +84,8 @@ pub trait EventStore {
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
 }
 
-const SCHEMA_VERSION: i64 = 26;
+/// The schema version this build writes (`PRAGMA user_version`). ADR-0086 step 4: a standby's copy must be in the same one.
+pub const SCHEMA_VERSION: i64 = 26;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -949,15 +950,16 @@ impl SqliteStore {
     /// Online, consistent backup into a new file (`VACUUM INTO` takes a snapshot while writers keep working).
     /// Refuses to overwrite: a backup path that exists is almost certainly a mistake.
     pub fn backup_to(&self, dest: &Path) -> Result<(), StoreError> {
-        if dest.exists() {
-            return Err(StoreError(format!("{} already exists", dest.display())));
-        }
         let conn = self.lock()?;
-        let path = dest
-            .to_str()
-            .ok_or_else(|| StoreError("backup path is not valid UTF-8".into()))?;
-        conn.execute("VACUUM INTO ?1", [path])?;
-        Ok(())
+        vacuum_into(&conn, dest)
+    }
+
+    /// ADR-0086 step 4: the file this store is, or `None` for one in memory.
+    pub fn path(&self) -> Option<std::path::PathBuf> {
+        let conn = self.lock().ok()?;
+        conn.path()
+            .filter(|p| !p.is_empty())
+            .map(std::path::PathBuf::from)
     }
 
     pub(crate) fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, StoreError> {
@@ -1227,6 +1229,53 @@ impl SqliteStore {
     /// copy-then-empty is the same allow-list as assembling the named tables: what is not listed leaves empty.
     pub fn export_to(&self, out: &Path) -> Result<(), StoreError> {
         self.backup_to(out)?;
+        keep_exported_only(out).inspect_err(|_| remove_copy(out))
+    }
+}
+
+/// ADR-0086 step 4: a read-only connection of its own to the hub's database at `path`, so a standby's reads never take the hub's
+/// connection (WAL lets them run beside its writes). Each read transaction on it should be short: an open one keeps the WAL from
+/// being checkpointed past it.
+pub fn open_reader(path: &Path) -> Result<Connection, StoreError> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    Ok(conn)
+}
+
+/// ADR-0086 step 4: [`SqliteStore::export_to`] made from `src`, a reader of the hub's database ([`open_reader`]) rather than the
+/// hub's own connection, so the hub keeps working while it is made: the same allow-list, the same steps.
+pub fn export_from(src: &Connection, out: &Path) -> Result<(), StoreError> {
+    if out.exists() {
+        return Err(StoreError(format!("{} already exists", out.display())));
+    }
+    vacuum_into(src, out).inspect_err(|_| remove_copy(out))?;
+    keep_exported_only(out).inspect_err(|_| remove_copy(out))
+}
+
+/// A copy whose export failed holds every table, the ones an export leaves out too: it never stays (agent-113's review).
+fn remove_copy(out: &Path) {
+    for ext in ["", "-journal", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", out.display()));
+    }
+}
+
+fn vacuum_into(src: &Connection, dest: &Path) -> Result<(), StoreError> {
+    if dest.exists() {
+        return Err(StoreError(format!("{} already exists", dest.display())));
+    }
+    let path = dest
+        .to_str()
+        .ok_or_else(|| StoreError("backup path is not valid UTF-8".into()))?;
+    src.execute("VACUUM INTO ?1", [path])?;
+    Ok(())
+}
+
+/// The export's allow-list on a fresh copy at `out` (see [`SqliteStore::export_to`]).
+fn keep_exported_only(out: &Path) -> Result<(), StoreError> {
+    {
         let conn = Connection::open(out)?;
         conn.pragma_update(None, "journal_mode", "MEMORY")?;
         conn.pragma_update(None, "secure_delete", "ON")?;
@@ -1243,9 +1292,8 @@ impl SqliteStore {
         }
         tx.commit()?;
         conn.execute_batch("VACUUM")?;
-        drop(conn);
-        verify(out)
     }
+    verify(out)
 }
 
 /// SQLite stores integers as i64; sequence numbers beyond that are not representable and are refused.

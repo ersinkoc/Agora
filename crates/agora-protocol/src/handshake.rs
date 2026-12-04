@@ -16,6 +16,8 @@ pub const DEFAULT_LOGIN_V1: &str = "agent.default_login.v1";
 pub const LAST_REPLY_V1: &str = "agent.last_reply.v1";
 /// ADR-0086 Amendment B (t-947): the hub takes owner-signed standby grants (`StandbyGrantDraft`, `StandbyGrantSet`). Hub only.
 pub const HUB_STANDBY_V1: &str = "hub.standby.v1";
+/// ADR-0086 step 4 (t-947): the hub serves a standby's replication connection (`ROLE_STANDBY`, `replica.proto`). Hub only.
+pub const HUB_REPLICA_V1: &str = "hub.replica.v1";
 
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
@@ -61,6 +63,7 @@ pub const NAMED: &[&str] = &[
     DEFAULT_LOGIN_V1,
     LAST_REPLY_V1,
     HUB_STANDBY_V1,
+    HUB_REPLICA_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,
