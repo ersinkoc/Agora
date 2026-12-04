@@ -497,7 +497,8 @@ fn number(id: &str) -> u64 {
 }
 
 /// The inbox files the node keeps (ADR-0079: one per run), by name.
-fn inbox_files(rig: &Rig) -> Vec<String> {
+/// The files in the node's inbox folder.
+fn inbox_folder(rig: &Rig) -> Vec<String> {
     std::fs::read_dir(rig.root.join("data").join("inboxes"))
         .map(|d| {
             d.flatten()
@@ -505,6 +506,22 @@ fn inbox_files(rig: &Rig) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The runs' message files in the inbox folder; ADR-0147's read marks beside them (`<run>.read`) are [`read_marks`].
+fn inbox_files(rig: &Rig) -> Vec<String> {
+    inbox_folder(rig)
+        .into_iter()
+        .filter(|n| !n.ends_with(".read"))
+        .collect()
+}
+
+/// ADR-0147: the runs' read marks (`<run>.read`), kept beside their message files.
+fn read_marks(rig: &Rig) -> Vec<String> {
+    inbox_folder(rig)
+        .into_iter()
+        .filter(|n| n.ends_with(".read"))
+        .collect()
 }
 
 /// The follow-up "A mesh message to another machine's agent lost around that node's restart" (2026-12-03), ADR-0079: a message from
@@ -574,6 +591,8 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
     assert!(later.to_string().contains("and one more"));
     // The run ends: its inbox file goes.
     wait_for("the run's inbox file", || inbox_files(&rig).len() == 1);
+    // ADR-0147 (fb62f960): the inbox calls above moved its read mark, kept beside it.
+    wait_for("the run's read mark", || read_marks(&rig).len() == 1);
     node.supervisor
         .lock()
         .unwrap()
@@ -581,6 +600,10 @@ fn a_message_delivered_before_its_node_restarts_is_still_in_the_kept_agents_inbo
         .expect("stop");
     wait_for("the ended run's inbox file to go", || {
         inbox_files(&rig).is_empty()
+    });
+    // ADR-0147: its read mark goes with it.
+    wait_for("the ended run's read mark to go", || {
+        read_marks(&rig).is_empty()
     });
     drop(node);
 }
