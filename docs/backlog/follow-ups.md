@@ -142,6 +142,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
   (the app says previews open in the browser, recommended; the tunnel carries the preview ports; leave it) wait in
   [decisions](decisions.md) ("The desktop app shows no preview").
+- **Dragging in the desktop app** (t-395, 2026-12-04, **win**, then every OS). The shell leaves Tauri's native drag-and-drop handler on
+  (`dragDropEnabled` defaults to true). On Windows that handler is known to stop HTML5 drag and drop in the page, so moving a pane by
+  dragging it (`apps/web/src/layout/Workspace.tsx`) may not work in the Windows app: to be checked there.
+  - A file dropped on a terminal or a chat does nothing on any OS (the handler takes it, and nothing listens). What it should do is to
+    decide: the terminal may be on another machine, so a local path is not always right.
 - **A click on the desktop app's notification is still to be seen working on macOS** (t-395 F6, 2026-12-04, **mac**, a person,
   [review](../reviews/2026-12-03-desktop-macos.md)).
   - What happened: the notifications came, but a click left the app hidden, on the page it was on, twice; the shell's `clicked` never ran.
