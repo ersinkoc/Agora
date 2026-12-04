@@ -207,6 +207,8 @@ message CommandRequest {
     // ADR-0150: the text of a terminal agent's last reply, read by its node from the agent's own session file; capability
     // agent.last_reply.v1. A read: whoever may watch the agent's terminal may ask.
     AgentLastReply agent_last_reply = 178;
+    // ADR-0148: an authenticated person's edit of a shared board. Answered by the hub.
+    BoardEdit board_edit = 179;
     // ADR-0086 Amendment B (t-947), capability hub.standby.v1, the owner only: the standby grant (or withdrawal) the hub would take
     // next for a machine, to be signed by the owner's device; then the signed one. Answered by the hub itself, never sent to a node.
     StandbyGrantDraft standby_grant_draft = 180;
@@ -318,6 +320,7 @@ message CommandOk {
     BoardJoinV2Result board_join_v2 = 77;
     // ADR-0150: the answer to AgentLastReply.
     AgentLastReplyResult agent_last_reply = 78;
+    BoardEditResult board_edit = 79; // ADR-0148.
     // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.
     StandbyGrantDraftResult standby_grant_draft = 80;
   }
@@ -1767,4 +1770,52 @@ message HubRecordPublish {
 }
 message HubRecordOffer {
   HubRecord record = 1;
+}
+
+// ADR-0148: one change a person makes to a project's shared board. Text is untrusted and has the limits of an agent's `task_create`
+// (title 512 bytes, detail 16 KiB); labels as `TaskFields.labels`.
+message BoardEdit {
+  string project_id = 1;
+  oneof edit {
+    BoardTaskCreate create = 2;
+    BoardTaskChange change = 3;
+    BoardTaskPlace place = 4;
+    BoardTaskArchive archive = 5;
+  }
+}
+
+// A new open task, created by the person who asks (`TaskFields.created_by`).
+message BoardTaskCreate {
+  string title = 1;
+  string detail = 2;
+  repeated string depends_on = 3;
+  TaskPriority priority = 4;
+  repeated string labels = 5;
+}
+
+// Changes what is set. The task must be open. `set_labels` true replaces the labels with `labels` (empty clears them).
+message BoardTaskChange {
+  string task_id = 1;
+  optional string title = 2;
+  optional string detail = 3;
+  optional TaskPriority priority = 4;
+  bool set_labels = 5;
+  repeated string labels = 6;
+}
+
+// Places an open task in the Backlog just before another open task, or last when `before_task_id` is empty.
+message BoardTaskPlace {
+  string task_id = 1;
+  string before_task_id = 2;
+}
+
+// `archived` true takes an open or done task off the board; false puts an archived one back.
+message BoardTaskArchive {
+  string task_id = 1;
+  bool archived = 2;
+}
+
+// The task the edit created or changed.
+message BoardEditResult {
+  string task_id = 1;
 }

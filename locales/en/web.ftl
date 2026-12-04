@@ -859,6 +859,7 @@ audit-action-previewconnect = Connected to a preview
 audit-action-agentsetconfig = Changed an agent's settings
 audit-action-agentcancelturn = Stopped an agent's turn
 audit-action-renew = Renewed a machine's certificate
+audit-action-boardedit = Edited the board
 audit-action-taskdispatch = Gave a task to an agent
 audit-action-delivertaskhandoff = Delivered a handed-off task
 audit-action-themecataloglist = Looked at the theme catalog

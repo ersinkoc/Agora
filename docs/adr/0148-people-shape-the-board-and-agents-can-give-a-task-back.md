@@ -90,3 +90,11 @@ Today:
 5. Terminal client: create, take back, and the panel's history.
 
 Each step is reviewed before main, with tests and screenshots in both themes.
+
+## Wire slice
+
+The command is additive. `CommandRequest.board_edit` (179) addresses a project's shared board and carries one create, change, place,
+or archive operation. `CommandOk.board_edit` (79) carries the resulting task ID. A change to a task's metadata uses
+`Event.task_fields_changed` (119), and a snapshot can carry the same metadata in `TaskSnapshot.fields` (12).
+An absent fields message preserves existing task behavior. The hub refuses the command until the authority and store slice is present,
+and a node cannot publish a shared-board metadata event.

@@ -377,3 +377,50 @@ fn board_promotion_wrapper_tags_match_the_fixtures() {
         assert!(wire.has_field(&field));
     }
 }
+
+#[test]
+fn board_edit_wrapper_fixtures_use_the_reserved_tags() {
+    use prost_reflect::ReflectMessage;
+
+    let root = dir().join("../board-edit");
+    let pool = pool();
+    for (message, variant, fields) in [
+        ("CommandRequest", "create", &[179][..]),
+        ("CommandRequest", "change", &[179][..]),
+        ("CommandRequest", "place", &[179][..]),
+        ("CommandRequest", "archive", &[179][..]),
+        ("CommandResponse", "created", &[2, 79][..]),
+        ("Event", "released", &[119][..]),
+        ("Snapshot", "fields", &[8, 12][..]),
+    ] {
+        let name = format!("agora.v1.{message}");
+        let stem = format!("{name}.{variant}");
+        let json = std::fs::read_to_string(root.join(format!("{stem}.json"))).expect("JSON");
+        let desc = pool.get_message_by_name(&name).expect("message");
+        let mut reader = serde_json::Deserializer::from_str(&json);
+        let value = DynamicMessage::deserialize(desc.clone(), &mut reader).expect("board fixture");
+        let mut item = value.clone();
+        for tag in fields {
+            let field = item.descriptor().get_field(*tag).expect("field tag");
+            assert!(item.has_field(&field), "{stem}: missing tag {tag}");
+            let value = item.get_field(&field);
+            item = match value.as_ref() {
+                Value::Message(inner) => inner.clone(),
+                Value::List(items) => match items.as_slice() {
+                    [Value::Message(inner)] => inner.clone(),
+                    _ => panic!("{stem}: expected one nested message"),
+                },
+                _ => panic!("{stem}: expected a message at tag {tag}"),
+            };
+        }
+        let bytes = value.encode_to_vec();
+        let file = root.join(format!("{stem}.bin"));
+        assert_eq!(
+            std::fs::read(file).expect("binary fixture"),
+            bytes,
+            "{stem}"
+        );
+        let decoded = DynamicMessage::decode(desc, bytes.as_slice()).expect("binary board fixture");
+        assert_eq!(decoded, value, "{stem}");
+    }
+}

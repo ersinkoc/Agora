@@ -104,8 +104,8 @@ message Event {
     // ADR-0125 Amendment A: the authenticated node is the local board writer.
     LocalTaskBoardChanged local_task_board_changed = 117;
     TaskAnchorChanged task_anchor_changed = 118; // ADR-0095, hub only.
+    TaskFieldsChanged task_fields_changed = 119; // ADR-0148, hub only.
     // ADR-0086 Amendment B (t-947): the owner gave or withdrew a machine's standby grant (producer `hub`); the owner's full windows only.
-    // 119 is reserved for ADR-0148.
     StandbyGrantChanged standby_grant_changed = 120;
     LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
@@ -789,4 +789,36 @@ message StandbyGrantChanged {
 // ADR-0086 step 2 (M3.9): the hub record now in force. Sent to the owner's full window only (its addresses are internal facts).
 message HubRecordPublished {
   HubRecord record = 1;
+}
+
+// ADR-0148: how much a task matters. `UNSPECIFIED` is "none".
+enum TaskPriority {
+  TASK_PRIORITY_UNSPECIFIED = 0;
+  TASK_PRIORITY_LOW = 1;
+  TASK_PRIORITY_NORMAL = 2;
+  TASK_PRIORITY_HIGH = 3;
+  TASK_PRIORITY_URGENT = 4;
+}
+
+// ADR-0148: what people shape on a task besides its title and owner. Every change states it whole; all fields default means none set.
+message TaskFields {
+  TaskPriority priority = 1;
+  // At most 8, each 1 to 32 bytes with no control character; untrusted text, for the window's filters.
+  repeated string labels = 2;
+  // Its place in the Backlog, smaller first; 0: not placed (after the placed ones, by priority, then oldest first).
+  uint64 rank = 3;
+  // The person who created it from the window (the hub's user id); empty for a task an agent created.
+  string created_by = 4;
+  // Archived: off the board (out of every snapshot and `task_list`), kept with the board's history; a done task stays done.
+  bool archived = 5;
+  // The reason of the last give-back (`task_release`), untrusted text of at most 512 bytes, and the agent that gave it (a hub-wide key
+  // on the shared board). Both empty when it was never given back.
+  string release_reason = 6;
+  string released_by = 7;
+}
+
+message TaskFieldsChanged {
+  string project_id = 1;
+  string task_id = 2;
+  TaskFields fields = 3;
 }

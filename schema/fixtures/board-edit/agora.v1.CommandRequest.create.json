@@ -1,0 +1,14 @@
+{
+  "requestId": "r-1",
+  "idempotencyKey": "k-1",
+  "boardEdit": {
+    "projectId": "demo",
+    "create": {
+      "title": "Write the release notes",
+      "detail": "Done when CHANGELOG.md lists every fragment.",
+      "dependsOn": ["t-3"],
+      "priority": "TASK_PRIORITY_HIGH",
+      "labels": ["docs", "release"]
+    }
+  }
+}

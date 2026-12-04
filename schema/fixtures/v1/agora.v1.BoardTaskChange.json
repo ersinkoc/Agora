@@ -1,0 +1,10 @@
+{
+  "taskId": "x",
+  "title": "x",
+  "detail": "x",
+  "priority": "TASK_PRIORITY_LOW",
+  "setLabels": true,
+  "labels": [
+    "x"
+  ]
+}

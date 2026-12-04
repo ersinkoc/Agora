@@ -109,6 +109,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0122: a shared item reaches every agent on every machine: the owner's alone (a node asks on its own connection).
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
+            // ADR-0148: the wire format precedes the hub's BoardEdit implementation.
+            && !matches!(c, C::BoardEdit(_))
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
             && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
@@ -328,6 +330,31 @@ mod tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+        }
+    }
+
+    #[test]
+    fn board_edit_is_refused_until_the_hub_implements_it() {
+        let mut req = CommandRequest {
+            command: Some(C::BoardEdit(v1::BoardEdit {
+                project_id: "p".into(),
+                edit: Some(v1::board_edit::Edit::Archive(v1::BoardTaskArchive {
+                    task_id: "t-1".into(),
+                    archived: true,
+                })),
+            })),
+            ..Default::default()
+        };
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            for target in ["", "machine"] {
+                req.target_node = target.into();
+                assert_eq!(
+                    route(&who(role), None, &req),
+                    Route::Forbidden {
+                        action: "BoardEdit".into()
+                    },
+                );
+            }
         }
     }
 

@@ -1,0 +1,17 @@
+{
+  "producerId": "hub",
+  "seq": "21",
+  "atMs": "1764720000000",
+  "taskFieldsChanged": {
+    "projectId": "demo",
+    "taskId": "t-4",
+    "fields": {
+      "priority": "TASK_PRIORITY_HIGH",
+      "labels": ["docs"],
+      "rank": "1048576",
+      "createdBy": "owner",
+      "releaseReason": "Waiting for the person to choose the version number.",
+      "releasedBy": "laptop/agent-7"
+    }
+  }
+}

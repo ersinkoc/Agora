@@ -1,0 +1,11 @@
+{
+  "requestId": "r-3",
+  "idempotencyKey": "k-3",
+  "boardEdit": {
+    "projectId": "demo",
+    "place": {
+      "taskId": "t-4",
+      "beforeTaskId": "t-2"
+    }
+  }
+}

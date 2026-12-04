@@ -651,6 +651,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskPickedUp(_) => return Err("task_picked_up"),
         Body::TaskParentLinked(_) => return Err("task_parent_linked"),
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
+        Body::TaskFieldsChanged(_) => return Err("task_fields_changed"),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
@@ -1736,6 +1737,7 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
+            Body::TaskFieldsChanged(_) => {}
             Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change, pos),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}

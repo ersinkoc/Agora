@@ -816,6 +816,7 @@ audit-action-previewconnect = Bir önizlemeye bağlandı
 audit-action-agentsetconfig = Bir ajanın ayarlarını değiştirdi
 audit-action-agentcancelturn = Bir ajanın turunu durdurdu
 audit-action-renew = Bir makinenin sertifikasını yeniledi
+audit-action-boardedit = Panoyu düzenledi
 audit-action-taskdispatch = Bir ajana görev verdi
 audit-action-delivertaskhandoff = Devredilen bir görevi teslim etti
 audit-action-themecataloglist = Tema kataloğuna baktı

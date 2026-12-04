@@ -1,0 +1,11 @@
+{
+  "requestId": "r-4",
+  "idempotencyKey": "k-4",
+  "boardEdit": {
+    "projectId": "demo",
+    "archive": {
+      "taskId": "t-1",
+      "archived": true
+    }
+  }
+}

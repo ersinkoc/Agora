@@ -519,6 +519,7 @@ fn fitted_window_snapshot(
         picked_up: None,
         anchor: None,
         local_board_node_id: String::new(),
+        fields: None,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {

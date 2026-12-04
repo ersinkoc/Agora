@@ -1,0 +1,13 @@
+{
+  "requestId": "r-2",
+  "idempotencyKey": "k-2",
+  "boardEdit": {
+    "projectId": "demo",
+    "change": {
+      "taskId": "t-4",
+      "title": "Write the 0.4 release notes",
+      "priority": "TASK_PRIORITY_URGENT",
+      "setLabels": true
+    }
+  }
+}

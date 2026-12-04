@@ -1,0 +1,16 @@
+{
+  "pos": "30",
+  "tasks": [
+    {
+      "taskId": "t-4",
+      "projectId": "demo",
+      "title": "Write the 0.4 release notes",
+      "fields": {
+        "priority": "TASK_PRIORITY_URGENT",
+        "labels": ["docs", "release"],
+        "rank": "1048576",
+        "createdBy": "owner"
+      }
+    }
+  ]
+}
