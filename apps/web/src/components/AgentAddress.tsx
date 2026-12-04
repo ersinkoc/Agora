@@ -24,7 +24,8 @@ export function AgentAddress({ agent }: { agent: AgentTileModel }) {
       if (copyGen.current === gen) setState('failed');
     }
   };
-  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface-1 px-3 py-2 text-xs">
+  // `data-agent-address`: a short agent pane leaves the card out (app.css, the `agent-body` container), so its chat keeps room.
+  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line bg-surface-1 px-3 py-2 text-xs" data-agent-address>
     <span className="text-muted">{t('agent-address')}</span>
     <code dir="ltr" className="min-w-0 select-all break-all">{shown}</code>
     <button type="button" className="button px-2 py-1 text-xs" aria-label={`${t('agent-address-copy')} ${shown}`} onClick={() => void copy()}>{t(state === 'copied' ? 'address-copied' : 'address-copy')}</button>

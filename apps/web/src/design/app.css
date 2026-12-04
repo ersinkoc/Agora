@@ -576,9 +576,14 @@
 @container pane-bar (max-width: 13rem) { .pane-bar:has(.plugin-mark) [data-pane-label] { padding-inline: 0.25rem; } .pane-bar:has(.plugin-mark) [data-pane-label] > svg { display: none; } }
 @container pane-bar (max-width: 7rem) { .pane-bar .plugin-mark > svg { display: none; } }
 /* An agent's pane is measured as a whole (not its header row: a size container there would hold the header's own menus under the
-   terminal): below 24rem the header drops the machine and the branch, which stay in its tooltip. */
-.agent-body { container: agent-body / inline-size; }
+   terminal): below 24rem the header drops the machine and the branch, which stay in its tooltip. It is measured in both directions and
+   ends at its pane's lower edge, so a chat's message box never lies over the pane below; below 28rem of height the Agent address card
+   gives its room to the chat (the full-size view still shows it; scripts/e2e-pane-composer.mjs). It clips only in height: a menu from
+   the header may still reach over the pane beside it, and the terminal settings scroll inside themselves when the pane is short. */
+.agent-body { container: agent-body / size; overflow-y: clip; }
+.agent-body .terminal-menu__panel { max-height: calc(100cqh - 4rem); overflow-y: auto; }
 @container agent-body (max-width: 24rem) { .agent-body [data-crumb] { display: none; } }
+@container agent-body (max-height: 28rem) { .agent-body [data-agent-address] { display: none; } }
 @container tab-strip (max-width: 11rem) {
   .tab-strip .ide-tab, .tab-strip .ide-tab:has(> .kit-avatar), .tab-strip .ide-tab[aria-selected='true'], .tab-strip .ide-tab[aria-selected='true']:has(> .kit-avatar) { min-width: auto; }
   .ide-tab [data-pane-name] { @apply sr-only; }

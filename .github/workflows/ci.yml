@@ -221,6 +221,9 @@ jobs:
       - name: A chat agent the node stopped restarting says it ended with an error in its own header (RM-13, RM-65)
         run: node scripts/e2e-failed-header.mjs
         timeout-minutes: 6
+      - name: With six panes in a 1200 x 800 window a chat's message box stays inside its pane
+        run: node scripts/e2e-pane-composer.mjs
+        timeout-minutes: 5
       # The baselines come from the baseline machine's Chromium and fonts (blackview, the script's header): this runner's fonts differ, so
       # every screen differs here. The gate is scripts/local-ci.sh on the baseline machine; here it only reports, with the differences
       # kept as an artifact to look at.
