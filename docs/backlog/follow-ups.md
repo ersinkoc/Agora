@@ -420,6 +420,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- `scripts/e2e-plugin-hub.mjs` failed once in CI run 47248835085 (web, main 72f248496, 2026-12-04): after the person allowed
+  `agents.read` and closed the dialog, the plugin's frame never appeared ("the run went through: locator.getAttribute: Timeout 15000ms
+  exceeded" at `:71`, 3/4 passed). The same script passed 12/12 on blackview right after. Wait for the frame itself before reading its
+  attribute, and print the layout when it is missing.
 - `crates/agora/tests/front_door.rs` with `--test-threads=4` on gmktec (Linux, 2026-12-04, at 07187e9d, also without K19's hook):
   `a_service_started_supervisor_finds_its_folder_and_writes_its_log` fails about one run in three at `:778` with an empty
   `logs/node.log` (the wait at `:766` passes once `agent list` answers, before "Node is running" is in the log). It passes alone
