@@ -25,7 +25,9 @@ args = ["--yolo"]
 skips_permissions = true
 
 [mcp]
-# `wstack --mcp-config <file|json>` takes extra MCP servers for the run and accepts a `.mcp.json` (WrongStack 1.5.3 `--help`).
+# `wstack --mcp-config <file|json>` takes extra MCP servers for the run and accepts a `.mcp.json` (WrongStack 1.5.3 `--help`). Given
+# twice, the last one replaces the first (checked on 1.7.31), so it has no `shared_flag`: see the follow-up "Shared MCP servers for
+# WrongStack".
 method = "cli_flag"
 path = ".agora-mcp.json"
 format = "json"

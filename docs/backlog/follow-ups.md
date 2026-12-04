@@ -227,8 +227,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   use (`plan_for`) and close one that stops being it (`instance_revoked`). What can keep an older version until the agent is launched
   again is only a plain server (no secret) or a skill whose name has a newer version in use. Telling those apart without the start's
   hashes would mean guessing from file times; not done.
-- **Shared MCP servers for WrongStack** (ADR-0122 step 3b): its `--mcp-config` has not been checked for a second file. (Codex gets them
-  as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
+- **Shared MCP servers for WrongStack** (ADR-0122 step 3b): a second `--mcp-config` does not add to the first, it replaces it (checked
+  on gmktec, 2026-12-04, WrongStack 1.7.31, setup mode with no account, a scratch home and two stub stdio servers that mark their
+  start: `--mcp-config A --mcp-config B` starts only B's, `B A` only A's, one file holding both starts both). So a `shared_flag` like
+  Claude Code's would drop the agent's own `agora-mesh` server; it is not a manifest-only change. What would work: for a kind that
+  takes one config, the node writes one file outside the worktree holding `agora-mesh` and the shared servers (shared secrets stay
+  out of the worktree, as ADR-0122 keeps them) and passes only that one; a manifest key says so. Needs an ADR-0122 amendment. (Codex
+  gets them as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the
