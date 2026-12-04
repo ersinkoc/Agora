@@ -27,7 +27,13 @@ pub(super) fn device_command(
             "",
             Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node")),
         ),
-        Some(C::DeviceRegister(r)) => ("", devices.register(&who.user, r, now).map(|()| empty())),
+        Some(C::DeviceRegister(r)) => (
+            "",
+            devices.register(&who.user, r, now).map(|()| {
+                hub.replication().flush();
+                empty()
+            }),
+        ),
         Some(C::DeviceList(_)) => (
             "",
             devices
@@ -655,6 +661,7 @@ pub(super) fn renew_certificate(
     };
     match Enrollment::new(hub.store()).renew(ca, &from, &r.csr_pem, now) {
         Ok(issued) => {
+            hub.replication().flush();
             // From the certificate itself: a certificate sent again keeps its own end.
             let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
             v1::CommandResponse {

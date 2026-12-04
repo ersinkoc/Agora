@@ -251,6 +251,7 @@ fn write_vouched_in(conn: &rusqlite::Connection, ids: &[String]) -> Result<(), P
 
 /// Removes every passkey that was added from another machine without the screen password (when none was set, or before this
 /// rule existed): setting, changing or clearing the password must not leave a way in that never knew it. Returns how many.
+/// A future in-process caller must complete the revocation against the standby before replying.
 pub fn drop_unvouched_passkeys(store: &SqliteStore) -> Result<usize, PasswordError> {
     let mut conn = store.lock()?;
     let tx = crate::store::write_tx(&mut conn)?;

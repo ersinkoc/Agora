@@ -40,6 +40,8 @@ mod github_prepare;
 mod node;
 mod node_calls;
 mod replica;
+#[cfg(test)]
+mod security_replication_tests;
 mod settings;
 
 use crate::dispatch::command_name;
@@ -55,6 +57,8 @@ use node::*;
 pub use node::{serve_node, serve_node_while, serve_node_within};
 use node_calls::*;
 pub(crate) use node_calls::{board_notice, MAX_BOARD_RESULT};
+#[cfg(test)]
+pub(crate) use replica::Held;
 pub(crate) use replica::Replication;
 pub use replica::{serve_replica, ReplicaTiming, STANDBY_STALL};
 pub use settings::HUB_RECORD_CAPABILITY;
@@ -62,6 +66,35 @@ use settings::*;
 pub(crate) use settings::{
     error_response, personal_notices_command, plugin_command, settings_command,
 };
+
+/// HTTP keeps its own response while the command completion path checks the committed change.
+pub(crate) async fn complete_web_revocation(hub: &Arc<Hub>, action: &'static str) {
+    if !hub.replication().attached() {
+        return;
+    }
+    let hub = Arc::clone(hub);
+    // Completion setup reads the store, so run it on a blocking worker, then await the acknowledgement asynchronously.
+    let completion = tokio::task::spawn_blocking(move || {
+        let committed = v1::CommandResponse {
+            result: Some(command_response::Result::Ok(v1::CommandOk::default())),
+            ..Default::default()
+        };
+        replica::after_standby(&hub, action, committed)
+    })
+    .await;
+    if let Ok(replica::Answer::Later(reply)) = completion {
+        let _ = reply.await;
+    }
+}
+
+/// The certificate maintenance thread announces successful revocations to attached standbys.
+pub fn revoke_superseded(hub: &Hub, now_ms: u64) -> Result<usize, EnrollError> {
+    let revoked = Enrollment::new(hub.store()).revoke_superseded(now_ms)?;
+    if revoked != 0 {
+        hub.replication().flush();
+    }
+    Ok(revoked)
+}
 
 /// Idle time after which pending acknowledgements are sent, and the longest an event waits for its ack.
 const ACK_IDLE: Duration = Duration::from_millis(50);

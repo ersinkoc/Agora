@@ -713,7 +713,7 @@ fn certificate_round(state: &ServerState, leaf: &agora_hub::leaf::Leaf) -> bool 
             ok = false;
         }
     }
-    if let Err(e) = Enrollment::new(state.hub.store()).revoke_superseded(server::now_ms()) {
+    if let Err(e) = server::revoke_superseded(&state.hub, server::now_ms()) {
         eprintln!("warn: older machine certificates could not be revoked: {e:?}");
         ok = false;
     }

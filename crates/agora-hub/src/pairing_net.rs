@@ -171,6 +171,19 @@ where
     Err(ServeError::Refused)
 }
 
+pub(crate) fn issue_paired(
+    hub: &Hub,
+    ca: &Ca,
+    node_id: &str,
+    csr: &str,
+    replace: bool,
+    now_ms: u64,
+) -> Result<crate::ca::IssuedCert, EnrollError> {
+    let cert = Enrollment::new(hub.store()).issue_paired(ca, node_id, csr, replace, now_ms)?;
+    hub.replication().flush();
+    Ok(cert)
+}
+
 fn audit(hub: &Hub, who: &str, action: &str, node: &str, outcome: &str) {
     let _ = crate::audit::Audit::new(hub.store()).record(now_ms(), who, action, node, outcome);
 }
@@ -411,7 +424,8 @@ where
                 let_go();
                 return refuse(&mut conn, &reveal_id, &Refusal::Mismatch.to_error()).await;
             }
-            let issued = Enrollment::new(hub.store()).issue_paired(
+            let issued = issue_paired(
+                hub,
                 ca,
                 &issue.node_id,
                 &issue.csr_pem,

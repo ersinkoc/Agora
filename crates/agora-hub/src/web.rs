@@ -54,6 +54,11 @@ pub trait SessionApi: Send + Sync {
         (404, String::new())
     }
 
+    /// Completes a successful HTTP revocation before sending its response.
+    fn complete_revocation(&self, _action: &'static str) -> SessionReply<'_, ()> {
+        Box::pin(async {})
+    }
+
     /// `POST /api/password` (`op` = `password`: set or change the screen password). Returns the status and the JSON body.
     fn account<'a>(
         &'a self,
@@ -622,7 +627,13 @@ where
                     _ => (status, out),
                 }
             }
-            (Some(api), Some(id)) => api.end_session(bearer().as_deref(), id),
+            (Some(api), Some(id)) => {
+                let reply = api.end_session(bearer().as_deref(), id);
+                if reply.0 == 200 {
+                    api.complete_revocation("session_end").await;
+                }
+                reply
+            }
         };
         respond_as(
             &mut stream,
@@ -640,7 +651,13 @@ where
             (None, _) => (404, String::new()),
             (Some(api), "GET") => (200, api.info(&client).to_string()),
             (Some(api), _) => match bearer() {
-                Some(t) => (api.end(&t), "{}".to_string()),
+                Some(t) => {
+                    let status = api.end(&t);
+                    if status == 200 {
+                        api.complete_revocation("sign_out").await;
+                    }
+                    (status, "{}".to_string())
+                }
                 None => (401, String::new()),
             },
         };
@@ -705,7 +722,11 @@ where
         } else if let Some(op) = passkey_op.or(account_op) {
             match (sessions, json) {
                 (Some(api), Some(j)) if account_op.is_some() => {
-                    api.account(op, bearer().as_deref(), &client, &j).await
+                    let reply = api.account(op, bearer().as_deref(), &client, &j).await;
+                    if op == "password" && reply.0 == 200 {
+                        api.complete_revocation("password_set").await;
+                    }
+                    reply
                 }
                 (Some(api), Some(j)) => {
                     let host = header("host").unwrap_or_default();
@@ -1541,6 +1562,117 @@ mod tests {
         let mut out = String::new();
         c.read_to_string(&mut out).await.unwrap();
         (out, started.elapsed())
+    }
+
+    #[derive(Clone, Copy)]
+    enum RevocationRequest {
+        CurrentSession,
+        OtherSession,
+        ScreenPassword,
+    }
+
+    async fn assert_revocation_waits(request: RevocationRequest) {
+        use crate::enroll::Lockout;
+        use crate::server::Held;
+        use crate::signin::{HubSessions, SignIn};
+
+        let hub = Arc::new(
+            crate::hub::Hub::open(crate::store::SqliteStore::open_in_memory().unwrap()).unwrap(),
+        );
+        let api = HubSessions::new(Arc::clone(&hub)).with_password_rounds(1_000);
+        let now = crate::server::now_ms();
+        let signin = SignIn::new(hub.store(), Arc::new(Lockout::new()));
+        let current = signin.start_session(now).unwrap();
+        let other = signin.start_session(now).unwrap();
+        let (http, ended, audit_action) = match request {
+            RevocationRequest::CurrentSession => (
+                format!("DELETE /api/session HTTP/1.1\r\nAuthorization: Bearer {current}\r\n\r\n"),
+                current.as_str(),
+                "sign_out",
+            ),
+            RevocationRequest::OtherSession => {
+                let sessions = signin.own_sessions(&current, now).unwrap().unwrap();
+                let id = &sessions.iter().find(|row| !row.current).unwrap().handle;
+                (
+                    format!("DELETE /api/sessions/{id} HTTP/1.1\r\nAuthorization: Bearer {current}\r\n\r\n"),
+                    other.as_str(),
+                    "session_end",
+                )
+            }
+            RevocationRequest::ScreenPassword => {
+                hub.store().lock().unwrap().execute(
+                    "INSERT INTO passkeys (id, public_key, sign_count, created_ms) VALUES ('fixture-unvouched', x'01', 0, 1)",
+                    [],
+                ).unwrap();
+                let body =
+                    serde_json::json!({ "password": "a fixture screening password" }).to_string();
+                (
+                    format!("POST /api/password HTTP/1.1\r\nHost: h\r\nAuthorization: Bearer {current}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()),
+                    other.as_str(),
+                    "password_set",
+                )
+            }
+        };
+        hub.replication()
+            .hold_for_test("copy", Some(Held::default()));
+        let response = tokio::spawn(async move { ask(&api, "127.0.0.1", http).await.0 });
+
+        // Wait for the write and its success audit, before checking the HTTP response.
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                let committed = crate::audit::Audit::new(hub.store())
+                    .list(0, None, 100)
+                    .unwrap()
+                    .iter()
+                    .any(|row| row.action == audit_action && row.outcome == "ok");
+                if committed {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(signin.access(ended, now).is_none());
+        if matches!(request, RevocationRequest::ScreenPassword) {
+            assert!(crate::passkey::ids(hub.store()).unwrap().is_empty());
+        }
+        assert!(signin
+            .access(if ended == current { &other } else { &current }, now)
+            .is_some());
+        let mut response = response;
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(30), &mut response)
+                .await
+                .is_err()
+        );
+        hub.replication().hold_for_test(
+            "copy",
+            Some(Held {
+                pos: u64::MAX,
+                flushed: u64::MAX,
+            }),
+        );
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(1), response)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+
+    #[tokio::test]
+    async fn sign_out_waits_for_standby_completion() {
+        assert_revocation_waits(RevocationRequest::CurrentSession).await;
+    }
+
+    #[tokio::test]
+    async fn ending_a_session_waits_for_standby_completion() {
+        assert_revocation_waits(RevocationRequest::OtherSession).await;
+    }
+
+    #[tokio::test]
+    async fn changing_the_screen_password_waits_for_standby_completion() {
+        assert_revocation_waits(RevocationRequest::ScreenPassword).await;
     }
 
     fn post(path: &str, body: &serde_json::Value) -> String {

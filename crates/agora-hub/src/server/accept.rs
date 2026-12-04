@@ -32,6 +32,7 @@ where
     let result = enrollment.redeem(ca, &e.code, &e.node_id, &e.csr_pem, now);
     let resp = match result {
         Ok(issued) => {
+            hub.replication().flush();
             let not_after_ms = cert_not_after_ms(&issued.cert_pem, now, ca.lifetime_ms());
             v1::CommandResponse {
                 request_id: req.request_id.clone(),

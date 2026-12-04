@@ -333,11 +333,12 @@ impl<'a> SignIn<'a> {
     }
 
     /// Ends every session (the owner's "sign out everywhere").
+    /// A future in-process caller must complete the revocation against the standby before replying.
     pub fn revoke_all(&self) -> Result<usize, SignInError> {
         Ok(self.store.lock()?.execute("DELETE FROM sessions", [])?)
     }
 
-    /// Ends every session but `keep` (a password change from the window signs out everywhere else).
+    /// Ends every session but `keep`. A future in-process caller must complete the revocation against the standby before replying.
     pub fn revoke_others(&self, keep: &str) -> Result<usize, SignInError> {
         Ok(self.store.lock()?.execute(
             "DELETE FROM sessions WHERE token_hash != ?1",
@@ -517,6 +518,10 @@ impl HubSessions {
 impl crate::web::SessionApi for HubSessions {
     fn proxy(&self) -> Option<&crate::proxy::ProxyHandle> {
         self.proxy.as_deref()
+    }
+
+    fn complete_revocation(&self, action: &'static str) -> crate::web::SessionReply<'_, ()> {
+        Box::pin(crate::server::complete_web_revocation(&self.hub, action))
     }
 
     fn passkey<'a>(
@@ -1057,7 +1062,10 @@ impl HubSessions {
                             who.as_ref().and_then(|u| u.as_deref()),
                             vouched,
                         ) {
-                            Ok(()) => (200, "{}".into()),
+                            Ok(()) => {
+                                self.hub.replication().flush();
+                                (200, "{}".into())
+                            }
                             Err(pk::PasskeyError::Refused) => (403, String::new()),
                             Err(_) => (500, String::new()),
                         }
