@@ -2168,16 +2168,16 @@ mod tab_answer_tests {
     #[test]
     fn the_request_box_says_when_the_request_was_cut() {
         let say = Say(Catalog::english());
-        let note = "The agent's request was too long, so you see only its start. It can only be allowed this once, never always.";
+        let note = say.text(key!("tui-request-cut"), &[]);
         let mut cut = ask(2);
         cut.detail = format!("{}\u{2026}", "x".repeat(4096));
         cut.scopes.clear();
         assert!(request_box_lines(&say, &two(), &cut)
             .iter()
-            .any(|l| l == note));
+            .any(|l| l == &note));
         assert!(!request_box_lines(&say, &two(), &ask(2))
             .iter()
-            .any(|l| l == note));
+            .any(|l| l == &note));
     }
 
     /// Only a key in the box signs, and "always" only from a box last drawn whole.
