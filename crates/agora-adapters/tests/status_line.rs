@@ -235,3 +235,46 @@ fn windows_status_commands_keep_paths_and_chain_shell_syntax_separate() {
         assert!(!command.contains("$name"), "{command}");
     }
 }
+
+/// F2454 (agent-86's audit of 2d2df3f63): PowerShell takes the typographic quotes U+2018..U+201B as single quotes too, so a path holding
+/// one (a Windows user name like "O’Connor", under which the program lives) ended its '…' word early. Each is doubled now, as `'` is;
+/// Git Bash's quoting has no such characters and keeps them as they are.
+#[test]
+fn every_powershell_single_quote_in_a_path_is_doubled() {
+    use agora_adapters::inject::status_line_command;
+    use agora_platform::StatusLineShell;
+    use std::path::PathBuf;
+    let m = Manifest::parse(MANIFEST).unwrap();
+    let spec = m.status_line.as_ref().unwrap();
+    let ps = StatusLineShell::PowerShell(PathBuf::from(
+        r"C:\Users\Ann‘Bee\AppData\Local\Microsoft\WindowsApps\pwsh.exe",
+    ));
+    let agora = Path::new(r"C:\Users\O’Connor ‚x‛ 'y'\AppData\Local\Programs\agora\agora.exe");
+    let own = OwnStatusLine {
+        command: "Write-Output ok".into(),
+        padding: None,
+        refresh_interval: None,
+    };
+    let command = status_line_command(spec, agora, Some(&own), &ps);
+    assert!(
+        command.starts_with(
+            "& 'C:/Users/O’’Connor ‚‚x‛‛ ''y''/AppData/Local/Programs/agora/agora.exe' agent statusline"
+        ),
+        "{command}"
+    );
+    assert!(
+        command.contains(
+            "--chain-shell powershell 'C:/Users/Ann‘‘Bee/AppData/Local/Microsoft/WindowsApps/pwsh.exe'"
+        ),
+        "{command}"
+    );
+    // Git Bash: POSIX quoting, where only `'` is special.
+    let bash = StatusLineShell::GitBash(PathBuf::from(r"C:\Program Files\Git\bin\bash.exe"));
+    let command = status_line_command(spec, agora, None, &bash);
+    assert!(
+        command.starts_with(
+            r"'C:/Users/O’Connor ‚x‛ '\''y'\''/AppData/Local/Programs/agora/agora.exe' agent statusline"
+        ),
+        "{command}"
+    );
+}

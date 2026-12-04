@@ -282,6 +282,23 @@ pub fn hooks_args(
     spec.flag.iter().map(|a| expand(a, &vars)).collect()
 }
 
+/// A word quoted for PowerShell: inside `'…'`, every character PowerShell takes as a single quote doubled. That is U+0027 and the
+/// typographic U+2018..U+201B (about_Quoting_Rules); one left single ends the string there, so a path holding `’` (a Windows user
+/// name like "O’Connor", in the program's path under the profile) would end the word early (F2454). A doubled one is read as one
+/// literal of that character.
+fn ps_quote(w: &str) -> String {
+    let mut out = String::with_capacity(w.len() + 2);
+    out.push('\'');
+    for c in w.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
 /// A word quoted for a POSIX shell.
 fn sh_quote(w: &str) -> String {
     format!("'{}'", w.replace('\'', "'\\''"))
@@ -364,7 +381,7 @@ pub fn status_line_command(
     };
     let quote = |word: &str| {
         if matches!(shell, StatusLineShell::PowerShell(_)) {
-            format!("'{}'", word.replace('\'', "''"))
+            ps_quote(word)
         } else {
             sh_quote(word)
         }
