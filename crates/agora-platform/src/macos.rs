@@ -1759,6 +1759,8 @@ mod sandbox_tests {
             text.contains("42"),
             "AppleScript in its own process: {text}\n{p}"
         );
+        // What the node reads to offer a confined agent only its terminal sign-in methods (t-606), checked where it is built.
+        const { assert!(!crate::CONFINED_OPENS_URLS) };
     }
 
     #[test]

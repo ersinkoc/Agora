@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage, t } from '../i18n';
 import { noticeKey } from './chat';
-import { ROLE_REFUSAL, refusalCode, startRefusalKey } from './startRefusal';
+import { opensSignInCard } from './signIn';
+import { ROLE_REFUSAL, SIGN_IN_CONFINED, refusalCode, startRefusalKey } from './startRefusal';
 
 describe('a refused start and an adapter that ended (#902, #903)', () => {
   beforeEach(() => setLanguage('en'));
@@ -54,5 +55,26 @@ describe('a start the hub refused for the person\'s role, not for a device (#104
     setLanguage('en');
     expect(t('start-role')).toContain('Your role');
     expect(t('start-role')).not.toContain('device');
+  });
+});
+
+describe('a start refused for a sign-in the confined agent cannot do there (T16)', () => {
+  const machine = { online: true, capabilities: ['agent.sign_in.v1'] };
+  const refused = (how: string) => ({ code: 'agent.sign_in_required', params: { methods: 'Browser', how, command: '' } });
+  it('is worded in the start window, never sent to a card that would not come', () => {
+    expect(refusalCode(refused('confined'), 'AgentLaunch')).toBe(SIGN_IN_CONFINED);
+    expect(opensSignInCard(SIGN_IN_CONFINED, machine, true)).toBe(false);
+    expect(startRefusalKey(SIGN_IN_CONFINED)).toBe('start-sign-in-confined');
+    for (const lang of ['en', 'tr']) {
+      setLanguage(lang);
+      expect(t('start-sign-in-confined'), lang).not.toBe('start-sign-in-confined');
+    }
+  });
+  it('leaves any other sign-in refusal to the card, as before', () => {
+    for (const how of ['agent', 'terminal', '']) {
+      const code = refusalCode(refused(how), 'AgentLaunch');
+      expect(code).toBe('agent.sign_in_required');
+      expect(opensSignInCard(code, machine, true)).toBe(true);
+    }
   });
 });

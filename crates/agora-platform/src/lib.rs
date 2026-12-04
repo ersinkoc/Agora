@@ -2191,6 +2191,11 @@ pub const CONTROL_TOKEN_REQUIRED: bool = cfg!(target_os = "linux");
 /// instead of a `cfg`.
 pub const PROTECTED_PATHS_BY_REFUSAL: bool = cfg!(target_os = "linux");
 
+/// T16: whether a confined process can have the system open a URL (a browser) for it. Not on macOS, whose Seatbelt profile denies
+/// `lsopen`, so a confined agent's own browser sign-in cannot work there (the node offers only terminal sign-in methods then, t-606).
+/// Linux and Windows do not close it. Callers use this instead of a `cfg`.
+pub const CONFINED_OPENS_URLS: bool = !cfg!(target_os = "macos");
+
 /// ADR-0133 decision 4: the system's own `curl`, looked for in fixed places only (never through `PATH`, which an agent's tool may
 /// have extended with a project's folders): `/usr/bin`, `/bin`, `/usr/local/bin`, `/opt/homebrew/bin` on Unix, the system folder on
 /// Windows. `None` when it is in none of them.

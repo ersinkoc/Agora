@@ -183,6 +183,34 @@ pub fn announced(methods: &[AuthMethod]) -> Vec<SignInMethod> {
     usable(methods).into_iter().map(|(m, _)| m).collect()
 }
 
+/// What a start refused for its sign-in hands on ([`plan`]).
+#[derive(Debug, PartialEq)]
+pub enum Plan {
+    /// Keep the start for these methods (as before: [`SignIns::keep`] still announces only the [`usable`] ones).
+    Keep(Vec<AuthMethod>),
+    /// Its agent runs confined where a confined process cannot open a browser, and every method this node could announce signs the
+    /// agent in through one (an agent method): nothing is kept, and the refusal says so (`how = confined`), never a card that would
+    /// wait for a sign-in that cannot finish.
+    Confined,
+}
+
+/// T16: an agent method (`authenticate`) runs in the agent's ACP bridge under the start's confinement ([`crate::supervisor::SignInRun`])
+/// and signs in through a browser the agent opens itself. Where a confined process cannot open one (`opens_urls` false:
+/// `agora_platform::CONFINED_OPENS_URLS`, macOS, whose profile denies `lsopen`), a `confined` agent keeps only its terminal methods: their
+/// program prints the address or code in a terminal of the owner's, who opens it. Unconfined, or where a confined process opens URLs,
+/// every method is kept.
+pub fn plan(methods: Vec<AuthMethod>, confined: bool, opens_urls: bool) -> Plan {
+    if !confined || opens_urls {
+        return Plan::Keep(methods);
+    }
+    let terminal: Vec<AuthMethod> = methods.iter().filter(|m| m.terminal).cloned().collect();
+    if usable(&terminal).is_empty() && !usable(&methods).is_empty() {
+        Plan::Confined
+    } else {
+        Plan::Keep(terminal)
+    }
+}
+
 /// SHA-256 of a method's signed bytes (`agora-agent-sign-in-method-v1`).
 pub fn method_hash(m: &SignInMethod) -> Vec<u8> {
     ring::digest::digest(
@@ -410,6 +438,43 @@ mod tests {
         v1::AgentLaunch {
             kind: kind.into(),
             ..Default::default()
+        }
+    }
+
+    /// T16: a confined agent where a confined process cannot open a browser (macOS) keeps only its terminal methods; with none, the start
+    /// is refused as confined and nothing waits. Unconfined, or where a confined process opens URLs (Linux, Windows), nothing changes.
+    #[test]
+    fn a_confined_agent_that_cannot_open_a_browser_keeps_only_its_terminal_methods() {
+        let both = vec![method("browser", false), method("t", true)];
+        let agent_only = vec![method("browser", false), method("key", false)];
+        // Confined on macOS.
+        assert_eq!(
+            plan(both.clone(), true, false),
+            Plan::Keep(vec![method("t", true)])
+        );
+        assert_eq!(plan(agent_only.clone(), true, false), Plan::Confined);
+        // A terminal method this node would not announce (a variable it does not let a sign-in set) leaves nothing either.
+        let mut bad = method("t", true);
+        bad.env = vec![("PATH".into(), "/x".into())];
+        assert_eq!(
+            plan(vec![method("browser", false), bad], true, false),
+            Plan::Confined
+        );
+        // Nothing this node could announce at all: as before (kept for nothing, so nothing waits), not blamed on confinement.
+        assert_eq!(
+            plan(vec![method("", false)], true, false),
+            Plan::Keep(vec![])
+        );
+        // Unconfined, or where a confined process opens URLs: every method, unchanged.
+        for (confined, opens) in [(false, false), (false, true), (true, true)] {
+            assert_eq!(
+                plan(both.clone(), confined, opens),
+                Plan::Keep(both.clone())
+            );
+            assert_eq!(
+                plan(agent_only.clone(), confined, opens),
+                Plan::Keep(agent_only.clone())
+            );
         }
     }
 

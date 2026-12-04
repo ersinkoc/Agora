@@ -158,6 +158,14 @@ Vectors from an independent implementation, as for `agent-install-v1`.
   method's arguments appended as separate argv entries, its env applied, the same account variables (ADR-0134) and the same confinement
   profile as the agent's launch, in the project folder, in a terminal of its own (`signin-agent-N`), never the agent's terminal: a
   prompt, a dispatched task or a first message cannot reach it. Exit 0: the start is tried once again; anything else: `FAILED`.
+- **A confined agent that cannot open a browser** (T16, built 2026-12-04): an agent method runs under the start's confinement, and
+  the agent opens its browser itself. Where a confined process cannot open a URL (`agora_platform::CONFINED_OPENS_URLS` false:
+  macOS, whose Seatbelt profile denies `lsopen`), a confined agent's start keeps only its terminal methods, whose program prints the
+  address or code in the owner's terminal (`sign_ins::plan`). When none is left, nothing is kept and the refusal says why
+  (`agent.sign_in_required` with `how = confined`, no command). The window then words it in the start window
+  (`start-sign-in-confined`) and does not wait for a card. Unconfined agents, and Linux and Windows, are unchanged. Residual,
+  conservative: every agent method is dropped, also one that would not open a browser (an ACP method that takes a key), since ACP
+  gives no flag to tell them apart. An end-to-end test of a confined ACP start is not built (follow-ups).
 - **One sign-in at a time** per pending id (`agent.sign_in.busy`).
 - **Error codes (added)**: `agent.sign_in.not_pending` (no such pending sign-in, or it ended), `agent.sign_in.method_unknown`,
   `agent.sign_in.approval_mismatch` (the hash differs from the method announced), `agent.sign_in.busy`; signature, nonce, expiry and
