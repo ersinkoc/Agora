@@ -537,6 +537,7 @@ fn fitted_window_snapshot(
         anchor: None,
         local_board_node_id: String::new(),
         fields: None,
+        owner_redacted: false,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {
@@ -625,6 +626,7 @@ fn fitted_window_snapshot(
             title: task.title.clone(),
             claimed_by_agent_id: task.claimed_by_agent_id.clone(),
             done: task.done,
+            owner_redacted: task.owner_redacted,
         }));
         task_omitted(view, &task, &mut overflow);
     }
@@ -656,6 +658,7 @@ fn legacy_local_task(writer: &str, project: &str, row: &v1::LocalTaskBoardRow) -
         title: row.title.clone(),
         claimed_by_agent_id: row.claimed_by_agent_id.clone(),
         done: row.done,
+        owner_redacted: false,
     }
 }
 

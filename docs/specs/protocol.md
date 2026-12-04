@@ -2512,6 +2512,16 @@ A stale revision or conflicting decision returns `task.review_stale`. Hub databa
 from loading the board as ordinary claims.
 
 
+### A member's view of the shared board (ADR-0049 Amendment B addendum, t-945)
+
+A member or viewer window sets `Subscribe.scoped_shared_boards` (4) to receive the shared board of every project it holds on at least
+one machine; a scoped window without it gets no shared board, as before, and the owner's window ignores the flag. The hub projects the
+board at that window's boundary only: a task whose owner runs on a machine where the person does not hold the project comes with an
+empty `claimed_by_agent_id` and `owner_redacted` set (`TaskSnapshot.owner_redacted` 13 in the snapshot, `TaskChanged.owner_redacted` 6
+live and in the overflow after the snapshot), so the window keeps the task held rather than open; the task's anchor, release giver and
+reason, an agent creator and a report's reporter are each left out when their own agent is out of sight. Stored events, replication and
+the owner's stream never carry the flag, a node cannot set it, and it grants no command. An absent flag means false.
+
 ### Shared-board subtask links (ADR-0126)
 
 A node and hub negotiate `board.subtasks.v1` to carry `BoardCall { tool: "task_create_subtask" }` on the

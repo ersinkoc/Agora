@@ -1,0 +1,10 @@
+{
+  "producerId": "hub",
+  "seq": "41",
+  "taskChanged": {
+    "taskId": "t-7",
+    "projectId": "demo",
+    "title": "Tidy the release notes",
+    "ownerRedacted": true
+  }
+}

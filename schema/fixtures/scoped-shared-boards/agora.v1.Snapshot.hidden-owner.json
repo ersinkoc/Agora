@@ -1,0 +1,22 @@
+{
+  "pos": "41",
+  "tasks": [
+    {
+      "taskId": "t-5",
+      "projectId": "demo",
+      "title": "Write the changelog"
+    },
+    {
+      "taskId": "t-6",
+      "projectId": "demo",
+      "title": "Fix the build",
+      "claimedByAgentId": "alpha/agent-3"
+    },
+    {
+      "taskId": "t-7",
+      "projectId": "demo",
+      "title": "Tidy the release notes",
+      "ownerRedacted": true
+    }
+  ]
+}

@@ -1046,6 +1046,7 @@ impl Boards {
                     .map(|o| o.as_str().to_string())
                     .unwrap_or_default(),
                 done: t.status == TaskStatus::Done,
+                owner_redacted: false,
             })
         });
         let links = tasks

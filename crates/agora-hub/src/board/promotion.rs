@@ -335,6 +335,7 @@ impl Boards {
                     .as_ref()
                     .map_or_else(String::new, |owner| owner.as_str().to_owned()),
                 done: entry.status == TaskStatus::Done,
+                owner_redacted: false,
             }));
             if let Some(fields) = entry.fields {
                 events.push(Body::TaskFieldsChanged(

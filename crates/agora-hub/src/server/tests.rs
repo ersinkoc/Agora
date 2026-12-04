@@ -115,6 +115,7 @@ mod snapshot_budget_tests {
                 title: "Review this".into(),
                 claimed_by_agent_id: "n1/a".into(),
                 done: false,
+                owner_redacted: false,
             }),
         );
         let snapshot = |view: &View| snapshot_of(view, SNAPSHOT_POS);
@@ -231,6 +232,7 @@ mod snapshot_budget_tests {
             title,
             claimed_by_agent_id: "n1/sender".into(),
             done: false,
+            owner_redacted: false,
         })
     }
 

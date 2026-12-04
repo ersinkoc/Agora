@@ -19,6 +19,11 @@ message Subscribe {
   bool relay_credits = 2;
   // ADR-0125 Amendment A: the window understands writer-scoped local Review snapshots and events.
   bool local_review_boards = 3;
+  // ADR-0049 Amendment B addendum (t-945): a window of a member or viewer that understands `owner_redacted` asks for the shared
+  // boards of the projects it holds on any machine, with the owner, context and held paths of a task whose agent it cannot see
+  // left out. Without it (an older window) a scoped window gets no shared board. It gives no command permission; the owner's window
+  // ignores it.
+  bool scoped_shared_boards = 4;
 }
 
 // ADR-0139: control stream 0, frame kind 7 (`RELAY_CREDIT`), window to hub: the window has read `bytes` more payload bytes of the
@@ -194,6 +199,9 @@ message TaskSnapshot {
   TaskAnchor anchor = 10; // ADR-0095: the last successful assignment's captured context.
   string local_board_node_id = 11; // ADR-0125 Amendment A. Empty means the shared board.
   TaskFields fields = 12; // ADR-0148. Absent when none is set.
+  // ADR-0049 Amendment B addendum (t-945): the task is held by an agent this scoped window cannot see; `claimed_by_agent_id` is then
+  // empty and the task is not open. Set by the hub at the window boundary only, never by a node. Absent means false.
+  bool owner_redacted = 13;
 }
 
 message LocalReviewBoardSnapshot {

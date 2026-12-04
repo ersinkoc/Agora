@@ -1713,6 +1713,8 @@ impl Mesh {
                 title: t.task.title.clone(),
                 claimed_by_agent_id: owner,
                 done: matches!(t.task.state(), TaskState::Done(_)),
+                // Set only at a scoped window's boundary on the hub (ADR-0049 Amendment B addendum).
+                owner_redacted: false,
             }));
         }
     }

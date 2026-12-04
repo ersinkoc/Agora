@@ -194,6 +194,70 @@ fn local_review_subscription_is_an_additive_opt_in() {
     assert_eq!(to_json(&dynamic), json);
 }
 
+/// ADR-0049 Amendment B addendum (t-945): `Subscribe.scoped_shared_boards`, `TaskSnapshot.owner_redacted` and
+/// `TaskChanged.owner_redacted` are additive: the published messages decode with each false, and the new fixtures say each true.
+#[test]
+fn scoped_shared_boards_and_hidden_owners_are_additive() {
+    use agora_protocol::v1::{event::Body, Event, Snapshot, Subscribe, TaskChanged, TaskSnapshot};
+    let legacy = |name: &str| std::fs::read(dir().join(name)).expect("published fixture");
+    assert!(
+        !Subscribe::decode(legacy("agora.v1.Subscribe.bin").as_slice())
+            .expect("Subscribe")
+            .scoped_shared_boards
+    );
+    assert!(
+        !TaskSnapshot::decode(legacy("agora.v1.TaskSnapshot.bin").as_slice())
+            .expect("TaskSnapshot")
+            .owner_redacted
+    );
+    assert!(
+        !TaskChanged::decode(legacy("agora.v1.TaskChanged.bin").as_slice())
+            .expect("TaskChanged")
+            .owner_redacted
+    );
+
+    let root = dir().join("../scoped-shared-boards");
+    let name = "agora.v1.Subscribe.scoped-shared-boards";
+    let json = std::fs::read_to_string(root.join(format!("{name}.json"))).expect("JSON");
+    let desc = pool()
+        .get_message_by_name("agora.v1.Subscribe")
+        .expect("Subscribe");
+    let mut de = serde_json::Deserializer::from_str(&json);
+    let bytes = DynamicMessage::deserialize(desc, &mut de)
+        .expect("fixture")
+        .encode_to_vec();
+    let bin = root.join(format!("{name}.bin"));
+    if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !bin.exists() {
+        std::fs::write(&bin, &bytes).expect("new fixture");
+    }
+    assert_eq!(std::fs::read(&bin).expect("binary fixture"), bytes);
+    let sub = Subscribe::decode(bytes.as_slice()).expect("typed Subscribe");
+    assert!(sub.scoped_shared_boards && sub.local_review_boards && sub.relay_credits);
+    assert_eq!(sub.encode_to_vec(), bytes);
+
+    let event = Event::decode(
+        std::fs::read(root.join("agora.v1.Event.hidden-owner.bin"))
+            .expect("event")
+            .as_slice(),
+    )
+    .expect("typed event");
+    assert!(
+        matches!(event.body, Some(Body::TaskChanged(c)) if c.owner_redacted && c.claimed_by_agent_id.is_empty())
+    );
+    let snapshot = Snapshot::decode(
+        std::fs::read(root.join("agora.v1.Snapshot.hidden-owner.bin"))
+            .expect("snapshot")
+            .as_slice(),
+    )
+    .expect("typed snapshot");
+    let hidden: Vec<(&str, bool)> = snapshot
+        .tasks
+        .iter()
+        .map(|t| (t.task_id.as_str(), t.owner_redacted))
+        .collect();
+    assert_eq!(hidden, [("t-5", false), ("t-6", false), ("t-7", true)]);
+}
+
 #[test]
 fn legacy_agent_snapshot_has_no_run_identity() {
     let bytes = std::fs::read(dir().join("agora.v1.AgentSnapshot.bin")).expect("legacy agent");
@@ -287,6 +351,9 @@ fn project_metadata_matches_additive_fixtures() {
         ("preview-feedback", "CommandRequest", "status"),
         ("preview-feedback", "CommandResponse", "receipt"),
         ("preview-feedback", "Snapshot", "run"),
+        // ADR-0049 Amendment B addendum (t-945): a task held by an agent a scoped window cannot see, live and in a snapshot.
+        ("scoped-shared-boards", "Event", "hidden-owner"),
+        ("scoped-shared-boards", "Snapshot", "hidden-owner"),
     ] {
         let path = dir().join("..").join(folder);
         let name = format!("agora.v1.{ty}");

@@ -3982,6 +3982,7 @@ mod hub_tests {
                 title: "colliding local task".into(),
                 claimed_by_agent_id: "a".into(),
                 done: true,
+                owner_redacted: false,
             }),
         );
         let (view, pos) = hub.view();
