@@ -28,6 +28,11 @@ answers (#1133): quarantined entries stay skipped (the conversion refuses a clon
 only on a start a person's device signed; a node's policy line `agents.registry = off` (or `agents.registry.deny = ...`) switches the
 registry kinds off there (`docs/specs/protocol.md`, "ACP registry kinds").
 
+**Codex needs codex-cli 0.156.0 or newer.** Every Codex agent is started, resumed and continued with `--no-daemon`, which keeps it out
+of Codex's shared background server (whose process would run the agent's thread and tools outside the node's process group and
+confinement). An older Codex refuses to start with "unexpected argument '--no-daemon'"; `codex update` (or the installer it came
+with) brings it up to date.
+
 Launch options (ADR-0059, `[[launch.option]]`, `min_engine = 2`): only flags checked on a real version are declared, each with the
 version in a comment. `claude-code`: `--dangerously-skip-permissions` (Claude Code 2.1.323); `codex`:
 `--dangerously-bypass-approvals-and-sandbox` (codex-cli 0.167.1); `wrongstack`: `--yolo` (WrongStack 1.6.0; it still asks for the

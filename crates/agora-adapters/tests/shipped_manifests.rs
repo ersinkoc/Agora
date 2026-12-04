@@ -281,3 +281,24 @@ fn every_shipped_launch_option_label_is_in_the_english_locales() {
     }
     assert!(options > 0, "no shipped manifest declares a launch option");
 }
+
+/// F8 (M8.4, 2026-12-04): Codex's terminal UI joins a running shared background server unless told not to, and its thread and tools
+/// then run in that server's process, outside the agent's process group and the node's confinement. The shipped manifest starts, resumes
+/// and carries on every Codex agent with `--no-daemon` (codex-cli 0.156.0 and later; an older one refuses to start, loudly).
+#[test]
+fn every_codex_launch_runs_without_the_shared_background_server() {
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root().join("codex.toml")).unwrap()).unwrap();
+    let resume = manifest
+        .resume
+        .as_ref()
+        .expect("codex resumes its sessions");
+    for (what, argv) in [
+        ("launch", &manifest.process.launch),
+        ("resume", &resume.argv),
+        ("continue", &resume.continue_argv),
+    ] {
+        assert!(argv.iter().any(|a| a == "--no-daemon"), "{what}: {argv:?}");
+        assert_eq!(argv.first().map(String::as_str), Some("codex"), "{what}");
+    }
+}
