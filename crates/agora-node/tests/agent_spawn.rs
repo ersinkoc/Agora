@@ -129,6 +129,24 @@ impl Env {
         self.node.as_ref().unwrap()
     }
 
+    /// The node stops and starts again on the same data folder (its agents interrupted, its ledger kept).
+    fn restart(&mut self) {
+        self.node = None;
+        self.node = Some(
+            Node::start(&NodeConfig {
+                resume_all: false,
+                node_id: NODE.into(),
+                socket: self.root.join("n.sock"),
+                data_dir: self.root.join("data"),
+                worktree_root: self.root.join("worktrees"),
+                manifests_dir: self.root.join("manifests"),
+                projects: vec![],
+                limits: NodeLimits::default(),
+            })
+            .unwrap(),
+        );
+    }
+
     fn client(&self) -> Client {
         Client::connect(self.node().socket().unwrap()).unwrap()
     }
@@ -1953,4 +1971,146 @@ fn a_standing_grant_ends_when_its_signer_is_no_longer_trusted() {
     let next = sp.remote_start(&remote_ask(&e, 3, 9), wall_ms()).unwrap();
     assert!(!next.granted, "{next:?}");
     assert!(sp.remote_grants(wall_ms()).is_empty());
+}
+
+/// F2406 (agent-182's K11 audit, ADR-0119 Amendment A): a helper another machine started here, at depth 3, may not ask to start helpers;
+/// resumed after this node restarts, it is still held at the limit, since its resume restores no decision. It has no local parent (a
+/// remote start sets none), so its lineage comes from the start's own record: the asking machine and agent. An older ledger that kept the
+/// machine but not the agent fails closed the same way, never as a person's own agent (`blank_agent`).
+fn a_remote_helper_resumed_after_a_restart(name: &str, blank_agent: bool) {
+    use agora_node::approvals::start_signed_message_v4;
+    if !supported() {
+        return;
+    }
+    let mut e = Env::new(name);
+    let ready = |node: &Node| {
+        node.spawner.set_remote_helpers(true);
+        // A link exists (no hub behind it): the node's own checks run before anything would be sent.
+        node.spawner
+            .set_link(agora_node::uplink_client::MeshOut::new());
+    };
+    ready(e.node());
+    let mut ask = remote_ask(&e, 1, 9);
+    ask.depth = 2;
+    let first = e.node().spawner.remote_start(&ask, wall_ms()).unwrap();
+    let p = e
+        .node()
+        .approvals
+        .waiting()
+        .into_iter()
+        .find(|p| p.id == first.approval_id)
+        .unwrap();
+    // One start, no standing grant.
+    let grant = v1::RemoteGrant::default();
+    let sig = e.sign(&start_signed_message_v4(
+        NODE,
+        p.remote.as_ref().unwrap(),
+        &p.id,
+        true,
+        &[],
+        &[],
+        &grant,
+        &p.detail,
+    ));
+    e.client()
+        .call(Cmd::ApprovalResolve(v1::ApprovalResolve {
+            approval_id: p.id.clone(),
+            approved: true,
+            signer_device_id: DEVICE.into(),
+            signature: sig,
+            remote_grant: Some(grant),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let mut helper = String::new();
+    wait_until("the helper started", || {
+        for ev in e.node().events.events_after(0) {
+            if let Some(Body::AgentStarted(st)) = ev.body {
+                if st.parent_node_id == "mac" {
+                    helper = st.agent_id;
+                }
+            }
+        }
+        !helper.is_empty()
+    });
+    let folder = agora_platform::canonicalize_plain(&e.folder)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let refused_at_the_limit = |e: &Env, what: &str| {
+        let sock = e.node().mesh.socket_path(&AgentId::new(helper.clone()));
+        wait_until("the helper's mesh socket", || sock.exists());
+        let mut m = e.mcp(&helper);
+        for (ask, args) in [
+            (
+                "remote",
+                json!({"kind": "probe", "node": "gamma", "folder": "/srv/elsewhere"}),
+            ),
+            ("local", json!({"kind": "probe", "folder": folder})),
+        ] {
+            let id = m.call("agent_start", args);
+            let (v, is_error) = m.result(id);
+            assert!(is_error, "{what}, {ask} ask: {v}");
+            assert_eq!(
+                (
+                    v["error"]["code"].as_str(),
+                    v["error"]["params"]["rule"].as_str()
+                ),
+                (Some("mesh.helper_limit"), Some("depth")),
+                "{what}, {ask} ask: {v}"
+            );
+        }
+    };
+    refused_at_the_limit(&e, "before the restart");
+    e.restart();
+    ready(e.node());
+    if blank_agent {
+        // An older ledger: the asking machine kept, its agent not.
+        let file = e.root.join("data/sessions/ledger.json");
+        let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        for entry in v["entries"].as_array_mut().unwrap() {
+            if entry["agent_id"] == helper.as_str() {
+                assert_eq!(entry["parent_node_id"], "mac");
+                entry["parent_node_agent_id"] = json!("");
+            }
+        }
+        std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+        e.restart();
+        ready(e.node());
+    }
+    let mut c = e.client();
+    wait_until("the helper resumed", || {
+        match c
+            .call(Cmd::AgentResume(v1::AgentResume {
+                agent_id: helper.clone(),
+                new_session: true,
+                authorization: None,
+            }))
+            .unwrap()
+        {
+            Ok(_) => true,
+            Err(err)
+                if err.code == "agent.still_running" || err.code == "agent.not_interrupted" =>
+            {
+                false
+            }
+            Err(err) => panic!("resume refused: {err:?}"),
+        }
+    });
+    refused_at_the_limit(&e, "resumed after the restart");
+    assert!(
+        e.node().approvals.waiting().is_empty(),
+        "no card was raised for a person"
+    );
+}
+
+#[test]
+fn a_helper_started_from_another_machine_stays_at_the_limit_after_a_restart() {
+    a_remote_helper_resumed_after_a_restart("remote-resumed", false);
+}
+
+#[test]
+fn an_older_ledger_without_the_asking_agent_still_holds_it_at_the_limit() {
+    a_remote_helper_resumed_after_a_restart("remote-resumed-old", true);
 }

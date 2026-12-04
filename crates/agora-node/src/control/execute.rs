@@ -1558,8 +1558,17 @@ pub(crate) fn resume_agent(
     if new_session {
         ledger.forget_session(agent_id, crate::daemon::now_ms());
     }
-    // A resumed helper may not start helpers of its own: the decision that once allowed it is not restored (ADR-0060, 5).
-    if let (Some(p), Some(s)) = (&parent, &ctx.spawn) {
+    // A resumed helper may not start helpers of its own: the decision that once allowed it is not restored (ADR-0060, 5). F2406
+    // (ADR-0119 Amendment A): a helper another machine started has no local parent, so its parent is the start's own record, the asking
+    // machine and agent, as the start named it (`<node>/<agent>`); an older ledger that kept the machine but not the agent fails closed
+    // the same way, never as a person's own agent.
+    let remote_parent = (parent.is_none() && !entry.parent_node_id.is_empty()).then(|| {
+        AgentId::new(format!(
+            "{}/{}",
+            entry.parent_node_id, entry.parent_node_agent_id
+        ))
+    });
+    if let (Some(p), Some(s)) = (parent.as_ref().or(remote_parent.as_ref()), &ctx.spawn) {
         s.resumed_helper(&id, p);
     }
     let path = views
