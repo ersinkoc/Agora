@@ -1,0 +1,249 @@
+diff --git a/apps/desktop/README.md b/apps/desktop/README.md
+index 52c34fbcb..e026f2dde 100644
+--- a/apps/desktop/README.md
++++ b/apps/desktop/README.md
+@@ -42,11 +42,12 @@ now (a display that is gone) opens the window as before, centred at 1200 × 800,
+ 
+ **A file dropped on the window** (`src-tauri/src/drop.rs`, `apps/web/src/net/desktopDrop.ts`; the maintainer's choice in
+ [the design note](../../docs/design/file-drop.md)): dropped on the terminal or the chat of an agent that runs on this machine, its
+-path is pasted at the cursor, quoted for the shell and followed by a space, with no Enter. Several files go on one line. A terminal
++path is pasted at the cursor, in double quotes that every shell reads as one word, and followed by a space, with no Enter. Several files go on one line. A terminal
+ takes it through the same paste as <kbd>⌘</kbd><kbd>V</kbd>, and a chat puts it in the message box. "This machine" is the node in
+ `$AGORA_HOME` (default `~/.agora`) when its `link/ca.pem` is the hub CA the app pinned: then its `link/node-id` names this machine. A
+-pane on another machine, or a name that cannot be pasted safely (a line break, or a bidi or other invisible format character; on Windows `%`, `!`, `$` or a backtick, which cmd or
+-PowerShell would still expand), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
++pane on another machine, or a name that cannot be pasted safely (a line break, or a bidi or other invisible format character; `$`, `!`, a
++backtick or a double quote, which some shell would still read inside the quotes; on macOS and Linux also `\`, on Windows also `%` and the
++typographic quotes), says so and nothing is sent. A browser window gets no paths, so nothing changes there.
+ 
+ **View → Zoom In, Zoom Out, Actual Size** changes the whole page's size: <kbd>⌘</kbd><kbd>=</kbd>, <kbd>⌘</kbd><kbd>-</kbd>,
+ <kbd>⌘</kbd><kbd>0</kbd> on macOS. On Windows and Linux, use the menu; Control shortcuts stay available to terminal programs.
+diff --git a/apps/web/src/components/promptBoxDrop.test.tsx b/apps/web/src/components/promptBoxDrop.test.tsx
+index 21c1ec14a..52930a7ad 100644
+--- a/apps/web/src/components/promptBoxDrop.test.tsx
++++ b/apps/web/src/components/promptBoxDrop.test.tsx
+@@ -30,9 +30,9 @@ describe('a file dropped on a chat', () => {
+     let result = '';
+     act(() => { result = handleDrop(call('mac'), () => box(), 100); });
+     expect(result).toBe('pasted');
+-    expect(box().value).toBe(`'/Users/p/My File.txt' `);
++    expect(box().value).toBe(`"/Users/p/My File.txt" `);
+     act(() => { handleDrop(call('mac', ['/tmp/b.txt']), () => box(), 100); });
+-    expect(box().value).toBe(`'/Users/p/My File.txt' /tmp/b.txt `);
++    expect(box().value).toBe(`"/Users/p/My File.txt" /tmp/b.txt `);
+     expect(send).not.toHaveBeenCalled();
+     expect(host.querySelector('[data-drop-note]')).toBeNull();
+   });
+diff --git a/apps/web/src/net/desktopDrop.test.ts b/apps/web/src/net/desktopDrop.test.ts
+index f616f2670..e6c26158a 100644
+--- a/apps/web/src/net/desktopDrop.test.ts
++++ b/apps/web/src/net/desktopDrop.test.ts
+@@ -20,28 +20,36 @@ describe("the shell's call", () => {
+   });
+ });
+ 
+-describe('quoting for a POSIX shell', () => {
++describe('quoting on macOS and Linux, one form for sh, bash, zsh, fish and pwsh (F2425)', () => {
+   it('leaves a plain path as it is', () => {
+     expect(quotePath('/Users/p/notes-2026_v1.2.txt', false)).toBe('/Users/p/notes-2026_v1.2.txt');
+   });
+-  it('puts anything else in single quotes, where nothing expands', () => {
+-    expect(quotePath('/Users/p/My File.txt', false)).toBe(`'/Users/p/My File.txt'`);
+-    expect(quotePath('/tmp/$HOME `id` $(id) *.txt', false)).toBe(`'/tmp/$HOME \`id\` $(id) *.txt'`);
+-    expect(quotePath('/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n', false)).toBe(`'/tmp/a"b;c&d|e>f<g(h)!i#j~k=l%m@n'`);
+-    expect(quotePath('/tmp/şğü ç.txt', false)).toBe(`'/tmp/şğü ç.txt'`);
++  it('puts anything else in double quotes', () => {
++    expect(quotePath('/Users/p/My File.txt', false)).toBe(`"/Users/p/My File.txt"`);
++    expect(quotePath('/tmp/a;b&c|d>e<f(g)#h~i=j%k@l*m?n[o]{p}^q', false)).toBe(`"/tmp/a;b&c|d>e<f(g)#h~i=j%k@l*m?n[o]{p}^q"`);
++    expect(quotePath('/tmp/şğü ç.txt', false)).toBe(`"/tmp/şğü ç.txt"`);
+   });
+-  it("ends the quotes around a single quote in the name and escapes it", () => {
+-    expect(quotePath("/tmp/it's", false)).toBe(`'/tmp/it'\\''s'`);
++  it('quotes a comma, which pwsh would read as two words', () => {
++    expect(quotePath('/tmp/a,b.txt', false)).toBe(`"/tmp/a,b.txt"`);
+   });
+-  it('refuses any name with a backslash, which fish reads as an escape inside single quotes (F2424)', () => {
++  it("pastes a single quote of any kind as it is, plain inside double quotes in every shell", () => {
++    expect(quotePath("/tmp/it's", false)).toBe(`"/tmp/it's"`);
++    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`"/Users/p/John’s file.txt"`);
++    for (const q of ['\u2018', '\u2019', '\u201a', '\u201b']) expect(quotePath(`/tmp/f2424/a${q}b`, false)).toBe(`"/tmp/f2424/a${q}b"`);
++    // The F2425 cases, now one word with nothing run.
++    expect(quotePath('/tmp/a’; echo PWNED; ’b', false)).toBe(`"/tmp/a’; echo PWNED; ’b"`);
++    expect(quotePath("/tmp/a'; echo PWNED #", false)).toBe(`"/tmp/a'; echo PWNED #"`);
++  });
++  it('refuses what any of those shells still reads inside double quotes', () => {
++    for (const p of ['/tmp/$HOME', '/tmp/a$(id)', '/tmp/a`id`', '/tmp/Hi!', '/tmp/a"b', '/tmp/a“b', '/tmp/a” ; echo PWNED ; “b', '/tmp/a„b']) {
++      expect(quotePath(p, false)).toBeUndefined();
++    }
++  });
++  it('refuses any name with a backslash (F2424)', () => {
+     for (const p of ["/tmp/a\\';echo PWNED #", '/tmp/a\\', '/tmp/a\\\\b', '/tmp/a\\nb', '/tmp/plain\\name']) expect(quotePath(p, false)).toBeUndefined();
+     expect(dropText(['/tmp/a\\', '/tmp/;echo PWNED #'], false)).toBeUndefined();
+     expect(dropText(['/ok', "/tmp/x\\';echo PWNED #"], false)).toBeUndefined();
+   });
+-  it('still quotes a typographic apostrophe, which no POSIX shell treats as a quote', () => {
+-    expect(quotePath('/Users/p/John’s file.txt', false)).toBe(`'/Users/p/John’s file.txt'`);
+-    expect(quotePath('/tmp/“quoted” ‘name’', false)).toBe(`'/tmp/“quoted” ‘name’'`);
+-  });
+   it('refuses a name with a line break or any other control character', () => {
+     for (const p of ['/tmp/a\nb', '/tmp/a\rb', '/tmp/a\tb', '/tmp/a\u001b[201~b', '/tmp/a\u007fb', '/tmp/a\u0085b', '']) expect(quotePath(p, false)).toBeUndefined();
+   });
+@@ -76,7 +84,7 @@ describe('quoting on Windows', () => {
+ 
+ describe('the pasted text', () => {
+   it('is every path quoted, each followed by a space, and never a line break', () => {
+-    expect(dropText(['/a/b.txt', '/My File'], false)).toBe(`/a/b.txt '/My File' `);
++    expect(dropText(['/a/b.txt', '/My File'], false)).toBe(`/a/b.txt "/My File" `);
+     expect(dropText(['C:\\x y'], true)).toBe(`"C:\\x y" `);
+     expect(dropText(['/a', "/b'c"], false)).not.toMatch(/[\r\n]/);
+   });
+@@ -118,7 +126,7 @@ describe('the pane under the drop', () => {
+     const offs = [registerDropPane(a, local), registerDropPane(b, remote)];
+     const at = (el: Element) => vi.fn(() => el);
+     expect(handleDrop(call({ paths: ['/My File'] }), at(a), 1000)).toBe('pasted');
+-    expect(local.taken).toEqual([`'/My File' `]);
++    expect(local.taken).toEqual([`"/My File" `]);
+     expect(handleDrop(call(), at(b), 1000)).toBe('elsewhere');
+     expect(handleDrop(call({ local: null }), at(a), 1000)).toBe('elsewhere');
+     expect(remote.taken).toEqual([]);
+diff --git a/apps/web/src/net/desktopDrop.ts b/apps/web/src/net/desktopDrop.ts
+index c323b1bce..71b20fd0e 100644
+--- a/apps/web/src/net/desktopDrop.ts
++++ b/apps/web/src/net/desktopDrop.ts
+@@ -3,7 +3,7 @@
+ // Only the desktop app's shell knows a dropped file's path (a browser gives none), and only it knows which machine this one is. On a
+ // drop it calls `window.__agoraDrop` with the paths, the drop point in the webview's logical pixels, the webview's logical width and
+ // this machine's node id on this hub (apps/desktop/src-tauri/src/drop.rs). Here the page finds the pane under the point:
+-// - a terminal or a chat of an agent on this machine gets the paths, quoted for a shell, separated and followed by a space as a Mac
++// - a terminal or a chat of an agent on this machine gets the paths, quoted for any shell, separated and followed by a space as a Mac
+ //   terminal pastes them, never with Enter: a terminal through its paste (the same gate as ⌘V and typing), a chat into its message box;
+ // - a pane on another machine, or a name that cannot be pasted safely, gets a note and nothing is sent;
+ // - anywhere else nothing happens.
+@@ -55,11 +55,15 @@ export function parseDrop(raw: unknown): DropEvent | undefined {
+ // (bidi controls such as U+202E, zero-width ones) or a line or paragraph separator: the pasted line would read differently from what
+ // runs once the person presses Enter.
+ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/u;
+-// POSIX shells (sh, bash, zsh): a name of only these characters needs no quotes; anything else goes in single quotes, where nothing
+-// is special, and a single quote in the name ends the quotes, is escaped, and opens them again. A name with a backslash is refused:
+-// fish takes `\'` and `\\` inside single quotes as escapes, so `a\';cmd #` would end the quotes there and run `cmd` (F2424). Without
+-// a backslash, sh, bash, zsh and fish read the quoted name alike.
+-const POSIX_PLAIN = /^[A-Za-z0-9_+:,./-]+$/;
++// macOS and Linux: the page does not know the pane's shell, so it pastes one form that sh, bash, zsh, fish and pwsh all read as one word
++// (F2425; single quotes are not that form: fish reads `\'` inside them as an escape, and pwsh closes them at U+2018 to U+201B and reads
++// `'\''` as more words). A name of only these characters needs no quotes (no `,`: pwsh reads `a,b` as two words); anything else goes
++// in double quotes. A name with what any of them still reads inside double quotes is refused rather than escaped: `$` (every shell's
++// variables), the backtick (sh, bash and zsh's commands; pwsh's escape), `\` (an escape in all of them), `!` (bash and zsh's history),
++// `"` and the typographic double quotes U+201C to U+201E (which pwsh reads as `"`). `'`, `’` and the other single quotes are plain
++// inside double quotes everywhere.
++const POSIX_PLAIN = /^[A-Za-z0-9_+:./-]+$/;
++const POSIX_REFUSED = /["$`\\!\u201c-\u201e]/;
+ // Windows: double quotes, which both cmd and PowerShell read as one word with spaces, `&`, `^`, `(`, `)`, `'` and `;` inside. What
+ // either still expands there is refused rather than escaped, since the pane's shell may be either: `%` (cmd's variables, which no
+ // escape stops on a command line), `!` (cmd's delayed expansion), `$` and the backtick (PowerShell's variables and escapes). `"` is
+@@ -77,9 +81,9 @@ export function quotePath(path: string, windows: boolean): string | undefined {
+     // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
+     return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
+   }
+-  if (path.includes('\\')) return undefined;
++  if (POSIX_REFUSED.test(path)) return undefined;
+   if (POSIX_PLAIN.test(path)) return path;
+-  return `'${path.replace(/'/g, `'\\''`)}'`;
++  return `"${path}"`;
+ }
+ 
+ // The text a drop pastes: every path quoted, each followed by a space. All or nothing: one name that cannot be pasted, or a path the
+diff --git a/docs/backlog/decisions.md b/docs/backlog/decisions.md
+index 296762a8d..239d17e65 100644
+--- a/docs/backlog/decisions.md
++++ b/docs/backlog/decisions.md
+@@ -128,6 +128,15 @@ seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0
+ WrongStack first), ADR-0086 B, ADR-0028 A, ADR-0041 A, ADR-0050 C, ADR-0119 A, ADR-0142 B (release key; release plus hub). Each
+ ADR's status line says so. ADR-0146 stays deferred ("Ertele", 2026-12-02).
+ 
++- **A dropped file's name quoted for the pane's actual shell? (F2425, 2026-12-04, mac/agent-40 and agent-113; schema.)** The desktop
++  app pastes one double-quoted form that sh, bash, zsh, fish and pwsh all read as one word, so a name with `$`, a backtick, `\`, `!` or a
++  double quote is refused with a note ([the note](../design/file-drop.md#quoting-as-built-f2424-f2425)). The window cannot do better
++  because it does not know a pane's shell: the node starts `$SHELL` or `%ComSpec%` and reads the terminal's foreground program, but reports
++  only agent kinds (`AgentRunsInside`). Options: (a) add the shell's program name for a shell-kind terminal, and a known shell found in the
++  foreground (pwsh started in zsh), to a message (a schema field), and quote per shell: single quotes for sh, bash and zsh, fish's rules,
++  PowerShell's doubled `''` refusing U+2018 to U+201B, cmd's double quotes; an unknown shell keeps today's form; (b) keep today's form
++  (recommended until people miss names with `$` or `!`). Unblocks pasting those names.
++
+ ## Decided from follow-ups and the roadmap (2026-12-03, K13 to K21)
+ 
+ Recorded here until each is built or closed in its own line:
+diff --git a/docs/design/file-drop.md b/docs/design/file-drop.md
+index 316013282..a30814832 100644
+--- a/docs/design/file-drop.md
++++ b/docs/design/file-drop.md
+@@ -45,7 +45,7 @@ program may run on another machine, where that path names nothing or something e
+ None of them changes who may open, type into or write to anything. The hub stays unable to widen a node's policy (ADR-0020).
+ 
+ **(a) The path, on this machine only (recommended).** In the desktop app, a file dropped on a pane whose agent runs on this machine
+-pastes its path at the cursor, quoted for the pane's shell (POSIX single quotes; on Windows double quotes), several files separated by
++pastes its path at the cursor, quoted for the pane's shell (as built: double quotes on every system, see "Quoting, as built"), several files separated by
+ spaces, with no Enter. On a chat it goes into the message box the same way. The shell takes the native `Drop`, asks the local node
+ whether it runs the pane's agent, and hands the page the quoted text and the drop point. The page finds the pane under the point and
+ pastes through the existing paste guard.
+@@ -81,17 +81,22 @@ and the same node-side storage question as (b). Cost: large, and it leaves the t
+ people ask to drop files on agents on other machines; then as an ADR with `files.drop` as above. (c) with a later ADR for rich chat
+ prompts, if ACP attachments are wanted for their own sake.
+ 
+-## Quoting, as built (F2424)
+-
+-The page cannot know a pane's shell, so it uses one form per system that no shell it may be reads as more than the dropped names.
+-- **POSIX** (sh, bash, zsh, fish): single quotes, a `'` in the name as `'\''`. A name with a backslash is not pasted: fish reads `\'` and
+-  `\\` inside single quotes as escapes, so a name like `a\';cmd #` ran `cmd` in fish once the person pressed Enter (found in CI run
+-  47424308369 on real shells). A typographic apostrophe (`John’s file`) is pasted: no POSIX shell treats it as a quote.
++## Quoting, as built (F2424, F2425)
++
++The page cannot know a pane's shell, so it uses one form per system that every shell it may be reads as the dropped names and nothing
++more.
++- **macOS and Linux** (sh, bash, zsh, fish, pwsh): a name of letters, digits and `_ + : . / -` as it is; anything else in double quotes. A
++  name with what any of those shells still reads inside double quotes is not pasted: `$`, a backtick, `\`, `!` (bash and zsh history),
++  `"` or a typographic double quote (U+201C to U+201E, which pwsh reads as `"`). `'` and the typographic single quotes are plain inside
++  double quotes in all of them, so `it's` and `John’s file` are pasted. History: single quotes were the first form, and real shells
++  in CI broke it twice. fish reads `\'` inside them as an escape, so `a\';cmd #` ran `cmd` (F2424, run 47424308369). pwsh closes them
++  at U+2018 to U+201B and reads `'\''` as more words, so `a’; echo PWNED; ’b` and `a'; echo PWNED #` ran `echo` (F2425, run
++  47428475394).
+ - **Windows** (cmd, PowerShell 5.1, pwsh): double quotes. A name with `"`, `%`, `!`, `$`, a backtick or a typographic quote (U+2018 to
+   U+201E, which PowerShell reads as quotes, so `”` closed ours) is not pasted.
+-- **Residual, open:** pwsh as the pane's shell on macOS or Linux gets the POSIX form, which it does not read as one word (it takes
+-  `''` inside single quotes as a quote, and U+2018 to U+201B as closing quotes). Whether a name with `'` or a typographic single quote
+-  can then run a command in pwsh is not settled; until it is, do not use pwsh as a pane's shell there with dropped files.
++- **Not built:** quoting for the pane's actual shell, which would paste names with `$` or `!` too. The window does not know a pane's
++  shell (the node starts `$SHELL` or `%ComSpec%`, and reads the foreground program, but reports only agent kinds), so it needs a schema
++  field: a maintainer decision (docs/backlog/decisions.md).
+ 
+ ## Not measured
+ 
+diff --git a/scripts/e2e-desktop-drop.mjs b/scripts/e2e-desktop-drop.mjs
+index 1533d4f64..5d9e2e523 100644
+--- a/scripts/e2e-desktop-drop.mjs
++++ b/scripts/e2e-desktop-drop.mjs
+@@ -1,7 +1,7 @@
+ // A file dropped on the desktop app's window (docs/design/file-drop.md, option (a)), from the page's side: the shell's call
+ // `window.__agoraDrop` is made here as the shell makes it (apps/desktop/src-tauri/src/drop.rs), and a probe program on the node's real PTY
+ // reads the bytes the terminal sends.
+-//   D1  on a terminal of this machine's agent, the paths arrive quoted for the shell, each followed by a space, and with no Enter;
++//   D1  on a terminal of this machine's agent, the paths arrive quoted for any shell, each followed by a space, and with no Enter;
+ //   D2  on a pane of another machine nothing is sent and the pane says why;
+ //   D3  a name with a line break is not pasted, and the pane says why;
+ //   D4  in a plain browser (no shell) the page installs nothing.
+@@ -87,7 +87,7 @@ try {
+ 
+   // D1: this machine's node is `laptop` (the harness enrolls it so).
+   const pasted = await measure(() => drop(["/tmp/My File's.txt", '/tmp/plain.txt'], 'laptop'));
+-  assert.equal(pasted, `'/tmp/My File'\\''s.txt' /tmp/plain.txt `, `D1 the quoted paths and nothing else (${JSON.stringify(pasted)})`);
++  assert.equal(pasted, `"/tmp/My File's.txt" /tmp/plain.txt `, `D1 the quoted paths and nothing else (${JSON.stringify(pasted)})`);
+   assert.equal(await note(), '', 'D1 no note');
+   console.log('ok   D1 a drop on this machine\'s terminal pastes the quoted paths, with no Enter');
+ 
+diff --git a/changelog.d/desktop-drop-any-shell.md b/changelog.d/desktop-drop-any-shell.md
+new file mode 100644
+index 000000000..d5f3b4ee7
+--- /dev/null
++++ b/changelog.d/desktop-drop-any-shell.md
+@@ -0,0 +1,2 @@
++- Desktop app: a dropped file's path is now pasted in double quotes that sh, bash, zsh, fish and PowerShell all read as one word, so
++  names like `John’s file` work in every shell. A name with `$` or `!` is no longer pasted on macOS and Linux (F2425).
