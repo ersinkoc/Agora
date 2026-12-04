@@ -855,12 +855,24 @@ fn index_copy_pid(name: &str) -> Option<u32> {
     pid.parse().ok()
 }
 
+/// A copy younger than this is never a leftover: a listing holds its copy for the moment `git ls-files` runs.
+const INDEX_COPY_SETTLE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+/// A copy older than this is a leftover whatever its process id says: an id from another PID namespace (a containerised
+/// `agora workspaces` sharing the data folder) or one the system gave again to another process says nothing about the copy.
+const INDEX_COPY_STALE: std::time::Duration = std::time::Duration::from_secs(60 * 60);
+
 /// Removes the private index copies [`gitlinks`] left in the node's data folder `data` when its process was killed between writing
-/// one and removing it (G019): a regular file named exactly `git-index-<pid>-<n>` whose process is gone and is not this one. Called
-/// once at node start, after the node took its data folder's lock, on that folder only. A command-line process listing right now
-/// (`agora workspaces`) keeps its copy, since its process is alive; a process the system cannot answer for counts as alive; and a
-/// link, a folder or any other name is left alone. Returns how many were removed.
+/// one and removing it (G019): a regular file named exactly `git-index-<pid>-<n>`, older than ten minutes when its process is gone
+/// and is not this one, or older than an hour whatever its process id says (that id may mean nothing in this PID namespace, or
+/// another process by now). Its age is read from the opened file, never through a link; a time in the future (a clock set back)
+/// counts as fresh. Called once at node start, after the node took its data folder's lock, on that folder only. A command-line
+/// process listing right now keeps its copy; a process the system cannot answer for counts as alive; a link, a folder or any other
+/// name is left alone. Returns how many were removed.
 pub fn sweep_index_copies(data: &Path) -> usize {
+    sweep_index_copies_at(data, std::time::SystemTime::now())
+}
+
+fn sweep_index_copies_at(data: &Path, now: std::time::SystemTime) -> usize {
     let Ok(entries) = std::fs::read_dir(data) else {
         return 0;
     };
@@ -871,12 +883,22 @@ pub fn sweep_index_copies(data: &Path) -> usize {
             continue;
         };
         // `DirEntry::file_type` does not follow a link: a link named like a copy is never followed nor removed.
-        let regular = entry.file_type().is_ok_and(|t| t.is_file());
-        if regular
-            && pid != own
-            && !agora_platform::process_exists(pid)
-            && std::fs::remove_file(entry.path()).is_ok()
-        {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let Some(age) = agora_platform::open_read_no_follow(&path)
+            .and_then(|f| f.metadata())
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+            .and_then(|m| m.modified().ok())
+            .and_then(|at| now.duration_since(at).ok())
+        else {
+            continue;
+        };
+        let leftover = age > INDEX_COPY_STALE
+            || (age > INDEX_COPY_SETTLE && pid != own && !agora_platform::process_exists(pid));
+        if leftover && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }
@@ -4914,6 +4936,8 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
         let r = Repo::new(None);
         let data = r.wt("sweep");
         fs::create_dir_all(&data).expect("data");
+        // Twenty minutes on: past the settle time, before the age that removes a copy whatever its process.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(20 * 60);
         // No process has this id: above every system's largest.
         let dead = 99_999_999u32;
         let own = std::process::id();
@@ -4946,7 +4970,7 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
                 .expect("link");
             (child, live, outside)
         };
-        assert_eq!(sweep_index_copies(&data), gone.len());
+        assert_eq!(sweep_index_copies_at(&data, later), gone.len());
         for name in &gone {
             assert!(!data.join(name).exists(), "{name} removed");
         }
@@ -4969,16 +4993,65 @@ diff --git a/.ssh/known b/.ssh/known\nold mode 100644\nnew mode 100755\n";
             );
         }
         // Nothing left to remove while the child lives; a missing folder is no error.
-        assert_eq!(sweep_index_copies(&data), 0);
+        assert_eq!(sweep_index_copies_at(&data, later), 0);
         assert_eq!(sweep_index_copies(&data.join("missing")), 0);
         #[cfg(unix)]
         {
             let _ = child.kill();
             let _ = child.wait();
             // Once that process is gone, its copy is a leftover too.
-            assert_eq!(sweep_index_copies(&data), 1);
+            assert_eq!(sweep_index_copies_at(&data, later), 1);
             let _ = fs::remove_file(&outside);
         }
+        let _ = fs::remove_dir_all(&data);
+    }
+
+    /// The age rule: a fresh copy of a gone process is kept (a listing may be running in another PID namespace, where its id means
+    /// nothing here), one past ten minutes is removed, one past an hour is removed whatever its id (a live process, this one), and a
+    /// time in the future counts as fresh.
+    #[test]
+    fn an_index_copys_age_decides_with_its_process() {
+        let r = Repo::new(None);
+        let data = r.wt("sweep-age");
+        fs::create_dir_all(&data).expect("data");
+        let now = std::time::SystemTime::now();
+        let minutes = |m: u64| std::time::Duration::from_secs(m * 60);
+        let copy = |name: &str, at: std::time::SystemTime| {
+            let path = data.join(name);
+            fs::write(&path, b"index").expect("write");
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .expect("open")
+                .set_modified(at)
+                .expect("set the time");
+            path
+        };
+        let dead = 99_999_999u32;
+        let own = std::process::id();
+        let fresh_dead = copy(&format!("git-index-{dead}-1"), now - minutes(5));
+        let settled_dead = copy(&format!("git-index-{dead}-2"), now - minutes(11));
+        let old_own = copy(&format!("git-index-{own}-3"), now - minutes(61));
+        let settled_own = copy(&format!("git-index-{own}-4"), now - minutes(30));
+        let future_dead = copy(&format!("git-index-{dead}-5"), now + minutes(120));
+        assert_eq!(sweep_index_copies_at(&data, now), 2);
+        assert!(
+            fresh_dead.exists(),
+            "a fresh copy is kept, its process gone or not"
+        );
+        assert!(
+            !settled_dead.exists(),
+            "a gone process's copy past ten minutes is removed"
+        );
+        assert!(
+            !old_own.exists(),
+            "past an hour, whatever its process id says"
+        );
+        assert!(
+            settled_own.exists(),
+            "a live process's copy under an hour is kept"
+        );
+        assert!(future_dead.exists(), "a time in the future counts as fresh");
         let _ = fs::remove_dir_all(&data);
     }
 }

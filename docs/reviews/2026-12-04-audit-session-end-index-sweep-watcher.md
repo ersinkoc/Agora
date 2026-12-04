@@ -56,7 +56,9 @@ are kept in `.temp_files/` (not committed).
 
 - **a56bf8171, another PID namespace.** An `agora workspaces` running in another PID namespace (a container sharing the node's data
   folder) names its copy by a pid that can mean nothing, or another process, in the node's namespace: its live copy could be swept
-  mid-listing (its listing then fails with an error; nothing leaks), or a dead one kept. Not proven; the setup is unusual.
+  mid-listing (its listing then fails with an error; nothing leaks), or a dead one kept. Not proven; the setup is unusual. Covered since
+  (gmktec/agent-2, the sweep's age rule): a copy is taken for a leftover only past ten minutes when its process is gone, and past an
+  hour whatever its id says, so a live listing's copy is never swept and a dead one with a reused or foreign id goes after an hour.
 - **bc53ccfd7, a tree past the budget.** Where a tree holds more than the budget, a new entry in an early folder moves the cut, so an
   unchanged file near it can be reported removed and then added. The same class was there before (the cut counted files only); not a
   defect of the bound.

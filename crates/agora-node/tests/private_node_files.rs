@@ -79,10 +79,20 @@ fn a_killed_runs_index_copy_is_removed_at_the_next_start_and_only_by_the_folders
     std::fs::create_dir_all(dir.join("data")).unwrap();
     // No process has this id: above every system's largest.
     let left = dir.join("data/git-index-99999999-0");
-    std::fs::write(&left, b"index").unwrap();
+    // Written twenty minutes ago: a copy younger than ten minutes is never taken for a leftover.
+    let leave = || {
+        std::fs::write(&left, b"index").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&left)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(20 * 60))
+            .unwrap();
+    };
+    leave();
     let node = start(&dir);
     assert!(!left.exists(), "the killed run's copy is removed");
-    std::fs::write(&left, b"index").unwrap();
+    leave();
     let second = Node::start(&NodeConfig {
         resume_all: false,
         node_id: "node-test".into(),
