@@ -1,0 +1,1 @@
+- In a window from 700 px up to the wide layout (a desktop app or browser at 120 % zoom or more), the side panel (Needs you, Changes, Board, Messages, Usage) now takes its own room and pushes the agent list and the panes aside instead of covering the terminal.

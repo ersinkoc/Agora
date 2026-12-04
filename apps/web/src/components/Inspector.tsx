@@ -25,8 +25,9 @@ import { ariaKey, shownKey, useKeymap } from '../keys/view';
 type Tab = RailTab;
 
 // The right panel: an icon rail that is always there (it stays visible at every width) and the subject it opens beside it, one at a
-// time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; on a narrow one it
-// is a drawer over the content, so the rail never clips and nothing is pushed out of view.
+// time (at most two panels are ever visible, visual-language.md). On a wide window the subject sits in the layout; from 700 px up to
+// that it takes its own room and pushes the content aside, so it never covers a terminal (t-1149); below 700 px it is a drawer over the
+// content, so the rail never clips (app.css).
 export function Inspector({ fleet = [], machines, now = Date.now(), attention, approvals, notice, changed, boards, messages, usage, projects, onOpen, onResolve, stale, onReview, onPane, open, onOpenChange, tab, onTab, pairing }: {
   fleet?: readonly AgentTileModel[];
   // The machines the person can see, for Usage's glance at each one's CPU, memory and disk.

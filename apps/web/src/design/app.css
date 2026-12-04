@@ -144,10 +144,15 @@
   .quiet-scroll { scrollbar-width: none; }
   .quiet-scroll::-webkit-scrollbar { display: none; }
   /* The right panel: an icon rail that is always visible, and the subject beside it. Wide: the subject is part of the layout. Narrow: it is a
-     drawer over the content, opening from the rail, so the rail never clips. Tokens only; the rail's width is the console's RAIL_WIDTH. */
+     drawer over the content, opening from the rail, so the rail never clips. Tokens only; the rail's width is the console's RAIL_WIDTH.
+     t-1149: from 700 px up to the wide layout (a desktop window at 120 % or more is about 1000 CSS px) the subject takes its own room and
+     pushes the agent list and the panes aside, so it never covers a terminal or its input line; only below 700 px is it a drawer. */
   .inspector { @apply relative flex min-h-0 border-line bg-surface-1 lg:border-s; }
   .inspector__panel { @apply flex min-h-0 min-w-0 flex-col border-line bg-surface-1 lg:flex-1 max-lg:absolute max-lg:inset-y-0 max-lg:end-full max-lg:z-20 max-lg:w-[min(22rem,calc(100vw-4.5rem))] max-lg:border-s; }
   @media (max-width: 1023.98px) { .inspector__panel { box-shadow: var(--shadow); } }
+  @media (min-width: 700px) and (max-width: 1023.98px) {
+    .inspector__panel { position: static; inset: auto; z-index: auto; flex: none; width: clamp(16rem, 32vw, 22rem); box-shadow: none; }
+  }
   .rail { @apply flex w-11 flex-none flex-col items-center gap-1 border-s border-line bg-surface-1 py-2; }
   .rail__btn { @apply relative inline-grid size-9 place-items-center rounded-s text-muted transition-colors duration-150 hover:bg-surface-2 hover:text-ink; }
   /* A row of the file manager (its folder tree and its list): the chosen one is an accent tint; the one with keyboard focus has a ring on
