@@ -83,6 +83,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   page's own clicks behind a locked screen. Windows did the first click of each link and the window's navigations (its review, rows
   10a to 10d). Left, as a ready [checklist](../reviews/2026-12-04-desktop-links-checklist.md): on Windows the second clicks, `javascript:`
   and `file:` new windows, the plugin frame and the preview; on Linux every row.
+- **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
+  `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
+  in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
+  when it comes soon after: on the Mac (Chrome 158, headless), 6 of 36 clicks 150 ms after the first were lost and never arrived, and
+  0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
+  a quick second click on a plugin's button can do nothing. The window may need to swallow or replay it (for example, keep the frame
+  in use from the pointer's press, or tell the plugin of the click it missed). No fix now.
 - **More of the browser e2e scripts in WebKit** (optional, 2026-12-04, [WebKit pass](../reviews/2026-12-04-webkit-e2e-macos.md)). 11
   scripts launch Chromium only (`agent-rename`, `chat-follow-resize`, `chat-touch`, `explorer-no-bars`, `fleet-rows`, `helper-rows`,
   `home-no-stripes`, `midwidth`, `node-update`, `request-cards`, `terminal-paste`), and `phone` and `shared-size` stop in WebKit at
@@ -423,9 +430,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the pane's text, the stopped-frame count, what the dialog said, the stored layout, the console and the page errors. Not reproduced
   locally: 0 failures in 31 runs (alone, 12 loops with 2 CPUs pinned). Candidates: a stopped frame, a reload that failed and left the
   plugin list empty, or the pane rebound. Read that output at the next red run.
-- `scripts/e2e-phone.mjs` in Chromium (Chrome 158, headless, on the Mac, 2026-12-04, at `48dd8132a`) failed once at 844×390 ("Allow is
-  on the first screen, before any scrolling") and passed on the next run ([WebKit pass](../reviews/2026-12-04-webkit-e2e-macos.md),
-  note 4). Not reproduced yet.
 - `hub_takeover_partition::over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals` timed out once on Windows in
   [CI run 47157426251](https://github.com/ersinkoc/Agora/actions/runs/47157426251) at ca9393546 (v0.3.52, 2026-12-03): after
   `to_n.heal()` the proof-only notify did not reach the old hub within 60 s (`:51`). `1bcc5a15d` adds target and timing output on a

@@ -73,6 +73,10 @@ try {
     await page.waitForSelector('.phone', { timeout: 10000 });
     const allow = page.locator('.phone').getByRole('button', { name: 'Allow', exact: true });
     await allow.first().waitFor({ timeout: 15000 });
+    // The phone window takes its height from the visual viewport's resize event, which comes a moment after the window changed size
+    // (Phone.tsx `useVisibleHeight`). Turned from 390×844 to 844×390, it was still 844 px tall when looked at at once in 10 of 27 runs
+    // in Chrome on the Mac (the visual viewport already said 390), and fit 135 to 237 ms later. So it is measured once it fits the window.
+    await page.waitForFunction(() => Math.abs((document.querySelector('.phone')?.getBoundingClientRect().height ?? 0) - innerHeight) < 1, null, { timeout: 5000 });
     const box = await allow.first().boundingBox();
     check(!!box && box.y + box.height <= h, `${tag}: Allow is on the first screen, before any scrolling`);
     const first = await page.locator('.phone-section__title').first().innerText();

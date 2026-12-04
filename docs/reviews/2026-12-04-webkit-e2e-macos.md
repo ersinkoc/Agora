@@ -104,5 +104,9 @@ A count of `ok` lines is given where a script prints them; the others check with
   after 500 ms; waiting for two animation frames did not help (6 of 16 runs failed). The script now waits for the frame's own word
   that it got each click and sends a dropped one again (at most twice, each logged): 20 of 20 runs passed in Chromium, with 21 clicks
   sent again, all right after an inert frame, and 3 of 3 in WebKit with none.
-- The phone note: in [follow-ups](../backlog/follow-ups.md), "Flaky tests".
+- The phone note, found: the phone window takes its height from the visual viewport's resize event, which comes a moment after the
+  window changed size. Turned from 390×844 to 844×390, it was still 844 px tall when the script looked (the visual viewport already
+  said 390) in 10 of 27 runs, and fit 135 to 237 ms later. The script now measures Allow once the phone window fits the window:
+  15 of 15 runs passed. A person turning a phone sees the bars move a fifth of a second late.
+- A click a plugin frame can lose in Chrome right after it stops being inert (note 6) is in follow-ups as a low entry for the window.
 - The Chromium-only scripts: in follow-ups, "More of the browser e2e scripts in WebKit" (optional).
