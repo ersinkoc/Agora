@@ -606,16 +606,41 @@ impl Copy {
             if replica::table_digest(&tx, &p.name)? != t.digest {
                 return Ok(Err(Problem::Digest(p.name)));
             }
-            // Then raised, never lowered: a producer in the rows sent, or one with events in the copy (agent-113's review: a row the
-            // hub removed, with nothing behind it here, stays removed). Nothing compares the copy's own table with the hub's later: the
-            // hub sends a table when its own digest changes, and the copy checks only the rows sent, as above.
-            for (producer, last_seq) in held {
-                tx.execute(
-                    "INSERT INTO producers (producer, last_seq) SELECT ?1, ?2
-                     WHERE EXISTS (SELECT 1 FROM producers WHERE producer = ?1) OR EXISTS (SELECT 1 FROM events WHERE producer = ?1)
-                     ON CONFLICT(producer) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq)",
-                    rusqlite::params![producer, last_seq],
-                )?;
+            // F2400 (agent-182's replication audit): the copy's number for a producer is never past the events it holds, and never lowered.
+            // The hub reads this table after the stream's last look, so a row sent can be ahead of the events the copy has yet; taken as
+            // it was, a takeover from the copy would answer the machine's resend of such an event as a duplicate and lose it. Each
+            // producer sent becomes `max(held, min(sent, its highest event here))`; the rest arrives with the stream, and `append_replica`
+            // raises the number as each event is stored. This relies on the hub never raising a producer's number without storing that
+            // event (docs/design/hub-replication.md §6). A producer the copy held but the hub no longer sends keeps its number only with
+            // events behind it here (agent-113's review: a row the hub removed, with nothing behind it here, stays removed).
+            if p.name == "producers" {
+                let sent: Vec<(String, i64)> = tx
+                    .prepare("SELECT producer, last_seq FROM producers")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?;
+                let held: std::collections::HashMap<String, i64> = held.into_iter().collect();
+                tx.execute("DELETE FROM producers", [])?;
+                let mut insert =
+                    tx.prepare("INSERT INTO producers (producer, last_seq) VALUES (?1, ?2)")?;
+                let mut highest =
+                    tx.prepare("SELECT COALESCE(MAX(seq), 0) FROM events WHERE producer = ?1")?;
+                for (producer, sent_seq) in &sent {
+                    let top: i64 = highest.query_row([producer], |r| r.get(0))?;
+                    let kept = held.get(producer).copied();
+                    let seq = kept.unwrap_or(0).max((*sent_seq).min(top));
+                    if seq > 0 || kept.is_some() {
+                        insert.execute(params![producer, seq])?;
+                    }
+                }
+                for (producer, kept) in &held {
+                    if sent.iter().any(|(p, _)| p == producer) {
+                        continue;
+                    }
+                    let top: i64 = highest.query_row([producer], |r| r.get(0))?;
+                    if top > 0 {
+                        insert.execute(params![producer, kept])?;
+                    }
+                }
             }
             tx.commit()?;
         }
@@ -794,4 +819,225 @@ fn insert_rows(
         st.execute(rusqlite::params_from_iter(values))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::replica::tests::{hub_with_standby, Scratch};
+    use crate::server::{serve_replica, ReplicaTiming};
+    use crate::store::{Append, EventStore, SqliteStore};
+    use agora_protocol::frame::{kinds, Frame, STREAM_CONTROL, STREAM_EVENTS};
+    use prost::Message;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    fn frame(stream_id: u32, kind: u8, payload: Vec<u8>) -> Frame {
+        Frame {
+            stream_id,
+            kind,
+            seq: None,
+            payload,
+        }
+    }
+
+    fn event(seq: u64) -> Vec<u8> {
+        v1::Event {
+            producer_id: "n1".into(),
+            seq,
+            at_ms: 1000 + seq,
+            body: Some(v1::event::Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                hostname: "h".into(),
+                ..Default::default()
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    fn apply(copy: &mut Copy, f: &Frame) {
+        match f.kind {
+            kinds::REPLICA_WELCOME => copy
+                .welcome(&v1::ReplicaWelcome::decode(f.payload.as_slice()).unwrap())
+                .unwrap()
+                .unwrap(),
+            kinds::REPLICA_SNAPSHOT_CHUNK => {
+                copy.snapshot_chunk(
+                    &v1::ReplicaSnapshotChunk::decode(f.payload.as_slice()).unwrap(),
+                )
+                .unwrap()
+                .unwrap();
+            }
+            kinds::REPLICA_EVENTS => copy
+                .events(&v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap())
+                .unwrap()
+                .unwrap(),
+            kinds::REPLICA_TABLE => {
+                copy.table(v1::ReplicaTable::decode(f.payload.as_slice()).unwrap())
+                    .unwrap()
+                    .unwrap();
+            }
+            _ => {}
+        }
+    }
+
+    fn n1_events(f: &Frame) -> Vec<u64> {
+        if f.kind != kinds::REPLICA_EVENTS {
+            return Vec::new();
+        }
+        v1::ReplicaEvents::decode(f.payload.as_slice())
+            .unwrap()
+            .events
+            .iter()
+            .filter_map(|p| p.event.as_ref())
+            .filter(|e| e.producer_id == "n1")
+            .map(|e| e.seq)
+            .collect()
+    }
+
+    /// Every frame until the hub says nothing for a while.
+    async fn quiet(conn: &mut agora_protocol::ws::Conn<tokio::io::DuplexStream>) -> Vec<Frame> {
+        let mut got = Vec::new();
+        while let Ok(f) = tokio::time::timeout(Duration::from_millis(800), conn.recv()).await {
+            got.push(f.unwrap().unwrap());
+        }
+        got
+    }
+
+    fn producers_table(f: &Frame) -> bool {
+        f.kind == kinds::REPLICA_TABLE
+            && v1::ReplicaTable::decode(f.payload.as_slice()).unwrap().name == "producers"
+    }
+
+    fn copy_last_seq(dir: &Path) -> Option<i64> {
+        rusqlite::Connection::open(dir.join(COPY_FILE))
+            .unwrap()
+            .query_row(
+                "SELECT last_seq FROM producers WHERE producer = 'n1'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap()
+    }
+
+    /// F2400 (agent-182's replication audit): the hub reads its `producers` table after the stream's last look, so the round can carry a
+    /// producer's number past the events the copy holds yet (frames: events n1 1..4, then producers n1=5, then event 5). A takeover from
+    /// the copy right then must still store machine n1's resend of seq 5: the copy never holds a number past its own events (the cap),
+    /// and the event raises it once it arrives (`append_replica`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_copy_never_holds_a_producers_number_past_its_own_events() {
+        let dir = Scratch::new("producers-ahead");
+        let (hub_dir, copy_dir) = (dir.0.join("hub"), dir.0.join("standby"));
+        std::fs::create_dir_all(&hub_dir).unwrap();
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let (hub, _) = hub_with_standby(&hub_dir);
+        let hub = Arc::new(hub);
+        let timing = ReplicaTiming {
+            silence: Duration::from_secs(30),
+            stall: Duration::from_secs(300),
+            feed: Duration::ZERO,
+            recheck: Duration::from_millis(100),
+        };
+        let (client, server) = tokio::io::duplex(4 << 20);
+        let serving = {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move {
+                let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                let first = conn.recv().await.unwrap().unwrap();
+                let support = agora_protocol::handshake::Support {
+                    generations: vec![1],
+                    capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+                    required: vec![],
+                };
+                let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+            })
+        };
+        let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let hello = v1::Hello {
+            role: v1::Role::Standby as i32,
+            protocol_generations: vec![1],
+            capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+            ..Default::default()
+        };
+        conn.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+            .await
+            .unwrap();
+        assert_eq!(conn.recv().await.unwrap().unwrap().kind, kinds::WELCOME);
+        let ask = v1::ReplicaHello {
+            schema_version: u32::try_from(crate::store::SCHEMA_VERSION).unwrap(),
+            ..Default::default()
+        };
+        conn.send(&frame(
+            STREAM_EVENTS,
+            kinds::REPLICA_HELLO,
+            ask.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        let mut copy = Copy::open(
+            &copy_dir,
+            Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
+        )
+        .unwrap();
+        // The snapshot and what follows; then n1's first four events, all applied: the copy and the hub agree.
+        for f in quiet(&mut conn).await {
+            apply(&mut copy, &f);
+        }
+        for seq in 1..=4 {
+            assert!(matches!(
+                hub.store()
+                    .append("n1", seq, 1000 + seq, &event(seq))
+                    .unwrap(),
+                Append::Applied { .. }
+            ));
+        }
+        for f in quiet(&mut conn).await {
+            apply(&mut copy, &f);
+        }
+        assert_eq!(copy_last_seq(&copy_dir), Some(4));
+        // n1's fifth event; the round's producers table is applied before the event's frame, the order the audit saw.
+        assert!(matches!(
+            hub.store().append("n1", 5, 1005, &event(5)).unwrap(),
+            Append::Applied { .. }
+        ));
+        let frames = quiet(&mut conn).await;
+        assert!(
+            frames.iter().any(producers_table),
+            "the round carries the producers table"
+        );
+        let (fifth, rest): (Vec<Frame>, Vec<Frame>) =
+            frames.into_iter().partition(|f| n1_events(f).contains(&5));
+        assert_eq!(fifth.len(), 1);
+        for f in &rest {
+            apply(&mut copy, f);
+        }
+        assert_eq!(
+            copy_last_seq(&copy_dir),
+            Some(4),
+            "the copy holds no number past its own events"
+        );
+        // A takeover right now: machine n1's resend of seq 5 is stored on the new hub.
+        let export = dir.0.join("export.db");
+        let taken = dir.0.join("hub-b.db");
+        crate::store::export_from(
+            &crate::store::open_reader(&copy_dir.join(COPY_FILE)).unwrap(),
+            &export,
+        )
+        .unwrap();
+        crate::store::copy_for_import(&export, &taken).unwrap();
+        let b = SqliteStore::open(&taken).unwrap();
+        assert!(matches!(
+            b.append("n1", 5, 9_999, &event(5)).unwrap(),
+            Append::Applied { .. }
+        ));
+        // The event, once it arrives, raises the copy's number to it.
+        apply(&mut copy, &fifth[0]);
+        assert_eq!(copy_last_seq(&copy_dir), Some(5));
+        drop(conn);
+        serving.abort();
+    }
 }

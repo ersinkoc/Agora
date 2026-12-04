@@ -939,9 +939,21 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
         (Some(3), Some(1)),
         "a lower round lowers nothing and drops nothing"
     );
+    // F2400: a higher round raises the number only as far as the copy's own events (the hub read the table after the stream's last
+    // look; the rest is on its way); the events raise it as they arrive.
     let t = round(&copy, &[("n1", 9), ("n2", 1)]);
     assert_eq!(copy.table(t).unwrap(), Ok(true));
-    assert_eq!(last(&copy, "n1"), Some(9), "a higher one raises it");
+    assert_eq!(
+        last(&copy, "n1"),
+        Some(3),
+        "a higher one raises it only as far as the copy's events"
+    );
+    assert_eq!(
+        copy.events(&events((4..=9).map(|s| event(s + 1, "n1", s)).collect()))
+            .unwrap(),
+        Ok(())
+    );
+    assert_eq!(last(&copy, "n1"), Some(9), "the events raise it");
     // A producer the hub dropped, with no events in the copy, stays dropped (agent-113's review).
     copy.store_ref()
         .unwrap()

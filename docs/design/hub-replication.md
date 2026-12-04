@@ -112,6 +112,22 @@ the history, section 10).
 The standby applies one feed message in **one transaction** (delete the table's rows, insert the received ones), so a table is never
 seen half replaced, and acknowledges the feed's sequence number after commit.
 
+**`producers` is capped to the copy's own events (F2400, agent-182's replication audit).** The hub reads a table after the stream's
+last look, so a round can carry a producer's number past the events the copy holds yet (events n1 1..4 applied, then the round with
+`producers` n1=5, then event 5). Taken as sent, a takeover at that moment would answer the machine's resend of seq 5 as a duplicate
+(`append_inner` decides by the number) and the event would be acknowledged and never stored, against section 8. So after the round's
+digest is checked on exactly the rows sent, the copy keeps each producer sent at `max(held, min(sent, the highest seq of its events in
+the copy))`; the rest arrives with the stream, and `append_replica` raises the number as each event is stored. A producer the copy held
+but the hub no longer sends keeps its number only with events behind it in the copy.
+
+The cap relies on one **invariant**: the hub never raises a producer's number without storing that event in the same transaction.
+Checked when the cap was made (2026-12-04): `append_inner`, `append_batch_with_setting` and `append_replica` insert each event and raise
+the number together; a duplicate or a gap stores and raises nothing; a resync's jump (ADR-0054) stores the event at its number; an
+event the hub refuses is never numbered, so the cap cannot let one in again; nothing deletes from `events`. A snapshot is one consistent
+read, and an import raises numbers to their events (`repair_producers`) and never lowers them. A retention that prunes old events one
+day keeps the cap correct as long as it never lowers a number: the number the copy held (from the snapshot, or raised by events) is
+never lowered by the cap, so a quiet producer whose events were pruned keeps its number.
+
 **Decision 2 (feed format).** Rows as the schema's own message (`ReplicaTable { name, columns, rows }` with typed cells) rather than a
 SQLite file per round: no file is written on the hub for it, and the standby's schema version is checked per message. A standby on an
 older schema refuses the feed (`hub.standby_schema`) and says so in `agora status`; an update of the standby machine fixes it.
@@ -431,7 +447,7 @@ What they say:
   feed). A copy taken over under load numbered its machines behind their events, so every machine's resent events failed on the copy's
   UNIQUE (producer, seq) and no machine came back. Three changes fix it, and the takeover now completes in about 1.5 s:
   - `append_replica` raises the numbering with the events, once per producer and batch;
-  - a feed round never lowers it;
+  - a feed round never lowers it, and never raises it past the copy's own events (F2400, section 4);
   - an import raises it to its events and never lowers it.
 - **Asynchronously nothing a machine produced was lost** in these runs: each machine's buffer resent what B lacked. 4d makes that a
   guarantee rather than an outcome.
