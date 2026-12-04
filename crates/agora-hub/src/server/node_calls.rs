@@ -463,6 +463,9 @@ async fn promote_one(hub: &Hub, source: &str, project: &str) -> Result<(), Store
 /// the board whenever it comes: the node let the work go when it answered, so a late answer is still applied (only the hold on
 /// grants ends after `JOIN_WAIT_MS`). A node that is gone or too old to know `BoardJoin` is simply not waited for.
 pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
+    if !hub.reserve_legacy_join(&node, &project, now_ms()) {
+        return;
+    }
     let req = v1::CommandRequest {
         request_id: String::new(),
         idempotency_key: String::new(),
@@ -476,7 +479,7 @@ pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
     let reply = match hub.router().send(&node, req) {
         Ok(r) => r,
         Err(_) => {
-            hub.board_join_settled(&node, &project);
+            hub.cancel_legacy_join(&node, &project);
             return;
         }
     };
@@ -495,7 +498,7 @@ pub(super) fn ask_board_join(hub: &Arc<Hub>, node: String, project: String) {
                     board_notice(&hub, &n);
                 }
             }
-            _ => hub.board_join_settled(&node, &project),
+            _ => hub.cancel_legacy_join(&node, &project),
         }
     });
 }

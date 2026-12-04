@@ -1,0 +1,661 @@
+use std::cmp::Reverse;
+use std::collections::BTreeSet;
+
+use agora_core::{text, AgentId, Task, TaskId, TaskState};
+use agora_protocol::v1::{
+    board_edit::Edit, event::Body, TaskFields, TaskFieldsChanged, TaskParentLinked, TaskPriority,
+};
+use agora_protocol::{Error, ErrorCode};
+
+use super::{Mesh, TaskRec};
+
+pub const MAX_SHARED_ACTIVE_TASKS: usize = 1_000;
+const ARCHIVED: usize = 5_000;
+const RANK_GAP: u64 = 1 << 20;
+
+fn invalid(field: &'static str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+fn full(project: &str) -> Error {
+    Error::new(ErrorCode::BoardFull).with("project_id", project)
+}
+fn missing(task: &str) -> Error {
+    Error::new(ErrorCode::TaskNotFound).with("task_id", task)
+}
+fn number(id: &TaskId) -> u64 {
+    id.as_str()
+        .strip_prefix("t-")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_default()
+}
+fn labels(raw: &[String]) -> Result<Vec<String>, Error> {
+    if raw.len() > 8 {
+        return Err(invalid("labels"));
+    }
+    let mut keys = BTreeSet::new();
+    let mut kept = Vec::new();
+    for label in raw {
+        let trimmed = label.trim();
+        if !(1..=32).contains(&trimmed.len())
+            || label
+                .chars()
+                .any(|ch| ch.is_control() || text::is_hidden(ch))
+        {
+            return Err(invalid("labels"));
+        }
+        if keys.insert(trimmed.to_lowercase()) {
+            kept.push(trimmed.to_owned());
+        }
+    }
+    Ok(kept)
+}
+fn priority(value: i32) -> Result<i32, Error> {
+    TaskPriority::try_from(value)
+        .map(|p| p as i32)
+        .map_err(|_| invalid("priority"))
+}
+
+impl Mesh {
+    pub fn active_task_count(&self, project: &str) -> usize {
+        self.tasks
+            .values()
+            .filter(|row| row.project == project && !row.is_archived())
+            .count()
+    }
+
+    pub(super) fn waits_on_archived(&self, row: &TaskRec) -> bool {
+        row.depends_on.iter().any(|id| {
+            self.tasks.get(id).is_some_and(|dep| {
+                dep.project == row.project
+                    && dep.is_archived()
+                    && !matches!(dep.task.state(), TaskState::Done(_))
+            })
+        })
+    }
+
+    pub(super) fn emit_task_fields(&mut self, id: &TaskId) {
+        let Some(row) = self.tasks.get(id) else {
+            return;
+        };
+        let mut fields = row.fields.clone().unwrap_or_default();
+        fields.waits_on_archived = self.waits_on_archived(row);
+        self.task_revision = self.task_revision.wrapping_add(1);
+        self.events.push(Body::TaskFieldsChanged(TaskFieldsChanged {
+            project_id: row.project.clone(),
+            task_id: id.as_str().to_owned(),
+            fields: Some(fields),
+            purged: false,
+        }));
+    }
+
+    fn archive_rows(
+        &self,
+        project: &str,
+        added: usize,
+        protect: &[TaskId],
+    ) -> Result<Vec<TaskId>, Error> {
+        let rows: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| row.project == project)
+            .collect();
+        let extra = (rows.iter().filter(|(_, row)| row.is_archived()).count() + added)
+            .saturating_sub(ARCHIVED);
+        if extra == 0 {
+            return Ok(Vec::new());
+        }
+        let protected: BTreeSet<_> = rows
+            .iter()
+            .flat_map(|(_, row)| row.depends_on.iter().chain(row.parent_task_id.iter()))
+            .collect();
+        let mut eligible: Vec<_> = rows
+            .into_iter()
+            .filter(|(id, row)| {
+                row.is_archived() && !protected.contains(id) && !protect.contains(id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if eligible.len() < extra {
+            return Err(full(project));
+        }
+        eligible.sort_by_key(number);
+        eligible.truncate(extra);
+        Ok(eligible)
+    }
+
+    fn purge_archive(&mut self, project: &str, ids: Vec<TaskId>) {
+        for id in ids {
+            self.tasks.remove(&id);
+            self.events.push(Body::TaskFieldsChanged(TaskFieldsChanged {
+                project_id: project.to_owned(),
+                task_id: id.as_str().to_owned(),
+                fields: None,
+                purged: true,
+            }));
+        }
+    }
+
+    fn board_row(&self, project: &str, id: &TaskId) -> Result<&TaskRec, Error> {
+        if id.as_str().is_empty() || id.as_str().len() > 128 {
+            return Err(invalid("task_id"));
+        }
+        self.tasks
+            .get(id)
+            .filter(|row| row.project == project)
+            .ok_or_else(|| missing(id.as_str()))
+    }
+
+    fn mark_archive(&mut self, project: &str, id: &TaskId, archived: bool) {
+        if let Some(row) = self.tasks.get_mut(id) {
+            row.fields.get_or_insert_with(TaskFields::default).archived = archived;
+        }
+        if !archived {
+            self.task_changed(id);
+            if let Some(parent) = self.tasks.get(id).and_then(|t| t.parent_task_id.as_ref()) {
+                self.events.push(Body::TaskParentLinked(TaskParentLinked {
+                    project_id: project.to_owned(),
+                    task_id: id.as_str().to_owned(),
+                    parent_task_id: parent.as_str().to_owned(),
+                }));
+            }
+            self.review_changed(id);
+        }
+        self.emit_task_fields(id);
+        let affected: Vec<_> = self
+            .tasks
+            .iter()
+            .filter(|(_, row)| {
+                row.project == project && !row.is_archived() && row.depends_on.contains(id)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for other in affected {
+            self.emit_task_fields(&other);
+        }
+    }
+
+    pub fn edit_board(
+        &mut self,
+        project: &str,
+        actor: &str,
+        edit: Edit,
+        now: u64,
+    ) -> Result<TaskId, Error> {
+        match edit {
+            Edit::Create(edit) => {
+                if edit.depends_on.len() > self.limits.max_depends_on
+                    || edit.depends_on.iter().any(|id| id.len() > 128)
+                {
+                    return Err(invalid("depends_on"));
+                }
+                if edit.title.len() > self.limits.max_title_bytes {
+                    return Err(invalid("title"));
+                }
+                let title = text::visible(&edit.title);
+                if title.trim().is_empty() {
+                    return Err(invalid("title"));
+                }
+                if edit.detail.len() > self.limits.max_body_bytes {
+                    return Err(invalid("detail"));
+                }
+                let detail = text::visible(&edit.detail);
+                let deps = self
+                    .validate_task(project, &title, &detail, &edit.depends_on)
+                    .map_err(|e| e.to_error(&self.limits))?;
+                let fields = TaskFields {
+                    created_by: actor.to_owned(),
+                    priority: priority(edit.priority)?,
+                    labels: labels(&edit.labels)?,
+                    ..Default::default()
+                };
+                let counter = AgentId::new(format!("@{actor}"));
+                self.may_create_task(&counter, now)
+                    .map_err(|e| e.to_error(&self.limits))?;
+                let over =
+                    (self.active_task_count(project) + 1).saturating_sub(MAX_SHARED_ACTIVE_TASKS);
+                if over != 0 {
+                    let mut done: Vec<_> = self
+                        .tasks
+                        .iter()
+                        .filter(|(_, row)| {
+                            row.project == project
+                                && !row.is_archived()
+                                && matches!(row.task.state(), TaskState::Done(_))
+                        })
+                        .map(|(id, _)| id.clone())
+                        .collect();
+                    if done.len() < over {
+                        return Err(full(project));
+                    }
+                    done.sort_by_key(number);
+                    let evictions = self.archive_rows(project, over, &deps)?;
+                    self.purge_archive(project, evictions);
+                    for id in done.into_iter().take(over) {
+                        self.mark_archive(project, &id, true);
+                    }
+                }
+                let id = TaskId::new(self.id("t"));
+                self.insert_task(
+                    id.clone(),
+                    TaskRec {
+                        task: Task::new(id.clone(), title),
+                        project: project.to_owned(),
+                        creator: None,
+                        detail,
+                        depends_on: deps,
+                        parent_task_id: None,
+                        summary: None,
+                        review: None,
+                        fields: Some(fields),
+                    },
+                );
+                self.count_task_created(&counter, now);
+                Ok(id)
+            }
+            Edit::Change(edit) => {
+                let id = TaskId::new(edit.task_id);
+                self.require_open(project, &id)?;
+                if edit
+                    .title
+                    .as_ref()
+                    .is_some_and(|t| t.len() > self.limits.max_title_bytes)
+                {
+                    return Err(invalid("title"));
+                }
+                let title = edit.title.map(|t| text::visible(&t));
+                if title
+                    .as_ref()
+                    .is_some_and(|t| t.trim().is_empty() || t.len() > self.limits.max_title_bytes)
+                {
+                    return Err(invalid("title"));
+                }
+                if edit
+                    .detail
+                    .as_ref()
+                    .is_some_and(|d| d.len() > self.limits.max_body_bytes)
+                {
+                    return Err(invalid("detail"));
+                }
+                let detail = edit.detail.map(|detail| text::visible(&detail));
+                if detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.len() > self.limits.max_body_bytes)
+                {
+                    return Err(invalid("detail"));
+                }
+                if !edit.set_labels && !edit.labels.is_empty() {
+                    return Err(invalid("labels"));
+                }
+                let labels = edit.set_labels.then(|| labels(&edit.labels)).transpose()?;
+                let priority = edit.priority.map(priority).transpose()?;
+                let row = self
+                    .tasks
+                    .get_mut(&id)
+                    .ok_or_else(|| missing(id.as_str()))?;
+                if let Some(title) = title {
+                    row.task.title = title;
+                }
+                if let Some(detail) = detail {
+                    row.detail = detail;
+                }
+                if labels.is_some() || priority.is_some() {
+                    let fields = row.fields.get_or_insert_with(TaskFields::default);
+                    if let Some(labels) = labels {
+                        fields.labels = labels;
+                    }
+                    if let Some(priority) = priority {
+                        fields.priority = priority;
+                    }
+                }
+                self.task_changed(&id);
+                self.emit_task_fields(&id);
+                Ok(id)
+            }
+            Edit::Place(edit) => {
+                let id = TaskId::new(edit.task_id);
+                self.require_open(project, &id)?;
+                let before = TaskId::new(edit.before_task_id);
+                if !before.as_str().is_empty() {
+                    self.require_open(project, &before)?;
+                    if before == id {
+                        return Ok(id);
+                    }
+                }
+                let mut ordered: Vec<_> = self
+                    .tasks
+                    .iter()
+                    .filter(|(other, row)| {
+                        **other != id
+                            && row.project == project
+                            && !row.is_archived()
+                            && matches!(row.task.state(), TaskState::Open)
+                    })
+                    .map(|(id, row)| {
+                        let (rank, priority) =
+                            row.fields.as_ref().map_or((0, 0), |f| (f.rank, f.priority));
+                        (id.clone(), rank, priority)
+                    })
+                    .collect();
+                ordered.sort_by_key(|(id, rank, priority)| {
+                    (*rank == 0, *rank, Reverse(*priority), number(id))
+                });
+                let at = ordered
+                    .iter()
+                    .position(|(id, _, _)| *id == before)
+                    .unwrap_or(ordered.len());
+                let prev = at.checked_sub(1).map_or(0, |i| ordered[i].1);
+                let next = ordered.get(at).map_or(0, |entry| entry.1);
+                if next > prev.saturating_add(1) {
+                    self.set_rank(&id, prev + (next - prev) / 2);
+                } else {
+                    ordered.insert(at, (id.clone(), 0, 0));
+                    for (index, (id, _, _)) in ordered.into_iter().enumerate() {
+                        self.set_rank(&id, (index as u64 + 1) * RANK_GAP);
+                    }
+                }
+                Ok(id)
+            }
+            Edit::Archive(edit) => {
+                let id = TaskId::new(edit.task_id);
+                let row = self.board_row(project, &id)?;
+                if !matches!(row.task.state(), TaskState::Open | TaskState::Done(_)) {
+                    return Err(invalid("archive.task_id"));
+                }
+                if row.is_archived() != edit.archived {
+                    if edit.archived {
+                        let evictions = self.archive_rows(project, 1, &[])?;
+                        self.purge_archive(project, evictions);
+                    } else if self.active_task_count(project) >= MAX_SHARED_ACTIVE_TASKS {
+                        return Err(full(project));
+                    }
+                    self.mark_archive(project, &id, edit.archived);
+                }
+                Ok(id)
+            }
+        }
+    }
+
+    fn require_open(&self, project: &str, id: &TaskId) -> Result<(), Error> {
+        let row = self.board_row(project, id)?;
+        if row.is_archived() || !matches!(row.task.state(), TaskState::Open) {
+            return Err(invalid("task_id"));
+        }
+        Ok(())
+    }
+
+    fn set_rank(&mut self, id: &TaskId, rank: u64) {
+        if let Some(row) = self.tasks.get_mut(id) {
+            let fields = row.fields.get_or_insert_with(TaskFields::default);
+            if fields.rank != rank {
+                fields.rank = rank;
+                self.emit_task_fields(id);
+            }
+        }
+    }
+
+    pub fn check_shared_task_capacity(&self, project: &str, added: usize) -> Result<(), Error> {
+        if self.active_task_count(project).saturating_add(added) > MAX_SHARED_ACTIVE_TASKS {
+            return Err(full(project));
+        }
+        Ok(())
+    }
+
+    pub fn give_back(&mut self, by: &AgentId, task: &str, raw: &str) -> Result<(), Error> {
+        if task.is_empty() || task.len() > 128 {
+            return Err(invalid("task_id"));
+        }
+        if raw.len() > crate::mcp::TASK_RELEASE_REASON_BYTES || raw.trim().is_empty() {
+            return Err(invalid("reason"));
+        }
+        let reason = text::visible(raw);
+        if reason.len() > crate::mcp::TASK_RELEASE_REASON_BYTES {
+            return Err(invalid("reason"));
+        }
+        let id = self
+            .visible_task(by, task)
+            .map_err(|e| e.to_error(&self.limits))?;
+        let row = self.tasks.get_mut(&id).ok_or_else(|| missing(task))?;
+        row.task
+            .release(by)
+            .map_err(|_| super::MeshError::NotTaskOwner(task.to_owned()).to_error(&self.limits))?;
+        let fields = row.fields.get_or_insert_with(TaskFields::default);
+        fields.release_reason = reason;
+        fields.released_by = by.as_str().to_owned();
+        self.task_changed(&id);
+        self.emit_task_fields(&id);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::broker::{AgentInfo, Limits, TaskEntry, TaskStatus};
+    use agora_protocol::v1::{BoardTaskArchive, BoardTaskChange, BoardTaskCreate};
+
+    fn new_task(title: &str, depends_on: &[&str]) -> Edit {
+        Edit::Create(BoardTaskCreate {
+            title: title.into(),
+            depends_on: depends_on.iter().map(|id| (*id).into()).collect(),
+            ..Default::default()
+        })
+    }
+
+    fn archive(task: &TaskId, archived: bool) -> Edit {
+        Edit::Archive(BoardTaskArchive {
+            task_id: task.as_str().to_owned(),
+            archived,
+        })
+    }
+
+    fn agent(mesh: &mut Mesh, id: &str) -> AgentId {
+        let id = AgentId::new(id);
+        mesh.register(AgentInfo {
+            id: id.clone(),
+            kind: "fixture".into(),
+            node: "node".into(),
+            project: "p".into(),
+            label: id.as_str().into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        });
+        id
+    }
+
+    #[test]
+    fn rejects_hidden_labels_and_oversize_fields_before_creating() {
+        let mut mesh = Mesh::new(Limits::default());
+        let cases = [
+            BoardTaskCreate {
+                labels: vec!["a\u{202e}".into()],
+                ..Default::default()
+            },
+            BoardTaskCreate {
+                labels: vec!["a\u{200b}".into()],
+                ..Default::default()
+            },
+            BoardTaskCreate {
+                labels: vec!["é".repeat(17)],
+                ..Default::default()
+            },
+            BoardTaskCreate {
+                labels: vec!["a".into(); 9],
+                ..Default::default()
+            },
+            BoardTaskCreate {
+                detail: "a".repeat(16 * 1024 + 1),
+                ..Default::default()
+            },
+            BoardTaskCreate {
+                depends_on: vec!["t-1".into(); 33],
+                ..Default::default()
+            },
+        ];
+        for case in cases {
+            assert!(mesh
+                .edit_board(
+                    "p",
+                    "owner",
+                    Edit::Create(BoardTaskCreate {
+                        title: "work".into(),
+                        ..case
+                    }),
+                    10
+                )
+                .is_err());
+        }
+        assert!(mesh
+            .edit_board("p", "owner", new_task(&"a".repeat(513), &[]), 10)
+            .is_err());
+        assert_eq!(mesh.active_task_count("p"), 0);
+        assert!(mesh.take_events().is_empty());
+        let id = mesh
+            .edit_board("p", "owner", new_task("ok", &[]), 11)
+            .unwrap();
+        assert_eq!(mesh.tasks[&id].fields.as_ref().unwrap().created_by, "owner");
+        assert!(mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Change(BoardTaskChange {
+                    task_id: id.as_str().to_owned(),
+                    set_labels: true,
+                    labels: vec!["bad\u{2066}".into()],
+                    ..Default::default()
+                }),
+                12
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn owner_detail_keeps_multiline_text_and_escapes_bidi() {
+        let mut mesh = Mesh::new(Limits::default());
+        let id = mesh
+            .edit_board(
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "Work".into(),
+                    detail: "Read this\n\tthen\u{202e}that\nFinish".into(),
+                    ..Default::default()
+                }),
+                10,
+            )
+            .unwrap();
+        assert_eq!(
+            mesh.tasks[&id].detail,
+            "Read this\n\tthen\\u{202e}that\nFinish"
+        );
+    }
+
+    #[test]
+    fn archive_and_release_preserve_claim_authority_and_blocking_dependencies() {
+        let mut mesh = Mesh::new(Limits::default());
+        let holder = agent(&mut mesh, "node/a");
+        let other = agent(&mut mesh, "node/b");
+        let prep = mesh
+            .edit_board("p", "owner", new_task("prep", &[]), 0)
+            .unwrap();
+        let work = mesh
+            .edit_board("p", "owner", new_task("work", &[prep.as_str()]), 0)
+            .unwrap();
+        mesh.task_claim(&holder, prep.as_str()).unwrap();
+        assert!(mesh
+            .edit_board("p", "owner", archive(&prep, true), 1)
+            .is_err());
+        assert_eq!(
+            mesh.give_back(&other, prep.as_str(), "busy")
+                .unwrap_err()
+                .code,
+            ErrorCode::TaskNotOwner
+        );
+        assert!(mesh
+            .give_back(&holder, prep.as_str(), &"x".repeat(513))
+            .is_err());
+        mesh.give_back(&holder, prep.as_str(), "busy").unwrap();
+        assert_eq!(
+            mesh.tasks[&prep].fields.as_ref().unwrap().release_reason,
+            "busy"
+        );
+        mesh.take_events();
+
+        mesh.edit_board("p", "owner", archive(&prep, true), 1)
+            .unwrap();
+        assert!(mesh.task_claim(&other, work.as_str()).is_err());
+        let rows = mesh.task_list(&other, None).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].fields.as_ref().unwrap().waits_on_archived);
+        assert!(mesh.take_events().iter().any(|e| matches!(e, Body::TaskFieldsChanged(change)
+            if change.task_id == work.as_str() && change.fields.as_ref().is_some_and(|f| f.waits_on_archived))));
+        mesh.edit_board("p", "owner", archive(&prep, false), 2)
+            .unwrap();
+        assert!(!mesh
+            .task_list(&other, None)
+            .unwrap()
+            .iter()
+            .find(|row| row.id == work)
+            .and_then(|row| row.fields.as_ref())
+            .is_some_and(|f| f.waits_on_archived));
+        mesh.task_claim(&holder, prep.as_str()).unwrap();
+        mesh.task_complete(&holder, prep.as_str(), "done").unwrap();
+        mesh.edit_board("p", "owner", archive(&prep, true), 3)
+            .unwrap();
+        assert!(mesh.task_claim(&other, work.as_str()).is_ok());
+    }
+
+    #[test]
+    fn caps_keep_referenced_archive_and_make_room_for_an_owner_create() {
+        let mut mesh = Mesh::new(Limits::default());
+        let rows: Vec<_> = (1..=ARCHIVED + MAX_SHARED_ACTIVE_TASKS)
+            .map(|id| TaskEntry {
+                id: TaskId::new(format!("t-{id}")),
+                project: "p".into(),
+                title: "fixture".into(),
+                detail: String::new(),
+                depends_on: if id == ARCHIVED + 1 {
+                    vec![TaskId::new("t-1")]
+                } else {
+                    Vec::new()
+                },
+                parent_task_id: None,
+                status: if id == ARCHIVED + 1 {
+                    TaskStatus::Done
+                } else {
+                    TaskStatus::Open
+                },
+                owner: (id == ARCHIVED + 1).then(|| AgentId::new("node/a")),
+                creator: None,
+                summary: None,
+                review: None,
+                fields: (id <= ARCHIVED).then_some(TaskFields {
+                    archived: true,
+                    ..Default::default()
+                }),
+            })
+            .collect();
+        mesh.import_tasks((ARCHIVED + MAX_SHARED_ACTIVE_TASKS + 1) as u64, &rows);
+        assert_eq!(
+            mesh.check_shared_task_capacity("p", 1).unwrap_err().code,
+            ErrorCode::BoardFull
+        );
+        let done = TaskId::new(format!("t-{}", ARCHIVED + 1));
+        let id = mesh
+            .edit_board("p", "owner", new_task("new", &["t-2"]), 0)
+            .unwrap();
+        assert!(mesh.tasks[&done].is_archived());
+        assert!(mesh.tasks.contains_key(&TaskId::new("t-1")));
+        assert!(mesh.tasks.contains_key(&TaskId::new("t-2")));
+        assert!(!mesh.tasks.contains_key(&TaskId::new("t-3")));
+        assert_eq!(mesh.active_task_count("p"), MAX_SHARED_ACTIVE_TASKS);
+        assert_eq!(mesh.tasks.len(), MAX_SHARED_ACTIVE_TASKS + ARCHIVED);
+        assert_eq!(
+            mesh.edit_board("p", "owner", archive(&done, false), 1)
+                .unwrap_err()
+                .code,
+            ErrorCode::BoardFull
+        );
+        assert!(mesh.tasks.contains_key(&id));
+    }
+}

@@ -388,6 +388,7 @@ board-col-done-empty = Nothing finished yet.
 board-task-untitled = Untitled task
 board-card-parent-task = Parent task: { $title }
 board-card-subtask-progress = { $accepted } of { $total } subtasks accepted
+board-card-waits-on-archived = Waits on an archived card
 board-card-owner = Agent: { $name }
 board-card-workspace = Workspace
 board-card-branch = Branch

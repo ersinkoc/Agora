@@ -236,7 +236,8 @@ impl Boards {
         self.sync(board, view, project, now_ms);
         let limits = board.limits();
         let (before, existing) = board.export_tasks();
-        if existing.len().saturating_add(rows.len()) > MAX_JOIN_TASKS {
+        // Only active cards use the destination's space. Archive rows still reserve their IDs.
+        if self.check_board_growth(board, project, rows.len()).is_err() {
             return None;
         }
         // Future shared grants must not reuse a source alias that agents still hold.
@@ -373,7 +374,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn two_full_source_boards_cannot_overfill_the_destination() {
+    fn promotion_cannot_overfill_the_shared_board() {
         let boards = Boards::new();
         let view = View::default();
         let mut snapshot = BoardJoinV2Result {
@@ -393,10 +394,14 @@ mod tests {
             .stage_promotion(&view, "one", "p", &snapshot, 1)
             .unwrap();
         assert_eq!(moved.task_ids.len(), MAX_JOIN_TASKS);
-        let before = boards.snapshot("p", 1).unwrap();
         snapshot.source_node_id = "two".into();
         assert!(boards
             .stage_promotion(&view, "two", "p", &snapshot, 1)
+            .is_some());
+        let before = boards.snapshot("p", 1).unwrap();
+        snapshot.source_node_id = "three".into();
+        assert!(boards
+            .stage_promotion(&view, "three", "p", &snapshot, 1)
             .is_none());
         assert_eq!(boards.snapshot("p", 1).unwrap(), before);
     }

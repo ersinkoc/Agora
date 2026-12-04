@@ -173,9 +173,17 @@ where
                 Error::new(ErrorCode::AuthForbidden).with("action", action.as_str()),
             ))
         }
-        crate::dispatch::Route::TargetNotAllowed => Some(refuse(
-            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
-        )),
+        crate::dispatch::Route::TargetNotAllowed => {
+            if matches!(
+                req.command,
+                Some(v1::command_request::Command::BoardEdit(_))
+            ) {
+                audit_command(hub, who, &req, "BoardEdit", "protocol.invalid_message");
+            }
+            Some(refuse(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
+            ))
+        }
         // ADR-0053: the hub forgets a closed agent. It names the agent by its hub-wide key, so it names no node.
         crate::dispatch::Route::ForgetAgent { agent_id, .. } => {
             let (target, _) = hub.audit_target(&req);
@@ -232,6 +240,22 @@ where
             audit(hub, who, "task_handoff.acknowledge", "", outcome);
             Some(match result {
                 Ok(()) => ok_empty(client_request_id.clone()),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::BoardEdit(edit) => {
+            let result = hub.board_edit(&who.user, edit, now_ms());
+            let outcome = result.as_ref().map_or_else(|e| e.code.as_str(), |_| "ok");
+            audit_command(hub, who, &req, "BoardEdit", outcome);
+            Some(match result {
+                Ok(task_id) => v1::CommandResponse {
+                    request_id: client_request_id.clone(),
+                    result: Some(command_response::Result::Ok(v1::CommandOk {
+                        result: Some(command_ok::Result::BoardEdit(v1::BoardEditResult {
+                            task_id,
+                        })),
+                    })),
+                },
                 Err(e) => refuse(e),
             })
         }
@@ -674,6 +698,14 @@ pub(super) fn task_omitted(
         }
     }
     if let Some(t) = view.tasks.get(&key) {
+        if let (None, Some(fields)) = (&task.fields, &t.fields) {
+            omitted.push(Body::TaskFieldsChanged(v1::TaskFieldsChanged {
+                project_id: task.project_id.clone(),
+                task_id: task.task_id.clone(),
+                fields: Some(fields.clone()),
+                purged: false,
+            }));
+        }
         if let (None, Some(anchor)) = (&task.anchor, &t.anchor) {
             omitted.push(crate::task_anchor::change(
                 &task.project_id,

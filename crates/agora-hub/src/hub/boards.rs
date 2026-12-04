@@ -267,6 +267,76 @@ impl Hub {
         Ok(outcome)
     }
 
+    pub(crate) fn board_edit(
+        &self,
+        actor: &str,
+        request: agora_protocol::v1::BoardEdit,
+        now_ms: u64,
+    ) -> Result<String, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        if request.project_id.is_empty() {
+            return Err(invalid("project_id"));
+        }
+        let edit = request.edit.ok_or_else(|| invalid("edit"))?;
+        let project = agora_core::fold_project_id(&request.project_id);
+        let mut g = self.lock();
+        let unavailable =
+            || Error::new(ErrorCode::BoardUnavailable).with("project_id", project.as_ref());
+        if self.superseded().is_some() {
+            return Err(unavailable());
+        }
+        let (key, notices) = self.restore_board(&mut g, &project, now_ms)?;
+        for notice in &notices {
+            crate::server::board_notice(self, notice);
+        }
+        if !self.boards.github_board_ready(&g.view, &project, now_ms) {
+            return Err(unavailable());
+        }
+        let restored = match &edit {
+            agora_protocol::v1::board_edit::Edit::Archive(request) if !request.archived => g
+                .view
+                .archived_tasks
+                .get(&format!("{project}/{}", request.task_id))
+                .cloned(),
+            _ => None,
+        };
+        // This owner command clones and persists a whole board. Keep it off agent and terminal hot paths.
+        let before = self.boards.checkpoint(&project);
+        let result = self
+            .boards
+            .edit_board(&g.view, &project, actor, edit, now_ms)
+            .and_then(|(id, mut events)| {
+                if let Some(row) = restored {
+                    if let Some(anchor) = row.anchor {
+                        events.push(crate::task_anchor::change(&project, &id, Some(anchor)));
+                    }
+                    if row.pickup_eligible {
+                        events.push(Body::TaskPickupEligible(
+                            agora_protocol::v1::TaskPickupEligible {
+                                project_id: project.to_string(),
+                                task_id: id.clone(),
+                                eligible: true,
+                            },
+                        ));
+                    }
+                    if let Some(picked) = row.picked_up {
+                        events.push(Body::TaskPickedUp(picked));
+                    }
+                }
+                self.store_board(&mut g, &project, &key, events, (&[], None), now_ms)
+                    .map_err(|_| {
+                        Error::new(ErrorCode::Internal).with("incident_id", "board.store")
+                    })?;
+                Ok(id)
+            });
+        if result.is_err() {
+            self.boards.restore(&project, before);
+        }
+        result
+    }
+
     /// ADR-0039 amendment B: the `(node, project)` pairs that must hand over their local work now (see `Boards::membership`).
     ///
     /// #1036: a node the log took offline since the last look is no longer a remembered member, even if it is online again now
@@ -309,6 +379,37 @@ impl Hub {
         }
     }
 
+    pub(crate) fn reserve_legacy_join(&self, node: &str, project: &str, now_ms: u64) -> bool {
+        let mut g = self.lock();
+        let refusal = match self.restore_board(&mut g, project, now_ms) {
+            Ok((_, notices)) => {
+                for notice in &notices {
+                    crate::server::board_notice(self, notice);
+                }
+                if self.boards.reserve_legacy_join(project) {
+                    return true;
+                }
+                "board.full"
+            }
+            Err(_) => "board.unavailable",
+        };
+        let _ = crate::audit::Audit::new(&self.store).record_target(
+            "",
+            now_ms,
+            crate::ca::RESERVED_HUB_ID,
+            "board.join",
+            refusal,
+            &crate::audit::Target::of_agent(node, "", project),
+        );
+        self.boards.join_settled(node, project);
+        false
+    }
+
+    pub(crate) fn cancel_legacy_join(&self, node: &str, project: &str) {
+        self.boards.release_legacy_join(project);
+        self.boards.join_settled(node, project);
+    }
+
     /// A node will not answer its `BoardJoin`: board calls stop waiting for it.
     pub fn board_join_settled(&self, node: &str, project: &str) {
         self.boards.join_settled(node, project);
@@ -323,6 +424,7 @@ impl Hub {
         now_ms: u64,
     ) -> Vec<crate::board::Notice> {
         let mut g = self.lock();
+        self.boards.release_legacy_join(project);
         let Ok((key, mut notices)) = self.restore_board(&mut g, project, now_ms) else {
             return Vec::new();
         };
@@ -946,5 +1048,95 @@ impl Hub {
                 internal()
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod authority_tests {
+    use super::*;
+    use agora_protocol::v1::{board_edit::Edit, BoardEdit, BoardTaskArchive, BoardTaskCreate};
+
+    #[test]
+    fn owner_archive_commits_the_row_and_cue_together() {
+        let store = SqliteStore::open_in_memory().unwrap();
+        for node in ["alpha", "beta"] {
+            let checkout = Event {
+                producer_id: node.into(),
+                seq: 1,
+                at_ms: 10,
+                body: Some(Body::CheckoutDiscovered(
+                    agora_protocol::v1::CheckoutDiscovered {
+                        project_id: "p".into(),
+                        checkout_id: "c".into(),
+                        node_id: node.into(),
+                        path: "/p".into(),
+                    },
+                )),
+            };
+            store
+                .append(node, 1, 10, &checkout.encode_to_vec())
+                .unwrap();
+        }
+        let hub = Hub::open(store).unwrap();
+        let _alpha = hub.node_link_opened("alpha", Vec::new(), 20).unwrap();
+        let _beta = hub.node_link_opened("beta", Vec::new(), 20).unwrap();
+        let apply = |edit| {
+            hub.board_edit(
+                "owner",
+                BoardEdit {
+                    project_id: "p".into(),
+                    edit: Some(edit),
+                },
+                21,
+            )
+        };
+        let create = |title: &str, depends_on| {
+            apply(Edit::Create(BoardTaskCreate {
+                title: title.into(),
+                depends_on,
+                ..Default::default()
+            }))
+            .unwrap()
+        };
+        let prep = create("Prep", Vec::new());
+        let work = create("Work", vec![prep.clone()]);
+        let archive = |archived| {
+            apply(Edit::Archive(BoardTaskArchive {
+                task_id: prep.clone(),
+                archived,
+            }))
+        };
+        let present = || {
+            let (view, pos) = hub.view();
+            crate::server::snapshot_of(&view, pos).tasks
+        };
+        hub.store().lock().unwrap().execute_batch(
+            "CREATE TRIGGER refuse_edit BEFORE INSERT ON settings WHEN NEW.key = 'board.p' BEGIN SELECT RAISE(ABORT, 'disk'); END;"
+        ).unwrap();
+        assert_eq!(
+            archive(true).unwrap_err().code,
+            agora_protocol::ErrorCode::Internal
+        );
+        assert_eq!(present().len(), 2);
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute_batch("DROP TRIGGER refuse_edit")
+            .unwrap();
+
+        assert_eq!(archive(true).unwrap(), prep);
+        let tasks = present();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].task_id, work);
+        assert!(tasks[0].fields.as_ref().unwrap().waits_on_archived);
+        let (rebuilt, pos) = View::rebuild(hub.store()).unwrap();
+        assert_eq!(crate::server::snapshot_of(&rebuilt, pos).tasks, tasks);
+        assert_eq!(archive(false).unwrap(), prep);
+        let tasks = present();
+        assert_eq!(tasks.len(), 2);
+        assert!(tasks
+            .iter()
+            .all(|task| !task.fields.as_ref().unwrap().waits_on_archived));
     }
 }

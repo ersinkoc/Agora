@@ -35,6 +35,9 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         server_time_ms: now_ms,
         ..v1::Welcome::default()
     };
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::BOARD_EDIT_V1.to_owned());
     welcome.set_person_role(role);
     welcome
 }
@@ -576,6 +579,13 @@ fn fitted_window_snapshot(
         }
         // ADR-0131: the pickup mark and the last pickup, when they fit (else sent after the snapshot).
         if let Some(t) = view.tasks.get(&key) {
+            if let Some(fields) = &t.fields {
+                let size = task_field_size(task, 12, fields.encoded_len());
+                if size <= remaining {
+                    remaining -= size;
+                    task.fields = Some(fields.clone());
+                }
+            }
             if t.pickup_eligible {
                 // A bool is its key and one byte, as a field with an empty payload is.
                 let size = task_field_size(task, 8, 0);
@@ -1141,8 +1151,13 @@ where
     let mut seen_hint = hub.personal_hint(&current.user);
     let mut refresh_at = None;
     let mut pending_adoption = false;
+    let archived = |event: &v1::Event| {
+        event.producer_id == crate::ca::RESERVED_HUB_ID
+            && matches!(&event.body, Some(v1::event::Body::TaskFieldsChanged(change))
+                if change.fields.as_ref().is_some_and(|fields| fields.archived))
+    };
     for d in &subscription.backlog {
-        if !sub.local_review_boards && legacy_tasks.observe(&d.event) {
+        if archived(&d.event) || (!sub.local_review_boards && legacy_tasks.observe(&d.event)) {
             refresh_at.get_or_insert_with(|| tokio::time::Instant::now() + Duration::from_secs(1));
         }
         send_window_event(
@@ -1229,7 +1244,9 @@ where
                             });
                             break;
                         }
-                        if !sub.local_review_boards && legacy_tasks.observe(&d.event) {
+                        if archived(&d.event)
+                            || (!sub.local_review_boards && legacy_tasks.observe(&d.event))
+                        {
                             refresh_at.get_or_insert_with(|| {
                                 tokio::time::Instant::now() + Duration::from_secs(1)
                             });

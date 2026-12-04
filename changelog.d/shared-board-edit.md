@@ -1,0 +1,1 @@
+- The shared board supports owner edits and archiving through the hub. Agents can give back a claim with a reason, and cards show when an archived task still blocks them.

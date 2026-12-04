@@ -1,0 +1,8 @@
+{
+  "producerId": "hub",
+  "taskFieldsChanged": {
+    "projectId": "p",
+    "taskId": "t-1",
+    "purged": true
+  }
+}

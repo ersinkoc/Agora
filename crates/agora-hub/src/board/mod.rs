@@ -128,6 +128,7 @@ pub const JOIN_WAIT_MS: u64 = 5_000;
 /// At most this many tasks and leases are taken from one node's answer, and a handed-over lease runs at most this long: the answer
 /// is a node's word, and it must not fill the board or hold a path forever.
 pub const MAX_JOIN_TASKS: usize = agora_mesh::broker::MAX_HANDOVER_TASKS;
+const LEGACY_JOIN_CEILING: usize = agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS + MAX_JOIN_TASKS;
 pub const MAX_JOIN_LEASES: usize = agora_mesh::broker::MAX_HANDOVER_LEASES;
 pub const MAX_JOIN_LEASE_MS: u64 = 60 * 60 * 1000;
 /// Who the board names as a handed-over task's creator when the node's own agent is not running any more.
@@ -188,6 +189,8 @@ struct Joins {
     members: BTreeMap<String, BTreeSet<String>>,
     /// Projects whose nodes are handing over local work: until when calls wait, and the nodes not yet answered.
     pending: BTreeMap<String, (u64, BTreeSet<String>)>,
+    /// Slots promised to legacy replies. These outlive the join wait: a late reply surrenders tasks too.
+    legacy_slots: BTreeMap<String, usize>,
 }
 
 /// A project's board at one moment (see [`Boards::checkpoint`]).
@@ -249,10 +252,12 @@ fn stored_task_fields(value: &Value) -> Option<TaskFields> {
     let fields = TaskFields::decode(bytes.as_slice()).ok()?;
     (TaskPriority::try_from(fields.priority).is_ok()
         && fields.labels.len() <= 8
-        && fields
-            .labels
-            .iter()
-            .all(|label| (1..=32).contains(&label.len()) && !label.chars().any(char::is_control))
+        && fields.labels.iter().all(|label| {
+            (1..=32).contains(&label.len())
+                && !label
+                    .chars()
+                    .any(|c| c.is_control() || agora_core::text::is_hidden(c))
+        })
         && fields.release_reason.len() <= 512
         && fields.created_by.len() <= 256
         && !fields.created_by.chars().any(char::is_control)
@@ -1654,8 +1659,28 @@ impl Boards {
             args["to"] = json!(qualified);
         }
 
-        let Some(result) = board_tool(&AgentId::new(&caller), tool, &args, mesh, now_ms) else {
-            return bad("arguments_json");
+        let caller = AgentId::new(caller);
+        let result = if tool == agora_mesh::mcp::TASK_RELEASE_TOOL {
+            let Some(task) = args.get("task_id").and_then(Value::as_str) else {
+                return bad("task_id");
+            };
+            let Some(reason) = args.get("reason").and_then(Value::as_str) else {
+                return bad("reason");
+            };
+            match mesh.give_back(&caller, task, reason) {
+                Ok(()) => agora_mesh::mcp::ok_tool_result(&json!({"task_id": task})),
+                Err(error) => agora_mesh::mcp::protocol_error_result(&error),
+            }
+        } else if let Some(error) = matches!(tool, "task_create" | SUBTASK_TOOL)
+            .then(|| self.check_board_growth(mesh, project, 1).err())
+            .flatten()
+        {
+            agora_mesh::mcp::protocol_error_result(&error)
+        } else {
+            let Some(result) = board_tool(&caller, tool, &args, mesh, now_ms) else {
+                return bad("arguments_json");
+            };
+            result
         };
         let is_error = result
             .get("isError")
@@ -1771,9 +1796,86 @@ impl Boards {
         }
     }
 
+    /// Reserve an entire legacy reply before asking an older node to give up ownership of its tasks.
+    /// The caller holds the hub lock, which also serializes all writers of the board.
+    pub(crate) fn reserve_legacy_join(&self, project: &str) -> bool {
+        let boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let active = boards
+            .get(project)
+            .map_or(0, |mesh| mesh.active_task_count(project));
+        let mut joins = self.joins.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = joins.legacy_slots.entry(project.to_owned()).or_default();
+        if active.saturating_add(*slots).saturating_add(MAX_JOIN_TASKS) > LEGACY_JOIN_CEILING {
+            return false;
+        }
+        *slots += MAX_JOIN_TASKS;
+        true
+    }
+
+    pub(crate) fn release_legacy_join(&self, project: &str) {
+        let mut joins = self.joins.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slots) = joins.legacy_slots.get_mut(project) {
+            *slots -= MAX_JOIN_TASKS;
+            if *slots == 0 {
+                joins.legacy_slots.remove(project);
+            }
+        }
+    }
+
+    fn legacy_join_room(&self, mesh: &Mesh, project: &str) -> usize {
+        let joins = self.joins.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = joins.legacy_slots.get(project).copied().unwrap_or_default();
+        LEGACY_JOIN_CEILING
+            .saturating_sub(mesh.active_task_count(project))
+            .saturating_sub(slots)
+    }
+
+    fn check_board_growth(&self, mesh: &Mesh, project: &str, added: usize) -> Result<(), Error> {
+        mesh.check_shared_task_capacity(project, added)?;
+        if self.legacy_join_room(mesh, project) < added {
+            return Err(Error::new(ErrorCode::BoardFull).with("project_id", project));
+        }
+        Ok(())
+    }
+
     pub(crate) fn github_board_ready(&self, view: &View, project: &str, now_ms: u64) -> bool {
         !self.joining(project, now_ms)
             && (nodes_with(view, project).len() >= 2 || self.holds_unfinished_work(project, now_ms))
+    }
+
+    pub(crate) fn edit_board(
+        &self,
+        view: &View,
+        project: &str,
+        actor: &str,
+        edit: agora_protocol::v1::board_edit::Edit,
+        now_ms: u64,
+    ) -> Result<(String, Vec<Body>), Error> {
+        let mut boards = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
+        let mesh = boards
+            .entry(project.to_owned())
+            .or_insert_with(|| Mesh::new(Limits::default()));
+        use agora_protocol::v1::board_edit::Edit;
+        let growing = match &edit {
+            Edit::Create(_) => mesh.check_shared_task_capacity(project, 1).is_ok(),
+            Edit::Archive(edit) => !edit.archived,
+            _ => false,
+        };
+        if growing && self.legacy_join_room(mesh, project) == 0 {
+            return Err(Error::new(ErrorCode::BoardFull).with("project_id", project));
+        }
+        if matches!(edit, Edit::Create(_)) {
+            let next = (mesh.next_id()..u64::MAX)
+                .find(|id| {
+                    let key = format!("{project}/t-{id}");
+                    !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
+                })
+                .ok_or_else(|| Error::new(ErrorCode::BoardFull).with("project_id", project))?;
+            mesh.import_tasks(next, &[]);
+        }
+        let id = mesh.edit_board(project, actor, edit, now_ms)?;
+        mesh.pin_shared_board();
+        Ok((id.as_str().to_owned(), mesh.take_events()))
     }
 
     pub(crate) fn github_investigation(
@@ -1786,6 +1888,7 @@ impl Boards {
         let mesh = boards
             .entry(project.to_string())
             .or_insert_with(|| Mesh::new(Limits::default()));
+        self.check_board_growth(mesh, project, 1)?;
         Self::board_agent(mesh, project);
         let task = mesh
             .task_create(&AgentId::new(BOARD_AGENT), reference, url, &[])
@@ -1882,7 +1985,14 @@ impl Boards {
         }
         let running: BTreeSet<AgentId> = mesh.agent_ids().into_iter().collect();
         let mut retirements = Vec::new();
-        for t in work.tasks.iter().take(MAX_JOIN_TASKS) {
+        let limit = self.legacy_join_room(mesh, project).min(MAX_JOIN_TASKS);
+        if work.tasks.len() > limit {
+            crate::log_line!(
+                "board: legacy join for {project} from {node}: {} tasks exceeded the reserved capacity",
+                work.tasks.len() - limit
+            );
+        }
+        for t in work.tasks.iter().take(limit) {
             let (title, detail) = (cut(&t.title, max_title), cut(&t.detail, max_text));
             // The node already let the task go, so it must land: when its creator is not running (it ended, or the hub has not
             // seen it yet) the board itself is named as the creator.
@@ -1894,9 +2004,10 @@ impl Boards {
                 AgentId::new(BOARD_AGENT)
             };
             // A shared id must not take the projection key of another local card, including a Done card.
-            let Some(next) = (mesh.next_id()..=u64::MAX)
-                .find(|id| !view.tasks.contains_key(&format!("{project}/t-{id}")))
-            else {
+            let Some(next) = (mesh.next_id()..=u64::MAX).find(|id| {
+                let key = format!("{project}/t-{id}");
+                !view.tasks.contains_key(&key) && !view.archived_tasks.contains_key(&key)
+            }) else {
                 continue;
             };
             mesh.import_tasks(next, &[]);
@@ -1940,3 +2051,83 @@ impl Boards {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod legacy_ceiling_tests {
+    use super::*;
+    use agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS;
+    use agora_protocol::v1::{board_edit::Edit, BoardJoinResult, BoardJoinTask, BoardTaskCreate};
+
+    #[test]
+    fn legacy_join_reservations_cannot_cross_the_ceiling() {
+        let boards = Boards::new();
+        let view = View::default();
+        let work = BoardJoinResult {
+            tasks: (1..=MAX_JOIN_TASKS)
+                .map(|id| BoardJoinTask {
+                    title: format!("Work {id}"),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        for node in ["one", "two"] {
+            assert!(boards.reserve_legacy_join("p"));
+            boards.release_legacy_join("p");
+            boards.joined(&view, node, "p", &work, 10);
+        }
+        let count = || boards.by_project.lock().unwrap()["p"].active_task_count("p");
+        assert_eq!(count(), MAX_SHARED_ACTIVE_TASKS);
+        assert!(boards.reserve_legacy_join("p"));
+        assert!(!boards.reserve_legacy_join("p"));
+        boards.release_legacy_join("p");
+        boards.joined(&view, "three", "p", &work, 11);
+        assert_eq!(count(), LEGACY_JOIN_CEILING);
+        assert!(!boards.reserve_legacy_join("p"));
+        // A second reply at the ceiling cannot create any rows, even if it is received.
+        boards.joined(&view, "four", "p", &work, 12);
+        assert_eq!(count(), LEGACY_JOIN_CEILING);
+    }
+
+    #[test]
+    fn owner_create_skips_a_key_in_the_archive_projection() {
+        let mut view = View::default();
+        for body in [
+            Body::TaskChanged(agora_protocol::v1::TaskChanged {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                title: "Kept".into(),
+                ..Default::default()
+            }),
+            Body::TaskFieldsChanged(agora_protocol::v1::TaskFieldsChanged {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                purged: false,
+                fields: Some(TaskFields {
+                    archived: true,
+                    ..Default::default()
+                }),
+            }),
+        ] {
+            view.apply(&agora_protocol::v1::Event {
+                producer_id: crate::ca::RESERVED_HUB_ID.into(),
+                body: Some(body),
+                ..Default::default()
+            });
+        }
+        let (id, _) = Boards::new()
+            .edit_board(
+                &view,
+                "p",
+                "owner",
+                Edit::Create(BoardTaskCreate {
+                    title: "New".into(),
+                    ..Default::default()
+                }),
+                10,
+            )
+            .unwrap();
+        assert_eq!(id, "t-2");
+    }
+}

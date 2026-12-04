@@ -103,6 +103,7 @@ pub struct McpConnection {
     preview: bool,
     /// ADR-0131: the node offers `task_take_next` (its policy allows it and its hub's link agreed on `board.take_next.v1`).
     take_next: bool,
+    shared_task_release: bool,
 }
 
 /// ADR-0088: an agent says its app listens on a port; the node raises `PreviewSuggested` (a card with Open, never an open).
@@ -472,6 +473,28 @@ fn task_row(t: &TaskEntry, whole: bool) -> Value {
     if let Some(parent) = &t.parent_task_id {
         row["parent_task_id"] = json!(parent.as_str());
     }
+    if let Some(fields) = &t.fields {
+        if let Ok(priority) = agora_protocol::v1::TaskPriority::try_from(fields.priority) {
+            if fields.priority != 0 {
+                row["priority"] = json!(priority
+                    .as_str_name()
+                    .trim_start_matches("TASK_PRIORITY_")
+                    .to_ascii_lowercase());
+            }
+        }
+        if !fields.labels.is_empty() {
+            row["labels"] = json!(fields.labels);
+        }
+        if !fields.created_by.is_empty() {
+            row["created_by"] = json!(fields.created_by);
+        }
+        if !fields.release_reason.is_empty() {
+            row["release_reason"] = json!(fields.release_reason);
+        }
+        if fields.waits_on_archived {
+            row["waits_on_archived"] = json!(true);
+        }
+    }
     row
 }
 
@@ -780,6 +803,8 @@ impl BatchReply {
 }
 
 /// The tools that read or change a project's shared state (ADR-0039): on a shared project they run on the hub's board.
+pub const TASK_RELEASE_TOOL: &str = "task_release";
+pub const TASK_RELEASE_REASON_BYTES: usize = 512;
 pub const SUBTASK_TOOL: &str = "task_create_subtask";
 
 /// The `task_take_next` tool as `tools/list` names it (ADR-0131).
@@ -802,6 +827,7 @@ pub const BOARD_TOOLS: &[&str] = &[
     "task_list",
     "task_create",
     SUBTASK_TOOL,
+    TASK_RELEASE_TOOL,
     "task_claim",
     "task_complete",
     "lease_acquire",
@@ -830,6 +856,7 @@ pub fn board_tool(
         subtasks: false,
         preview: false,
         take_next: false,
+        shared_task_release: false,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -860,6 +887,7 @@ impl McpConnection {
             subtasks: false,
             preview: false,
             take_next: false,
+            shared_task_release: false,
         }
     }
 
@@ -876,6 +904,10 @@ impl McpConnection {
     /// ADR-0112: whether `machines_list` is listed and `agents_list` takes `scope`. The node sets it before each line.
     pub fn set_fleet(&mut self, on: bool) {
         self.fleet = on;
+    }
+
+    pub fn set_shared_task_release(&mut self, on: bool) {
+        self.shared_task_release = on;
     }
 
     pub fn set_subtasks(&mut self, on: bool) {
@@ -950,6 +982,13 @@ impl McpConnection {
                 let mut list = tools();
                 if self.fleet {
                     with_fleet(&mut list);
+                }
+                if self.shared_task_release {
+                    list.push(json!({
+                        "name": TASK_RELEASE_TOOL,
+                        "description": "Give back a task you hold on a shared board, with a short reason.",
+                        "inputSchema": schema(&[("task_id", string("The claimed task ID")), ("reason", string("Why you are giving the task back (at most 512 bytes)"))], &["task_id", "reason"]),
+                    }));
                 }
                 if self.subtasks {
                     list.push(json!({

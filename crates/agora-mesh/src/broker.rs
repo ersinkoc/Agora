@@ -13,6 +13,9 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+mod fields;
+pub use fields::MAX_SHARED_ACTIVE_TASKS;
+
 use agora_core::lease::{fold_path, normalize_acquire_path};
 use agora_core::{AgentId, LeaseError, LeaseTable, Task, TaskId, TaskState};
 use agora_protocol::v1::event::Body;
@@ -1802,6 +1805,32 @@ impl Mesh {
                 return Err(MeshError::SubtaskLimit(MAX_TASK_CHILDREN));
             }
         }
+        let deps = self.validate_task(&project, title, detail, depends_on)?;
+        let id = TaskId::new(self.id("t"));
+        self.insert_task(
+            id.clone(),
+            TaskRec {
+                task: Task::new(id.clone(), title),
+                project,
+                creator: Some(by.clone()),
+                detail: detail.to_owned(),
+                depends_on: deps,
+                parent_task_id,
+                summary: None,
+                review: None,
+                fields: None,
+            },
+        );
+        Ok(id)
+    }
+
+    fn validate_task(
+        &self,
+        project: &str,
+        title: &str,
+        detail: &str,
+        depends_on: &[String],
+    ) -> Result<Vec<TaskId>, MeshError> {
         if !self.ids_open(1) {
             return Err(MeshError::IdsUnreserved);
         }
@@ -1829,23 +1858,15 @@ impl Mesh {
                 return Err(MeshError::DependencyUnknown(d.as_str().to_string()));
             }
         }
-        let id = TaskId::new(self.id("t"));
-        self.tasks.insert(
-            id.clone(),
-            TaskRec {
-                task: Task::new(id.clone(), title),
-                project: project.clone(),
-                creator: Some(by.clone()),
-                detail: detail.to_string(),
-                depends_on: deps,
-                parent_task_id: parent_task_id.clone(),
-                summary: None,
-                review: None,
-                fields: None,
-            },
-        );
+        Ok(deps)
+    }
+
+    fn insert_task(&mut self, id: TaskId, record: TaskRec) {
+        let parent = record.parent_task_id.clone();
+        let project = record.project.clone();
+        self.tasks.insert(id.clone(), record);
         self.task_changed(&id);
-        if let Some(parent) = parent_task_id {
+        if let Some(parent) = parent {
             self.task_revision = self.task_revision.wrapping_add(1);
             self.events.push(Body::TaskParentLinked(TaskParentLinked {
                 project_id: project,
@@ -1853,7 +1874,10 @@ impl Mesh {
                 parent_task_id: parent.as_str().to_string(),
             }));
         }
-        Ok(id)
+        let row = &self.tasks[&id];
+        if row.fields.is_some() || self.waits_on_archived(row) {
+            self.emit_task_fields(&id);
+        }
     }
 
     /// The rows changed by a staged edit, once per ID, with its next ID.
@@ -2184,7 +2208,17 @@ impl Mesh {
             .tasks
             .iter()
             .filter(|(_, t)| &t.project == project && !t.is_archived())
-            .map(|(id, t)| self.entry(id, t))
+            .map(|(id, t)| {
+                let mut entry = self.entry(id, t);
+                let waits = self.waits_on_archived(t);
+                if waits || entry.fields.is_some() {
+                    entry
+                        .fields
+                        .get_or_insert_with(Default::default)
+                        .waits_on_archived = waits;
+                }
+                entry
+            })
             .filter(|e| status.is_none_or(|s| e.status == s))
             .collect())
     }

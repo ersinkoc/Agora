@@ -27,7 +27,7 @@ node sends it before any further event and the hub takes the node's next new eve
 `Subscribe` on the events stream ("Hub service" below). Since ADR-0106 the hub's first frame to it is an unasked `Welcome` on stream 0, before
 the snapshot or any event, whose `person_role` (`PersonRole`: `OWNER`, `MEMBER`, `VIEWER`) is the role of the person the window signed
 in as (ADR-0049), from the same access the hub checks every command against. A hub not in team mode sends `OWNER`. Nothing was
-negotiated, so `chosen_generation` is the hub's generation (1), `capabilities` is empty and `peer_id` is empty. The value holds for the
+negotiated, so `chosen_generation` is the hub's generation (1) and `peer_id` is empty. `capabilities` advertises hub features available to windows. The value holds for the
 connection: the hub ends a connection whose role or grants changed (checked once a second and on every command), and the window
 reconnects into a new `Welcome`; no event carries a role change. It is a hint for what the window shows and asks, never a permission:
 the hub still checks every command. A window that gets something else first is talking to an older hub (`PERSON_ROLE_UNSPECIFIED`) and
@@ -710,7 +710,7 @@ message or field: `fleet_status` with an empty `project_id`, the hub's read-only
 `mesh.fleet_status.v1`, and a node offers it when its policy allows (`mesh.fleet`); the hub answers on a solo hub, or when its owner
 turned it on (`agora hub fleet on`), and otherwise with the tool error `board.not_allowed` (no parameters).
 
-`BoardJoin` (command 66, hub → node only; a client's is refused) and `BoardJoinResult` (`CommandOk` field 20, with `BoardJoinLease` and `BoardJoinTask`), ADR-0039 amendment B: when a project becomes shared, the hub asks each node with a checkout for its unfinished local work and puts it on the board. A node that goes offline and comes back to a shared project is asked again, also when the hub records its end late, together with its next connection (#1036). Sent only to nodes that offer the capability `board.join`.
+`BoardJoin` (command 66, hub → node only; a client's is refused) and `BoardJoinResult` (`CommandOk` field 20, with `BoardJoinLease` and `BoardJoinTask`), ADR-0039 amendment B: when a project becomes shared, the hub asks each node with a checkout for its unfinished local work and puts it on the board. A node that goes offline and comes back to a shared project is asked again, also when the hub records its end late, together with its next connection (#1036). Sent only to nodes that offer the capability `board.join`. The hub reserves a full legacy reply of up to 500 cards before sending, under the 1,500-active-card legacy ceiling. If the reservation fails, it audits the refusal and leaves the cards on the node.
 
 `GrantCreate` (63), `GrantList` (64), `GrantRevoke` (65) and `GrantListResult` (`CommandOk` field 17), ADR-0041: user-signed grants for the commands a node's policy lists in `signed_commands`; see `docs/security/threat-model.md`. New error code `approval.grant_required` (`command`). The node answers them itself; the local control socket refuses them. A grant covers commands only while the device that signed it is still trusted on the node, in the same term and within its limits: when that device is removed or revoked, its endorsement runs out, or its limits no longer allow the grant's scope, the grant ends and `GrantList` no longer shows it; trusting the device again does not bring it back.
   ADR-0041 Amendment A: the node matches a `signed_commands` line and a grant's `commands` against the effect class "terminal input"
@@ -1883,7 +1883,7 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   way; a hub of this build answers a board result too big for one frame with the tool error `mesh.body_too_large` instead of sending
   it, which a dispatch passes on as its refusal; an older hub still sends it, and one over the frame limit ends that node's connection
   as an agent's own `task_list` of such a board always did)
-  and still builds the prompt itself; a project known to be shared with no hub link is `board.unavailable`. A prompt that cannot be sent gives a task on the node's own broker back; the shared board has no release yet, so
+  and still builds the prompt itself; a project known to be shared with no hub link is `board.unavailable`. A prompt that cannot be sent gives a task on the node's own broker back. Shared dispatch leaves that automatic give-back to a later step, so
   there the task stays claimed by that agent. Refusals: `mesh.recipient_unknown` (the agent is not of `project_id`, or the node has no mesh),
   `task.not_found`, `task.blocked`, `task.not_open` (also a second dispatch of a claimed task), `agent.queue_full` (`limit` 8 behind a
   structured agent's turn, 1 for a terminal agent's held dispatch), `agent.not_found` (the agent stopped while its task was being claimed or
@@ -2620,3 +2620,15 @@ stable across paging and Resume. The task record carries no transcript data, too
 A board owner may read the recorded commit and its history with `WorkspaceQuery` operation `history_at`, using the full
 commit ID in `path`. It uses the existing workspace access and read-only Git result. The request is routed only to a node
 that negotiated the capability.
+
+### Shared board edits (ADR-0148)
+
+A hub with `board.edit.v1` advertises it in a window's `Welcome` and negotiates it with a node that can relay `task_release`.
+`BoardEdit` (command 179, result 79) runs on the active hub for an unscoped owner and requires an empty `target_node`.
+It creates, changes, places, archives or restores a card on an authoritative shared board. Changing the text or place requires
+an Open card. Archiving requires an Open or Done card. A create returns its new task ID and records the authenticated person as
+`created_by`. Updates reach windows as `TaskFieldsChanged` (event 119, hub producer only). Active cards carry the same fields in
+`TaskSnapshot.fields` (12), also sent as snapshot overflow when needed. Archived cards are omitted from snapshots and task lists.
+`TaskFields.waits_on_archived` (8) signals that a retained unfinished dependency still blocks the card.
+`TaskFieldsChanged.purged` (4) marks an archived row removed by retention. The hub stores the board and its events in the same
+transaction. The shared board budgets and give-back tool are described in [Mesh tools](mesh-tools.md#shared-board-adr-0039).

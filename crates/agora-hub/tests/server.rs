@@ -1567,15 +1567,9 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         "the Welcome comes first"
     );
     let w = v1::Welcome::decode(first.payload.as_slice()).unwrap();
-    // Nothing was negotiated: a window sends no Hello.
-    assert_eq!(
-        (
-            w.chosen_generation,
-            w.capabilities.len(),
-            w.peer_id.as_str()
-        ),
-        (1, 0, "")
-    );
+    // A window sends no Hello. The capabilities are features of the hub.
+    assert_eq!((w.chosen_generation, w.peer_id.as_str()), (1, ""));
+    assert_eq!(w.capabilities, [agora_protocol::handshake::BOARD_EDIT_V1]);
     assert!(w.server_time_ms > 0);
     assert_eq!(recv(c).await.kind, kinds::SNAPSHOT);
     w.person_role()

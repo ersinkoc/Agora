@@ -106,6 +106,7 @@ function Card({ task, projectId, writer, frozen, give, review, column, onNavigat
           if (event.detail === 0) actions.current?.querySelector<HTMLElement>('button:not([disabled]), a[href], summary')?.focus();
         }}>{title}</button>
       <TaskChips task={task} colours={colours} />
+      {task.waitsOnArchived && <span className="text-caption text-muted">{t('board-card-waits-on-archived')}</span>}
       {task.subtasks && <div className="flex items-center gap-2 text-caption text-muted">
         <progress className="h-1 min-w-0 flex-1 appearance-none overflow-hidden rounded-full bg-surface-0 [&::-moz-progress-bar]:bg-finished [&::-webkit-progress-bar]:bg-surface-0 [&::-webkit-progress-value]:bg-finished"
           value={task.subtasks.accepted} max={task.subtasks.total} aria-label={t('board-card-subtask-progress', { accepted: task.subtasks.accepted, total: task.subtasks.total })} />

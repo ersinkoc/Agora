@@ -393,6 +393,8 @@ fn board_edit_wrapper_fixtures_use_the_reserved_tags() {
         ("CommandRequest", "archive", &[179][..]),
         ("CommandResponse", "created", &[2, 79][..]),
         ("Event", "released", &[119][..]),
+        ("Event", "archived-dependency", &[119, 3][..]),
+        ("Event", "archive-purged", &[119][..]),
         ("Snapshot", "fields", &[8, 12][..]),
     ] {
         let name = format!("agora.v1.{message}");

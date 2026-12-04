@@ -315,6 +315,7 @@ pub struct TaskView {
     pub owner: String,
     pub done: bool,
     pub(crate) parent_task_id: Option<String>,
+    pub(crate) fields: Option<agora_protocol::v1::TaskFields>,
     pub(crate) anchor: Option<agora_protocol::v1::TaskAnchor>,
     /// ADR-0131: the owner marked the task for automatic pickup (kept until cleared), and the last pickup a rule made of it.
     pub(crate) pickup_eligible: bool,
@@ -325,6 +326,7 @@ pub struct TaskView {
 pub struct View {
     /// Shared-board tasks (ADR-0040), keyed `<project>/<task id>`.
     pub tasks: BTreeMap<String, TaskView>,
+    pub(crate) archived_tasks: Arc<BTreeMap<String, TaskView>>,
     /// Retired legacy keys by writer for the current source run.
     pub(crate) legacy_retirements: Arc<LegacyRetirements>,
     /// Cards sharing a legacy presentation key, oldest replacement first. Most keys need no alternate row.
@@ -999,9 +1001,12 @@ impl View {
         {
             return true;
         }
-        self.tasks
-            .get(&format!("{project}/{}", task.task_id))
-            .is_some_and(|row| row.board_revision.is_some() && row.legacy_writer.is_none())
+        let key = format!("{project}/{}", task.task_id);
+        self.archived_tasks.contains_key(&key)
+            || self
+                .tasks
+                .get(&key)
+                .is_some_and(|row| row.board_revision.is_some() && row.legacy_writer.is_none())
     }
 
     pub(crate) fn is_retired_legacy_event(&self, event: &Event) -> bool {
@@ -1737,6 +1742,25 @@ impl View {
                 }
             }
             Body::TaskAnchorChanged(_) => {}
+            Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
+                let key = format!("{}/{}", e.project_id, e.task_id);
+                if e.purged {
+                    Arc::make_mut(&mut self.archived_tasks).remove(&key);
+                    self.task_reviews.remove(&key);
+                } else if let Some(fields) = &e.fields {
+                    if fields.archived {
+                        if let Some(mut row) = self.tasks.remove(&key) {
+                            row.fields = Some(fields.clone());
+                            Arc::make_mut(&mut self.archived_tasks).insert(key, row);
+                        }
+                    } else if let Some(row) = self.tasks.get_mut(&key) {
+                        row.fields = Some(fields.clone());
+                        if self.archived_tasks.contains_key(&key) {
+                            Arc::make_mut(&mut self.archived_tasks).remove(&key);
+                        }
+                    }
+                }
+            }
             Body::TaskFieldsChanged(_) => {}
             Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change, pos),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
@@ -1806,12 +1830,13 @@ impl View {
                     (false, false) => qualified(producer, &t.claimed_by_agent_id),
                 };
                 let key = format!("{}/{}", t.project_id, t.task_id);
+                let before = self.tasks.get(&key).or_else(|| self.archived_tasks.get(&key));
                 let board_revision = if producer == RESERVED_HUB_ID {
                     Some(ev.seq)
                 } else {
                     self.tasks.get(&key).and_then(|task| task.board_revision)
                 };
-                let anchor = self.tasks.get(&key).and_then(|task| {
+                let anchor = before.and_then(|task| {
                     let assigned = producer == RESERVED_HUB_ID && !owner.is_empty() && !t.done && task.owner != owner;
                     if assigned { None } else { task.anchor.clone() }
                 });
@@ -1828,9 +1853,10 @@ impl View {
                         owner,
                         done: t.done,
                         parent_task_id: self.tasks.get(&key).and_then(|task| task.parent_task_id.clone()),
+                        fields: before.and_then(|task| task.fields.clone()),
                         anchor,
-                        pickup_eligible: self.tasks.get(&key).is_some_and(|task| task.pickup_eligible),
-                        picked_up: self.tasks.get(&key).and_then(|task| task.picked_up.clone()),
+                        pickup_eligible: before.is_some_and(|task| task.pickup_eligible),
+                        picked_up: before.and_then(|task| task.picked_up.clone()),
                     },
                 );
             }

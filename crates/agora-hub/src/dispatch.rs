@@ -46,6 +46,7 @@ pub enum Route {
     AcknowledgeTaskHandoff {
         delivery_id: String,
     },
+    BoardEdit(v1::BoardEdit),
     TaskReviewRead(v1::TaskReviewRead),
     TaskReviewDecide(v1::TaskReviewDecide),
     /// ADR-0130: the owner's channel-notice settings and the bounded read of the notices; the hub's own.
@@ -109,8 +110,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // ADR-0122: a shared item reaches every agent on every machine: the owner's alone (a node asks on its own connection).
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
-            // ADR-0148: the wire format precedes the hub's BoardEdit implementation.
-            && !matches!(c, C::BoardEdit(_))
+            // ADR-0148: people edit the shared board through an unscoped owner session.
+            && (!matches!(c, C::BoardEdit(_))
+                || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
             && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
@@ -156,6 +158,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
         },
+        Some(C::BoardEdit(_)) if names_a_node => Route::TargetNotAllowed,
+        Some(C::BoardEdit(edit)) => Route::BoardEdit(edit.clone()),
         Some(C::TaskReviewRead(_) | C::TaskReviewDecide(_)) if names_a_node => {
             Route::TargetNotAllowed
         }
@@ -334,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn board_edit_is_refused_until_the_hub_implements_it() {
+    fn board_edit_is_only_for_an_unscoped_owner_on_the_hub() {
         let mut req = CommandRequest {
             command: Some(C::BoardEdit(v1::BoardEdit {
                 project_id: "p".into(),
@@ -345,14 +349,25 @@ mod tests {
             })),
             ..Default::default()
         };
-        for role in [Role::Owner, Role::Member, Role::Viewer] {
-            for target in ["", "machine"] {
-                req.target_node = target.into();
+        assert!(matches!(
+            route(&who(Role::Owner), None, &req),
+            Route::BoardEdit(_)
+        ));
+        req.target_node = "machine".into();
+        assert_eq!(
+            route(&who(Role::Owner), None, &req),
+            Route::TargetNotAllowed
+        );
+        let mut scoped = who(Role::Owner);
+        scoped.projects = Some(["p".to_owned()].into_iter().collect());
+        for target in ["", "machine"] {
+            req.target_node = target.into();
+            for access in [scoped.clone(), who(Role::Member), who(Role::Viewer)] {
                 assert_eq!(
-                    route(&who(role), None, &req),
+                    route(&access, None, &req),
                     Route::Forbidden {
                         action: "BoardEdit".into()
-                    },
+                    }
                 );
             }
         }

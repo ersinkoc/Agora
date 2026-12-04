@@ -815,10 +815,14 @@ message TaskFields {
   // on the shared board). Both empty when it was never given back.
   string release_reason = 6;
   string released_by = 7;
+  // An unfinished dependency is archived. It still blocks this task.
+  bool waits_on_archived = 8;
 }
 
 message TaskFieldsChanged {
   string project_id = 1;
   string task_id = 2;
   TaskFields fields = 3;
+  // Archive retention removed this already hidden task.
+  bool purged = 4;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boards, fromSnapshot } from './view';
+import { applyEvent, boards, fromSnapshot } from './view';
 
 describe('board identity', () => {
   it('distinguishes equal folder names, while grouping copies of the same project', () => {
@@ -146,7 +146,7 @@ describe('bytesLabel', () => {
   });
 });
 
-import { tiles, applyEvent } from './view';
+import { tiles } from './view';
 describe('closed agents', () => {
   it('are told apart from running ones, with how they ended', () => {
     const view = fromSnapshot({ nodes: [{ nodeId: 'n', hostname: 'M' }], agents: [{ agentId: 'n/a', nodeId: 'n', kind: 'claude-code', running: true }] });
@@ -236,4 +236,28 @@ describe('an agent in a worktree the node made', () => {
     expect(byId.get('n/d')?.project).toBe('codex-777');
     expect(new Set([byId.get('n/a')?.projectId, byId.get('n/b')?.projectId, byId.get('m/c')?.projectId])).toEqual(new Set(['p']));
   });
+});
+
+it('shows an archived dependency and removes the archived card on hub events', () => {
+  const view = fromSnapshot({
+    tasks: [
+      { projectId: 'p', taskId: 't-1', title: 'Prep' },
+      { projectId: 'p', taskId: 't-2', title: 'Work', fields: { waitsOnArchived: false } },
+    ],
+  });
+  const visible = () => boards(view).flatMap(board => board.tasks);
+  const fields = (producerId: string, taskId: string, value: { archived?: boolean; waitsOnArchived?: boolean }) => ({
+    producerId, body: 'taskFieldsChanged' as const, taskFieldsChanged: { projectId: 'p', taskId, fields: value },
+  });
+  applyEvent(view, 1, fields('alpha', 't-1', { archived: true }));
+  expect(visible()).toHaveLength(2);
+  applyEvent(view, 2, fields('hub', 't-1', { archived: true }));
+  applyEvent(view, 3, fields('hub', 't-2', { waitsOnArchived: true }));
+  expect(visible()).toMatchObject([{ id: 'p/t-2', waitsOnArchived: true }]);
+  applyEvent(view, 4, {
+    producerId: 'hub', body: 'taskChanged', taskChanged: { projectId: 'p', taskId: 't-1', title: 'Prep' },
+  });
+  applyEvent(view, 5, fields('hub', 't-2', { waitsOnArchived: false }));
+  expect(visible().find(task => task.id === 'p/t-2')?.waitsOnArchived).toBeUndefined();
+  expect(visible()).toHaveLength(2);
 });

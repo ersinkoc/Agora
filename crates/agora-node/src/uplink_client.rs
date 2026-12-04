@@ -286,6 +286,7 @@ impl Drop for PostJob {
 pub struct MeshOut {
     jobs: std::sync::Mutex<Option<tokio::sync::mpsc::UnboundedSender<PostJob>>>,
     anchor_capture: std::sync::Mutex<Option<AnchorCapture>>,
+    shared_task_release: std::sync::atomic::AtomicBool,
     /// ADR-0019 Amendment A (t-601): the release streams this node fetches on the current connection: the hub's frames of each go to
     /// its fetch (at most [`RELEASE_FRAMES`] waiting; a hub past the node's credit loses the stream).
     releases: std::sync::Mutex<std::collections::HashMap<u32, std::sync::mpsc::SyncSender<Frame>>>,
@@ -329,6 +330,8 @@ impl MeshOut {
 
     /// The connection ended: no job is taken, and every release stream ends (its fetch sees the end).
     fn disconnect(&self) {
+        self.shared_task_release
+            .store(false, std::sync::atomic::Ordering::Release);
         *self
             .anchor_capture
             .lock()
@@ -565,6 +568,11 @@ impl crate::mesh_server::RemoteLink for MeshOut {
             raw: None,
             done: Some(Box::new(move |r| done(r.map(|_| ())))),
         });
+    }
+
+    fn shared_task_release(&self) -> bool {
+        self.shared_task_release
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn board(
@@ -1196,6 +1204,7 @@ where
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.remote_allowed()) {
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
+        capabilities.push(agora_protocol::handshake::BOARD_EDIT_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
@@ -1305,6 +1314,15 @@ where
     if let Some(c) = certs {
         c.welcomed(&welcome.capabilities);
     }
+    if let Some(out) = mesh_out {
+        out.shared_task_release.store(
+            welcome
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_EDIT_V1),
+            std::sync::atomic::Ordering::Release,
+        );
+    }
     if let Some(m) = &mesh {
         m.hub_welcomed(&welcome.capabilities);
     }
@@ -1408,7 +1426,16 @@ where
                 if waited.jumped(live.suspended_after) {
                     return Err(LinkError::Suspended);
                 }
-                let (from_agent, to, body, refs, raw, done) = job.take();
+                let (from_agent, to, body, refs, mut raw, done) = job.take();
+                if let Some((command_request::Command::BoardCall(call), _)) = &mut raw {
+                    if call.tool == agora_mesh::mcp::TASK_RELEASE_TOOL {
+                        let args = serde_json::from_str::<serde_json::Value>(&call.arguments_json).unwrap_or_default();
+                        let task_id = args["task_id"].as_str().unwrap_or_default();
+                        let mut reason = args["reason"].as_str().unwrap_or_default().to_owned();
+                        sink.redact_task_text(&mut reason, agora_mesh::mcp::TASK_RELEASE_REASON_BYTES);
+                        call.arguments_json = serde_json::json!({"task_id": task_id, "reason": reason}).to_string();
+                    }
+                }
                 posts.next += 1;
                 let id = format!("m{}", posts.next);
                 let (raw, target_node) = match raw {

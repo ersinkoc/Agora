@@ -105,6 +105,33 @@ pub(super) fn board_reply(
     };
     let known = shares.get(&project);
     let subtask = name == SUBTASK_TOOL;
+    let give_back = name == agora_mesh::mcp::TASK_RELEASE_TOOL;
+    if give_back {
+        use agora_protocol::{Error, ErrorCode};
+        let field = if args["task_id"].as_str().is_none_or(|task| {
+            task.strip_prefix("t-").is_none_or(|number| {
+                number.is_empty()
+                    || number.len() > 20
+                    || !number.bytes().all(|b| b.is_ascii_digit())
+            })
+        }) {
+            Some("task_id")
+        } else if args["reason"].as_str().is_none_or(|reason| {
+            reason.trim().is_empty() || reason.len() > agora_mesh::mcp::TASK_RELEASE_REASON_BYTES
+        }) {
+            Some("reason")
+        } else {
+            None
+        };
+        if let Some(field) = field {
+            return Some(tool_reply(
+                &id,
+                agora_mesh::mcp::protocol_error_result(
+                    &Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field),
+                ),
+            ));
+        }
+    }
     let subtasks_unavailable = || {
         tool_reply(
             &id,
@@ -153,11 +180,14 @@ pub(super) fn board_reply(
         return if subtask {
             Some(subtasks_unavailable())
         } else {
-            matches!(known, Some((true, _))).then(unavailable)
+            (give_back || matches!(known, Some((true, _)))).then(unavailable)
         };
     };
+    if give_back && !link.shared_task_release() {
+        return Some(unavailable());
+    }
     if !subtask && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
-        return None;
+        return give_back.then(unavailable);
     }
     // ADR-0039: the agent's own lease calls and the node's renewals of its leases go to the board one at a time, and a release
     // names the id the board has now for a lease the node renewed (the agent keeps the one it was given).
@@ -235,9 +265,13 @@ pub(super) fn board_reply(
             if !subtask {
                 shares.set_not_shared_since(&project, asked);
             }
-            subtask.then(subtasks_unavailable)
+            if give_back {
+                Some(unavailable())
+            } else {
+                subtask.then(subtasks_unavailable)
+            }
         }
-        _ => (subtask || matches!(known, Some((true, _)))).then(unavailable),
+        _ => (subtask || give_back || matches!(known, Some((true, _)))).then(unavailable),
     }
 }
 

@@ -150,6 +150,10 @@ pub trait RemoteLink: Send + Sync {
         self.post(from_agent, to, body, refs, done);
     }
 
+    fn shared_task_release(&self) -> bool {
+        false
+    }
+
     /// Asks the hub to run a mesh tool on a project's shared board (ADR-0039). `done` is called once. Must not block.
     /// The default says the hub cannot be reached, so a link that does not know boards leaves everything local.
     fn board(

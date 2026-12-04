@@ -372,6 +372,7 @@ board-col-done-empty = Henüz biten yok.
 board-task-untitled = Adsız görev
 board-card-parent-task = Üst görev: { $title }
 board-card-subtask-progress = { $total } alt görevin { $accepted } tanesi kabul edildi
+board-card-waits-on-archived = Arşivlenmiş bir kartı bekliyor
 board-card-owner = Ajan: { $name }
 board-card-workspace = Çalışma alanı
 board-card-branch = Dal

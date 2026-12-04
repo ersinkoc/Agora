@@ -243,7 +243,7 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface TaskV { fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
 export interface LocalBoardV {
   writer: string;
   projectId: string;
@@ -420,7 +420,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       continue;
     }
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
-    v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}),
+    v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
       ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
     if (t.review) recordReview(v, key, t.review);
   }
@@ -505,7 +505,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     ev.body === 'taskHandoffDeliveryChanged' || ev.body === 'taskReviewChanged' || ev.body === 'taskReviewEnabled' || ev.body === 'taskParentLinked'
     || ev.body === 'taskPickupEligible' || ev.body === 'taskPickedUp' || ev.body === 'taskAnchorChanged'
     // G020: tasks and leases that did not fit in the snapshot's frame follow it at its position.
-    || ev.body === 'taskChanged' || ev.body === 'leaseGranted'
+    || ev.body === 'taskFieldsChanged' || ev.body === 'taskChanged' || ev.body === 'leaseGranted'
     // ADR-0130 Amendment B: the hub hands this hint to this person's windows only, at the position the window is at.
     || ev.body === 'personalNoticesChanged'
   );
@@ -907,6 +907,19 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       if (producer === 'hub' && b.review) recordReview(v, `${b.projectId ?? ''}/${b.taskId ?? ''}`, b.review);
       break;
     }
+    case 'taskFieldsChanged': {
+      const b = e.taskFieldsChanged;
+      if (producer !== 'hub') break;
+      const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
+      if (b.fields?.archived) {
+        v.tasks.delete(key);
+        v.reviews.delete(key);
+      } else {
+        const task = v.tasks.get(key);
+        if (task && b.fields) v.tasks.set(key, { ...task, fields: b.fields });
+      }
+      break;
+    }
     case 'taskAnchorChanged': {
       const b = e.taskAnchorChanged;
       const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
@@ -946,12 +959,12 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.taskChanged;
       const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
       const parentTaskId = v.tasks.get(key)?.parentTaskId;
-      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor)) break;
+      if (producer !== 'hub' && (parentTaskId || v.reviews.has(key) || v.tasks.get(key)?.anchor || v.tasks.get(key)?.fields)) break;
       const before = v.tasks.get(key);
       const ownerId = b.claimedByAgentId ? qb(b.claimedByAgentId) : '';
       const assigned = producer === 'hub' && !!ownerId && !b.done && before?.ownerId !== ownerId;
       v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(parentTaskId ? { parentTaskId } : {}),
-        ...(!assigned && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
+        ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
       break;
     }
     case 'leaseGranted': {
@@ -1375,7 +1388,7 @@ interface BoardTaskContext {
   online: boolean;
   conversation: boolean;
 }
-export interface BoardTaskModel { machine?: { id: string; name: string }; ownerAvatar?: { kind: string; accent: string }; pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { id?: string; title: string }; subtasks?: SubtaskProgress }
+export interface BoardTaskModel { waitsOnArchived?: boolean; machine?: { id: string; name: string }; ownerAvatar?: { kind: string; accent: string }; pickup?: boolean; pickedUp?: { atMs: number }; id: string; taskId?: string; title: string; status: 'open' | 'claimed' | 'review' | 'done'; review?: TaskReviewModel; owner: string; ownerId?: string; context?: BoardTaskContext; ownerState?: UiState; ownerSkips?: boolean; held?: string[]; handoffs?: HandoffDeliveryModel[]; parent?: { id?: string; title: string }; subtasks?: SubtaskProgress }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
 export interface BoardModel { machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
@@ -1509,7 +1522,7 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     const machineName = context?.anchor?.machine ?? owner?.machine;
     const progress = subtasks.get(id);
     board(t.projectId).tasks.push({ ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
-      ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
+      ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
   }
   // A lease belongs to its holder's project.
   for (const l of v.leases.values()) {

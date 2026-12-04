@@ -96,5 +96,8 @@ Each step is reviewed before main, with tests and screenshots in both themes.
 The command is additive. `CommandRequest.board_edit` (179) addresses a project's shared board and carries one create, change, place,
 or archive operation. `CommandOk.board_edit` (79) carries the resulting task ID. A change to a task's metadata uses
 `Event.task_fields_changed` (119), and a snapshot can carry the same metadata in `TaskSnapshot.fields` (12).
-An absent fields message preserves existing task behavior. The hub refuses the command until the authority and store slice is present,
-and a node cannot publish a shared-board metadata event.
+An absent fields message preserves existing task behavior. The active hub accepts this command with `board.edit.v1` from an
+unscoped owner. A node cannot publish a shared-board metadata event. The authority slice limits new active cards to 1,000 and
+keeps up to 5,000 archived cards. It preserves rows referenced from other retained cards and indicates an archived unfinished
+dependency on the active card. The node relays an agent's give-back to a supporting shared board after redacting known secrets
+in the reason.
