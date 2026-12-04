@@ -451,6 +451,49 @@ pub fn launch_message_v5(
     m
 }
 
+/// ADR-0154: what a device signs for a launch that picked an earlier session: the [`launch_message_v5`] fields under the domain
+/// `directory-action-v6` (the account as given, empty when none was chosen), then the session id as sent, before the nonce. Checked
+/// against `schema/fixtures/signing/directory-action-v6.json`, as the node and the web window are.
+#[allow(clippy::too_many_arguments)] // the fields the node binds, each on its own
+pub fn launch_message_v6(
+    node: &str,
+    path: &str,
+    kind: &str,
+    project: &str,
+    separate: bool,
+    identity_change: bool,
+    launch_options: &[String],
+    confirmed: &[String],
+    settings: &[(String, String)],
+    account: &str,
+    session: &str,
+    nonce: &str,
+    expires_at_ms: u64,
+) -> Vec<u8> {
+    let v5 = launch_message_v5(
+        node,
+        path,
+        kind,
+        project,
+        separate,
+        identity_change,
+        launch_options,
+        confirmed,
+        settings,
+        account,
+        nonce,
+        expires_at_ms,
+    );
+    let tail = format!("\0{nonce}\0{expires_at_ms}");
+    let head = &v5[b"directory-action-v5".len()..v5.len() - tail.len()];
+    let mut m = b"directory-action-v6".to_vec();
+    m.extend_from_slice(head);
+    m.push(0);
+    m.extend_from_slice(session.as_bytes());
+    m.extend_from_slice(tail.as_bytes());
+    m
+}
+
 /// ADR-0066: what a device signs for a launch that chose launch settings (model, effort): the launch fields under the domain
 /// `directory-action-v4`, with the options, the confirmations and the settings as length-prefixed lists before the nonce. Checked against
 /// `schema/fixtures/signing/directory-action-v4.json`, as the node and the web window are.
@@ -712,6 +755,67 @@ impl Device {
             confirmed,
             settings,
             account,
+            &nonce,
+            expires_at_ms,
+        );
+        Some(agora_protocol::v1::DirectoryAuthorization {
+            device_id: self.id.clone(),
+            nonce,
+            expires_at_ms,
+            signature: self.sign(&message)?,
+        })
+    }
+
+    /// ADR-0154: [`Self::authorize_launch_with_account`] for a launch that picked an earlier session, signed over
+    /// `directory-action-v6` (the account as given, empty when none was chosen); with no session it is exactly that.
+    #[allow(clippy::too_many_arguments)] // the fields the node binds, each on its own
+    pub fn authorize_launch_with_session(
+        &self,
+        node: &str,
+        path: &str,
+        kind: &str,
+        project: &str,
+        separate: bool,
+        identity_change: bool,
+        launch_options: &[String],
+        confirmed: &[String],
+        settings: &[(String, String)],
+        account: &str,
+        session: &str,
+        now_ms: u64,
+    ) -> Option<agora_protocol::v1::DirectoryAuthorization> {
+        if session.is_empty() {
+            return self.authorize_launch_with_account(
+                node,
+                path,
+                kind,
+                project,
+                separate,
+                identity_change,
+                launch_options,
+                confirmed,
+                settings,
+                account,
+                now_ms,
+            );
+        }
+        use ring::rand::SecureRandom;
+        let mut b = [0u8; 16];
+        SystemRandom::new().fill(&mut b).ok()?;
+        let nonce = hex(&b);
+        let expires_at_ms = now_ms + FOLDER_ACTION_TTL_MS;
+        let message = launch_message_v6(
+            node,
+            path,
+            kind,
+            project,
+            separate,
+            identity_change,
+            launch_options,
+            confirmed,
+            settings,
+            account,
+            session,
             &nonce,
             expires_at_ms,
         );
@@ -1272,6 +1376,79 @@ mod tests {
                 ),
                 "{}",
                 c["name"]
+            );
+        }
+    }
+
+    /// ADR-0154: the launch of a picked session, against the shared vectors and the node's own builder.
+    #[test]
+    fn a_launch_of_a_picked_session_signs_the_shared_vectors() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing/directory-action-v6.json");
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let list = |x: &serde_json::Value| -> Vec<String> {
+            x.as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_string())
+                .collect()
+        };
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 7);
+        for c in cases {
+            let settings: Vec<(String, String)> = c["settings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|p| {
+                    (
+                        p[0].as_str().unwrap().to_string(),
+                        p[1].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+            let (options, confirmed) = (list(&c["options"]), list(&c["confirmed"]));
+            let s = |k: &str| c[k].as_str().unwrap();
+            let (separate, change) = (
+                c["separate"].as_bool().unwrap(),
+                c["identity_change"].as_bool().unwrap(),
+            );
+            let expires = c["expires"].as_u64().unwrap();
+            let m = launch_message_v6(
+                s("node"),
+                s("path"),
+                s("kind"),
+                s("project"),
+                separate,
+                change,
+                &options,
+                &confirmed,
+                &settings,
+                s("account"),
+                s("session"),
+                s("nonce"),
+                expires,
+            );
+            assert_eq!(hex(&m), s("hex"), "{}", s("name"));
+            assert_eq!(
+                m,
+                agora_node::directory::launch_signed_message_v6(
+                    s("node"),
+                    s("path"),
+                    s("kind"),
+                    s("project"),
+                    separate,
+                    change,
+                    &options,
+                    &confirmed,
+                    &settings,
+                    s("account"),
+                    s("session"),
+                    s("nonce"),
+                    expires,
+                ),
+                "{}",
+                s("name")
             );
         }
     }

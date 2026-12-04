@@ -112,6 +112,25 @@ it('signs chosen launch settings in the order sent (ADR-0066, directory-action-v
   expect(await verify(directoryMessage('node', 'launch', '/selected', 'codex', 'id:p', false, false, a.nonce, a.expiresAtMs))).toBe(false);
 });
 
+it('signs a picked session after the rest of the launch (ADR-0154, directory-action-v6)', async () => {
+  const { launchMessageV6, launchMessageV5 } = await import('./directory');
+  const { readFileSync } = await import('node:fs');
+  const vectors = JSON.parse(readFileSync('../../schema/fixtures/signing/directory-action-v6.json', 'utf8')) as { cases: { name: string; node: string; path: string; kind: string; project: string; separate: boolean; identity_change: boolean; options: string[]; confirmed: string[]; settings: [string, string][]; account: string; session: string; nonce: string; expires: number; hex: string }[] };
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  expect(vectors.cases.length).toBeGreaterThanOrEqual(7);
+  for (const c of vectors.cases) expect(hex(launchMessageV6(c.node, c.path, c.kind, c.project, c.separate, c.identity_change, c.options, c.confirmed, c.settings, c.account, c.session, c.nonce, c.expires)), c.name).toBe(c.hex);
+  const device = await thisDevice({ load: async () => undefined, save: async () => {} });
+  const session = '01a2335a-a458-7e32-96fc-14e39da685ba';
+  const a = await signDirectory(device, 'node', 'launch', '/selected', 'codex', 'id:p', false, false, [], [], [], '', session);
+  const verify = (m: Uint8Array) => crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, device.keys.publicKey, a.signature as BufferSource, m as BufferSource);
+  expect(await verify(launchMessageV6('node', '/selected', 'codex', 'id:p', false, false, [], [], [], '', session, a.nonce, a.expiresAtMs))).toBe(true);
+  // Not valid for another session, with an account added, or without the session (v5, v1).
+  expect(await verify(launchMessageV6('node', '/selected', 'codex', 'id:p', false, false, [], [], [], '', '01a23366-4373-7921-842f-9a81414008d1', a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(launchMessageV6('node', '/selected', 'codex', 'id:p', false, false, [], [], [], 'none', session, a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(launchMessageV5('node', '/selected', 'codex', 'id:p', false, false, [], [], [], '', a.nonce, a.expiresAtMs))).toBe(false);
+  expect(await verify(directoryMessage('node', 'launch', '/selected', 'codex', 'id:p', false, false, a.nonce, a.expiresAtMs))).toBe(false);
+});
+
 it('signs a chosen account after the rest of the launch (ADR-0134 decision 4, directory-action-v5)', async () => {
   const { launchMessageV5, launchMessageV4 } = await import('./directory');
   const { readFileSync } = await import('node:fs');

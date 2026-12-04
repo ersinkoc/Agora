@@ -24,11 +24,20 @@ export function launchMessageV4(node: string, path: string, kind: string, projec
 export function launchMessageV5(node: string, path: string, kind: string, project: string, separate: boolean, identityChange: boolean, launchOptions: readonly string[], confirmed: readonly string[], settings: readonly (readonly [string, string])[], account: string, nonce: string, expires: number): Uint8Array {
   return new TextEncoder().encode(['directory-action-v5', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), account, nonce, String(expires)].join('\0'));
 }
-/** `operation` `accounts` (ADR-0134 decision 4): the list of a node's accounts for `kind`, with an empty path and project. */
-export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces' | 'accounts' | 'default_login' | 'default_login_kinds', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = [], account = '') {
+/** ADR-0154: a launch that picked an earlier session signs its id after the `directory-action-v5` fields, the account as given (empty when
+ * none was chosen) (`directory-action-v6`; vectors in schema/fixtures/signing/directory-action-v6.json, shared with the node and the
+ * terminal client). */
+export function launchMessageV6(node: string, path: string, kind: string, project: string, separate: boolean, identityChange: boolean, launchOptions: readonly string[], confirmed: readonly string[], settings: readonly (readonly [string, string])[], account: string, session: string, nonce: string, expires: number): Uint8Array {
+  return new TextEncoder().encode(['directory-action-v6', node, 'launch', path, kind, project, separate ? '1' : '0', identityChange ? '1' : '0', signedList(launchOptions), signedList(confirmed), signedPairs(settings), account, session, nonce, String(expires)].join('\0'));
+}
+/** `operation` `accounts` (ADR-0134 decision 4): the list of a node's accounts for `kind`, with an empty path and project. `sessions`
+ * (ADR-0154): the kind's earlier sessions in the folder `path`, with an empty project. */
+export async function signDirectory(device: Device, node: string, operation: 'inspect' | 'launch' | 'list' | 'resume' | 'workspaces' | 'accounts' | 'sessions' | 'default_login' | 'default_login_kinds', path: string, kind = '', project = '', option = false, identityChange = false, launchOptions: readonly string[] = [], confirmed: readonly string[] = [], settings: readonly (readonly [string, string])[] = [], account = '', session = '') {
   const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
   const expiresAtMs = Date.now() + 120_000;
-  const message = operation === 'launch' && account !== ''
+  const message = operation === 'launch' && session !== ''
+    ? launchMessageV6(node, path, kind, project, option, identityChange, launchOptions, confirmed, settings, account, session, nonce, expiresAtMs)
+    : operation === 'launch' && account !== ''
     ? launchMessageV5(node, path, kind, project, option, identityChange, launchOptions, confirmed, settings, account, nonce, expiresAtMs)
     : operation === 'launch' && settings.length > 0
     ? launchMessageV4(node, path, kind, project, option, identityChange, launchOptions, confirmed, settings, nonce, expiresAtMs)

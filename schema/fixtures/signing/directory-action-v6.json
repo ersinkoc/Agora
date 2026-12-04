@@ -1,0 +1,137 @@
+{
+ "about": "ADR-0154 directory-action-v6: the signed bytes of an agent.launch that picked an earlier session (AgentLaunch.resume_session_id), with the directory-action-v5 fields before it (the account as sent, empty when none was chosen). Checked by the node (crates/agora-node/src/directory.rs), the terminal client (crates/agora-tui/src/device.rs) and the web window (apps/web/src/net/directory.test.ts). Lists are `<count>` then `:<byte length>:<item>` per item (`0` when empty); settings are `<count>` then `:<id length>:<id>:<value length>:<value>` per pair, in the order sent; then the account, then the session id as sent, before the nonce.",
+ "cases": [
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "",
+   "session": "01a2335a-a458-7e32-96fc-14e39da685ba",
+   "name": "a picked session, nothing else chosen",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d65303766633166393061653700300030003000300030000030316132333335612d613435382d376533322d393666632d3134653339646136383562610030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "",
+   "session": "01a23366-4373-7921-842f-9a81414008d1",
+   "name": "another session: differs (a hub cannot swap it)",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d65303766633166393061653700300030003000300030000030316132333336362d343337332d373932312d383432662d3961383134313430303864310030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "acct-0123456789abcdef",
+   "session": "01a2335a-a458-7e32-96fc-14e39da685ba",
+   "name": "a picked session in an account",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000616363742d303132333435363738396162636465660030316132333335612d613435382d376533322d393666632d3134653339646136383562610030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "none",
+   "session": "01a2335a-a458-7e32-96fc-14e39da685ba",
+   "name": "a picked session in the tool's own folder (none)",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d65303766633166393061653700300030003000300030006e6f6e650030316132333335612d613435382d376533322d393666632d3134653339646136383562610030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [
+    "skip-permissions"
+   ],
+   "confirmed": [
+    "skip-permissions"
+   ],
+   "settings": [
+    [
+     "model",
+     "gpt-6.1-sol"
+    ],
+    [
+     "effort",
+     "low"
+    ]
+   ],
+   "account": "",
+   "session": "01a2335a-a458-7e32-96fc-14e39da685ba",
+   "name": "a picked session with a confirmed option and settings",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000313a31363a736b69702d7065726d697373696f6e7300313a31363a736b69702d7065726d697373696f6e7300323a353a6d6f64656c3a31313a6770742d362e312d736f6c3a363a6566666f72743a333a6c6f77000030316132333335612d613435382d376533322d393666632d3134653339646136383562610030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "",
+   "session": "",
+   "name": "no session under v6 (never sent: such a launch is signed as v1, v3, v4 or v5)",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000000030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  },
+  {
+   "node": "laptop",
+   "path": "/home/dev/code/login-fix",
+   "kind": "codex",
+   "project": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+   "separate": false,
+   "identity_change": false,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "expires": 1700000120000,
+   "options": [],
+   "confirmed": [],
+   "settings": [],
+   "account": "",
+   "session": "--dangerously-bypass-approvals-and-sandbox",
+   "name": "not a session id (signed as sent; the node refuses it: agent.session_not_found)",
+   "hex": "6469726563746f72792d616374696f6e2d7636006c6170746f70006c61756e6368002f686f6d652f6465762f636f64652f6c6f67696e2d66697800636f6465780069643a37633965363637392d373432352d343064652d393434622d6530376663316639306165370030003000300030003000002d2d64616e6765726f75736c792d6279706173732d617070726f76616c732d616e642d73616e64626f780030303131323233333434353536363737383839396161626263636464656566660031373030303030313230303030"
+  }
+ ]
+}
