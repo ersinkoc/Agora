@@ -5,6 +5,7 @@ import { t } from '../i18n';
 import { boardEditError, PRIORITIES, priorityKey, type BoardEditApi, type ClaimRevision } from '../net/boardEdit';
 import { giveAsk, giveCandidates, giveTaskOf } from '../net/give';
 import { hasHidden, visible } from '../net/hidden';
+import { visibleText } from '../net/untrustedText';
 import { hubNow } from '../net/hubClock';
 import { when } from '../net/time';
 import type { BoardModel, BoardTaskModel } from '../net/view';
@@ -228,7 +229,7 @@ function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: Bo
       <Button size="sm" onClick={() => setRetry(value => value + 1)}>{t('board-task-retry')}</Button>
     </div>}
     {detail && <>
-      {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere">{visible(detail.detail)}</p>}
+      {detail.detail && <p dir="auto" className="m-0 whitespace-pre-wrap text-body wrap-anywhere">{visibleText(detail.detail)}</p>}
       {!!detail.dependsOn?.length && <section className="grid gap-1">
         <h3 className="m-0 text-sm font-semibold normal-case tracking-normal">{t('board-task-field-dependencies')}</h3>
         <ul className="m-0 flex list-none flex-wrap gap-1 p-0">

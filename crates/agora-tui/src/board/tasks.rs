@@ -8,7 +8,7 @@ use agora_protocol::v1::{
 };
 
 use super::{one_line, Card, NAME_MAX, TITLE_MAX};
-use crate::render::{plain, Text};
+use crate::render::{plain, plain_keeping_emoji, Text};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Actions {
@@ -223,7 +223,11 @@ pub fn detail_lines(
         }
     }
     if !result.detail.is_empty() {
-        out.extend(plain(&result.detail).lines().map(str::to_owned));
+        out.extend(
+            plain_keeping_emoji(&result.detail)
+                .lines()
+                .map(str::to_owned),
+        );
     }
     if !result.depends_on.is_empty() {
         let dependencies = result
@@ -381,5 +385,48 @@ mod tests {
         assert!(lines[4].starts_with("Created · Ada"));
         assert!(lines[5].contains("Returned to Backlog · Claude"));
         assert!(lines[6].contains("Retry on a different machine"));
+    }
+
+    /// t-942: a task's detail keeps an emoji sequence whole and a CRLF line break as a break, and stays as strict as before for
+    /// everything else an untrusted writer could hide in it.
+    #[test]
+    fn detail_keeps_emoji_sequences_and_crlf_and_nothing_else_hidden() {
+        let lines_of = |detail: &str| {
+            let result = TaskReadResult {
+                detail: detail.into(),
+                ..Default::default()
+            };
+            let catalog = agora_i18n::Catalog::english();
+            let text =
+                |id: &str, args: &[(&str, Arg)]| catalog.render(id, args).unwrap_or_default();
+            detail_lines(None, &result, 0, &|_| String::new(), &text)
+        };
+        // A family (joiners between emoji), a heart with its selector, a keycap, a flag of two regional indicators.
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        let lines = lines_of(&format!(
+            "Ship it {family} \u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}\r\nnext line"
+        ));
+        assert_eq!(
+            lines[0],
+            format!("Ship it {family} \u{2764}\u{fe0f} 1\u{fe0f}\u{20e3}")
+        );
+        assert_eq!(lines[1], "next line", "CRLF is one line break: {lines:?}");
+        // A lone joiner, a joiner beside a letter, a selector after a letter: each still shows as its escape.
+        let lines = lines_of("a\u{200d}b \u{1f468}\u{200d}x x\u{fe0f} \u{200d}");
+        assert_eq!(
+            lines[0],
+            "a\\u{200d}b \u{1f468}\\u{200d}x x\\u{fe0f} \\u{200d}"
+        );
+        // Direction overrides and isolates, C0 and C1 controls (ESC, BEL, CSI) and a lone CR are still dropped, also inside a sequence.
+        let lines = lines_of(
+            "safe\u{202e}txt.exe\u{2066}x\u{2069} \x1b[2J\x07\u{9b}31m\rend \u{1f468}\x1b\u{200d}\u{1f469}",
+        );
+        assert_eq!(
+            lines[0],
+            "safetxt.exex [2J31mend \u{1f468}\\u{200d}\u{1f469}"
+        );
+        assert!(!lines.iter().any(|l| l.chars().any(|c| c.is_control()
+            || ('\u{202a}'..='\u{202e}').contains(&c)
+            || ('\u{2066}'..='\u{2069}').contains(&c))));
     }
 }

@@ -585,22 +585,52 @@ fn visible(text: &str) -> String {
 /// title or paste into the prompt) and bidirectional overrides are dropped, a tab becomes spaces.
 pub fn plain(text: &str) -> String {
     text.chars()
-        .filter_map(|c| match c {
-            '\t' => Some(' '),
-            '\n' => Some('\n'),
-            c if c.is_control() => None,
-            '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => None,
-            c => Some(c),
-        })
+        .filter_map(plain_char)
         // Other invisible characters (zero-width, tags, fillers) are shown as escapes rather than passed through unseen.
         .map(|c| {
             if agora_core::text::is_hidden(c) {
-                format!("\\u{{{:x}}}", u32::from(c))
+                escaped(c)
             } else {
                 c.to_string()
             }
         })
         .collect()
+}
+
+/// [`plain`] for longer untrusted text read as written (a task's detail, t-942): a joiner or variation selector of an emoji sequence
+/// (`agora_core::text::in_emoji_sequence`, as ADR-0150's offers keep them) is kept, so a family or a flag with its selector reads as one
+/// emoji. Everything else is as strict as [`plain`]: a lone joiner, a selector after a letter and every other hidden character still show
+/// as their escape, and controls and direction overrides are still dropped. A sequence is judged on the text as given, so a control
+/// between its parts breaks it.
+pub fn plain_keeping_emoji(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &c)| plain_char(c).map(|c| (i, c)))
+        .map(|(i, c)| {
+            if agora_core::text::is_hidden(c) && !agora_core::text::in_emoji_sequence(&chars, i) {
+                escaped(c)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// [`plain`]'s rule for one character: a tab becomes a space, a line break stays, controls and direction overrides go.
+fn plain_char(c: char) -> Option<char> {
+    match c {
+        '\t' => Some(' '),
+        '\n' => Some('\n'),
+        c if c.is_control() => None,
+        '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => None,
+        c => Some(c),
+    }
+}
+
+fn escaped(c: char) -> String {
+    format!("\\u{{{:x}}}", u32::from(c))
 }
 
 /// ADR-0101: the most characters of the agent's own name for its "always" option a line shows (as the web's `plainText(…, 64)`).
