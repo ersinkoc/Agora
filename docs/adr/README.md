@@ -167,3 +167,4 @@ Date: YYYY-MM-DD
 | 0149 | Show the default subscription account on its machine | Accepted |
 | 0150 | Copy a terminal agent's last reply | Accepted |
 | 0151 | Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space | Proposed |
+| 0152 | Select a preview element and send feedback to an agent | Proposed |
