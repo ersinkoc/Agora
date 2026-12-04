@@ -128,6 +128,18 @@ read, and an import raises numbers to their events (`repair_producers`) and neve
 day keeps the cap correct as long as it never lowers a number: the number the copy held (from the snapshot, or raised by events) is
 never lowered by the cap, so a quiet producer whose events were pruned keeps its number.
 
+**The audit chain is checked link by link (F2401 (i), agent-182's replication audit).** A hub restored from an older export keeps its
+group and epoch, so it continues a standby's copy whose log is not a prefix of its own (section 3 checks only that the copy's position
+is not ahead). The copy now checks every link a feed adds, in the transaction that adds it: each must be numbered one after the last
+link the copy holds (a gap is a mismatch, never a skip) and hash over that link's hash and what it names, as `agora hub audit verify`
+does (`audit_chain::first_not_following`). The seed is the last link the copy holds: a snapshot is one consistent copy of the hub's
+file, so it brings the chain up to its last link, and an empty chain starts from zeros. A row link hashes the outcome and signer it
+stores, so a legitimate later outcome (the row's own outcome link) never reads as a mismatch. A mismatch is a divergence (`chain`):
+the part is not kept, and after repeats the copy is set aside and made again from a snapshot of the hub it is connected to, which is
+intended, since the copy follows whoever is hub. **Not caught by this:** a restored hub that wrote no audit link past the copy's chain,
+only events (agent-182's f2401: events of another machine at positions the copy already holds from the hub before). Telling that apart
+needs the hub to prove its log is the one the copy continues, a last-event hash in `ReplicaHello` (a Proposed ADR-0086 amendment).
+
 **Decision 2 (feed format).** Rows as the schema's own message (`ReplicaTable { name, columns, rows }` with typed cells) rather than a
 SQLite file per round: no file is written on the hub for it, and the standby's schema version is checked per message. A standby on an
 older schema refuses the feed (`hub.standby_schema`) and says so in `agora status`; an update of the standby machine fixes it.

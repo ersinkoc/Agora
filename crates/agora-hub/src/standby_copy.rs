@@ -76,6 +76,11 @@ pub enum Problem {
     },
     /// A copy that holds nothing is bound to no group yet: it takes only a snapshot.
     NeedsSnapshot,
+    /// F2401: an audit chain link that does not follow the chain the copy holds (a gap, or a hash over another link before it): the hub
+    /// is not the one whose chain the copy continues (a hub restored from an older export, say). Counted as a divergence: after
+    /// repeats the copy is set aside and made again from a snapshot of the hub it is connected to, which is intended, since the copy
+    /// follows whoever is hub.
+    Chain(i64),
     /// More than the copy keeps while a table's parts arrive, or a snapshot larger than allowed.
     TooBig(String),
     /// A snapshot that would leave less free space than the margin.
@@ -95,6 +100,7 @@ impl Problem {
             Self::Schema { .. } => "schema",
             Self::Columns(_) => "columns",
             Self::Digest(_) => "digest",
+            Self::Chain(_) => "chain",
             Self::Outcome(_) => "outcome",
             Self::Order(_) => "table_order",
             Self::Snapshot(_) => "snapshot",
@@ -661,6 +667,16 @@ impl Copy {
     ) -> Result<Result<(), Problem>, StoreError> {
         let mut conn = self.store()?.lock()?;
         let tx = crate::store::write_tx(&mut conn)?;
+        // F2401: the links this part adds follow the last one the copy holds (checked below, after the rows and outcomes are in).
+        let first_link: i64 = if name == "audit_chain" {
+            tx.query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM audit_chain",
+                [],
+                |r| r.get(0),
+            )?
+        } else {
+            0
+        };
         insert_rows(&tx, name, columns, rows)?;
         if name == "audit_chain" {
             let at = |c: &str| columns.iter().position(|x| x == c);
@@ -697,6 +713,9 @@ impl Copy {
                 if now.as_ref().map(|(o, s)| (o.as_str(), *s)) != Some((outcome, signer)) {
                     return Ok(Err(Problem::Outcome(audit_id)));
                 }
+            }
+            if let Some(seq) = crate::audit_chain::first_not_following(&tx, first_link)? {
+                return Ok(Err(Problem::Chain(seq)));
             }
         }
         tx.commit()?;
@@ -1037,6 +1056,241 @@ mod tests {
         // The event, once it arrives, raises the copy's number to it.
         apply(&mut copy, &fifth[0]);
         assert_eq!(copy_last_seq(&copy_dir), Some(5));
+        drop(conn);
+        serving.abort();
+    }
+
+    /// A standby conversation with `hub`, the copy saying what it holds (`Copy::hello`): the hub's replication server as the hub runs it.
+    async fn attach(
+        hub: &Arc<crate::hub::Hub>,
+        copy: &Copy,
+    ) -> (
+        agora_protocol::ws::Conn<tokio::io::DuplexStream>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let timing = ReplicaTiming {
+            silence: Duration::from_secs(30),
+            stall: Duration::from_secs(300),
+            feed: Duration::ZERO,
+            recheck: Duration::from_millis(100),
+        };
+        let (client, server) = tokio::io::duplex(4 << 20);
+        let serving = {
+            let hub = Arc::clone(hub);
+            tokio::spawn(async move {
+                let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
+                let first = conn.recv().await.unwrap().unwrap();
+                let support = agora_protocol::handshake::Support {
+                    generations: vec![1],
+                    capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+                    required: vec![],
+                };
+                let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
+            })
+        };
+        let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
+            .await
+            .unwrap();
+        let hello = v1::Hello {
+            role: v1::Role::Standby as i32,
+            protocol_generations: vec![1],
+            capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+            ..Default::default()
+        };
+        conn.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
+            .await
+            .unwrap();
+        assert_eq!(conn.recv().await.unwrap().unwrap().kind, kinds::WELCOME);
+        let ask = copy.hello().unwrap();
+        conn.send(&frame(
+            STREAM_EVENTS,
+            kinds::REPLICA_HELLO,
+            ask.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+        (conn, serving)
+    }
+
+    /// Applies `f` as the standby does and says the problem, if the copy refused it.
+    fn try_apply(copy: &mut Copy, f: &Frame) -> Option<Problem> {
+        let r = match f.kind {
+            kinds::REPLICA_WELCOME => copy
+                .welcome(&v1::ReplicaWelcome::decode(f.payload.as_slice()).unwrap())
+                .unwrap(),
+            kinds::REPLICA_SNAPSHOT_CHUNK => copy
+                .snapshot_chunk(&v1::ReplicaSnapshotChunk::decode(f.payload.as_slice()).unwrap())
+                .unwrap()
+                .map(|_| ()),
+            kinds::REPLICA_EVENTS => copy
+                .events(&v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap())
+                .unwrap(),
+            kinds::REPLICA_TABLE => copy
+                .table(v1::ReplicaTable::decode(f.payload.as_slice()).unwrap())
+                .unwrap()
+                .map(|_| ()),
+            _ => Ok(()),
+        };
+        r.err()
+    }
+
+    fn audit_row(hub: &crate::hub::Hub, action: &str, outcome: &str) -> i64 {
+        crate::audit::Audit::new(hub.store())
+            .record(1_000, "hub", action, "laptop", outcome)
+            .unwrap()
+    }
+
+    fn copy_chain_head(dir: &Path) -> i64 {
+        rusqlite::Connection::open(dir.join(COPY_FILE))
+            .unwrap()
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM audit_chain", [], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    }
+
+    /// F2401 (i): what the true hub sends follows the copy's chain: the first link after a snapshot is checked against the snapshot's last
+    /// link, and a row whose outcome comes later (its row link `sent`, then its outcome link) is no divergence. A link that skips one
+    /// is a mismatch, never a skip.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_true_hubs_chain_follows_and_a_gap_does_not() {
+        let dir = Scratch::new("chain-follows");
+        let (hub_dir, copy_dir) = (dir.0.join("hub"), dir.0.join("standby"));
+        std::fs::create_dir_all(&hub_dir).unwrap();
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let (hub, _) = hub_with_standby(&hub_dir);
+        let hub = Arc::new(hub);
+        audit_row(&hub, "before.snapshot", "ok");
+        let mut copy = Copy::open(
+            &copy_dir,
+            Box::new(|a: &Path, b: &Path| std::fs::rename(a, b)),
+        )
+        .unwrap();
+        let (mut conn, serving) = attach(&hub, &copy).await;
+        for f in quiet(&mut conn).await {
+            assert_eq!(try_apply(&mut copy, &f), None);
+        }
+        let seed = copy_chain_head(&copy_dir);
+        assert!(seed > 0, "the snapshot brought the chain");
+        // A row whose outcome comes later, and a row that ends at once: both follow.
+        let late = audit_row(&hub, "later.outcome", "sent");
+        audit_row(&hub, "at.once", "ok");
+        crate::audit::Audit::new(hub.store())
+            .finish(late, "ok")
+            .unwrap();
+        for f in quiet(&mut conn).await {
+            assert_eq!(
+                try_apply(&mut copy, &f),
+                None,
+                "the true hub's links follow"
+            );
+        }
+        assert_eq!(copy_chain_head(&copy_dir), seed + 3);
+        // Two more links; the part that carries them is applied without its first link: a gap.
+        audit_row(&hub, "one", "ok");
+        audit_row(&hub, "two", "ok");
+        let mut gap = None;
+        for f in quiet(&mut conn).await {
+            if f.kind == kinds::REPLICA_TABLE {
+                let mut t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+                if t.name == "audit_chain" && t.rows.len() >= 2 {
+                    t.rows.remove(0);
+                    gap = Some(copy.table(t).unwrap());
+                    continue;
+                }
+            }
+            assert_eq!(try_apply(&mut copy, &f), None);
+        }
+        assert_eq!(
+            gap,
+            Some(Err(Problem::Chain(seed + 4))),
+            "a skipped link is a mismatch"
+        );
+        assert_eq!(
+            copy_chain_head(&copy_dir),
+            seed + 3,
+            "nothing of the refused part was kept"
+        );
+        assert!(Problem::Chain(1).diverged());
+        assert_eq!(Problem::Chain(1).word(), "chain");
+        drop(conn);
+        serving.abort();
+    }
+
+    /// F2401 (i), agent-182's f2401 as far as the chain catches it: a hub restored from an older export keeps the group and the epoch,
+    /// so it continues the copy (no snapshot). Once its own audit chain runs past the copy's, its first link sent hashes over a link
+    /// the copy does not hold, and the copy refuses it (`chain`, a divergence: after repeats it is set aside and made again from this
+    /// hub's snapshot). Not caught by this: a restored hub that wrote no audit link past the copy's chain, only events (f2401's own
+    /// case, events n2 1..3); that needs the hub to prove its log is the one the copy continues (ReplicaHello's last-event hash, a
+    /// Proposed ADR-0086 amendment).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hub_restored_from_an_older_export_is_refused_once_its_chain_diverges() {
+        let dir = Scratch::new("chain-restored");
+        let (hub_dir, copy_dir) = (dir.0.join("hub"), dir.0.join("standby"));
+        std::fs::create_dir_all(&hub_dir).unwrap();
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let (a, _) = hub_with_standby(&hub_dir);
+        let a = Arc::new(a);
+        let mut copy = Copy::open(
+            &copy_dir,
+            Box::new(|x: &Path, y: &Path| std::fs::rename(x, y)),
+        )
+        .unwrap();
+        let (mut conn, serving) = attach(&a, &copy).await;
+        audit_row(&a, "a.one", "ok");
+        audit_row(&a, "a.two", "ok");
+        for f in quiet(&mut conn).await {
+            assert_eq!(try_apply(&mut copy, &f), None);
+        }
+        // The export the hub is later restored from; then A goes on writing, and the copy follows it.
+        let export = dir.0.join("export.db");
+        crate::store::export_from(
+            &crate::store::open_reader(&hub_dir.join("hub.db")).unwrap(),
+            &export,
+        )
+        .unwrap();
+        audit_row(&a, "a.three", "ok");
+        audit_row(&a, "a.four", "ok");
+        for f in quiet(&mut conn).await {
+            assert_eq!(try_apply(&mut copy, &f), None);
+        }
+        drop(conn);
+        serving.abort();
+        // R: A restored from that export (same group, same epoch), which writes its own audit rows, more than A did after the export.
+        let r_db = dir.0.join("restored.db");
+        crate::store::copy_for_import(&export, &r_db).unwrap();
+        let r = Arc::new(crate::hub::Hub::open(SqliteStore::open(&r_db).unwrap()).unwrap());
+        for action in ["r.three", "r.four", "r.five"] {
+            audit_row(&r, action, "ok");
+        }
+        let held = copy_chain_head(&copy_dir);
+        let (mut conn, serving) = attach(&r, &copy).await;
+        let mut problems = Vec::new();
+        let mut continued = None;
+        for f in quiet(&mut conn).await {
+            if f.kind == kinds::REPLICA_WELCOME {
+                continued = Some(
+                    !v1::ReplicaWelcome::decode(f.payload.as_slice())
+                        .unwrap()
+                        .snapshot,
+                );
+            }
+            if let Some(p) = try_apply(&mut copy, &f) {
+                problems.push(p);
+                break;
+            }
+        }
+        assert_eq!(
+            continued,
+            Some(true),
+            "the restored hub continues the copy (F2401's condition)"
+        );
+        assert_eq!(
+            problems,
+            vec![Problem::Chain(held + 1)],
+            "its first link past the copy's chain is refused"
+        );
+        assert_eq!(copy_chain_head(&copy_dir), held, "nothing of it was kept");
         drop(conn);
         serving.abort();
     }

@@ -352,6 +352,58 @@ pub enum Break {
     Unlinked { audit_id: i64 },
 }
 
+/// F2401 (agent-182's replication audit): the first link numbered `first` or after that does not follow the chain this file holds, or
+/// `None` when every one does. Each must be numbered one after the link before it (a gap is a mismatch, never a skip) and hash over that
+/// link's hash and what it names, as [`verify`] computes it; the link before `first` is the seed (zeros for an empty chain), so a
+/// standby checks only the links a feed just added, never the whole chain. A row link hashes the outcome and signer it stores, never
+/// the row's present ones, so a legitimate later outcome (its own outcome link) never reads as a mismatch. A row link whose row is
+/// missing is a mismatch.
+pub(crate) fn first_not_following(conn: &Connection, first: i64) -> rusqlite::Result<Option<i64>> {
+    let mut prev = if first <= 1 {
+        [0u8; 32]
+    } else {
+        match conn
+            .prepare_cached("SELECT hash FROM audit_chain WHERE seq = ?1")?
+            .query_row([first - 1], |r| r.get::<_, Vec<u8>>(0))
+            .optional()?
+        {
+            Some(h) => hash_of(h),
+            None => return Ok(Some(first)),
+        }
+    };
+    let mut st = conn.prepare(
+        "SELECT seq, audit_id, kind, late, outcome, signer_verified, hash FROM audit_chain WHERE seq >= ?1 ORDER BY seq",
+    )?;
+    let mut rows = st.query([first])?;
+    let mut want = first;
+    while let Some(r) = rows.next()? {
+        let seq: i64 = r.get(0)?;
+        if seq != want {
+            return Ok(Some(want));
+        }
+        let audit_id: i64 = r.get(1)?;
+        let kind: String = r.get(2)?;
+        let late = flag(r, 3)?;
+        let outcome: String = r.get(4)?;
+        let signer = flag(r, 5)?;
+        let hash = hash_of(r.get(6)?);
+        let expect = match kind.as_str() {
+            "row" => match read_row(conn, audit_id).optional()? {
+                Some(row) => row_hash(&prev, seq, late, &row, &outcome, signer),
+                None => return Ok(Some(seq)),
+            },
+            "outcome" => outcome_hash(&prev, seq, late, audit_id, &outcome, signer),
+            _ => return Ok(Some(seq)),
+        };
+        if expect != hash {
+            return Ok(Some(seq));
+        }
+        prev = hash;
+        want += 1;
+    }
+    Ok(None)
+}
+
 /// Checks the whole chain of the database open on `conn` (read only is enough), in one read transaction, link by link in order, and
 /// every row against its links.
 pub fn verify(conn: &Connection) -> Result<Report, Break> {
