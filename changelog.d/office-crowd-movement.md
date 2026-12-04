@@ -1,0 +1,1 @@
+- In the 3D Office, agents and the cat give one another room to pass. Agents spread out on the wider garden terrace and take turns at the lift and task board (ADR-0129).

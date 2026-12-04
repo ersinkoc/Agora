@@ -19,7 +19,10 @@ function intersects(from: FloorPoint, to: FloorPoint, obstacle: WalkObstacle, ra
 }
 
 export function clearSegment(from: FloorPoint, to: FloorPoint, obstacles: readonly WalkObstacle[], radius: number) {
-  return !obstacles.some((obstacle) => intersects(from, to, obstacle, radius));
+  for (const obstacle of obstacles) {
+    if (intersects(from, to, obstacle, radius)) return false;
+  }
+  return true;
 }
 
 function distance(from: FloorPoint, to: FloorPoint) {

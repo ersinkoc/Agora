@@ -68,12 +68,13 @@ export function officeCat(b: Blocks, p: Palette, route: MeasuredRoute) {
   const cadencePerUnit = Math.round(route.length / 0.41) * Math.PI * 2 / route.length;
   return {
     model,
-    draw(distance: number) {
+    place(distance: number, out: Vector3) { return placeOnRoute(route, distance % route.length, out); },
+    draw(distance: number, position: Vector3) {
+      model.position.copy(position);
       const along = distance % route.length;
       if (lastDistance === along) return;
       lastDistance = along;
       const cadence = along * cadencePerUnit;
-      placeOnRoute(route, along, model.position);
       placeOnRoute(route, (along + 0.12) % route.length, next);
       placeOnRoute(route, (along + route.length - 0.12) % route.length, back);
       model.rotation.y = Math.atan2(back.x - next.x, back.z - next.z);

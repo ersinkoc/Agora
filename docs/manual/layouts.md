@@ -109,14 +109,16 @@ shows schematic screens and live status indicators. Open the agent to read its o
 See `docs/ux/screens/office-workstations-dark.png` and `docs/ux/screens/office-workstations-light.png`
 for both themes.
 Select an agent to see its figure up close. On a floor, figures move their arms and legs as they
-walk around furniture, reach toward the keyboard while working, and raise a hand when they reach the task board.
+walk around furniture, give one another room to pass, reach toward the keyboard while working, and raise a
+hand when they reach the task board. The cat gives way in the aisle. Agents take turns visiting the same
+board and using the lift.
 Soft shadows follow the figures across the office floor and garden terrace. On the terrace,
 their height follows the lower foot as they walk.
 Pausing motion or using the system's reduced-motion setting keeps the figures still.
 The screens `docs/ux/screens/office-agent-work-dark.png` (a figure at work) and
 `docs/ux/screens/office-agent-contact-light.png` (a figure in the garden) show them.
 
-Idle agents with no active claim walk around the planters and bench in their machine's garden.
+Idle agents with no active claim spread out along the terrace path around the planters and bench.
 On the floor overview, their names stay at their desks. Select an agent to see them in the garden. An assignment, delivered
 handoff, or change to a working state brings them back to their floor. Agents waiting
 for your OK stay where you can find them. The **Idle** filter locates agents eligible for a

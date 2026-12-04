@@ -2,7 +2,7 @@ import type { Color, Vector3 } from 'three';
 import {
   PARK_D, PARK_W, PAVILION_BASE, PAVILION_BENCHES, PAVILION_DECK, PAVILION_LANTERNS, PAVILION_POSTS, type GardenPlot,
 } from './campusPlan';
-import { GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z } from './garden';
+import { GARDEN_BED, GARDEN_DECK_D, GARDEN_DECK_W, GARDEN_DECK_X, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z } from './garden';
 import { BASE_FLOOR_Y, FLOOR_DOOR } from './floorPlan';
 import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
 
@@ -285,9 +285,9 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
   const { x, z } = lot;
   const garden = z + GARDEN_Z;
   const tint = p.foliage.clone().lerp(p.stone, 0.56);
-  b.add(x - 3.14, -0.035, garden, 5.32, 0.25, 2.67, p.line);
+  b.add(x + GARDEN_DECK_X, -0.035, garden, GARDEN_DECK_W + 0.18, 0.25, GARDEN_DECK_D + 0.18, p.line);
   b.add(x + GARDEN_DECK_X, 0.098, garden, GARDEN_DECK_W, 0.043, GARDEN_DECK_D, p.stone);
-  b.add(x - 3.14, 0.137, garden, 2.89, 0.057, 0.72, tint);
+  b.add(x + GARDEN_BED.x, 0.137, garden, GARDEN_BED.width, 0.057, GARDEN_BED.depth - 0.05, tint);
   for (const { x: dx, scale } of GARDEN_PLANTS) plants(b, p, x + dx, GARDEN_Y, garden, scale);
   for (const side of [-1, 1]) {
     const path = garden + side * GARDEN_PATH_OFFSET;
@@ -302,8 +302,8 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
   bench(b, p, x - 3.14, GARDEN_Y, garden);
   for (const end of [-5.47, -0.84]) {
     const bx = x + end;
-    b.add(bx, GARDEN_Y, garden - 1.15, 0.42, 0.035, 0.10, facade, true);
-    b.add(bx, GARDEN_Y, garden + 1.15, 0.42, 0.035, 0.10, facade, true);
+    b.add(bx, GARDEN_Y, garden - 1.43, 0.42, 0.035, 0.10, facade, true);
+    b.add(bx, GARDEN_Y, garden + 1.43, 0.42, 0.035, 0.10, facade, true);
   }
   const height = 2.12 + BASE_FLOOR_Y + (levels - 1) * LEVEL_H;
   const lift = x + LIFT_X;

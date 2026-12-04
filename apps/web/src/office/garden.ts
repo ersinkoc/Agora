@@ -5,17 +5,26 @@ import { floorNavigation, measureRoute, placeOnRoute, type MeasuredRoute } from 
 export const GARDEN_Y = 0.125;
 export const GARDEN_Z = 7.72;
 export const GARDEN_DECK_X = -3.14;
-export const GARDEN_DECK_W = 5.14;
-export const GARDEN_DECK_D = 2.49;
+export const GARDEN_DECK_W = 5.64;
+export const GARDEN_DECK_D = 3.12;
 export const LIFT_X = -6.62;
 export const LIFT_Z = 5.48;
 export const LIFT_BRIDGE_END = LIFT_Z - AGENT_RADIUS - 0.045;
 export const GARDEN_PLANTS = [{ x: -4.32, scale: 0.89 }, { x: -1.97, scale: 0.83 }];
-export const GARDEN_PATH_OFFSET = 0.93;
+export const GARDEN_PATH_OFFSET = 1.10;
+export const GARDEN_BED = { x: GARDEN_DECK_X, z: 0, width: 2.89, depth: 0.77 };
+// The deck's local origin is its center, while the planted trees are placed relative to the lot.
+export const gardenFurniture = [
+  { ...GARDEN_BED, x: 0 },
+  ...GARDEN_PLANTS.map(({ x, scale }) => ({ x: x - GARDEN_DECK_X, z: 0, width: 1.10 * scale, depth: 1.05 * scale })),
+];
 export const LIFT_TREE = { x: -7.94, z: 5.85, scale: 1.45 };
 
-export interface GardenRoutes { commute: MeasuredRoute; loop: MeasuredRoute; board: MeasuredRoute }
+export interface GardenRoutes { commute: MeasuredRoute; loop: MeasuredRoute; board: MeasuredRoute; lift?: { from: number; to: number } }
 export interface GardenPosition { commute: number; loop: number }
+interface LiftWalker { gardens: GardenRoutes; trip: GardenPosition; resting: boolean; home: Vector3 }
+export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[] }
+const LIFT_QUEUE_GAP = 0.91;
 
 const seatRoutes = new Map<string, { home: FloorPoint; door?: FloorPoint[]; board?: FloorPoint[] }>();
 
@@ -64,33 +73,83 @@ export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: 
     exit,
   ]);
   const toBoard = measureRoute(local.board?.map(toWorld) ?? [home, home]);
-  return { commute, loop, board: toBoard };
+  const lift = toDoor ? { from: commute.ends[toDoor.length - 2]!, to: commute.ends[commute.ends.length - 2]! } : undefined;
+  return { commute, loop, board: toBoard, lift };
 }
 
-export function gardenPosition(routes: GardenRoutes, resting: boolean, seat: number): GardenPosition {
-  return resting && routes.commute.length > 0 ? { commute: routes.commute.length, loop: ((seat * 0.271) % 1) * routes.loop.length }
+export function gardenPosition(routes: GardenRoutes, resting: boolean, slot: number, slots: number): GardenPosition {
+  return resting && routes.commute.length > 0 ? { commute: routes.commute.length, loop: (slot + 0.5) / slots * routes.loop.length }
     : { commute: 0, loop: 0 };
 }
 
+export function inLift(routes: GardenRoutes, position: GardenPosition) {
+  return !!routes.lift && position.commute > routes.lift.from && position.commute < routes.lift.to;
+}
+
+function liftQueueDistance(lift: LiftUse, routes: GardenRoutes, position: GardenPosition, distance: number, outward: boolean) {
+  const edge = outward ? routes.lift!.from : routes.lift!.to;
+  const direction = outward ? -1 : 1;
+  const waiting = (position.commute - edge) * direction;
+  const floor = routes.commute.points[0]!.y;
+  let gap = Math.max(0, (distance - edge) * direction);
+  for (const walker of lift.walkers) {
+    if (walker.trip === position || walker.resting !== outward || walker.trip.loop > 0 ||
+        !walker.gardens.lift || (outward && walker.home.y !== floor)) continue;
+    const otherEdge = outward ? walker.gardens.lift.from : walker.gardens.lift.to;
+    const ahead = (walker.trip.commute - otherEdge) * direction;
+    if (ahead >= 0 && ahead < waiting) gap = Math.max(gap, ahead + LIFT_QUEUE_GAP);
+  }
+  return edge + direction * Math.min(waiting, gap);
+}
+
+function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {
+  if (lift && routes.lift) {
+    const { from, to } = routes.lift;
+    if (lift.rider && lift.rider !== position) {
+      if (position.commute <= from && distance > position.commute) distance = liftQueueDistance(lift, routes, position, distance, true);
+      else if (position.commute >= to && distance < position.commute) distance = liftQueueDistance(lift, routes, position, distance, false);
+    }
+    const before = position.commute;
+    position.commute = distance;
+    if (inLift(routes, position)) lift.rider ??= position;
+    else if (lift.rider === position && before !== distance) lift.rider = undefined;
+    return;
+  }
+  position.commute = distance;
+}
+
 /** A trip can reverse mid-way. A return from the path around the garden first takes the nearest way back to its gate. */
-export function moveInGarden(routes: GardenRoutes, position: GardenPosition, resting: boolean, seconds: number) {
+export function moveInGarden(routes: GardenRoutes, position: GardenPosition, resting: boolean, seconds: number, lift?: LiftUse) {
   if (resting && routes.commute.length > 0) {
     if (position.commute < routes.commute.length) {
-      position.commute = Math.min(routes.commute.length, position.commute + 3.1 * seconds);
+      advanceCommute(routes, position, Math.min(routes.commute.length, position.commute + 3.1 * seconds), lift);
     } else {
       position.loop = (position.loop + 1.14 * seconds) % routes.loop.length;
     }
   } else if (position.loop > 0) {
-    backToGate(routes, position, 3.5 * seconds);
+    backToGate(routes, position, 3.5 * seconds, lift);
   } else {
-    position.commute = Math.max(0, position.commute - 4.6 * seconds);
+    advanceCommute(routes, position, Math.max(0, position.commute - 4.6 * seconds), lift);
   }
 }
 
-function backToGate(routes: GardenRoutes, position: GardenPosition, distance: number) {
+function backToGate(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {
   const { length } = routes.loop;
-  if (position.loop <= length / 2) position.loop = Math.max(0, position.loop - distance);
-  else position.loop = position.loop + distance < length ? position.loop + distance : 0;
+  const backwards = position.loop <= length / 2;
+  const remaining = backwards ? position.loop : length - position.loop;
+  // Extend the lift queue around the bend when its short garden approach fills up.
+  let waitAt = 0;
+  if (lift?.rider) {
+    for (const walker of lift.walkers) {
+      if (walker.trip === position || walker.resting || !walker.gardens.lift || walker.trip.commute < walker.gardens.lift.to) continue;
+      const ahead = walker.trip.loop;
+      if (ahead > 0 && (ahead <= length / 2) !== backwards) continue;
+      const gap = ahead > 0 ? Math.min(ahead, length - ahead) : walker.trip.commute - walker.gardens.commute.length;
+      if (gap < remaining) waitAt = Math.max(waitAt, gap + LIFT_QUEUE_GAP);
+    }
+  }
+  const step = Math.min(distance, Math.max(0, remaining - waitAt));
+  position.loop = step >= remaining ? 0 : position.loop + (backwards ? -step : step);
 }
 
 export function remainingRecall(routes: GardenRoutes, position: GardenPosition) {
@@ -116,6 +175,18 @@ export function placeOnBoardWalk(routes: GardenRoutes, distance: number, out: Ve
 }
 
 export function projectTrip(position: GardenPosition, oldRoutes: GardenRoutes, newRoutes: GardenRoutes): GardenPosition {
-  if (!oldRoutes.commute.length || !newRoutes.commute.length) return { commute: 0, loop: 0 };
-  return { commute: position.commute / oldRoutes.commute.length * newRoutes.commute.length, loop: position.loop };
+  const priorLength = oldRoutes.commute.length;
+  const length = newRoutes.commute.length;
+  if (!priorLength || !length) return { commute: 0, loop: 0 };
+  const oldLift = oldRoutes.lift;
+  const lift = newRoutes.lift;
+  const distance = position.commute;
+  if (distance === priorLength) return { commute: length, loop: position.loop };
+  let commute: number;
+  if (!oldLift || !lift) commute = distance / priorLength * length;
+  else if (distance === oldLift.to) commute = lift.to;
+  else if (distance <= oldLift.from) commute = distance / oldLift.from * lift.from;
+  else if (distance <= oldLift.to) commute = lift.from + (distance - oldLift.from) / (oldLift.to - oldLift.from) * (lift.to - lift.from);
+  else commute = lift.to + (distance - oldLift.to) / (priorLength - oldLift.to) * (length - lift.to);
+  return { commute, loop: position.loop };
 }
