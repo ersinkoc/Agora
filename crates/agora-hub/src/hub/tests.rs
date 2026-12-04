@@ -856,6 +856,7 @@ mod hub_tests {
                     task_id: shared_parent.clone(),
                     report_revision: 3,
                 },
+                None,
                 120_013,
             )
             .unwrap();
@@ -3828,10 +3829,10 @@ mod hub_tests {
         let dependent = dependent["task_id"].as_str().unwrap();
         hub.store().enable_task_review("p").unwrap();
         hub.refresh_task_review_projects(15).unwrap();
-        let submit = |hub: &Hub, summary| {
+        let submit = |hub: &Hub, reporter, summary| {
             board_result(call_task_board(
                 hub,
-                "giver",
+                reporter,
                 "task_complete",
                 json!({"task_id": task, "summary": summary, "refs": ["test:result"]}),
             ));
@@ -3847,7 +3848,7 @@ mod hub_tests {
             task_id: task.clone(),
             report_revision: revision,
         };
-        submit(&hub, "first report");
+        submit(&hub, "giver", "first report");
         let key = format!("p/{task}");
         emit_node_event(
             &hub,
@@ -3895,9 +3896,42 @@ mod hub_tests {
             hub.view().0.task_reviews[&key].state(),
             TaskReviewState::Pending
         );
-        let report = hub.task_review_read(&read(1), 22).unwrap();
+        let report = hub.task_review_read(&read(1), None, 22).unwrap();
         assert_eq!(report.summary, "first report");
         assert_eq!(report.refs, ["test:result"]);
+        let scope =
+            |grant: &str| crate::scope::Scope::from_view([grant.into()].into(), &hub.view().0);
+        let giver_scope = scope("giver/p");
+        let receiver_scope = scope("receiver/p");
+        assert_eq!(
+            hub.task_review_read(&read(1), Some(&giver_scope), 22)
+                .unwrap(),
+            report
+        );
+        assert_eq!(
+            hub.task_review_read(&read(1), Some(&receiver_scope), 22)
+                .unwrap(),
+            Default::default()
+        );
+        let other_project_on_reporter_machine = crate::scope::Scope::from_view(
+            ["receiver/p".into(), "giver/other".into()].into(),
+            &hub.view().0,
+        );
+        assert_eq!(
+            hub.task_review_read(&read(1), Some(&other_project_on_reporter_machine), 22)
+                .unwrap(),
+            Default::default()
+        );
+        let denied = scope("giver/other");
+        for task_id in [task.clone(), "t-missing".into()] {
+            let req = TaskReviewRead { task_id, ..read(1) };
+            assert_eq!(
+                hub.task_review_read(&req, Some(&denied), 22)
+                    .unwrap_err()
+                    .code,
+                agora_protocol::ErrorCode::AuthForbidden
+            );
+        }
         let connection = rusqlite::Connection::open(&path).unwrap();
         connection.execute_batch("CREATE TRIGGER refuse_review BEFORE INSERT ON settings WHEN NEW.key = 'board.p' BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
         assert_eq!(
@@ -3923,15 +3957,21 @@ mod hub_tests {
         assert_eq!(hub.view().1, returned_at);
         board_result(call_task_board(
             &hub,
-            "giver",
+            "receiver",
             "task_claim",
             json!({"task_id": task}),
         ));
         assert_eq!(
-            hub.task_review_read(&read(1), 26).unwrap().summary,
-            "first report"
+            hub.task_review_read(&read(1), Some(&giver_scope), 26)
+                .unwrap(),
+            report
         );
-        submit(&hub, "second report");
+        assert_eq!(
+            hub.task_review_read(&read(1), Some(&receiver_scope), 26)
+                .unwrap(),
+            Default::default()
+        );
+        submit(&hub, "receiver", "second report");
         assert_eq!(
             hub.task_review_decide("owner", &first_decision, 27)
                 .unwrap_err()
@@ -3939,7 +3979,7 @@ mod hub_tests {
             agora_protocol::ErrorCode::TaskReviewStale
         );
         assert_eq!(
-            hub.task_review_read(&read(1), 28).unwrap_err().code,
+            hub.task_review_read(&read(1), None, 28).unwrap_err().code,
             agora_protocol::ErrorCode::TaskReviewStale
         );
         let accept = decide(2, TaskReviewDecision::Accept);
@@ -3962,7 +4002,7 @@ mod hub_tests {
                 "task_claim",
                 json!({"task_id": task}),
             ));
-            submit(&hub, "third report");
+            submit(&hub, "giver", "third report");
             hub.task_review_decide("owner", &decide(3, TaskReviewDecision::Accept), 31)
                 .unwrap();
             (3, "third report")
@@ -3979,7 +4019,7 @@ mod hub_tests {
         let hub = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
         assert_eq!(hub.view().0.task_reviews[&key].state(), state);
         assert_eq!(
-            hub.task_review_read(&read(accepted_revision), 32)
+            hub.task_review_read(&read(accepted_revision), None, 32)
                 .unwrap()
                 .summary,
             accepted_text

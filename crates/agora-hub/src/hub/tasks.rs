@@ -556,17 +556,35 @@ impl Hub {
     pub(crate) fn task_review_read(
         &self,
         read: &agora_protocol::v1::TaskReviewRead,
+        scope: Option<&crate::scope::Scope>,
         now_ms: u64,
     ) -> Result<agora_protocol::v1::TaskReviewReport, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
         let project = agora_core::fold_project_id(&read.project_id);
+        if scope.is_some_and(|scope| !scope.has_shared_project(&project)) {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "TaskReviewRead"));
+        }
         let mut g = self.lock();
         Self::review_available(&g, &project, &read.task_id, read.report_revision)?;
         let (_, notices) = self.restore_board(&mut g, &project, now_ms)?;
         for notice in &notices {
             crate::server::board_notice(self, notice);
         }
-        self.boards
-            .review_report(&project, &read.task_id, read.report_revision)
+        let report = self
+            .boards
+            .review_report(&project, &read.task_id, read.report_revision)?;
+        // A returned report can outlive its claim. Authorize its reporter, even if another agent owns the task now.
+        if let Some(scope) = scope {
+            let key = format!("{project}/{}", read.task_id);
+            let visible = g.view.task_reviews.get(&key).is_some_and(|review| {
+                review.report_revision == read.report_revision
+                    && scope.shared_agent_visible(&review.reporting_agent_id, &project)
+            });
+            if !visible {
+                return Ok(agora_protocol::v1::TaskReviewReport::default());
+            }
+        }
+        Ok(report)
     }
 
     pub(crate) fn task_review_decide(

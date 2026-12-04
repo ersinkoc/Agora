@@ -85,16 +85,14 @@ pub fn command_name(req: &CommandRequest) -> String {
 
 /// Decides what happens to `req` from `who` (with `scope` for a member or viewer limited to projects; `None` for the owner).
 pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route {
+    let unscoped_owner = who.role == Role::Owner && who.projects.is_none() && scope.is_none();
+    let scoped_reader = matches!(who.role, Role::Member | Role::Viewer) && scope.is_some();
     // ADR-0049: a viewer's commands stop here, before any node hears of them. (The node still decides what its devices may do.)
     let may = req.command.as_ref().is_some_and(|c| {
         // ADR-0109: only the hub can issue a durable handoff delivery.
         !matches!(c, C::DeliverTaskHandoff(_) | C::DeliverTaskAcceptanceNotice(_) | C::GithubPollNow(_) | C::BoardJoinV2(_) | C::BoardJoinCommit(_))
-            && (!matches!(
-                c,
-                C::AcknowledgeTaskHandoff(_) | C::TaskReviewRead(_) | C::TaskReviewDecide(_)
-            ) || who.role == Role::Owner)
-            && (!matches!(c, C::TaskReviewRead(_) | C::TaskReviewDecide(_))
-                || who.projects.is_none())
+            && (!matches!(c, C::AcknowledgeTaskHandoff(_)) || who.role == Role::Owner)
+            && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::LocalTaskReviewRead(_))
@@ -103,23 +101,20 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(
                 c,
                 C::ProjectNoticesSettingsSet(_) | C::ProjectNoticesSettingsGet(_) | C::ProjectNoticesPage(_)
-            ) || (who.role == Role::Owner && who.projects.is_none()))
+            ) || unscoped_owner)
             // ADR-0131: the automatic-pickup settings and marks are the unscoped owner's.
             && (!matches!(
                 c,
                 C::TaskPickupSettingsSet(_) | C::TaskPickupSettingsGet(_) | C::TaskPickupEligibleSet(_)
-            ) || (who.role == Role::Owner && who.projects.is_none()))
+            ) || unscoped_owner)
             // ADR-0122: a shared item reaches every agent on every machine: the owner's alone (a node asks on its own connection).
             && (!matches!(c, C::ShareItemPublish(_) | C::ShareItemRemove(_) | C::ShareItemList(_)) || who.role == Role::Owner)
             && !matches!(c, C::ShareItemGet(_))
             // ADR-0148: people edit the shared board through an unscoped owner session.
-            && (!matches!(c, C::BoardEdit(_) | C::TaskTakeBack(_))
-                || (who.role == Role::Owner && who.projects.is_none()))
-            && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0)
-                || (who.role == Role::Owner && who.projects.is_none()))
-            && (!matches!(c, C::TaskRead(_))
-                || (who.role == Role::Owner && who.projects.is_none())
-                || (who.role == Role::Member && scope.is_some()))
+            && (!matches!(c, C::BoardEdit(_) | C::TaskTakeBack(_)) || unscoped_owner)
+            && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0) || unscoped_owner)
+            && (!matches!(c, C::TaskDispatch(_)) || unscoped_owner || (who.role == Role::Member && scope.is_some()))
+            && (!matches!(c, C::TaskRead(_) | C::TaskReviewRead(_)) || unscoped_owner || scoped_reader)
             // ADR-0142 item 9: installing a program on a machine is the owner's (a member's scope refuses it too; said here outright).
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
             && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
@@ -713,6 +708,99 @@ mod tests {
         }
         decide.target_node = "node".into();
         assert_eq!(route(&owner, None, &decide), Route::TargetNotAllowed);
+    }
+
+    #[test]
+    fn shared_board_reads_require_the_project_and_writes_keep_their_role_limits() {
+        let project = "github.com/Team/Repo#root";
+        let grant = "n/github.com/team/repo#root";
+        let mut scope = Scope::from_view([grant.to_string()].into(), &Default::default());
+        assert!(scope.admit(&v1::Event {
+            producer_id: "n".into(),
+            body: Some(v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "a".into(),
+                node_id: "n".into(),
+                project_id: project.into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }));
+        let other_scope = Scope::from_view(["n/other".into()].into(), &Default::default());
+        for role in [Role::Member, Role::Viewer] {
+            let access = Access {
+                projects: Some([grant.to_string()].into()),
+                ..who(role)
+            };
+            let dispatch = req(
+                "n",
+                C::TaskDispatch(v1::TaskDispatch {
+                    project_id: project.into(),
+                    agent_id: "a".into(),
+                    task_id: "t-1".into(),
+                    ..Default::default()
+                }),
+            );
+            let routed = route(&access, Some(&scope), &dispatch);
+            match role {
+                Role::Member => assert_eq!(routed, Route::Forward),
+                Role::Viewer => assert!(matches!(routed, Route::Forbidden { .. })),
+                Role::Owner => unreachable!(),
+            }
+            let read = req(
+                "",
+                C::TaskRead(v1::TaskRead {
+                    project_id: project.into(),
+                    ..Default::default()
+                }),
+            );
+            let mut report = req(
+                "",
+                C::TaskReviewRead(v1::TaskReviewRead {
+                    project_id: project.into(),
+                    ..Default::default()
+                }),
+            );
+            assert!(matches!(
+                route(&access, Some(&scope), &read),
+                Route::TaskRead(_)
+            ));
+            assert!(matches!(
+                route(&access, Some(&scope), &report),
+                Route::TaskReviewRead(_)
+            ));
+            for command in [&read, &report] {
+                for denied_scope in [None, Some(&other_scope)] {
+                    assert!(matches!(
+                        route(&access, denied_scope, command),
+                        Route::Forbidden { .. }
+                    ));
+                }
+            }
+            report.target_node = "n".into();
+            assert_eq!(
+                route(&access, Some(&scope), &report),
+                Route::TargetNotAllowed
+            );
+            for cmd in [
+                C::TaskReviewDecide(v1::TaskReviewDecide::default()),
+                C::BoardEdit(v1::BoardEdit::default()),
+                C::TaskTakeBack(v1::TaskTakeBack::default()),
+                C::TaskDispatch(v1::TaskDispatch {
+                    replace_claim_revision: 1,
+                    ..Default::default()
+                }),
+                C::TaskPickupSettingsGet(v1::TaskPickupSettingsGet::default()),
+                C::TaskPickupSettingsSet(v1::TaskPickupSettingsSet::default()),
+                C::TaskPickupEligibleSet(v1::TaskPickupEligibleSet::default()),
+                C::ProjectNoticesSettingsGet(v1::ProjectNoticesSettingsGet::default()),
+                C::ProjectNoticesSettingsSet(v1::ProjectNoticesSettingsSet::default()),
+            ] {
+                assert!(matches!(
+                    route(&access, Some(&scope), &req("", cmd)),
+                    Route::Forbidden { .. }
+                ));
+            }
+        }
     }
 
     /// A person's writes past the limit are refused until the span has passed; only the first refusal of a span is worth a row; other

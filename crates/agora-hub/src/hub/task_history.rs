@@ -603,6 +603,27 @@ mod tests {
         let scoped = hub.task_read(&request, Some(&scope), 25).unwrap();
         assert_eq!(scoped.claim_revision, 0);
         assert!(scoped.history.last().unwrap().actor_agent_id.is_empty());
+        assert!(read()
+            .history
+            .iter()
+            .any(|entry| entry.text == "Earlier note"));
+        assert!(scoped
+            .history
+            .iter()
+            .all(|entry| entry.text != "Earlier note"));
+        let unrelated = crate::scope::Scope::from_view(["beta/other".into()].into(), &hub.view().0);
+        for task_id in [task.clone(), "t-missing".into()] {
+            let request = TaskRead {
+                task_id,
+                ..request.clone()
+            };
+            assert_eq!(
+                hub.task_read(&request, Some(&unrelated), 25)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::AuthForbidden
+            );
+        }
 
         let replace = || {
             let reference = hub
@@ -715,6 +736,14 @@ mod tests {
             vec![],
         ));
         let next = read().claim_revision;
+        let reclaimed = hub.task_read(&request, Some(&scope), 25).unwrap();
+        assert_eq!(reclaimed.claim_revision, 0);
+        assert_eq!(reclaimed.history.last().unwrap().actor_agent_id, "beta/a");
+        assert!(reclaimed.history.iter().all(|entry| {
+            entry.actor_agent_id != "alpha/a"
+                && entry.assignee_agent_id != "alpha/a"
+                && entry.text != "Earlier note"
+        }));
         let stale = call(
             &hub,
             "beta",

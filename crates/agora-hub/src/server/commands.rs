@@ -344,7 +344,7 @@ where
             })
         }
         crate::dispatch::Route::TaskReviewRead(req) => {
-            Some(match hub.task_review_read(&req, now_ms()) {
+            Some(match hub.task_review_read(&req, scope, now_ms()) {
                 Ok(report) => v1::CommandResponse {
                     request_id: client_request_id.clone(),
                     result: Some(command_response::Result::Ok(v1::CommandOk {

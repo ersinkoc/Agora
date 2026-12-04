@@ -120,6 +120,12 @@ only the owner sees the board, and a member cannot give, follow or review work o
 - A viewer sees the board but cannot act on it.
 - A member without P sees nothing of it.
 
+**Authorization implementation (t-945).** Members and viewers with a grant for the board's project can use `TaskRead` and
+`TaskReviewRead`. A hidden reporter's report returns empty summary and references, so the response contains no report content.
+A missing task or stale report revision keeps its existing error for an authorized reader. A viewer's read may restore a stored
+board, using the same idempotent restore as an owner's read. Scoped windows continue to omit shared board snapshots and events
+while the projection waits for the addendum.
+
 ### Amendment B addendum (2026-12-04): preserve the status of a task with a hidden owner
 
 Status **Proposed** (t-945). Approval would replace point 5 of Amendment B. Decision K3 and the other points continue to govern

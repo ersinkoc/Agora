@@ -2,8 +2,8 @@
 //! receives, remembers which project each agent, worktree, terminal and approval belongs to, and so can say for every event and every
 //! command whether it is theirs. It is pure (no I/O) so the rules are tested on plain event sequences.
 //!
-//! Anything it cannot place in a granted project is hidden and refused: a terminal that belongs to no agent, the shared board of a
-//! project that spans machines, a command about a whole machine. The owner has no scope and sees everything.
+//! Unattributed terminals and whole-machine commands are outside project scope. Shared board events and snapshots stay hidden from
+//! scoped windows. `TaskRead` and `TaskReviewRead` check for a grant on the board's project before reading. The owner has no scope.
 //!
 //! A member may also browse, choose and start in folders of a granted project on its machine (ADR-0049 Amendment A, #1049). The hub
 //! cannot look at another machine's disk, so a folder is placed by its spelling against the folders the machines reported for each
@@ -440,7 +440,7 @@ impl Scope {
             }
             Body::LeaseGranted(e) => self.agent_visible(node, &e.agent_id),
             Body::LeaseReleased(e) => self.agent_visible(node, &e.agent_id),
-            // The shared board spans machines, so no single grant covers it.
+            // Shared board events and snapshot rows stay hidden. Scoped reads go through TaskRead or TaskReviewRead with a project grant.
             Body::TaskChanged(_)
             | Body::LegacyTaskRetired(_)
             | Body::TaskHandoffDeliveryChanged(_)
@@ -521,8 +521,7 @@ impl Scope {
         self.granted(self.agents.get(&key))
     }
 
-    /// May this person send `command` to `node`? Only commands that name something in a granted project; everything about a whole
-    /// machine, or that lists across machines, is the owner's.
+    /// A shared board is readable with a grant for its project on any machine.
     pub(crate) fn has_shared_project(&self, project: &str) -> bool {
         let project = agora_core::fold_project_id(project);
         self.projects
@@ -534,6 +533,7 @@ impl Scope {
         split_key(agent).is_some_and(|(node, _)| self.projects.contains(&pq(node, project)))
     }
 
+    /// May this person send `command` to `node`? Only commands that name something in a granted project are allowed.
     pub fn command_allowed(&self, node: &str, command: &C) -> bool {
         let q = |id: &str| qualified(node, id);
         match command {
@@ -561,6 +561,7 @@ impl Scope {
             C::AgentLastReply(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskAnchorConversationRead(c) => self.granted(self.agents.get(&q(&c.agent_id))),
             C::TaskRead(c) => self.has_shared_project(&c.project_id),
+            C::TaskReviewRead(c) => self.has_shared_project(&c.project_id),
             C::LocalTaskReviewRead(c) => self.projects.contains(&pq(node, &c.project_id)),
             C::LocalTaskReviewDecide(_) => false,
             C::TerminalInput(c) => self.granted(self.terminals.get(&q(&c.terminal_id))),
@@ -577,10 +578,11 @@ impl Scope {
             C::WorktreeRemove(c) => self.granted(self.worktrees.get(&q(&c.worktree_id))),
             C::ApprovalResolve(c) => self.granted(self.approvals.get(&q(&c.approval_id))),
             C::TaskUpdate(c) => self.projects.contains(&pq(node, &c.project_id)),
-            // ADR-0095: the person needs the project and the agent (the node checks that the agent is of that project).
+            // ADR-0049 Amendment B: the agent must belong to this board's project on the target machine.
             C::TaskDispatch(c) => {
-                self.projects.contains(&pq(node, &c.project_id))
-                    && self.granted(self.agents.get(&q(&c.agent_id)))
+                let project = pq(node, &c.project_id);
+                self.projects.contains(&project)
+                    && self.agents.get(&q(&c.agent_id)) == Some(&project)
             }
             // What agents a machine can start is not private to a project, but only for machines the person works on.
             C::AgentKinds(_) => self.node_visible(node),
@@ -913,6 +915,31 @@ mod tests {
             "a2",
             &format!("git.example.org/o/repo#{root}")
         )));
+    }
+
+    #[test]
+    fn dispatch_requires_the_agent_to_belong_to_the_board_project_on_its_machine() {
+        let folded = "github.com/team/repo#root";
+        let mut full = View::default();
+        for event in [
+            agent("n1", "same", "github.com/Team/Repo#root"),
+            agent("n1", "other", "other"),
+            agent("n2", "same", folded),
+        ] {
+            full.apply(&event);
+        }
+        let scope = Scope::from_view([format!("n1/{folded}"), "n1/other".into()].into(), &full);
+        let dispatch = |agent_id: &str| {
+            C::TaskDispatch(v1::TaskDispatch {
+                project_id: folded.into(),
+                agent_id: agent_id.into(),
+                ..Default::default()
+            })
+        };
+        assert!(scope.command_allowed("n1", &dispatch("same")));
+        assert!(!scope.command_allowed("n1", &dispatch("other")));
+        assert!(!scope.command_allowed("n1", &dispatch("missing")));
+        assert!(!scope.command_allowed("n2", &dispatch("same")));
     }
 
     #[test]
