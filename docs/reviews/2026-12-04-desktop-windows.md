@@ -1,0 +1,104 @@
+# The desktop app on Windows, native checks, 2026-12-04 (roadmap M2.5, t-939)
+
+An agent session (Claude Code, agent-73) on WHITE (Windows 11 Pro 26300) went through the
+[macOS checklist](2026-12-01-macos-desktop-checklist.md), with the Windows keys in place of the Mac ones. It drove the desktop app
+on the person's desktop, unlocked, with their OK: real clicks, keys and the mouse wheel, sent as the system's input. It follows the
+[macOS run](2026-12-03-desktop-macos.md); rows keep its numbers.
+
+How it was run:
+
+- **A test build of its own.** The desktop app was a debug build of `main` at `814bc1775`. That build carried one uncommitted change:
+  the fix for finding 1. It had a test identifier (`TAURI_CONFIG` at build), so its saved hub, WebView2 data and settings were apart
+  from the person's installed Agora. That app was never touched.
+  - Rows 9 and 20–22 were run again on a debug build at `92673d8cb`. That commit includes t-967's View menu (`38e21f2b9`) and the
+    reworked fix.
+  - The hub and node were `target/debug/agora.exe`, built the same night. They ran in a scratch home with the hub on `127.0.0.1`, one
+    Shell agent and one fake structured agent (`agora-fake-agent --acp`): no real agent, account or token.
+- **Watched from outside.** Screenshots are of the app's window only, trimmed to its frame. Links were checked by which window came
+  to the front (the default browser, Zen) and its title. The page's address was read through WebView2's debugging port, on the
+  scratch build only.
+- **Light theme only.** Every row was run in the light theme; the dark theme was not tried.
+
+**Result:**
+
+- **What works:**
+  - Links open in the default browser from a terminal, a conversation and Settings; no page navigation leaves the hub's page.
+  - The terminal's keys, copy and paste, Turkish letters, the emoji panel and scrolling.
+  - Minimize, maximize, resizing, closing and reopening on the same hub, signed in.
+  - Ctrl+K, and Help → Open in Safe Mode.
+- **One fix, in review:** a blank window at start on Windows (finding 1). It went to agent-113 first, because it changes the desktop
+  navigation policy.
+- **Not tried:** notifications. Windows notifications are off for the whole system on this PC.
+- **Two wording and UX notes** (finding 2 and the notes).
+
+## Start and links
+
+| # | What happened | Result |
+|---|---|---|
+| 0 | At `053a45cef` and later (0.3.52), the window stayed blank at start: only its frame and the Help menu ([01](../screenshots/desktop-windows-2026-12/01-blank-window.png)). Finding 1. With the fix, it opens the connect screen and then the hub's page ([20](../screenshots/desktop-windows-2026-12/20-fixed-build.png)). | no, fixed in review |
+| 10a | In the Shell agent's terminal, <kbd>Ctrl</kbd>+click on `https://example.org/…` opened it in the default browser, and the app stayed on the hub's page ([02](../screenshots/desktop-windows-2026-12/02-terminal-link.png)). A plain click does nothing, by design (`terminal/renderer.ts`). | ok |
+| 10b | A link in the fake agent's reply, clicked: the browser came to the front with that page; the app stayed where it was ([03](../screenshots/desktop-windows-2026-12/03-chat-link.png)). | ok |
+| 10c | Settings → Agents, a card's Repository link: the project's page opened in the browser ([04](../screenshots/desktop-windows-2026-12/04-settings-link.png)). | ok |
+| 10d | The page itself tried to leave several times, and the window stayed on the hub's page each time ([05](../screenshots/desktop-windows-2026-12/05-after-navigations.png)). It tried by setting `location` to a web address, a `file:` path, the hub under `localhost`, and the hub's own port without the tunnel, and by posting a form to a web address. `window.open` went to the browser and made no window. | ok |
+
+## Terminal
+
+| # | What happened | Result |
+|---|---|---|
+| 1 | `echo typed-öüÖÜ` from the keyboard (Turkish Q layout) and `echo pasted-t939-çğış` pasted: every letter was shown and echoed back as typed ([11](../screenshots/desktop-windows-2026-12/11-paste-turkish.png)). | ok |
+| 2 | The emoji panel (<kbd>Win</kbd>+<kbd>.</kbd>) opened next to the cursor. Enter put one emoji in, and it echoed back once ([14](../screenshots/desktop-windows-2026-12/14-emoji-panel.png)). Dead keys were not tried (no such layout here). | ok |
+| 3 | Not tried: no Japanese or Chinese input method is installed on this PC, and adding one changes the system's settings. | open |
+| 4 | After 150 lines, the mouse wheel scrolled back through the history and **Jump to latest** appeared ([06](../screenshots/desktop-windows-2026-12/06-wheel-scroll.png)). A key typed while scrolled up brought the view back to the bottom ([07](../screenshots/desktop-windows-2026-12/07-key-back-to-bottom.png)). | ok |
+| 5 | Copying a selection ([10](../screenshots/desktop-windows-2026-12/10-selection.png)) works with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd>. Pasting works with <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> and <kbd>Shift</kbd>+<kbd>Insert</kbd>. These are the documented keys (`docs/ux/keybindings.md`). <kbd>Ctrl</kbd>+<kbd>C</kbd> with a selection goes to the program, and <kbd>Ctrl</kbd>+<kbd>V</kbd> reaches cmd as `^V`, by design (note 1). A two-line paste ran its first line at once, in cmd and in PowerShell 7 alike ([12](../screenshots/desktop-windows-2026-12/12-ctrl-left-multiline-paste.png), [13](../screenshots/desktop-windows-2026-12/13-multiline-paste-powershell.png)). Finding 2. | no (finding 2) |
+| 6 | <kbd>Ctrl</kbd>+<kbd>←</kbd> twice on a typed line moved back two words (`echo one Xtwo three`, [12](../screenshots/desktop-windows-2026-12/12-ctrl-left-multiline-paste.png)). <kbd>↑</kbd> brought back the last command ([08](../screenshots/desktop-windows-2026-12/08-up-arrow.png)). <kbd>Ctrl</kbd>+<kbd>C</kbd> stopped `ping -t` ([09](../screenshots/desktop-windows-2026-12/09-ctrl-c.png)). | ok |
+
+## Chat, page and window
+
+| # | What happened | Result |
+|---|---|---|
+| 7 | Not tried with an input method (row 3). | open |
+| 8 | <kbd>Ctrl</kbd>+<kbd>K</kbd> opened the command search ([17](../screenshots/desktop-windows-2026-12/17-ctrl-k.png)). | ok |
+| 9 | At `814bc1775`, nothing zoomed the page: <kbd>Ctrl</kbd>+<kbd>=</kbd>, <kbd>Ctrl</kbd>+<kbd>-</kbd>, <kbd>Ctrl</kbd>+<kbd>0</kbd>, numpad <kbd>+</kbd> or <kbd>Ctrl</kbd>+wheel. At `92673d8cb`, t-967's **View** menu has Zoom In, Zoom Out and Actual Size ([21](../screenshots/desktop-windows-2026-12/21-view-menu.png)), and Zoom In made the page 110 % ([22](../screenshots/desktop-windows-2026-12/22-zoomed-110.png)). On Windows these items have no keys (`zoom.rs` gives them to macOS's <kbd>⌘</kbd> only), so the keys above still do nothing. | ok (menu) |
+| 11 | The menu bar has **Help → Open in Safe Mode** ([18](../screenshots/desktop-windows-2026-12/18-help-menu.png)), and from `38e21f2b9` the **View** menu (row 9). | ok |
+| 12 | Minimize and restore brought the window back at the same place and size. Maximize filled the screen and the terminal took the new size. | ok |
+| 13 | <kbd>F11</kbd> does nothing. Windows has no standard full-screen key for an app's window; maximize (row 12) is the way. | ok |
+| 14 | Resized to 900×640, the window turns to the narrow layout: the agents above, the tabs below, and **Needs you** as a drawer over the right half ([15](../screenshots/desktop-windows-2026-12/15-resized-900.png)). With the drawer closed, the terminal takes the full width ([16](../screenshots/desktop-windows-2026-12/16-resized-900-panel-closed.png)). Closed with the frame's ✕, the app ended; started again, it opened on the same hub, signed in, with the same tabs. The size and place were not kept, as on macOS (no window-state plugin yet). | ok |
+| 15 | Help → **Open in Safe Mode** ended the app and started it again with `--safe`. The page's address has `?safe`, and the bar says safe mode is on, with no plugins and the built-in theme, with **Leave safe mode**. That first safe-mode copy later ended while the session was waiting for the person, with no log line saying why; a second run stayed up for two minutes and more. | ok |
+
+## Notifications
+
+| # | What happened | Result |
+|---|---|---|
+| 16–18 | Not tried. The switch **Settings → App notifications → Show notifications** turns on and shows its two kinds ([19](../screenshots/desktop-windows-2026-12/19-app-notifications.png)). But notifications are off for the whole system on this PC (`PushNotifications\ToastEnabled = 0`). Set to 1 for a few minutes with the person's OK, Windows still reported the sender as `DisabledForUser`, so no notification could show; the value was set back to 0. Windows takes that switch from its own Settings page (or at the next sign-in), not from the registry while running. Also, a build run from `target\debug` posts its notifications as Windows PowerShell's app id (the notification plugin does so for `target\debug` and `target\release`); an installed build uses its own identifier. To be tried with notifications on, by the person or at the next run. | open |
+
+## Findings
+
+1. **The window stays blank at start on Windows (0.3.52).**
+   - Since `053a45cef` (t-832), the window keeps the address it reports when it is made as the app's own origin.
+   - WebView2 reports `about:blank` at that point, so the shell's own screen (`http://tauri.localhost/`) was refused as a navigation.
+     The window stayed empty.
+   - The fix is in `nav.rs`, with `main.rs` calling it. Only an address of the shell's own forms becomes the origin: from the
+     window's report, or from the first load of the shell's screen when the origin is not yet known. Anything else before that first
+     load is decided as before.
+   - Tests cover the Windows start and every other address before the first load. They fail without the fix.
+   - The fix was sent to agent-113 for review (a navigation-policy change) and is not on `main` yet. macOS and Linux report the
+     shell's address at that point, so they were not affected.
+2. **A multi-line paste runs line by line in cmd and PowerShell.**
+   - Neither shell turns on bracketed paste through the Windows console, so each line break is an Enter.
+   - Windows Terminal and VS Code ask before pasting more than one line.
+   - Suggested: ask before pasting several lines when the program has not turned on bracketed paste.
+   - It is not Windows-only code (`apps/web/src/terminal`), but it shows most on Windows, whose shells never ask for bracketed
+     paste.
+
+Notes, no change asked:
+
+1. A Windows user may try <kbd>Ctrl</kbd>+<kbd>V</kbd> first, as Windows Terminal pastes with it. Here it sends `^V` to the program,
+   as on Linux terminals, and the documented keys work.
+2. The **Confirm your Agora's address** card comes back at every start after **Not now**.
+3. At 900×640 the terminal gets few rows: the agents list takes the upper half of the window.
+4. The app's sign-in was listed as **Edge on Windows** in Where you're signed in. From `07187e9d4` (t-967) it says Desktop app; not
+   seen on screen here.
+
+## Still to do
+
+Row 0's fix (after review), rows 3 and 7 (an input method), rows 16–18 (notifications on), and the dark theme.
