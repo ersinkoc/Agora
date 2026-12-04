@@ -116,5 +116,6 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   };
   paint(agent.state);
   human.add(marker);
-  return { human, marker, paint, pose };
+  const boot = limbs[3]!;
+  return { human, marker, paint, pose, restSole: boot[1] - boot[4] / 2 };
 }

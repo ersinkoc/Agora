@@ -14,13 +14,14 @@ import {
   GARDEN_Y, gardenLayout, gardenPosition, gardenRoutes, gardenSlot, inLift, moveInGarden,
   placeInGarden, placeOnBoardWalk, projectTrip, type GardenPosition, type GardenRoutes, type LiftUse,
 } from './garden';
+import { LiftCabin, LIFT_LANDING_TOP, liftRideHeight } from './lift';
 import { RECALL_LIMIT, RecallTrail, type RecallCue } from './recall';
 import { Blocks, LEVEL_H, capsule, desk, floorSignal, officeFloor, officePalette, paper, iguana, roomInterior, tube, type FloorPaint, type FloorSignal } from './scenery';
 import { CAT_RADIUS, courtyardCatRoute, officeCat, officeCatRoute } from './cat';
 import { avatar } from './avatar';
 import { FloorPulse } from './floorPulse';
 import { WORK_LEAN, type AvatarPose } from './avatarMotion';
-import { ContactShadows, contactSurfaces, overGardenDeck, type ContactSurfaces } from './contactShadows';
+import { ContactShadows, contactSurfaces, type ContactSurfaces } from './contactShadows';
 import oakUrl from './assets/oak.webp';
 
 export const CAMPUS_LIMIT = 12;
@@ -48,6 +49,7 @@ interface Figure {
   human: Group;
   marker: ReturnType<typeof avatar>['marker'];
   pose: ReturnType<typeof avatar>['pose'];
+  restSole: number;
   stride: number;
   shadow?: { index: number; surface: ContactSurfaces };
   /** Paints the desk and the mark for a state, in place: a change of state rebuilds nothing. */
@@ -72,6 +74,12 @@ interface Figure {
   heading: number;
   pendingVisit?: { title?: string; queuedAt: number };
   task?: string;
+}
+
+interface SceneLift {
+  use: LiftUse;
+  cabin: LiftCabin;
+  view: ReturnType<typeof officeGarden>;
 }
 
 interface Flight {
@@ -146,7 +154,7 @@ export class OfficeScene {
   private catBody?: CrowdBody;
   private catSurface?: CrowdSurface;
   private crowds: CrowdBody[][] = [];
-  private lifts: LiftUse[] = [];
+  private lifts = new Map<string, SceneLift>();
   private activeBoards = new Set<Vector3>();
   private nextBoardVisitors = new Map<Vector3, Figure>();
   private point = new Vector3();
@@ -334,7 +342,8 @@ export class OfficeScene {
     this.agentLabels.clear();
     this.figures.clear();
     this.crowds.length = 0;
-    this.lifts.length = 0;
+    const previousLifts = this.lifts;
+    this.lifts = new Map();
     this.catBody = undefined;
     this.catSurface = undefined;
     this.floorStrips.clear();
@@ -401,15 +410,18 @@ export class OfficeScene {
       const slotByAgent = new Map(seats.map((id, index) => [id, gardenSlot(landscape, index, seats.length)]));
       const crowd: CrowdBody[] = [];
       this.crowds.push(crowd);
-      const lift: LiftUse = { walkers: [] };
-      this.lifts.push(lift);
+      const maxLiftHeight = BASE_FLOOR_Y + (levels.length - 1) * LEVEL_H + LIFT_LANDING_TOP;
+      const cabin = new LiftCabin(Math.min(maxLiftHeight, previousLifts.get(building.id)?.cabin.height ?? GARDEN_Y));
+      const lift: LiftUse = { walkers: [], cabin };
       const gardenSurface = new CrowdSurface(
         new Vector3(base.x + deck.x, GARDEN_Y, base.z + deck.z),
         deck.width / 2, deck.depth / 2, landscape.obstacles, 0.21,
       );
       const style = houseStyle(p, building.id, building.online);
       buildingCore(b, p, base, levels.length, style, building.online, showFloor);
-      officeGarden(b, p, base, style.facade, levels.length, landscape);
+      const view = officeGarden(b, p, base, style.facade, levels.length, landscape, building.online);
+      this.model.add(view.car);
+      this.lifts.set(building.id, { use: lift, cabin, view });
       const port = new Vector3(base.x + 7.55, this.post.y, base.z + 4.65);
       this.buildingPorts.set(building.id, port);
       const topPort = port.clone().setY(1.33 + (levels.length - 1) * LEVEL_H);
@@ -905,9 +917,10 @@ export class OfficeScene {
     const seconds = moving && this.lastActorFrame !== undefined ? Math.min(0.055, Math.max(0, now - this.lastActorFrame) / 1000) : 0;
     this.lastActorFrame = now;
     const time = moving ? now / 1000 : 0;
-    for (const lift of this.lifts) lift.rider = undefined;
+    for (const { use } of this.lifts.values()) use.rider = undefined;
     this.prepareRoutes(seconds);
     for (const figure of this.figures.values()) this.advanceFigure(figure, seconds, moving);
+    for (const { cabin, view } of this.lifts.values()) view.draw(cabin.height);
     if (this.cat && this.catBody) {
       const { patrol } = this.cat;
       const { anchor } = this.catBody;
@@ -972,7 +985,11 @@ export class OfficeScene {
     this.activeBoards.clear();
     this.nextBoardVisitors.clear();
     for (const figure of this.figures.values()) {
-      if (inLift(figure.gardens, figure.trip)) figure.lift.rider ??= figure.trip;
+      if (inLift(figure.gardens, figure.trip) && !figure.lift.rider) {
+        figure.lift.rider = figure.trip;
+        const top = liftRideHeight(figure.gardens.lift, figure.trip.commute);
+        if (top !== undefined && figure.lift.cabin) figure.lift.cabin.height = top;
+      }
       if (figure.visitSeconds !== undefined) {
         figure.visitSeconds += seconds;
         if (figure.visitSeconds < figure.boardWalkSeconds * 2 + BOARD_DWELL) {
@@ -998,13 +1015,15 @@ export class OfficeScene {
     crowd.surface = undefined;
     if (moving && live) {
       if (resting || figure.trip.commute > 0) moveInGarden(gardens, figure.trip, resting, seconds, figure.lift);
-    } else {
+    } else if (!inLift(gardens, figure.trip)) {
       figure.trip = gardenPosition(gardens, resting, figure.gardenSlot, figure.gardenSlots);
     }
     if (figure.trip.commute > 0) {
       placeInGarden(gardens, figure.trip, crowd.anchor);
-      if (crowd.anchor.y === GARDEN_Y) crowd.surface = figure.gardenSurface;
-      else if (crowd.anchor.y === home.y) crowd.surface = figure.floorSurface;
+      if (!inLift(gardens, figure.trip)) {
+        if (crowd.anchor.y === GARDEN_Y) crowd.surface = figure.gardenSurface;
+        else if (crowd.anchor.y === home.y) crowd.surface = figure.floorSurface;
+      }
       return;
     }
     crowd.anchor.copy(home);
@@ -1067,12 +1086,15 @@ export class OfficeScene {
       }
     }
     const sole = figure.pose?.(pose, phase);
+    const shaft = figure.gardens.lift;
+    const distance = figure.trip.commute;
+    const platform = figure.lift.rider === figure.trip ? liftRideHeight(shaft, distance) : undefined;
+    const landing = shaft && distance >= shaft.landingAt && distance < shaft.boardAt ? shaft.upper : undefined;
+    const support = platform ?? landing ?? (distance > 0 && routeY === GARDEN_Y ? GARDEN_Y : undefined);
+    if (support !== undefined) human.position.y = support - (sole ?? figure.restSole);
     if (figure.shadow) {
       const { x, z } = human.position;
       const { index, surface } = figure.shadow;
-      if (sole !== undefined && overGardenDeck(x, routeY, z, surface)) {
-        human.position.y = surface.garden.shadowY - sole;
-      }
       this.shadows?.place(index, x, routeY, z, surface);
     }
     marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;

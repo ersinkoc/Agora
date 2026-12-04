@@ -1,0 +1,1 @@
+- In the 3D Office, the garden lift brings a platform to agents before they board. The platform carries them between floors and a light marks its current landing (ADR-0129).

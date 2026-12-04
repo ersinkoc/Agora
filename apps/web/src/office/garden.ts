@@ -1,5 +1,6 @@
 import { Vector3 } from 'three';
 import { AGENT_RADIUS, BOARD_STOP, DESK_STANDING_Z, FLOOR_DOOR, deskPosition, type FloorPoint, type WalkObstacle } from './floorPlan';
+import { LIFT_GROUND_LANDING_OFFSET, LIFT_LANDING_TOP, type LiftCabin, type LiftPath } from './lift';
 import { floorNavigation, measureRoute, placeOnRoute, type MeasuredRoute } from './navigation';
 
 export const GARDEN_Y = 0.125;
@@ -8,7 +9,7 @@ export const GARDEN_DECK_X = -3.14;
 export const GARDEN_DECK_W = 5.64;
 export const GARDEN_DECK_D = 3.12;
 export const LIFT_X = -6.62;
-export const LIFT_Z = 5.48;
+export const LIFT_Z = 5.60;
 export const LIFT_BRIDGE_END = LIFT_Z - AGENT_RADIUS - 0.045;
 export const GARDEN_PLANTS = [{ x: -4.32, scale: 0.89 }, { x: -1.97, scale: 0.83 }];
 export const GARDEN_PATH_OFFSET = 1.10;
@@ -110,11 +111,11 @@ export interface GardenRoutes {
   board: MeasuredRoute;
   court: number;
   promenade?: number;
-  lift?: { from: number; to: number };
+  lift?: LiftPath;
 }
 export interface GardenPosition { commute: number; loop: number }
 interface LiftWalker { gardens: GardenRoutes; trip: GardenPosition; resting: boolean; home: Vector3 }
-export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[] }
+export interface LiftUse { rider?: GardenPosition; walkers: LiftWalker[]; cabin?: LiftCabin }
 const LIFT_QUEUE_GAP = 0.91;
 const COURT_FOLLOW_GAP = 0.88;
 const GATE_EPSILON = 0.00001;
@@ -150,12 +151,17 @@ export function gardenRoutes(floor: Vector3, lot: Vector3, desks: number, seat: 
     new Vector3(stair, home.y, door),
     new Vector3(stair, home.y, opening),
     new Vector3(stair, GARDEN_Y, opening),
-    new Vector3(stair, GARDEN_Y, z + 6.08),
+    new Vector3(stair, GARDEN_Y, opening + LIFT_GROUND_LANDING_OFFSET + 0.08),
     circuit.approach,
     ...circuit.path,
   ] : [home, home]);
   const board = measureRoute(local.board?.map(toWorld) ?? [home, home]);
-  const lift = toDoor ? { from: commute.ends[toDoor.length - 2]!, to: commute.ends[toDoor.length + 3]! } : undefined;
+  const lift = toDoor ? {
+    from: commute.ends[toDoor.length - 2]!, to: commute.ends[toDoor.length + 3]!,
+    landingAt: commute.ends[toDoor.length - 1]!,
+    boardAt: commute.ends[toDoor.length]!, groundAt: commute.ends[toDoor.length + 1]!,
+    upper: home.y + LIFT_LANDING_TOP, ground: GARDEN_Y,
+  } : undefined;
   return { commute, loop: circuit.loop, board, court, promenade: circuit.promenade, lift };
 }
 
@@ -264,7 +270,7 @@ function terraceExitOccupied(lift: LiftUse) {
   return false;
 }
 
-function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance: number, lift: LiftUse | undefined) {
+function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance: number, seconds: number, lift: LiftUse | undefined) {
   if (lift && routes.lift) {
     const { from, to } = routes.lift;
     const before = position.commute;
@@ -283,6 +289,10 @@ function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance
       distance = followPromenade(lift, routes, position, distance);
       if (leavingLift) distance = Math.max(to, distance);
       distance = waitForCourt(lift, routes, position, distance);
+      const entering = !lift.rider && distance > from && distance < to;
+      if (lift.cabin && (lift.rider === position || entering)) {
+        distance = lift.cabin.advance(routes.lift, before, distance, seconds);
+      }
     }
     position.commute = distance;
     if (inLift(routes, position)) lift.rider ??= position;
@@ -296,7 +306,7 @@ function advanceCommute(routes: GardenRoutes, position: GardenPosition, distance
 export function moveInGarden(routes: GardenRoutes, position: GardenPosition, resting: boolean, seconds: number, lift?: LiftUse) {
   if (resting && routes.commute.length > 0) {
     if (position.commute < routes.commute.length) {
-      advanceCommute(routes, position, Math.min(routes.commute.length, position.commute + 3.1 * seconds), lift);
+      advanceCommute(routes, position, Math.min(routes.commute.length, position.commute + 3.1 * seconds), seconds, lift);
     } else {
       const step = routes.promenade === undefined ? 1.14 * seconds : Math.min(1.14 * seconds, roomAroundCourt(lift, routes, position));
       position.loop = (position.loop + step) % routes.loop.length;
@@ -304,7 +314,7 @@ export function moveInGarden(routes: GardenRoutes, position: GardenPosition, res
   } else if (position.loop > 0) {
     backToGate(routes, position, 3.5 * seconds, lift);
   } else {
-    advanceCommute(routes, position, Math.max(0, position.commute - 4.6 * seconds), lift);
+    advanceCommute(routes, position, Math.max(0, position.commute - 4.6 * seconds), seconds, lift);
   }
 }
 

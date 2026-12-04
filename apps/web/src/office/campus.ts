@@ -4,7 +4,8 @@ import {
 } from './campusPlan';
 import { EAST_TREE, GARDEN_BED, GARDEN_PATH_OFFSET, GARDEN_PLANTS, GARDEN_Y, GARDEN_Z, LIFT_BRIDGE_END, LIFT_TREE, LIFT_X, LIFT_Z, courtFurniture, type GardenCourt, type GardenLayout } from './garden';
 import { BASE_FLOOR_Y, FLOOR_DOOR } from './floorPlan';
-import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette } from './scenery';
+import { LIFT_CAR_DEPTH, LIFT_GROUND_LANDING_OFFSET, LIFT_LANDING_TOP, LIFT_SIDE_CLEARANCE } from './lift';
+import { FLOOR_D, FLOOR_W, LEVEL_H, plants, type Blocks, type Palette, type Slot } from './scenery';
 
 export function houseStyle(p: Palette, identity: string, online: boolean) {
   let index = 0;
@@ -353,11 +354,31 @@ function landscapedCourt(b: Blocks, p: Palette, lot: Vector3, court: GardenCourt
   }
 }
 
-export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color, levels: number, layout: GardenLayout) {
+function gardenDeck(b: Blocks, p: Palette, lot: Vector3, { deck }: GardenLayout) {
+  const shaftSide = LIFT_X + LIFT_SIDE_CLEARANCE;
+  const shaftFront = LIFT_Z + LIFT_GROUND_LANDING_OFFSET;
+  const layer = (y: number, height: number, trim: number, color: Color) => {
+    const left = deck.x - deck.width / 2 - trim;
+    const right = deck.x + deck.width / 2 + trim;
+    const rear = deck.z - deck.depth / 2 - trim;
+    const front = deck.z + deck.depth / 2 + trim;
+    const slab = (x1: number, x2: number, z1: number, z2: number) =>
+      b.add(lot.x + (x1 + x2) / 2, y, lot.z + (z1 + z2) / 2, x2 - x1, height, z2 - z1, color);
+    if (left < shaftSide && rear < shaftFront) {
+      slab(shaftSide, right, rear, front);
+      slab(left, shaftSide, shaftFront, front);
+    } else {
+      slab(left, right, rear, front);
+    }
+  };
+  layer(-0.035, 0.25, 0.09, p.line);
+  layer(0.098, 0.043, 0, p.stone);
+}
+
+export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color, levels: number, layout: GardenLayout, online: boolean) {
   const { x, z } = lot;
-  const { deck, courts } = layout;
-  b.add(x + deck.x, -0.035, z + deck.z, deck.width + 0.18, 0.25, deck.depth + 0.18, p.line);
-  b.add(x + deck.x, 0.098, z + deck.z, deck.width, 0.043, deck.depth, p.stone);
+  const { courts } = layout;
+  gardenDeck(b, p, lot, layout);
   if (courts.length) {
     b.add(x - 0.45, 0.125, z + 6.13, 10.77, 0.012, 0.47, p.wood.clone().lerp(p.stone, 0.61));
     for (const court of courts) landscapedCourt(b, p, lot, court, facade);
@@ -372,16 +393,67 @@ export function officeGarden(b: Blocks, p: Palette, lot: Vector3, facade: Color,
     b.add(lift + dx, height / 2, entranceZ + 0.052, 0.045, height - 0.3, 0.046, p.porcelain, true);
   }
   b.add(lift, height, entranceZ, 1.21, 0.15, 1.10, facade);
-  b.add(lift, GARDEN_Y - 0.06, entranceZ, 1.26, 0.12, 1.17, p.stone);
-  b.add(x - 6.31, GARDEN_Y - 0.048, z + 6.42, 1.80, 0.09, 1.74, p.stone);
+  b.add(lift, GARDEN_Y - 0.155, entranceZ, 1.26, 0.12, 1.17, p.stone);
+  const gardenLanding = entranceZ + LIFT_GROUND_LANDING_OFFSET;
+  const pathEnd = z + 7.30;
+  b.add(x - 6.31, GARDEN_Y - 0.048, (gardenLanding + pathEnd) / 2, 1.80, 0.09, pathEnd - gardenLanding, p.stone);
+  const inactive = p.lane.clone().lerp(p.muted, 0.34);
+  const indicator: { height: number; slot: Slot }[] = [];
+  const landingLight = (top: number) => {
+    b.add(lift - 0.64, top + 0.25, entranceZ + 0.095, 0.19, 0.25, 0.13, p.lane);
+    indicator.push({
+      height: top,
+      slot: b.addSlot(lift - 0.64, top + 0.28, entranceZ + 0.165, 0.092, 0.091, 0.022, inactive, online),
+    });
+  };
+  landingLight(GARDEN_Y);
   for (let level = 0; level < levels; level++) {
     const y = BASE_FLOOR_Y + level * LEVEL_H;
     const floorEntrance = z + FLOOR_DOOR.z - level * 0.9;
     const end = z + LIFT_BRIDGE_END;
-    b.add(lift - 0.24, y - 0.14, floorEntrance, 1.58, 0.28, 0.84, facade);
-    b.add(lift, y - 0.12, (floorEntrance + end) / 2, 1.21, 0.21, end - floorEntrance, p.stone);
-    b.add(lift, y - 0.006, end - 0.071, 1.15, 0.025, 0.072, p.porcelain);
+    const top = y + LIFT_LANDING_TOP;
+    b.add(lift - 0.24, top - 0.14, floorEntrance, 1.58, 0.28, 0.84, facade);
+    b.add(lift, top - 0.105, (floorEntrance + end) / 2, 1.21, 0.21, end - floorEntrance, p.stone);
+    b.add(lift, top - 0.012, end - 0.071, 1.15, 0.025, 0.072, p.porcelain);
+    landingLight(top);
   }
+
+  const deckPlate = p.stone.clone().lerp(facade, 0.38);
+  const guide = online ? p.accent.clone().lerp(p.porcelain, 0.38) : p.muted;
+  const car = b.figure([
+    [0, -0.046, 0, 0.99, 0.084, LIFT_CAR_DEPTH, p.lane],
+    [0, -0.008, 0, 0.97, 0.016, 0.964, deckPlate],
+    [-0.39, -0.005, 0, 0.045, 0.010, 0.91, p.porcelain],
+    [0.39, -0.005, 0, 0.045, 0.010, 0.91, p.porcelain],
+    [0, -0.005, -0.444, 0.84, 0.010, 0.041, guide],
+    [0, -0.005, 0.444, 0.84, 0.010, 0.041, guide],
+    [0, -0.053, 0.49, 0.66, 0.043, 0.025, guide],
+    [-0.46, -0.075, 0, 0.092, 0.033, 0.52, facade],
+    [0.46, -0.075, 0, 0.092, 0.033, 0.52, facade],
+  ]);
+  car.position.set(lift, GARDEN_Y, entranceZ);
+  let lit: Slot | undefined;
+  let lastHeight: number | undefined;
+  return {
+    car,
+    draw(top: number) {
+      if (top === lastHeight) return;
+      lastHeight = top;
+      car.position.y = top;
+      if (!online) return;
+      let dock: Slot | undefined;
+      for (const stop of indicator) {
+        if (Math.abs(top - stop.height) < 0.008) {
+          dock = stop.slot;
+          break;
+        }
+      }
+      if (lit === dock) return;
+      if (lit) b.paint(lit, inactive);
+      if (dock) b.paint(dock, guide);
+      lit = dock;
+    },
+  };
 }
 
 /** Separate deck outside the machine lots. Its dock connects to the central postal track. */

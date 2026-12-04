@@ -111,7 +111,7 @@ for both themes.
 Select an agent to see its figure up close. On a floor, figures move their arms and legs as they
 walk around furniture, give one another room to pass, reach toward the keyboard while working, and raise a
 hand when they reach the task board. The cat gives way in the aisle. Agents take turns visiting the same
-board and using the lift.
+board and using the lift. The platform docks before an agent steps on, and a light marks its current landing.
 Soft shadows follow the figures across the office floor and garden terrace. On the terrace,
 their height follows the lower foot as they walk.
 Pausing motion or using the system's reduced-motion setting keeps the figures still.
