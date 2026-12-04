@@ -1782,6 +1782,10 @@ impl Mesh {
             if !self.review_enabled(&project) {
                 return Err(MeshError::SubtasksUnavailable(project));
             }
+            // F2421: an archived parent is unknown to agents here too, as for every other task operation (`visible_task`).
+            if self.tasks.get(parent).is_some_and(TaskRec::is_archived) {
+                return Err(MeshError::TaskUnknown(parent.as_str().to_string()));
+            }
             let mut ancestor = Some(parent);
             for _ in 1..MAX_TASK_TREE_LEVELS {
                 let Some(id) = ancestor else { break };
@@ -3653,6 +3657,45 @@ mod tests {
             m.task_claim(&id("c"), t1.as_str()),
             Err(MeshError::TaskUnknown(_))
         ));
+    }
+
+    /// F2421: an agent cannot hang a subtask under a parent the owner archived; that parent is unknown to it, as for a claim. Once
+    /// the owner brings it back, subtasks can be made again.
+    #[test]
+    fn a_subtask_is_not_made_under_an_archived_parent() {
+        use agora_protocol::v1::{board_edit::Edit, BoardTaskArchive};
+        let mut m = mesh();
+        m.enable_review("p");
+        let parent = m.task_create(&id("a"), "Parent", "", &[]).unwrap();
+        let archive = |m: &mut Mesh, archived: bool| {
+            m.edit_board(
+                "p",
+                "owner",
+                Edit::Archive(BoardTaskArchive {
+                    task_id: parent.as_str().into(),
+                    archived,
+                }),
+                1,
+            )
+            .unwrap();
+        };
+        archive(&mut m, true);
+        let before = m.export_tasks();
+        m.take_events();
+        let unknown = MeshError::TaskUnknown(parent.as_str().into());
+        assert_eq!(
+            m.task_create_subtask(&id("b"), "Child", "", &[], parent.as_str()),
+            Err(unknown.clone())
+        );
+        assert_eq!(m.task_claim(&id("b"), parent.as_str()), Err(unknown));
+        assert_eq!(m.export_tasks(), before);
+        assert!(m.take_events().is_empty());
+
+        archive(&mut m, false);
+        let child = m
+            .task_create_subtask(&id("b"), "Child", "", &[], parent.as_str())
+            .unwrap();
+        assert_eq!(m.tasks[&child].parent_task_id.as_ref(), Some(&parent));
     }
 
     #[test]

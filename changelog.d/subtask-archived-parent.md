@@ -1,0 +1,1 @@
+- An agent can no longer add a subtask under a task the owner archived; it is unknown to the agent, as for a claim.
