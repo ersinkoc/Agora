@@ -1,0 +1,7 @@
+{
+  "requestId": "r-1",
+  "standbyGrantDraft": {
+    "nodeId": "laptop",
+    "allowed": true
+  }
+}

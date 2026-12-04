@@ -1,0 +1,35 @@
+{
+ "about": "ADR-0086 Amendment B (t-947) agora-standby-grant-v1: the bytes an owner's device signs for a standby grant or its withdrawal. F(x) is the decimal byte length of x, ':', then x; allowed is 1 or 0. Written by hand (not by the code it checks); checked by agora_protocol::standby_grant (crates/agora-protocol/tests/standby_grant.rs), and later by the web window.",
+ "cases": [
+  {
+   "name": "the first grant of a machine",
+   "group_id": "0123456789abcdef0123456789abcdef",
+   "node_id": "laptop",
+   "allowed": true,
+   "serial": 1,
+   "issued_at_ms": 1700000000000,
+   "signer_device_id": "browser-1",
+   "signed_hex": "61676f72612d7374616e6462792d6772616e742d76310033323a3031323334353637383961626364656630313233343536373839616263646566363a6c6170746f70313a31313a3131333a31373030303030303030303030393a62726f777365722d31"
+  },
+  {
+   "name": "its withdrawal, the next serial",
+   "group_id": "0123456789abcdef0123456789abcdef",
+   "node_id": "laptop",
+   "allowed": false,
+   "serial": 2,
+   "issued_at_ms": 1700000060000,
+   "signer_device_id": "browser-1",
+   "signed_hex": "61676f72612d7374616e6462792d6772616e742d76310033323a3031323334353637383961626364656630313233343536373839616263646566363a6c6170746f70313a30313a3231333a31373030303030303630303030393a62726f777365722d31"
+  },
+  {
+   "name": "a node id with a dot, signed by a terminal key",
+   "group_id": "0123456789abcdef0123456789abcdef",
+   "node_id": "build.lan",
+   "allowed": true,
+   "serial": 1,
+   "issued_at_ms": 1700000120000,
+   "signer_device_id": "term-0a1b",
+   "signed_hex": "61676f72612d7374616e6462792d6772616e742d76310033323a3031323334353637383961626364656630313233343536373839616263646566393a6275696c642e6c616e313a31313a3131333a31373030303030313230303030393a7465726d2d30613162"
+  }
+ ]
+}

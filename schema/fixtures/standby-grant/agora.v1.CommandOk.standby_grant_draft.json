@@ -1,0 +1,11 @@
+{
+  "standbyGrantDraft": {
+    "grant": {
+      "groupId": "0123456789abcdef0123456789abcdef",
+      "nodeId": "laptop",
+      "allowed": true,
+      "serial": "1",
+      "issuedAtMs": "1700000000000"
+    }
+  }
+}

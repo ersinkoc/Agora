@@ -298,6 +298,12 @@ fn fitted_window_snapshot(
                 update_channel: n.update_channel.clone(),
                 update_auto: n.update_auto.clone(),
                 update_auto_off: n.update_auto_off.clone(),
+                // ADR-0086 Amendment B (t-947): the owner's only.
+                standby_grant: if owner {
+                    view.standby_grants.get(id).map(|k| k.grant.clone())
+                } else {
+                    None
+                },
                 // ADR-0019 Amendment A decision 9: set only for the owner's window, by `mark_hub_local`.
                 hub_local: false,
                 cpu_count: n.machine.cpu_count,
@@ -1581,5 +1587,76 @@ mod local_board_snapshot_tests {
             [v1::Event { producer_id, body: Some(Body::TaskChanged(row)), .. }]
             if producer_id == crate::ca::RESERVED_HUB_ID && row.task_id == legacy.tasks[1].task_id
         ));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod standby_snapshot_tests {
+    use super::*;
+    use v1::event::Body;
+
+    fn grant(node: &str, allowed: bool, serial: u64) -> v1::StandbyGrant {
+        v1::StandbyGrant {
+            group_id: "0123456789abcdef0123456789abcdef".into(),
+            node_id: node.into(),
+            allowed,
+            serial,
+            issued_at_ms: 1,
+            signer_device_id: "browser-1".into(),
+            signature: vec![1; 64],
+        }
+    }
+
+    fn event(producer: &str, g: v1::StandbyGrant) -> v1::Event {
+        v1::Event {
+            producer_id: producer.into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(Body::StandbyGrantChanged(v1::StandbyGrantChanged {
+                grant: Some(g),
+            })),
+        }
+    }
+
+    /// ADR-0086 Amendment B (t-947): the view keeps each machine's newest grant from the hub's events only (a node cannot claim one), and
+    /// only the owner's snapshot carries it.
+    #[test]
+    fn the_standby_grant_is_the_hubs_and_the_owners_to_see() {
+        let mut view = View::default();
+        view.apply(&v1::Event {
+            producer_id: "laptop".into(),
+            seq: 1,
+            at_ms: 1,
+            body: Some(Body::NodeOnline(v1::NodeOnline {
+                node_id: "laptop".into(),
+                ..Default::default()
+            })),
+        });
+        assert!(view.nodes.contains_key("laptop"));
+        view.apply(&event("laptop", grant("laptop", true, 1)));
+        assert!(
+            view.standby_grants.is_empty(),
+            "a node's own claim is ignored"
+        );
+        view.apply(&event(crate::ca::RESERVED_HUB_ID, grant("laptop", true, 1)));
+        view.apply(&event(
+            crate::ca::RESERVED_HUB_ID,
+            grant("laptop", false, 2),
+        ));
+        assert_eq!(
+            view.standby_grants.get("laptop").map(|k| &k.grant),
+            Some(&grant("laptop", false, 2))
+        );
+        let shown = |owner: bool| {
+            snapshot_for_client(&view, 0, owner)
+                .nodes
+                .into_iter()
+                .find(|n| n.node_id == "laptop")
+                .unwrap()
+                .standby_grant
+        };
+        assert_eq!(shown(true), Some(grant("laptop", false, 2)));
+        assert_eq!(shown(false), None);
     }
 }

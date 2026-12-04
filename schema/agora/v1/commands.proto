@@ -204,6 +204,10 @@ message CommandRequest {
     // ADR-0150: the text of a terminal agent's last reply, read by its node from the agent's own session file; capability
     // agent.last_reply.v1. A read: whoever may watch the agent's terminal may ask.
     AgentLastReply agent_last_reply = 178;
+    // ADR-0086 Amendment B (t-947), capability hub.standby.v1, the owner only: the standby grant (or withdrawal) the hub would take
+    // next for a machine, to be signed by the owner's device; then the signed one. Answered by the hub itself, never sent to a node.
+    StandbyGrantDraft standby_grant_draft = 180;
+    StandbyGrantSet standby_grant_set = 181;
   }
 }
 
@@ -310,6 +314,8 @@ message CommandOk {
     AgentDefaultLoginResult agent_default_login = 76;
     // ADR-0150: the answer to AgentLastReply.
     AgentLastReplyResult agent_last_reply = 78;
+    // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.
+    StandbyGrantDraftResult standby_grant_draft = 80;
   }
 }
 
@@ -1306,6 +1312,21 @@ message AgentLastReplyResult {
   bool cut = 2;
   // When the last of that text was written, by the session file's own clock (milliseconds since the epoch); 0 when it does not say.
   uint64 at_ms = 3;
+}
+
+// ADR-0086 Amendment B (t-947): the grant the hub would take next for `node_id`: its group, the next serial and the hub's time, with
+// `allowed` as asked; the window fills `signer_device_id` and signs it. Refused for a machine this hub has not enrolled.
+message StandbyGrantDraft {
+  string node_id = 1;
+  bool allowed = 2;
+}
+message StandbyGrantDraftResult {
+  StandbyGrant grant = 1;
+}
+// The signed grant or withdrawal. The hub checks it (its group, an enrolled machine that is not revoked, the next serial, a signature by
+// one of the owner's own devices that is not revoked), records it as a hub event and an audit row, and answers ok.
+message StandbyGrantSet {
+  StandbyGrant grant = 1;
 }
 
 message AgentLaunchResult {

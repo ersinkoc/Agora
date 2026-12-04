@@ -466,6 +466,8 @@ impl Scope {
             Body::NodeUpdateProgress(_) => false,
             // ADR-0086 step 2: the hub record's addresses are the owner's to see.
             Body::HubRecordPublished(_) => false,
+            // ADR-0086 Amendment B: which machine may take over the hub is the owner's.
+            Body::StandbyGrantChanged(_) => false,
             // ADR-0095: a dispatch is about one agent of the producer; it is theirs when that agent is.
             Body::TaskDispatched(e) => self.granted(self.agents.get(&q(&e.agent_id))),
         }

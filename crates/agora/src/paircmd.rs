@@ -60,12 +60,19 @@ fn fail_hub(say: &Say, reason: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// A file of the hub folder, read as `agora hub` reads its own: a regular file of at most `max` bytes, never through a link (t-947 review).
+fn hub_file(path: &std::path::Path, max: u64) -> Option<String> {
+    agora_platform::read_small_regular_file_no_follow(path, max)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+}
+
 /// The running hub, as its owner.
 fn connect(say: &Say, o: &Opts) -> Result<(Session, String), ExitCode> {
     let dir = hub_dir(o);
-    let token = std::fs::read_to_string(dir.join("token")).map(|t| t.trim().to_string());
-    let ca_pem = std::fs::read_to_string(dir.join("ca.pem"));
-    let (Ok(token), Ok(ca_pem)) = (token, ca_pem) else {
+    let token = hub_file(&dir.join("token"), 4096).map(|t| t.trim().to_string());
+    let ca_pem = hub_file(&dir.join("ca.pem"), 64 * 1024);
+    let (Some(token), Some(ca_pem)) = (token, ca_pem) else {
         say.err(
             key!("pair-no-hub"),
             &[("dir", dir.display().to_string().into())],
@@ -85,7 +92,7 @@ fn connect(say: &Say, o: &Opts) -> Result<(Session, String), ExitCode> {
 /// The short fingerprint of this hub's certificate authority, the same a machine that found the hub by itself shows its person
 /// (`agora join`): the person compares the two. From `<hub dir>/ca.pem`.
 fn fingerprint_of(o: &Opts) -> Option<String> {
-    let pem = std::fs::read_to_string(hub_dir(o).join("ca.pem")).ok()?;
+    let pem = hub_file(&hub_dir(o).join("ca.pem"), 64 * 1024)?;
     let fp = agora_hub::tls::leaf_hash(&pem).ok()?;
     Some(agora_hub::discovery::short_fingerprint(&fp))
 }
@@ -434,8 +441,7 @@ fn hint_lines(say: &Say, hint: &JoinHint) -> Vec<String> {
 
 /// Where the hub listens, from `<hub dir>/listen` (written at every start); without it, the address this command reached it at.
 fn listen_of(dir: &std::path::Path, reached: &str) -> Option<std::net::SocketAddr> {
-    std::fs::read_to_string(dir.join(crate::hubcli::LISTEN_FILE))
-        .ok()
+    hub_file(&dir.join(crate::hubcli::LISTEN_FILE), 4096)
         .and_then(|t| t.trim().parse().ok())
         .or_else(|| reached.parse().ok())
 }
@@ -443,8 +449,7 @@ fn listen_of(dir: &std::path::Path, reached: &str) -> Option<std::net::SocketAdd
 /// The names of the certificate the hub serves now, from `<hub dir>/server-cert.pem`: the hub writes it before it switches to a new
 /// one, and `PairOpen` issues a new one first when a name is missing (spec section 15). Empty when it cannot be read.
 fn served_names(dir: &std::path::Path) -> Vec<String> {
-    std::fs::read_to_string(dir.join("server-cert.pem"))
-        .ok()
+    hub_file(&dir.join("server-cert.pem"), 64 * 1024)
         .and_then(|pem| agora_hub::ca::cert_names(&pem).ok())
         .unwrap_or_default()
 }

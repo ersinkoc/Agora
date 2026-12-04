@@ -131,3 +131,23 @@ message HubRecord {
   // ES256, fixed 64 bytes (r || s), over the record's signed bytes.
   bytes signature = 11;
 }
+
+// ADR-0086 Amendment B (t-947): the owner's permission for one machine to keep a standby copy of the hub, or its withdrawal, signed by one
+// of the owner's own devices (never by the hub). Ordered per machine by `serial`: one more than the last grant or withdrawal for that
+// machine, so an old grant replayed after a withdrawal is refused. Signed over `agora-standby-grant-v1` (docs/specs/protocol.md "The
+// standby grant"). On a withdrawal the standby deletes its copy.
+message StandbyGrant {
+  // The hub's group (32 lowercase hex), as in its hub record.
+  string group_id = 1;
+  // The machine allowed to keep the copy: an enrolled machine of this hub, by its node id.
+  string node_id = 2;
+  // true: allowed; false: withdrawn.
+  bool allowed = 3;
+  // 1 for the first grant of this machine, one more for each grant or withdrawal after it.
+  uint64 serial = 4;
+  // Milliseconds since the Unix epoch on the signer's clock. Shown only: the serial decides, never the time.
+  uint64 issued_at_ms = 5;
+  string signer_device_id = 6;
+  // ES256, fixed 64 bytes (r || s), over the grant's signed bytes.
+  bytes signature = 7;
+}

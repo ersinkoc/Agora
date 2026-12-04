@@ -94,6 +94,18 @@ In the window, the new machine appears on the left and in **My machines** with a
 **macOS:** the first time, macOS asks whether `agora` may find devices on your local network. Allow it (System Settings > Privacy &
 Security > Local Network), or the machine cannot reach the hub: `agora status` then says the node is not connected, and why.
 
+## Let a machine keep a copy of the hub
+
+Later, another machine of yours will be able to take over as the hub if this one is lost. For that it keeps a copy of the hub, and only
+when you allow it. On the hub's machine, from a terminal where you signed in as the owner with `agora tui`:
+```
+agora hub standby allow laptop
+```
+You see `laptop may now keep a standby copy of the hub (permission number 1).` `agora hub standby list` shows each machine you allowed;
+`agora hub standby withdraw laptop` takes it back, and the machine deletes its copy. The permission holds only while the device that
+signed it is still one of yours: if you remove that device (or the machine), the permission ends and `list` says so; allow the machine
+again from a device you still have.
+
 ## If something goes wrong
 
 | You see | Do |

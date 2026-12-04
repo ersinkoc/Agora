@@ -1326,6 +1326,36 @@ says, and the new fields are absent or ignored.
   table removed), rows or outcomes written without a link (with their ids; `--allow-unlinked` accepts them during an update), or the
   given link is not on the chain; **2** a malformed `SEQ:HEX` or wrong arguments; **3** the database cannot be read.
 
+### The standby grant (ADR-0086 Amendment B, t-947)
+
+- **What it is.** The owner's permission for one enrolled machine to keep a standby copy of the hub, or its withdrawal: `StandbyGrant`
+  (devices.proto) `{ group_id, node_id, allowed, serial, issued_at_ms, signer_device_id, signature }`, signed by one of the owner's own
+  devices (never by the hub) over `agora-standby-grant-v1`, a NUL byte, then `F(group_id) F(node_id) F(allowed) F(serial)
+  F(issued_at_ms) F(signer_device_id)` with `allowed` as `1` or `0` (`agora_protocol::standby_grant`, vectors
+  `schema/fixtures/standby-grant/signing-v1.json`). ES256, 64 bytes.
+- **Order.** Per machine, `serial` is one more than the last grant or withdrawal the hub took (1 for the first): an old grant replayed
+  after a withdrawal is refused (`hub.standby_stale`, naming the next serial). The serial is the only guard against a replay:
+  `issued_at_ms` is shown, never checked. Past the last serial there is no next one (`hub.standby_invalid`, `field` `serial`).
+- **Commands** (capability `hub.standby.v1`, answered by the hub itself for the owner of the whole hub only; `target_node` empty):
+  `StandbyGrantDraft { node_id, allowed }` (CommandRequest 180) answers `StandbyGrantDraftResult { grant }` (CommandOk 80) with the
+  group, the next serial and the hub's time; the window or `agora hub standby` fills `signer_device_id` and signs. `StandbyGrantSet
+  { grant }` (CommandRequest 181) is checked (shape, this group, a machine with a node certificate of this hub that is not revoked, the
+  next serial, a signature by one of the owner's own devices that is not revoked) and answered ok; refusals: `hub.standby_invalid`
+  (`field`), `hub.standby_untrusted` (`device_id`), `hub.standby_stale` (`serial`), `hub.standby_unknown_machine` (`node_id`),
+  `hub.standby_other_group`, `auth.forbidden` for anyone but the owner. A taken grant is one event of the hub's log, `StandbyGrantChanged`
+  (Event 120, the owner's full windows only; one append, so a grant is taken entirely or not at all, and an export and a takeover carry
+  it): the hub's view rebuilt from the log is the only place it is kept, shown in the owner's snapshot as `NodeSnapshot.standby_grant` (25), and audited as `standby.allow[device=D]` or
+  `standby.withdraw[device=D]` with the machine as the row's node (a refused set: `standby.set` with its code).
+- **In force.** A taken grant lets its machine keep a copy only while it allows, its signer is still one of the owner's own devices that
+  is not revoked, and the machine has held a node certificate of this hub without a gap since the hub took it (its event's time):
+  removing or revoking the signing device ends its grants, and so does revoking the machine (enrolled again under the same name it needs
+  a new grant; a certificate renewal, ADR-0085, overlaps the old one and leaves no gap). The owner allows the machine again from a device
+  they hold. The replication server (step 4) checks this each time it serves the standby and stops
+  serving one whose grant is no longer in force; the standby then deletes its copy, as on a withdrawal.
+- **`agora hub standby allow|withdraw MACHINE | list`.** On the hub's machine: asks the running hub as its owner (the hub folder's
+  token), signs with this machine's terminal key (`tui-device.p8`, which must be one of the owner's devices); `list` reads the kept
+  grants and says whether each is in force.
+
 ### Pairing (ADR-0065)
 
 The hub answers these messages (`schema/agora/v1/pairing.proto`, `docs/specs/pairing.md` is the design and section 12 says how the hub core

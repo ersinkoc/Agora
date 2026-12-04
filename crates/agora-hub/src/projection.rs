@@ -350,6 +350,9 @@ pub struct View {
     /// ADR-0086 step 2: the hub record in force (the hub's last `HubRecordPublished`). The owner's full snapshot only; a member's cut
     /// never copies it.
     pub hub_record: Option<agora_protocol::v1::HubRecord>,
+    /// ADR-0086 Amendment B (t-947): each machine's standby grant or withdrawal as the hub took it (its last `StandbyGrantChanged`, and
+    /// that event's time), by node id: the only place a grant is kept. The owner's full snapshot only.
+    pub standby_grants: BTreeMap<String, crate::standby::Kept>,
     /// t-606: the pending sign-ins, keyed `<node>/<agent>`: the node's announcement, as it said it (at most
     /// [`SIGN_INS_PER_NODE`] per node). The owner's only ([`Self::sign_ins`] is read for an owner's snapshot alone).
     pub(crate) sign_ins: BTreeMap<String, agora_protocol::v1::AgentSignInRequired>,
@@ -630,6 +633,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::NodeLink(_) => return Err("node_link"),
         // ADR-0086 step 2: the hub record is the hub's own fact (signed by the owner, kept by the hub).
         Body::HubRecordPublished(_) => return Err("hub_record_published"),
+        // ADR-0086 Amendment B: a standby grant is the hub's own fact (signed by the owner, checked and kept by the hub).
+        Body::StandbyGrantChanged(_) => return Err("standby_grant_changed"),
         Body::NodeCapabilitiesChanged(_) => return Err("node_capabilities_changed"),
         Body::TaskHandoffDeliveryChanged(_) => return Err("task_handoff_delivery_changed"),
         Body::TaskReviewChanged(_) => return Err("task_review_changed"),
@@ -1647,6 +1652,15 @@ impl View {
             Body::HubRecordPublished(e) => {
                 if producer == crate::ca::RESERVED_HUB_ID {
                     self.hub_record = e.record.clone();
+                }
+            }
+            // ADR-0086 Amendment B: the machine's grant as the hub took it; only the hub writes it (`named_node`).
+            Body::StandbyGrantChanged(e) => {
+                if let Some(g) = e.grant.as_ref().filter(|_| producer == crate::ca::RESERVED_HUB_ID) {
+                    self.standby_grants.insert(
+                        g.node_id.clone(),
+                        crate::standby::Kept { grant: g.clone(), taken_at_ms: ev.at_ms },
+                    );
                 }
             }
             Body::AgentSignInRequired(e) => {

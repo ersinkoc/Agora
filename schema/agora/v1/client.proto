@@ -62,6 +62,9 @@ message NodeSnapshot {
   // that is not one of theirs is kept as nothing).
   string update_auto = 23;
   string update_auto_off = 24;
+  // ADR-0086 Amendment B (t-947): the machine's standby grant or withdrawal the hub keeps (the newest); the owner's full snapshot only,
+  // never set for anyone else.
+  StandbyGrant standby_grant = 25;
 }
 
 message CheckoutSnapshot {

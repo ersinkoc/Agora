@@ -217,6 +217,13 @@ pub enum ErrorCode {
     HubTakeoverNotOwner,
     HubTakeoverOtherGroup,
     HubTakeoverServing,
+    // ADR-0086 Amendment B (t-947): a standby grant that is malformed, not signed by one of the owner's own devices (not revoked), not the
+    // next serial for its machine, for a machine this hub has not enrolled (or has revoked), or of another installation.
+    HubStandbyInvalid,
+    HubStandbyUntrusted,
+    HubStandbyStale,
+    HubStandbyUnknownMachine,
+    HubStandbyOtherGroup,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -395,6 +402,11 @@ impl ErrorCode {
         ErrorCode::HubTakeoverNotOwner,
         ErrorCode::HubTakeoverOtherGroup,
         ErrorCode::HubTakeoverServing,
+        ErrorCode::HubStandbyInvalid,
+        ErrorCode::HubStandbyUntrusted,
+        ErrorCode::HubStandbyStale,
+        ErrorCode::HubStandbyUnknownMachine,
+        ErrorCode::HubStandbyOtherGroup,
         ErrorCode::Internal,
     ];
 
@@ -570,6 +582,11 @@ impl ErrorCode {
             ErrorCode::HubTakeoverNotOwner => "hub.takeover_not_owner",
             ErrorCode::HubTakeoverOtherGroup => "hub.takeover_other_group",
             ErrorCode::HubTakeoverServing => "hub.takeover_serving",
+            ErrorCode::HubStandbyInvalid => "hub.standby_invalid",
+            ErrorCode::HubStandbyUntrusted => "hub.standby_untrusted",
+            ErrorCode::HubStandbyStale => "hub.standby_stale",
+            ErrorCode::HubStandbyUnknownMachine => "hub.standby_unknown_machine",
+            ErrorCode::HubStandbyOtherGroup => "hub.standby_other_group",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -758,6 +775,12 @@ impl ErrorCode {
             ErrorCode::HubTakeoverNotOwner => &["device_id"],
             ErrorCode::HubTakeoverOtherGroup => &[],
             ErrorCode::HubTakeoverServing => &[],
+            // ADR-0086 Amendment B (t-947).
+            ErrorCode::HubStandbyInvalid => &["field"],
+            ErrorCode::HubStandbyUntrusted => &["device_id"],
+            ErrorCode::HubStandbyStale => &["serial"],
+            ErrorCode::HubStandbyUnknownMachine => &["node_id"],
+            ErrorCode::HubStandbyOtherGroup => &[],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

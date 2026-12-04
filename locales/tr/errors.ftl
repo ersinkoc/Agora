@@ -223,6 +223,11 @@ hub-takeover_no_record = Bu dışa aktarmada henüz hub kaydı yok, devralınaca
 hub-takeover_not_owner = Bu makinenin terminal anahtarı ({ $device_id }) sahibin cihazlarından biri değil, bu yüzden devralmayı imzalayamaz. Önce bu makinede "agora node trust" ile güvenilir ve sahibin olarak işaretleyin. Hiçbir şey değişmedi.
 hub-takeover_other_group = Bu makine, o dışa aktarmadakinden başka bir Agora'ya katılmış. Hiçbir şey değişmedi.
 hub-takeover_serving = Bu makinenin hub klasöründen zaten bir hub çalışıyor. Hiçbir şey değişmedi.
+hub-standby_invalid = O yedek hub izni düzgün biçimde değil ({ $field }). Hiçbir şey değiştirilmedi.
+hub-standby_untrusted = O yedek hub izni, sahibin hâlâ güvenilen cihazlarından biriyle imzalanmamış ({ $device_id }). Hiçbir şey değiştirilmedi.
+hub-standby_stale = O yedek hub izni eskimiş: o zamandan beri başka bir izin verildi ya da geri alındı (sıradaki { $serial } numaralı). Yeniden hazırlayın.
+hub-standby_unknown_machine = { $node_id } makinesi bu Agora'nın bir makinesi değil (ya da kaldırılmış), bu yüzden yedek kopya tutamaz.
+hub-standby_other_group = O yedek hub izni başka bir Agora için. Hiçbir şey değiştirilmedi.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

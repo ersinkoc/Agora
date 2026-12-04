@@ -96,6 +96,12 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0086 Amendment B (t-947): the standby grant, the owner's to draft and set; the hub answers it itself.
+    if let Some(resp) = standby_command(hub, who, &req) {
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0086 step 2 (M3.9): the hub record, the owner's to draft and publish; a window never offers one to a machine.
     if let Some(resp) = hub_record_command(hub, who, &req) {
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
@@ -788,7 +794,65 @@ where
     Ok(())
 }
 
-/// ADR-0086 step 2: what only the owner's full window gets of the stream: the hub record, which names internal addresses.
+/// ADR-0086 step 2: what only the owner's full window gets of the stream: the hub record, which names internal addresses, and (ADR-0086
+/// Amendment B) a standby grant, which says which machine may take over.
 pub(super) fn owner_window_only(event: &v1::Event) -> bool {
-    matches!(event.body, Some(v1::event::Body::HubRecordPublished(_)))
+    matches!(
+        event.body,
+        Some(v1::event::Body::HubRecordPublished(_) | v1::event::Body::StandbyGrantChanged(_))
+    )
+}
+
+/// ADR-0086 Amendment B (t-947): `StandbyGrantDraft` and `StandbyGrantSet`, answered by the hub for the owner of the whole hub only (a
+/// member, a viewer and a scoped owner are refused, and so is a request aimed at a machine). A set that is refused is audited too.
+pub(crate) fn standby_command(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<v1::CommandResponse> {
+    use command_request::Command as C;
+    if !matches!(
+        req.command,
+        Some(C::StandbyGrantDraft(_) | C::StandbyGrantSet(_))
+    ) {
+        return None;
+    }
+    let owner = who.role == crate::users::Role::Owner && who.projects.is_none();
+    let now = now_ms();
+    let result = if !req.target_node.is_empty() {
+        Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"))
+    } else if !owner {
+        Err(Error::new(ErrorCode::AuthForbidden).with("action", command_name(req).as_str()))
+    } else {
+        match &req.command {
+            Some(C::StandbyGrantDraft(d)) => {
+                hub.standby_draft(&d.node_id, d.allowed, now).map(|grant| {
+                    command_ok::Result::StandbyGrantDraft(v1::StandbyGrantDraftResult {
+                        grant: Some(grant),
+                    })
+                })
+            }
+            Some(C::StandbyGrantSet(s)) => match s.grant.as_ref() {
+                Some(g) => hub
+                    .standby_set(g, &who.user, &who.session, now)
+                    .map(|()| command_ok::Result::Empty(v1::Empty {})),
+                None => Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "grant")),
+            },
+            _ => return None,
+        }
+    };
+    if matches!(req.command, Some(C::StandbyGrantSet(_))) {
+        if let Err(e) = &result {
+            audit(hub, who, "standby.set", "", e.code.as_str());
+        }
+    }
+    Some(match result {
+        Ok(ok) => v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(command_response::Result::Ok(v1::CommandOk {
+                result: Some(ok),
+            })),
+        },
+        Err(e) => error_response(&req.request_id, &e),
+    })
 }

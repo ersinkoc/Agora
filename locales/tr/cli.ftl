@@ -35,6 +35,7 @@ cli-usage =
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
       agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
+      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install AD [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DİZİN]
@@ -396,6 +397,15 @@ cli-audit-chain-unlinked-fails = Böyle satırlar varken denetim başarısız ol
 cli-audit-chain-io = Hub'ın veritabanı okunamadı (yok, kilitli ya da bozuk), bu yüzden hiçbir şey denetlenmedi.
 cli-audit-chain-break-table = Denetim zinciri bu hub'ın veritabanından silinmiş: şeması zinciri içeriyor ama tablo yok.
 cli-audit-chain-break-malformed = Denetim zinciri { $seq }. halkada kopuk: halka okunamıyor (yanlış türde bir değer).
+# ADR-0086 Ek B (t-947): `agora hub standby`, sahibin bir makineye hub'ın yedek kopyasını tutma izni.
+cli-standby-no-hub = Burada sorulacak çalışan bir hub yok ({ $dir } içinde token ya da CA yok). Bunu hub'ın makinesinde çalıştırın.
+cli-standby-no-key = Bu makinenin terminal anahtarı yok (tui-device.p8). Bu makineden sahip olarak bir kez `agora tui` ile oturum açın, sonra yeniden deneyin.
+cli-standby-allowed = { $machine } artık hub'ın yedek kopyasını tutabilir ({ $serial } numaralı izin).
+cli-standby-withdrawn = { $machine } artık yedek kopya tutamaz ({ $serial } numaralı izin); kopyasını siler.
+cli-standby-none = Hiçbir makineye yedek kopya tutma izni verilmedi.
+cli-standby-line-allowed = { $machine }: izinli ({ $serial } numara, { $device } imzaladı)
+cli-standby-line-ended = { $machine }: izinli ama artık geçerli değil ({ $serial } numara, { $device } imzaladı; o cihaz ya da makine sonradan kaldırıldı). Yeniden izin verin.
+cli-standby-line-withdrawn = { $machine }: geri alındı ({ $serial } numara, { $device })
 cli-hub-not-here = Bu makine hub çalıştırmıyor ({ $dir } yok), bu yüzden burada gösterecek bir şey yok. Bu komutu hub'ı çalıştıran makinede çalıştırın ya da pencereyi açın.
 cli-hub-fingerprint = Hub sertifika yetkilisinin (CA) parmak izi (SHA-256): { $fingerprint }
 # ADR-0086 adım 2: `agora hub record`, bu hub'da yürürlükteki hub kaydı.

@@ -31,6 +31,8 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
 /// that no node offers (only the hub or clients use it) is not covered by that check: give it a test of its own.
 const HUB_CAPABILITIES: &[&str] = &[
+    // ADR-0086 Amendment B (t-947): the owner's standby grants (`StandbyGrantDraft`, `StandbyGrantSet`).
+    agora_protocol::handshake::HUB_STANDBY_V1,
     "terminal.raw",
     "workspace.directory",
     "directory.list",

@@ -185,6 +185,7 @@ mod mcplaunch;
 mod meshbridge;
 mod orchestrate;
 mod paircmd;
+mod standbycmd;
 mod panelcmd;
 mod plugincmd;
 mod pluginkit;
@@ -685,7 +686,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         // The commands that create the hub folder themselves (`code`, `login`, `user`, `prices`, `ssh`, `notify`, `backup`,
         // `restore`) are not listed.
         ["hub", "fingerprint" | "audit" | "devices" | "machines" | "fleet" | "remote-helpers"
-        | "task-review" | "themes" | "plugin" | "plugins" | "token"]
+        | "task-review" | "themes" | "plugin" | "plugins" | "token" | "standby"]
             if !hubcli::hub_dir(opts).is_dir() =>
         {
             Box::new(hubcli::not_here)
@@ -703,6 +704,7 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["hub", "releases"] => Box::new(releasescmd::hub_releases),
         ["hub", "metrics-token"] => Box::new(hubcli::hub_metrics_token),
         ["hub", "audit"] => Box::new(hubcli::hub_audit),
+        ["hub", "standby"] => Box::new(standbycmd::hub_standby),
         ["hub", "devices"] => Box::new(hubcli::hub_devices),
         ["hub", "machines"] => Box::new(hubcli::hub_machines),
         ["hub", "ssh"] => Box::new(hubcli::hub_ssh),

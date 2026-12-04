@@ -1,0 +1,9 @@
+{
+  "groupId": "x",
+  "nodeId": "x",
+  "allowed": true,
+  "serial": "1",
+  "issuedAtMs": "1",
+  "signerDeviceId": "x",
+  "signature": "AQID"
+}

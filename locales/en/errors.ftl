@@ -219,6 +219,11 @@ hub-takeover_no_record = That export has no hub record yet, so there is nothing 
 hub-takeover_not_owner = This machine's terminal key ({ $device_id }) is not one of the owner's devices, so it cannot sign a takeover. Trust it and mark it as the owner's with "agora node trust" on this machine first. Nothing was changed.
 hub-takeover_other_group = This machine joined another Agora than the one in that export. Nothing was changed.
 hub-takeover_serving = A hub already runs from this machine's hub folder. Nothing was changed.
+hub-standby_invalid = That standby permission is not well formed ({ $field }). Nothing was changed.
+hub-standby_untrusted = That standby permission is not signed by one of the owner's own devices that is still trusted ({ $device_id }). Nothing was changed.
+hub-standby_stale = That standby permission is out of date: another one was given or withdrawn since (the next is number { $serial }). Prepare it again.
+hub-standby_unknown_machine = Machine { $node_id } is not a machine of this Agora (or it was removed), so it cannot keep a standby copy.
+hub-standby_other_group = That standby permission is for another Agora. Nothing was changed.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.

@@ -104,6 +104,9 @@ message Event {
     // ADR-0125 Amendment A: the authenticated node is the local board writer.
     LocalTaskBoardChanged local_task_board_changed = 117;
     TaskAnchorChanged task_anchor_changed = 118; // ADR-0095, hub only.
+    // ADR-0086 Amendment B (t-947): the owner gave or withdrew a machine's standby grant (producer `hub`); the owner's full windows only.
+    // 119 is reserved for ADR-0148.
+    StandbyGrantChanged standby_grant_changed = 120;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -766,6 +769,12 @@ enum SignInOutcome {
   SIGN_IN_OUTCOME_FAILED = 2;          // the method failed (the sign-in program did not exit 0, the agent refused) or the start then failed
   SIGN_IN_OUTCOME_EXPIRED = 3;         // nobody signed it in in time, or newer pending sign-ins pushed it out
   SIGN_IN_OUTCOME_STILL_REQUIRED = 4;  // signed in, yet the agent asked again: a new `AgentSignInRequired` follows (one start per choice)
+}
+
+// ADR-0086 Amendment B (t-947): a machine's standby grant or withdrawal as the hub took it (checked, the next serial for the machine). Sent to
+// the owner's full window only.
+message StandbyGrantChanged {
+  StandbyGrant grant = 1;
 }
 
 // ADR-0086 step 2 (M3.9): the hub record now in force. Sent to the owner's full window only (its addresses are internal facts).

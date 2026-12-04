@@ -551,6 +551,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         // ADR-0086 step 2 (M3.9): the window's draft and publish are the hub's; the offer is answered once the node keeps a record.
         Cmd::HubRecordDraft(_) => "hub.record_draft",
         Cmd::HubRecordPublish(_) => "hub.record_publish",
+        Cmd::StandbyGrantDraft(_) => "hub.standby_grant_draft",
+        Cmd::StandbyGrantSet(_) => "hub.standby_grant_set",
         Cmd::HubRecordOffer(_) => "hub.record_offer",
     }
 }

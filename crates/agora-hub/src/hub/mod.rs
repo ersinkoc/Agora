@@ -1063,6 +1063,96 @@ impl Hub {
         )
     }
 
+    /// ADR-0086 Amendment B (t-947): the standby grant this hub would take next for `node_id`, for the owner's device to sign: refused
+    /// for a machine this hub has not enrolled (or has revoked), and when no serial is left.
+    pub fn standby_draft(
+        &self,
+        node_id: &str,
+        allowed: bool,
+        now_ms: u64,
+    ) -> Result<agora_protocol::v1::StandbyGrant, agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "hub-standby");
+        if !crate::standby::enrolled(&self.store, node_id).map_err(internal)? {
+            return Err(Error::new(ErrorCode::HubStandbyUnknownMachine).with("node_id", node_id));
+        }
+        let group = self.group_id().map_err(internal)?;
+        let last = self.standby_kept(node_id).map(|k| k.grant);
+        crate::standby::draft(&group, node_id, allowed, last.as_ref(), now_ms)
+    }
+
+    /// ADR-0086 Amendment B (t-947): takes a signed standby grant or withdrawal ([`crate::standby::check`]): one event of the hub's log
+    /// (`StandbyGrantChanged`), so the grant is taken entirely or not at all, then an audit row `standby.allow[device=D]` or
+    /// `standby.withdraw[device=D]` for the machine. Under the hub's lock, so two grants of the same serial never both pass.
+    pub fn standby_set(
+        &self,
+        g: &agora_protocol::v1::StandbyGrant,
+        who: &str,
+        session: &str,
+        now_ms: u64,
+    ) -> Result<(), agora_protocol::Error> {
+        use agora_protocol::{Error, ErrorCode};
+        let internal = |_| Error::new(ErrorCode::Internal).with("incident_id", "hub-standby");
+        let mut one = self.lock();
+        let group = self.group_id().map_err(internal)?;
+        let enrolled = crate::standby::enrolled(&self.store, &g.node_id).map_err(internal)?;
+        let last = one
+            .view
+            .standby_grants
+            .get(&g.node_id)
+            .map(|k| k.grant.clone());
+        let key = self.owner_device_key(&g.signer_device_id);
+        crate::standby::check(g, &group, enrolled, last.as_ref(), key.as_deref())?;
+        // The one write: the event, which the view (and so the owner's windows, an export, a standby later) takes the grant from. Not
+        // applied (a store error, or the hub's own numbering refused) means not taken, and nothing is audited as taken.
+        self.write_unrecorded(&mut one).map_err(internal)?;
+        let applied = self
+            .write(
+                &mut one,
+                Body::StandbyGrantChanged(agora_protocol::v1::StandbyGrantChanged {
+                    grant: Some(g.clone()),
+                }),
+                now_ms,
+            )
+            .map_err(internal)?;
+        if !applied {
+            return Err(Error::new(ErrorCode::Internal).with("incident_id", "hub-standby"));
+        }
+        drop(one);
+        // The machine as the row's node, the signing device in the action (checked: plain, at most 128 bytes), as a takeover's row names
+        // its epoch.
+        let action = format!(
+            "standby.{}[device={}]",
+            if g.allowed { "allow" } else { "withdraw" },
+            g.signer_device_id
+        );
+        let _ = crate::audit::Audit::new(&self.store)
+            .record_in(session, now_ms, who, &action, &g.node_id, "ok");
+        Ok(())
+    }
+
+    /// ADR-0086 Amendment B (t-947): the grant the hub took last for `node_id` (from its log), if any.
+    pub fn standby_kept(&self, node_id: &str) -> Option<crate::standby::Kept> {
+        self.lock().view.standby_grants.get(node_id).cloned()
+    }
+
+    /// ADR-0086 Amendment B (t-947): every machine's taken grant (the newest grant or withdrawal of each).
+    pub fn standby_grants(&self) -> Vec<crate::standby::Kept> {
+        self.lock().view.standby_grants.values().cloned().collect()
+    }
+
+    /// ADR-0086 Amendment B (t-947): whether `node_id` may keep a standby copy at `now_ms` ([`crate::standby::in_force`]): a taken grant
+    /// that allows, signed by one of the owner's own devices that is still not revoked, and the machine's certificates covering every
+    /// moment since the hub took it.
+    pub fn standby_in_force(&self, node_id: &str, now_ms: u64) -> bool {
+        let Some(k) = self.standby_kept(node_id) else {
+            return false;
+        };
+        let certificates = crate::standby::certificates(&self.store, node_id).unwrap_or_default();
+        let key = self.owner_device_key(&k.grant.signer_device_id);
+        crate::standby::in_force(&k, key.as_deref(), &certificates, now_ms)
+    }
+
     /// ADR-0086 step 2: machine `peer` said it follows a newer epoch than this hub's. That is its claim, which the hub cannot check, so it
     /// is written as such (settings `hub.newer_epoch_claim`, `<epoch> <node>`, and an audit row `hub.newer_epoch_claimed[epoch=N]`
     /// naming the machine), and only when the machine or the epoch differs from the last one written: a machine that keeps dialling

@@ -185,6 +185,11 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `hub.takeover_not_owner` | `device_id` | ADR-0086 step 3: this machine's terminal key is not one of the owner's devices: not trusted and owner-marked on this machine, or not the owner's (or revoked) in the export |
 | `hub.takeover_other_group` | | ADR-0086 step 3: this machine joined another installation than the export's (another group id or pinned CA) |
 | `hub.takeover_serving` | | ADR-0086 step 3: a hub already serves from this machine's hub folder |
+| `hub.standby_invalid` | `field` | ADR-0086 Amendment B (t-947): a `StandbyGrantSet` whose grant is not well formed: the `field` named (`group_id`, `node_id`, `signer_device_id`, `signature`). Nothing changes. |
+| `hub.standby_untrusted` | `device_id` | ADR-0086 Amendment B: the grant's signer is not one of the hub owner's own devices that is not revoked, or its signature does not verify. Nothing changes. |
+| `hub.standby_stale` | `serial` | ADR-0086 Amendment B: the grant's serial is not the next one for its machine (`serial`, one more than the last grant or withdrawal): another was taken since, or an old one is replayed. Draft it again. |
+| `hub.standby_unknown_machine` | `node_id` | ADR-0086 Amendment B: the machine has no certificate of this hub that is not revoked (never enrolled, or removed). |
+| `hub.standby_other_group` | | ADR-0086 Amendment B: the grant names another installation's `group_id`. |
 | `internal` | `incident_id` | Unexpected failure; details only in logs |
 
 ### Command-line codes (ADR-0067 rung 3)

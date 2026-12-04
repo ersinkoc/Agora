@@ -35,6 +35,7 @@ cli-usage =
       agora hub plugin add FILE|list|remove ID [--hub-dir DIR]
       agora hub audit export [--since MS] [--who ID] [--hub-dir DIR]
       agora hub audit verify [SEQ:HEX] [--allow-unlinked] [--hub-dir DIR]
+      agora hub standby allow|withdraw MACHINE | list [--hub-dir DIR]
       agora hub metrics-token create NAME [--expires DAYS] | list | revoke NAME [--hub-dir DIR]
       agora hub ssh install NAME [--yes] [--unsigned] [--release-url URL] [--hub-dir DIR]
       agora hub login [--hub-dir DIR]
@@ -404,6 +405,15 @@ cli-audit-chain-unlinked-fails = The check fails while such rows are there. Duri
 cli-audit-chain-io = The hub's database could not be read (it is missing, locked or damaged), so nothing was checked.
 cli-audit-chain-break-table = The audit chain was removed from this hub's database: its schema has the chain, but the table is gone.
 cli-audit-chain-break-malformed = The audit chain is broken at link { $seq }: the link cannot be read (a value of the wrong kind).
+# ADR-0086 Amendment B (t-947): `agora hub standby`, the owner's permission for a machine to keep a standby copy of the hub.
+cli-standby-no-hub = No running hub here to ask (no token or CA in { $dir }). Run this on the hub's machine.
+cli-standby-no-key = This machine has no terminal key (tui-device.p8). Sign in once with `agora tui` from this machine as the owner, then try again.
+cli-standby-allowed = { $machine } may now keep a standby copy of the hub (permission number { $serial }).
+cli-standby-withdrawn = { $machine } may no longer keep a standby copy (permission number { $serial }); it deletes its copy.
+cli-standby-none = No machine has been allowed to keep a standby copy.
+cli-standby-line-allowed = { $machine }: allowed (number { $serial }, signed by { $device })
+cli-standby-line-ended = { $machine }: allowed, but no longer in force (number { $serial }, signed by { $device }, a device or machine since removed). Allow it again.
+cli-standby-line-withdrawn = { $machine }: withdrawn (number { $serial }, by { $device })
 cli-hub-not-here = This machine does not run the hub (there is no { $dir }), so there is nothing to show here. Run this command on the machine that runs the hub, or open the window.
 cli-hub-fingerprint = The hub CA fingerprint (SHA-256): { $fingerprint }
 # ADR-0086 step 2: `agora hub record`, the hub record in force on this hub.
