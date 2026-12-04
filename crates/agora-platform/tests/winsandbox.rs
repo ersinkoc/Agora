@@ -1231,12 +1231,145 @@ fn a_confined_agent_cannot_end_suspend_or_break_a_process_it_did_not_start() {
     assert!(control.contains("OWN-CHILD-ENDED"), "{control}");
 }
 
-/// Runs `argv` in `dir`, confined by `sandbox` when one is given, and returns what it printed.
-fn run_argv(argv: Vec<String>, dir: &Path, sandbox: Option<Sandbox>) -> String {
+/// Reads only the launched shell's restriction state and well-known group membership (t-1110).
+fn cmd_token_summary(pid: u32) -> std::io::Result<String> {
+    use std::io::{Error, ErrorKind};
+    use std::mem::{offset_of, size_of};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, IsTokenRestricted, IsWellKnownSid, TokenRestrictedSids,
+        WinBuiltinUsersSid, WinRestrictedCodeSid, WinWorldSid, SID_AND_ATTRIBUTES, TOKEN_GROUPS,
+        TOKEN_QUERY,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: the caller keeps the launched PTY alive. The returned process handle is query-only.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: OpenProcess returned a new, non-null handle owned by this function.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut token = null_mut();
+    // SAFETY: process is live here and token is a writable out parameter.
+    if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(Error::last_os_error());
+    }
+    // SAFETY: OpenProcessToken succeeded and returned a new handle.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let raw = token.as_raw_handle();
+    let mut needed = 0;
+    // SAFETY: documented size query; the only out parameter is writable.
+    unsafe { GetTokenInformation(raw, TokenRestrictedSids, null_mut(), 0, &mut needed) };
+    if needed == 0 {
+        return Err(Error::last_os_error());
+    }
+    let mut storage = vec![0usize; (needed as usize).div_ceil(size_of::<usize>())];
+    // SAFETY: storage is pointer-aligned and holds at least the requested number of bytes.
+    if unsafe {
+        GetTokenInformation(
+            raw,
+            TokenRestrictedSids,
+            storage.as_mut_ptr().cast(),
+            needed,
+            &mut needed,
+        )
+    } == 0
+    {
+        return Err(Error::last_os_error());
+    }
+    let bytes = needed as usize;
+    if bytes < size_of::<u32>() || bytes > storage.len() * size_of::<usize>() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid token group length",
+        ));
+    }
+    // SAFETY: the returned TOKEN_GROUPS begins with GroupCount and we checked that it includes it.
+    let count = unsafe { storage.as_ptr().cast::<u32>().read() } as usize;
+    let offset = offset_of!(TOKEN_GROUPS, Groups);
+    if count > bytes.saturating_sub(offset) / size_of::<SID_AND_ATTRIBUTES>() {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "invalid token group count",
+        ));
+    }
+    let groups: &[SID_AND_ATTRIBUTES] = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: the group array is aligned within TOKEN_GROUPS and the count fits the returned buffer.
+        unsafe {
+            std::slice::from_raw_parts(storage.as_ptr().cast::<u8>().add(offset).cast(), count)
+        }
+    };
+    let has_group = |kind| {
+        // SAFETY: Windows supplied each SID, which remains valid as long as storage is alive.
+        groups
+            .iter()
+            .any(|entry| unsafe { IsWellKnownSid(entry.Sid, kind) != 0 })
+    };
+    // SAFETY: raw is the query handle still owned by token.
+    let restricted = unsafe { IsTokenRestricted(raw) != 0 };
+    Ok(format!(
+        "restricted={restricted} count={count} everyone={} users={} restricted_code={}",
+        has_group(WinWorldSid),
+        has_group(WinBuiltinUsersSid),
+        has_group(WinRestrictedCodeSid),
+    ))
+}
+
+/// Observe the same CMD launch path as the registry check, using two idle shells and no registry access.
+#[test]
+fn confined_cmd_has_expected_restricting_groups() {
+    enable();
+    let work = scratch("cmd-token");
+    let sample = |sandbox| {
+        // Keep CMD alive until the parent has queried its token. /D skips shell AutoRun commands.
+        let mut cfg = PtyConfig::new(vec!["cmd.exe".into(), "/d".into(), "/q".into()]);
+        cfg.cwd = Some(work.clone());
+        cfg.sandbox = sandbox;
+        let mut pty = spawn(&cfg)?;
+        let summary = cmd_token_summary(pty.pid());
+        pty.kill()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pty.try_wait()?.is_none() {
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "test CMD did not exit after termination",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        summary
+    };
+    let normal = sample(None);
+    let confined = sample(Some(Sandbox {
+        write: vec![work.clone()],
+        ..Default::default()
+    }));
+    let _ = std::fs::remove_dir_all(&work);
+    assert_eq!(
+        normal.unwrap(),
+        "restricted=false count=0 everyone=false users=false restricted_code=false"
+    );
+    assert_eq!(
+        confined.unwrap(),
+        "restricted=true count=3 everyone=true users=true restricted_code=false"
+    );
+}
+
+/// Runs `argv` in `dir`, confined by `sandbox` when given, and returns its output and token context.
+fn run_argv(argv: Vec<String>, dir: &Path, sandbox: Option<Sandbox>) -> (String, String) {
     let mut cfg = PtyConfig::new(argv);
     cfg.cwd = Some(dir.to_path_buf());
     cfg.sandbox = sandbox;
     let pty = spawn(&cfg).unwrap();
+    let token =
+        cmd_token_summary(pty.pid()).unwrap_or_else(|error| format!("unavailable ({error})"));
     let mut out = Vec::new();
     let end = Instant::now() + Duration::from_secs(60);
     while Instant::now() < end {
@@ -1247,7 +1380,7 @@ fn run_argv(argv: Vec<String>, dir: &Path, sandbox: Option<Sandbox>) -> String {
         }
     }
     drop(pty);
-    String::from_utf8_lossy(&out).into_owned()
+    (String::from_utf8_lossy(&out).into_owned(), token)
 }
 
 /// t-817 (b): a confined agent reads no key of the user's registry hive (`HKCU`, which grants the user and `RESTRICTED`, not the
@@ -1276,7 +1409,7 @@ fn a_confined_agent_reads_no_key_of_the_users_registry() {
             script.display().to_string(),
         ]
     };
-    let confined = run_argv(
+    let (confined, confined_token) = run_argv(
         argv(),
         &work,
         Some(Sandbox {
@@ -1285,20 +1418,21 @@ fn a_confined_agent_reads_no_key_of_the_users_registry() {
             ..Default::default()
         }),
     );
-    let control = run_argv(argv(), &work, None);
+    let (control, control_token) = run_argv(argv(), &work, None);
+    let tokens = format!("confined CMD token: {confined_token}\nnormal CMD token: {control_token}");
     let _ = std::fs::remove_dir_all(&root);
     for key in ["SOFTWARE", "ENVIRONMENT", "CONTROLPANEL"] {
         assert!(
             confined.contains(&format!("HKCU-{key}-REFUSED")),
-            "{key}: {confined}"
+            "{key}: {confined}\n{tokens}"
         );
         assert!(
             control.contains(&format!("HKCU-{key}-READ")),
-            "{key}: {control}"
+            "{key}: {control}\n{tokens}"
         );
     }
-    assert!(confined.contains("HKLM-READ"), "{confined}");
-    assert!(control.contains("HKLM-READ"), "{control}");
+    assert!(confined.contains("HKLM-READ"), "{confined}\n{tokens}");
+    assert!(control.contains("HKLM-READ"), "{control}\n{tokens}");
 }
 
 /// The probe of `a_confined_agent_takes_no_session_name_and_its_programs_start`, run inside an agent; on its own it does nothing. It
