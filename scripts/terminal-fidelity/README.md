@@ -12,3 +12,8 @@ cd ../.. && PW_DIR=<dir with node_modules/playwright-core> LAB_PORT=5231 node sc
 
 `CHROME=<path>` picks the browser; it needs `python3` for the PTY. The script exits non-zero when a check fails. It is not part of
 CI (it needs a browser).
+
+The checks use the Linux and Windows keys (Ctrl+Shift+C and V, Alt+drag). On a Mac, Chrome reports a Mac platform, so the window takes
+the Mac keys and the selection checks fail, and headless Chrome does not turn Ctrl+Shift+V into a paste. To run it there, give the page a
+Linux platform (an init script setting `Navigator.prototype.platform` to `Linux x86_64`) and dispatch the clipboard's text as a `paste`
+event on `.xterm-helper-textarea` instead of pressing Ctrl+Shift+V (t-1160).
