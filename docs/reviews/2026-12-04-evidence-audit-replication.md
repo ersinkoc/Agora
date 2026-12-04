@@ -55,4 +55,21 @@ The proofs are a crate of their own in `.temp_files/prove_F2400_producers_ahead/
 - **Numbers are only raised.** `append_replica` and `repair_producers` only raise a producer's number. That is also why F2400's excess
   number is never taken back.
 
+## Fixes verified
+
+Checked by agent-182 on a clean export of `main` at 6a1da7523. Each fix was run green as on `main`, then red with only its own lines
+taken back. The tests the fixes added were left in place for the red run.
+
+| Finding | Fix | Green | Red without the fix |
+|---|---|---|---|
+| F2400 | dd714b227, agora-86 | The proof no longer reproduces it (3 runs) and the new test passes | The new test fails: the copy held a number past its events |
+| F2401 (i) | 057f6a487, agora-86 | A new proof for the chain case (`f2401c`): the hub before the restore and the restored hub each wrote audit rows after the export. The copy refuses the restored hub's first link past its own (`chain`) and keeps its chain (2 runs) | `f2401c` reproduces it: the diverged link is kept. Both new chain tests fail |
+| F2401 (ii) | Not built | `f2401` still reproduces it, as expected. That case is the restored hub writing only events, and its fix waits for ADR-0086 Amendment D (Proposed, 7c8fa8e0f) | — |
+| F2402 | b420795d1, agent-169 | The sign-out is answered after the 2 s wait, with one `standby.not_replicated` row (2 runs) | Seen in the audit itself: answered in 0.5 ms, no row |
+| F2403 interim | 495c64263, agora-86 | The proof's inputs are unchanged: head file 1, copy at 3, hub at 7. The lag is now at least 0 as of the head's time, never "0 behind". `--yes` refuses it without `--accept-unknown-lag` (unit tests and `hub_takeover_standby`) | `hub_takeover_standby` fails when that refusal is taken out |
+| F2403 (a) | Not built | Waits for ADR-0086 Amendment D | — |
+| (CI 47345581791) | 8ea0abaf1, agora-86 | A refused or withdrawn standby leaves no copy file, and does not say it keeps a copy it does not hold (`standby_copy`, `hub_standby_replica`) | With the old `Copy::open`, an empty copy comes back after the withdrawal, and every later refusal says "The copy is kept" |
+
+No new finding.
+
 The evidence (commands, outputs, the gate of each proof) is in `.temp_files/ledger_replication-adr0086b.md` on blackview.
