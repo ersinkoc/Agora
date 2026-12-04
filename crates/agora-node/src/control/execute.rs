@@ -237,6 +237,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                     accounts: k.accounts,
                     // ADR-0150: the kind's manifest says how to read its replies.
                     last_reply: k.last_reply,
+                    // ADR-0154: said once this node answers `AgentSessions` (the node's next step).
+                    sessions: false,
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,

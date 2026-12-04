@@ -889,6 +889,7 @@ audit-action-taskanchorconversationread = Bir görevin konuşmasını okudu
 audit-action-agentdefaultlogin = Bir makinenin varsayılan ajan girişine baktı
 # t-946: needs a native read.
 audit-action-agentlastreply = Bir ajanın son yanıtını okudu
+audit-action-agentsessions = Bir ajanın önceki konuşmalarına baktı
 audit-action-standbygrantdraft = Bir yedek hub izni hazırladı
 audit-action-standbygrantset = Bir makinenin hub'ı devralıp alamayacağını değiştirdi
 # ADR-0086 Ek B (t-947): sahibin makine kartında bir makinenin bu Agora'yı devralabilmesine izin vermek.

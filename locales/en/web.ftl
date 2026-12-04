@@ -934,6 +934,7 @@ audit-action-hubrecordoffer = Offered your Agora's address to a machine
 audit-action-taskanchorconversationread = Read a task's conversation
 audit-action-agentdefaultlogin = Looked at a machine's default agent login
 audit-action-agentlastreply = Read an agent's last reply
+audit-action-agentsessions = Looked at an agent's earlier conversations
 audit-action-standbygrantdraft = Prepared a standby permission
 audit-action-standbygrantset = Changed whether a machine may take over the hub
 # ADR-0086 Amendment B (t-947): letting a machine take over this Agora, on the owner's machine card.

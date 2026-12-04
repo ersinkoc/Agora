@@ -700,6 +700,7 @@ pub(super) fn signed_launch(
     )?;
     Some(agora_protocol::v1::AgentLaunch {
         account_id: String::new(),
+        resume_session_id: String::new(),
         path: path.to_string(),
         project_id: project.to_string(),
         kind: kind.to_string(),

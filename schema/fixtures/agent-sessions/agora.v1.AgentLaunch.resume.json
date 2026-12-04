@@ -1,0 +1,7 @@
+{
+  "path": "/home/dev/code/login-fix",
+  "projectId": "id:7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "kind": "codex",
+  "authorization": { "deviceId": "browser-1", "nonce": "00112233445566778899aabbccddeeff", "expiresAtMs": "1700000120000", "signature": "AQID" },
+  "resumeSessionId": "01a2335a-a458-7e32-96fc-14e39da685ba"
+}

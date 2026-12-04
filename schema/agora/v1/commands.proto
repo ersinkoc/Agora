@@ -218,6 +218,8 @@ message CommandRequest {
     // ADR-0153: reviewed input for an exact live run, and its receipt.
     AgentPromptBound agent_prompt_bound = 186;
     AgentPromptBoundStatus agent_prompt_bound_status = 187;
+    // ADR-0154: a kind's earlier sessions in a folder; sent only to a node with the capability `agent.sessions.v1`.
+    AgentSessions agent_sessions = 188;
   }
 }
 
@@ -330,6 +332,7 @@ message CommandOk {
     StandbyGrantDraftResult standby_grant_draft = 80;
     TaskReadResult task_read = 81; // ADR-0148.
     AgentPromptBoundReceipt agent_prompt_bound = 84; // ADR-0153.
+    AgentSessionsResult agent_sessions = 85; // ADR-0154.
   }
 }
 
@@ -1122,6 +1125,10 @@ message AgentKind {
   bool accounts = 9;
   // ADR-0150: the node can answer `AgentLastReply` for an agent of this kind (its manifest has `[reply]`).
   bool last_reply = 10;
+  // (11 is held by ADR-0069 Amendment B.)
+  // ADR-0154: the node can list this kind's earlier sessions (`AgentSessions`, its manifest has `[sessions]`) and start a picked one
+  // (`AgentLaunch.resume_session_id`). Old nodes send false.
+  bool sessions = 12;
 }
 
 // ADR-0066: one `[[launch.setting]]` of a kind, as clients show it. The arguments it adds stay on the node.
@@ -1253,6 +1260,11 @@ message AgentLaunch {
   // account or is refused (`agent.account_unavailable`), never in another; `none` launches with the agent's ordinary configuration even
   // when the node chose an account for the kind. When not empty the authorization signs it too (`directory-action-v5`).
   string account_id = 10;
+  // ADR-0154 (capability `agent.sessions.v1`): empty starts a new session as before; otherwise the id of one of the kind's earlier sessions
+  // in this folder (and account), as `AgentSessions` listed it, started with the kind's resume command. The node refuses an id it does
+  // not list then (`agent.session_not_found`) or one an agent of the node holds (`agent.session_in_use`), and never starts a new session
+  // instead. When not empty the authorization signs it too (`directory-action-v6`).
+  string resume_session_id = 11;
 }
 // ADR-0134 decision 4 (M3.10): the accounts `kind` can launch with on the node, for an owner window. Signed over `directory-action-v1`
 // with the operation `accounts` and the kind (docs/specs/protocol.md); refused for a device the node limits to some projects
@@ -1291,6 +1303,54 @@ message AgentAccount {
 message AgentAccountsResult {
   // At most 64, in the order the node keeps them.
   repeated AgentAccount accounts = 1;
+}
+
+// ADR-0154: the earlier sessions of `kind` that ran in the folder `path`, read by the node from the files the tool keeps them in, for a
+// start window to offer. Signed over `directory-action-v1` with the operation `sessions`, the folder in the path field, the kind, the
+// project empty and both flags `0`; the node checks the folder as for a launch there and refuses a device it limits to some projects
+// (`auth.forbidden {action: sessions}`); the hub refuses it to members and viewers. Answered only in the command result: never an
+// event, a snapshot or an audit row.
+message AgentSessions {
+  string kind = 1;
+  string path = 2;
+  // As `AgentLaunch.account_id`: empty is the account a start naming none would use, `none` the tool's own folder, else that account's.
+  string account_id = 3;
+  DirectoryAuthorization authorization = 4;
+}
+
+// ADR-0154 decision 5: whether an agent of the node holds the session.
+enum NativeSessionOpenState {
+  NATIVE_SESSION_OPEN_STATE_UNSPECIFIED = 0;
+  // No agent of the node holds it.
+  NATIVE_SESSION_OPEN_STATE_NONE = 1;
+  // An agent of the node runs it (`open_agent_id`): a start of it is refused.
+  NATIVE_SESSION_OPEN_STATE_RUNNING = 2;
+  // An agent that holds it was interrupted by a restart: its own Resume brings it back.
+  NATIVE_SESSION_OPEN_STATE_INTERRUPTED = 3;
+  // An interrupted agent's process outlived the node and still runs it (ADR-0060): a start of it is refused.
+  NATIVE_SESSION_OPEN_STATE_STILL_RUNNING = 4;
+  // No agent of the node holds it, but its file was written in the last 2 minutes: it may be open in a terminal outside Agora.
+  NATIVE_SESSION_OPEN_STATE_RECENT = 5;
+}
+
+message NativeSession {
+  // The tool's own id (letters, digits, `.`, `_`, `-`, starting with a letter or digit; at most 128).
+  string session_id = 1;
+  // The session's start (0 when the file does not say) and its file's last change, Unix milliseconds.
+  uint64 started_at_ms = 2;
+  uint64 updated_at_ms = 3;
+  uint64 size_bytes = 4;
+  // ADR-0154 decision 4 (a): the person's first message, at most 80 characters, control characters removed; empty when none was
+  // found. Text the person wrote: a client shows it as plain text. The hub passes it on and never stores it.
+  string title = 5;
+  NativeSessionOpenState open_state = 6;
+  // The agent that holds it, for RUNNING, INTERRUPTED and STILL_RUNNING.
+  string open_agent_id = 7;
+}
+
+message AgentSessionsResult {
+  // At most 50, newest first.
+  repeated NativeSession sessions = 1;
 }
 
 // ADR-0149: signed over directory-action-v1 with operation default_login and the agent kind.

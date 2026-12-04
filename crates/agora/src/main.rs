@@ -1454,6 +1454,7 @@ fn agent_start(say: &Say, o: &Opts) -> ExitCode {
     };
     let cmd = Cmd::AgentLaunch(v1::AgentLaunch {
         account_id: String::new(),
+        resume_session_id: String::new(),
         kind: kind.clone(),
         path: info.path,
         project_id: info.project_id,

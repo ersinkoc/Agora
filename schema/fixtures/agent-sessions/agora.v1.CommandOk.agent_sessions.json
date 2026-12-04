@@ -1,0 +1,8 @@
+{
+  "agentSessions": {
+    "sessions": [
+      { "sessionId": "01a23366-4373-7921-842f-9a81414008d1", "startedAtMs": "1700000000000", "updatedAtMs": "1700000090000", "sizeBytes": "48213", "title": "Fix the login redirect", "openState": "NATIVE_SESSION_OPEN_STATE_RUNNING", "openAgentId": "agent-7" },
+      { "sessionId": "01a2335a-a458-7e32-96fc-14e39da685ba", "startedAtMs": "1699990000000", "updatedAtMs": "1699999990000", "sizeBytes": "1024", "openState": "NATIVE_SESSION_OPEN_STATE_NONE" }
+    ]
+  }
+}

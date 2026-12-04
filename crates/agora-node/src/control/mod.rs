@@ -549,6 +549,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::AgentDefaultLogin(_) => "agent.default_login",
         // ADR-0150: answered once the node reads replies (step 2 of t-946).
         Cmd::AgentLastReply(_) => "agent.last_reply",
+        // ADR-0154: answered once the node lists sessions (its next step).
+        Cmd::AgentSessions(_) => "agent.sessions",
         Cmd::BoardEdit(_) => "task.board_edit",
         Cmd::TaskRead(_) => "task.read",
         Cmd::TaskTakeBack(_) => "task.take_back",

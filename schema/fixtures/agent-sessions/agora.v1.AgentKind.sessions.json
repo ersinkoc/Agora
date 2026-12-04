@@ -1,0 +1,8 @@
+{
+  "kind": "codex",
+  "displayName": "Codex",
+  "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+  "installed": true,
+  "program": "codex",
+  "sessions": true
+}

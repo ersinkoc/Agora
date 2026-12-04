@@ -1,0 +1,9 @@
+{
+  "requestId": "sessions-codex",
+  "targetNode": "laptop",
+  "agentSessions": {
+    "kind": "codex",
+    "path": "/home/dev/code/login-fix",
+    "authorization": { "deviceId": "browser-1", "nonce": "00112233445566778899aabbccddeeff", "expiresAtMs": "1700000120000", "signature": "AQID" }
+  }
+}
