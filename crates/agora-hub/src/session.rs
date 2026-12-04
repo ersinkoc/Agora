@@ -182,19 +182,20 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         } else {
             bound_quota_time(&ev, now_ms())
         };
-        let payload = rewritten.as_deref().unwrap_or(payload);
+        let raw = payload;
+        let payload = rewritten.as_deref().unwrap_or(raw);
         let before_resync = self
             .resync_at_ms
             .map(|_| self.store.acked(&self.producer))
             .transpose()?;
-        let appended = match self.resync_at_ms {
-            Some(at) => self
-                .store
-                .append_resync(&self.producer, ev.seq, ev.at_ms, payload, at)?,
-            None => self
-                .store
-                .append(&self.producer, ev.seq, ev.at_ms, payload)?,
-        };
+        let appended = self.store.append_resent(
+            &self.producer,
+            ev.seq,
+            ev.at_ms,
+            payload,
+            self.resync_at_ms,
+            &|row| same_resend(row, raw),
+        )?;
         let ingest = match appended {
             Append::Applied { pos } => {
                 // The first event above the ack ends the resync, jump or not: it is allowed once.
@@ -240,6 +241,44 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             );
         }
         Ok((ingest, rewritten))
+    }
+}
+
+/// F2418: whether `row`, the event the hub holds at this producer's number, is the node's resent event `raw` as the hub stored it.
+/// Asked only when the number is held already. The hub rewrites two kinds before storing: a local board row it refuses is kept with
+/// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends), and a
+/// plan-limit reading is cut to the hub's clock then (`bound_quota_time`): the row's own cut is applied, never the clock's now, and
+/// only a cut, which moves the time back. Everything else must be byte-exact. A blanked row matches any board change at the same
+/// producer, number and time, since its body is gone. That is accepted: the stored row shows nothing either way, and a refused change
+/// was never to be shown.
+fn same_resend(row: &[u8], raw: &[u8]) -> bool {
+    use agora_protocol::v1::event::Body;
+    if row == raw {
+        return true;
+    }
+    let Ok(mut ev) = Event::decode(raw) else {
+        return false;
+    };
+    match ev.body.as_mut() {
+        Some(Body::LocalTaskBoardChanged(_)) => {
+            ev.body = None;
+            ev.encode_to_vec() == row
+        }
+        Some(Body::AgentQuotaObserved(sent)) => {
+            let Ok(Event {
+                body: Some(Body::AgentQuotaObserved(held)),
+                ..
+            }) = Event::decode(row)
+            else {
+                return false;
+            };
+            if held.observed_at_ms >= sent.observed_at_ms {
+                return false;
+            }
+            sent.observed_at_ms = held.observed_at_ms;
+            ev.encode_to_vec() == row
+        }
+        _ => false,
     }
 }
 
@@ -616,6 +655,140 @@ pub(crate) mod tests {
         assert!(error.0.contains("divergent event at n/2"));
         assert_eq!(store.events_after(0, 10).unwrap(), before);
         assert_eq!(store.acked("n").unwrap(), 1);
+    }
+
+    /// F2418 (the event resend audit of 44d6619cf): the hub stores two kinds of event rewritten, so a node's resend of one differs from
+    /// the row in bytes while it is the same event. With a stale watermark (set by hand: no path on main leaves one), such a resend
+    /// was "divergent", the link ended, and the node's redial sent it again: the stream stalled for good. `events` are seqs 1..=4;
+    /// 1..=3 are stored with `stored_accepts`, then the watermark is put back to 1 and the node resends from 2 with `resend_accepts`.
+    fn resend_after_a_lagging_watermark(
+        events: &[Vec<u8>],
+        stored_accepts: bool,
+        resend_accepts: bool,
+    ) -> (SqliteStore, Vec<Ingest>) {
+        let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+        let mut session = ready(&store, &sup, "n");
+        for e in &events[..3] {
+            session.event_stored(e, |_, _| stored_accepts).unwrap();
+        }
+        store
+            .lock()
+            .unwrap()
+            .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
+            .unwrap();
+        let before = store.events_after(0, 10).unwrap();
+        let mut session = ready(&store, &sup, "n");
+        let got = events[1..]
+            .iter()
+            .map(|e| session.event_stored(e, |_, _| resend_accepts).unwrap().0)
+            .collect();
+        let after = store.events_after(0, 10).unwrap();
+        assert_eq!(
+            after[..3],
+            before[..],
+            "a resend never changes a stored row"
+        );
+        (store, got)
+    }
+
+    fn quota(seq: u64, observed_at_ms: u64, used_percent: u32) -> Vec<u8> {
+        Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: 1,
+            body: Some(Body::AgentQuotaObserved(
+                agora_protocol::v1::AgentQuotaObserved {
+                    node_id: "n".into(),
+                    tool: "codex".into(),
+                    window: "five_hour".into(),
+                    used_percent,
+                    resets_at_ms: observed_at_ms + 3_600_000,
+                    source: "file".into(),
+                    observed_at_ms,
+                },
+            )),
+        }
+        .encode_to_vec()
+    }
+
+    fn board_row(seq: u64) -> Vec<u8> {
+        Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: 1,
+            body: Some(Body::LocalTaskBoardChanged(
+                agora_protocol::v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision: 1,
+                    state: agora_protocol::v1::LocalTaskBoardState::Frozen as i32,
+                    task: None,
+                },
+            )),
+        }
+        .encode_to_vec()
+    }
+
+    const RESENT: [Ingest; 3] = [
+        Ingest::Duplicate { acked: 2 },
+        Ingest::Duplicate { acked: 3 },
+        Ingest::Applied { acked: 4, pos: 4 },
+    ];
+
+    #[test]
+    fn a_resent_quota_reading_the_hub_cut_is_held_not_divergent() {
+        // The node's clock is 10 minutes ahead: the row holds the reading cut to the hub's clock then, the resend is cut later (or not).
+        let ahead = now_ms() + 600_000;
+        let events = [
+            event("n", 1),
+            quota(2, ahead, 40),
+            event("n", 3),
+            event("n", 4),
+        ];
+        let (store, got) = resend_after_a_lagging_watermark(&events, true, true);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
+    }
+
+    #[test]
+    fn a_resent_board_row_the_hub_blanked_is_held_once_its_writer_joined() {
+        let events = [event("n", 1), board_row(2), event("n", 3), event("n", 4)];
+        let (store, got) = resend_after_a_lagging_watermark(&events, false, true);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
+    }
+
+    #[test]
+    fn a_resent_board_row_stored_whole_is_held_after_its_writer_left() {
+        let events = [event("n", 1), board_row(2), event("n", 3), event("n", 4)];
+        let (store, got) = resend_after_a_lagging_watermark(&events, true, false);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
+    }
+
+    /// Only the hub's own rewrite is set aside: another reading at the same number, or a time the hub could not have cut to, is still
+    /// a divergence, and nothing moves.
+    #[test]
+    fn a_resent_quota_reading_that_differs_otherwise_is_still_divergent() {
+        let ahead = now_ms() + 600_000;
+        for resent in [quota(2, ahead, 41), quota(2, 1_000, 40)] {
+            let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+            let mut session = ready(&store, &sup, "n");
+            for e in [event("n", 1), quota(2, ahead, 40), event("n", 3)] {
+                session.event(&e).unwrap();
+            }
+            store
+                .lock()
+                .unwrap()
+                .execute("UPDATE producers SET last_seq = 1 WHERE producer = 'n'", [])
+                .unwrap();
+            let before = store.events_after(0, 10).unwrap();
+            let Err(SessionError::Store(error)) = ready(&store, &sup, "n").event(&resent) else {
+                panic!("another reading at a stored number must be refused");
+            };
+            assert!(error.0.contains("divergent event at n/2"), "{error:?}");
+            assert_eq!(store.events_after(0, 10).unwrap(), before);
+            assert_eq!(store.acked("n").unwrap(), 1);
+        }
     }
 
     #[test]

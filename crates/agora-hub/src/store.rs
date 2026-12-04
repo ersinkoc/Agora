@@ -76,6 +76,18 @@ pub trait EventStore {
         payload: &[u8],
         resync_at_ms: u64,
     ) -> Result<Append, StoreError>;
+    /// [`append`](Self::append), or [`append_resync`](Self::append_resync) with `resync_at_ms`, for a node's event the hub may have
+    /// stored rewritten (F2418): when the producer's number is already held, the held row is the same event if its bytes are `payload`'s
+    /// or `held_is_same` says so (asked only then), and anything else is a divergence.
+    fn append_resent(
+        &self,
+        producer: &str,
+        seq: u64,
+        at_ms: u64,
+        payload: &[u8],
+        resync_at_ms: Option<u64>,
+        held_is_same: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<Append, StoreError>;
     /// Highest contiguous `seq` applied for the producer (0 when none): the acknowledgement to send back.
     fn acked(&self, producer: &str) -> Result<u64, StoreError>;
     /// Events with a global position greater than `after`, oldest first, at most `limit`.
@@ -807,6 +819,7 @@ impl SqliteStore {
         at_ms: u64,
         payload: &[u8],
         resync_at_ms: Option<u64>,
+        held_is_same: &dyn Fn(&[u8]) -> bool,
     ) -> Result<Append, StoreError> {
         let (seq_i, at_i) = (to_i64(seq)?, to_i64(at_ms)?);
         let mut conn = self.lock()?;
@@ -841,17 +854,18 @@ impl SqliteStore {
                     e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
                 }) =>
             {
-                // A stale watermark can ask for an event already in the log. Repair it only after comparing the stored bytes.
-                let identical: Option<bool> = tx
+                // A stale watermark can ask for an event already in the log. Repair it only when the held row is this event: the same
+                // bytes, or the hub's own rewrite of it (F2418).
+                let held: Option<Vec<u8>> = tx
                     .query_row(
-                        "SELECT payload = ?3 FROM events WHERE producer = ?1 AND seq = ?2",
-                        params![producer, seq_i, payload],
+                        "SELECT payload FROM events WHERE producer = ?1 AND seq = ?2",
+                        params![producer, seq_i],
                         |r| r.get(0),
                     )
                     .optional()?;
-                match identical {
-                    Some(true) => None,
-                    Some(false) => {
+                match held {
+                    Some(row) if row == payload || held_is_same(&row) => None,
+                    Some(_) => {
                         return Err(StoreError(format!(
                             "divergent event at {producer}/{seq}: {error}"
                         )));
@@ -1584,7 +1598,7 @@ impl EventStore for SqliteStore {
         at_ms: u64,
         payload: &[u8],
     ) -> Result<Append, StoreError> {
-        self.append_inner(producer, seq, at_ms, payload, None)
+        self.append_inner(producer, seq, at_ms, payload, None, &|_| false)
     }
 
     fn append_resync(
@@ -1595,7 +1609,21 @@ impl EventStore for SqliteStore {
         payload: &[u8],
         resync_at_ms: u64,
     ) -> Result<Append, StoreError> {
-        self.append_inner(producer, seq, at_ms, payload, Some(resync_at_ms))
+        self.append_inner(producer, seq, at_ms, payload, Some(resync_at_ms), &|_| {
+            false
+        })
+    }
+
+    fn append_resent(
+        &self,
+        producer: &str,
+        seq: u64,
+        at_ms: u64,
+        payload: &[u8],
+        resync_at_ms: Option<u64>,
+        held_is_same: &dyn Fn(&[u8]) -> bool,
+    ) -> Result<Append, StoreError> {
+        self.append_inner(producer, seq, at_ms, payload, resync_at_ms, held_is_same)
     }
 
     fn acked(&self, producer: &str) -> Result<u64, StoreError> {
