@@ -18,29 +18,40 @@ pub struct Reply {
     pub at_ms: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplyState {
+    /// There is neither a person turn nor a reply in the part of the file that was read.
+    Empty,
+    /// The person started a turn and no assistant text followed it yet.
+    Pending,
+    Ready(Reply),
+}
+
 fn at<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(v, |v, key| v.get(key))
 }
 
-/// The text parts of a message, in order: each part whose `type` is the spec's `text_type`, its text at the spec's `text` path. A message
+/// The text parts of a message, in order: each part whose `type` matches the role's text type, its text at `text_path`. A message
 /// whose content is a plain string is one text part.
-fn text_parts<'a>(message_parts: &'a Value, spec: &ReplySpec) -> Vec<&'a str> {
+fn text_parts<'a>(message_parts: &'a Value, text_type: &str, text_path: &str) -> Vec<&'a str> {
     match message_parts {
         Value::String(s) => vec![s.as_str()],
         Value::Array(parts) => parts
             .iter()
-            .filter(|p| p.get("type").and_then(Value::as_str) == Some(spec.text_type.as_str()))
-            .filter_map(|p| at(p, &spec.text).and_then(Value::as_str))
+            .filter(|p| p.get("type").and_then(Value::as_str) == Some(text_type))
+            .filter_map(|p| at(p, text_path).and_then(Value::as_str))
             .collect(),
         _ => Vec::new(),
     }
 }
 
-/// The last reply in `lines` (the file's lines, oldest first; a line that is not JSON, such as a first line cut by reading only the end
-/// of a file, is skipped), or `None` when there is none: no message of the agent's with text after the person's last one with text.
-pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec) -> Option<Reply> {
+/// The last reply in `lines` (oldest first), or whether the tail has a pending turn or no turn. A line that is not JSON, such
+/// as a first line cut by reading only the end of a file, is skipped.
+pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec) -> ReplyState {
     let mut parts: Vec<String> = Vec::new();
     let mut at_ms = None;
+    let mut seen_person = false;
+    let person_text_type = spec.person_text_type.as_deref().unwrap_or(&spec.text_type);
     for line in lines {
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
@@ -54,17 +65,23 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
             .and_then(Value::as_str)
             .unwrap_or_default();
         let content = at(&record, &spec.parts).unwrap_or(&Value::Null);
-        let texts = text_parts(content, spec);
         if role == spec.person {
             // A message of the person's with text starts a new reply; one that carries only tool output (some tools send it as the
             // person's) does not.
-            if texts.iter().any(|t| !t.trim().is_empty()) {
+            if text_parts(content, person_text_type, &spec.text)
+                .iter()
+                .any(|t| !t.trim().is_empty())
+            {
+                seen_person = true;
                 parts.clear();
                 at_ms = None;
             }
         } else if role == spec.agent {
             let mut added = false;
-            for t in texts.into_iter().filter(|t| !t.trim().is_empty()) {
+            for t in text_parts(content, &spec.text_type, &spec.text)
+                .into_iter()
+                .filter(|t| !t.trim().is_empty())
+            {
                 parts.push(t.trim_end().to_string());
                 added = true;
             }
@@ -77,7 +94,11 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
         }
     }
     if parts.is_empty() {
-        return None;
+        return if seen_person {
+            ReplyState::Pending
+        } else {
+            ReplyState::Empty
+        };
     }
     let mut text = parts.join("\n\n");
     let cut = text.len() > MAX_REPLY_BYTES;
@@ -88,7 +109,7 @@ pub fn last_reply<'a>(lines: impl IntoIterator<Item = &'a str>, spec: &ReplySpec
         }
         text.truncate(end);
     }
-    Some(Reply { text, cut, at_ms })
+    ReplyState::Ready(Reply { text, cut, at_ms })
 }
 
 #[cfg(test)]
@@ -108,6 +129,7 @@ mod tests {
             agent: "assistant".into(),
             parts: "message.content".into(),
             text_type: "text".into(),
+            person_text_type: None,
             text: "text".into(),
             time: "ts".into(),
         }
@@ -159,7 +181,9 @@ mod tests {
                 "2026-12-03T10:01:05.000Z",
             ),
         ];
-        let r = last_reply(lines.iter().map(String::as_str), &spec()).unwrap();
+        let ReplyState::Ready(r) = last_reply(lines.iter().map(String::as_str), &spec()) else {
+            panic!("expected a reply");
+        };
         assert_eq!(
             r.text,
             "Looking at it.\n\nDone: the parser reads --verbose."
@@ -183,13 +207,18 @@ mod tests {
             msg("assistant", &format!(r#"{T}"hi"}}"#), "x"),
             msg("user", &format!(r#"{T}"now this"}}"#), "x"),
         ];
-        assert_eq!(last_reply(asked.iter().map(String::as_str), &spec()), None);
-        assert_eq!(last_reply(std::iter::empty(), &spec()), None);
+        assert_eq!(
+            last_reply(asked.iter().map(String::as_str), &spec()),
+            ReplyState::Pending
+        );
+        assert_eq!(last_reply(std::iter::empty(), &spec()), ReplyState::Empty);
         let tail = [
             "e\":\"half a line\"}}".to_string(),
             msg("assistant", &format!(r#"{T}"after the cut"}}"#), "x"),
         ];
-        let r = last_reply(tail.iter().map(String::as_str), &spec()).unwrap();
+        let ReplyState::Ready(r) = last_reply(tail.iter().map(String::as_str), &spec()) else {
+            panic!("expected a reply");
+        };
         assert_eq!((r.text.as_str(), r.at_ms), ("after the cut", None));
     }
 
@@ -201,7 +230,9 @@ mod tests {
             msg("user", &format!(r#"{T}"go"}}"#), "x"),
             msg("assistant", &format!(r#"{T}"{long}"}}"#), "x"),
         ];
-        let r = last_reply(lines.iter().map(String::as_str), &spec()).unwrap();
+        let ReplyState::Ready(r) = last_reply(lines.iter().map(String::as_str), &spec()) else {
+            panic!("expected a reply");
+        };
         assert!(r.cut && r.text.len() <= MAX_REPLY_BYTES && r.text.chars().all(|c| c == 'é'));
     }
 }

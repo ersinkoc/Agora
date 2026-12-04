@@ -1,0 +1,14 @@
+{"timestamp":"2026-01-01T10:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"First synthetic question"}]}}
+{"timestamp":"2026-01-01T10:00:01Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Earlier synthetic answer"}]}}
+{"timestamp":"2026-01-01T10:01:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Second synthetic question"}]}}
+{"timestamp":"2026-01-01T10:01:01Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"Synthetic reasoning marker"}]}}
+{"timestamp":"2026-01-01T10:01:02Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"I started on the second example."}]}}
+{"timestamp":"2026-01-01T10:01:03Z","type":"response_item","payload":{"type":"function_call","name":"read_example","call_id":"synthetic-call","arguments":"{}"}}
+{"timestamp":"2026-01-01T10:01:04Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Actually, use a smaller example."}]}}
+{"timestamp":"2026-01-01T10:01:05Z","type":"response_item","payload":{"type":"function_call_output","call_id":"synthetic-call","output":"Synthetic tool output marker"}}
+{"timestamp":"2026-01-01T10:01:06Z","type":"response_item","payload":{"type":"function_call","name":"read_example","call_id":"synthetic-call-2","arguments":"{}"}}
+{"timestamp":"2026-01-01T10:01:07Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"I checked the example."}]}}
+{"timestamp":"2026-01-01T10:01:08Z","type":"response_item","payload":{"type":"function_call","name":"read_example","call_id":"synthetic-call-3","arguments":"{}"}}
+{"timestamp":"2026-01-01T10:01:09Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Synthetic developer marker"}]}}
+{"timestamp":"2026-01-01T10:01:10Z","type":"response_item","payload":{"type":"function_call_output","call_id":"synthetic-call-3","output":"Another synthetic tool output marker"}}
+{"timestamp":"2026-01-01T10:01:11Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"The example contains two rows."}]}}

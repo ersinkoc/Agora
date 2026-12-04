@@ -73,3 +73,5 @@ Codex once their assistant records are checked on a real version. C ships today 
 2. Node: the `[reply.file]` reader beside the usage reader, its bounds, tests with fixture session files; WrongStack's manifest.
 3. Window: **Copy last reply** in the agent menu and the palette, through step A's card; tests and screenshots in both themes.
 4. Claude Code and Codex manifests after their records are checked on real versions; threat model T106 extended.
+
+Codex is built with engine 15: `person_text_type` distinguishes its input and output parts. A pending turn in the newest readable file blocks fallback to an older reply.

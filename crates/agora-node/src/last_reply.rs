@@ -7,7 +7,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use agora_adapters::manifest::ReplySpec;
-use agora_adapters::reply::{last_reply, Reply};
+use agora_adapters::reply::{last_reply, Reply, ReplyState};
 use agora_core::AgentId;
 
 /// The most read from the end of a session file for one answer.
@@ -45,7 +45,7 @@ fn tail_lines(path: &Path, max: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// The agent's last reply from the newest of `files` (by modification time), or `None` when none has one.
+/// The agent's last reply from the newest readable file (by modification time). A pending turn ends the search.
 pub fn read(files: &[PathBuf], spec: &ReplySpec) -> Option<Reply> {
     let mut by_time: Vec<(Option<std::time::SystemTime>, &PathBuf)> = files
         .iter()
@@ -57,10 +57,17 @@ pub fn read(files: &[PathBuf], spec: &ReplySpec) -> Option<Reply> {
         })
         .collect();
     by_time.sort_by_key(|x| std::cmp::Reverse(x.0));
-    by_time.into_iter().find_map(|(_, p)| {
-        let text = tail_lines(p, MAX_TAIL)?;
-        last_reply(text.lines(), spec)
-    })
+    for (_, path) in by_time {
+        let Some(text) = tail_lines(path, MAX_TAIL) else {
+            continue;
+        };
+        match last_reply(text.lines(), spec) {
+            ReplyState::Ready(reply) => return Some(reply),
+            ReplyState::Pending => return None,
+            ReplyState::Empty => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -117,5 +124,40 @@ mod tests {
         assert_eq!(read(&[old], &spec()).unwrap().text, "old reply");
         assert_eq!(read(&[], &spec()), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_newer_file_without_a_turn_falls_back_to_an_older_reply() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-last-reply-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let older = dir.join("earlier.jsonl");
+        let newer = dir.join("latest.jsonl");
+        std::fs::write(
+            &older,
+            "{\"type\":\"message_appended\",\"message\":{\"role\":\"user\",\"content\":\"First synthetic question\"}}\n\
+             {\"type\":\"message_appended\",\"message\":{\"role\":\"assistant\",\"content\":\"Earlier synthetic answer\"}}\n",
+        )
+        .unwrap();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&older)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(60))
+            .unwrap();
+        std::fs::write(&newer, "{\"type\":\"session_started\"}\n").unwrap();
+        let files = [older, newer.clone()];
+        assert_eq!(
+            read(&files, &spec()).unwrap().text,
+            "Earlier synthetic answer"
+        );
+        std::fs::write(
+            &newer,
+            "{\"type\":\"message_appended\",\"message\":{\"role\":\"user\",\"content\":\"New synthetic question\"}}\n",
+        )
+        .unwrap();
+        let pending = read(&files, &spec());
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(pending, None);
     }
 }

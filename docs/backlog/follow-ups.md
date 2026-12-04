@@ -50,9 +50,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
   skipped by the resync are outside replay.
 
-- **Copy last reply for Claude Code and Codex** (ADR-0150 build step 4, t-946, 2026-12-03): only WrongStack's manifest has `[reply]`.
-  Claude Code's and Codex's assistant records need checking on a real version (keys only) before their `[reply]` is written; until then
-  the window does not offer it for them and Shift+R in the terminal client answers "Agora cannot read the replies of this kind".
+- **Copy last reply for Claude Code** (ADR-0150 build step 4, t-946, 2026-12-03): check its assistant records on a real version
+  (keys only) before adding `[reply]`. WrongStack and Codex have mappings in their shipped manifests.
 - **ADR-0147 notices still skip narrow Codex and framed WrongStack panes** (w2, 2026-12-03).
   Codex 0.174 confirms a full single line in the framed composer at 100 and 120 columns (`2b3cbb2a6`). At 80 columns, the
   [wrapped capture](../../manifests/agents/fixtures/codex/wrapped_framed@80x24.screen) shows the 93-character notice needs a second

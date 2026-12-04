@@ -11,7 +11,8 @@ use serde::Deserialize;
 /// 12: `[accounts] default_login` (ADR-0149).
 /// 13: `install_dirs`, the folders the tool's own installer puts its program in (#1262).
 /// 14: `[reply]`, how to read the agent's last reply from its session file (ADR-0150).
-pub const ENGINE_VERSION: u32 = 14;
+/// 15: `[reply] person_text_type`, for distinct input and output parts (ADR-0150).
+pub const ENGINE_VERSION: u32 = 15;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -400,7 +401,8 @@ pub struct UsageSpec {
 /// ADR-0150 `[reply]`: how to read the agent's last reply from the session file its `[usage.file]` names (the same file the node's usage
 /// reader binds to the run, so a kind with `[reply]` must have `[usage.file]`). A record `select` names holds one message: its role at
 /// `role` (`person` for the person's, `agent` for the agent's) and its content at `parts` (a string, or parts whose `type` is
-/// `text_type` and whose text is at `text`). `time`, when set, is the path of the record's RFC 3339 time.
+/// `text_type` and whose text is at `text`). The person's text can have its own `person_text_type` (engine 15), defaulting to
+/// `text_type`. `time`, when set, is the path of the record's RFC 3339 time.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReplySpec {
@@ -411,6 +413,7 @@ pub struct ReplySpec {
     pub parts: String,
     #[serde(default = "reply_text")]
     pub text_type: String,
+    pub person_text_type: Option<String>,
     #[serde(default = "reply_text")]
     pub text: String,
     #[serde(default)]
@@ -1021,6 +1024,11 @@ impl Manifest {
                 || fields
                     .iter()
                     .any(|f| f.is_empty() || f.len() > MAX_REPLY_FIELD)
+                || r.person_text_type.as_ref().is_some_and(|part_type| {
+                    self.min_engine < 15
+                        || part_type.is_empty()
+                        || part_type.len() > MAX_REPLY_FIELD
+                })
                 || r.time.len() > MAX_REPLY_FIELD
                 || r.person == r.agent
             {
@@ -1708,6 +1716,28 @@ mod launch_tests {
             (r.text_type.as_str(), r.text.as_str(), r.time.as_str()),
             ("text", "text", "")
         );
+        assert_eq!(r.person_text_type, None);
+        let distinct = format!("{usage}{reply}person_text_type = \"input_text\"\n");
+        assert!(
+            at(14, &distinct).is_err(),
+            "distinct part types need engine 15"
+        );
+        assert_eq!(
+            at(15, &distinct)
+                .unwrap()
+                .reply
+                .unwrap()
+                .person_text_type
+                .as_deref(),
+            Some("input_text")
+        );
+        for invalid in [String::new(), "x".repeat(MAX_REPLY_FIELD + 1)] {
+            assert!(at(
+                15,
+                &format!("{usage}{reply}person_text_type = \"{invalid}\"\n")
+            )
+            .is_err());
+        }
         assert!(at(13, &format!("{usage}{reply}")).is_err(), "engine 14");
         assert!(at(14, reply).is_err(), "no usage file to read");
         assert!(

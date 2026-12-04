@@ -474,15 +474,19 @@ role = "message.role"                                    # its role
 person = "user"                                          # the person's role
 agent = "assistant"                                      # the agent's role
 parts = "message.content"                                # its content: a string, or a list of parts
-text_type = "text"                                       # a part of this `type` holds text (default "text")
+text_type = "text"                                       # the agent's text part type (default "text")
 text = "text"                                            # at this path in the part (default "text")
 time = "ts"                                              # optional: the record's RFC 3339 time
 ```
 
+With `min_engine = 15` a manifest can set `person_text_type` when the person's text uses another part type. It defaults to
+`text_type` when omitted. Codex uses `person_text_type = "input_text"` and `text_type = "output_text"`.
+
 The reply is the agent's text after the person's last message that has text in it (a message of the person's holding only tool
 output does not count), its text parts joined in order: never thinking, tool calls or tool output. At most 256 KiB, cut at the end;
-only the last 8 MiB of the file is read. Every path is at most 128 bytes and `person` differs from `agent`. `AgentKind.last_reply` says
-a kind has it.
+only the last 8 MiB of each file is read. Start with the newest readable file. If it contains a person turn whose reply is pending,
+there is no reply to copy. If it has neither a reply nor a person turn, the node can look in an older file bound to that run.
+Paths and part types are at most 128 bytes, and `person` differs from `agent`. `AgentKind.last_reply` says a kind has it.
 
 ## `[mcp]` injection
 

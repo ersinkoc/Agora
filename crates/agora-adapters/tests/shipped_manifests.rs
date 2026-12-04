@@ -194,6 +194,41 @@ fn codex_framed_composer_does_not_confirm_an_edit_or_two_prompt_rows() {
     assert!(!inspect(&two_rows).0);
 }
 
+#[test]
+fn codex_last_reply_contains_only_assistant_text_after_the_last_person_turn() {
+    use agora_adapters::reply::ReplyState;
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("codex.toml")).unwrap()).unwrap();
+    let spec = manifest.reply.expect("Codex has [reply]");
+    let session = std::fs::read_to_string(root.join("fixtures/codex/reply.jsonl")).unwrap();
+    let read = |count| agora_adapters::reply::last_reply(session.lines().take(count), &spec);
+
+    let ReplyState::Ready(first) = read(2) else {
+        panic!("expected the first reply");
+    };
+    assert_eq!(first.text, "Earlier synthetic answer");
+    // The second question and a reasoning record have arrived. Neither is a reply.
+    assert_eq!(read(4), ReplyState::Pending);
+    let ReplyState::Ready(partial) = read(6) else {
+        panic!("expected commentary before the interruption");
+    };
+    assert_eq!(partial.text, "I started on the second example.");
+    // The person's message interrupted the turn. Even the old tool's result does not supply a reply.
+    assert_eq!(read(8), ReplyState::Pending);
+    let ReplyState::Ready(latest) = read(usize::MAX) else {
+        panic!("expected the latest reply");
+    };
+    assert_eq!(
+        latest.text,
+        "I checked the example.\n\nThe example contains two rows."
+    );
+    assert_eq!(
+        latest.at_ms,
+        agora_adapters::usage::parse_rfc3339_ms("2026-01-01T10:01:11Z")
+    );
+}
+
 /// The usage files the manifests describe (ADR-0042): lines of the real shape (scrubbed) read through the manifest's own paths.
 #[test]
 fn the_usage_fixtures_add_up_to_what_the_files_say() {
