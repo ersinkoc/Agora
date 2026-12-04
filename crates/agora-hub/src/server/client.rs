@@ -1418,13 +1418,17 @@ pub(super) const MAX_INFLIGHT: usize = 256;
 pub(super) const MAX_NODE_POSTS: usize = 64;
 
 #[cfg(test)]
+#[path = "client/legacy_refresh_measure.rs"]
+mod legacy_refresh_measure;
+
+#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod local_board_snapshot_tests {
     use super::*;
     use v1::event::Body;
     use v1::local_task_board_changed::Task;
 
-    async fn connect_window(
+    pub(super) async fn connect_window(
         hub: std::sync::Arc<Hub>,
         sub: v1::Subscribe,
     ) -> Conn<tokio::io::DuplexStream> {
