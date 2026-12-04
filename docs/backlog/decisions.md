@@ -7,18 +7,11 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.
 Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
 and ADR-0151 option (a) accepted.
 Decided 2026-12-04 (to agent-113): a file dropped on a terminal or a chat, option (a) ([the note](../design/file-drop.md)).
-
-- **[ADR-0154](../adr/0154-pick-an-agents-earlier-session-when-starting-it.md) (Proposed 2026-12-04, agent-188): pick an agent's earlier session when starting it.**
-  The start window lists the kind's earlier conversations in the chosen folder (read by the node from the tool's own files, from a
-  `[sessions]` manifest section), marks those open in Agora and refuses a second process on them, and launches a picked one with the
-  kind's resume. Schema: `AgentSessions` (`CommandRequest` 188, `CommandOk` 85, capability `agent.sessions.v1`),
-  `AgentLaunch.resume_session_id` (11) signed as `directory-action-v6`, `AgentKind.sessions` (12). Open choice: what text leaves the node,
-  (a) an 80-character title from the first prompt, owner-only, never stored (recommended); (b) ids and times only; (c) titles only on the
-  machine's own window. Unblocks building the feature.
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run

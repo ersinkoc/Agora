@@ -1,6 +1,9 @@
 # 0154. Pick an agent's earlier session when starting it
-Status: Proposed
+Status: Accepted
 Date: 2026-12-04
+
+Accepted: 2026-12-04 (the maintainer's explicit message "0154 kabul"). The open questions' proposed answers stand: decision 4
+option (a), an 80-character title, owner-only and never stored by the hub; a `recent` session needs no second click; 50 rows.
 
 Origin: the maintainer (2026-12-04): when an agent is added, the start window should bring that kind's session history for the
 folder, offer a new session or one of the earlier ones (warning about those already open in Agora), and start the chosen one with
@@ -28,7 +31,7 @@ Launches carry their settings through `AgentLaunch`, signed over `directory-acti
 kind's accounts is already a signed, owner-only query answered in the command result (`AgentAccounts`, ADR-0134 decision 4); the same
 shape fits a session list.
 
-## Decision (proposed)
+## Decision
 
 1. **Which sessions exist is data in the manifest.** A new `[sessions]` section (engine bump) says where a kind's sessions live and
    how to read one file's head:

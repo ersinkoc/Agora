@@ -169,4 +169,4 @@ Date: YYYY-MM-DD
 | 0151 | Per-agent namespaces for confined agents on Linux: a private /dev/shm and terminal space | Accepted |
 | 0152 | Select a preview element and send feedback to an agent | Accepted |
 | 0153 | A selection bridge and run-bound input for reviewed Preview feedback | Accepted |
-| 0154 | Pick an agent's earlier session when starting it | Proposed |
+| 0154 | Pick an agent's earlier session when starting it | Accepted |
