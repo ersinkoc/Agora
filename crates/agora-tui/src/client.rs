@@ -447,6 +447,7 @@ impl Seen {
                         review: row.review.clone(),
                         parent_task_id: row.parent_task_id.clone(),
                         anchor: row.anchor.clone(),
+                        fields: row.fields.clone(),
                         ..Default::default()
                     },
                 );
@@ -3749,6 +3750,7 @@ mod same_process_tests {
                             revision: 1,
                             state: LocalTaskBoardState::Writable as i32,
                             task: Some(Task::Upsert(LocalTaskBoardRow {
+                                fields: None,
                                 task_id: "t-1".into(),
                                 title: writer.into(),
                                 ..Default::default()

@@ -2320,6 +2320,75 @@ mod server_tests {
     }
 
     #[test]
+    fn local_review_task_fields_and_agent_release_survive_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lb-fields-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &["p".into()].into());
+        let endpoint = |server: &MeshServer| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new("a"),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: "a".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let path = endpoint(&server);
+        let mut client = Client::new(&path);
+        let created = client.tool(
+            "task_create",
+            json!({"title":"Check", "priority":"high", "labels":["QA"]}),
+        );
+        let id = created["task_id"].as_str().unwrap();
+        assert_eq!(client.tool("task_claim", json!({"task_id":id}))["ok"], true);
+        assert_eq!(
+            client.tool(
+                "task_release",
+                json!({"task_id":id, "reason":"Taking a break"})
+            )["task_id"],
+            id
+        );
+        let events = server.take_events();
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Body::TaskFieldsChanged(_))),
+            "hub-only events must never be published by the local broker"
+        );
+        drop(client);
+        drop(server);
+
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        let mut client = Client::new(&endpoint(&server));
+        let result = client.tool("task_list", json!({"task_id":id}));
+        assert_eq!(result[0]["priority"], "high");
+        assert_eq!(result[0]["labels"], json!(["QA"]));
+        assert_eq!(result[0]["release_reason"], "Taking a break");
+        assert_eq!(result[0]["released_by"], "a");
+        assert_eq!(result[0]["status"], "open");
+        let mut published = false;
+        server.record_local_board_events(true, |events| {
+            published = events.into_iter().any(|body| matches!(body, Body::LocalTaskBoardChanged(change)
+                if matches!(change.task, Some(agora_protocol::v1::local_task_board_changed::Task::Upsert(ref row))
+                    if row.fields.as_ref().is_some_and(|fields| fields.released_by == "n/a"))));
+            Ok(())
+        });
+        assert!(published);
+        drop(client);
+        drop(server);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn local_review_concurrent_creates_keep_both_tasks_after_restart() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;

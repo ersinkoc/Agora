@@ -48,6 +48,7 @@ fn adopting_a_local_board_retires_only_the_same_writers_old_row() {
             project_id: PROJECT.into(),
             revision,
             task: Some(Task::Upsert(LocalTaskBoardRow {
+                fields: None,
                 task_id: id.into(),
                 title: "scoped".into(),
                 ..Default::default()

@@ -524,6 +524,7 @@ pub(super) fn task(
         .transpose()
         .map_err(|_| invalid())?;
     let mut task = BoardJoinTaskV2 {
+        fields: row.task_fields()?,
         task_id: row.id.clone(),
         title: row.title.clone(),
         detail: row.detail.clone(),
@@ -541,6 +542,9 @@ pub(super) fn task(
             .map_or_else(Vec::new, |report| report.refs.clone()),
         anchor,
     };
+    if let Some(fields) = &mut task.fields {
+        agora_mesh::broker::redact_agent_task_fields(fields, &redact);
+    }
     redact(&mut task.title, limits.max_title_bytes);
     redact(&mut task.detail, limits.max_body_bytes);
     if let Some(summary) = &mut task.report_summary {
@@ -603,6 +607,7 @@ mod tests {
         assert!(Transfer::prepare([2; 32], id, &snapshot).is_err());
         snapshot.leases.clear();
         snapshot.tasks.push(BoardJoinTaskV2 {
+            fields: None,
             detail: "x".repeat(MAX_SNAPSHOT_BYTES),
             ..Default::default()
         });

@@ -716,6 +716,7 @@ message LocalTaskBoardRow {
   TaskReview review = 5;
   optional string parent_task_id = 6;
   TaskAnchor anchor = 7;
+  TaskFields fields = 8; // ADR-0148: agent metadata, absent on older nodes.
 }
 
 message LocalTaskBoardChanged {

@@ -106,6 +106,29 @@ pub(super) fn board_reply(
     let known = shares.get(&project);
     let subtask = name == SUBTASK_TOOL;
     let give_back = name == agora_mesh::mcp::TASK_RELEASE_TOOL;
+    if matches!(name, "task_create" | SUBTASK_TOOL) {
+        use agora_protocol::{Error, ErrorCode};
+        if let Some((_, cap)) = [
+            ("title", limits.max_title_bytes),
+            ("detail", limits.max_body_bytes),
+        ]
+        .into_iter()
+        .find(|(key, cap)| args[*key].as_str().is_some_and(|text| text.len() > *cap))
+        {
+            return Some(tool_reply(
+                &id,
+                agora_mesh::mcp::protocol_error_result(
+                    &Error::new(ErrorCode::MeshBodyTooLarge).with("limit", cap as i64),
+                ),
+            ));
+        }
+        if let Err(error) = agora_mesh::mcp::agent_task_metadata(&args) {
+            return Some(tool_reply(
+                &id,
+                agora_mesh::mcp::protocol_error_result(&error),
+            ));
+        }
+    }
     if give_back {
         use agora_protocol::{Error, ErrorCode};
         let field = if args["task_id"].as_str().is_none_or(|task| {
@@ -180,14 +203,11 @@ pub(super) fn board_reply(
         return if subtask {
             Some(subtasks_unavailable())
         } else {
-            (give_back || matches!(known, Some((true, _)))).then(unavailable)
+            matches!(known, Some((true, _))).then(unavailable)
         };
     };
-    if give_back && !link.shared_task_release() {
-        return Some(unavailable());
-    }
     if !subtask && matches!(known, Some((false, at)) if at.elapsed() < LOCAL_FOR) {
-        return give_back.then(unavailable);
+        return None;
     }
     // ADR-0039: the agent's own lease calls and the node's renewals of its leases go to the board one at a time, and a release
     // names the id the board has now for a lease the node renewed (the agent keeps the one it was given).
@@ -205,13 +225,19 @@ pub(super) fn board_reply(
     }) {
         sent["lease_id"] = json!(current);
     }
+    // Before the release capability, ask an older hub only which board owns the project.
+    // A reply from a shared board must never cause a release on the node's broker.
+    let probe = give_back && !link.shared_task_release();
+    if probe {
+        sent = json!({"task_id": args["task_id"]});
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let asked = Instant::now();
     let sent_at_ms = mono_ms();
     link.board(
         conn.agent().as_str(),
         &project,
-        name,
+        if probe { "task_list" } else { name },
         &sent.to_string(),
         Box::new(move |r| {
             let _ = tx.send(r);
@@ -232,6 +258,10 @@ pub(super) fn board_reply(
         renewals.changed();
     }
     match answer {
+        Ok(Ok(r)) if probe && r.shared => {
+            shares.set(&project, true);
+            Some(unavailable())
+        }
         Ok(Ok(r)) if r.shared => {
             let result: Option<Value> = serde_json::from_str(&r.result_json).ok();
             if !subtask
@@ -265,11 +295,7 @@ pub(super) fn board_reply(
             if !subtask {
                 shares.set_not_shared_since(&project, asked);
             }
-            if give_back {
-                Some(unavailable())
-            } else {
-                subtask.then(subtasks_unavailable)
-            }
+            subtask.then(subtasks_unavailable)
         }
         _ => (subtask || give_back || matches!(known, Some((true, _)))).then(unavailable),
     }

@@ -758,6 +758,7 @@ message BoardJoinTask {
   string detail = 3;
   string owner_agent_id = 4;
   string creator_agent_id = 5;
+  TaskFields fields = 6; // ADR-0148: agent metadata, absent on older nodes.
 }
 
 message TaskUpdate {

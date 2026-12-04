@@ -1640,6 +1640,12 @@ mod event_redaction_tests {
             project_id: "p".into(),
             revision: 1,
             task: Some(Task::Upsert(LocalTaskBoardRow {
+                fields: Some(agora_protocol::v1::TaskFields {
+                    labels: vec![value.into(), "QA".into()],
+                    release_reason: format!("Switching from {value}"),
+                    released_by: "n1/a".into(),
+                    ..Default::default()
+                }),
                 task_id: "t-1".into(),
                 title: format!("{value} {}", "ç".repeat(512)),
                 ..Default::default()
@@ -1657,6 +1663,11 @@ mod event_redaction_tests {
         assert_eq!(row.task_id, "t-1");
         assert!(row.title.len() <= agora_mesh::broker::Limits::default().max_title_bytes);
         assert!(!row.title.contains(value));
+        let fields = row.fields.as_ref().unwrap();
+        assert!(fields.labels.iter().all(|label| !label.contains(value)));
+        assert!(fields.labels.iter().any(|label| label == "QA"));
+        assert!(!fields.release_reason.contains(value));
+        assert_eq!(fields.released_by, "n1/a");
         drop(sink);
         let _ = std::fs::remove_dir_all(&dir);
     }

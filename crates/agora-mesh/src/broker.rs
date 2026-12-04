@@ -13,8 +13,11 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-mod fields;
-pub use fields::MAX_SHARED_ACTIVE_TASKS;
+pub(crate) mod fields;
+pub use fields::{
+    backlog_order, redact_agent_task_fields, transferred_task_fields, valid_agent_task_fields,
+    MAX_SHARED_ACTIVE_TASKS,
+};
 
 use agora_core::lease::{fold_path, normalize_acquire_path};
 use agora_core::{AgentId, LeaseError, LeaseTable, Task, TaskId, TaskState};
@@ -1754,7 +1757,7 @@ impl Mesh {
         detail: &str,
         depends_on: &[String],
     ) -> Result<TaskId, MeshError> {
-        self.create_task(by, title, detail, depends_on, None)
+        self.create_task(by, title, detail, depends_on, None, None)
     }
 
     pub fn task_create_subtask(
@@ -1765,7 +1768,14 @@ impl Mesh {
         depends_on: &[String],
         parent: &str,
     ) -> Result<TaskId, MeshError> {
-        self.create_task(by, title, detail, depends_on, Some(TaskId::new(parent)))
+        self.create_task(
+            by,
+            title,
+            detail,
+            depends_on,
+            Some(TaskId::new(parent)),
+            None,
+        )
     }
 
     fn create_task(
@@ -1775,6 +1785,7 @@ impl Mesh {
         detail: &str,
         depends_on: &[String],
         parent_task_id: Option<TaskId>,
+        fields: Option<TaskFields>,
     ) -> Result<TaskId, MeshError> {
         let project = self.caller(by)?.project.clone();
         if let Some(parent) = &parent_task_id {
@@ -1818,7 +1829,7 @@ impl Mesh {
                 parent_task_id,
                 summary: None,
                 review: None,
-                fields: None,
+                fields,
             },
         );
         Ok(id)
@@ -1889,6 +1900,7 @@ impl Mesh {
                 Body::TaskChanged(task) => Some(task.task_id.as_str()),
                 Body::TaskReviewChanged(review) => Some(review.task_id.as_str()),
                 Body::TaskParentLinked(link) => Some(link.task_id.as_str()),
+                Body::TaskFieldsChanged(change) => Some(change.task_id.as_str()),
                 _ => None,
             })
             .collect();

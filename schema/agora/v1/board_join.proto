@@ -44,6 +44,7 @@ message BoardJoinTaskV2 {
   optional string report_summary = 11;
   repeated string report_refs = 12;
   TaskAnchor anchor = 13;
+  TaskFields fields = 14; // ADR-0148: agent metadata, absent on older nodes.
 }
 
 // All paths in a live grant transfer together or none of them do.

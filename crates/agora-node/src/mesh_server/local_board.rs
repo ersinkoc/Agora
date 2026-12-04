@@ -9,7 +9,7 @@ use agora_core::{AgentId, TaskId};
 use agora_mesh::broker::{Limits, Mesh, ReviewReport, TaskEntry, TaskStatus};
 use agora_protocol::v1::{
     event::Body, local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
-    LocalTaskBoardState, TaskAnchor, TaskReview, TaskReviewState,
+    LocalTaskBoardState, TaskAnchor, TaskFields, TaskReview, TaskReviewState,
 };
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -82,6 +82,8 @@ struct Row {
     anchor: Option<Vec<u8>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assignment_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fields: Option<Vec<u8>>,
 }
 
 pub(super) enum AnchorEdit {
@@ -146,6 +148,20 @@ fn task_number(id: &str) -> Option<u64> {
 }
 
 impl Row {
+    fn task_fields(&self) -> io::Result<Option<TaskFields>> {
+        let Some(bytes) = &self.fields else {
+            return Ok(None);
+        };
+        if bytes.len() > 2048 {
+            return Err(invalid());
+        }
+        let fields = TaskFields::decode(bytes.as_slice()).map_err(|_| invalid())?;
+        if !agora_mesh::broker::valid_agent_task_fields(&fields) {
+            return Err(invalid());
+        }
+        Ok(Some(fields))
+    }
+
     fn public(&self, writer: &str) -> LocalTaskBoardRow {
         let qualify = |agent: &str| format!("{writer}/{agent}");
         let title: String = self
@@ -161,6 +177,11 @@ impl Row {
             Some(metadata)
         });
         LocalTaskBoardRow {
+            fields: self
+                .task_fields()
+                .ok()
+                .flatten()
+                .and_then(|fields| agora_mesh::broker::transferred_task_fields(&fields, writer)),
             task_id: self.id.clone(),
             title,
             claimed_by_agent_id: self.owner.as_deref().map_or_else(String::new, qualify),
@@ -199,6 +220,7 @@ impl Row {
                 metadata: r.metadata.encode_to_vec(),
                 refs: r.refs,
             }),
+            fields: task.fields.map(|fields| fields.encode_to_vec()),
             anchor: None,
             assignment_revision: None,
         }
@@ -211,6 +233,7 @@ impl Row {
             State::Review => TaskStatus::Review,
             State::Done => TaskStatus::Done,
         };
+        let fields = self.task_fields()?;
         let report = self
             .review
             .map(|report| {
@@ -262,7 +285,7 @@ impl Row {
             creator: self.creator.map(AgentId::new),
             summary: self.summary,
             review: report,
-            fields: None,
+            fields,
         })
     }
 }

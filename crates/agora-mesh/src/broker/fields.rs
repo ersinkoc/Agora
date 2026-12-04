@@ -55,7 +55,134 @@ fn priority(value: i32) -> Result<i32, Error> {
         .map_err(|_| invalid("priority"))
 }
 
+/// Placed tasks come first, then higher priorities. Callers keep their existing age tie-breaker.
+pub fn backlog_order(fields: Option<&TaskFields>) -> (bool, u64, Reverse<i32>) {
+    let (rank, priority) = fields.map_or((0, 0), |f| (f.rank, f.priority));
+    (rank == 0, rank, Reverse(priority))
+}
+
+pub(crate) fn new_agent_task_fields(
+    priority_value: i32,
+    raw_labels: &[String],
+) -> Result<TaskFields, Error> {
+    Ok(TaskFields {
+        priority: priority(priority_value)?,
+        labels: labels(raw_labels)?,
+        ..Default::default()
+    })
+}
+
+pub(crate) struct AgentTaskDraft<'a> {
+    pub title: &'a str,
+    pub detail: &'a str,
+    pub depends_on: &'a [String],
+    pub parent: Option<&'a str>,
+    pub fields: TaskFields,
+}
+
+/// Agent metadata received from a node. Creator and archive/rank remain the board writer's facts.
+pub fn valid_agent_task_fields(fields: &TaskFields) -> bool {
+    priority(fields.priority).is_ok()
+        && labels(&fields.labels).is_ok_and(|labels| labels == fields.labels)
+        && fields.created_by.is_empty()
+        && !fields.archived
+        && !fields.waits_on_archived
+        && fields.rank == 0
+        && fields.release_reason.len() <= crate::mcp::TASK_RELEASE_REASON_BYTES
+        && text::visible(&fields.release_reason) == fields.release_reason
+        && fields.released_by.len() <= 256
+        && !fields.released_by.contains('/')
+        && !fields
+            .released_by
+            .chars()
+            .any(|c| c.is_control() || text::is_hidden(c))
+        && fields.release_reason.is_empty() == fields.released_by.is_empty()
+}
+
+/// Replace node-known secret values before showing or moving agent fields across a link.
+pub fn redact_agent_task_fields(fields: &mut TaskFields, redact: impl Fn(&mut String, usize)) {
+    for label in &mut fields.labels {
+        redact(label, 32);
+    }
+    fields.labels.retain(|label| !label.trim().is_empty());
+    fields.labels = labels(&fields.labels).unwrap_or_default();
+    redact(
+        &mut fields.release_reason,
+        crate::mcp::TASK_RELEASE_REASON_BYTES,
+    );
+    if fields.release_reason.is_empty() {
+        fields.released_by.clear();
+    }
+}
+
+/// A node can name only its own historical release actor. Restate that actor with the node prefix.
+pub fn transferred_task_fields(fields: &TaskFields, source: &str) -> Option<TaskFields> {
+    if !valid_agent_task_fields(fields) {
+        return None;
+    }
+    let mut fields = fields.clone();
+    if !fields.released_by.is_empty() {
+        fields.released_by = format!("{source}/{}", fields.released_by);
+    }
+    Some(fields)
+}
+
 impl Mesh {
+    pub(crate) fn create_agent_task(
+        &mut self,
+        agent: &AgentId,
+        draft: AgentTaskDraft<'_>,
+        now_ms: u64,
+    ) -> Result<TaskId, Error> {
+        let fields = (draft.fields != TaskFields::default()).then_some(draft.fields);
+        self.may_create_task(agent, now_ms)
+            .map_err(|e| e.to_error(&self.limits))?;
+        let task = self
+            .create_task(
+                agent,
+                draft.title,
+                draft.detail,
+                draft.depends_on,
+                draft.parent.map(TaskId::new),
+                fields,
+            )
+            .map_err(|e| e.to_error(&self.limits))?;
+        self.count_task_created(agent, now_ms);
+        Ok(task)
+    }
+
+    /// The hub imports an already validated field set from a source node.
+    pub fn import_join_fields(&mut self, task: &TaskId, fields: TaskFields) {
+        if let Some(row) = self.tasks.get_mut(task) {
+            row.fields = Some(fields);
+            self.emit_task_fields(task);
+        }
+    }
+
+    /// Own active claims precede the rest of the board's unfinished tasks.
+    pub fn status_tasks<'a>(
+        &'a self,
+        project: &'a str,
+        caller: &'a AgentId,
+    ) -> impl Iterator<Item = (&'a str, &'a str, Option<&'a AgentId>)> + 'a {
+        let live = self.tasks.iter().filter(move |(_, row)| {
+            row.project == project
+                && !row.is_archived()
+                && !matches!(row.task.state(), TaskState::Done(_))
+        });
+        let own = move |(_, row): &(&TaskId, &TaskRec)| matches!(row.task.state(), TaskState::Claimed(owner) if owner == caller);
+        live.clone()
+            .filter(own)
+            .chain(live.filter(move |row| !own(row)))
+            .map(|(id, row)| {
+                let owner = match row.task.state() {
+                    TaskState::Claimed(owner) | TaskState::Review(owner) => Some(owner),
+                    _ => None,
+                };
+                (id.as_str(), row.task.title.as_str(), owner)
+            })
+    }
+
     pub fn active_task_count(&self, project: &str) -> usize {
         self.tasks
             .values()

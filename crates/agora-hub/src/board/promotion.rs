@@ -163,7 +163,10 @@ fn entry(
         creator: (!row.creator_agent_id.is_empty()).then(|| qualify(&row.creator_agent_id)),
         summary: row.report_summary.clone(),
         review,
-        fields: None,
+        fields: match &row.fields {
+            Some(fields) => Some(agora_mesh::broker::transferred_task_fields(fields, source)?),
+            None => None,
+        },
     })
 }
 
@@ -332,6 +335,16 @@ impl Boards {
                     .map_or_else(String::new, |owner| owner.as_str().to_owned()),
                 done: entry.status == TaskStatus::Done,
             }));
+            if let Some(fields) = entry.fields {
+                events.push(Body::TaskFieldsChanged(
+                    agora_protocol::v1::TaskFieldsChanged {
+                        project_id: project.to_owned(),
+                        task_id: id.to_owned(),
+                        fields: Some(fields),
+                        purged: false,
+                    },
+                ));
+            }
             if let Some(parent) = entry.parent_task_id {
                 events.push(Body::TaskParentLinked(TaskParentLinked {
                     project_id: project.to_owned(),
@@ -383,6 +396,7 @@ mod tests {
             board_revision: 1,
             tasks: (1..=MAX_JOIN_TASKS)
                 .map(|id| BoardJoinTaskV2 {
+                    fields: None,
                     task_id: format!("t-{id}"),
                     state: BoardJoinTaskState::Open as i32,
                     ..Default::default()

@@ -617,15 +617,6 @@ pub(super) fn route(
     };
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());
-    s.conn.set_shared_task_release(
-        !local_review
-            && allowed.load(Ordering::Acquire)
-            && remote
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .is_some_and(|link| link.shared_task_release()),
-    );
     s.conn
         .set_take_next(!local_review && links.take_next.offered(allowed));
     if let Some(msg) = take_next_reply(&s.conn, text, mesh, links) {
@@ -692,7 +683,12 @@ pub(super) fn route(
     let durable_call = match local_request {
         Some(Message::Request { id, method, params }) if method == "tools/call" => {
             match params["name"].as_str() {
-                Some("task_create" | SUBTASK_TOOL | "task_complete") => Some((id, false, None)),
+                Some(
+                    "task_create"
+                    | SUBTASK_TOOL
+                    | "task_complete"
+                    | agora_mesh::mcp::TASK_RELEASE_TOOL,
+                ) => Some((id, false, None)),
                 Some("task_claim") => {
                     let assignment = params["arguments"]["task_id"].as_str().and_then(|task| {
                         let owner = s.conn.agent();

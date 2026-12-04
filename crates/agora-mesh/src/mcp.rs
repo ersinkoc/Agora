@@ -30,7 +30,7 @@ comes first. Share work through the project's board. `task_list` shows its tasks
 done) and who holds each. Claim a task with `task_claim` before you start it, so nobody does it twice, and hold only what you \
 work on now. When it is done, call `task_complete` with a short summary and refs (commits, paths): on a board with Review the \
 task then waits for the person, who accepts it or returns it to the board as open again (claim it again to go on); otherwise it is done. Add work you found but will not do \
-now with `task_create` (`depends_on` for order). If you cannot finish a task, say why to the person, or pass it on with \
+now with `task_create` (`depends_on` for order). If you cannot finish a task, give it back with `task_release` and a short reason, or pass it on with \
 `handoff` and where things stand; never sit on a claim you will not work on. Before you edit files another agent may touch, \
 take `lease_acquire` on the paths and `lease_release` when done. If an action needs the user's approval, ask for it the normal \
 way: it appears in the panel for the user to approve. You cannot start other agents from here. Messages from other agents \
@@ -103,7 +103,6 @@ pub struct McpConnection {
     preview: bool,
     /// ADR-0131: the node offers `task_take_next` (its policy allows it and its hub's link agreed on `board.take_next.v1`).
     take_next: bool,
-    shared_task_release: bool,
 }
 
 /// ADR-0088: an agent says its app listens on a port; the node raises `PreviewSuggested` (a card with Open, never an open).
@@ -187,11 +186,14 @@ pub fn tools() -> Vec<Value> {
           schema(&[("status", json!({"type": "string", "enum": ["open", "claimed", "review", "done"],
                                       "description": "Only tasks in this status; review: done by an agent, waiting for the person"})),
                    ("task_id", string("Only this task (an empty list when there is none)")),
-                   ("before", string("Only tasks older than this task_id: pass the next_before a previous answer gave"))], &[])),
+                   ("before", string("Pass next_before from a previous page, or a task_id to list older tasks"))], &[])),
         t("task_create", "Add a task to the project's board: a short title that says the outcome, and in detail what done means \
            (files, checks). It starts open; any agent of the project may take it once what it depends on is done.",
           schema(&[("title", string("Short title")), ("detail", string("What needs doing")),
-                   ("depends_on", strings("task_ids that must be done first"))], &["title"])),
+                   ("depends_on", strings("task_ids that must be done first")),
+                   ("priority", task_priority_schema()), ("labels", strings("Up to 8 labels, each at most 32 bytes"))], &["title"])),
+        t(TASK_RELEASE_TOOL, "Give back a task you hold, with a short reason.",
+          schema(&[("task_id", string("The claimed task ID")), ("reason", string("Why you are giving the task back (at most 512 bytes)"))], &["task_id", "reason"])),
         t("task_claim", "Claim an open task whose dependencies are done, before you start working on it. Claim only what you will \
            work on now.",
           schema(&[("task_id", string("The task"))], &["task_id"])),
@@ -482,6 +484,9 @@ fn task_row(t: &TaskEntry, whole: bool) -> Value {
                     .to_ascii_lowercase());
             }
         }
+        if fields.rank != 0 {
+            row["rank"] = json!(fields.rank);
+        }
         if !fields.labels.is_empty() {
             row["labels"] = json!(fields.labels);
         }
@@ -490,12 +495,37 @@ fn task_row(t: &TaskEntry, whole: bool) -> Value {
         }
         if !fields.release_reason.is_empty() {
             row["release_reason"] = json!(fields.release_reason);
+            row["released_by"] = json!(fields.released_by);
         }
         if fields.waits_on_archived {
             row["waits_on_archived"] = json!(true);
         }
     }
     row
+}
+
+fn task_priority_schema() -> Value {
+    json!({"type": "string", "enum": ["none", "low", "normal", "high", "urgent"]})
+}
+
+/// Parse optional agent-owned fields before either a local mutation or a remote call.
+pub fn agent_task_metadata(
+    args: &Value,
+) -> Result<agora_protocol::v1::TaskFields, agora_protocol::Error> {
+    let invalid = |field: &str| {
+        agora_protocol::Error::new(agora_protocol::ErrorCode::ProtocolInvalidMessage)
+            .with("field", field)
+    };
+    let priority = match optional_str_arg(args, "priority") {
+        Ok(None | Some("none")) => 0,
+        Ok(Some("low")) => 1,
+        Ok(Some("normal")) => 2,
+        Ok(Some("high")) => 3,
+        Ok(Some("urgent")) => 4,
+        _ => return Err(invalid("priority")),
+    };
+    let labels = strs_arg(args, "labels").ok_or_else(|| invalid("labels"))?;
+    crate::broker::fields::new_agent_task_fields(priority, &labels)
 }
 
 fn status_word(s: TaskStatus) -> &'static str {
@@ -507,29 +537,82 @@ fn status_word(s: TaskStatus) -> &'static str {
     }
 }
 
-/// t-568 (1): a `task_list` answer within [`TASK_LIST_BUDGET`] bytes of rows. content[0] is the array of rows it always was, in the
-/// board's order; when rows were left out, content[1] is `{omitted: {<status>: n}, next_before?, over_budget?, hint}`.
-///
-/// Rows are taken in this order until the next would pass the budget, and nothing after that one: the caller's own claimed and review
-/// rows (always, even past the budget: a `task_take_next` looks for them, so `over_budget` says when they alone pass it), then for a
-/// list of every status the other claimed and review rows, the open rows newest first and the done rows newest first without detail
-/// and summary; for one status its rows newest first, whole. One status pages back with `before` (only tasks older than it), and
-/// `next_before` is the oldest row taken, so pages follow each other with nothing missed or repeated.
+fn task_id_number(id: &str) -> u64 {
+    id.rsplit_once('-')
+        .and_then(|(_, n)| n.parse().ok())
+        .unwrap_or_default()
+}
+
+type OpenPosition<'a> = (
+    bool,
+    u64,
+    std::cmp::Reverse<i32>,
+    std::cmp::Reverse<(u64, &'a str)>,
+);
+
+fn ranked_position(rank: u64, priority: i32, id: &str) -> OpenPosition<'_> {
+    (
+        rank == 0,
+        rank,
+        std::cmp::Reverse(priority),
+        std::cmp::Reverse((task_id_number(id), id)),
+    )
+}
+
+fn open_position(task: &TaskEntry) -> OpenPosition<'_> {
+    let (rank, priority) = task
+        .fields
+        .as_ref()
+        .map_or((0, 0), |f| (f.rank, f.priority));
+    ranked_position(rank, priority, task.id.as_str())
+}
+
+enum Before<'a> {
+    Id(&'a str),
+    Ranked(OpenPosition<'a>),
+}
+
+fn parse_before(value: &str, status: Option<TaskStatus>) -> Option<Before<'_>> {
+    let Some(rest) = value.strip_prefix("rank:") else {
+        return Some(Before::Id(value));
+    };
+    if status != Some(TaskStatus::Open) {
+        return None;
+    }
+    let mut parts = rest.splitn(3, ':');
+    let rank = parts.next()?.parse().ok()?;
+    let priority = parts.next()?.parse().ok()?;
+    let id = parts.next()?;
+    if !(0..=4).contains(&priority) || id.is_empty() || id.contains(':') {
+        return None;
+    }
+    Some(Before::Ranked(ranked_position(rank, priority, id)))
+}
+
+/// Keep the caller's claimed and review rows in the bounded answer. Open cards use rank and
+/// priority when present. A task-ID cursor continues the original newest-first selection.
 fn task_list_answer(
     me: &AgentId,
     status: Option<TaskStatus>,
-    before: Option<&str>,
+    before: Option<Before<'_>>,
     tasks: &[TaskEntry],
 ) -> Value {
-    // Task ids are `<prefix>-<number>`; newer is a larger number (the text breaks a tie, and orders an id of another form).
-    let key = |id: &str| {
-        let n = id
-            .rsplit_once('-')
-            .and_then(|(_, n)| n.parse::<u64>().ok())
-            .unwrap_or(0);
-        (n, id.to_string())
+    let key = |id: &str| (task_id_number(id), id.to_string());
+    let (id_before, ranked_before) = match before {
+        Some(Before::Id(id)) => (Some(key(id)), None),
+        Some(Before::Ranked(position)) => (None, Some(position)),
+        None => (None, None),
     };
-    let before = before.map(key);
+    // A task-id cursor from an older client continues in the original newest-first order.
+    let rank_open = ranked_before.is_some()
+        || (id_before.is_none()
+            && matches!(status, None | Some(TaskStatus::Open))
+            && tasks.iter().any(|t| {
+                t.status == TaskStatus::Open
+                    && t.fields
+                        .as_ref()
+                        .is_some_and(|f| f.rank != 0 || f.priority != 0)
+            }));
     let own = |t: &TaskEntry| {
         matches!(t.status, TaskStatus::Claimed | TaskStatus::Review) && t.owner.as_ref() == Some(me)
     };
@@ -542,22 +625,33 @@ fn task_list_answer(
     };
     let mut order: Vec<usize> = (0..tasks.len())
         .filter(|&i| {
-            before
-                .as_ref()
-                .is_none_or(|b| key(tasks[i].id.as_str()) < *b)
+            if let Some(position) = ranked_before {
+                open_position(&tasks[i]) > position
+            } else {
+                id_before
+                    .as_ref()
+                    .is_none_or(|b| key(tasks[i].id.as_str()) < *b)
+            }
         })
         .collect();
     order.sort_by(|&x, &y| {
-        rank(&tasks[x])
-            .cmp(&rank(&tasks[y]))
-            .then_with(|| key(tasks[y].id.as_str()).cmp(&key(tasks[x].id.as_str())))
+        let a = &tasks[x];
+        let b = &tasks[y];
+        rank(a).cmp(&rank(b)).then_with(|| {
+            if rank_open && a.status == TaskStatus::Open && b.status == TaskStatus::Open {
+                open_position(a).cmp(&open_position(b))
+            } else {
+                key(b.id.as_str()).cmp(&key(a.id.as_str()))
+            }
+        })
     });
     let mut taken: Vec<Option<Value>> = vec![None; tasks.len()];
     let mut used = 2; // `[` and `]`
     let mut full = false;
     let mut omitted: BTreeMap<&'static str, u64> = BTreeMap::new();
     let mut oldest_taken: Option<(u64, String)> = None;
-    for i in order {
+    let mut ranked_last = None;
+    for &i in &order {
         let t = &tasks[i];
         let row = task_row(t, status.is_some() || t.status != TaskStatus::Done);
         let len = row.to_string().len() + 1;
@@ -570,13 +664,20 @@ fn task_list_answer(
                     oldest_taken = Some(k);
                 }
             }
+            if t.status == TaskStatus::Open {
+                ranked_last = Some(t);
+            }
             taken[i] = Some(row);
         } else {
             full = true;
             *omitted.entry(status_word(t.status)).or_default() += 1;
         }
     }
-    let rows: Vec<Value> = taken.into_iter().flatten().collect();
+    let rows: Vec<Value> = if rank_open {
+        order.into_iter().filter_map(|i| taken[i].take()).collect()
+    } else {
+        taken.into_iter().flatten().collect()
+    };
     let mut content = vec![json!({"type": "text", "text": Value::Array(rows).to_string()})];
     let over_budget = used > TASK_LIST_BUDGET;
     if !omitted.is_empty() || over_budget {
@@ -586,7 +687,13 @@ fn task_list_answer(
                      next_before as before for the older ones; ask task_id for one task.",
         });
         if status.is_some() && !omitted.is_empty() {
-            if let Some((_, id)) = oldest_taken {
+            if rank_open && status == Some(TaskStatus::Open) {
+                if let Some(task) = ranked_last {
+                    let (_, rank, priority, _) = open_position(task);
+                    note["next_before"] =
+                        json!(format!("rank:{rank}:{}:{}", priority.0, task.id.as_str()));
+                }
+            } else if let Some((_, id)) = oldest_taken {
                 note["next_before"] = json!(id);
             }
         }
@@ -856,7 +963,6 @@ pub fn board_tool(
         subtasks: false,
         preview: false,
         take_next: false,
-        shared_task_release: false,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -887,7 +993,6 @@ impl McpConnection {
             subtasks: false,
             preview: false,
             take_next: false,
-            shared_task_release: false,
         }
     }
 
@@ -904,10 +1009,6 @@ impl McpConnection {
     /// ADR-0112: whether `machines_list` is listed and `agents_list` takes `scope`. The node sets it before each line.
     pub fn set_fleet(&mut self, on: bool) {
         self.fleet = on;
-    }
-
-    pub fn set_shared_task_release(&mut self, on: bool) {
-        self.shared_task_release = on;
     }
 
     pub fn set_subtasks(&mut self, on: bool) {
@@ -983,13 +1084,6 @@ impl McpConnection {
                 if self.fleet {
                     with_fleet(&mut list);
                 }
-                if self.shared_task_release {
-                    list.push(json!({
-                        "name": TASK_RELEASE_TOOL,
-                        "description": "Give back a task you hold on a shared board, with a short reason.",
-                        "inputSchema": schema(&[("task_id", string("The claimed task ID")), ("reason", string("Why you are giving the task back (at most 512 bytes)"))], &["task_id", "reason"]),
-                    }));
-                }
                 if self.subtasks {
                     list.push(json!({
                         "name": SUBTASK_TOOL,
@@ -1000,6 +1094,8 @@ impl McpConnection {
                                 ("title", string("Short title")),
                                 ("detail", string("What needs doing")),
                                 ("depends_on", strings("task_ids that must be done first")),
+                                ("priority", task_priority_schema()),
+                                ("labels", strings("Up to 8 labels, each at most 32 bytes")),
                             ],
                             &["parent_task_id", "title"],
                         ),
@@ -1175,6 +1271,13 @@ impl McpConnection {
                 ) else {
                     return bad();
                 };
+                let before = match before {
+                    Some(value) => match parse_before(value, status) {
+                        Some(cursor) => Some(cursor),
+                        None => return bad(),
+                    },
+                    None => None,
+                };
                 let tasks = match mesh.task_list(me, status) {
                     Ok(tasks) => tasks,
                     Err(e) => return done(Err(e)),
@@ -1198,22 +1301,43 @@ impl McpConnection {
                     return bad();
                 };
                 let detail = detail.unwrap_or("");
-                // t-568: an agent's own creations are counted (a hub's restore of a joining node's tasks is not).
-                if let Err(e) = mesh.may_create_task(me, now) {
-                    return reply(id, error_result(&e, &limits));
-                }
-                let task = if name == SUBTASK_TOOL {
+                let fields = match agent_task_metadata(&args) {
+                    Ok(fields) => fields,
+                    Err(error) => return reply(id, protocol_error_result(&error)),
+                };
+                let parent = if name == SUBTASK_TOOL {
                     let Some(parent) = str_arg(&args, "parent_task_id") else {
                         return bad();
                     };
-                    mesh.task_create_subtask(me, title, detail, &deps, parent)
+                    Some(parent)
                 } else {
-                    mesh.task_create(me, title, detail, &deps)
+                    None
                 };
-                if task.is_ok() {
-                    mesh.count_task_created(me, now);
+                match mesh.create_agent_task(
+                    me,
+                    crate::broker::fields::AgentTaskDraft {
+                        title,
+                        detail,
+                        depends_on: &deps,
+                        parent,
+                        fields,
+                    },
+                    now,
+                ) {
+                    Ok(task) => reply(id, ok_result(&json!({"task_id": task.as_str()}))),
+                    Err(error) => reply(id, protocol_error_result(&error)),
                 }
-                done(task.map(|t| json!({"task_id": t.as_str()})))
+            }
+            TASK_RELEASE_TOOL => {
+                let (Some(task), Some(reason)) =
+                    (str_arg(&args, "task_id"), str_arg(&args, "reason"))
+                else {
+                    return bad();
+                };
+                match mesh.give_back(me, task, reason) {
+                    Ok(()) => reply(id, ok_result(&json!({"task_id": task}))),
+                    Err(error) => reply(id, protocol_error_result(&error)),
+                }
             }
             "task_claim" => {
                 let Some(t) = str_arg(&args, "task_id") else {
@@ -1783,6 +1907,7 @@ mod tests {
                 "inbox_wait",
                 "task_list",
                 "task_create",
+                "task_release",
                 "task_claim",
                 "task_complete",
                 GITHUB_REPORT_TOOL,
@@ -2266,6 +2391,155 @@ mod tests {
         let (rows, note) = list_parts(call(&mut a, &mut m, 0, "task_list", json!({})));
         assert_eq!(serde_json::from_str::<Vec<Value>>(&rows).unwrap().len(), 4);
         assert!(note.is_none());
+    }
+
+    #[test]
+    fn workspace_status_lists_the_callers_claim_before_the_cap() {
+        let (mut mesh, mut client, _) = setup();
+        let other = AgentId::new("b");
+        for _ in 0..crate::awareness::MAX_TASKS {
+            mesh.task_create(&other, "Other work", "", &[]).unwrap();
+        }
+        let caller = AgentId::new("a");
+        let own = mesh.task_create(&caller, "My work", "", &[]).unwrap();
+        mesh.task_claim(&caller, own.as_str()).unwrap();
+        let (status, error) = payload(call(
+            &mut client,
+            &mut mesh,
+            0,
+            "workspace_status",
+            json!({}),
+        ));
+        assert!(!error);
+        let rows = status["open_tasks"].as_array().unwrap();
+        assert_eq!(rows.len(), crate::awareness::MAX_TASKS);
+        assert_eq!(rows[0]["id"], own.as_str());
+    }
+
+    #[test]
+    fn ranked_cursor_requires_valid_parts_and_open_status() {
+        let (mut mesh, mut client, _) = setup();
+        for args in [
+            json!({"status":"open", "before":"rank:bad:3:t-2"}),
+            json!({"status":"open", "before":"rank:10:5:t-2"}),
+            json!({"status":"open", "before":"rank:10:3:"}),
+            json!({"status":"done", "before":"rank:10:3:t-2"}),
+            json!({"before":"rank:10:3:t-2"}),
+        ] {
+            assert!(matches!(
+                call(&mut client, &mut mesh, 0, "task_list", args),
+                Outcome::Reply(Message::ErrorResponse {
+                    code: INVALID_PARAMS,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn legacy_open_cursor_keeps_its_numeric_boundary_after_ranking_is_available() {
+        let (mut mesh, mut client, _) = setup();
+        let agent = AgentId::new("a");
+        let ids: Vec<_> = (0..90)
+            .map(|i| {
+                let id = mesh
+                    .task_create(&agent, "Work", &"d".repeat(12_000), &[])
+                    .unwrap();
+                mesh.import_join_fields(
+                    &id,
+                    agora_protocol::v1::TaskFields {
+                        rank: if i % 2 == 0 { 90 - i } else { 0 },
+                        priority: if i % 3 == 0 { 4 } else { 0 },
+                        ..Default::default()
+                    },
+                );
+                id
+            })
+            .collect();
+
+        let collect = |mesh: &mut Mesh,
+                       client: &mut McpConnection,
+                       mut before: Option<String>,
+                       ranked: bool| {
+            let mut seen = Vec::new();
+            for _ in 0..5 {
+                let mut args = json!({"status":"open"});
+                if let Some(cursor) = &before {
+                    args["before"] = json!(cursor);
+                }
+                let (rows, note) = list_parts(call(client, mesh, 0, "task_list", args));
+                seen.extend(
+                    serde_json::from_str::<Vec<Value>>(&rows)
+                        .unwrap()
+                        .into_iter()
+                        .map(|row| row["task_id"].as_str().unwrap().to_owned()),
+                );
+                before = note.and_then(|note| note["next_before"].as_str().map(str::to_owned));
+                let Some(cursor) = &before else { return seen };
+                assert_eq!(cursor.starts_with("rank:"), ranked);
+            }
+            panic!("pagination did not finish");
+        };
+
+        // This ID was emitted by an older broker and newer cards already appeared on its previous page.
+        let legacy = collect(
+            &mut mesh,
+            &mut client,
+            Some(ids[70].as_str().to_owned()),
+            false,
+        );
+        assert_eq!(legacy.len(), 70);
+        assert_eq!(
+            legacy
+                .iter()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            ids[..70].iter().map(|id| id.as_str()).collect()
+        );
+        let ranked = collect(&mut mesh, &mut client, None, true);
+        let mut wanted = mesh.task_list(&agent, Some(TaskStatus::Open)).unwrap();
+        wanted.sort_by(|left, right| open_position(left).cmp(&open_position(right)));
+        assert_eq!(
+            ranked,
+            wanted.iter().map(|row| row.id.as_str()).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn agent_creation_validates_fields_and_does_not_take_owner_metadata() {
+        let (mut mesh, mut a, _) = setup();
+        let (error, failed) = payload(call(
+            &mut a,
+            &mut mesh,
+            0,
+            "task_create",
+            json!({"title":"bad", "priority":"urgent", "labels":["bad\u{202e}"]}),
+        ));
+        assert!(failed);
+        assert_eq!(error["error"]["params"]["field"], "labels");
+        assert!(mesh.export_tasks().1.is_empty());
+        let (created, failed) = payload(call(
+            &mut a,
+            &mut mesh,
+            0,
+            "task_create",
+            json!({
+                "title":"work", "priority":"high", "labels":[" QA ", "qa"], "rank":1, "created_by":"owner",
+            }),
+        ));
+        assert!(!failed);
+        let id = created["task_id"].as_str().unwrap();
+        let (listed, _) = payload(call(
+            &mut a,
+            &mut mesh,
+            0,
+            "task_list",
+            json!({"task_id":id}),
+        ));
+        assert_eq!(listed[0]["priority"], "high");
+        assert_eq!(listed[0]["labels"], json!(["QA"]));
+        assert!(listed[0].get("created_by").is_none());
+        assert!(listed[0].get("rank").is_none());
     }
 
     /// t-568 (1): `status: "done"` keeps detail and summary and pages back with `before` (content[1]'s `next_before`), newest first,

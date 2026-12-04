@@ -139,6 +139,12 @@ impl EventSink {
                     r(&mut row.title);
                     let max = agora_mesh::broker::Limits::default().max_title_bytes;
                     row.title.truncate(row.title.floor_char_boundary(max));
+                    if let Some(fields) = &mut row.fields {
+                        agora_mesh::broker::redact_agent_task_fields(fields, |text, cap| {
+                            r(text);
+                            text.truncate(text.floor_char_boundary(cap));
+                        });
+                    }
                     if let Some(context) = row
                         .anchor
                         .as_mut()
@@ -192,7 +198,22 @@ impl EventSink {
         &self,
         mut answer: agora_protocol::v1::CommandResponse,
     ) -> agora_protocol::v1::CommandResponse {
-        use agora_protocol::v1::{command_response, param_value};
+        use agora_protocol::v1::{command_ok, command_response, param_value};
+        if let Some(command_response::Result::Ok(ok)) = &mut answer.result {
+            if let Some(command_ok::Result::BoardJoin(join)) = &mut ok.result {
+                let limits = agora_mesh::broker::Limits::default();
+                for task in &mut join.tasks {
+                    self.redact_task_text(&mut task.title, limits.max_title_bytes);
+                    self.redact_task_text(&mut task.detail, limits.max_body_bytes);
+                    if let Some(fields) = &mut task.fields {
+                        agora_mesh::broker::redact_agent_task_fields(fields, |text, max| {
+                            self.redact_task_text(text, max)
+                        });
+                    }
+                }
+            }
+        }
+
         let Some(command_response::Result::Err(e)) = answer.result.as_mut() else {
             return answer;
         };

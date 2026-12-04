@@ -772,6 +772,7 @@ mod board_tests {
                 },
             ],
             tasks: vec![BoardJoinTask {
+                fields: None,
                 task_id: "t-1".into(),
                 title: "made alone".into(),
                 detail: "d".into(),
@@ -845,6 +846,7 @@ mod board_tests {
                 expires_at_ms: u64::MAX,
             }],
             tasks: vec![BoardJoinTask {
+                fields: None,
                 task_id: "t-9".into(),
                 title: "x".repeat(100_000),
                 detail: String::new(),
@@ -894,6 +896,7 @@ mod board_tests {
             leases: Vec::new(),
             tasks: (0..per_minute + 10)
                 .map(|i| BoardJoinTask {
+                    fields: None,
                     task_id: format!("t-{i}"),
                     title: format!("task {i}"),
                     detail: String::new(),
@@ -2293,7 +2296,10 @@ mod board_tests {
         };
         assert_eq!(fleet_row("alpha/tree")["workspace"], "/src/tree");
         assert_eq!(fleet_row("alpha/helper")["workspace"], "/home/me/folder");
-        let Verdict::Done { result, .. } = Boards::new().status(&v, "p", 10).verdict else {
+        let Verdict::Done { result, .. } = Boards::new()
+            .status(&v, "p", &AgentId::new("alpha/a"), 10)
+            .verdict
+        else {
             panic!("workspace_status is answered");
         };
         let st: Value =

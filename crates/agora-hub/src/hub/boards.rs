@@ -986,7 +986,7 @@ impl Hub {
     /// lock (the board, the view's marks and the outcome rows cannot move meanwhile). In order: the link's capability, the limits, the
     /// run (running on this node, in this project), the owner's settings and allow-lists, the board's join; then the run's sequence
     /// (0 recovers, an older one is stale, the same one is answered again); then a claim the run already holds; then the first marked
-    /// open task in the board's creation order (ties by id) the board lets it claim. A claim, its `TaskPickedUp` and the outcome row
+    /// open task the board lets it claim, ordered by rank, then priority, then creation order. A claim, its `TaskPickedUp` and the outcome row
     /// are stored in one transaction.
     pub(super) fn take_next(
         &self,
@@ -1147,7 +1147,7 @@ impl Hub {
         }) {
             result = Some(json!({"outcome": "existing", "request_seq": seq, "task": task}));
         } else {
-            let mut candidates: Vec<(u64, String)> = g
+            let mut candidates: Vec<_> = g
                 .view
                 .tasks
                 .iter()
@@ -1155,12 +1155,17 @@ impl Hub {
                     t.project_id == project && t.pickup_eligible && !t.done && t.owner.is_empty()
                 })
                 .filter_map(|(k, t)| {
-                    k.strip_prefix(&format!("{project}/"))
-                        .map(|id| (t.board_position, id.to_string()))
+                    k.strip_prefix(&format!("{project}/")).map(|id| {
+                        (
+                            agora_mesh::broker::backlog_order(t.fields.as_ref()),
+                            t.board_position,
+                            id.to_owned(),
+                        )
+                    })
                 })
                 .collect();
             candidates.sort();
-            for (_, task_id) in candidates {
+            for (_, _, task_id) in candidates {
                 if board("task_claim", json!({"task_id": task_id})).is_none() {
                     continue;
                 }

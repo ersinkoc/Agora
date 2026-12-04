@@ -1,0 +1,12 @@
+{
+  "taskId": "t-2",
+  "title": "Verify the build",
+  "fields": {
+    "priority": "TASK_PRIORITY_HIGH",
+    "labels": [
+      "QA"
+    ],
+    "releaseReason": "Switching tasks",
+    "releasedBy": "laptop/a"
+  }
+}

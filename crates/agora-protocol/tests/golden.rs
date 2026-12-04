@@ -461,3 +461,33 @@ fn task_history_uses_additive_command_and_event_fields() {
         );
     }
 }
+
+#[test]
+fn agent_board_metadata_uses_additive_fields() {
+    let root = dir().join("../agent-board-metadata");
+    let pool = pool();
+    for (message, tag) in [
+        ("LocalTaskBoardRow", 8),
+        ("BoardJoinTask", 6),
+        ("BoardJoinTaskV2", 14),
+    ] {
+        let name = format!("agora.v1.{message}");
+        let desc = pool.get_message_by_name(&name).expect("message");
+        let field = desc.get_field_by_name("fields").expect("metadata");
+        assert_eq!(field.number(), tag);
+        let json = std::fs::read_to_string(root.join(format!("{name}.json"))).expect("JSON");
+        let mut reader = serde_json::Deserializer::from_str(&json);
+        let value = DynamicMessage::deserialize(desc.clone(), &mut reader).expect("fixture");
+        assert!(value.has_field(&field));
+        let bytes = value.encode_to_vec();
+        let file = root.join(format!("{name}.bin"));
+        if std::env::var_os("AGORA_WRITE_FIXTURES").is_some() && !file.exists() {
+            std::fs::write(&file, &bytes).expect("write fixture");
+        }
+        assert_eq!(std::fs::read(file).expect("binary fixture"), bytes);
+        assert_eq!(
+            DynamicMessage::decode(desc, bytes.as_slice()).expect("decode"),
+            value
+        );
+    }
+}

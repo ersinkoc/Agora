@@ -1,0 +1,13 @@
+{
+  "taskId": "t-2",
+  "title": "Verify the build",
+  "fields": {
+    "priority": "TASK_PRIORITY_HIGH",
+    "labels": [
+      "QA"
+    ],
+    "releaseReason": "Switching tasks",
+    "releasedBy": "a"
+  },
+  "state": "BOARD_JOIN_TASK_STATE_OPEN"
+}

@@ -1436,6 +1436,23 @@ where
                         sink.redact_task_text(&mut reason, agora_mesh::mcp::TASK_RELEASE_REASON_BYTES);
                         call.arguments_json = serde_json::json!({"task_id": task_id, "reason": reason}).to_string();
                     }
+                    if matches!(call.tool.as_str(), "task_create" | agora_mesh::mcp::SUBTASK_TOOL) {
+                        if let Ok(mut args) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) {
+                            let limits = agora_mesh::broker::Limits::default();
+                            for (key, cap) in [("title", limits.max_title_bytes), ("detail", limits.max_body_bytes)] {
+                                if let Some(serde_json::Value::String(text)) = args.get_mut(key) {
+                                    sink.redact_task_text(text, cap);
+                                }
+                            }
+                            if let Ok(mut fields) = agora_mesh::mcp::agent_task_metadata(&args) {
+                                if args.get("labels").is_some() {
+                                    agora_mesh::broker::redact_agent_task_fields(&mut fields, |text, cap| sink.redact_task_text(text, cap));
+                                    args["labels"] = serde_json::json!(fields.labels);
+                                }
+                            }
+                            call.arguments_json = args.to_string();
+                        }
+                    }
                 }
                 posts.next += 1;
                 let id = format!("m{}", posts.next);

@@ -961,6 +961,7 @@ fn fit_local_boards(
                 parent_task_id: row.parent_task_id.clone(),
                 anchor: row.anchor.clone(),
                 local_board_node_id: writer.clone(),
+                fields: row.fields.clone(),
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -1489,6 +1490,7 @@ mod local_board_snapshot_tests {
             "p",
             &v1::BoardJoinResult {
                 tasks: vec![v1::BoardJoinTask {
+                    fields: None,
                     task_id: "t-40".into(),
                     title: "Local card".into(),
                     ..Default::default()
@@ -1512,6 +1514,7 @@ mod local_board_snapshot_tests {
             "p",
             &v1::BoardJoinResult {
                 tasks: vec![v1::BoardJoinTask {
+                    fields: None,
                     task_id: "t-90".into(),
                     title: "Unseen local card".into(),
                     ..Default::default()
@@ -1581,6 +1584,7 @@ mod local_board_snapshot_tests {
             })
         };
         let mut row = v1::LocalTaskBoardRow {
+            fields: None,
             task_id: "t-1".into(),
             title: "Assigned task".into(),
             claimed_by_agent_id: "writer/a".into(),
@@ -1682,6 +1686,7 @@ mod local_board_snapshot_tests {
                 3,
                 v1::LocalTaskBoardState::Unspecified,
                 Some(Task::Upsert(v1::LocalTaskBoardRow {
+                    fields: None,
                     task_id: "t-2".into(),
                     title: "Adopted card".into(),
                     ..Default::default()
@@ -1769,6 +1774,7 @@ mod local_board_snapshot_tests {
                     project_id: "p".into(),
                     revision: 1,
                     task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                        fields: None,
                         task_id: "t-1".into(),
                         title: writer.into(),
                         ..Default::default()

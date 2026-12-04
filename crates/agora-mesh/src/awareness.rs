@@ -9,7 +9,7 @@
 use agora_core::AgentId;
 use serde_json::{json, Map, Value};
 
-use crate::broker::{AgentInfo, Mesh, MeshError, TaskStatus};
+use crate::broker::{AgentInfo, Mesh, MeshError};
 
 /// The longest `doing` (bytes).
 pub const DOING_MAX: usize = 120;
@@ -301,13 +301,12 @@ pub fn local_status(mesh: &Mesh, caller: &AgentId, now_ms: u64) -> Result<Value,
         })
         .collect();
     let open_tasks: Vec<Value> = mesh
-        .task_list(caller, None)?
-        .iter()
-        .filter(|t| t.status != TaskStatus::Done)
+        .status_tasks(&me.project, caller)
         .take(MAX_TASKS)
-        .map(|t| {
-            json!({"id": t.id.as_str(), "title": clean(&t.title, TITLE_MAX),
-                   "owner": t.owner.as_ref().map(AgentId::as_str)})
+        .map(|(id, title, owner)| {
+            json!({
+                "id": id, "title": clean(title, TITLE_MAX), "owner": owner.map(AgentId::as_str)
+            })
         })
         .collect();
     let leases: Vec<Value> = mesh

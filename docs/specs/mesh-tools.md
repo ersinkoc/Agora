@@ -14,8 +14,8 @@ the node per MCP connection; agents cannot impersonate each other.
 | `inbox` | `{ since?: message_id, limit?: number }` | `[{ message_id, from, body, refs, at, provenance }]` |
 | `inbox_wait` | `{ since?: message_id, limit?: number, timeout_s?: number (default 600, at most 3600) }` | as `inbox`, once at least one message is there; `[]` when the time runs out (see "Waiting for messages") |
 | `task_list` | `{ status?: "open"\|"claimed"\|"review"\|"done", task_id?, before? }` | `[{ task_id, title, status, owner, depends_on }]`; with `task_id` that task alone, or `[]` (ADR-0095); a big board in part, see "A big board" |
-| `task_create` | `{ title, detail?, depends_on? }` | `{ task_id }` |
-| `task_release` | `{ task_id, reason }` | `{ task_id }` on an ADR-0148 shared board |
+| `task_create` | `{ title, detail?, depends_on?, priority?, labels? }` | `{ task_id }` |
+| `task_release` | `{ task_id, reason }` | `{ task_id }` for a claim held by the caller |
 | `task_claim` | `{ task_id }` | `{ ok }` or `lease.held`-style conflict |
 | `task_complete` | `{ task_id, summary, refs? }` | `{ ok }` |
 | `task_report_github` | `{ task_id, summary, refs?, operation, text? }` | `{ ok }` once the report and its draft are stored on the shared board (ADR-0143) |
@@ -39,8 +39,8 @@ nothing and is followed at once by the node's request, counts only toward the no
 the run's start), a run whose launch skips permission prompts (`skips_permissions`, which the node says first) and a board still joining
 (`board.unavailable`). Then the sequence: 0 answers the committed outcome (or `empty` with sequence 0), an older one is
 `task.pickup_stale` (`committed_seq`), the committed one gets its answer again. Then a claimed task the run already holds is `existing`
-(nothing new is claimed; a task in Review holds no slot), else the first task the owner marked, open, in the board's creation order
-(ties by id) that the board lets the run claim (a dependency not accepted yet blocks it) is `claimed`, with the task as `task_list` shows
+(nothing new is claimed; a task in Review holds no slot), else the first open task the owner marked that the board lets the run claim, ordered by explicit rank, then
+descending priority, then creation order (ties by ID) (a dependency not accepted yet blocks it) is `claimed`, with the task as `task_list` shows
 it, else `empty`. A claim, the hub's `TaskPickedUp` and the run's outcome row are stored in one transaction under the hub's lock, so a
 manual claim or the owner clearing a mark meanwhile wins; the rows of runs that are not running any more are dropped (at a take in the
 project and by the hub's sweep once a minute). The node's side: offered to the hub (`board.take_next.v1`) and listed to agents only
@@ -131,13 +131,16 @@ schema change (ADR-0147 point 5).
 
 **A big board (t-568).** A `task_list` answer carries at most 512 KiB of rows (`agora_mesh::mcp::TASK_LIST_BUDGET`, half the hub's
 cap on a board result), on a node's own broker and on the hub's board alike (the same code answers both). content[0] is the array of
-rows it always was, in the board's order. When rows were left out, a second text item, content[1], is JSON with stable keys:
-`omitted` (rows left out per status, `{"done": 412}`), `next_before` (for one status, when older rows remain: pass it as `before`),
+rows. Ranked lists present open rows in rank order. When rows were left out, a second text item, content[1], is JSON with stable keys:
+`omitted` (rows left out per status, `{"done": 412}`), `next_before` (for one status, when more rows remain: pass it unchanged as `before`),
 `over_budget: true` (only when the caller's own rows alone pass the budget) and `hint` (text for the agent, which no program reads).
 Rows are taken in this order, until the next would pass the budget and nothing after it: the caller's own claimed and review rows,
 always (a `task_take_next` finds them in `status: "claimed"`); for a list of every status the other claimed and review rows, the open
 rows newest first, then the done rows newest first without `detail` and `summary`; for one status its rows newest first, whole.
-`before: <task_id>` lists only tasks older than it, so `status: "done"` pages back to the oldest with nothing missed or repeated.
+Open rows with metadata use explicit rank first, then descending priority and newest first for ties. Ranked open pages return an
+opaque, positional `next_before`. A change to the cursor card's rank or priority between pages can cause neighbouring rows to
+be skipped or repeated. A task ID supplied as `before` keeps the original newest-first selection and numeric cutoff, including on a
+ranked board. A Done list can page back to the oldest with nothing missed or repeated.
 `next_before` comes only with a one-status list; what a list of every status left out is reached by asking that status (for done
 tasks, `status: "done"`, then its `next_before` as `before`).
 `task_id` is answered as before (that task, whole, no second item). A hub from before this ignores `before` and answers the whole
@@ -300,9 +303,15 @@ offers it to the hub nor asks the hub for it, and `mesh.remote = false` does the
 
 ## Shared board (ADR-0039)
 
-On a hub offering `board.edit.v1`, `task_release` opens a task its caller currently holds. The reason is required and limited
-to 512 bytes. The node replaces its known secret values before sending it. The shared list may carry `created_by`, `priority`,
-`labels`, `release_reason` and `waits_on_archived`. An unfinished archived dependency still blocks a claim.
+An agent can supply `priority` (`none`, `low`, `normal`, `high`, `urgent`) and `labels` when creating a task or a
+subtask. Creation titles are limited to 512 bytes on both local and shared boards. Both paths use the same label checks as owner edits. Rank, creator and archive state are controlled by the board.
+A list row can carry `created_by`, `priority`, `labels`, `rank`, `release_reason`, `released_by` and `waits_on_archived`.
+An unfinished archived dependency still blocks a claim.
+
+`task_release` reopens a task the caller currently holds. The reason is required and limited to 512 bytes. A node-local
+Review board persists the reopen and reason together. A shared board requires a hub offering `board.edit.v1`.
+The node replaces known secret values in labels and reasons before sending them. A refusal from the shared board leaves
+local tasks alone. If a node cannot establish whether an older hub owns the board, the release returns `board.unavailable`.
 
 A shared board limits new cards to 1,000 active rows and keeps up to 5,000 archived rows. Agents get `board.full` at the active
 limit. An owner's create can archive the oldest Done cards to make room. Archive retention keeps prerequisites and parents
@@ -359,7 +368,7 @@ local id still releases it.
 
 A `handoff` that names a task goes only to an agent of the task's own project (an agent of another project could neither see nor finish the task): to any other it fails with `mesh.recipient_unknown` and nothing moves; a `handoff` without a task is a message and may cross projects. A `handoff` to `<node>/<agent>` moves the task and sends the receiver a message from the giver in one step; if the receiving node
 
-Dispatch (ADR-0095 step 2): the broker can claim an open task of a project for a chosen agent of that project and build the one prompt that gives it the task (`Mesh::dispatch`, `agora_mesh::dispatch::build_prompt`). An agent of another project is `mesh.recipient_unknown`, a blocked or not open task is `task.blocked` / `task.not_open`, and nothing moves on a refusal. The prompt is the node's own template around the task's title and detail in a fenced block marked untrusted task data; outside the block the template says the task is claimed for the agent and how to work on it (`workspace_status` first, `lease_acquire` on the files it changes, `task_complete` with the task id, a summary and refs, what Review then means, and `handoff` or telling the user when it cannot do it) (a fence longer than any backtick run in the text, control, hidden and bidirectional characters removed, the title on one line, the whole prompt within the message size limit: the budget counts the fence twice, a run of more than eight backticks in the text loses its extra backticks so the fence stays at most eleven long, and a detail that had to be cut ends with a `[cut: N more bytes]` line inside the fence). Dispatch does not refuse an agent that already holds a claimed task: `task_claim` has no one-task limit, no existing error code means "busy", and the prompt queues behind the agent's running turn as any prompt does; a limit would need a new error code and is left to the maintainer. It is not an approval and changes no permission. Reached by `TaskDispatch` (capability `task.dispatch`; `docs/specs/protocol.md`, "Giving a task to an agent"): the node runs it on its broker, or for a shared project through the hub's board as the agent (`task_list` with `task_id`, then `task_claim`; a shared task whose prompt was not sent stays claimed until its holder gives it back), and records `TaskDispatched`.
+Dispatch (ADR-0095 step 2): the broker can claim an open task of a project for a chosen agent of that project and build the one prompt that gives it the task (`Mesh::dispatch`, `agora_mesh::dispatch::build_prompt`). An agent of another project is `mesh.recipient_unknown`, a blocked or not open task is `task.blocked` / `task.not_open`, and nothing moves on a refusal. The prompt is the node's own template around the task's title and detail in a fenced block marked untrusted task data; outside the block the template says the task is claimed for the agent and how to work on it (`workspace_status` first, `lease_acquire` on the files it changes, `task_complete` with the task id, a summary and refs, what Review then means, and `task_release` or `handoff` when it cannot finish) (a fence longer than any backtick run in the text, control, hidden and bidirectional characters removed, the title on one line, the whole prompt within the message size limit: the budget counts the fence twice, a run of more than eight backticks in the text loses its extra backticks so the fence stays at most eleven long, and a detail that had to be cut ends with a `[cut: N more bytes]` line inside the fence). Dispatch does not refuse an agent that already holds a claimed task: `task_claim` has no one-task limit, no existing error code means "busy", and the prompt queues behind the agent's running turn as any prompt does; a limit would need a new error code and is left to the maintainer. It is not an approval and changes no permission. Reached by `TaskDispatch` (capability `task.dispatch`; `docs/specs/protocol.md`, "Giving a task to an agent"): the node runs it on its broker, or for a shared project through the hub's board as the agent (`task_list` with `task_id`, then `task_claim`; the hub releases a failed shared dispatch when the same claim revision still holds), and records `TaskDispatched`.
 is offline it fails with `node.offline` and the task does not move. The node checks a shared project's `handoff` as it does a `#channel` message before it sends the call to the hub: wrong-type arguments are -32602, and a summary or refs over the limits are `mesh.body_too_large` / `mesh.too_many_refs`, so the task never moves on a hub that would not check them. When the hub cannot be reached, a project this node knows to
 be shared fails with `board.unavailable` (the agent's other tools and its worktree keep working); a project it does not know to be
 shared stays on the local broker. When a project becomes shared (gains its second online node with a checkout) the hub sends each such node `BoardJoin`: the node hands over its open and claimed tasks and its live leases for the project and stops keeping them; the hub puts them on the board (each task gets a board id and its owner a notice `{"board":"task_moved","from":...,"to":...}` from `hub/board`; a lease the board already holds for another agent is refused, and both holders get `lease_refused` / `lease_conflict`). The boards an older hub kept per spelling of a project id are merged once into the folded project's board (ADR-0115): a task whose id an earlier board already had gets a new one, and its owner gets the same `task_moved` notice unless the task is done. Where several boards' live leases hold one path for different agents, the first whose holder still runs in the project keeps it (a holder on a node that started again since the hub opened does not); every other lease on that path is released (`LeaseReleased`), and both holders get `lease_refused` / `lease_conflict`. An ended lease of any of the boards is released too, unless the agent that keeps the path holds it. Notices go only to agents running in the project; one whose machine is not connected is sent it when the machine connects (kept in the hub's memory, at most 1024 per machine). Until the nodes answered, or 5 s passed, `lease_acquire` and `task_claim` on that project answer `board.unavailable` (ADR-0039 amendment B). Done tasks stay in the node's local history. A node with `mesh.remote = false` answers `node.policy_denied` and keeps its work; a late answer is still applied (only the 5 s hold ends). A node hands over at most 500 tasks and 500 leases (leases by whole grant; what does not fit stays on its broker and keeps working there), the hub takes no more from one answer, cuts titles and details to the message size limit, and runs a handed-over lease at most one hour; a task whose creator or owner no longer runs lands open, made by `hub/board`. `BoardJoin` is answered where the hub's commands enter the node; the local control socket refuses it. Not done yet: boards
@@ -484,7 +493,7 @@ asked for); else the state in words (`working`, `waiting for approval`, `idle`, 
 `{ workspace, project, machine, machines_online, partial, agents: [{ id, kind, machine, state, doing, since, files_changed, holds,
 parent, workspace, you }], same_workspace, working, blocked, idle, open_tasks: [{ id, title, owner }], leases: [{ path, owner, ttl }],
 summary }`. `same_workspace` counts the agents (the caller included) in the caller's folder on its machine; `working`, `blocked`
-and `idle` (idle or finished) count the listed agents; `ttl` is seconds left; at most 100 agents, 20 tasks and 20 leases.
+and `idle` (idle or finished) count the listed agents; `ttl` is seconds left; at most 100 agents, 20 tasks and 20 leases. The caller's own claimed tasks are listed before the other unfinished tasks, ahead of the task cap.
 `machines_online` counts the online machines of the caller's project (those with a checkout, a selected folder or a running agent of
 it), not the hub's machines: `machines_list` counts those (ADR-0112).
 `summary` is one or two sentences built from those facts, for example `3 agents in this project on 2 machines, 2 in this workspace
@@ -598,7 +607,7 @@ report into Done or returns it to Backlog in the web window. A later report repl
 
 ### Shared-board subtasks
 
-On a Review-enabled shared board (ADR-0126), `task_create_subtask { parent_task_id, title, detail?, depends_on? }`
+On a Review-enabled shared board (ADR-0126), `task_create_subtask { parent_task_id, title, detail?, depends_on?, priority?, labels? }`
 creates a child on the caller's board and returns `{ task_id }`. The root is level one, the deepest child is level
 three, and a parent may have at most 50 direct children. The node lists this tool when its policy allows remote
 mesh calls and the link negotiated `board.subtasks.v1`. A call never falls back to the local broker. Unsupported

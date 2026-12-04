@@ -1114,6 +1114,7 @@ impl MeshServer {
                 .map(|t| {
                     let owner = t.owner.map(|o| o.as_str().to_string()).unwrap_or_default();
                     BoardJoinTask {
+                        fields: t.fields,
                         task_id: t.id.as_str().to_string(),
                         title: t.title,
                         detail: t.detail,
@@ -1841,6 +1842,7 @@ impl MeshServer {
         // These variants are reserved for the shared writer. Local metadata
         // is exposed through its own projection rather than forging hub events.
         events.retain(|event| match event {
+            Body::TaskFieldsChanged(_) => false,
             Body::TaskChanged(task) => !mesh.review_enabled(&task.project_id),
             Body::TaskReviewChanged(review) => !mesh.review_enabled(&review.project_id),
             Body::TaskParentLinked(link) => !mesh.review_enabled(&link.project_id),

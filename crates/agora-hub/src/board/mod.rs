@@ -410,7 +410,7 @@ impl Boards {
     /// `workspace_status` on a shared project: the hub's facts about every running agent of the project on an online node (kind,
     /// machine, state, the board task it claimed, the paths it holds, who started it), the board's open tasks and live leases, and how
     /// many machines are online. Read only; the calling node merges it with what it knows of its own agents.
-    fn status(&self, view: &View, project: &str, now_ms: u64) -> Answer {
+    fn status(&self, view: &View, project: &str, caller: &AgentId, now_ms: u64) -> Answer {
         let mut guard = self.by_project.lock().unwrap_or_else(|e| e.into_inner());
         let mesh = guard
             .entry(project.to_string())
@@ -437,16 +437,9 @@ impl Boards {
                 })
             })
             .collect();
-        let open_tasks: Vec<Value> = mesh
-            .export_tasks()
-            .1
-            .iter()
-            .filter(|t| t.project == project && t.status != agora_mesh::broker::TaskStatus::Done)
+        let open_tasks: Vec<Value> = mesh.status_tasks(project, caller)
             .take(agora_mesh::awareness::MAX_TASKS)
-            .map(|t| {
-                json!({"id": t.id.as_str(), "title": cut(&t.title, 512),
-                       "owner": t.owner.as_ref().map(AgentId::as_str)})
-            })
+            .map(|(id, title, owner)| json!({"id": id, "title": cut(title, 512), "owner": owner.map(AgentId::as_str)}))
             .collect();
         let leases: Vec<Value> = mesh
             .live_leases(project, now_ms)
@@ -1610,7 +1603,12 @@ impl Boards {
             return Self::channel(view, node, agent, project, &args);
         }
         if status {
-            return self.status(view, project, now_ms);
+            return self.status(
+                view,
+                project,
+                &AgentId::new(format!("{node}/{agent}")),
+                now_ms,
+            );
         }
         // ADR-0039 amendment B: while the project's nodes are handing over their local work, nothing is granted against work the
         // board has not seen yet.
@@ -2041,6 +2039,13 @@ impl Boards {
             let Ok(id) = mesh.task_create(&creator, title, detail, &[]) else {
                 continue;
             };
+            if let Some(fields) = t
+                .fields
+                .as_ref()
+                .and_then(|fields| agora_mesh::broker::transferred_task_fields(fields, node))
+            {
+                mesh.import_join_fields(&id, fields);
+            }
             if !t.task_id.is_empty()
                 && t.task_id.len() <= 128
                 && !t.task_id.contains('/')
@@ -2093,6 +2098,7 @@ mod legacy_ceiling_tests {
         let work = BoardJoinResult {
             tasks: (1..=MAX_JOIN_TASKS)
                 .map(|id| BoardJoinTask {
+                    fields: None,
                     title: format!("Work {id}"),
                     ..Default::default()
                 })

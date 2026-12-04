@@ -70,6 +70,16 @@ fn valid_row(row: &LocalTaskBoardRow, writer: &str) -> bool {
                 && review.reviewer_id.len() <= 256
                 && !review.reviewer_id.chars().any(char::is_control)
         })
+        && row.fields.as_ref().is_none_or(|fields| {
+            let mut fields = fields.clone();
+            if !fields.released_by.is_empty() {
+                let Some(agent) = fields.released_by.strip_prefix(writer).and_then(|value| value.strip_prefix('/')) else {
+                    return false;
+                };
+                fields.released_by = agent.to_owned();
+            }
+            agora_mesh::broker::valid_agent_task_fields(&fields)
+        })
         && row
             .anchor
             .as_ref()
@@ -236,6 +246,7 @@ mod tests {
             project_id: "p".into(),
             revision,
             task: Some(Task::Upsert(LocalTaskBoardRow {
+                fields: None,
                 task_id: "t-1".into(),
                 title: title.into(),
                 ..Default::default()

@@ -107,3 +107,11 @@ in the reason.
 `TaskRead` takes command tag 182 and result tag 81. `TaskTakeBack` takes command tag 183. `TaskHistoryRecorded`
 takes event tag 122. The reassignment revision is `TaskDispatch.replace_claim_revision` (7). Tag 6 is left for
 `local_board_node_id` as designed in ADR-0095 Amendment A.
+
+## Agent tools and local Review
+
+Agents can set priority and labels at creation. Open-task lists and automatic pickup honor explicit rank and descending priority.
+An old task-ID cursor continues in the original numeric order. Workspace status puts the caller's claimed tasks before
+other unfinished work. A node-local Review board commits agent give-back and its reason together.
+`LocalTaskBoardRow.fields` (8), `BoardJoinTask.fields` (6), and `BoardJoinTaskV2.fields` (14) preserve permitted
+metadata during publication and board transfer. The hub qualifies a transferred release actor with the authenticated source node.

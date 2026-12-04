@@ -2623,6 +2623,12 @@ that negotiated the capability.
 
 ### Shared board edits (ADR-0148)
 
+Agent-authored task fields travel in `LocalTaskBoardRow.fields` (8), `BoardJoinTask.fields` (6) and
+`BoardJoinTaskV2.fields` (14). These fields are optional. Local publication and transfers redact known secrets in labels
+and release reasons. The hub validates the permitted metadata and qualifies a transferred release actor with the sender's
+authenticated node ID. Shared board events remain hub-authored. A hub predating these fields ignores them during transfer,
+so the transferred priority and labels are dropped.
+
 A hub with `board.edit.v1` advertises it in a window's `Welcome` and negotiates it with a node that can relay `task_release`.
 `BoardEdit` (command 179, result 79) runs on the active hub for an unscoped owner and requires an empty `target_node`.
 It creates, changes, places, archives or restores a card on an authoritative shared board. Changing the text or place requires

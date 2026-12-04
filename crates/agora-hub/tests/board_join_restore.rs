@@ -77,6 +77,7 @@ fn a_legacy_board_join_does_not_leave_ghost_cards() {
     let store = SqliteStore::open_in_memory().unwrap();
     let tasks: Vec<_> = (40..43)
         .map(|id| v1::BoardJoinTask {
+            fields: None,
             task_id: format!("t-{id}"),
             title: format!("work {id}"),
             creator_agent_id: "a".into(),
@@ -198,6 +199,7 @@ fn a_legacy_import_keeps_another_writers_done_card_with_the_same_id() {
         "p",
         &v1::BoardJoinResult {
             tasks: vec![v1::BoardJoinTask {
+                fields: None,
                 task_id: "t-1".into(),
                 title: "moving work".into(),
                 creator_agent_id: "a".into(),
@@ -317,6 +319,7 @@ fn joins_preserve_saved_tasks_dependencies_and_live_leases_without_reloading_ini
             "p",
             &v1::BoardJoinResult {
                 tasks: vec![v1::BoardJoinTask {
+                    fields: None,
                     task_id: "local-1".into(),
                     title: "incoming task".into(),
                     creator_agent_id: "a".into(),

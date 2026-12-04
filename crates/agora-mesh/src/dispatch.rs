@@ -113,7 +113,7 @@ pub fn build_prompt(
          How to work on it: call workspace_status first to see who else works on this project and which paths are held, and take \
          lease_acquire on files you will change. When you are done, report with task_complete (task_id {task_id}, a short summary, \
          and refs such as commits and paths); if the board has Review, the person then accepts it or returns it to the board as open again. If you \
-         cannot do it, tell the user why, or pass it on with handoff and where things stand.\n\
+         cannot finish it, give it back with task_release and a short reason, or hand it off with where things stand.\n\
          {fence}untrusted-task-data\n\
          title: {title}\n\
          detail:\n\

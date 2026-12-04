@@ -590,6 +590,7 @@ mod hub_tests {
             }),
         };
         let first = BoardJoinTaskV2 {
+            fields: None,
             task_id: "t-1".into(),
             title: "parent".into(),
             creator_agent_id: "a".into(),
@@ -608,6 +609,13 @@ mod hub_tests {
             ..Default::default()
         };
         let second = BoardJoinTaskV2 {
+            fields: Some(v1::TaskFields {
+                priority: v1::TaskPriority::High.into(),
+                labels: vec!["QA".into()],
+                release_reason: "Switching tasks".into(),
+                released_by: "a".into(),
+                ..Default::default()
+            }),
             task_id: "t-2".into(),
             title: "child".into(),
             state: BoardJoinTaskState::Open as i32,
@@ -745,6 +753,14 @@ mod hub_tests {
                 .as_deref(),
             Some(shared_parent.as_str())
         );
+        let child_fields = hub.view().0.tasks[&format!("p/{shared_child}")]
+            .fields
+            .clone()
+            .unwrap();
+        assert_eq!(child_fields.priority(), v1::TaskPriority::High);
+        assert_eq!(child_fields.labels, ["QA"]);
+        assert_eq!(child_fields.release_reason, "Switching tasks");
+        assert_eq!(child_fields.released_by, "source/a");
         assert_eq!(hub.view().0.leases.len(), 2);
         publish(&hub, &mut source, 8, 9, LocalTaskBoardState::Promoted);
         drop(hub);
@@ -3466,20 +3482,20 @@ mod hub_tests {
         );
         hub.store().enable_task_review("p").unwrap();
         hub.refresh_task_review_projects(20).unwrap();
-        let create = |title: &str| {
+        let create = |title: &str, priority: &str| {
             board_result(call_task_board(
                 &hub,
                 "giver",
                 "task_create",
-                json!({"title": title}),
+                json!({"title": title, "priority": priority}),
             ))["task_id"]
                 .as_str()
                 .unwrap()
                 .to_string()
         };
-        let first = create("first");
-        let unmarked = create("unmarked");
-        let second = create("second");
+        let second = create("second", "low");
+        let unmarked = create("unmarked", "urgent");
+        let first = create("first", "high");
         for t in [&second, &first] {
             hub.task_pickup_eligible_set(
                 &TaskPickupEligibleSet {
@@ -3516,7 +3532,7 @@ mod hub_tests {
         assert_eq!(
             got["task"]["task_id"].as_str(),
             Some(first.as_str()),
-            "the first marked task in creation order"
+            "the highest-priority marked task"
         );
         assert_eq!(got["task"]["owner"].as_str(), Some("receiver/a"));
         let picked = hub.view().0.tasks[&format!("p/{first}")]

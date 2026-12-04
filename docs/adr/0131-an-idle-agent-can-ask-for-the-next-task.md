@@ -28,6 +28,8 @@ approval request or a disconnection. ADR-0117 and ADR-0118 address detection qua
    choose the task, claim it and persist an outcome keyed by project, run and a node-issued request
    sequence. Manual dispatch and manual claims compete for the same transaction. Review items do not consume a claim slot, although
    their dependencies remain blocked until acceptance. Normal task completion and Review still apply.
+
+   Amended by ADR-0148 (t-942). Automatic pickup follows explicit rank, then descending priority, then creation order.
 4. Keep the latest committed sequence and its result for each active run. A retry of that sequence
    returns the same outcome. Reject older sequences without attempting another claim. A newer request
    from a run that already has a claim returns its existing claim reference. Reuse the existing
