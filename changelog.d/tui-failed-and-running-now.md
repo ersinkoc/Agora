@@ -1,0 +1,1 @@
+- The terminal client's start panel lists under "Running now" only the agents that run, and an agent that ended with an error reads "Failed" instead of "Finished", as in the window.

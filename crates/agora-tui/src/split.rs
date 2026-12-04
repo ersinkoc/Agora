@@ -443,18 +443,28 @@ pub fn is_old(n: &agora_protocol::v1::NodeSnapshot, now_ms: u64) -> bool {
     !n.online && now_ms.saturating_sub(n.last_event_ms) >= 86_400_000
 }
 
+/// The word for an agent that is not running: "Failed" when it ended with an error (an exit code above 0, as the window's red
+/// "Ended with an error" and its Failed count; t-979 F2b), else "Finished".
+fn ended_word(a: &AgentSnapshot) -> &'static str {
+    if a.exit_code.is_some_and(|c| c > 0) {
+        key!("tui-state-failed")
+    } else {
+        key!("tui-state-finished")
+    }
+}
+
 /// Whether the machine `node` is known to the hub and offline (ADR-0070: the hub owns presence).
 fn machine_offline(s: &Snapshot, node: &str) -> bool {
     s.nodes.iter().any(|n| n.node_id == node && !n.online)
 }
 
-/// An agent's state in words, as its tree row says it: interrupted, finished (not running), offline (its machine is: what it last did
-/// is not known now, so it never looks idle or waiting), else what it reported.
+/// An agent's state in words, as its tree row says it: interrupted, failed or finished (not running), offline (its machine is: what it
+/// last did is not known now, so it never looks idle or waiting), else what it reported.
 pub fn state_text(s: &Snapshot, a: &AgentSnapshot, t: Text<'_>) -> String {
     if a.interrupted && !a.running {
         t(key!("tui-interrupted"), &[])
     } else if !a.running {
-        t(key!("tui-state-finished"), &[])
+        t(ended_word(a), &[])
     } else if machine_offline(s, &a.node_id) {
         t(key!("tui-state-unreachable"), &[])
     } else {
@@ -498,6 +508,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
             request: asks,
             request_always: asks_always,
             approval: own.map(|x| x.approval_id.clone()).unwrap_or_default(),
+            running: a.running,
         }
     };
     let mut nodes: Vec<_> = s.nodes.iter().collect();
@@ -524,6 +535,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
                 request: false,
                 request_always: false,
                 approval: String::new(),
+                running: false,
             });
         }
         rows.push(crate::app::Row {
@@ -544,6 +556,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
             request: false,
             request_always: false,
             approval: String::new(),
+            running: false,
         });
         let mut agents: Vec<&AgentSnapshot> =
             s.agents.iter().filter(|a| a.node_id == n.node_id).collect();
@@ -576,6 +589,7 @@ pub fn app_rows(s: &Snapshot, now_ms: u64, t: Text<'_>) -> Vec<crate::app::Row> 
                     request: false,
                     request_always: false,
                     approval: String::new(),
+                    running: false,
                 });
             }
             for (a, depth) in crate::render::helper_order(&list) {
@@ -720,7 +734,7 @@ fn details(
                 )
             });
             lines.push(if !a.running {
-                t(key!("tui-state-finished"), &[])
+                t(ended_word(a), &[])
             } else if machine_offline(s, &a.node_id) {
                 t(key!("tui-state-unreachable"), &[])
             } else {
@@ -1425,6 +1439,34 @@ mod tests {
         let rows = plain_rows(&frame(&v, &text), 8);
         assert!(rows[1].contains("│┌─┐ 漢字ok"), "{rows:#?}");
         assert!(rows[2].contains("│└─┘"), "{rows:#?}");
+    }
+
+    /// t-979 F2: an agent that ended with an error says Failed (as the window's red "Ended with an error"), one that ended cleanly or with
+    /// no code Finished; only running ones count as running for the start panel's "Running now".
+    #[test]
+    fn an_agent_that_ended_with_an_error_says_failed_and_is_not_running() {
+        let mut s = snapshot();
+        for (a, code) in s.agents.iter_mut().zip([Some(3), Some(0), None]) {
+            a.running = false;
+            a.exit_code = code;
+        }
+        let said: Vec<String> = s.agents.iter().map(|a| state_text(&s, a, &text)).collect();
+        assert_eq!(
+            said,
+            [
+                "tui-state-failed",
+                "tui-state-finished",
+                "tui-state-finished"
+            ]
+        );
+        // Interrupted stays interrupted, whatever its code.
+        s.agents[0].interrupted = true;
+        assert_eq!(state_text(&s, &s.agents[0], &text), "tui-interrupted");
+        let rows = app_rows(&s, 0, &text);
+        assert!(rows.iter().all(|r| !r.running), "{rows:?}");
+        let running = app_rows(&snapshot(), 0, &text);
+        assert!(running.iter().filter(|r| !r.header).all(|r| r.running));
+        assert!(running.iter().filter(|r| r.header).all(|r| !r.running));
     }
 
     #[test]

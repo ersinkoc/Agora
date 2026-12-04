@@ -213,6 +213,8 @@ pub struct Row {
     /// The id of the request the agent's tab answers (its own first one; empty when none): Alt+Y, Alt+N and Alt+A carry it, so the
     /// answer is signed for exactly that request, whatever row the tree has selected.
     pub approval: String,
+    /// The agent runs now; a finished, failed or interrupted one does not (t-979 F2a: the start panel's "Running now" lists only these).
+    pub running: bool,
 }
 
 /// What an event is handled against: the tree's rows, the window, and the active agent's terminal modes.
@@ -936,7 +938,7 @@ fn welcome(
         (s.t)(key!("tui-app-welcome-running"), &[]),
         strong,
     ));
-    let agents: Vec<&Row> = s.rows.iter().filter(|r| !r.header).collect();
+    let agents: Vec<&Row> = s.rows.iter().filter(|r| !r.header && r.running).collect();
     if agents.is_empty() {
         lines.push(Line::styled((s.t)(key!("tui-app-welcome-none"), &[]), dim));
     }

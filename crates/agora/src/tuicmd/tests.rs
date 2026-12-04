@@ -388,6 +388,7 @@ mod typing_grant_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         }];
         let text = |id: &str, _: &[(&str, Arg)]| id.to_string();
         let cx = Ctx {

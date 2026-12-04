@@ -542,6 +542,7 @@ mod tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         }];
         let tr = Traffic::of(&s, &rows, &|_| "offline".into(), 0, &[]);
         let lines: Vec<String> = tr

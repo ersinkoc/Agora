@@ -36,6 +36,7 @@ fn main() -> std::io::Result<()> {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         },
         Row {
             id: "mac/agent-2".into(),
@@ -48,6 +49,7 @@ fn main() -> std::io::Result<()> {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         },
         Row {
             id: "win/agent-7".into(),
@@ -60,6 +62,7 @@ fn main() -> std::io::Result<()> {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         },
     ];
     let mut screens: HashMap<String, AlacrittyTerminal> = HashMap::new();

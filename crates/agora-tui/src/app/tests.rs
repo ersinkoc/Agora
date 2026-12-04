@@ -42,6 +42,7 @@ mod app_tests {
                 request: false,
                 request_always: false,
                 approval: String::new(),
+                running: true,
             })
             .collect()
     }
@@ -755,6 +756,35 @@ mod app_tests {
         assert!(empty[0].starts_with("tui-app-tree-empty"));
     }
 
+    /// t-979 F2a: "Running now" lists only agents that run; a finished or failed one stays in the tree but not there.
+    #[test]
+    fn running_now_lists_only_running_agents() {
+        let mut rows = rows();
+        rows[1].running = false;
+        rows[1].state = "tui-state-failed".into();
+        let app = App::default();
+        let lines = draw(&app, &rows, None, ColorMode::Mono);
+        let all = lines.join("\n");
+        let running = lines
+            .iter()
+            .position(|l| l.contains("│tui-app-welcome-running"))
+            .unwrap();
+        // The one that needs you first, then the others that run.
+        let listed = &lines[running + 1..running + 4];
+        assert!(listed[0].contains("! shell"), "{all}");
+        assert!(listed[1].contains("claude"), "{all}");
+        assert!(
+            !listed.iter().any(|l| l.contains("codex")),
+            "a failed agent is not running now: {all}"
+        );
+        // Nothing running: the panel says so.
+        for r in &mut rows {
+            r.running = false;
+        }
+        let none = draw(&app, &rows, None, ColorMode::Mono).join("\n");
+        assert!(none.contains("tui-app-welcome-none"), "{none}");
+    }
+
     #[test]
     fn crossterm_events_become_the_shells_events() {
         use crossterm::event::{
@@ -857,6 +887,7 @@ mod app_tests {
                 request: false,
                 request_always: false,
                 approval: String::new(),
+                running: true,
             })
             .collect();
         let mut app = App::default();
@@ -914,6 +945,7 @@ mod app_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         }];
         let app = App::default();
         let question = vec![
@@ -1234,6 +1266,7 @@ mod app_tests {
                 request: false,
                 request_always: false,
                 approval: String::new(),
+                running: true,
             },
         );
         let mut app = App::default();
@@ -1369,6 +1402,7 @@ mod app_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         }];
         rows.extend((1..=40).map(|i| Row {
             id: format!("mac/agent-{i}"),
@@ -1381,6 +1415,7 @@ mod app_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         }));
         // Near the top nothing is kept; far down the heading is on the first line and the chosen row still in view.
         assert_eq!(tree_window(3, 10, &rows), (0, None));
@@ -1642,6 +1677,7 @@ mod app_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         });
         assert_eq!(app.commands(&cx(&rows)).len(), 1);
         assert_eq!(key(&mut app, &rows, Key::Enter), vec![Action::CleanUpOld]);
@@ -1660,6 +1696,7 @@ mod app_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         };
         let rows = vec![
             row("mac", true),
@@ -2660,6 +2697,7 @@ mod theme_tests {
                 request: i == 2,
                 request_always: false,
                 approval: String::new(),
+                running: true,
             })
             .collect()
     }
@@ -2751,6 +2789,7 @@ mod theme_tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         };
         let rows = vec![
             row("mac", "\u{25cf} mac", true, false),
@@ -3294,6 +3333,7 @@ mod layout_tests {
                 request: false,
                 request_always: false,
                 approval: String::new(),
+                running: true,
             })
             .collect()
     }

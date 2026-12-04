@@ -38,6 +38,7 @@ tui-state-working = Working
 tui-state-needs-you = Needs you
 tui-state-idle = Idle
 tui-state-finished = Finished
+tui-state-failed = Failed
 tui-state-unreachable = offline
 tui-agent-on = on { $machine }
 tui-agent-on-in = on { $machine } in { $folder }

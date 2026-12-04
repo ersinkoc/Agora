@@ -41,6 +41,7 @@ tui-state-working = Çalışıyor
 tui-state-needs-you = Sizi bekliyor
 tui-state-idle = Boşta
 tui-state-finished = Bitti
+tui-state-failed = Hatayla bitti
 tui-state-unreachable = çevrimdışı
 tui-agent-on = { $machine } üzerinde
 tui-agent-on-in = { $machine } üzerinde, { $folder } içinde

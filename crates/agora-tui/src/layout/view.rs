@@ -1602,6 +1602,7 @@ mod tests {
             request: false,
             request_always: false,
             approval: String::new(),
+            running: true,
         };
         let rows = vec![row(1), row(2)];
         let notices = [crate::traffic::Notice {
