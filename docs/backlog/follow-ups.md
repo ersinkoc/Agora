@@ -410,15 +410,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   with the shell's PATH, not the node's. Showing the node's own PATH, or "found in a folder not on it", needs a field in the kinds
   answer (`AgentKinds`): a schema decision.
 
-- **An install folder that links into the node's own folders is still searched** (#1262 review, agent-86, 2026-12-03). The node drops
-  an `install_dirs` folder whose real path leads to a secret home folder (`sandbox::install_dir_refused`), and the literal `~/.agora` is
-  refused at load, but a link such as `~/.tool/bin` → `<AGORA_HOME>/data` passes: unlike `program_folder_opened`, the check does not
-  get the node's protected paths (`protect`, `data_dir`, `control_token`). Linux's `refuse_reachable` still refuses that launch and
-  macOS's deny list closes the paths, and manifests are the owner's, so it is low. Fix: give the check the node's protected paths, or
-  make it from `SandboxPolicy`.
 
 ## Flaky tests (fix with a proof)
 
+- `crates/agora-node/tests/agent_spawn.rs:1538` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it`: the signed
+  decision's resolve answered `protocol.invalid_message {field: approval_id}` (the request had left the queue) once in a full local
+  `cargo test -p agora-node` on blackview (2026-12-04, 2a27afea4's tree, 4 test threads); 3 of 3 alone, the file 21/21, the next full
+  run green. agora-86 is tracing it (leading guess: the fake parent ending under load withdraws its child's waiting start).
 - `scripts/e2e-plugin-hub.mjs`: twice in CI, the plugin's frame never appeared after the person allowed `agents.read`, saved
   ("It sees one thing you allowed") and closed the dialog (`locator.getAttribute: Timeout 15000ms exceeded`): ubuntu web job, run
   47065192311 at 9a555a3a3 (2026-12-03), and run 47248835085 at 72f248496 (2026-12-04, 3/4 passed). Green in run 47061520027 an hour
