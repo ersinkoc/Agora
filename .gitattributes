@@ -17,6 +17,9 @@ manifests/agents/registry/** -text
 crates/agora-adapters/tests/fixtures/registry/** -text
 # A plugin's files are listed by their SHA-256 in its manifest (ADR-0114): a rewritten line ending would be a wrong hash.
 apps/web/plugins/** -text
+# scripts/check-docs.sh matches whole lines of these (`^## Next$`, the release key read with `cat`): a CRLF checkout leaves a `\r`.
+CHANGELOG.md text eol=lf
+docs/security/release-key.pub text eol=lf
 # `agora manual` prints docs/manual as it is, and its tests read the examples byte for byte (a plugin's hash among them).
 docs/manual/*.md text eol=lf
 # The plugin kit's packages are held byte for byte to what scripts/pack-plugin.mjs makes (hashes, CRLF in a script, a PNG).
