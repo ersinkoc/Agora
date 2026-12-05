@@ -297,7 +297,7 @@
   .fleet-map__card { fill: var(--color-surface-1); stroke: var(--color-accent); }
   /* ADR-0088: the Preview pane: a bar (which preview, its address, reload, new tab, size, until, close), the frame on its own origin. */
   .preview-pane { @apply flex min-h-0 flex-1 flex-col; }
-  .preview-chooser { @apply min-h-0 flex-1; }
+  .preview-chooser { @apply min-h-0 flex-1; grid-template-columns: minmax(0, 1fr); }
   .preview-pane--empty { @apply grid content-start gap-4 overflow-y-auto p-4; }
   .preview-bar { @apply flex flex-wrap items-center gap-2 border-b border-line px-3 py-2; }
   .preview-bar__name { @apply font-medium; font-size: var(--text-caption); }
@@ -317,15 +317,19 @@
     box-shadow: var(--shadow-pop);
   }
   .preview-inspect-status { @apply pointer-events-none; font-size: var(--text-caption); }
+  .preview-inspect-setup { @apply pointer-events-auto grid max-h-48 gap-1 overflow-auto break-words; inset-block: 0.75rem auto; }
+  .preview-inspect-setup summary { @apply w-fit cursor-pointer font-medium; }
+  .preview-inspect-setup p { @apply m-0; }
+  .preview-inspect-setup details > p { @apply mt-1; }
   .preview-review {
     @apply grid gap-2 overflow-auto;
     width: 26rem;
     max-height: calc(100% - 1.5rem);
     font-size: var(--text-caption);
   }
-  .preview-review--inline { @apply static max-w-full; box-shadow: none; }
+  .preview-review--inline { @apply static max-h-none max-w-full; box-shadow: none; }
   .preview-review[hidden] { display: none; }
-  .preview-review-selected { @apply text-ink; }
+  .preview-review-selected { @apply break-words text-ink; }
   .preview-delivery { @apply grid gap-2 border-t border-line pt-2; }
   .preview-review h2 { @apply m-0 font-semibold; font-size: var(--text-strong); }
   .preview-review p { @apply m-0; }

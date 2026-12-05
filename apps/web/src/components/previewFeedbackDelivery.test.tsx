@@ -8,6 +8,7 @@ import { BOUND_PREVIEW_FEEDBACK, type PreviewFeedback } from '../net/previewFeed
 import type { InspectionState } from '../net/previewInspection';
 import { PreviewReview } from './PreviewReview';
 import { PreviewFeedbackDelivery } from './PreviewFeedbackDelivery';
+import { createPreviewReviewSession, type PreviewReviewSession } from './previewReviewSession';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const agent: AgentTileModel = {
@@ -18,12 +19,15 @@ const machine = { id: 'm', name: 'Machine', os: '', online: true, agentsRunning:
 const source = { nodeId: 'preview-source', forwardId: 'forward-1' };
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
+let session: PreviewReviewSession;
 
 beforeEach(() => {
   setLanguage('en');
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
+  session = createPreviewReviewSession();
+  session.update({ instruction: 'Review note' });
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
@@ -37,7 +41,7 @@ const feedback = () => ({
 
 const paint = async (api: PreviewFeedback | undefined, target = agent, online = machine, reviewedText = text) => {
   await act(async () => root.render(<PreviewFeedbackDelivery agents={[target]} machines={[online]} feedback={api}
-    source={source} text={reviewedText} instruction="Review note" stillReviewed={() => true} />));
+    source={source} text={reviewedText} session={session} stillReviewed={() => true} />));
 };
 
 const choose = async () => {
@@ -96,18 +100,21 @@ it('does not apply an earlier clipboard completion to an edited review', async (
   const review: Extract<InspectionState, { phase: 'review' }> = {
     phase: 'review',
     target: { frame: iframe, origin: 'https://test.invalid', device: 'd', node: 'n', forward: 'p', width: 800, height: 600 },
-    element: { tag: 'button', role: null, selector: null, text: 'Example', textTruncated: false,
+    element: { tag: 'button', role: null, selector: null, text: `Example\u202e${'x'.repeat(100)}`, textTruncated: false,
       path: '/', pathTruncated: false, rect: { x: 0, y: 0, width: 100, height: 24 } },
   };
   let release!: () => void;
   const writeText = vi.fn(() => new Promise<void>((resolve) => { release = resolve; }));
   const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-  const render = (instruction: string) => act(async () => root.render(<PreviewReview review={review} instruction={instruction}
-    changeInstruction={() => {}} machineName="Machine" isCurrent={() => true} cancel={() => {}}
-    agents={[]} machines={[]} inline={false} hidden={false} />));
+  const render = (instruction: string) => act(async () => {
+    session.update({ instruction });
+    root.render(<PreviewReview review={review} session={session} machineName="Machine" isCurrent={() => true} cancel={() => {}}
+      agents={[]} machines={[]} inline={false} hidden={false} />);
+  });
   try {
     await render('First note');
+    expect(host.querySelector('.preview-review-selected bdi')?.textContent).toBe(`Example\\u{202E}${'x'.repeat(72)}…`);
     const exact = host.querySelector<HTMLTextAreaElement>('textarea[readonly]')?.value;
     await act(async () => findButton('Copy feedback')?.click());
     expect(writeText).toHaveBeenCalledExactlyOnceWith(exact);

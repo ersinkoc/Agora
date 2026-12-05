@@ -41,7 +41,8 @@ const server = createServer((request, response) => {
         history.pushState(null, '', '/changed?q=fixture#fragment');
       });
       document.querySelector('#dispose').addEventListener('click', dispose);
-      document.body.dataset.ready = 'true';
+      // Wait until the parent has handled the iframe load that invalidates older selections.
+      window.addEventListener('load', () => setTimeout(() => { document.body.dataset.ready = 'true'; }, 0), { once: true });
     </script>`);
 });
 
@@ -90,9 +91,11 @@ try {
   await instruction.fill('Use the short button label.\nKeep the existing layout.');
   assert.match(await exact.inputValue(), /Use the short button label\.\nKeep the existing layout/);
   assert.match(await exact.inputValue(), /"text": "Save widget"/);
+  assert.equal(await pane.locator('.preview-review-selected bdi').textContent(), 'Save widget');
   assert.doesNotMatch(await exact.inputValue(), /value-must-not-leak|secret-fixture|hidden-fixture/);
   await pane.getByRole('checkbox', { name: 'Include the page’s text' }).uncheck();
   assert.doesNotMatch(await exact.inputValue(), /Save widget|"text":/);
+  assert.equal(await pane.locator('.preview-review-selected bdi').count(), 0);
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       writeText: async (text) => { window.syntheticCopy = text; },
@@ -104,15 +107,17 @@ try {
   assert.equal(await page.evaluate(() => window.syntheticCopy), await exact.inputValue());
 
   const shots = process.env.AGORA_SCREENSHOTS;
-  if (shots) {
+  const capture = async (size) => {
+    if (!shots) return;
     mkdirSync(shots, { recursive: true });
-    const capture = async (size) => {
-      for (const theme of ['dark', 'light']) {
-        await page.emulateMedia({ colorScheme: theme });
-        await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
-        await page.screenshot({ path: join(shots, `preview-inspection-${size}-${theme}.png`), animations: 'disabled' });
-      }
-    };
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
+      await page.screenshot({ path: join(shots, `preview-inspection-${size}-${theme}.png`), animations: 'disabled' });
+    }
+  };
+  if (shots) {
+    await pane.getByRole('checkbox', { name: 'Include the page’s text' }).check();
     await capture('wide');
     await page.setViewportSize({ width: 390, height: 844 });
     // The width change invalidates the first review. On phones the Preview tool is a full-screen panel.
@@ -174,17 +179,36 @@ try {
   await pane.getByText('The app stopped its selection tool.').waitFor();
 
   const address = pane.getByRole('textbox', { name: 'Address' });
-  await address.fill('/ordinary');
-  await address.press('Enter');
-  await app.waitFor();
-  await select.click();
-  await pane.getByText('This app or element does not support selection.').waitFor();
+  const showSetup = async () => {
+    await address.fill('/ordinary');
+    await address.press('Enter');
+    await app.waitFor();
+    await select.click();
+    await pane.getByText('This app or element does not support selection.').waitFor();
+    await pane.getByText('Set up element selection').focus();
+    await page.keyboard.press('Enter');
+    await pane.getByText(`installPreviewInspector({ parentOrigin: ${JSON.stringify(origin)} })`, { exact: true }).waitFor();
+  };
+  await showSetup();
   await button.click();
   assert.equal(await frame.locator('#save-count').innerText(), '1');
+  if (shots) {
+    await capture('setup-wide');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.phone-preview').getByRole('button', { name: 'View', exact: true }).click();
+    await app.waitFor();
+    await showSetup();
+    await capture('setup-phone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await pane.getByRole('button', { name: 'View', exact: true }).click();
+    await app.waitFor();
+  }
   assert.deepEqual(errors, []);
   console.log('PASS: cross-origin Preview selection, exact review, Copy, navigation, keyboard, visibility and disposal.');
 
   if (agentId) {
+    await page.evaluate(() => { location.hash = '#/preview'; });
+    await page.waitForURL(/#\/preview$/);
     await address.fill('/');
     await address.press('Enter');
     await app.waitFor();
@@ -214,6 +238,13 @@ try {
     const delivered = pane.getByText('Delivered to the agent.', { exact: true });
     const check = pane.getByRole('button', { name: 'Check delivery' });
     await delivered.or(check).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('.phone').filter({ has: pane }).waitFor();
+    await delivered.or(check).waitFor();
+    assert.equal(await instruction.inputValue(), 'Use the short button label.\nKeep the existing layout.');
+    assert.equal(await exact.count(), 0);
+    assert.equal(await destination.count(), 0);
+    assert.equal(await send.count(), 0);
     for (let attempt = 0; attempt < 5 && !await delivered.isVisible(); attempt++) {
       await check.click({ timeout: 1000 }).catch(async (error) => {
         if (!await delivered.isVisible()) throw error;
@@ -221,6 +252,24 @@ try {
       await page.waitForTimeout(100);
     }
     await delivered.waitFor();
+    const dismiss = pane.getByRole('button', { name: 'Dismiss' });
+    assert.equal(await dismiss.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= 0 && bounds.right <= document.documentElement.clientWidth;
+    }), true);
+    await capture('receipt-phone');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('.phone').filter({ has: pane }).waitFor({ state: 'detached' });
+    await delivered.waitFor();
+    assert.equal(await instruction.inputValue(), 'Use the short button label.\nKeep the existing layout.');
+    assert.equal(await exact.count(), 0);
+    assert.equal(await destination.count(), 0);
+    assert.equal(await send.count(), 0);
+    await capture('receipt-wide');
+    const project = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All projects' }) });
+    await project.selectOption({ index: 1 });
+    await delivered.waitFor({ state: 'hidden' });
+    assert.equal(await instruction.count(), 0);
     await page.goto(`${origin}/#/agent/${encodeURIComponent(`laptop/${agentId}`)}`);
     const sent = page.locator('[data-role=user]').filter({ hasText: 'Keep the existing layout.' });
     const reply = page.locator('[data-role=agent]').filter({ hasText: 'Keep the existing layout.' });

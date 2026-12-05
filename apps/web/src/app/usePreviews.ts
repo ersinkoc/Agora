@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPreviewReviewSession } from '../components/previewReviewSession';
 import { askEntry, forwardOf, signPreviewOpen, type Forward } from '../net/preview';
 import { BOUND_PREVIEW_FEEDBACK, previewFeedbackApi, sameRun } from '../net/previewFeedback';
 import { ownsMachines, type PersonRole } from '../net/role';
@@ -12,7 +13,8 @@ import type { HubConnection } from '../net/session';
 // `onlineNodes` as for `useKnownKinds`. Undefined while previews are not allowed here (not an owner, not connected, no hub).
 // The machines are asked only once the Preview pane is shown in this window (`want`): every `PreviewList` is a row in Activity, and a
 // window that never shows the pane has no use for the answer (real-machine run 2026-12-03: the rows crowded out real actions).
-export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string, hubBoundFeedback = false) {
+export function usePreviews(hub: HubConnection | undefined, api: Live | undefined, live: View | undefined, role: PersonRole, device: Device | undefined, onlineNodes: string, hubBoundFeedback = false, reviewContext = '') {
+  const reviewSession = useMemo(createPreviewReviewSession, [hub?.url, hub?.token, role, device?.id, reviewContext]);
   const viewed = live !== undefined;
   const [listedForwards, setListedForwards] = useState<Forward[]>([]);
   const askedForwards = useRef<Set<string> | undefined>(undefined);
@@ -91,9 +93,10 @@ export function usePreviews(hub: HubConnection | undefined, api: Live | undefine
         enter: (f: Forward) => askEntry(hub.token, f.node, f.id),
         want,
         feedback,
+        reviewSession,
       },
     };
-  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mayPreview, api, hub, live, listedForwards, device, previewTick, want, feedback, reviewSession]); // eslint-disable-line react-hooks/exhaustive-deps
   const nextPreviewEnd = previews?.state.forwards.reduce((m, f) => (f.endsMs > 0 && f.endsMs < m ? f.endsMs : m), Number.POSITIVE_INFINITY) ?? Number.POSITIVE_INFINITY;
   useEffect(() => {
     if (!Number.isFinite(nextPreviewEnd)) return;

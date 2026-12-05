@@ -130,12 +130,20 @@ also make any wrapper captured by another script inert. The parent cannot indepe
 Navigation clears selected page context but may retain the person's editable instruction as a visibly stale draft. Another explicit
 Select is needed. No continuous DOM scan, network connection or background timer remains after a session ends.
 
+A switch between wide and phone views keeps that instruction and any delivery receipt in the same signed-in window and Preview
+launch context. The new view starts without page context or a chosen destination. An explicit delivery check uses the original
+input identity. A changed sign-in, device, role, project filter or launch context starts a fresh review session. A selected project
+remains selected while its agent list is temporarily empty.
+
 ## Parent review and delivery
 
 Selection summary, editable instruction, explicit destination and exact assembled context are outside the iframe. A port does not
 identify a project or agent. The parent supplies its own measured frame dimensions and known source identity separately from page
 hints. A destination run is frozen for review, not silently replaced when it restarts. Copy uses the same reviewed representation
 as Send and the existing clipboard offer rules.
+
+When selection is unsupported, the parent offers the development-only setup and shows its exact origin. The selected label summary
+is bounded, visibly escaped and hidden when the person omits the page text.
 
 Until `agent.prompt.bound.v1` and a valid target run are available, offer Copy only with the reason. No legacy `AgentPrompt`,
 `TerminalInput`, plugin draft or other fallback sends page content. Selection messages alone trigger no clipboard or agent action.

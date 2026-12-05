@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
@@ -8,6 +8,7 @@ import { visible } from '../net/view';
 import { PreviewInspection, type InspectionState, type InspectionTarget } from '../net/previewInspection';
 import { Icon } from './Icon';
 import { PreviewReview } from './PreviewReview';
+import { createPreviewReviewSession } from './previewReviewSession';
 import { Button, SegmentedControl } from './kit';
 
 type Size = 'full' | 'tablet' | 'phone';
@@ -71,11 +72,12 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const frame = useRef<HTMLIFrameElement>(null);
   const getTarget = useRef<() => InspectionTarget | undefined>(() => undefined);
   const [inspection, setInspection] = useState<InspectionState>({ phase: 'idle' });
-  const [draft, setDraft] = useState<{ device: string; instruction: string }>();
   const [bridge] = useState(() => new PreviewInspection(() => getTarget.current(), setInspection));
   const inspectionOrigin = src ? new URL(src.url).origin : undefined;
   const device = state?.device;
-  const instruction = draft && draft.device === device ? draft.instruction : '';
+  const fallbackSession = useMemo(createPreviewReviewSession, [device]);
+  const reviewSession = actions?.reviewSession ?? fallbackSession;
+  const instruction = useSyncExternalStore(reviewSession.subscribe, () => reviewSession.getSnapshot().instruction);
   const frameKey = src?.key === currentKey && src ? `${src.key}:${src.n}` : undefined;
   useLayoutEffect(() => {
     getTarget.current = () => {
@@ -90,6 +92,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     bridge.check();
   });
   useLayoutEffect(() => () => bridge.stop(), [bridge]);
+  useLayoutEffect(() => { bridge.invalidate(); }, [bridge, reviewSession]);
   useLayoutEffect(() => {
     const el = frame.current;
     if (!el) return;
@@ -114,7 +117,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     ? inspection.phase : inspection.phase === 'ended' && inspection.reason !== 'cancelled' ? inspection.reason : undefined;
   const selectElement = () => selecting ? bridge.cancel() : bridge.start();
   const cancelReview = () => {
-    setDraft(undefined);
+    reviewSession.update({ instruction: '' });
     bridge.cancel();
     document.getElementById(`${id}-inspect`)?.focus();
   };
@@ -139,8 +142,7 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
   const agentName = (key: string) => visible(fleet.find((a) => a.id === key)?.name ?? '');
   const feedbackReview = (inline: boolean) => device && <PreviewReview key={device}
-    review={review} hidden={selecting} inline={inline} instruction={instruction}
-    changeInstruction={(instruction) => { if (device) setDraft({ device, instruction }); }}
+    review={review} hidden={selecting} inline={inline} session={reviewSession}
     machineName={current ? machineName(current.node) : ''}
     isCurrent={(target) => bridge.reviewIsCurrent(target)} cancel={cancelReview}
     agents={fleet} machines={machines} feedback={actions.feedback} />;
@@ -327,11 +329,21 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
           ) : refused === keyOf(current) ? (
             <Button size="sm" onClick={() => { setRefused(undefined); setError(undefined); setEntryAttempt((a) => a + 1); }}>{t('link-retry')}</Button>
           ) : <p className="muted m-0" role="status">{t('preview-entering')}</p>}
-          {inspectionMessage && (selecting || !instruction) && (
+          {inspectionMessage && inspectionMessage !== 'unsupported' && (selecting || !instruction) && (
             <p className="preview-inspect-status" role="status">
               {t(`preview-inspect-${inspectionMessage}`)}
             </p>
           )}
+          {inspectionMessage === 'unsupported' && <div className="preview-inspect-status preview-inspect-setup">
+            <p role="status">{t('preview-inspect-unsupported')}</p>
+            <details>
+              <summary>{t('preview-inspect-setup')}</summary>
+              <p>{t('preview-inspect-setup-dev')}</p>
+              <p><code>packages/preview-inspector/inspector.mjs</code></p>
+              <p>{t('preview-inspect-setup-origin')}</p>
+              <p><code>{`installPreviewInspector({ parentOrigin: ${JSON.stringify(window.location.origin)} })`}</code></p>
+            </details>
+          </div>}
         </> : chooser}
         {feedbackReview(!current)}
       </div>

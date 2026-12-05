@@ -8,14 +8,17 @@ import type { Live } from '../net/live';
 import type { View } from '../net/view';
 import type { HubConnection } from '../net/session';
 import type { PersonRole } from '../net/role';
+import type { Device } from '../net/approval';
 import { usePreviews } from './usePreviews';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const hub = { url: 'wss://hub.example/ws', token: 'T' } as unknown as HubConnection;
 let got: ReturnType<typeof usePreviews>;
-function Probe({ api, live, nodes, role = 'owner' }: { api: Live; live: View; nodes: string; role?: PersonRole }) {
-  got = usePreviews(hub, api, live, role, undefined, nodes);
+function Probe({ api, live, nodes, role = 'owner', connection = hub, device, reviewContext }: {
+  api: Live; live: View; nodes: string; role?: PersonRole; connection?: HubConnection; device?: Device; reviewContext?: string;
+}) {
+  got = usePreviews(connection, api, live, role, device, nodes, false, reviewContext);
   return null;
 }
 
@@ -30,6 +33,35 @@ let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => { host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+it('keeps a review across reconnects and isolates navigation, sign-ins, devices and role changes', async () => {
+  const api = { command: vi.fn() } as unknown as Live;
+  const live = { forwards: [] } as unknown as View;
+  const device = { id: 'one' } as Device;
+  const props = { api, live, device, nodes: '', reviewContext: '#/agent/laptop%2Ffirst' };
+  const show = (changes: Partial<Parameters<typeof Probe>[0]> = {}) => act(async () => {
+    root.render(<Probe {...props} {...changes} />);
+  });
+  await show();
+  const first = got!.actions.reviewSession;
+  first.update({ instruction: 'First note' });
+  await show({ api: { command: vi.fn() } as unknown as Live, connection: { ...hub } });
+  expect(got!.actions.reviewSession).toBe(first);
+  for (const change of [
+    { reviewContext: '#/agent/laptop%2Fsecond' },
+    { connection: { ...hub, token: 'another-session' } },
+    { connection: { ...hub, url: 'wss://another-hub.example/' } },
+    { device: { id: 'two' } as Device },
+    { role: 'viewer' as const },
+  ]) {
+    await show(change);
+    first.update({ instruction: 'Completion from the earlier session' });
+    expect(got?.actions.reviewSession.getSnapshot().instruction).not.toBe('Completion from the earlier session');
+    await show();
+    expect(got!.actions.reviewSession.getSnapshot().instruction).toBe('');
+    expect(got!.actions.reviewSession).not.toBe(first);
+  }
+});
 
 describe('the window asks the machines for their previews', () => {
   it('only once the Preview pane is shown, and once per machine', async () => {

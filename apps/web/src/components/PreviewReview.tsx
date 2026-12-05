@@ -1,20 +1,21 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import type { PreviewFeedback } from '../net/previewFeedback';
 import type { MachineModel } from '../net/view';
 import { escapePreviewHint, type InspectionState } from '../net/previewInspection';
 import { PreviewFeedbackDelivery } from './PreviewFeedbackDelivery';
+import type { PreviewReviewSession } from './previewReviewSession';
 import { Button } from './kit';
 
 type Review = Extract<InspectionState, { phase: 'review' }>;
 
 const MAX_INSTRUCTION = 8192;
+const MAX_SUMMARY = 80;
 
-export function PreviewReview({ review, instruction, changeInstruction, machineName, isCurrent, cancel, agents, machines, feedback, hidden, inline }: {
+export function PreviewReview({ review, session, machineName, isCurrent, cancel, agents, machines, feedback, hidden, inline }: {
   review?: Review;
-  instruction: string;
-  changeInstruction: (value: string) => void;
+  session: PreviewReviewSession;
   machineName: string;
   isCurrent: (target: Review['target']) => boolean;
   cancel: () => void;
@@ -28,8 +29,10 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
   const field = useId();
   const textarea = useRef<HTMLTextAreaElement>(null);
   const [includeText, setIncludeText] = useState(true);
-  const [hasDelivery, setHasDelivery] = useState(false);
+  const { instruction, delivery, busy } = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [copy, setCopy] = useState<'copied' | 'failed'>();
+  const label = includeText && review?.element.text ? Array.from(review.element.text) : [];
+  const summary = escapePreviewHint(label.slice(0, MAX_SUMMARY).join(''));
   const reviewedText = review && formatFeedback(review, instruction, includeText, machineName);
   const currentText = useRef(reviewedText);
   useLayoutEffect(() => { currentText.current = reviewedText; }, [reviewedText]);
@@ -49,16 +52,18 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
     }
   };
 
-  return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden || !review && !instruction && !hasDelivery} aria-labelledby={title} onKeyDown={(event) => {
+  return <section className={inline ? 'preview-review preview-review--inline' : 'preview-review'} hidden={hidden || !review && !instruction && !delivery && !busy} aria-labelledby={title} onKeyDown={(event) => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) { event.stopPropagation(); cancel(); }
   }}>
     <h2 id={title}>{t('preview-review-title')}</h2>
     {!review && <p className="muted">{t('preview-review-stale')}</p>}
     <label htmlFor={field}>{t('preview-review-instruction')}</label>
     <textarea id={field} ref={textarea} value={instruction} maxLength={MAX_INSTRUCTION} rows={2}
-      onChange={(event) => { setCopy(undefined); changeInstruction(event.target.value); }} />
+      onChange={(event) => { setCopy(undefined); session.update({ instruction: event.target.value }); }} />
     {review && <>
-      <p className="preview-review-selected">{t('preview-review-element')} <code>{review.element.tag}</code></p>
+      <p className="preview-review-selected">{t('preview-review-element')} <code>{review.element.tag}</code>
+        {summary && <> <bdi>{summary}{(label.length > MAX_SUMMARY || review.element.textTruncated) && '…'}</bdi></>}
+      </p>
       <p className="muted">{t('preview-review-untrusted')}</p>
       {review.element.text !== null && <label className="preview-review-include">
         <input type="checkbox" checked={includeText}
@@ -69,7 +74,7 @@ export function PreviewReview({ review, instruction, changeInstruction, machineN
       <textarea id={`${field}-context`} className="preview-review-context" readOnly rows={6} value={reviewedText} />
     </>}
     <PreviewFeedbackDelivery agents={agents} machines={machines} feedback={feedback} source={source} text={reviewedText}
-      instruction={instruction} onActivity={setHasDelivery} stillReviewed={() => !!target && isCurrent(target)} />
+      session={session} stillReviewed={() => !!target && isCurrent(target)} />
     <div className="preview-review-actions">
       <Button size="sm" onClick={cancel}>{t('preview-review-cancel')}</Button>
       <Button size="sm" variant="primary" disabled={!reviewedText} onClick={() => void copyText()}>{t('preview-review-copy')}</Button>

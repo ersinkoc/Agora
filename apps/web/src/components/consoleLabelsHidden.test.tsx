@@ -37,6 +37,24 @@ function draw(a: AgentTileModel) {
 }
 const crumbHeader = () => host.querySelector('[data-crumb=machine]')?.parentElement as HTMLElement;
 
+it('keeps the explicit project selected through an empty fleet and lets the person clear it', () => {
+  const select = vi.fn();
+  const selected = { id: 'fixture-project', name: 'Widget' };
+  const render = (agents: AgentTileModel[]) => act(() => root.render(<Console agents={agents} machines={[]} approvals={[]} messages={[]}
+    terminalFor={() => demoSource('x')} onOpen={() => {}} link="live" projectScope={{ selected, select }} />));
+  render([agent({ projectId: selected.id, project: selected.name })]);
+  render([]);
+  const picker = [...host.querySelectorAll('select')].find((item) => item.options[0]?.textContent === 'All projects')!;
+  expect(picker.value).toBe(selected.id);
+  expect(select).not.toHaveBeenCalled();
+  act(() => {
+    picker.value = '';
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(select).toHaveBeenCalledOnce();
+  expect(select).toHaveBeenCalledWith(undefined);
+});
+
 describe('Console labels make hidden characters visible', () => {
   it('writes hidden characters in the location tooltip as escapes', () => {
     draw(agent({ machine: 'ma\u202echine', workspace: '/wo\u2066rk', branch: 'br\u034fanch' }));

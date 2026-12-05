@@ -1,0 +1,1 @@
+- Keep Preview feedback instructions and delivery receipts when switching between desktop and phone layouts in the same window, and show development setup when element selection is unavailable.

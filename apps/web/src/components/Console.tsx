@@ -73,9 +73,11 @@ const NARROW = '(max-width: 699px)';
 const subscribeNarrow = (cb: () => void) => { const m = typeof window !== 'undefined' ? window.matchMedia?.(NARROW) : undefined; m?.addEventListener?.('change', cb); return () => m?.removeEventListener?.('change', cb); };
 const isNarrow = () => typeof window !== 'undefined' && !!window.matchMedia?.(NARROW).matches;
 
+export interface ConsoleProject { id: string; name: string }
+
 // The one window, laid out like an editor: the agents on the left as a tree, the terminals you are watching as tabs in the
 // middle (or side by side), details on the right, and a status bar. Everything is derived from props.
-export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, workspaces }: {
+export function Console({ agents, machines, usage, projects = [], approvals, messages, boards = [], locations, terminalFor, chatOf, sendPrompt, chooseOption, loadDiff, loadHistory, filesOf, onOpen, onStart, onNewTerminal, onCommand, onForget, onResume, start, onResolve, helperGrants, revokeGrant, notice, link, onLock, onRetry, pairing, guest, watching, previews, projectScope, workspaces }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   usage?: UsageSummary;
@@ -120,6 +122,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   watching?: boolean;
   // ADR-0088: the previews this window may show, and its paths to open, close and enter one.
   previews?: { state: PreviewState; actions: PreviewActions; machines?: readonly MachineModel[] };
+  projectScope?: { selected?: ConsoleProject; select: (project?: ConsoleProject) => void };
   /** ADR-0064 decision 3: the owner's workspace clean-up, for Remove workspace on a closed agent. */
   workspaces?: WorkspaceActions;
 }) {
@@ -154,17 +157,24 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   }, [dispatch]);
   const narrow = useSyncExternalStore(subscribeNarrow, isNarrow, () => false);
   const [selection, setSelection] = useState<string | undefined>();
-  const [projectFilter, setProjectFilter] = useState('');
+  const [localProject, setLocalProject] = useState('');
+  const selectedProject = projectScope?.selected;
+  const projectFilter = projectScope ? selectedProject?.id ?? '' : localProject;
   const projectOptions = useMemo(() => {
     const groups = new Map<string, { name: string; machines: Set<string> }>();
     for (const a of fleet) if (a.projectId) { const group = groups.get(a.projectId) ?? { name: a.project || a.projectId, machines: new Set<string>() }; group.machines.add(machineKey(a)); groups.set(a.projectId, group); }
+    // Keep an explicit project selected while a reconnect or a finished agent leaves the fleet without it.
+    if (selectedProject && !groups.has(selectedProject.id)) groups.set(selectedProject.id, { name: selectedProject.name, machines: new Set() });
     return [...groups.entries()];
-  }, [fleet]);
+  }, [fleet, selectedProject]);
   useEffect(() => {
-    if (projectFilter && !projectOptions.some(([id]) => id === projectFilter)) setProjectFilter('');
-  }, [projectFilter, projectOptions]);
+    if (localProject && !projectOptions.some(([id]) => id === localProject)) setLocalProject('');
+  }, [localProject, projectOptions]);
   const chooseProject = (id: string) => {
-    setProjectFilter(id);
+    if (projectScope) {
+      const option = projectOptions.find(([projectId]) => projectId === id);
+      projectScope.select(option ? { id, name: option[1].name } : undefined);
+    } else setLocalProject(id);
     // The first view of a project opens its agents, so there is something of it to watch.
     if (id && !shownAgents.some((key) => fleet.some((a) => a.id === key && a.projectId === id))) {
       for (const a of fleet.filter((x) => x.projectId === id).slice(0, MAX_AUTO_PINNED)) dispatch({ type: 'open', agent: a.id, background: true });

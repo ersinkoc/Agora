@@ -1,24 +1,18 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { localAgentId } from '../net/always';
 import { toHex } from '../net/approval';
 import { visible } from '../net/hidden';
-import { acceptsFeedbackText, BOUND_PREVIEW_FEEDBACK, type FeedbackDestination, type FeedbackInput,
+import { acceptsFeedbackText, BOUND_PREVIEW_FEEDBACK, type FeedbackDestination,
   type FeedbackOutcome, type FeedbackSource, type PreviewFeedback } from '../net/previewFeedback';
 import type { MachineModel } from '../net/view';
 import { Button } from './kit';
+import type { PreviewReviewSession } from './previewReviewSession';
 
 interface Choice extends FeedbackDestination {
   key: string;
   label: string;
-}
-
-interface Delivery {
-  draft: symbol;
-  input: FeedbackInput;
-  label: string;
-  outcome: FeedbackOutcome;
 }
 
 const failureKey = (code: string | undefined) => {
@@ -33,25 +27,20 @@ const failureKey = (code: string | undefined) => {
   }
 };
 
-export function PreviewFeedbackDelivery({ agents, machines, feedback, source, text, instruction, stillReviewed, onActivity }: {
+export function PreviewFeedbackDelivery({ agents, machines, feedback, source, text, session, stillReviewed }: {
   agents: readonly AgentTileModel[];
   machines: readonly MachineModel[];
   feedback?: PreviewFeedback;
   source?: FeedbackSource;
   text?: string;
-  instruction: string;
+  session: PreviewReviewSession;
   stillReviewed: () => boolean;
-  onActivity?: (active: boolean) => void;
 }) {
   const id = useId();
   const draft = useMemo(() => Symbol(), [source, text]);
   const [picked, setPicked] = useState<Choice>();
-  const [delivery, setDelivery] = useState<Delivery>();
-  const [statusError, setStatusError] = useState(false);
-  const [busy, setBusy] = useState<'send' | 'status'>();
-  const inFlight = useRef(false);
-  useEffect(() => { setPicked(undefined); }, [source]);
-  useEffect(() => { onActivity?.(!!busy || !!delivery); }, [busy, delivery, onActivity]);
+  const { instruction, delivery, statusError, busy } = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  useEffect(() => { setPicked(undefined); }, [source, session]);
   const choices: Choice[] = [];
   if (feedback && source) {
     const nodes = new Set(machines.filter((node) => node.online && node.capabilities?.includes(BOUND_PREVIEW_FEEDBACK)).map((node) => node.id));
@@ -66,38 +55,34 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
   const pickedCurrent = !!picked && choices.some((choice) => choice.key === picked.key);
   const validText = !!text && acceptsFeedbackText(text);
   const send = async () => {
-    if (inFlight.current || !feedback || !source || !text || !validText || !picked || !pickedCurrent || !instruction.trim() || delivery
+    const current = session.getSnapshot();
+    if (current.busy || current.delivery || current.instruction !== instruction || !feedback || !source || !text || !validText || !picked || !pickedCurrent || !instruction.trim()
       || !stillReviewed()) return;
-    inFlight.current = true;
-    setBusy('send');
     const input = {
       node: picked.node, agentId: picked.agentId, runId: picked.runId,
       inputId: crypto.getRandomValues(new Uint8Array(16)),
     };
+    session.update({ busy: 'send' });
+    let outcome: FeedbackOutcome;
     try {
-      const outcome = await feedback.send(input, source, text, stillReviewed);
-      setDelivery({ draft, input, outcome, label: picked.label });
+      outcome = await feedback.send(input, source, text, stillReviewed);
     } catch {
-      setDelivery({ draft, input, outcome: { state: 'unconfirmed' }, label: picked.label });
-    } finally {
-      inFlight.current = false;
-      setBusy(undefined);
+      outcome = { state: 'unconfirmed' };
     }
+    session.update({ delivery: { draft, input, outcome, label: picked.label }, busy: undefined });
   };
   const status = async () => {
-    if (inFlight.current || !feedback || !delivery) return;
-    inFlight.current = true;
-    setBusy('status');
-    setStatusError(false);
+    const current = session.getSnapshot();
+    if (current.busy || !feedback || !delivery || current.delivery !== delivery) return;
+    session.update({ busy: 'status', statusError: false });
     try {
       const outcome = await feedback.status(delivery.input);
-      if (outcome.state === 'refused') setStatusError(true);
-      else setDelivery({ ...delivery, outcome });
+      if (outcome.state === 'refused') session.update({ statusError: true });
+      else session.update({ delivery: { ...delivery, outcome } });
     } catch {
-      setStatusError(true);
+      session.update({ statusError: true });
     } finally {
-      inFlight.current = false;
-      setBusy(undefined);
+      session.update({ busy: undefined });
     }
   };
 
@@ -111,7 +96,11 @@ export function PreviewFeedbackDelivery({ agents, machines, feedback, source, te
       <div className="preview-review-actions">
         {(outcome.state === 'queued' || outcome.state === 'unconfirmed') &&
           <Button size="sm" disabled={!feedback || !!busy} onClick={() => void status()}>{t('preview-send-status')}</Button>}
-        <Button size="sm" disabled={!!busy} onClick={() => { setDelivery(undefined); setStatusError(false); setPicked(undefined); }}>
+        <Button size="sm" disabled={!!busy} onClick={() => {
+          if (session.getSnapshot().busy) return;
+          session.update({ delivery: undefined, statusError: false });
+          setPicked(undefined);
+        }}>
           {t(source ? 'preview-send-another' : 'skip-approval-dismiss')}
         </Button>
       </div>

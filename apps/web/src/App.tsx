@@ -4,7 +4,7 @@ import { authorizeLocalReview } from './net/localReview';
 import { ProjectGitHubContext } from './components/ProjectGitHub';
 import { ShowAcceptedTasks } from './components/SharedBoards';
 import { AcknowledgeHandoffContext } from './components/BoardHandoffs';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { approvalName } from './net/approvalText';
 import { CommandPalette, type PaletteItem } from './components/CommandPalette';
 import { useAgentNamesVersion, withOwnNames } from './net/agentNames';
@@ -45,7 +45,7 @@ import { useSignInInfo } from './net/useSignInInfo';
 import { idleMinutes, setIdleMinutes, watchIdle, type IdleMinutes } from './net/idle';
 import { ScreenPasswordSettings } from './components/Locks';
 import { PublicNames, SignedInSettings } from './components/SignedIn';
-import { Console } from './components/Console';
+import { Console, type ConsoleProject } from './components/Console';
 import { chatLine, type ChatSource } from './net/chat';
 import { commitsOf, type CommitItem } from './net/history';
 import type { WorkspaceFiles } from './net/files';
@@ -617,7 +617,12 @@ export function App() {
     for (const p of live ? projectChoices(live) : []) if (!byId.has(p.projectId)) byId.set(p.projectId, (p.path ?? '').split(/[\\/]/).filter(Boolean).pop() ?? p.projectId);
     return [...byId].map(([projectId, label]) => ({ projectId, label })).sort((a, b) => a.label.localeCompare(b.label));
   }, [live]);
-  const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK));
+  const previewFrom = useRef<{ hash: string; node?: string }>({ hash: '#/' });
+  const [consoleProject, selectConsoleProject] = useState<ConsoleProject>();
+  useLayoutEffect(() => { selectConsoleProject(undefined); }, [hub?.url, hub?.token, role, device?.id]);
+  // The phone's Preview route inherits the launch context. Resizing keeps it, navigating elsewhere replaces it.
+  const previewContext = JSON.stringify([consoleProject?.id, hash === PHONE_PREVIEW ? previewFrom.current.hash : hash || '#/']);
+  const livePreviews = usePreviews(hub, api, live, role, device, onlineNodes, link === 'live' && hubCapabilities.includes(BOUND_PREVIEW_FEEDBACK), previewContext);
   const previews = livePreviews ?? (hub ? undefined : { state: demoPreviewState, actions: demoPreviewActions, machines: demoMachines });
   useEffect(() => { setCatalogSource(catalogAskFor(api, viewed, !!hub)); }, [api, viewed, hub]);
   // ADR-0113 step 4: the person's themes, packs and theme choice, read from this hub once the window has its first view and kept the same
@@ -977,7 +982,6 @@ export function App() {
   // The board, Team chat and Usage: screens of their own on a phone (the side panel holds them on a larger screen).
   const screenNow = phoneScreen(hash);
   const phonePreview = phone && screenNow.kind === 'preview';
-  const previewFrom = useRef<{ hash: string; node?: string }>({ hash: '#/' });
   const openPhonePreview = () => {
     if (phonePreview) return;
     previewFrom.current = { hash: hash || '#/', node: selectedAgent?.machineId };
@@ -1179,7 +1183,8 @@ export function App() {
           onResolve={answerRequest} helperGrants={hub && api ? helperGrants : undefined} revokeGrant={hub && api && changes ? revokeGrant : undefined} notice={notice ? t(notice) : undefined} link={hub ? link : 'live'} onRetry={api ? api.retry : undefined}
           onStart={hub && api && live && changes ? (node) => openStart(node) : (!hub && import.meta.env.DEV ? (node) => openStart(node) : undefined)}
           onNewTerminal={hub && api && live && changes ? (node) => openStart(node, true) : (!hub && import.meta.env.DEV ? (node) => openStart(node, true) : undefined)} onCommand={() => setPalette(true)} onForget={hub && api && changes ? forgetAgent : undefined} onResume={hub && api && changes ? resumeAgent : (!hub && import.meta.env.DEV ? async () => undefined : undefined)} onLock={hub ? lockNow : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined}
-          start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews} />}
+          start={startWindow} pairing={pairing.ui} guest={pairing.owner === 'no'} watching={!changes} previews={previews}
+          projectScope={{ selected: consoleProject, select: selectConsoleProject }} />}
       {grantAsk && <GrantDialog machine={live?.nodes.get(grantAsk.node)?.hostname || grantAsk.node} agent={grantAgentName} kind={grantAsk.ask.kind} busy={grantAsk.busy} failed={grantAsk.failed} reason={grantAsk.reason} onAllow={() => void grants.allow()} onClose={grants.dismiss} />}
       {/* The demo Settings page shows Settings only: no demo requests over it. Join, attention and address cards share one slot. */}
       <AgentAlerts agents={agents} attention={attention} ready={!hub || live !== undefined} />

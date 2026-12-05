@@ -8,6 +8,7 @@ import type { AgentTileModel } from '../model';
 import { BOUND_PREVIEW_FEEDBACK, type PreviewFeedback } from '../net/previewFeedback';
 import { setLanguage } from '../i18n';
 import { PreviewPane } from './PreviewPane';
+import { createPreviewReviewSession } from './previewReviewSession';
 
 vi.mock('../net/previewInspection', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../net/previewInspection')>();
@@ -34,7 +35,7 @@ vi.mock('../net/previewInspection', async (importOriginal) => {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('keeps a pending or queued receipt when a device switches apps, with no second submission', async () => {
+it.each(['switch apps', 'remount the pane'])('preserves the pending receipt when the user has to %s', async (transition) => {
   setLanguage('en');
   const host = document.createElement('div');
   document.body.append(host);
@@ -52,7 +53,9 @@ it('keeps a pending or queued receipt when a device switches apps, with no secon
   const actions: PreviewActions = {
     open: vi.fn(), close: vi.fn(), enter: vi.fn<PreviewActions['enter']>(async () => ({ ok: true, port: 7444, ticket: 'fixture' })),
     feedback: { send, status, isAvailable: () => true },
+    reviewSession: createPreviewReviewSession(),
   };
+  const render = () => root.render(<PreviewPane state={state} actions={actions} machines={nodes} fleet={fleet} />);
   const button = (label: string) => [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === label);
   const click = async (label: string) => {
     const control = button(label);
@@ -60,7 +63,7 @@ it('keeps a pending or queued receipt when a device switches apps, with no secon
     await act(async () => control?.click());
   };
   try {
-    await act(async () => root.render(<PreviewPane state={state} actions={actions} machines={nodes} fleet={fleet} />));
+    await act(async () => render());
     await click('View');
     await click('Select an element');
     const note = host.querySelector('textarea:not([readonly])')!;
@@ -73,7 +76,15 @@ it('keeps a pending or queued receipt when a device switches apps, with no secon
     });
     await click('Send to agent');
     expect(send).toHaveBeenCalledOnce();
-    await click('Switch app');
+    if (transition === 'remount the pane') {
+      await act(async () => root.render(null));
+      await act(async () => render());
+    } else {
+      await click('Switch app');
+    }
+    expect(host.querySelector<HTMLTextAreaElement>('textarea:not([readonly])')?.value).toBe('Change this widget.');
+    expect(host.querySelector('textarea[readonly]')).toBeNull();
+    expect(host.querySelector('.preview-delivery select')).toBeNull();
     await act(async () => queued());
     expect(host.textContent).toContain('The feedback is queued.');
     await click('View');
@@ -83,6 +94,12 @@ it('keeps a pending or queued receipt when a device switches apps, with no secon
     await click('Check delivery');
     expect(status).toHaveBeenCalledExactlyOnceWith(send.mock.calls[0]![0]);
     expect(host.textContent).toContain('Delivered to the agent.');
+    if (transition === 'remount the pane') {
+      await act(async () => root.render(null));
+      await act(async () => render());
+      expect(host.textContent).toContain('Delivered to the agent.');
+      expect(host.querySelector('textarea[readonly]')).toBeNull();
+    }
     expect(send).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
