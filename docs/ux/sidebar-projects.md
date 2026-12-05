@@ -1,7 +1,8 @@
 # Proposal: the left list as projects you add and remove (t-2298)
 
-Status: **proposal, waiting for the maintainer's decision**. Nothing here is built yet. [`main-window.md`](main-window.md) describes the
-window as it is. The part that needs the hub is [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) (Proposed).
+Status: **accepted by the maintainer on 2026-12-05** ("Evet, a"), being built (t-2305, t-2306, t-2307). Until each part is built,
+[`main-window.md`](main-window.md) describes the window as it is. The part that needs the hub is
+[ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) (Accepted).
 
 The request (the maintainer, 2026-12-05): add and remove projects, start an agent inside a project straight from the left list, and make
 the list quicker to use, like the project list on the left of a desktop coding tool.

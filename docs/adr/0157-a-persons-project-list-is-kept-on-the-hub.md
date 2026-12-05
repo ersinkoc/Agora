@@ -1,6 +1,10 @@
 # 0157. A person's project list is kept on the hub, the same on each of their devices
-Status: Proposed
+Status: Accepted
 Date: 2026-12-05
+
+Accepted 2026-12-05 by the maintainer, option (a) and the flow of the proposal as designed, through the lead agent-191: "Evet, a".
+Built as t-2305 (the hub key), t-2306 (the list, Add and Remove) and t-2307 (the one-click start, the project's menu, the `a` key and
+the palette).
 
 Builds on ADR-0113 decision 6 (`UserSettings`: one opaque value per person and key), ADR-0140 (the second key, `agent_names`, and its
 merge rule), ADR-0052 (choosing a folder on a machine, `DirectoryInspect`, signed starts) and ADR-0106 (viewers). Origin: the
