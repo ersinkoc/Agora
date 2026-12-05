@@ -29,6 +29,7 @@ mod board_recover;
 mod boards;
 mod github_drafts;
 mod ingest;
+mod project_quota;
 mod stream;
 mod task_history;
 mod tasks;

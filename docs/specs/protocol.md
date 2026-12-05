@@ -1962,11 +1962,23 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
     default-login reading are `mixed` (ADR-0156 note 10). A group signed after the reading was observed does not apply to it. Rows are
     paced per `(route, attribution, kind, window)`, at most one every 5 seconds and only when the level or the reset time changed;
     `percent` is never set.
-- **The hub, until its step:** it answers the four commands `protocol.capability_missing` (`capability: quota.share.v1`) to its owner
-  (and `auth.forbidden` to anyone else) and does not agree on `usage.quota_routes.v1`. It stores a node's `QuotaRouteObserved` blank
-  (its number used, its body never stored, shown or replicated; a resend of it is held, not divergent), so a node that sends one never
-  ends its session (ADR-0156 note 11), and no project-scoped window is ever given one. `quota.share.v1` is named (`handshake::NAMED`) and offered by neither side until the hub's
-  step (`hubcli.rs` `RESERVED_ON_BOTH_SIDES`).
+- **The hub (t-2809):** the four commands are the unscoped owner's (`auth.forbidden` to anyone else), and the hub offers
+  `quota.share.v1` in that owner's windows' `Welcome` only.
+  - **`ProjectQuotaSettingsGet` / `Set`** are answered by the hub (with a `target_node`: `protocol.invalid_message`, `field`
+    `target_node`). A `project_id` that is empty, longer than 256 bytes or holds a control character is `protocol.invalid_message`
+    (`project_id`). The signature is over `project_id` exactly as sent; the setting is kept under the folded id (ADR-0115), so two
+    spellings of one project are one setting. A set is then refused for routes that are not
+    `quota_share::routes_ok` (`routes`); for a signature that does not verify against one of the owner's devices that is not revoked,
+    a nonce that is not 32 hexadecimal characters, or a `signed_at_ms` more than 15 minutes from the hub's clock
+    (`approval.signature_invalid`, `approval_id`: `quota_project`); and for settings no newer than the ones in force
+    (`protocol.invalid_message`, `signed_at_ms`), which also stops a replay. The settings are kept in the hub's settings (they reach a
+    standby and move with an export), never sent to a machine; the answer is the settings now in force (`share` off and no routes
+    when none were set). Residual: an owner word dated up to 15 minutes ahead holds back any newer word until then.
+  - **`QuotaGroupSet` / `QuotaGroupClear`** go to `target_node` only when that machine agreed on `usage.quota_routes.v1`; otherwise
+    `protocol.capability_missing` (`capability`: `usage.quota_routes.v1`) and nothing is sent. The machine checks the signature.
+  - **Route rows:** until the next step the hub does not agree on `usage.quota_routes.v1`, and stores a node's `QuotaRouteObserved`
+    blank (its number used, its body never stored, shown or replicated; a resend of it is held, not divergent), so a node that sends
+    one never ends its session (ADR-0156 note 11), and no project-scoped window is ever given one.
 - **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
   length of the UTF-8 text, `:`, then the text):
   - group set: `F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce)`;

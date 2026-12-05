@@ -48,6 +48,7 @@ pub mod preview_gate;
 pub mod preview_net;
 pub mod project_names;
 pub mod project_notice;
+mod project_quota;
 pub mod projection;
 pub mod proxy;
 pub mod releases;

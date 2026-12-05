@@ -72,6 +72,16 @@ fn security_action(req: &v1::CommandRequest) -> Option<&'static str> {
     }
 }
 
+/// ADR-0156 slice 1: a project's quota settings as an answer.
+fn quota_settings(request_id: String, settings: v1::ProjectQuotaSettings) -> v1::CommandResponse {
+    v1::CommandResponse {
+        request_id,
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::ProjectQuotaSettings(settings)),
+        })),
+    }
+}
+
 /// An answer the hub gave itself that waits for a standby (`super::replica::after_standby`), kept with the commands on their way so
 /// the client's loop goes on serving meanwhile; `answer_ready` sends it.
 fn held_answer(
@@ -434,6 +444,19 @@ where
                 Err(e) => refuse(e),
             })
         }
+        // ADR-0156 slice 1 (t-2809): the owner's signed quota settings of a project, kept by the hub, and read back.
+        crate::dispatch::Route::ProjectQuotaSettingsSet(req) => {
+            Some(match hub.project_quota_set(&req, now_ms()) {
+                Ok(settings) => quota_settings(client_request_id.clone(), settings),
+                Err(e) => refuse(e),
+            })
+        }
+        crate::dispatch::Route::ProjectQuotaSettingsGet(req) => {
+            Some(match hub.project_quota_get(&req.project_id) {
+                Ok(settings) => quota_settings(client_request_id.clone(), settings),
+                Err(e) => refuse(e),
+            })
+        }
         crate::dispatch::Route::ProjectNoticesSettingsSet(req) => {
             Some(match hub.project_notices_set(&req) {
                 Ok(()) => ok_empty(client_request_id.clone()),
@@ -533,6 +556,24 @@ where
     if let Some(error) = crate::dispatch::check_bound_writer(&req, |node, capability| {
         hub.router().has_capability(node, capability)
     }) {
+        audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
+    // ADR-0156 slice 1 (t-2809): a quota group goes only to a machine that agreed on `usage.quota_routes.v1` (it offers it while its
+    // own `quota.share_to_projects` is on); one that did not would refuse it all the same, but nothing is sent to it.
+    if matches!(
+        &req.command,
+        Some(command_request::Command::QuotaGroupSet(_) | command_request::Command::QuotaGroupClear(_))
+    ) && !req.target_node.is_empty()
+        && !hub.router().has_capability(
+            &req.target_node,
+            agora_protocol::handshake::QUOTA_ROUTES_V1,
+        )
+    {
+        let error = Error::new(ErrorCode::ProtocolCapabilityMissing)
+            .with("capability", agora_protocol::handshake::QUOTA_ROUTES_V1);
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
         conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
             .await?;

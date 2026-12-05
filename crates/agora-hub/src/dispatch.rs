@@ -54,6 +54,9 @@ pub enum Route {
     TaskReviewDecide(v1::TaskReviewDecide),
     /// ADR-0130: the owner's channel-notice settings and the bounded read of the notices; the hub's own.
     ProjectNoticesSettingsSet(v1::ProjectNoticesSettingsSet),
+    /// ADR-0156 slice 1 (t-2809): the owner's signed quota settings of a project, kept and answered by the hub.
+    ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet),
+    ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet),
     ProjectNoticesSettingsGet(v1::ProjectNoticesSettingsGet),
     ProjectNoticesPage(v1::ProjectNoticesPage),
     TaskPickupSettingsSet(v1::TaskPickupSettingsSet),
@@ -166,13 +169,13 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
         }
-        // ADR-0156 slice 1: the schema ships before the hub keeps project settings or routes a quota group to a machine.
-        Some(
-            C::QuotaGroupSet(_)
-            | C::QuotaGroupClear(_)
-            | C::ProjectQuotaSettingsSet(_)
-            | C::ProjectQuotaSettingsGet(_),
-        ) => Route::CapabilityMissing(agora_protocol::handshake::QUOTA_SHARE_V1),
+        // ADR-0156 slice 1 (t-2809): a project's quota settings are the hub's own; a quota group goes to the machine it names (which
+        // checks the signature), and only to one that agreed on `usage.quota_routes.v1` (checked where it is forwarded).
+        Some(C::ProjectQuotaSettingsSet(_) | C::ProjectQuotaSettingsGet(_)) if names_a_node => {
+            Route::TargetNotAllowed
+        }
+        Some(C::ProjectQuotaSettingsSet(c)) => Route::ProjectQuotaSettingsSet(c.clone()),
+        Some(C::ProjectQuotaSettingsGet(c)) => Route::ProjectQuotaSettingsGet(c.clone()),
         Some(
             C::LocalTaskReviewRead(_)
             | C::LocalTaskReviewDecide(_)
@@ -445,25 +448,38 @@ mod tests {
         }
     }
 
-    /// ADR-0156 slice 1: the quota commands are the owner's, and unavailable in this version, whether or not one names a machine.
+    /// ADR-0156 slice 1 (t-2809): the quota commands are the unscoped owner's. A project's settings are the hub's own (refused with a
+    /// target), and a quota group goes on to the machine it names.
     #[test]
-    fn quota_commands_are_the_owners_and_unavailable_until_the_hub_keeps_them() {
-        for command in [
-            C::QuotaGroupSet(v1::QuotaGroupSet::default()),
-            C::QuotaGroupClear(v1::QuotaGroupClear::default()),
+    fn quota_commands_are_the_owners_settings_stay_on_the_hub_and_groups_go_to_their_machine() {
+        let settings = [
             C::ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet::default()),
             C::ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet::default()),
-        ] {
+        ];
+        let groups = [
+            C::QuotaGroupSet(v1::QuotaGroupSet::default()),
+            C::QuotaGroupClear(v1::QuotaGroupClear::default()),
+        ];
+        for command in settings.iter().chain(&groups) {
             for target_node in ["", "laptop"] {
                 let req = CommandRequest {
                     target_node: target_node.into(),
                     command: Some(command.clone()),
                     ..Default::default()
                 };
-                assert_eq!(
-                    route(&who(Role::Owner), None, &req),
-                    Route::CapabilityMissing(agora_protocol::handshake::QUOTA_SHARE_V1)
-                );
+                let routed = route(&who(Role::Owner), None, &req);
+                match command {
+                    C::ProjectQuotaSettingsSet(s) if target_node.is_empty() => {
+                        assert_eq!(routed, Route::ProjectQuotaSettingsSet(s.clone()))
+                    }
+                    C::ProjectQuotaSettingsGet(g) if target_node.is_empty() => {
+                        assert_eq!(routed, Route::ProjectQuotaSettingsGet(g.clone()))
+                    }
+                    C::ProjectQuotaSettingsSet(_) | C::ProjectQuotaSettingsGet(_) => {
+                        assert_eq!(routed, Route::TargetNotAllowed)
+                    }
+                    _ => assert_eq!(routed, Route::Forward),
+                }
                 for role in [Role::Member, Role::Viewer] {
                     assert!(matches!(
                         route(&who(role), None, &req),

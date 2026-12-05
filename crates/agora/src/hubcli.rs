@@ -27,12 +27,10 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
-/// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
-/// step that keeps project quota settings and routes quota groups.
+/// writer (t-2125); the hub slice that agrees on it takes it out of here.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
-    agora_protocol::handshake::QUOTA_SHARE_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -77,6 +75,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0039 Amendment E: the owner's `BoardRecover`, answered by the hub itself; no node offers it
     // (`the_owner_window_alone_is_offered_board_recovery` in agora-hub).
     agora_protocol::handshake::BOARD_RECOVER_V1,
+    // ADR-0156 slice 1 (t-2809): the owner's quota settings of a project and quota groups routed to a machine, offered to the unscoped
+    // owner's window (`agora_hub::server::client::client_welcome`); no node offers it.
+    agora_protocol::handshake::QUOTA_SHARE_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

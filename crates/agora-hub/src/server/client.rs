@@ -48,6 +48,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::BOARD_RECOVER_V1.to_owned());
+        // ADR-0156 slice 1 (t-2809): the project quota settings and quota groups are the unscoped owner's.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::QUOTA_SHARE_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome
@@ -2091,22 +2095,34 @@ mod board_recover_capability_tests {
             projects: None,
             session: String::new(),
         };
-        let offered = |access: &Access| {
-            client_welcome(access, 0)
-                .capabilities
-                .iter()
-                .any(|c| c == agora_protocol::handshake::BOARD_RECOVER_V1)
-        };
-        assert!(offered(&owner));
-        for role in [Role::Member, Role::Viewer] {
-            assert!(!offered(&Access {
-                role,
-                ..owner.clone()
-            }));
+        // ADR-0156 slice 1 (t-2809): the quota settings and groups too.
+        for cap in [
+            agora_protocol::handshake::BOARD_RECOVER_V1,
+            agora_protocol::handshake::QUOTA_SHARE_V1,
+        ] {
+            let offered = |access: &Access| {
+                client_welcome(access, 0)
+                    .capabilities
+                    .iter()
+                    .any(|c| c == cap)
+            };
+            assert!(offered(&owner), "{cap}");
+            for role in [Role::Member, Role::Viewer] {
+                assert!(
+                    !offered(&Access {
+                        role,
+                        ..owner.clone()
+                    }),
+                    "{cap}"
+                );
+            }
+            assert!(
+                !offered(&Access {
+                    projects: Some(Default::default()),
+                    ..owner.clone()
+                }),
+                "{cap}"
+            );
         }
-        assert!(!offered(&Access {
-            projects: Some(Default::default()),
-            ..owner
-        }));
     }
 }

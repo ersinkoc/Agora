@@ -1665,6 +1665,113 @@ async fn a_bound_dispatch_goes_only_to_its_writer_and_an_agent_there() {
     );
 }
 
+/// ADR-0156 slice 1 (t-2809): a quota group reaches a machine that agreed on `usage.quota_routes.v1` and stops at the hub for one that
+/// did not; a project's quota settings are answered by the hub itself (`share` off when none were set), and unsigned ones are refused.
+#[tokio::test]
+async fn quota_groups_go_only_to_an_agreeing_machine_and_project_settings_stay_on_the_hub() {
+    let routes = agora_protocol::handshake::QUOTA_ROUTES_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![routes.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut agreeing, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut agreeing, &[routes]).await;
+    let (mut other, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut other, &[]).await;
+    for (node, id) in [(&mut agreeing, "n1"), (&mut other, "n2")] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event(id, 1, online(id))))
+            .await
+            .unwrap();
+        next_ack(node).await;
+    }
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let ask = |id: &str, target: &str, command: command_request::Command| {
+        f(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: id.into(),
+                idempotency_key: String::new(),
+                target_node: target.into(),
+                command: Some(command),
+            }
+            .encode_to_vec(),
+        )
+    };
+    let group = command_request::Command::QuotaGroupSet(v1::QuotaGroupSet {
+        kind: "claude-code".into(),
+        group: "team-max".into(),
+        ..Default::default()
+    });
+    // To a machine that did not agree: refused at the hub, nothing sent.
+    client
+        .send(&ask("to-n2", "n2", group.clone()))
+        .await
+        .unwrap();
+    let r = v1::CommandResponse::decode(recv(&mut client).await.payload.as_slice()).unwrap();
+    assert_eq!(err_code(&r), "protocol.capability_missing", "{r:?}");
+    assert!(command_to_node(&mut other, Duration::from_millis(300))
+        .await
+        .is_none());
+    // To one that agreed: forwarded as asked (the machine checks the signature).
+    client.send(&ask("to-n1", "n1", group)).await.unwrap();
+    let forwarded = command_to_node(&mut agreeing, Duration::from_secs(5))
+        .await
+        .expect("the group reaches the machine that agreed");
+    assert!(matches!(
+        forwarded.command,
+        Some(command_request::Command::QuotaGroupSet(g)) if g.group == "team-max"
+    ));
+    // A project's settings: none set yet, and an unsigned set is refused; neither reaches a machine.
+    client
+        .send(&ask(
+            "get",
+            "",
+            command_request::Command::ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet {
+                project_id: "folder:3f9a2c".into(),
+            }),
+        ))
+        .await
+        .unwrap();
+    let r = v1::CommandResponse::decode(recv(&mut client).await.payload.as_slice()).unwrap();
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::ProjectQuotaSettings(got)),
+    })) = r.result
+    else {
+        panic!("{r:?}")
+    };
+    assert_eq!(
+        (got.project_id.as_str(), got.share, got.routes.len()),
+        ("folder:3f9a2c", false, 0)
+    );
+    client
+        .send(&ask(
+            "set",
+            "",
+            command_request::Command::ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet {
+                project_id: "folder:3f9a2c".into(),
+                share: true,
+                ..Default::default()
+            }),
+        ))
+        .await
+        .unwrap();
+    let r = v1::CommandResponse::decode(recv(&mut client).await.payload.as_slice()).unwrap();
+    assert_eq!(err_code(&r), "approval.signature_invalid", "{r:?}");
+    for node in [&mut agreeing, &mut other] {
+        assert!(command_to_node(node, Duration::from_millis(200))
+            .await
+            .is_none());
+    }
+}
+
 fn stop_request(id: &str, target: &str) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),
@@ -1790,6 +1897,7 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);
         capabilities.push(agora_protocol::handshake::BOARD_RECOVER_V1);
+        capabilities.push(agora_protocol::handshake::QUOTA_SHARE_V1);
     }
     assert_eq!(w.capabilities, capabilities);
     assert!(w.server_time_ms > 0);
