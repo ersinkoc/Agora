@@ -1710,11 +1710,21 @@ where
                         continue;
                     }
                     if let Some(command_request::Command::BoardJoin(j)) = &req.command {
-                        let mesh = mesh.clone();
+                        let (mesh, sink) = (mesh.clone(), Arc::clone(sink));
                         let tx = answers_tx.clone();
                         let (rid, project) = (req.request_id.clone(), j.project_id.clone());
-                        tokio::task::spawn_blocking(move || {
-                            let _ = tx.send(board_join_answer(mesh.as_deref(), &rid, &project));
+                        tokio::spawn(async move {
+                            // ADR-0039 Amendment D: the import's retirements must come after this run's start on the hub.
+                            if !start_held_by_hub(&sink, &tx).await {
+                                return;
+                            }
+                            let answer = tokio::task::spawn_blocking(move || {
+                                board_join_answer(mesh.as_deref(), &rid, &project)
+                            })
+                            .await;
+                            if let Ok(answer) = answer {
+                                let _ = tx.send(answer);
+                            }
                         });
                         continue;
                     }
@@ -2295,6 +2305,31 @@ fn promotion_answer(
             Ok(result) => command_response::Result::Ok(agora_protocol::v1::CommandOk { result }),
             Err(error) => command_response::Result::Err(error.to_info()),
         }),
+    }
+}
+
+/// How often a legacy `BoardJoin` looks whether the hub holds this run's start (the hub acknowledges an idle link every 50 ms).
+const START_HELD_POLL: Duration = Duration::from_millis(20);
+
+/// ADR-0039 Amendment D: the hub may ask a legacy `BoardJoin` as soon as the link opens, before it has stored this process's
+/// `NodeOnline`. The hub records the import's `LegacyTaskRetired` when the answer arrives, so the node answers only once the hub has
+/// acknowledged its last `NodeOnline`: the retirement then follows that start in the hub's history and survives it, live and on
+/// replay. Events keep flowing meanwhile (this waits on its own task). `false` when the link went first: the answer has nowhere to go,
+/// and the hub, whose request ends with the connection, asks again on the next one. A sink that never recorded a start waits for
+/// nothing.
+async fn start_held_by_hub(
+    sink: &EventSink,
+    link: &tokio::sync::mpsc::UnboundedSender<CommandResponse>,
+) -> bool {
+    loop {
+        let start = sink.last_online();
+        if start == 0 || sink.acked() >= start {
+            return true;
+        }
+        if link.is_closed() {
+            return false;
+        }
+        tokio::time::sleep(START_HELD_POLL).await;
     }
 }
 
@@ -3292,6 +3327,50 @@ pub fn enroll(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    /// ADR-0039 Amendment D: a legacy `BoardJoin` is answered only once the hub acknowledged this run's latest `NodeOnline`, and not
+    /// at all when the link closed first.
+    #[tokio::test]
+    async fn a_legacy_join_waits_until_the_hub_holds_this_runs_start() {
+        let dir = std::env::temp_dir().join(format!("agora-join-start-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<CommandResponse>();
+        assert!(start_held_by_hub(&sink, &tx).await, "no start recorded");
+
+        sink.node_online("n1");
+        sink.node_resources("n1", 0, 0, 0);
+        sink.node_online("n1");
+        let start = sink.last_online();
+        assert!(start > 1);
+        let waiting = tokio::spawn({
+            let (sink, tx) = (Arc::clone(&sink), tx.clone());
+            async move { start_held_by_hub(&sink, &tx).await }
+        });
+        tokio::time::sleep(START_HELD_POLL * 3).await;
+        assert!(!waiting.is_finished());
+        sink.ack(start - 1).unwrap();
+        tokio::time::sleep(START_HELD_POLL * 3).await;
+        assert!(!waiting.is_finished(), "an earlier start does not count");
+        sink.ack(start).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap());
+
+        sink.node_online("n1");
+        let closing = tokio::spawn({
+            let (sink, tx) = (Arc::clone(&sink), tx.clone());
+            async move { start_held_by_hub(&sink, &tx).await }
+        });
+        drop(rx);
+        assert!(!tokio::time::timeout(Duration::from_secs(5), closing)
+            .await
+            .unwrap()
+            .unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_hub_handoff_delivery_is_refused_until_the_node_keeps_an_inbox() {
