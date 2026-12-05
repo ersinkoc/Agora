@@ -599,19 +599,43 @@ impl HookReports {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .report_root(agent);
-        match root {
-            None => Ok(()),
-            Some(root) => peer
-                .is_some_and(|pid| {
-                    agora_platform::descends_from(pid, root, agora_platform::ANCESTRY_DEPTH)
-                })
-                .then_some(())
-                .ok_or("process"),
-        }
+        inside(root, peer).then_some(()).ok_or("process")
+    }
+}
+
+/// ADR-0118 T80 and ADR-0158: whether `peer` is the agent's process `root` or runs below it; an agent with no process here (`root`
+/// `None`) admits any. A peer that cannot be read is never inside. The walk climbs parents, never lists the tree.
+fn inside(root: Option<u32>, peer: Option<u32>) -> bool {
+    match root {
+        None => true,
+        Some(root) => peer.is_some_and(|pid| {
+            agora_platform::descends_from(pid, root, agora_platform::ANCESTRY_DEPTH)
+        }),
     }
 }
 
 impl crate::mesh_server::StateReports for HookReports {
+    /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge
+    /// connects): busy, `None`, and the connection asks again.
+    fn admits(&self, agent: &AgentId, peer: Option<u32>) -> Option<bool> {
+        let judge = |sup: &crate::supervisor::Supervisor| match sup.report_root(agent) {
+            Some(root) => Some(inside(Some(root), peer)),
+            // ADR-0158 point 2: an agent with no process root here (an adapter or ACP agent, or an endpoint the supervisor does not
+            // hold) is unchanged and admits any.
+            None if !sup.holds_agent(agent) || sup.is_adapter_agent(agent) => Some(true),
+            // A terminal agent the supervisor holds whose terminal is not there just now (between runs, or a kept agent before its
+            // take-up attaches it): not judged yet. The connection waits unserved and is judged once the agent has its root again,
+            // or ends with the endpoint; so nothing gets in between runs and stays in, and the agent's own bridge (which would stop
+            // for good on a refusal) is not refused for a moment's gap (agent-192's review).
+            None => None,
+        };
+        match self.supervisor.try_lock() {
+            Ok(sup) => judge(&sup),
+            Err(std::sync::TryLockError::Poisoned(p)) => judge(&p.into_inner()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
     fn report(
         &self,
         agent: &AgentId,

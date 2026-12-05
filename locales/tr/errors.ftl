@@ -246,6 +246,7 @@ hub-standby_other_group = O devralma izni başka bir Agora için. Hiçbir şey d
 hub-standby_not_allowed = { $node_id } makinesinin bu Agora'nın bir kopyasını tutmasına izin verilmiyor (sahip devralmasına izin vermedi ya da izni geri aldı), bu yüzden kopyalama durdu.
 hub-standby_schema = Bu makinedeki Agora kopyası ({ $standby_version }), kopyaladığı Agora'dan ({ $hub_version }) farklı bir biçimde. Kopyanın yetişebilmesi için bu makinedeki Agora'yı güncelleyin.
 hub-standby_behind = Bu makinedeki kopya { $behind_s } saniye geride, izin verilen { $max_s } saniyeden fazla; bu yüzden devralmadı. Hiçbir şey değiştirilmedi.
+mesh-outside_agent = Ajanın Agora bağlantısını yalnızca ajanın kendisi ya da onun başlattığı bir program kullanabilir. Bu program başka bir yoldan başlatıldığı için içeri alınmadı.
 internal = Bir şeyler ters gitti. Olay numarası: { $incident_id }.
 
 chat-history_unavailable = Önceki kayıtlı konuşma kullanılamıyor.

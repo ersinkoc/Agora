@@ -132,6 +132,27 @@ impl Shared {
         }
     }
 
+    /// ADR-0158: the node refused this bridge as not the agent's own process or one below it (`mesh.outside_agent`). Every connection
+    /// would be refused the same way, so the bridge stops: each request in flight gets that code, and it ends (exit 1), which the
+    /// client sees as its server ending.
+    fn refused_outside(&self) -> ! {
+        let failed = {
+            let mut link = lock(&self.link);
+            self.closed.store(true, Ordering::Release);
+            if let Some(s) = link.stream.take() {
+                let _ = s.shutdown();
+            }
+            std::mem::take(&mut link.pending)
+        };
+        for request in failed.values() {
+            if let Message::Request { id, .. } = request {
+                let err = app_error(id.clone(), &Error::new(ErrorCode::MeshOutsideAgent));
+                self.to_client(to_line(&err).as_bytes());
+            }
+        }
+        std::process::exit(1);
+    }
+
     /// Answers a request the node will not: `mesh.unavailable`, a stable code the client's agent can read.
     fn refuse(&self, request: &Message) {
         if let Message::Request { id, .. } = request {
@@ -305,6 +326,9 @@ fn connect(
                 Err(e) => return Err(e),
             }
         };
+        if outside_agent(&got[..newline]) {
+            return Err(std::io::Error::other(OutsideAgent));
+        }
         let ok = std::str::from_utf8(&got[..newline])
             .ok()
             .and_then(|t| parse_line(t.trim_end()).ok())
@@ -340,6 +364,10 @@ fn read_node(
                     Ok(0) | Err(_) => break,
                     Ok(_) => {}
                 }
+                // ADR-0158: the node's one answer to a process outside the agent's own; it closes the connection after it.
+                if outside_agent(&line) {
+                    shared.refused_outside();
+                }
                 shared.answered(generation, &line);
                 shared.to_client(&line);
             }
@@ -374,7 +402,16 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
         if shared.closed.load(Ordering::Acquire) {
             return None;
         }
-        if let Ok((stream, rest)) = connect(path, &shared.hello, &shared.closed) {
+        let connected = connect(path, &shared.hello, &shared.closed);
+        if connected
+            .as_ref()
+            .err()
+            .and_then(|e| e.get_ref())
+            .is_some_and(|e| e.is::<OutsideAgent>())
+        {
+            shared.refused_outside();
+        }
+        if let Ok((stream, rest)) = connected {
             let Ok(writer) = stream.try_clone() else {
                 continue;
             };
@@ -396,6 +433,27 @@ fn reconnect(shared: &Arc<Shared>, path: &Path) -> Option<(LocalStream, u64, Vec
             std::process::exit(1);
         }
     }
+}
+
+/// ADR-0158: the node's refusal of a process outside the agent's own (a JSON-RPC error whose `data.code` is `mesh.outside_agent`).
+#[derive(Debug)]
+struct OutsideAgent;
+
+impl std::fmt::Display for OutsideAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(ErrorCode::MeshOutsideAgent.as_str())
+    }
+}
+
+impl std::error::Error for OutsideAgent {}
+
+/// Whether `line` is the node's [`OutsideAgent`] refusal.
+fn outside_agent(line: &[u8]) -> bool {
+    matches!(
+        classify(line),
+        Some(Message::ErrorResponse { data: Some(d), .. })
+            if d.get("code").and_then(|c| c.as_str()) == Some(ErrorCode::MeshOutsideAgent.as_str())
+    )
 }
 
 /// What the client's line is, for the bridge's bookkeeping.

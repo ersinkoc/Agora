@@ -1064,6 +1064,12 @@ pub(super) fn serve(
                         let _ = send(&mut writer, &answer);
                         break;
                     }
+                    // ADR-0158: any other first line is served only from the agent's own process or one below it. The rest of the
+                    // connection is never judged again: it is the same process.
+                    if !admitted(links.reports.as_deref(), agent, peer, stop) {
+                        let _ = send(&mut writer, &outside_agent());
+                        break;
+                    }
                 }
                 if serve_line(&text, &mut writer, &mut s, mesh, links).is_err() {
                     break;

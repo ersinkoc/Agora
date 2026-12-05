@@ -852,32 +852,39 @@ fn an_environment_that_cannot_be_sent_makes_the_node_run_the_agent_itself() {
     wait_for("the agent", || screen(&node, &id).contains("up"));
 }
 
-/// A hand-run `agora mesh stdio` bridge (the MCP server an agent's client starts) on an agent's mesh socket.
+/// An `agora mesh stdio` bridge (the MCP server an agent's client starts) on an agent's mesh socket, started by the agent itself for
+/// this connection (ADR-0158: the fake agent's `--relay-bridge`, see [`mesh_rig`]), so it runs inside the agent's process tree and
+/// lives on with the agent across a node restart, as a real agent's bridge does.
 struct Bridge {
-    child: std::process::Child,
-    stdin: Option<std::process::ChildStdin>,
+    stream: agora_platform::LocalStream,
     lines: std::sync::mpsc::Receiver<serde_json::Value>,
     next: u64,
 }
 
 impl Bridge {
+    /// Through the relay socket of the agent whose mesh socket is `socket` (`<root>/r/<id>.sock`), waiting for it to open.
     fn start(socket: &std::path::Path) -> Bridge {
         use std::io::BufRead;
-        use std::process::Stdio;
-        let mut child = Command::new(AGORA)
-            .args(["mesh", "stdio", "--socket"])
-            .arg(socket)
-            .env("AGORA_LANG", "en")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("run the bridge");
-        let stdin = child.stdin.take();
-        let stdout = child.stdout.take().expect("stdout");
+        let relay = socket
+            .parent()
+            .and_then(std::path::Path::parent)
+            .expect("the mesh folder's parent")
+            .join("r")
+            .join(socket.file_name().expect("a socket name"));
+        let end = Instant::now() + Duration::from_secs(20);
+        let stream = loop {
+            match agora_platform::local_connect(&relay) {
+                Ok(c) => break c,
+                Err(e) => {
+                    assert!(Instant::now() < end, "{}: {e}", relay.display());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
+        let reader = stream.try_clone().expect("clone");
         let (tx, lines) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for line in std::io::BufReader::new(stdout).lines() {
+            for line in std::io::BufReader::new(reader).lines() {
                 let Ok(line) = line else { return };
                 let Ok(v) = serde_json::from_str(&line) else {
                     return;
@@ -888,8 +895,7 @@ impl Bridge {
             }
         });
         Bridge {
-            child,
-            stdin,
+            stream,
             lines,
             next: 0,
         }
@@ -897,9 +903,8 @@ impl Bridge {
 
     fn send(&mut self, msg: &serde_json::Value) {
         use std::io::Write;
-        let stdin = self.stdin.as_mut().expect("stdin");
-        writeln!(stdin, "{msg}").expect("write");
-        stdin.flush().expect("flush");
+        writeln!(self.stream, "{msg}").expect("write");
+        self.stream.flush().expect("flush");
     }
 
     fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
@@ -932,10 +937,35 @@ impl Bridge {
 }
 
 impl Drop for Bridge {
+    /// Ends the connection: the bridge the agent started for it sees its input end and ends too.
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let _ = self.stream.shutdown();
     }
+}
+
+/// ADR-0158: a rig whose kind `k` is the fake agent: it says `up` and waits ten minutes, and its `--relay-bridge` starts
+/// `agora mesh stdio` on its own socket for each [`Bridge`] (crates/agora-fake-agent/src/relay.rs). A launch option's arguments must be
+/// ones the fake agent takes (`--settings FILE`, a hooks file it may not find). The MCP file goes by `--mcp-config` (a directory
+/// launch keeps it in the node's private folder, never the worked-in folder).
+fn mesh_rig(tag: &str) -> Rig {
+    let rig = Rig::new(tag, &[]);
+    let script = rig.root.join("up.toml");
+    std::fs::write(&script, "[[frame]]\ntext = \"up\\n\"\ndelay_ms = 600000\n").expect("script");
+    let launch = serde_json::to_string(&[
+        fake_agent().to_string_lossy().into_owned(),
+        "--script".into(),
+        script.to_string_lossy().into_owned(),
+        // The node runs inside this test, so its configuration names this test's binary: the bridge is `agora`.
+        "--relay-bridge".into(),
+        AGORA.into(),
+    ])
+    .expect("launch");
+    std::fs::write(
+        rig.root.join("manifests/k.toml"),
+        format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
+    )
+    .expect("manifest");
+    rig
 }
 
 fn mesh_unavailable(a: &serde_json::Value) -> bool {
@@ -961,13 +991,13 @@ fn a_kept_agent_is_on_the_mesh_again_and_shown_running_after_its_node_restarts()
         return;
     }
     let _serial = serial();
-    let rig = Rig::new("kept", &up_and_wait());
+    let rig = mesh_rig("kept");
     let manifest = rig.root.join("manifests/k.toml");
     // Launch options need engine 2 (agent-manifest.md).
     let mut text = std::fs::read_to_string(&manifest)
         .expect("manifest")
         .replace("min_engine = 1", "min_engine = 2");
-    text.push_str("[[launch.option]]\nid = \"skip\"\nlabel = \"option-skip\"\nargs = [\"--yes\"]\nskips_permissions = true\n");
+    text.push_str("[[launch.option]]\nid = \"skip\"\nlabel = \"option-skip\"\nargs = [\"--settings\", \"no-such-hooks.json\"]\nskips_permissions = true\n");
     std::fs::write(&manifest, text).expect("manifest");
     let node = rig.node();
     let id = rig.launch_with(&node, &["skip"]);
@@ -1181,7 +1211,7 @@ fn a_kept_agent_hears_the_mesh_after_its_node_restarts_through_the_cursor_it_car
         return;
     }
     let _serial = serial();
-    let rig = Rig::new("inbox", &up_and_wait());
+    let rig = mesh_rig("inbox");
     let socket = |id: &str| rig.root.join("m").join(format!("{id}.sock"));
     let node = rig.node();
     let kept = rig.launch(&node);

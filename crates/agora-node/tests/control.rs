@@ -90,7 +90,33 @@ launch = ["sh"]
     )
     .unwrap();
     std::fs::write(manifests.join("broken.toml"), "kind = ").unwrap();
+    // ADR-0158: an agent the test speaks for on the mesh. It stays up reading its input, and its `--relay` carries the test's
+    // connections to its mesh socket from inside its own process tree (crates/agora-fake-agent/src/relay.rs).
+    let launch = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--probe-directory".into(),
+        dir.join("probe-{pid}.json").to_string_lossy().into_owned(),
+        "--relay".into(),
+    ])
+    .unwrap();
+    std::fs::write(
+        manifests.join("relay.toml"),
+        format!("kind = \"relay\"\ndisplay_name = \"Relay\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nformat = \"json\"\n"),
+    )
+    .unwrap();
     Env { dir, repo }
+}
+
+/// ADR-0158: the `relay` agent's relay socket for its mesh socket `socket`: the same file name in `r` beside the socket's folder.
+fn relay(socket: &Path) -> PathBuf {
+    let name = socket.file_name().unwrap();
+    socket
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("r")
+        .join(name)
 }
 
 fn node(e: &Env, limits: NodeLimits) -> Node {
@@ -721,9 +747,19 @@ struct Mcp {
 }
 
 impl Mcp {
+    /// Connects to `path`, waiting up to 20 s for it (a relay opens once its agent has started).
     fn connect(path: &Path) -> Self {
         use std::io::Write;
-        let w = agora_platform::local_connect(path).expect("connect mesh socket");
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        let w = loop {
+            match agora_platform::local_connect(path) {
+                Ok(w) => break w,
+                Err(e) => {
+                    assert!(std::time::Instant::now() < end, "{}: {e}", path.display());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
         let r = w.try_clone().unwrap();
         r.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut c = Self {
@@ -801,8 +837,8 @@ fn a_person_typing_into_an_agent_ends_its_inbox_wait() {
     let e = env("typed-wait");
     let n = node(&e, NodeLimits::default());
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
-    let s = started(ok(c.call(start_cmd("shell"))));
-    let mut m = Mcp::connect(&n.mesh.socket_path(&AgentId::new(&s.agent_id)));
+    let s = started(ok(c.call(start_cmd("relay"))));
+    let mut m = Mcp::connect(&relay(&n.mesh.socket_path(&AgentId::new(&s.agent_id))));
     let wait = m.send(
         "tools/call",
         json!({"name": "inbox_wait", "arguments": {"timeout_s": 120}}),
@@ -839,6 +875,52 @@ fn a_person_typing_into_an_agent_ends_its_inbox_wait() {
     );
 }
 
+/// ADR-0158: on a real node, a process outside the agent's own tree (this test process) is refused on the agent's mesh socket with
+/// `mesh.outside_agent` and nothing it sent is served, while the agent's own child (its relay) is served on the same socket.
+#[test]
+fn only_the_agents_own_processes_speak_on_its_mesh_socket() {
+    use agora_core::AgentId;
+    use std::io::{BufRead, Write};
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("outside");
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let a = started(ok(c.call(start_cmd("relay")))).agent_id;
+    let socket = n.mesh.socket_path(&AgentId::new(&a));
+    // Served from inside the agent's tree first, so the agent is surely running and registered.
+    let mut own = Mcp::connect(&relay(&socket));
+    assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
+    let mut outsider = agora_platform::local_connect(&socket).unwrap();
+    let reader = outsider.try_clone().unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    writeln!(
+        outsider,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
+    )
+    .unwrap();
+    let mut reader = std::io::BufReader::new(reader);
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    let refused: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(refused["id"], serde_json::Value::Null, "{refused}");
+    assert_eq!(
+        refused["error"]["data"]["code"], "mesh.outside_agent",
+        "{refused}"
+    );
+    line.clear();
+    assert_eq!(
+        reader.read_line(&mut line).unwrap_or(0),
+        0,
+        "closed: {line}"
+    );
+    // The agent's own connection is untouched.
+    assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
+}
+
 #[test]
 fn agents_on_one_node_coordinate_through_their_own_mesh_endpoints() {
     if !sh_on_path() {
@@ -852,9 +934,9 @@ fn agents_on_one_node_coordinate_through_their_own_mesh_endpoints() {
     let e = env("mesh");
     let n = node(&e, NodeLimits::default());
     let mut c = Client::connect(n.socket().unwrap()).unwrap();
-    let a1 = started(ok(c.call(start_cmd("shell")))).agent_id;
-    let a2 = started(ok(c.call(start_cmd("shell")))).agent_id;
-    let sock = |id: &str| n.mesh.socket_path(&AgentId::new(id));
+    let a1 = started(ok(c.call(start_cmd("relay")))).agent_id;
+    let a2 = started(ok(c.call(start_cmd("relay")))).agent_id;
+    let sock = |id: &str| relay(&n.mesh.socket_path(&AgentId::new(id)));
     let (mut m1, mut m2) = (Mcp::connect(&sock(&a1)), Mcp::connect(&sock(&a2)));
 
     // Each endpoint is its agent: the broker stamps who sent what.
@@ -912,7 +994,10 @@ fn agents_on_one_node_coordinate_through_their_own_mesh_endpoints() {
         stop_helpers: false,
     })));
     assert!(!n.mesh.is_registered(&AgentId::new(&a1)));
-    assert!(!sock(&a1).exists(), "its endpoint is gone");
+    assert!(
+        !n.mesh.socket_path(&AgentId::new(&a1)).exists(),
+        "its endpoint is gone"
+    );
     let (_, err) = m2.tool("lease_acquire", json!({"paths": ["src"], "ttl_s": 60}));
     assert!(!err, "the stopped agent's lease was released");
 

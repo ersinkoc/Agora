@@ -3383,6 +3383,94 @@ mod server_tests {
         }
     }
 
+    /// ADR-0158: a connection on an agent's socket is served only when the node admits the process that connected (its peer
+    /// credentials, read from the socket). A refused one gets one `mesh.outside_agent` answer (-32001, no id) and is closed, before
+    /// anything it sent is served; a judge that is busy is asked again, never waited on.
+    #[test]
+    fn only_a_process_the_node_admits_is_served_on_an_agents_socket() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        struct Gate {
+            admit: AtomicBool,
+            busy: AtomicU64,
+            asked: Mutex<Vec<(String, Option<u32>)>>,
+        }
+        impl StateReports for Gate {
+            fn report(
+                &self,
+                _agent: &AgentId,
+                _peer: Option<u32>,
+                _token: &str,
+                _state: &str,
+                _seq: u64,
+                _session: Option<&str>,
+            ) -> Result<(), &'static str> {
+                Err("disabled")
+            }
+            fn admits(&self, agent: &AgentId, peer: Option<u32>) -> Option<bool> {
+                self.asked
+                    .lock()
+                    .unwrap()
+                    .push((agent.as_str().to_string(), peer));
+                if self.busy.load(Ordering::SeqCst) > 0 {
+                    self.busy.fetch_sub(1, Ordering::SeqCst);
+                    return None;
+                }
+                Some(self.admit.load(Ordering::SeqCst))
+            }
+        }
+        let (server, dir, a, b) = two_agents("outside");
+        let gate = Arc::new(Gate {
+            admit: AtomicBool::new(false),
+            busy: AtomicU64::new(0),
+            asked: Mutex::new(Vec::new()),
+        });
+        server.set_state_reports(Arc::clone(&gate) as Arc<dyn StateReports>);
+
+        let mut outsider = Wire::open(&a);
+        outsider.send(
+            &json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}).to_string(),
+        );
+        let refused = outsider.answer();
+        assert_eq!(refused["id"], Value::Null, "{refused}");
+        assert_eq!(rpc_error_code(&refused), -32001, "{refused}");
+        assert_eq!(
+            refused["error"]["data"]["code"], "mesh.outside_agent",
+            "{refused}"
+        );
+        assert!(refused["error"]["data"]
+            .get("params")
+            .is_none_or(|p| p.as_object().is_some_and(|o| o.is_empty())));
+        // The node has closed it: a write may already fail (a broken pipe), and nothing is served either way.
+        let _ = outsider
+            .w
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}\n");
+        assert!(
+            outsider.next(Duration::from_millis(500)).is_none(),
+            "closed after the refusal"
+        );
+        assert_eq!(
+            gate.asked.lock().unwrap().as_slice(),
+            [("a1".to_string(), Some(std::process::id()))],
+            "asked once, about the process that connected"
+        );
+
+        // Admitted once the judge is free again: served as before.
+        gate.admit.store(true, Ordering::SeqCst);
+        gate.busy.store(2, Ordering::SeqCst);
+        let mut own = Wire::open(&b);
+        own.initialize("2025-06-18");
+        assert_eq!(
+            gate.asked.lock().unwrap().len(),
+            4,
+            "busy twice, then the answer"
+        );
+        own.send(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#);
+        assert!(own.answer()["result"]["tools"].is_array());
+        done(server, dir);
+    }
+
     /// A mesh server with agents `a1` and `b1` registered; their sockets.
     fn two_agents(tag: &str) -> (MeshServer, PathBuf, PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("agora-in-{tag}-{}", std::process::id()));

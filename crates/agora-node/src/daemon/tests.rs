@@ -2018,3 +2018,44 @@ mod event_redaction_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)] // unwrap and expect are allowed in tests
+mod inside_tests {
+    use super::inside;
+
+    /// ADR-0158 (and T80): a peer speaks as an agent only when it is the agent's process or one below it, found by climbing from the
+    /// peer; an agent with no process here admits any; a peer that cannot be read never does.
+    #[test]
+    fn only_the_agents_own_process_or_one_below_it_is_inside() {
+        let me = std::process::id();
+        assert!(inside(Some(me), Some(me)), "the agent's own process");
+        assert!(inside(None, Some(me)), "no process of its own here: any");
+        assert!(inside(None, None));
+        assert!(!inside(Some(me), None), "a peer that cannot be read");
+        // A child this process started (no `cfg(target_os)` outside agora-platform: the test needs a platform that reads parents,
+        // which the first assertion above already proved).
+        {
+            let program = if cfg!(windows) { "cmd" } else { "sleep" };
+            let args: &[&str] = if cfg!(windows) {
+                &["/c", "ping -n 30 127.0.0.1 > nul"]
+            } else {
+                &["30"]
+            };
+            let mut child = std::process::Command::new(program)
+                .args(args)
+                .spawn()
+                .expect("a child");
+            assert!(
+                inside(Some(me), Some(child.id())),
+                "a process this one started"
+            );
+            assert!(
+                !inside(Some(child.id()), Some(me)),
+                "its parent is not below it"
+            );
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}

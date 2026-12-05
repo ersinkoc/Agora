@@ -278,7 +278,13 @@ the broker and calls `finish_ask`. If the originating transport ends first, its 
 Each agent the node starts gets its own owner-only local socket (`<node dir>/m/<agent id>.sock`) serving the MCP
 conversation above, backed by a node-local broker, so agents on one machine coordinate with no hub (nodes are autonomous).
 Whatever connects to a socket is that agent as far as the broker is concerned, so the socket path is only given to that
-agent's process. `agora mesh stdio --socket PATH` is what an agent's MCP client runs as its server: it carries stdin/stdout to
+agent's process, and only the agent's own process, or a process below it, speaks as that agent on its socket (ADR-0158): before
+a connection's first line is served the node reads the connecting process from the socket and requires it to be the agent's
+terminal process or below it within 64 parents, as for its state reports (T80). Any other process, and one whose credentials
+cannot be read, gets one JSON-RPC error `-32001` with no `id` whose `data` is `{ "code": "mesh.outside_agent" }`, and the
+connection is closed with nothing it sent served. An adapter or ACP agent has no process root here and is not checked yet; a
+connection to a terminal agent whose terminal is not there just now (between runs, or a kept agent before the node takes it up)
+waits unserved and is judged once the agent runs again, or ends with its endpoint. `agora mesh stdio --socket PATH` is what an agent's MCP client runs as its server: it carries stdin/stdout to
 that socket. The bridge survives its connection ending (ADR-0075 decision 6; the node re-executing or restarting leaves the
 socket path the same): it answers each request in flight (except one the client cancelled with `notifications/cancelled`, which gets no answer), and each request that arrives while it has no connection, at once with a
 JSON-RPC error `-32000` whose `data` is `{ "code": "mesh.unavailable", "params": {} }` (the agent may repeat the call; a JSON-RPC batch gets one such error per request in it, as a batch when the node's answer to the client's `initialize` settled on 2025-03-26 and one line each otherwise, and notifications get no answer; the requests of a batch in flight when the connection ends are answered one line each; while it has no connection it answers a line that is not JSON or not a valid request with the same `-32700` / `-32600` the node would, and reads a batch's values as the node does: in a 2025-03-26 conversation a value that is not a valid request gets its `-32600` inside the array and a `notifications/cancelled` in the batch drops the answer to the request it names, and without batches a batch holding no request is one `-32600` with `id: null`; a batch's requests sent on a live connection are in flight, and in a 2025-03-26 conversation a cancellation inside the same batch takes its request out, as one on its own line does), keeps its
@@ -286,7 +292,8 @@ stdout open so the client's session stays, and reconnects to the same path with 
 connection starts uninitialized on the node, so the bridge replays the client's own `initialize` request (and its
 `notifications/initialized`) and discards the answer, exactly as at start; it carries nothing else over, and a peer that does not
 answer `initialize` with a result is not given the client's calls. It retries while its client keeps stdin open and gives up (exit 1)
-after 15 minutes without a connection. The bridge ends when its client's output closes. A bridge started by an older version does not do this and ends with its connection. The node
+after 15 minutes without a connection. Refused with `mesh.outside_agent`, it answers each request in flight with that code and
+ends at once (exit 1) without reconnecting, since every connection would be refused the same way. The bridge ends when its client's output closes. A bridge started by an older version does not do this and ends with its connection. The node
 side is unchanged: the endpoint's owner-only access (and, on Windows, the per-agent identity) applies to every new connection.
 The node registers the agent on start, keeps its state current for `agents_list`, and on stop or exit
 unregisters it, which gives back its tasks, leases and open asks and closes the endpoint (its open connections are closed too, so

@@ -75,3 +75,18 @@ as any agent of the same user.
   stay a descendant of the agent's process while it connects.
 - No protocol message changes. The new error code is the only addition to `agora-protocol`.
 - The change touches the mesh and agent identity, so it is a risky change and gets an independent review before it is pushed.
+
+## Implementation notes (t-2445)
+
+- **A terminal agent between runs is not judged yet** (agora-ac, approved by agent-191 2026-12-05, inside point 2's intent). Point 2
+  leaves agents with no process root unchanged; the build keeps that for adapter and ACP agents and for an endpoint the supervisor
+  does not hold, but a terminal agent the supervisor holds whose terminal is not there just now (between runs, or a kept agent
+  before the node takes it up) is neither admitted nor refused: the connection waits unserved and is judged once the agent has its
+  root again, or ends with the endpoint. Admitting it would let a forked session that connects during a restart in for good;
+  refusing it would stop the agent's own bridge for good (agent-192's review).
+- **The `[mcp]` chains, checked on 0.3.56:** Linux (blackview) and macOS: the bridge is a direct child of the agent's program
+  (claude, codex, wstack); Windows: claude.exe directly, Codex three levels down (bun shim, node.exe, native codex.exe). Codex runs
+  with `--no-daemon` everywhere, so no shared app-server starts an agent's MCP server.
+- **Tests behind a fake-agent child:** the fake agent's `--relay`, `--relay-config` and `--relay-bridge PROGRAM`
+  (`crates/agora-fake-agent/src/relay.rs`) carry a test's connections from inside the agent's tree, raw or through a real
+  `agora mesh stdio`.

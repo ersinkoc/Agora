@@ -1086,30 +1086,67 @@ fn node_stdio_without_a_node_says_so() {
     assert!(err.contains("No node is listening"), "{err}");
 }
 
+/// ADR-0158: a kind whose agent (the fake agent) starts its MCP configuration's own `agora-mesh` command for each connection a test
+/// makes to its relay socket (`--relay-config`), so the bridge runs inside the agent's process tree as an agent's MCP client runs it.
+fn write_relay_kind(s: &Setup, kind: &str) {
+    let launch = serde_json::to_string(&[
+        fake_agent(),
+        "--probe-directory".into(),
+        s.home
+            .join("probe-{pid}.json")
+            .to_string_lossy()
+            .into_owned(),
+        "--relay-config".into(),
+    ])
+    .unwrap();
+    std::fs::write(
+        s.home.join(format!("manifests/{kind}.toml")),
+        format!("kind = \"{kind}\"\ndisplay_name = \"R\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\nformat = \"json\"\n"),
+    )
+    .unwrap();
+}
+
+/// A line-by-line MCP client on the relay socket of agent `agent` (`<home>/r/<agent>.sock`), waiting for it to open.
+fn relay_client(
+    s: &Setup,
+    agent: &str,
+) -> (
+    agora_platform::LocalStream,
+    std::io::BufReader<agora_platform::LocalStream>,
+) {
+    let path = s.home.join("r").join(format!("{agent}.sock"));
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    let stream = loop {
+        match agora_platform::local_connect(&path) {
+            Ok(c) => break c,
+            Err(e) => {
+                assert!(std::time::Instant::now() < end, "{}: {e}", path.display());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    let reader = stream.try_clone().unwrap();
+    reader
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    (stream, std::io::BufReader::new(reader))
+}
+
 #[test]
 fn mesh_stdio_is_an_mcp_server_for_one_agent() {
     if !shell_agents_supported() {
         return;
     }
     let s = setup("mesh-stdio");
+    write_relay_kind(&s, "relay");
     let _node = start_node(&s);
     let (code, out, err) = cli(
         &s,
-        &["agent", "start", "shell", "--project", "demo", "--worktree"],
+        &["agent", "start", "relay", "--project", "demo", "--worktree"],
     );
     assert_eq!(code, 0, "{out}{err}");
-    // This is the command an agent's MCP configuration would run.
-    let socket = s.home.join("m").join("agent-1.sock");
-    let mut child = Command::new(AGORA)
-        .args(["mesh", "stdio", "--socket"])
-        .arg(&socket)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    // `agora mesh stdio --socket <home>/m/agent-1.sock`, the command an agent's MCP configuration runs, started by the agent.
+    let (mut stdin, mut out) = relay_client(&s, "agent-1");
     let mut ask = |req: &str| -> String {
         use std::io::BufRead;
         writeln!(stdin, "{req}").unwrap();
@@ -1130,29 +1167,45 @@ fn mesh_stdio_is_an_mcp_server_for_one_agent() {
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"agents_list","arguments":{}}}"#,
     );
     assert!(me.contains("agent-1"), "{me}");
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
+    // ADR-0158: the same command run by this test process, outside the agent's tree, is refused and ends at once.
+    let socket = s.home.join("m").join("agent-1.sock");
+    let mut outside = Command::new(AGORA)
+        .args(["mesh", "stdio", "--socket"])
+        .arg(&socket)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut o_in = outside.stdin.take().unwrap();
+    let mut o_out = std::io::BufReader::new(outside.stdout.take().unwrap());
+    writeln!(
+        o_in,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2025-06-18"}}}}"#
+    )
+    .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut o_out, &mut line).unwrap();
+    assert!(line.contains("mesh.outside_agent"), "{line}");
+    assert_eq!(outside.wait().unwrap().code(), Some(1));
 }
 
-/// What an agent's MCP client does: read the config the node wrote, run the command in it, speak MCP to it.
+/// What an agent's MCP client does: read the config the node wrote, run the command in it, speak MCP to it. The agent (the fake
+/// agent's `--relay-config`) runs that command itself, as ADR-0158 requires of whatever speaks as it.
 #[test]
 fn the_injected_mcp_config_launches_a_working_mesh_server() {
     if !shell_agents_supported() {
         return;
     }
     let s = setup("inject-e2e");
-    std::fs::write(
-        s.home.join("manifests/mcp-shell.toml"),
-        "kind = \"mcp-shell\"\ndisplay_name = \"S\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n[mcp]\nmethod = \"config_file\"\npath = \".mcp.json\"\n",
-    )
-    .unwrap();
+    write_relay_kind(&s, "mcp-agent");
     let _node = start_node(&s);
     let (code, out, err) = cli(
         &s,
         &[
             "agent",
             "start",
-            "mcp-shell",
+            "mcp-agent",
             "--project",
             "demo",
             "--worktree",
@@ -1165,21 +1218,16 @@ fn the_injected_mcp_config_launches_a_working_mesh_server() {
     )
     .unwrap();
     let server = &cfg["mcpServers"]["agora-mesh"];
-    let args: Vec<String> = server["args"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|a| a.as_str().unwrap().to_string())
-        .collect();
-    let mut child = Command::new(server["command"].as_str().unwrap())
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let mut stdin = child.stdin.take().unwrap();
-    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    assert_eq!(
+        server["args"].as_array().unwrap()[..3],
+        [
+            serde_json::json!("mesh"),
+            serde_json::json!("stdio"),
+            serde_json::json!("--socket")
+        ]
+    );
+    assert!(server["command"].as_str().is_some_and(|c| !c.is_empty()));
+    let (mut stdin, mut out) = relay_client(&s, "agent-1");
     writeln!(
         stdin,
         r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#
@@ -1188,8 +1236,6 @@ fn the_injected_mcp_config_launches_a_working_mesh_server() {
     let mut line = String::new();
     std::io::BufRead::read_line(&mut out, &mut line).unwrap();
     assert!(line.contains("agora-mesh"), "{line}");
-    drop(stdin);
-    assert!(child.wait().unwrap().success());
 }
 
 #[test]

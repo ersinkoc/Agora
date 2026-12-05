@@ -60,6 +60,8 @@ impl Env {
             fake(),
             "--probe-directory".into(),
             root.join("probe-{pid}.json").to_string_lossy().into_owned(),
+            // ADR-0158: the test speaks on its mesh socket through this relay, from inside the agent's own process tree.
+            "--relay".into(),
         ])
         .unwrap();
         std::fs::write(
@@ -234,8 +236,9 @@ impl Env {
         }
     }
 
+    /// The agent's mesh tools, through the fake agent's relay (ADR-0158: the node serves the socket to the agent's own processes only).
     fn mcp(&self, agent: &str) -> Mcp {
-        Mcp::connect(&self.node().mesh.socket_path(&AgentId::new(agent)))
+        Mcp::connect(&relay(&self.node().mesh.socket_path(&AgentId::new(agent))))
     }
 
     /// The `agent.start` request `agent` is waiting on. It is awaited for up to 30 s. With 10 s, a busy Windows machine running this
@@ -345,9 +348,32 @@ struct Mcp {
     next: u64,
 }
 
+/// ADR-0158: the fake agent's relay socket for the agent socket `socket` (`--relay`, crates/agora-fake-agent/src/relay.rs): the same file
+/// name in `r` beside the socket's folder.
+fn relay(socket: &Path) -> PathBuf {
+    let name = socket.file_name().unwrap();
+    socket
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("r")
+        .join(name)
+}
+
 impl Mcp {
+    /// Connects to `path`, waiting up to 20 s for it (a relay opens once its agent has started).
     fn connect(path: &Path) -> Self {
-        let writer = agora_platform::local_connect(path).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        let writer = loop {
+            match agora_platform::local_connect(path) {
+                Ok(w) => break w,
+                Err(e) => {
+                    assert!(Instant::now() < end, "{}: {e}", path.display());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
         let reader = BufReader::new(writer.try_clone().unwrap());
         reader
             .get_ref()

@@ -565,6 +565,43 @@ pub trait StateReports: Send + Sync {
     ) -> Result<(), &'static str> {
         Err("disabled")
     }
+
+    /// ADR-0158: whether the process `peer` (the one that connected, `None` when it cannot be read) may speak as `agent` on its
+    /// socket: the agent's own process or one below it, by the rule of the reports (T80). An agent with no process root here (an
+    /// adapter or ACP agent, or an endpoint the supervisor does not hold) admits any. `None` while the supervisor is busy, and for a terminal agent with no terminal just
+    /// now (between runs, before a take-up attaches it): the connection asks again until it can be judged or its endpoint stops. `None` while the supervisor is busy: the connection asks again, never waits on it
+    /// (a launch holds it while the agent's bridge connects). A taker that knows no processes admits every peer.
+    fn admits(&self, _agent: &AgentId, _peer: Option<u32>) -> Option<bool> {
+        Some(true)
+    }
+}
+
+/// ADR-0158: the one answer a connection from outside the agent's own processes gets before it is closed; nothing of it was served.
+fn outside_agent() -> Message {
+    Message::ErrorResponse {
+        id: Value::Null,
+        code: -32001,
+        data: Some(json!({"code": agora_protocol::ErrorCode::MeshOutsideAgent.as_str()})),
+    }
+}
+
+/// ADR-0158: asks `reports` whether `peer` may speak as `agent`, again while the supervisor is busy, until `stop`.
+fn admitted(
+    reports: Option<&dyn StateReports>,
+    agent: &AgentId,
+    peer: Option<u32>,
+    stop: &AtomicBool,
+) -> bool {
+    let Some(reports) = reports else {
+        return true;
+    };
+    while !stop.load(Ordering::Acquire) {
+        if let Some(ok) = reports.admits(agent, peer) {
+            return ok;
+        }
+        std::thread::sleep(POLL);
+    }
+    false
 }
 
 /// The windows of a [`REPORT_QUOTA_METHOD`] line: at most [`agora_adapters::manifest::MAX_STATUS_WINDOWS`], each exactly `minutes` (a

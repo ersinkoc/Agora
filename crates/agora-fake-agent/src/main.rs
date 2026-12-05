@@ -8,6 +8,8 @@ use agora_fake_agent::{play, Script};
 mod preview_input;
 
 fn main() -> ExitCode {
+    // ADR-0158: `--relay` / `--relay-config` carry a test's connections to this agent's mesh socket from inside its tree.
+    agora_fake_agent::relay::start(&std::env::args().collect::<Vec<_>>());
     if std::env::args().nth(1).as_deref() == Some("--preview-input") {
         return match preview_input::run(std::env::args_os().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,
@@ -146,6 +148,11 @@ fn main() -> ExitCode {
             "--script" => path = args.next(),
             // ADR-0118: a hooks settings file, as Claude Code takes one (`[hooks] flag`); frames with `hook` run its commands.
             "--settings" => settings = args.next(),
+            // ADR-0158: read by the relay (above), which is already running.
+            "--relay" | "--relay-config" => {}
+            "--mcp-config" | "--relay-bridge" => {
+                args.next();
+            }
             _ => {
                 eprintln!("usage: agora-fake-agent --script <file.toml>");
                 return ExitCode::from(2);

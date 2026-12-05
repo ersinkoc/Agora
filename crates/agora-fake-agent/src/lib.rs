@@ -4,6 +4,7 @@
 
 pub mod acp;
 pub mod adapter;
+pub mod relay;
 
 use std::io::{self, Write};
 use std::time::Duration;

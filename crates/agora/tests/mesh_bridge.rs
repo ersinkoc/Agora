@@ -36,6 +36,8 @@ enum Mode {
     Withhold,
     /// A node that sends a line of its own right behind the answer.
     Chatty,
+    /// ADR-0158: a node that does not take this process as the agent's own: one refusal to the first line, then the connection ends.
+    Outside,
 }
 
 /// A node's agent endpoint for the test.
@@ -115,6 +117,13 @@ fn serve(stream: LocalStream, serial: usize, mode: Mode, seen: &Seen) {
     let mut initialized = false;
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { return };
+        if mode == Mode::Outside {
+            let refusal = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"mesh.outside_agent",
+                "data":{"code":"mesh.outside_agent"}}});
+            let _ = writeln!(out, "{refusal}");
+            let _ = out.shutdown();
+            return;
+        }
         let msg: Value = serde_json::from_str(&line).unwrap();
         let (id, method) = (msg.get("id").cloned(), msg["method"].as_str().unwrap_or(""));
         let reply = match (method, id) {
@@ -359,6 +368,50 @@ fn without_a_drop_the_bridge_adds_nothing() {
     }
     assert_eq!(node.seen.connections.load(Ordering::SeqCst), 1);
     assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(0));
+}
+
+/// ADR-0158: refused as not the agent's own process, the bridge answers the client's request with `mesh.outside_agent` and ends at
+/// once (exit 1): every connection would be refused the same way, so it never tries again.
+#[test]
+fn a_bridge_the_node_refuses_as_outside_the_agent_ends_at_once() {
+    let path = socket("outside");
+    let node = FakeNode::start(&path, Mode::Outside);
+    let mut client = Client::start(&path);
+    let id = client.request("initialize", json!({"protocolVersion": "2025-06-18"}));
+    let a = client.answer(Duration::from_secs(5)).expect("an answer");
+    assert_eq!(a["id"], json!(id), "{a}");
+    assert_eq!(a["error"]["data"]["code"], "mesh.outside_agent", "{a}");
+    assert_eq!(client.close_and_wait(Duration::from_secs(5)), Some(1));
+    assert_eq!(
+        node.seen.connections.load(Ordering::SeqCst),
+        1,
+        "never again"
+    );
+}
+
+/// ADR-0158: a bridge that reconnects (the node restarted) and is then refused as outside the agent ends at once too, with no retry.
+#[test]
+fn a_bridge_refused_as_outside_the_agent_on_a_reconnect_ends_at_once() {
+    let path = socket("outside-again");
+    let mut node = FakeNode::start(&path, Mode::Accept);
+    let mut client = Client::start(&path);
+    client.initialize();
+    node.stop();
+    let refusing = FakeNode::start(&path, Mode::Outside);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let status = loop {
+        if let Some(status) = client.child.try_wait().unwrap() {
+            break status;
+        }
+        assert!(std::time::Instant::now() < deadline, "the bridge ends");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(status.code(), Some(1));
+    assert_eq!(
+        refusing.seen.connections.load(Ordering::SeqCst),
+        1,
+        "never again"
+    );
 }
 
 #[test]

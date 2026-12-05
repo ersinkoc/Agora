@@ -246,6 +246,8 @@ pub enum ErrorCode {
     HubStandbyNotAllowed,
     HubStandbySchema,
     HubStandbyBehind,
+    // ADR-0158: a connection on an agent's mesh socket from a process that is not the agent's own process or below it.
+    MeshOutsideAgent,
     Internal,
     /// A code this build does not know (sent by a newer peer).
     Unknown(String),
@@ -443,6 +445,7 @@ impl ErrorCode {
         ErrorCode::HubStandbyNotAllowed,
         ErrorCode::HubStandbySchema,
         ErrorCode::HubStandbyBehind,
+        ErrorCode::MeshOutsideAgent,
         ErrorCode::Internal,
     ];
 
@@ -637,6 +640,7 @@ impl ErrorCode {
             ErrorCode::HubStandbyNotAllowed => "hub.standby_not_allowed",
             ErrorCode::HubStandbySchema => "hub.standby_schema",
             ErrorCode::HubStandbyBehind => "hub.standby_behind",
+            ErrorCode::MeshOutsideAgent => "mesh.outside_agent",
             ErrorCode::Internal => "internal",
             ErrorCode::Unknown(s) => s,
         }
@@ -846,6 +850,7 @@ impl ErrorCode {
             ErrorCode::HubStandbyNotAllowed => &["node_id"],
             ErrorCode::HubStandbySchema => &["hub_version", "standby_version"],
             ErrorCode::HubStandbyBehind => &["behind_s", "max_s"],
+            ErrorCode::MeshOutsideAgent => &[],
             ErrorCode::Internal => &["incident_id"],
             ErrorCode::Unknown(_) => &[],
         }

@@ -238,6 +238,7 @@ hub-standby_other_group = That permission to take over is for another Agora. Not
 hub-standby_not_allowed = Machine { $node_id } is not allowed to keep a copy of this Agora (the owner has not let it take over, or took that back), so the copy stopped.
 hub-standby_schema = This machine's copy of Agora is in another format ({ $standby_version }) than the Agora it copies ({ $hub_version }). Update Agora on this machine so the copy can keep up.
 hub-standby_behind = The copy on this machine is { $behind_s } seconds behind, more than the { $max_s } seconds allowed, so it did not take over. Nothing was changed.
+mesh-outside_agent = Only the agent itself, or a program it started, can use its connection to Agora. This program was started some other way, so it was not let in.
 internal = Something went wrong. Reference: { $incident_id }.
 
 chat-history_unavailable = The earlier saved conversation is unavailable.
