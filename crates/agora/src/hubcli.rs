@@ -26,6 +26,11 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
+/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
+/// writer (t-2125); the hub slice that agrees on it takes it out of here.
+#[cfg(test)]
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_V1];
+
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
 /// `directory.list` was missing once, #378); `the_hub_agrees_on_every_capability_a_node_offers` checks it. A capability added here
@@ -4499,8 +4504,29 @@ mod tests {
     fn the_hub_agrees_on_every_named_capability() {
         for c in agora_protocol::handshake::NAMED {
             assert!(
-                HUB_CAPABILITIES.contains(c) || NOT_YET_ON_THE_HUB.contains(c),
+                HUB_CAPABILITIES.contains(c)
+                    || NOT_YET_ON_THE_HUB.contains(c)
+                    || RESERVED_ON_BOTH_SIDES.contains(c),
                 "the hub does not agree on {c}"
+            );
+        }
+    }
+
+    /// A reserved capability is one nobody offers yet: once the hub agrees on it or a node offers it, it leaves the list.
+    #[test]
+    fn a_reserved_capability_is_offered_by_neither_side() {
+        for c in RESERVED_ON_BOTH_SIDES {
+            assert!(
+                agora_protocol::handshake::NAMED.contains(c),
+                "{c} is not named"
+            );
+            assert!(
+                !HUB_CAPABILITIES.contains(c),
+                "the hub agrees on {c}: take it out of RESERVED_ON_BOTH_SIDES"
+            );
+            assert!(
+                !agora_node::uplink_client::CAPABILITIES.contains(c),
+                "a node offers {c}: take it out of RESERVED_ON_BOTH_SIDES"
             );
         }
     }

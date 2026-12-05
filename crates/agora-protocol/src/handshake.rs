@@ -89,6 +89,7 @@ pub const NAMED: &[&str] = &[
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
     CHAT_EARLIER_HISTORY_V1,
+    TEAM_V1,
 ];
 
 /// What one side supports.
