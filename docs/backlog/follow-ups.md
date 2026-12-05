@@ -567,6 +567,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- WHITE only, in a full parallel run (t-2154, 2026-12-05): in `cargo test -p agora-hub` (also with `-p agora-node -p agora`), the four
+  `standby_copy` tests failed in two of two runs: `a_copy_never_holds_a_producers_number_past_its_own_events`,
+  `the_true_hubs_chain_follows_and_a_gap_does_not` and `a_hub_restored_from_an_older_export_is_refused_once_its_chain_diverges` with
+  "no such table: producers" or "no such table: audit_chain", and `a_copy_opened_where_there_is_none_makes_no_file_until_a_snapshot`
+  with "the snapshot is the copy's file". In the same run, `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost
+  the first letter of its typed `stty size` (the shell ran `tty size`). Each passes alone, 3 of 3. Both look like timing under load (the
+  copy's snapshot arriving after the test's quiet wait; a key sent before the shell reads input), not a code change; fix with a proof if
+  it shows on another machine or in CI.
 - `crates/agora-node/tests/agent_spawn.rs:1538` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it`: the signed
   decision's resolve answered `protocol.invalid_message {field: approval_id}` (the request had left the queue) once in a full local
   `cargo test -p agora-node` on blackview (2026-12-04, 2a27afea4's tree, 4 test threads); 3 of 3 alone, the file 21/21, the next full
