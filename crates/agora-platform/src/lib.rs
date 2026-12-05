@@ -1129,14 +1129,20 @@ pub fn set_aside(path: &std::path::Path, tag: &str) -> io::Result<std::path::Pat
 /// spelling names the same file (`cmd.exe` cannot start in a verbatim folder and silently uses `C:\Windows` instead). Use it for any
 /// path a process is started in or that is shown to people. Elsewhere it is `std::fs::canonicalize`.
 pub fn canonicalize_plain(path: &std::path::Path) -> io::Result<std::path::PathBuf> {
-    let canonical = std::fs::canonicalize(path)?;
+    Ok(plain_spelling(std::fs::canonicalize(path)?))
+}
+
+/// A path `std::fs::canonicalize` returned, spelled as [`canonicalize_plain`] spells it, with no file system lookup: on Windows the
+/// verbatim `\\?\` prefix goes whenever the ordinary spelling names the same file (a long path, a trailing dot or space, a device name
+/// or a `/` keeps it). Elsewhere the path as it is.
+pub fn plain_spelling(canonical: std::path::PathBuf) -> std::path::PathBuf {
     #[cfg(windows)]
     {
-        Ok(windows::plain_path(canonical))
+        windows::plain_path(canonical)
     }
     #[cfg(not(windows))]
     {
-        Ok(canonical)
+        canonical
     }
 }
 

@@ -67,11 +67,12 @@ pub fn clean_title(text: &str) -> String {
     cut
 }
 
-/// Whether the folder a session names is `folder` (`canon` is `folder` resolved once). The session's folder is compared as written and
-/// never looked up: it comes from the file, and a lookup of an automounted or network path could block past [`MAX_TIME`].
-fn same_folder(cwd: &str, folder: &Path, canon: &Path) -> bool {
+/// Whether the folder a session names is `folder` (`canon` is `folder` resolved once, in each spelling it accepts). The session's folder
+/// is compared as written and never looked up: it comes from the file, and a lookup of an automounted or network path could block past
+/// [`MAX_TIME`].
+fn same_folder(cwd: &str, folder: &Path, canon: &[PathBuf]) -> bool {
     let cwd = Path::new(cwd.trim_end_matches(['/', '\\']));
-    !cwd.as_os_str().is_empty() && (cwd == folder || cwd == canon)
+    !cwd.as_os_str().is_empty() && (cwd == folder || canon.iter().any(|c| cwd == c))
 }
 
 /// The session `file` holds when it ran in `folder`: its id, start time and, with `[sessions] title`, its title.
@@ -79,7 +80,7 @@ fn read_head(
     file: &Path,
     src: &Source,
     folder: &Path,
-    canon: &Path,
+    canon: &[PathBuf],
 ) -> Option<(String, u64, String)> {
     // F2455: a link put in place of the file is refused, never followed out of the store, and a FIFO or device is never waited on.
     let f = agora_platform::open_read_no_follow(file).ok()?;
@@ -260,7 +261,19 @@ pub fn list(src: &Source, folder: &Path, only: Option<&str>) -> Vec<Listed> {
 }
 
 fn list_until(src: &Source, folder: &Path, only: Option<&str>, deadline: Instant) -> Vec<Listed> {
-    let canon = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
+    // The trusted folder, resolved once and accepted in both spellings (t-2204): as `std::fs::canonicalize` gives it (on Windows the
+    // verbatim `\\?\C:\…`) and plain (`C:\…`, how a session records its folder there). The session's own folder is never looked up.
+    let canon: Vec<PathBuf> = match std::fs::canonicalize(folder) {
+        Ok(raw) => {
+            let plain = agora_platform::plain_spelling(raw.clone());
+            if plain == raw {
+                vec![raw]
+            } else {
+                vec![raw, plain]
+            }
+        }
+        Err(_) => vec![folder.to_path_buf()],
+    };
     let mut out: Vec<Listed> = Vec::new();
     for (read, (path, updated, size)) in files(src.glob).into_iter().enumerate() {
         if read >= MAX_READS || out.len() >= MAX_LISTED || Instant::now() >= deadline {
@@ -500,7 +513,8 @@ title_skip = ["<"]
             N.fetch_add(1, Ordering::Relaxed)
         ));
         std::fs::create_dir_all(&p).expect("mkdir");
-        Tmp(std::fs::canonicalize(&p).expect("canon"))
+        // Plain: a verbatim Windows path (`\\?\C:\…`) takes `/` as part of a name, so a glob built on it would match nothing.
+        Tmp(agora_platform::canonicalize_plain(&p).expect("canon"))
     }
 
     fn manifest() -> Manifest {
@@ -581,6 +595,64 @@ title_skip = ["<"]
             list(&src, work.path(), Some(c)).is_empty(),
             "another folder's session is never found"
         );
+    }
+
+    /// t-2204: the folder asked for may be spelled another way than the session wrote it (here through `sub\..`); its resolved form is
+    /// compared then, and on Windows that includes the plain `C:\…` a session writes, not only the verbatim `\\?\C:\…`.
+    #[test]
+    fn a_folder_spelled_another_way_still_lists_its_sessions() {
+        let home = tmp();
+        let work = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let a = "11111111-1111-4111-8111-111111111111";
+        write(
+            &home.path().join(".k/projects/x"),
+            "a.jsonl",
+            &[user(&w, a, "first", false)],
+        );
+        std::fs::create_dir_all(work.path().join("sub")).expect("mkdir");
+        let m = manifest();
+        let spec = m.sessions.as_ref().expect("sessions");
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let other_spelling = work.path().join("sub").join("..");
+        let got = list(&src, &other_spelling, None);
+        let ids: Vec<&str> = got.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, [a]);
+    }
+
+    /// t-2204: a session that recorded its folder as `std::fs::canonicalize` spells it (on Windows the verbatim `\\?\C:\…`) still
+    /// lists for the same folder asked for in its plain spelling; the session's folder itself is never looked up.
+    #[test]
+    fn a_session_that_wrote_its_folder_verbatim_still_lists() {
+        let home = tmp();
+        let work = tmp();
+        let raw = std::fs::canonicalize(work.path()).expect("canon");
+        let a = "11111111-1111-4111-8111-111111111111";
+        write(
+            &home.path().join(".k/projects/x"),
+            "a.jsonl",
+            &[user(&raw.to_string_lossy(), a, "first", false)],
+        );
+        let m = manifest();
+        let spec = m.sessions.as_ref().expect("sessions");
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let got = list(&src, work.path(), None);
+        let ids: Vec<&str> = got.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(ids, [a]);
     }
 
     #[test]
@@ -877,8 +949,9 @@ title_skip = ["<"]
                 reply: m.reply.as_ref(),
                 glob: &glob,
             };
-            let _ = tx.send(read_head(&plain, &src, &wd, &wd).map(|r| r.0));
-            let _ = tx.send(read_head(&f, &src, &wd, &wd).map(|r| r.0));
+            let canon = [wd.clone()];
+            let _ = tx.send(read_head(&plain, &src, &wd, &canon).map(|r| r.0));
+            let _ = tx.send(read_head(&f, &src, &wd, &canon).map(|r| r.0));
         });
         let wait = Duration::from_secs(10);
         assert_eq!(
