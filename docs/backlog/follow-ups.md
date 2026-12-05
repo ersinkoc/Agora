@@ -396,6 +396,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and colour on a machine get a twin suffix in their name ("shell · rose 2"). Since 471f726f8 the window also shows each agent's number
   after its name, so such a row reads "shell · rose 2 #2". The name is shared by the window, the TUI and the mesh, so dropping the
   suffix in only one client would split them. If it goes, it goes everywhere at once.
+- **ADR-0155 slices 2 and 3: carry-overs of the node writer** (t-2125, agent-113's conditions, 2026-12-05). Slice 1 keeps the team
+  writer off (`local_board::TEAM_WRITER`): no review provenance is written, so boards stay at version 1. The switch turns on with
+  `team.v1`, and then (1) the cards of a version 1 store count as held by every agent, once, so none of them can be reviewed by an
+  agent; (2) the hub must give every task a join brings in unknown holders (S3(a)), not only review tasks; (3) a project with a team,
+  a review link or Review off is not handed to the hub until the V2 join carries field 7 and field 15 (crash tests (a)–(d) of the
+  transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
+  board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
+  en and tr, so the Turkish texts come with the slice that lists `team_role`.
 - **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
