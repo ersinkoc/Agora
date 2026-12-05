@@ -3,7 +3,8 @@
 // descriptions; then Change leader with an agent chosen, before anything is sent; then the project's Board with each card's role and
 // the filter by role. It also checks that nothing scrolls sideways on the phone and that the text uses no internal words.
 // Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png, team-leader-{dark,light}{,-narrow}.png,
-// team-board-{dark,light}{,-narrow}.png and team-board-filter-{dark,light}.png.
+// team-board-{dark,light}{,-narrow}.png, team-board-filter-{dark,light}.png, and (t-2126) team-start-{dark,light}{,-narrow}.png and
+// team-start-dialog-{dark,light}{,-narrow}.png: Start an agent with a role, and the agents started for a role waiting to be given it.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-team.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -68,6 +69,32 @@ try {
       console.log(dialogShot);
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'detached', timeout: 5000 });
+
+      // t-2126: Start an agent with a role, and agents started from a role preset waiting for their role (starting, waiting to connect,
+      // there to be given it).
+      await page.emulateMedia({ colorScheme: null });
+      const start = page.locator(`.theme-panel[data-theme="${theme}"] [data-polish-team-start]`);
+      await start.scrollIntoViewIfNeeded();
+      const waits = await start.locator('[data-team-start]').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-team-start-state')));
+      check(JSON.stringify(waits) === JSON.stringify(['ready', 'waiting', 'starting']), `${theme}${suffix}: each started agent's state (${waits})`);
+      check(await start.locator('[data-team-action="give-started"]').count() === 1, `${theme}${suffix}: only the agent that is there can be given its role`);
+      check(!/\b(grant|binding|mesh|node|hub|run id|preset)\b/i.test((await start.textContent()) ?? ''), `${theme}${suffix}: no internal words in the started rows`);
+      check(await start.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the started rows do not scroll sideways`);
+      const startShot = join(out, `team-start-${theme}${suffix}.png`);
+      await start.screenshot({ path: startShot });
+      console.log(startShot);
+      await page.emulateMedia({ colorScheme: theme });
+      await start.locator('[data-team-start-open]').click();
+      const chooser = page.locator('[data-team-dialog="start"]');
+      await chooser.waitFor({ timeout: 5000 });
+      const roles = await chooser.locator('[data-team-role]').evaluateAll((r) => r.map((x) => x.getAttribute('data-team-role')));
+      check(JSON.stringify(roles) === JSON.stringify(['leader', 'developer', 'reviewer', 'communications', 'board_keeper']), `${theme}${suffix}: the five roles to start for`);
+      check(await chooser.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the role chooser does not scroll sideways`);
+      const chooserShot = join(out, `team-start-dialog-${theme}${suffix}.png`);
+      await chooser.screenshot({ path: chooserShot });
+      console.log(chooserShot);
+      await page.keyboard.press('Escape');
+      await chooser.waitFor({ state: 'detached', timeout: 5000 });
 
       // The project's Board: each card with its holder's role, then filtered to one role.
       const tasks = page.locator(`.theme-panel[data-theme="${theme}"] [data-polish-team-board]`);

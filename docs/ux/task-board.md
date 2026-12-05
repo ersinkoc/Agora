@@ -169,6 +169,15 @@ place: another role, **Remove role** (**Remove as leader**), and, when its agent
 change goes to the board's writer at the team version the window holds; if someone changed the team first, the writer refuses and the
 tab says to look again.
 
+**Start an agent with a role** (t-2126, ADR-0155 point 10 "Start from preset") is there in a window that can start agents, when a
+connected machine has a folder of the project (for a machine's local board, that machine). The owner picks one of the five roles, and
+the ordinary start window opens with that role's preset: the Helper's agent kinds and folder rule, and a first message, in the window's
+language, that names the role and tells the agent to read it with `team_role`. A folder of another project is refused there. The start
+gives no role: the new agent is listed under **Roles** with its role as **Starting**, then **Waiting to connect** while it is not
+running with a known run on a connected machine, and then **Give it the role** (**Make leader** for the leader), which sends the same
+change as **Give a role**, tied to its current run. **×** forgets the start. The window keeps these starts in memory for ten minutes;
+an agent that was closed, or that has a role by then, is no longer listed there.
+
 On the project's **Board** (ADR-0155 point 10), a card held by an agent with a role shows the role next to its holder, and the filters
 gain **Roles**: only the roles held by agents on the cards the other filters keep, in the team's order. A machine's local board shows that
 machine's team, never the shared board's.
@@ -178,6 +187,11 @@ machine's team, never the shared board's.
 ![The Team tab on a narrow screen, dark](screens/team-dark-narrow.png)
 ![The Team tab on a narrow screen, light](screens/team-light-narrow.png)
 ![Change leader in the dark theme](screens/team-leader-dark.png)
+![Agents started for a role, waiting for it, in the dark theme](screens/team-start-dark.png)
+![Agents started for a role, waiting for it, in the light theme](screens/team-start-light.png)
+![Agents started for a role on a narrow screen, light](screens/team-start-light-narrow.png)
+![Start an agent with a role in the light theme](screens/team-start-dialog-light.png)
+![Start an agent with a role in the dark theme](screens/team-start-dialog-dark.png)
 ![Change leader in the light theme](screens/team-leader-light.png)
 ![Change leader on a narrow screen, dark](screens/team-leader-dark-narrow.png)
 ![Change leader on a narrow screen, light](screens/team-leader-light-narrow.png)

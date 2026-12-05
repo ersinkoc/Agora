@@ -8,6 +8,7 @@
 import bundledFile from '../../../../manifests/agents/presets/helper.json';
 import { plainValue } from '../components/launchSettingsModel';
 import { replaceHidden } from '../net/hidden';
+import type { TeamRoleName } from '../net/team';
 
 export type FolderRule = 'project' | 'workspace';
 
@@ -24,6 +25,9 @@ export interface ReadyPreset {
   settings: [string, string][];
   /** Sent as the agent's first message once it is ready (agents with a conversation only). */
   instruction: string;
+  /** ADR-0155 decision 1: the team role an agent started from it is meant for (the Team tab's "Start from preset"); the owner gives the
+   *  role once the agent is there. Only the window's built-in role presets have one for now. */
+  role?: TeamRoleName;
 }
 
 export const MAX_PRESETS = 16;

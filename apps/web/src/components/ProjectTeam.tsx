@@ -7,7 +7,12 @@ import type { CommandBody } from '../net/live';
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
+import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
+import { SIGN_IN_CARD } from '../net/signIn';
+import { readyStarted } from '../readyAgent/instruction';
+import { GiveContext } from './GiveTask';
 import { Icon } from './Icon';
+import { StartAgent } from './StartAgent';
 import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
 
 // ADR-0155 slice 1: the project's team, next to its board. What the window holds of each board's team, the agents it shows, and which
@@ -131,6 +136,63 @@ function ChooseDialog({ leader, candidates, current, busy, error, onPick, onClos
   </Dialog.Root>;
 }
 
+/** An agent started from a role preset that has no role yet: "Starting", "Waiting to connect", then the owner's "Give it the role". */
+function StartedMember({ row, machines, busy, give, forget }: { row: RoleStartRow; machines: ReadonlyMap<string, string>; busy: boolean; give: () => void; forget: () => void }) {
+  const { start, agent, state } = row;
+  const role = t(`team-role-${start.role}`);
+  const node = start.agentKey.slice(0, Math.max(0, start.agentKey.indexOf('/')));
+  const machine = agent?.machine ?? visible(machines.get(node) ?? node);
+  return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
+    data-team-start={start.agentKey} data-team-start-state={state}>
+    {agent ? <AgentAvatar accent={agent.accent} kind={agent.kind ?? ''} size="s" /> : <Icon name="plus" className="size-4 shrink-0 text-muted" />}
+    <span className="grid min-w-32 flex-1 basis-32 gap-0.5">
+      <span dir="auto" className="truncate text-sm font-medium text-ink">{agent ? visible(agent.name) : t('team-start-new', { role })}</span>
+      <span dir="auto" className="truncate text-caption text-muted">{machine}</span>
+    </span>
+    <span className="flex flex-wrap items-center gap-1">
+      <Tag>{role}</Tag>
+      {state !== 'ready' && <Pill>{t(state === 'starting' ? 'team-start-starting' : 'team-start-waiting')}</Pill>}
+    </span>
+    {/* The owner's two answers stay together when the row wraps on a phone. */}
+    <span className="flex items-center gap-1">
+      {state === 'ready' && <Button size="sm" variant="primary" disabled={busy} data-team-action="give-started" onClick={give}>
+        {t(start.role === 'leader' ? 'team-make-leader' : 'team-start-give')}
+      </Button>}
+      <button type="button" className="ide-iconbtn pointer-coarse:size-11" disabled={busy} data-team-action="forget-start"
+        aria-label={t('team-start-forget')} title={t('team-start-forget')} onClick={forget}>
+        <Icon name="close" />
+      </button>
+    </span>
+  </li>;
+}
+
+/** Choose the role a new agent is started for; Continue opens the ordinary start window with that role's preset. */
+function StartRoleDialog({ onPick, onClose }: { onPick: (role: TeamRoleName) => void; onClose: () => void }) {
+  const [role, setRole] = useState<TeamRoleName>('developer');
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Content aria-describedby={undefined} data-team-dialog="start" className="kit-dialog z-[60] w-[min(30rem,calc(100vw-1rem))] max-h-[calc(100dvh-2rem)]">
+        <div className="col-span-2 grid min-w-0 gap-3">
+          <div className="flex items-start gap-3">
+            <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="plus" /></span>
+            <Dialog.Title className="kit-dialog__title">{t('team-start')}</Dialog.Title>
+          </div>
+          <p className="m-0 text-sm text-muted">{t('team-start-line')}</p>
+          <div role="radiogroup" aria-label={t('team-role-label')} className="flex flex-wrap gap-1">
+            {TEAM_ROLES.map((r) => <button key={r} type="button" role="radio" aria-checked={r === role} data-team-role={r}
+              className={`kit-tag cursor-pointer pointer-coarse:min-h-11 ${r === role ? 'ring-2 ring-accent text-ink' : ''}`} onClick={() => setRole(r)}>{t(`team-role-${r}`)}</button>)}
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={onClose}>{t('team-cancel')}</Button>
+            <Button variant="primary" data-team-start-continue="" onClick={() => onPick(role)}>{t('team-start-continue')}</Button>
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
 function RoleAbout({ role }: { role: TeamRoleName }) {
   return <details className="group min-w-0 text-xs">
     <summary className="flex cursor-pointer list-none items-center gap-1 rounded-xs text-muted pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -154,19 +216,29 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const [error, setError] = useState<string>();
   const send = source?.send;
   // A stale team's members are not known here: no change is offered until the window has the whole team again.
-  const act = send && !team?.stale ? async (change: TeamChange) => {
+  const act = send && !team?.stale ? async (change: TeamChange): Promise<boolean> => {
     setBusy(true);
     setError(undefined);
     try {
       await send(teamRequest(board, team, change));
       setAsk(undefined);
+      return true;
     } catch (e) {
       setError(teamRefusal(e));
+      return false;
     } finally {
       setBusy(false);
     }
   } : undefined;
   const held = new Set(rows.map((r) => JSON.stringify(r.member.identity)));
+  // t-2126: Start from preset, in a window that can start agents, where a connected machine has a folder of this project.
+  const starter = useContext(GiveContext)?.start;
+  useRoleStarts();
+  const [starting, setStarting] = useState<'choose' | TeamRoleName>();
+  const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, board) : undefined;
+  const canStart = !!act && !!startChoices && startChoices.projects.length > 0 && !!rolePreset('developer');
+  const started = act ? roleStartRows(board, source?.agents ?? [], source?.online ?? new Set(), held) : [];
+  const startPreset = starting && starting !== 'choose' ? rolePreset(starting) : undefined;
   const candidates = act ? teamCandidates(source?.agents ?? [], board, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
   const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
@@ -182,9 +254,17 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>
       <h3 id={`team-roles-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-roles-heading')}</h3>
-      {others.length === 0 ? <p className="m-0 text-xs text-muted">{t('team-no-roles')}</p>
-        : <ul className="m-0 grid list-none gap-2 p-0">{others.map((row) => <Member key={JSON.stringify(row.member.identity)} row={row} machines={names} act={act && ((c) => { void act(c); })} />)}</ul>}
-      {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('role'); }}>{t('team-give-role')}</Button></div>}
+      {others.length === 0 && started.length === 0 ? <p className="m-0 text-xs text-muted">{t('team-no-roles')}</p>
+        : <ul className="m-0 grid list-none gap-2 p-0">
+          {others.map((row) => <Member key={JSON.stringify(row.member.identity)} row={row} machines={names} act={act && ((c) => { void act(c); })} />)}
+          {act && started.map((row) => <StartedMember key={row.start.agentKey} row={row} machines={names} busy={busy}
+            give={() => { const c = row.candidate; if (c) void act({ kind: 'role', role: row.start.role, identity: c.identity, run: c.run }).then((ok) => { if (ok) forgetRoleStart(row.start.agentKey); }); }}
+            forget={() => forgetRoleStart(row.start.agentKey)} />)}
+        </ul>}
+      {act && <div className="flex flex-wrap justify-end gap-2">
+        {canStart && <Button size="sm" disabled={busy} data-team-start-open="" onClick={() => { setError(undefined); setStarting('choose'); }}><Icon name="plus" className="size-3.5" />{t('team-start')}</Button>}
+        <Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('role'); }}>{t('team-give-role')}</Button>
+      </div>}
     </section>
     <section className="grid min-w-0 gap-2 px-1">
       <h3 className="m-0 text-xs font-medium normal-case tracking-normal text-muted">{t('team-role-about')}</h3>
@@ -193,5 +273,24 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
       onClose={() => { setAsk(undefined); setError(undefined); }}
       onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
+    {canStart && starting === 'choose' && <StartRoleDialog onClose={() => setStarting(undefined)} onPick={setStarting} />}
+    {canStart && starter && startChoices && startPreset && starting && starting !== 'choose' && <StartAgent projects={startChoices.projects} machines={startChoices.machines}
+      trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}
+      ready={startPreset}
+      onStart={async (node, info, kind, separate, acceptIdentityChange, launch, first) => {
+        // The role is for this project's team: an agent started in another project's folder could never take it.
+        if (info.projectId !== board.projectId) return 'team-start-other-project';
+        const r = await starter.launch(node, info, kind, separate, acceptIdentityChange, launch);
+        // t-606: the agent waits to be signed in from its card, which this window would cover: it closes.
+        if ('failure' in r && r.failure === SIGN_IN_CARD) { setStarting(undefined); return undefined; }
+        if ('failure' in r) return r.failure;
+        if (r.agentId) {
+          readyStarted(`${node}/${r.agentId}`, startPreset, first);
+          noteRoleStart(`${node}/${r.agentId}`, board, starting);
+        }
+        setStarting(undefined);
+        return undefined;
+      }}
+      onClose={() => setStarting(undefined)} />}
   </div>;
 }

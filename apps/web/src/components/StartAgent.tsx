@@ -89,8 +89,9 @@ export function AppearsAs({ kind }: { kind: string }) {
 
 // "Start an agent" in one window: the machine, the folder (a known one in a click, or any path), then the agent. Choosing the
 // folder shows the folder the node resolved before anything starts (ADR-0052); the rest is a click.
-/** What a ready agent (ADR-0096, "Helper") is called in the window: the bundled one by the window's own word, a person's by its name. */
-export const readyName = (p: ReadyPreset) => (p.bundled ? t('ready-helper') : p.name);
+/** What a ready agent (ADR-0096, "Helper") is called in the window: the bundled one by the window's own word, a person's by its name,
+ *  a role preset (ADR-0155) by its role. */
+export const readyName = (p: ReadyPreset) => (p.role ? t(`team-role-${p.role}`) : p.bundled ? t('ready-helper') : p.name);
 
 /** The launch settings a ready preset gives, for the settings this kind lists (others, and values it does not take, are left out). */
 function presetSettings(preset: ReadyPreset, listed: readonly LaunchSettingChoice[]): SettingsState {
@@ -360,7 +361,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
           <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
         </div>
         {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
-          {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t('ready-start-intro', { name: readyName(ready) })}</p>}
+          {ready && <p data-start-ready-intro="" className="m-0 text-body text-muted">{t(ready.role ? 'team-start-intro' : 'ready-start-intro', { name: readyName(ready) })}</p>}
           {forTask && <p data-start-for-task="" dir="auto" className="m-0 break-words rounded-m border border-line-accent bg-tint-accent px-3 py-2.5 text-body text-ink">{t('start-for-task', { title: visible(forTask.title), project: visible(forTask.project) })}</p>}
           <div className="grid gap-2">
             <h2 className={H}>{t('start-machine')}</h2>

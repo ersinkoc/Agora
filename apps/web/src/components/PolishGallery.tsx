@@ -21,6 +21,7 @@ import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
 import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
 import { runHex, teamKey, type TeamV } from '../net/team';
+import { noteRoleStart } from '../net/teamStart';
 
 // Redesign PR 12 in the gallery: a chat agent idle, needing you and acting freely; the board view's columns; the Usage panel with a plan
 // limit at 82 %. Fixed times and a fixed clock, so a capture is the same every time (the visual comparison and docs/ux/screens/polish-redesign-*).
@@ -173,6 +174,28 @@ const teamTasksBoard: BoardModel = { ...teamBoard, tasks: [
   teamCard('t5', 'Check the rate limiter change', 'done', teamHolder('laptop/a2')),
 ] };
 
+// t-2126 (ADR-0155 point 10): the Team tab in a window that can start agents: Start an agent with a role, and three agents started from a
+// role preset: one still starting, one waiting to connect, one there for the owner to give it the role.
+const startBoard: BoardModel = { projectId: 'auth-start', project: 'auth-service', folders: [], tasks: [], leases: [] };
+const startTeam: TeamV = { projectId: 'auth-start', writer: '', version: '3', members: [
+  { identity: { node: 'laptop', agent: 'a1', firstRun: teamHex(1) }, role: 'leader', boundRun: teamHex(11) },
+] };
+const startSource: TeamSource = { ...teamSource, teams: new Map([[teamKey('auth-start', ''), startTeam]]), agents: [
+  chatAgent({ id: 'laptop/a1', projectId: 'auth-start', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
+  chatAgent({ id: 'laptop/a5', projectId: 'auth-start', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(5), runId: teamRun(15) }),
+  chatAgent({ id: 'laptop/a6', projectId: 'auth-start', name: 'claude · violet', accent: 'var(--agent-violet)', firstRunId: teamHex(6) }),
+] };
+const startGive: GiveApi = { ...give, start: {
+  projects: [{ node: 'laptop', projectId: 'auth-start', label: 'auth-service', path: '~/src/auth-service' }],
+  machines: [glanceMachine('laptop', 'laptop', true)],
+  loadKinds: async () => [],
+  inspect: async (_n, path) => ({ path, projectId: 'auth-start', gitRoot: path, branch: 'main', portable: false }),
+  launch: async () => ({ agentId: 'a8' }),
+} };
+noteRoleStart('laptop/a5', startBoard, 'reviewer');
+noteRoleStart('laptop/a6', startBoard, 'developer');
+noteRoleStart('laptop/a7', startBoard, 'board_keeper');
+
 export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
@@ -201,6 +224,9 @@ export function PolishGallery() {
       </div>
       <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
+      </div>
+      <div data-polish-team-start className="max-w-3xl rounded-l border border-line bg-surface-raised">
+        <GiveContext.Provider value={startGive}><TeamContext.Provider value={startSource}><ProjectTeam board={startBoard} machines={[{ id: 'laptop', name: 'laptop' }]} /></TeamContext.Provider></GiveContext.Provider>
       </div>
       <div data-polish-team-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
         <TeamContext.Provider value={teamSource}><BoardColumns board={teamTasksBoard} /></TeamContext.Provider>
