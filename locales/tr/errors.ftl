@@ -155,6 +155,8 @@ task-review_stale = { $task_id } görevinin bu incelemesi değişti. Güncel rap
 task-reviewer_is_author = Bu ajan { $reviews } görevi üzerinde çalıştı, bu yüzden onu inceleyemez. { $task_id } görevini başka bir ajana verin.
 task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
+# ADR-0155: needs a native read.
+team-joining = { $project_id } projesinin ekibi ortak panoya taşınıyor. Biraz sonra tekrar deneyin.
 lease-not_found = { $lease_id } kilidi bulunamadı.
 lease-invalid_path = { $path } kilitlenemez.
 files-not_found = { $path } bulunamadı.

@@ -149,6 +149,7 @@ task-review_stale = This review of task { $task_id } has changed. Open the curre
 task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot review it. Give task { $task_id } to another agent.
 task-blocked = Task { $task_id } waits for { $depends_on }.
 task-not_owner = Task { $task_id } belongs to another agent.
+team-joining = The team of { $project_id } is moving to the shared board. Try again in a moment.
 lease-not_found = Lease { $lease_id } was not found.
 lease-invalid_path = { $path } cannot be locked.
 files-not_found = { $path } was not found.

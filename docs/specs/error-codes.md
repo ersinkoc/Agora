@@ -122,6 +122,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.subtask_limit` | `limit` | The parent already has 50 children or the new child would exceed three levels (ADR-0126) |
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
+| `team.joining` | `project_id` | ADR-0155: the project's board is being handed from its node to the hub, so its team cannot change until the hub writes it; try again once the hand-over ends |
 | `lease.not_found` | `lease_id` | No such lease held by the caller |
 | `lease.invalid_path` | `path`, `limit`? | Empty path, one containing `..`, an absolute one, or one with a glob character (`*`, `?`; a lease names paths, a folder covering what is below it), or one with a component Windows reads two ways (ending in `.` or a space, a `:` stream, `~` and a digit, a reserved device name; t-581, `mesh-tools.md`: a real file named so is leased through its folder); with `limit`, a path over 1 KiB, `path` then its start (G020) |
 | `files.not_found` | `path` | |
