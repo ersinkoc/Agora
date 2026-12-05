@@ -251,6 +251,7 @@ impl Supervisor {
                 prompts_typing: 0,
                 native_since: None,
                 fresh_next: false,
+                picked: false,
                 launch: choice,
                 folder: None,
             },
@@ -296,6 +297,10 @@ impl Supervisor {
         // Refused before anything is created.
         let pid = project.to_string();
         self.launch_choice(&pid, &req.kind, options)?;
+        // ADR-0154: an earlier conversation continues in the folder it was held in, which a separate worktree is not.
+        if separate && self.next_session.is_some() {
+            return Err(SupervisorError::SessionNotFound(req.kind.clone()));
+        }
         if !separate {
             self.refuse_protected(&pid, &req.kind, &req.checkout, &req.worktree_root)?;
             let folder = held(checked, &req.checkout)?;
@@ -368,6 +373,17 @@ impl Supervisor {
             spec
         });
         let argv = kind.manifest.process.launch.clone();
+        // ADR-0154: an earlier conversation the start picked, continued with the kind's `[resume] argv` (checked before anything is
+        // made); a structured agent's sessions are its bridge's, so it never takes one.
+        let picked = match self.next_session.clone() {
+            Some(session) if driver.is_none() => Some((
+                self.picked_session_argv(&req.kind, &session)
+                    .ok_or_else(|| SupervisorError::SessionNotFound(req.kind.clone()))?,
+                session,
+            )),
+            Some(_) => return Err(SupervisorError::SessionNotFound(req.kind.clone())),
+            None => None,
+        };
         let id = self.new_agent_id();
         let worktree = req.checkout.clone();
         if let Some(spec) = driver {
@@ -484,6 +500,9 @@ impl Supervisor {
             }
             let private_config =
                 private.then(|| req.worktree_root.join(".sessions").join(&req.name));
+            // ADR-0154 (`[sessions] launch_args`): a continued conversation keeps the chosen options and settings only where its kind
+            // takes them with its resume.
+            let keeps_options = picked.is_none() || self.picked_session_keeps_options(&req.kind);
             let extras = match self.inject(
                 &id,
                 &req.kind,
@@ -492,7 +511,11 @@ impl Supervisor {
                 private_config.as_deref(),
             ) {
                 Ok(e) => Extras {
-                    options: choice.args.clone(),
+                    options: if keeps_options {
+                        choice.args.clone()
+                    } else {
+                        Vec::new()
+                    },
                     ..e
                 },
                 Err(e) => {
@@ -502,15 +525,31 @@ impl Supervisor {
                     return Err(e);
                 }
             };
-            let (terminal, session) = match self.first_launch(
-                &id,
-                &project.to_string(),
-                &req.kind,
-                &argv,
-                &worktree,
-                &extras,
-                folder,
-            ) {
+            // ADR-0154: a picked conversation runs its resume command (never `[session] id_args`, which a resume refuses) and is the
+            // agent's session from the start, so the node's own Resume continues it later.
+            let launched = match &picked {
+                Some((resume, session)) => self
+                    .launch_in(
+                        &id,
+                        &project.to_string(),
+                        &req.kind,
+                        resume,
+                        &worktree,
+                        &extras,
+                        folder,
+                    )
+                    .map(|t| (t, Some(session.clone()))),
+                None => self.first_launch(
+                    &id,
+                    &project.to_string(),
+                    &req.kind,
+                    &argv,
+                    &worktree,
+                    &extras,
+                    folder,
+                ),
+            };
+            let (terminal, session) = match launched {
                 Ok(t) => t,
                 Err(e) => {
                     if let Some(hook) = &self.abort_hook {
@@ -558,6 +597,7 @@ impl Supervisor {
                     prompts_typing: 0,
                     native_since: None,
                     fresh_next: false,
+                    picked: picked.is_some(),
                     launch: choice,
                     folder: folder.map(|f| f.path().to_path_buf()),
                 },

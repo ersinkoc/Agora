@@ -60,6 +60,10 @@ pub enum ErrorCode {
     /// F2460 (t-606 after T16): as `AgentSignInRequired`, but the agent runs confined where it cannot open a browser and offers no
     /// sign-in method that could run there, so nothing was kept for a sign-in from the window.
     AgentSignInConfined,
+    /// ADR-0154: the earlier conversation a launch picked is not in the kind's list for that folder (and account) on the node now.
+    AgentSessionNotFound,
+    /// ADR-0154: the earlier conversation a launch picked is held by an agent of the node (running, interrupted or still running).
+    AgentSessionInUse,
     AgentBlocked,
     AgentModeUnsupported,
     /// ADR-0059: a launch option the node's policy does not allow, or that cannot be used this way.
@@ -290,6 +294,8 @@ impl ErrorCode {
         ErrorCode::AgentSignInApprovalMismatch,
         ErrorCode::AgentSignInBusy,
         ErrorCode::AgentSignInConfined,
+        ErrorCode::AgentSessionNotFound,
+        ErrorCode::AgentSessionInUse,
         ErrorCode::AgentBlocked,
         ErrorCode::AgentModeUnsupported,
         ErrorCode::AgentOptionForbidden,
@@ -476,6 +482,8 @@ impl ErrorCode {
             ErrorCode::AgentSignInApprovalMismatch => "agent.sign_in.approval_mismatch",
             ErrorCode::AgentSignInBusy => "agent.sign_in.busy",
             ErrorCode::AgentSignInConfined => "agent.sign_in_confined",
+            ErrorCode::AgentSessionNotFound => "agent.session_not_found",
+            ErrorCode::AgentSessionInUse => "agent.session_in_use",
             ErrorCode::AgentNotAuthenticated => "agent.not_authenticated",
             ErrorCode::AgentBlocked => "agent.blocked",
             ErrorCode::AgentModeUnsupported => "agent.mode_unsupported",
@@ -673,6 +681,8 @@ impl ErrorCode {
             ErrorCode::AgentSignInRequired => &["methods", "how", "command"],
             // F2460: no `how` or `command`: none of its methods can run there, so there is no command to show.
             ErrorCode::AgentSignInConfined => &["methods"],
+            ErrorCode::AgentSessionNotFound => &["kind"],
+            ErrorCode::AgentSessionInUse => &["agent_id"],
             ErrorCode::AgentSignInNotPending | ErrorCode::AgentSignInBusy => &["agent_id"],
             ErrorCode::AgentSignInMethodUnknown | ErrorCode::AgentSignInApprovalMismatch => {
                 &["agent_id", "method_id"]

@@ -759,6 +759,8 @@ impl Node {
                             if let Some(account) = &v.account {
                                 ledger_tick.set_account(v.id.as_str(), account, now_ms());
                             }
+                            // ADR-0154: whether it runs a picked conversation, so a later resume never replaces that with a new one.
+                            ledger_tick.set_picked(v.id.as_str(), v.picked, now_ms());
                             // t-577: the level it was launched with (when this node launched it) and the one a launch would get now.
                             ledger_tick.set_confinement(
                                 v.id.as_str(),

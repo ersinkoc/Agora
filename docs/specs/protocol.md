@@ -1016,6 +1016,57 @@ ever in a message.
 - **The node's record** (`<data>/accounts/audit.log`) gets a `launch` row (id, kind, outcome) for a launch that named an account or
   resumed with a recorded one; never a path or a provider identifier. Threat model: T101.
 
+### A kind's earlier conversations (ADR-0154)
+
+All additions; nothing published changed. A start in a folder can continue one of the agent tool's own earlier conversations in that
+folder instead of a new one. The conversations stay in the tool's own files on the node; only the owner's window sees the list, in a
+command result the hub never stores.
+- **Which kinds.** `AgentKind.sessions` (12): the node's manifest for the kind has `[sessions]` and `[resume] argv`
+  (`docs/specs/agent-manifest.md`). Old nodes send false; a window offers only "New conversation" for such a kind.
+- **Capability `agent.sessions.v1`** (node): it answers `AgentSessions` and verifies `directory-action-v6`. The hub refuses either command
+  (`AgentSessions`, or an `AgentLaunch` with a `resume_session_id`) for a node without it
+  (`protocol.capability_missing {capability: agent.sessions.v1}`).
+- **The list.** `AgentSessions { kind, path, account_id, authorization }` (`CommandRequest` 188) answers
+  `AgentSessionsResult { sessions }` (`CommandOk` 85), newest first, at most 50. Each `NativeSession` has `session_id` (the tool's own
+  id, only one `argv_safe` accepts), `started_at_ms`, `updated_at_ms`, `size_bytes`, an optional `title` (the person's first message,
+  hidden and control characters removed, at most 80 characters), and `open_state` with `open_agent_id`. The authorization is signed over
+  `directory-action-v1` with the operation `sessions`, the folder in the path field, the kind in the kind field, project empty and both
+  flags `0`. The node applies the folder checks of a launch (ADR-0052) and the owner-device rule of `AgentAccounts` (K17). It lists only
+  files under the kind's store whose recorded folder is exactly this one, within the account's folder when `account_id` names one. Each
+  read is bounded (at most 64 KiB of a file's head, 2 s a request); it follows no link out of the store, and skips an unreadable or odd
+  file. Listing changes nothing: an account that is gone is refused as a start would refuse it, but without the account audit row or the
+  folder move a start makes. The list is never in an event, a snapshot, the event store or an audit row. The hub forwards it only from the
+  unscoped owner (`auth.forbidden {action: AgentSessions}` for members, viewers and an owner limited to projects).
+- **Open in Agora** (`NativeSessionOpenState`): `running`, an agent of the node runs it; `still_running`, an agent the node lost track of
+  may (ADR-0060); `interrupted`, an agent a restart stopped holds it, and its own Resume brings it back. Each of these names the agent in
+  `open_agent_id`, and none of them can be started again. `recent`: no agent of the node has it, but it was written to within the last
+  2 minutes. It may be open in another terminal, so a window warns and still allows it. `none`: none of these.
+- **Starting one.** `AgentLaunch.resume_session_id` (11): empty starts a new conversation, as before. An id starts the kind's
+  `[resume] argv` with it, plus the per-run flags of a new launch, and the chosen options and settings only where the manifest marks them
+  valid on a resume. It never adds `[session] id_args` and never falls back to a new conversation. The node accepts only an id its own
+  list returns at launch time for that kind, folder and account, else `agent.session_not_found {kind}`. It refuses an id that an agent of
+  the node holds with `agent.session_in_use {agent_id}`. The new agent's ledger entry names the picked conversation, so its Resume works
+  as for any other, and marks it as picked, so a resume that fails at once never starts a new conversation in its place, after a
+  restart of the node too. The start uses the account the conversation was found in, even if the kind's chosen account changes in
+  between. `AgentStart`, an agent's `agent_start` (helpers) and the node's control socket's unsigned path get no such field. The hub
+  forwards a launch that carries one only from the unscoped owner (`auth.forbidden {action: AgentLaunch}` otherwise; a project-scoped
+  member's scope also clears it).
+- **Signed: `directory-action-v6`.** A launch with a `resume_session_id` is authorized over the `directory-action-v5` fields (the
+  account as sent, empty when none), then the session id, before the nonce:
+
+  ```
+  directory-action-v6\0node\0launch\0path\0kind\0project_id\0option\0identity_change\0launch_options\0confirmed\0settings\0account\0session\0nonce\0expires_at_ms
+  ```
+
+  It verifies only over v6, and the node refuses a session id or account that contains NUL or is too long before building the message.
+  The node verifies both the list's and a picked start's signature in its command handler, whether the command came through the hub or
+  on its own socket, so each nonce is spent once and the local socket is held to the same signature. Neither takes the socket's
+  idempotency replay: a retry of the same signed request is verified again and refused (`approval.signature_invalid`, its nonce is
+  spent), never answered from the first attempt; a start that went through shows as its agent's events, and nothing starts twice.
+  A launch without a session keeps `directory-action-v1`, `-v3`, `-v4` or `-v5` exactly, so a hub can neither add, swap nor drop a
+  session. Vectors: `schema/fixtures/signing/directory-action-v6.json` (node, terminal client, web window). The audit trail's action reads
+  `AgentLaunch[session=…]` (the tool's id, never a title). Threat model: T113.
+
 ### Default Claude Code account (ADR-0149, M3.10)
 
 A hub owner can send `AgentDefaultLogin` to a specific machine advertising

@@ -208,6 +208,8 @@ pub struct Restore {
     /// ADR-0134 decision 5 (M3.10): the account its run started with, as the session ledger keeps it (`Some("")`: its ordinary
     /// configuration); `None` from an older node's entry, which resumes with the kind's account as before.
     pub account: Option<String>,
+    /// ADR-0154: it was started on a conversation the person picked: a resume that fails at once is never replaced by a new one.
+    pub picked: bool,
 }
 
 /// Something that happened to an agent. Plain data, ready to become protocol events.
@@ -670,6 +672,11 @@ pub enum SupervisorError {
     /// ADR-0134: the account the owner chose for this kind cannot be used for this launch: `(kind, reason)`. Nothing was started and
     /// no other account was used.
     AccountUnavailable(String, &'static str),
+    /// ADR-0154: the earlier conversation a start picked is not in the kind's list for its folder (and account) now, or the kind cannot
+    /// continue one there: `(kind)`. Nothing was started; never a new conversation instead.
+    SessionNotFound(String),
+    /// ADR-0154: an agent of the node holds the earlier conversation a start picked: `(agent)`. Nothing was started.
+    SessionInUse(String),
     /// The node is at one of its limits; `resource` is `agents` or `terminals`.
     ResourceLimit {
         resource: &'static str,
@@ -693,6 +700,12 @@ impl SupervisorError {
             Self::AccountUnavailable(k, r) => Error::new(ErrorCode::AgentAccountUnavailable)
                 .with("kind", k.as_str())
                 .with("reason", *r),
+            Self::SessionNotFound(k) => {
+                Error::new(ErrorCode::AgentSessionNotFound).with("kind", k.as_str())
+            }
+            Self::SessionInUse(a) => {
+                Error::new(ErrorCode::AgentSessionInUse).with("agent_id", a.as_str())
+            }
             Self::PolicyUnreadable(k) => Error::new(ErrorCode::NodePolicyDenied)
                 .with("node_id", "")
                 .with("rule", "policy_unreadable")
@@ -855,6 +868,8 @@ pub struct AgentView {
     pub confinement: Option<&'static str>,
     /// t-577: the level a launch of this agent would get now, under this node's policy.
     pub confinement_next: &'static str,
+    /// ADR-0154: it runs a conversation the person picked (kept in the session ledger for a later resume).
+    pub picked: bool,
 }
 
 /// ADR-0095: whether an agent started with `launch_skips` (a launch option that skips permissions) and with these options in use acts
@@ -1502,6 +1517,9 @@ struct Entry {
     native_since: Option<Instant>,
     /// A resume failed at once and the kind has `[resume] fresh_argv`: the next restart starts the session from nothing.
     fresh_next: bool,
+    /// ADR-0154: this run continues an earlier conversation the start picked, which exists, so a resume that fails at once never
+    /// starts it from nothing (`[resume] fresh_argv`); its restarts resume it, or fail.
+    picked: bool,
     /// ADR-0059: the options it was started with (their arguments are in `extras.options`).
     launch: LaunchChoice,
     /// A selected folder (ADR-0052): its path as its start held it. A restart or resume holds it again and starts in it, or not at all
@@ -1561,6 +1579,9 @@ pub struct Supervisor {
     launched_accounts: std::sync::Mutex<BTreeMap<AgentId, String>>,
     /// ADR-0134 decision 4 (M3.10): the account the start being made uses, set and cleared around it by the caller.
     next_account: Option<crate::accounts::AccountChoice>,
+    /// ADR-0154: the earlier conversation the start being made continues (the tool's own id, checked by the caller against the kind's
+    /// list for the folder), set and cleared around it by the caller.
+    next_session: Option<String>,
     /// ADR-0134 decision 3 (M3.10): the accounts' statuses a window's list was given.
     account_status: std::sync::Arc<crate::accounts::StatusCache>,
     /// t-577: the confinement level each agent's current launch got, as [`Self::note_level`] records it; read into [`AgentView`].
@@ -1623,6 +1644,7 @@ impl Supervisor {
             account_ledger: None,
             launched_accounts: std::sync::Mutex::default(),
             next_account: None,
+            next_session: None,
             account_status: std::sync::Arc::default(),
             launched_levels: std::sync::Mutex::default(),
             adapters: BTreeMap::new(),

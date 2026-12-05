@@ -268,6 +268,8 @@ impl<'a> Target<'a> {
             C::AgentResume(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::DirectoryList(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             C::DirectoryInspect(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
+            // ADR-0154
+            C::AgentSessions(c) => c.authorization.as_ref().map(|a| a.device_id.as_str()),
             _ => None,
         };
         target.requested_device_id = bounded_id(device.unwrap_or_default());

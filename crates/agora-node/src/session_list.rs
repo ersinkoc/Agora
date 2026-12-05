@@ -331,6 +331,26 @@ pub fn may_start(open: &Open) -> bool {
     !matches!(open, Open::Held(..))
 }
 
+/// A [`Source`] that owns its parts, as the supervisor gives it for a kind and account.
+#[derive(Debug, Clone)]
+pub struct Owned {
+    pub spec: SessionsSpec,
+    pub reply: Option<ReplySpec>,
+    pub glob: String,
+    /// The account whose folder the glob is in (`None`: the agent's ordinary configuration).
+    pub account: Option<String>,
+}
+
+impl Owned {
+    pub fn source(&self) -> Source<'_> {
+        Source {
+            spec: &self.spec,
+            reply: self.reply.as_ref(),
+            glob: &self.glob,
+        }
+    }
+}
+
 /// The sessions the node's agents hold, from its running terminal agents `(agent, session)` and the ledger's interrupted entries
 /// `(agent, session, its process still runs)`. A running holder wins over an interrupted one of the same session; an empty session
 /// holds nothing.

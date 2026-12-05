@@ -311,6 +311,7 @@ fn an_agent_restored_after_a_node_restart_keeps_its_own_session() {
     sup.unrestore(&id);
     sup.restore(Restore {
         account: None,
+        picked: false,
         id: id.clone(),
         kind: "tool".into(),
         project,

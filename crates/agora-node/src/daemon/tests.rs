@@ -235,6 +235,7 @@ mod announce_tests {
             account: None,
             confinement: None,
             confinement_next: "off",
+            picked: false,
         }
     }
 
@@ -1367,6 +1368,7 @@ mod process_record_tests {
             account: None,
             confinement: None,
             confinement_next: "off",
+            picked: false,
         };
         let exited = |code| SupervisorEvent::Exited {
             agent: AgentId::new("agent-1"),

@@ -1166,6 +1166,145 @@ fn the_account_list_is_signed_for_its_kind_and_refused_to_a_limited_device() {
     let _ = std::fs::remove_dir_all(trust.parent().unwrap());
 }
 
+/// ADR-0154: a launch that picked an earlier conversation, as a hub routes it, verifies only over `directory-action-v6` (with or
+/// without an account): the same launch signed over v1 or v5 is refused, and so is a device limited to some projects or one not
+/// marked as the owner's own (`auth.forbidden`, `action: sessions`). The list of a kind's conversations is signed for its folder and
+/// kind (`directory-action-v1`, operation `sessions`) under the same owner rule.
+#[test]
+fn a_picked_conversation_and_its_list_are_signed_and_the_owners_alone() {
+    let key = key();
+    let n = |i: u8| format!("{i:032x}");
+    let sid = "0f3c2a9e-1b2d-4c5e-8f00-123456789abc";
+    let sign = |m: &[u8]| key.sign(&SystemRandom::new(), m).unwrap().as_ref().to_vec();
+    // A launch picking `sid` with `account`, signed over `domain` (1, 5 or 6).
+    let pick = |domain: u8, account: &str, nonce: &str| {
+        let message = match domain {
+            6 => agora_node::directory::launch_signed_message_v6(
+                "node-a",
+                "/selected",
+                "probe",
+                "id:project",
+                false,
+                false,
+                &[],
+                &[],
+                &[],
+                account,
+                sid,
+                nonce,
+                101_000,
+            ),
+            5 => agora_node::directory::launch_signed_message_v5(
+                "node-a",
+                "/selected",
+                "probe",
+                "id:project",
+                false,
+                false,
+                &[],
+                &[],
+                &[],
+                account,
+                nonce,
+                101_000,
+            ),
+            _ => signed_message(
+                "node-a",
+                "launch",
+                "/selected",
+                "probe",
+                "id:project",
+                false,
+                false,
+                nonce,
+                101_000,
+            ),
+        };
+        let mut a = launch(&key, nonce);
+        a.account_id = account.into();
+        a.resume_session_id = sid.into();
+        a.authorization.as_mut().unwrap().signature = sign(&message);
+        Cmd::AgentLaunch(a)
+    };
+    let list = |op: &str, signed_path: &str, sent_path: &str, nonce: &str| v1::AgentSessions {
+        kind: "probe".into(),
+        path: sent_path.into(),
+        account_id: String::new(),
+        authorization: Some(v1::DirectoryAuthorization {
+            device_id: "browser".into(),
+            nonce: nonce.into(),
+            expires_at_ms: 101_000,
+            signature: sign(&signed_message(
+                "node-a",
+                op,
+                signed_path,
+                "probe",
+                "",
+                false,
+                false,
+                nonce,
+                101_000,
+            )),
+        }),
+    };
+    let forbidden = |e: agora_protocol::Error| {
+        assert_eq!(e.code, agora_protocol::ErrorCode::AuthForbidden);
+        assert_eq!(e.params.get("action"), Some(&"sessions".into()));
+    };
+    // Without the trusted devices file no device is the owner's.
+    forbidden(
+        grants(&key)
+            .directory_action(&pick(6, "", &n(1)), 100_000)
+            .unwrap_err(),
+    );
+    forbidden(
+        grants(&key)
+            .sessions_action(&list("sessions", "/selected", "/selected", &n(2)), 100_000)
+            .unwrap_err(),
+    );
+    let trust = owners_file("sessions", &[("browser", &key, true)]);
+    let g = grants(&key).with_owner_file(trust.clone());
+    let work = "acct-0123456789abcdef";
+    // Signed over v1 (no session) or v5 (an account, no session): refused.
+    assert!(g.directory_action(&pick(1, "", &n(3)), 100_000).is_err());
+    assert!(g.directory_action(&pick(5, work, &n(4)), 100_000).is_err());
+    // Over v6, with no account or with one: started, and once only.
+    let plain = pick(6, "", &n(5));
+    assert!(g.directory_action(&plain, 100_000).is_ok());
+    assert!(g.directory_action(&plain, 100_000).is_err());
+    assert!(g.directory_action(&pick(6, work, &n(6)), 100_000).is_ok());
+    // The list: for that folder and that operation only.
+    assert!(g
+        .sessions_action(&list("sessions", "/selected", "/selected", &n(7)), 100_000)
+        .is_ok());
+    assert!(g
+        .sessions_action(&list("sessions", "/selected", "/other", &n(8)), 100_000)
+        .is_err());
+    assert!(g
+        .sessions_action(&list("accounts", "/selected", "/selected", &n(9)), 100_000)
+        .is_err());
+    assert!(g
+        .sessions_action(&list("sessions", "", "", &n(10)), 100_000)
+        .is_err());
+    // A device limited to some projects: neither, even inside its project.
+    let limited = grants(&key)
+        .with_owner_file(trust.clone())
+        .with_limits(Arc::new(agora_node::limits::DeviceLimits::new(
+            BTreeMap::from([("browser".into(), BTreeSet::from(["id:project".into()]))]),
+        )));
+    forbidden(
+        limited
+            .directory_action(&pick(6, "", &n(11)), 100_000)
+            .unwrap_err(),
+    );
+    forbidden(
+        limited
+            .sessions_action(&list("sessions", "/selected", "/selected", &n(12)), 100_000)
+            .unwrap_err(),
+    );
+    let _ = std::fs::remove_dir_all(trust.parent().unwrap());
+}
+
 #[test]
 fn default_login_signatures_bind_the_kind_node_and_operation_and_are_single_use() {
     let signer = key();

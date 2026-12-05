@@ -437,6 +437,7 @@ impl Supervisor {
                     .sandbox
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
+                picked: e.picked,
             })
             .collect();
         out.extend(self.adapters.iter().map(|(id, e)| {
@@ -465,6 +466,7 @@ impl Supervisor {
                     .sandbox
                     .level_for(&e.agent.project.to_string(), &e.agent.kind)
                     .name(),
+                picked: false,
             }
         }));
         out.sort_by(|a, b| a.id.cmp(&b.id));

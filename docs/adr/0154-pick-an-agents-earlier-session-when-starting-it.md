@@ -114,6 +114,30 @@ shape fits a session list.
 4. Hub routing; web start window; TUI.
 5. Docs: `docs/specs/protocol.md`, `docs/specs/agent-manifest.md`, threat model, changelog fragment.
 
+## As built (2026-12-05)
+
+Where the build differs from the text above, by choice:
+
+- **No engine bump.** Older engines ignore an unknown top-level table, so a manifest with `[sessions]` still loads on them, without the
+  list; `min_engine` stays as it was.
+- **Manifest shape.** The title is `title = true` (the person's first message by the kind's `[reply]` rules) with `title_skip`, not a
+  `select`/`text` table. Options and settings follow a picked session's `[resume] argv` only with `[sessions] launch_args = true`, not
+  `[resume] settings` (`docs/specs/agent-manifest.md`).
+- **Held means any agent of the node.** Besides a running or `still_running` agent, one a restart left `interrupted` also holds its
+  conversation (its own Resume brings it back), so a pick of it is refused with `agent.session_in_use`.
+- **Separate worktree.** A start that picked a conversation never takes a separate worktree (the conversation belongs to its folder);
+  the window disables the choice and the node refuses it as `agent.session_not_found`.
+- **Verified where it runs.** The list and a picked start are verified in the node's command handler, on every path: through the hub
+  and on the node's own socket alike (decision 3's "unsigned path gets no such field"), so each signature is spent once; neither
+  takes a cached answer of the socket's idempotency keys.
+- **One account from list to start.** The start uses the account the conversation was found in, even if the kind's chosen account
+  changes in between; a list resolves the account without the start's side effects (no account audit row, no folder move).
+- **Never a new conversation, after a restart too.** The session ledger marks an agent started on a picked conversation, so a resume
+  that fails at once is never replaced by `[resume] fresh_argv`, also after the node restarts. The mark is written before the start is
+  answered. A resume the person makes on a new conversation clears it.
+- **Hub.** Both commands are forwarded only from the unscoped owner (`auth.forbidden` with the command's name otherwise), which also
+  covers an owner limited to projects.
+
 ## Open questions
 
 - Decision 4: (a), (b) or (c)?

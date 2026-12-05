@@ -692,6 +692,7 @@ pub(super) fn take_up_held(
         };
         let restore = crate::supervisor::Restore {
             account: entry.account.clone(),
+            picked: entry.picked,
             id: AgentId::new(id.clone()),
             kind: entry.kind.clone(),
             project,
@@ -793,6 +794,7 @@ pub(super) fn take_up_held(
         };
         let restore = crate::supervisor::Restore {
             account: entry.account.clone(),
+            picked: entry.picked,
             id: AgentId::new(id.clone()),
             kind: entry.kind.clone(),
             project,

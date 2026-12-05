@@ -409,6 +409,11 @@ impl Grants {
             Cmd::AgentLaunch(a) => a.account_id.as_str(),
             _ => "",
         };
+        // ADR-0154: the earlier conversation a launch picked (the tool's own id), signed with it.
+        let session = match c {
+            Cmd::AgentLaunch(a) => a.resume_session_id.as_str(),
+            _ => "",
+        };
         let (auth, op, path, kind, project, option, identity_change) = match c {
             Cmd::DirectoryInspect(d) => (
                 d.authorization.as_ref(),
@@ -466,6 +471,9 @@ impl Grants {
                 .any(|(id, value)| id.len() > 64 || value.len() > 128)
             || account.len() > 64
             || account.contains('\0')
+            // ADR-0154: the fields are NUL-joined, so a session id that could shift them is refused before the message is built.
+            || session.len() > 128
+            || session.contains('\0')
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || a.expires_at_ms <= now
@@ -476,7 +484,24 @@ impl Grants {
         // ADR-0059: chosen launch options are signed too, under their own domain (a hub can neither add nor remove one).
         // ADR-0066: chosen settings too, under a domain of their own: a launch with settings verifies only over `directory-action-v4`.
         // ADR-0134 decision 4 (M3.10): a launch that chose an account verifies only over `directory-action-v5`.
-        let msg = if !account.is_empty() {
+        // ADR-0154: one that picked an earlier conversation only over `directory-action-v6` (with the account as sent, maybe empty).
+        let msg = if !session.is_empty() {
+            crate::directory::launch_signed_message_v6(
+                &self.node_id,
+                path,
+                kind,
+                project,
+                option,
+                identity_change,
+                launch_options,
+                confirmed,
+                &settings,
+                account,
+                session,
+                &a.nonce,
+                a.expires_at_ms,
+            )
+        } else if !account.is_empty() {
             crate::directory::launch_signed_message_v5(
                 &self.node_id,
                 path,
@@ -538,10 +563,13 @@ impl Grants {
             return Err(bad());
         }
         // ADR-0134 decision 4 and K17: an account (or `none`) needs an unlimited device marked as the owner's own.
-        if !account.is_empty()
-            && (self.limits.is_limited(&a.device_id) || !self.is_owner_device(&a.device_id))
-        {
+        let owners = || !self.limits.is_limited(&a.device_id) && self.is_owner_device(&a.device_id);
+        if !account.is_empty() && !owners() {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "accounts"));
+        }
+        // ADR-0154: so does an earlier conversation (its list is the owner's alone).
+        if !session.is_empty() && !owners() {
+            return Err(Error::new(ErrorCode::AuthForbidden).with("action", "sessions"));
         }
         // Checked after the signature, so only a device this node trusts learns whether a folder lies in its projects.
         if self.limits.is_limited(&a.device_id) && !self.limited_directory_allowed(&a.device_id, c)
@@ -557,7 +585,20 @@ impl Grants {
     /// accounts are the owner's, so a device the owner limited to some projects, or one not marked as the owner's own (K17), is refused
     /// (`auth.forbidden`, `action: accounts`). A grant never stands in for the signature.
     pub fn accounts_action(&self, q: &v1::AgentAccounts, now: u64) -> Result<(), Error> {
-        self.account_query("accounts", &q.kind, q.authorization.as_ref(), now)
+        self.account_query("accounts", "", &q.kind, q.authorization.as_ref(), now)
+    }
+
+    /// ADR-0154: checks an `AgentSessions`, in the node's command handler for every path (the hub's and the local socket's alike),
+    /// as [`Self::accounts_action`] does (an unlimited device marked as the owner's own, `auth.forbidden {action: sessions}`
+    /// otherwise), signed over `directory-action-v1` with the operation `sessions`, the folder in the path field and the kind. The account the request names is not signed: every account is the owner's, and the node
+    /// lists only within the one named. A grant never stands in for the signature.
+    pub fn sessions_action(&self, q: &v1::AgentSessions, now: u64) -> Result<(), Error> {
+        if q.account_id.len() > 64 || q.account_id.contains('\0') {
+            return Err(
+                Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "sessions")
+            );
+        }
+        self.account_query("sessions", &q.path, &q.kind, q.authorization.as_ref(), now)
     }
 
     /// ADR-0149: the default login has its own signing operation and can never use a grant.
@@ -567,7 +608,7 @@ impl Grants {
         } else {
             "default_login"
         };
-        self.account_query(operation, &q.kind, q.authorization.as_ref(), now)
+        self.account_query(operation, "", &q.kind, q.authorization.as_ref(), now)
     }
 
     /// ADR-0125 Amendment A: authenticates the device and exact routed Review decision.
@@ -631,6 +672,7 @@ impl Grants {
     fn account_query(
         &self,
         operation: &'static str,
+        path: &str,
         kind: &str,
         authorization: Option<&v1::DirectoryAuthorization>,
         now: u64,
@@ -643,6 +685,10 @@ impl Grants {
             || kind.is_empty() != (operation == "default_login_kinds")
             || kind.len() > 64
             || kind.contains('\0')
+            // ADR-0154: only `sessions` names a folder, and always one.
+            || path.is_empty() != (operation != "sessions")
+            || path.len() > 4096
+            || path.contains('\0')
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || a.expires_at_ms <= now
@@ -653,7 +699,7 @@ impl Grants {
         let msg = crate::directory::signed_message(
             &self.node_id,
             operation,
-            "",
+            path,
             kind,
             "",
             false,
@@ -675,10 +721,9 @@ impl Grants {
         // `--include-others`, or an endorsed one, is refused even without a project limit, and so is a co-owner's (the open
         // "Co-owners and the hub record" decision covers both). K17 (the maintainer, 2026-12-03): the account list follows the same rule.
         if !self.is_owner_device(&a.device_id) {
-            let action = if operation == "accounts" {
-                "accounts"
-            } else {
-                "default_login"
+            let action = match operation {
+                "accounts" | "sessions" => operation,
+                _ => "default_login",
             };
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", action));
         }
@@ -1340,6 +1385,139 @@ mod tests {
         assert_eq!(restricted, Err(forbidden));
         assert_eq!(implied, Ok(()));
         assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
+    }
+
+    /// ADR-0154: a launch that picked an earlier conversation verifies only over `directory-action-v6` (so no hub can add, swap or
+    /// drop the session), refuses a session id that could shift the NUL-joined fields before building the message, and needs an
+    /// unlimited device marked as the owner's own; so does the list of a kind's conversations (`sessions`).
+    #[test]
+    fn a_picked_conversation_is_signed_over_v6_and_is_the_owners_alone() {
+        use ring::rand::SystemRandom;
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(algorithm, key.as_ref(), &rng).unwrap();
+        let dir = std::env::temp_dir().join(format!("agora-session-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let mark = |owner| {
+            crate::device_trust::confirm(&file, "dev-1", key.public_key().as_ref(), owner).unwrap();
+        };
+        let (path, kind, project, expiry) = ("/fixture", "fake", "p", NOW + 1000);
+        // Signed over `signed`, sent with `sent` as its session.
+        let launch = |signed: &str, sent: &str, nonce: &str| {
+            let msg = if signed.is_empty() {
+                crate::directory::signed_message(
+                    "node-a", "launch", path, kind, project, false, false, nonce, expiry,
+                )
+            } else {
+                crate::directory::launch_signed_message_v6(
+                    "node-a",
+                    path,
+                    kind,
+                    project,
+                    false,
+                    false,
+                    &[],
+                    &[],
+                    &[],
+                    "",
+                    signed,
+                    nonce,
+                    expiry,
+                )
+            };
+            Cmd::AgentLaunch(v1::AgentLaunch {
+                path: path.into(),
+                kind: kind.into(),
+                project_id: project.into(),
+                resume_session_id: sent.into(),
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: "dev-1".into(),
+                    nonce: nonce.into(),
+                    expires_at_ms: expiry,
+                    signature: sign(&msg),
+                }),
+                ..Default::default()
+            })
+        };
+        let list = |signed_path: &str, sent_path: &str, nonce: &str| v1::AgentSessions {
+            kind: kind.into(),
+            path: sent_path.into(),
+            account_id: String::new(),
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "dev-1".into(),
+                nonce: nonce.into(),
+                expires_at_ms: expiry,
+                signature: sign(&crate::directory::signed_message(
+                    "node-a",
+                    "sessions",
+                    signed_path,
+                    kind,
+                    "",
+                    false,
+                    false,
+                    nonce,
+                    expiry,
+                )),
+            }),
+        };
+        let checker = grants(&[]).with_owner_file(file.clone());
+        let limited = grants(&[])
+            .with_owner_file(file.clone())
+            .with_limits(Arc::new(crate::limits::DeviceLimits::new(
+                [("dev-1".into(), ["p".into()].into())].into(),
+            )));
+        let id = "0f3c2a9e-1b2d-4c5e-8f00-123456789abc";
+        let n = |c: char| c.to_string().repeat(32);
+        let bad = Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "directory");
+        let forbidden = Error::new(ErrorCode::AuthForbidden).with("action", "sessions");
+
+        mark(false);
+        let unmarked = checker.directory_action(&launch(id, id, &n('1')), NOW);
+        let unmarked_list = checker.sessions_action(&list(path, path, &n('2')), NOW);
+        mark(true);
+        let restricted = limited.directory_action(&launch(id, id, &n('1')), NOW);
+        let restricted_list = limited.sessions_action(&list(path, path, &n('2')), NOW);
+        // A signature over no session (v1) does not carry one, nor over another one; one over a session does not start without it.
+        let added = checker.directory_action(&launch("", id, &n('3')), NOW);
+        let swapped = checker.directory_action(&launch(id, "other-session", &n('4')), NOW);
+        let dropped = checker.directory_action(&launch(id, "", &n('5')), NOW);
+        // NUL or an over-long id is refused before the message is built, even signed as sent.
+        let nul = format!("{id}\0x");
+        let shifted = checker.directory_action(&launch(&nul, &nul, &n('6')), NOW);
+        let long = "a".repeat(129);
+        let too_long = checker.directory_action(&launch(&long, &long, &n('7')), NOW);
+        let other_folder = checker.sessions_action(&list("/elsewhere", path, &n('8')), NOW);
+        let no_folder = checker.sessions_action(&list("", "", &n('9')), NOW);
+        let allowed = checker.directory_action(&launch(id, id, &n('1')), NOW);
+        let allowed_list = checker.sessions_action(&list(path, path, &n('2')), NOW);
+        let replayed = checker.directory_action(&launch(id, id, &n('1')), NOW);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!(unmarked, Err(forbidden.clone()));
+        assert_eq!(unmarked_list, Err(forbidden.clone()));
+        assert_eq!(restricted, Err(forbidden.clone()));
+        assert_eq!(restricted_list, Err(forbidden));
+        for (name, got) in [
+            ("added", added),
+            ("swapped", swapped),
+            ("dropped", dropped),
+            ("shifted", shifted),
+            ("too long", too_long),
+            ("replayed", replayed),
+        ] {
+            assert_eq!(got, Err(bad.clone()), "{name}");
+        }
+        let bad_list =
+            Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "sessions");
+        assert_eq!(other_folder, Err(bad_list.clone()));
+        assert_eq!(no_folder, Err(bad_list));
+        assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
+        assert_eq!(allowed_list, Ok(()));
     }
 
     #[test]

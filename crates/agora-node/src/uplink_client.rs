@@ -79,6 +79,8 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.launch_settings",
     // ADR-0134 decision 4 (M3.10): answers `AgentAccounts` and verifies a launch's account under `directory-action-v5`.
     "agent.accounts",
+    // ADR-0154: answers `AgentSessions` and continues a picked conversation, verified under `directory-action-v6`.
+    "agent.sessions.v1",
     agora_protocol::handshake::DEFAULT_LOGIN_V1,
     agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1,
     // ADR-0150: answers `AgentLastReply` from the agent's own session file.
@@ -2593,6 +2595,19 @@ fn run_local_on(
                 .with("node_id", ""),
         );
     }
+    // ADR-0154: nor a kind's earlier conversations.
+    if grants.is_none()
+        && matches!(
+            req.command,
+            Some(command_request::Command::AgentSessions(_))
+        )
+    {
+        return fail(
+            Error::new(ErrorCode::NodePolicyDenied)
+                .with("rule", "sessions.authorization")
+                .with("node_id", ""),
+        );
+    }
     // ADR-0142: nor installs a program for the hub.
     if grants.is_none() && matches!(req.command, Some(command_request::Command::AgentInstall(_))) {
         return fail(
@@ -2638,6 +2653,9 @@ fn run_local_on(
         };
         use agora_protocol::v1::command_ok::Result as Ok_;
         match &req.command {
+            // ADR-0154: a start that picked an earlier conversation is verified in the control handler itself (`directory-action-v6`),
+            // so the local socket is held to the same signature and the nonce is spent once.
+            Some(command_request::Command::AgentLaunch(a)) if !a.resume_session_id.is_empty() => {}
             Some(
                 c @ (command_request::Command::DirectoryInspect(_)
                 | command_request::Command::DirectoryList(_)
@@ -2663,6 +2681,9 @@ fn run_local_on(
                     return fail(e);
                 }
             }
+            // ADR-0154: a kind's earlier conversations only at the owner's signature, never a grant: verified in the control handler
+            // itself, as the default login is.
+            Some(command_request::Command::AgentSessions(_)) => {}
             // ADR-0142 item 4: an install only at a person's signature over the node's own plan, never a grant.
             Some(command_request::Command::AgentInstall(i)) => {
                 if let Err(e) = g.agent_install_action(i, now) {
@@ -2754,8 +2775,9 @@ fn run_local_on(
                 | command_request::Command::AgentDefaultLogin(_)
                 | command_request::Command::AgentPromptBound(_)
                 | command_request::Command::AgentPromptBoundStatus(_)
+                | command_request::Command::AgentSessions(_)
         )
-    );
+    ) || matches!(&req.command, Some(command_request::Command::AgentLaunch(a)) if !a.resume_session_id.is_empty());
     let (attempts, deadline) = match req.command {
         Some(command_request::Command::GithubActionExecute(_)) => (1, Duration::from_secs(35)),
         _ if signed_delivery => (1, ROUTED_DEADLINE),

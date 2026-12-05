@@ -125,6 +125,9 @@ pub struct Entry {
     /// t-577: the level a launch of this agent would get now, under the policy of the node that runs it (read when that node started).
     /// Stricter than [`Self::confinement`] means a restart applies more confinement than the run has.
     pub confinement_next: Option<String>,
+    /// ADR-0154: it was started on an earlier conversation the person picked, so a resume that fails at once is never replaced by a new
+    /// conversation (`[resume] fresh_argv`), after a restart of the node too. Absent in an older entry: false.
+    pub picked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +155,9 @@ struct State {
     /// [`MAX_EARLY`] the oldest goes (exits of agents whose start never comes would otherwise keep a new one out for good; review of
     /// #1221), as the newest is the one whose start is due.
     early_exits: VecDeque<String>,
+    /// ADR-0154: agents whose start is on a conversation the person picked, said before their `AgentStarted` is recorded, so the
+    /// entry that start makes is marked in the same write (never on disk unmarked). At most [`MAX_EARLY`].
+    early_picked: BTreeSet<String>,
     /// ADR-0093 (#932): what each adapter agent last reported of its session, as the node recorded it, in `kept-<id>.pb` beside the
     /// ledger (not in it: a full set of config options is larger than the ledger may be). Filled as the node records, or from the file
     /// when an agent is taken up from the holder.
@@ -518,6 +524,7 @@ impl Entry {
             "account": self.account,
             "confinement": self.confinement,
             "confinement_next": self.confinement_next,
+            "picked": self.picked,
         })
     }
 
@@ -624,6 +631,7 @@ impl Entry {
                 .map(str::to_string),
             confinement: level_word(v, "confinement"),
             confinement_next: level_word(v, "confinement_next"),
+            picked: flag(v, "picked"),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
     }
@@ -945,6 +953,33 @@ impl Ledger {
             return true;
         }
         e.account = Some(account.to_string());
+        e.updated_at_ms = now_ms;
+        st.dirty = true;
+        drop(st);
+        let _ = self.flush();
+        true
+    }
+
+    /// ADR-0154: the start of `agent_id` that is about to be recorded is on a conversation the person picked: the entry its
+    /// `AgentStarted` makes or updates is marked in that same write.
+    pub fn picked_at_start(&self, agent_id: &str) {
+        let mut st = self.st();
+        if st.early_picked.len() < MAX_EARLY {
+            st.early_picked.insert(agent_id.to_string());
+        }
+    }
+
+    /// ADR-0154: whether the agent's current run is on a conversation the person picked (a resume on a new conversation is not).
+    /// Written when it changed. `false` when the ledger does not hold the agent yet (try again later), as [`Self::set_process`].
+    pub fn set_picked(&self, agent_id: &str, picked: bool, now_ms: u64) -> bool {
+        let mut st = self.st();
+        let Some(e) = st.entries.get_mut(agent_id) else {
+            return false;
+        };
+        if e.picked == picked {
+            return true;
+        }
+        e.picked = picked;
         e.updated_at_ms = now_ms;
         st.dirty = true;
         drop(st);
@@ -1419,6 +1454,9 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if let Some(state) = st.early_states.remove(&a.agent_id) {
                 e.last_state = state;
             }
+            if st.early_picked.remove(&a.agent_id) {
+                e.picked = true;
+            }
             // Running again (a restart after a crash, a resume): neither ended nor interrupted. Unless its exit was recorded first.
             e.ended = take_early_exit(&mut st.early_exits, &a.agent_id);
             e.interrupted_at_ms = 0;
@@ -1637,6 +1675,46 @@ mod tests {
         assert_eq!(
             (e.confinement.as_deref(), e.confinement_next),
             (Some("off"), None)
+        );
+    }
+
+    /// ADR-0154: an agent started on a picked conversation stays marked through a restart of the node; an entry without the mark (one
+    /// from before) is not. A pick said before the start is recorded is in the start's own write: the entry is never on disk unmarked.
+    #[test]
+    fn a_picked_conversation_stays_marked_through_a_restart() {
+        let dir = temp("picked");
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.picked_at_start("agent-3");
+        l.observe(&started("agent-3", "/wt/c", ""), 1);
+        assert!(read_entries(&dir)
+            .unwrap()
+            .iter()
+            .any(|e| e.agent_id == "agent-3" && e.picked));
+        assert!(!l.set_picked("agent-1", true, 1), "not in the ledger yet");
+        l.observe(&started("agent-1", "/wt/a", ""), 1);
+        l.observe(&started("agent-2", "/wt/b", ""), 1);
+        assert!(l.set_picked("agent-1", true, 2));
+        assert!(l.set_picked("agent-2", true, 2));
+        assert!(
+            l.set_picked("agent-2", false, 3),
+            "a resume on a new conversation unmarks it"
+        );
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert!(l.get("agent-1").unwrap().picked);
+        assert!(!l.get("agent-2").unwrap().picked);
+        drop(l);
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file)
+            .unwrap()
+            .replace("\"picked\":true", "\"x\":true");
+        std::fs::write(&file, text).unwrap();
+        assert!(
+            !Ledger::open(&dir, 30)
+                .unwrap()
+                .get("agent-1")
+                .unwrap()
+                .picked
         );
     }
 

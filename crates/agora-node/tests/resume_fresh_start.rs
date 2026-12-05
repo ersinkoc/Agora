@@ -121,6 +121,7 @@ impl Env {
         sup.unrestore(&id);
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "k".into(),
             project,

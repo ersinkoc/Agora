@@ -229,12 +229,18 @@ pub(super) fn handle_request(
         return true;
     }
     // Signed actions with their own retry contract always verify at execute, even when the caller supplied a shared cache key.
-    if let Some(
-        cmd @ (Cmd::AgentDefaultLogin(_)
-        | Cmd::AgentPromptBound(_)
-        | Cmd::AgentPromptBoundStatus(_)),
-    ) = &req.command
-    {
+    // ADR-0154: so do a kind's earlier conversations and a start that picked one, so no cached answer stands in for their signature.
+    let verified_at_execute = match &req.command {
+        Some(
+            cmd @ (Cmd::AgentDefaultLogin(_)
+            | Cmd::AgentPromptBound(_)
+            | Cmd::AgentPromptBoundStatus(_)
+            | Cmd::AgentSessions(_)),
+        ) => Some(cmd),
+        Some(cmd @ Cmd::AgentLaunch(a)) if !a.resume_session_id.is_empty() => Some(cmd),
+        _ => None,
+    };
+    if let Some(cmd) = verified_at_execute {
         let resp = response(&req.request_id, execute(ctx, cmd));
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
         return true;

@@ -1056,6 +1056,17 @@ impl Router {
             return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
                 .with("capability", "agent.accounts"));
         }
+        // ADR-0154: a kind's earlier conversations, and a launch that picked one, go only to a node that verifies a signature over the
+        // pick; an older node would start a new conversation instead, so it is refused here, never dropped.
+        let sessions = match &request.command {
+            Some(command_request::Command::AgentLaunch(a)) => !a.resume_session_id.is_empty(),
+            Some(command_request::Command::AgentSessions(_)) => true,
+            _ => false,
+        };
+        if sessions && !link.capabilities.iter().any(|c| c == "agent.sessions.v1") {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", "agent.sessions.v1"));
+        }
         if matches!(
             request.command,
             Some(command_request::Command::BoardJoin(_))
@@ -1706,6 +1717,48 @@ mod tests {
         assert!(r.send("old", launch("old", "")).is_ok());
         assert!(matches!(old_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(r.send("new", launch("new", "none")).is_ok());
+        assert!(r.send("new", list("new")).is_ok());
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
+    }
+
+    #[test]
+    fn a_picked_conversation_and_its_list_go_only_to_a_node_that_verifies_them() {
+        // ADR-0154: an older node would start a new conversation instead of the one picked: refused, never sent.
+        let r = Router::new();
+        let (_old, mut old_rx) = r.register_with_capabilities(
+            "old",
+            vec!["workspace.directory".into(), "agent.accounts".into()],
+        );
+        let (_new, mut new_rx) = r.register_with_capabilities(
+            "new",
+            vec!["workspace.directory".into(), "agent.sessions.v1".into()],
+        );
+        let launch = |node: &str, session: &str| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::AgentLaunch(v1::AgentLaunch {
+                resume_session_id: session.into(),
+                ..Default::default()
+            }));
+            request
+        };
+        let list = |node: &str| {
+            let mut request = req(node);
+            request.command = Some(command_request::Command::AgentSessions(v1::AgentSessions {
+                kind: "claude-code".into(),
+                path: "/w".into(),
+                ..Default::default()
+            }));
+            request
+        };
+        for request in [launch("old", "s-1"), list("old")] {
+            let refused = r.send("old", request).err().unwrap();
+            assert_eq!(refused.code, ErrorCode::ProtocolCapabilityMissing);
+        }
+        assert!(old_rx.try_recv().is_err());
+        assert!(r.send("old", launch("old", "")).is_ok());
+        assert!(matches!(old_rx.try_recv(), Ok(ToNode::Command { .. })));
+        assert!(r.send("new", launch("new", "s-1")).is_ok());
         assert!(r.send("new", list("new")).is_ok());
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));
         assert!(matches!(new_rx.try_recv(), Ok(ToNode::Command { .. })));

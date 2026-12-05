@@ -1139,6 +1139,142 @@ impl Supervisor {
         self.next_account = None;
     }
 
+    /// ADR-0154: the earlier conversation the next start continues (the tool's own id, which the caller checked against the kind's list
+    /// for the folder and against the node's agents); [`Self::forget_next_session`] after the start, whatever happened.
+    pub fn session_for_next_start(&mut self, session: String) {
+        self.next_session = Some(session);
+    }
+
+    pub fn forget_next_session(&mut self) {
+        self.next_session = None;
+    }
+
+    /// ADR-0154: whether `kind` can list its earlier conversations and continue one: its manifest has `[sessions]` and a `[resume]
+    /// argv`, and it runs in a terminal (a structured agent's sessions are its bridge's).
+    pub fn keeps_sessions(&self, kind: &str) -> bool {
+        self.kinds.get(kind).is_some_and(|k| {
+            let m = &k.manifest;
+            m.sessions.is_some()
+                && m.resume.as_ref().is_some_and(|r| !r.argv.is_empty())
+                && m.driver(&bridge_program()).is_none()
+        })
+    }
+
+    /// ADR-0154: where `kind`'s earlier conversations are for a start with the account `choice`: its `[sessions]` and `[reply]`, with
+    /// the glob expanded in the account's folder when the start would use one (no conversation crosses accounts), else in the kind's
+    /// own. `None`: the kind keeps none ([`Self::keeps_sessions`]), or this node has no home folder. Read-only: unlike a start, it
+    /// writes no account audit row and moves no account folder (the start that picks one still checks the account in full).
+    pub fn sessions_source(
+        &self,
+        kind: &str,
+        choice: &crate::accounts::AccountChoice,
+    ) -> Result<Option<crate::session_list::Owned>, SupervisorError> {
+        if !self.keeps_sessions(kind) {
+            return Ok(None);
+        }
+        let Some(m) = self.kinds.get(kind).map(|k| &k.manifest) else {
+            return Ok(None);
+        };
+        let Some(spec) = m.sessions.clone() else {
+            return Ok(None);
+        };
+        let account = self.sessions_account_root(kind, choice)?;
+        let Some(home) = crate::usage_files::home_dir() else {
+            return Ok(None);
+        };
+        let dir = account
+            .as_ref()
+            .map(|(_, root)| root.to_string_lossy().into_owned());
+        let Some(glob) = spec.expanded_glob(&home.to_string_lossy(), dir.as_deref()) else {
+            return Ok(None);
+        };
+        Ok(Some(crate::session_list::Owned {
+            spec,
+            reply: m.reply.clone(),
+            glob,
+            account: account.map(|(id, _)| id),
+        }))
+    }
+
+    /// ADR-0154: the account `choice` names for `kind` and its folder, as [`Self::account_launch`] resolves them but without its side
+    /// effects or its confinement check: `None` for the kind's own login, the same refusals for an account that is gone or a kind with
+    /// no account isolation.
+    fn sessions_account_root(
+        &self,
+        kind: &str,
+        choice: &crate::accounts::AccountChoice,
+    ) -> Result<Option<(String, PathBuf)>, SupervisorError> {
+        use crate::accounts::AccountChoice;
+        let refused = |reason| SupervisorError::AccountUnavailable(kind.to_string(), reason);
+        let gone = |c: &AccountChoice| match c {
+            AccountChoice::Recorded(_) => "removed",
+            _ => "missing",
+        };
+        let Some(store) = &self.accounts else {
+            return match choice {
+                AccountChoice::Kind | AccountChoice::Ordinary => Ok(None),
+                c => Err(refused(gone(c))),
+            };
+        };
+        let id = match choice {
+            AccountChoice::Ordinary => return Ok(None),
+            AccountChoice::Kind => match store.chosen(kind).map_err(|_| refused("unreadable"))? {
+                Some(a) => a.id,
+                None => return Ok(None),
+            },
+            AccountChoice::Requested(id) | AccountChoice::Recorded(id) => {
+                store
+                    .list()
+                    .map_err(|_| refused("unreadable"))?
+                    .into_iter()
+                    .find(|a| a.id == *id && a.kind == kind)
+                    .ok_or_else(|| refused(gone(choice)))?
+                    .id
+            }
+        };
+        let isolated = self
+            .kinds
+            .get(kind)
+            .and_then(|k| k.manifest.accounts.as_ref())
+            .is_some_and(|a| a.config_dir_env.is_some());
+        if !isolated {
+            return Err(refused("no_isolation"));
+        }
+        let root = store.ready_root(&id).ok_or_else(|| refused("missing"))?;
+        Ok(Some((id, root)))
+    }
+
+    /// ADR-0154: the conversations the node's terminal agents have now, `(agent, session)`.
+    pub fn running_sessions(&self) -> Vec<(String, String)> {
+        self.agents
+            .iter()
+            .filter_map(|(id, e)| Some((id.as_str().to_string(), e.agent.session.clone()?)))
+            .collect()
+    }
+
+    /// ADR-0154: the command that continues `session` for `kind`: its `[resume] argv` with the id, only for an id that may go on a
+    /// command line.
+    pub(super) fn picked_session_argv(&self, kind: &str, session: &str) -> Option<Vec<String>> {
+        if !self.keeps_sessions(kind) || !crate::session_files::argv_safe(session) {
+            return None;
+        }
+        let r = self.kinds.get(kind)?.manifest.resume.as_ref()?;
+        Some(
+            r.argv
+                .iter()
+                .map(|a| a.replace("{session_id}", session))
+                .collect(),
+        )
+    }
+
+    /// ADR-0154 (`[sessions] launch_args`): whether a continued conversation keeps the start's launch options and settings.
+    pub(super) fn picked_session_keeps_options(&self, kind: &str) -> bool {
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.manifest.sessions.as_ref())
+            .is_some_and(|s| s.launch_args)
+    }
+
     /// ADR-0134 decision 5 (M3.10): an agent brought back from the session ledger keeps the account its run started with.
     pub(super) fn recall_account(&self, id: &AgentId, account: &str) {
         self.note_account(id, Some(account));

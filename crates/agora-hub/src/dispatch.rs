@@ -126,6 +126,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // t-606: signing an agent in acts for the account on the whole machine: the owner's, said outright.
             && (!matches!(c, C::AgentSignIn(_) | C::AgentDefaultLogin(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0154: a kind's earlier conversations (their titles are conversation content) are the unscoped owner's.
+            && (!matches!(c, C::AgentSessions(_)) || (who.role == Role::Owner && who.projects.is_none()))
+            // ADR-0154: so is a start that picked one (a member's scope clears the id too; said here outright).
+            && (!matches!(c, C::AgentLaunch(a) if !a.resume_session_id.is_empty())
+                || (who.role == Role::Owner && who.projects.is_none()))
             && (!matches!(c, C::AgentPackageList(_) | C::AgentInstallPlan(_) | C::AgentInstall(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
             // ADR-0019 Amendment A: replacing a machine's program (the one that enforces every limit) is the unscoped owner's, said
@@ -568,6 +573,69 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// ADR-0154: a kind's earlier conversations go to a machine only from the unscoped owner; never from a member or viewer, nor from
+    /// an owner's device limited to projects, whatever their scope says.
+    #[test]
+    fn a_kinds_earlier_conversations_are_the_unscoped_owners_alone() {
+        let request = CommandRequest {
+            command: Some(C::AgentSessions(v1::AgentSessions {
+                kind: "claude-code".into(),
+                path: "/w".into(),
+                ..Default::default()
+            })),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let mut owner = who(Role::Owner);
+        owner.projects = None;
+        assert_eq!(route(&owner, None, &request), Route::Forward);
+        let scoped_owner = Access {
+            projects: Some(["n/p".to_string()].into()),
+            ..who(Role::Owner)
+        };
+        assert!(matches!(
+            route(&scoped_owner, None, &request),
+            Route::Forbidden { .. }
+        ));
+        for role in [Role::Member, Role::Viewer] {
+            for projects in [None, Some(["n/p".to_string()].into())] {
+                let other = Access {
+                    projects,
+                    ..who(role)
+                };
+                assert!(
+                    matches!(route(&other, None, &request), Route::Forbidden { .. }),
+                    "{role:?}"
+                );
+            }
+        }
+        // A start that picked one: the unscoped owner's alone; one that picked none is unchanged.
+        let launch = |session: &str| CommandRequest {
+            command: Some(C::AgentLaunch(v1::AgentLaunch {
+                kind: "claude-code".into(),
+                path: "/w".into(),
+                resume_session_id: session.into(),
+                ..Default::default()
+            })),
+            target_node: "n".into(),
+            ..Default::default()
+        };
+        let picked = launch("0f3c2a9e-1b2d-4c5e-8f00-123456789abc");
+        assert_eq!(route(&owner, None, &picked), Route::Forward);
+        assert_eq!(route(&owner, None, &launch("")), Route::Forward);
+        let member = Access {
+            projects: None,
+            ..who(Role::Member)
+        };
+        for access in [&scoped_owner, &member] {
+            assert!(matches!(
+                route(access, None, &picked),
+                Route::Forbidden { .. }
+            ));
+        }
+        assert_eq!(route(&member, None, &launch("")), Route::Forward);
     }
 
     #[test]

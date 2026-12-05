@@ -692,6 +692,7 @@ mod adapter_option_tests {
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -836,6 +837,7 @@ mod adapter_option_tests {
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -1057,6 +1059,7 @@ mod adapter_option_tests {
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -1127,6 +1130,7 @@ mod adapter_option_tests {
         let id = AgentId::new("agent-1");
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "acp".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),
@@ -2137,6 +2141,7 @@ mod adapter_take_up_skills {
         }));
         sup.restore(Restore {
             account: None,
+            picked: false,
             id: id.clone(),
             kind: "oc".into(),
             project: agora_core::ProjectId::new(None, &"a".repeat(40)).unwrap(),

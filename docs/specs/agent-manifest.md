@@ -620,7 +620,8 @@ is one file the glob matches (`*` within one path component), one JSON object pe
 
 The node reads only the head of each file (64 KiB), newest file first: the first whole line that `select` names (any line when unset)
 and that has a string at `id` and at `cwd` names the session and the folder it ran in. Only a session whose `cwd` is the chosen folder
-(compared as written, then with links resolved) and whose id passes the command line check below is listed. `time` (optional) is that
+(as written, or the chosen folder with its links resolved; the `cwd` a file records is never resolved) and whose id passes the command
+line check below is listed. `time` (optional) is that
 line's RFC 3339 start. With `title = true` (needs `[reply]`), the first message of the person's in the head, by the `[reply]` rules,
 is the title, with control characters and runs of white space made one space and cut to 80 characters; a message that then starts with
 one of `title_skip` (at most 4, each at most 64 bytes) is text the tool wrote in the person's role, and the next one is looked for.

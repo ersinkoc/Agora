@@ -228,17 +228,26 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             Err(Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", "grants.local"))
         }
         Cmd::AgentKinds(_) => {
-            let kinds = ctx
-                .sup()
-                .kinds()
+            // ADR-0154: the kinds whose earlier conversations this node lists and continues (read under the same lock as the kinds).
+            let (kinds, keeps): (Vec<_>, std::collections::HashSet<String>) = {
+                let sup = ctx.sup();
+                let kinds = sup.kinds();
+                let keeps = kinds
+                    .iter()
+                    .filter(|k| sup.keeps_sessions(&k.kind))
+                    .map(|k| k.kind.clone())
+                    .collect();
+                (kinds, keeps)
+            };
+            let kinds = kinds
                 .into_iter()
                 .map(|k| v1::AgentKind {
                     // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
                     accounts: k.accounts,
                     // ADR-0150: the kind's manifest says how to read its replies.
                     last_reply: k.last_reply,
-                    // ADR-0154: said once this node answers `AgentSessions` (the node's next step).
-                    sessions: false,
+                    // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
+                    sessions: keeps.contains(&k.kind),
                     provider: k.provider,
                     kind: k.kind,
                     display_name: k.display_name,
@@ -474,6 +483,14 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::AgentAccounts(q) => Ok(v1::CommandOk {
             result: Some(Ok_::AgentAccounts(agent_accounts(ctx, &q.kind)?)),
         }),
+        // ADR-0154: a kind's earlier conversations in a folder, only at the owner's signature, verified here and nowhere else (so the
+        // local socket is held to it too, and a routed one spends its nonce once).
+        Cmd::AgentSessions(q) => {
+            super::sessions::grants(ctx)?.sessions_action(q, crate::grants::now_ms())?;
+            Ok(v1::CommandOk {
+                result: Some(Ok_::AgentSessions(super::sessions::agent_sessions(ctx, q)?)),
+            })
+        }
         // ADR-0150: the agent's last reply, read from the session file its usage reader bound to the run (never the screen).
         Cmd::AgentLastReply(q) => {
             let files = ctx
@@ -542,6 +559,11 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             })
         }
         Cmd::AgentLaunch(a) => {
+            // ADR-0154 decision 3: a start that picked an earlier conversation, only at the owner's `directory-action-v6` signature,
+            // verified here and nowhere else (the local socket's unsigned path never takes one; a routed one spends its nonce once).
+            if !a.resume_session_id.is_empty() {
+                super::sessions::grants(ctx)?.directory_action(cmd, crate::grants::now_ms())?;
+            }
             let mut needs = None;
             match launch_in_folder(ctx, a, None, &mut needs) {
                 Ok(r) => Ok(v1::CommandOk {
@@ -1485,6 +1507,8 @@ pub(crate) fn resume_agent(
     let seed = ctx.chat.read_seed(&id, new_session);
     let restore = crate::supervisor::Restore {
         account: entry.account.clone(),
+        // ADR-0154: a picked conversation stays one; a resume on a new conversation is not.
+        picked: entry.picked && !new_session,
         id: id.clone(),
         kind: entry.kind.clone(),
         project,
@@ -2002,6 +2026,23 @@ pub(super) fn launch_in_folder(
     if a.separate_worktree && info.git_root.is_empty() {
         return Err(invalid("directory.git_root"));
     }
+    // ADR-0154: a picked earlier conversation must be in the kind's own list for this folder and account now (read off the
+    // supervisor's lock); never a new conversation instead.
+    // The start then uses the very account the conversation was found in, even if the kind's chosen account changes meanwhile.
+    let (picked, account) = if a.resume_session_id.is_empty() {
+        (None, account)
+    } else if a.separate_worktree {
+        return Err(sup_err(SupervisorError::SessionNotFound(a.kind.clone())));
+    } else {
+        let (found, frozen) = super::sessions::find_pick(
+            ctx,
+            &a.kind,
+            &account,
+            &a.resume_session_id,
+            Path::new(&info.path),
+        )?;
+        (Some(found), frozen)
+    };
     let mut bindings = ctx.directories.lock().unwrap_or_else(|e| e.into_inner());
     if !bindings.previous(&info).is_empty() && !a.accept_identity_change {
         return Err(invalid("directory.identity_changed"));
@@ -2019,6 +2060,11 @@ pub(super) fn launch_in_folder(
     bindings.confirm(&info)?;
     drop(bindings);
     let mut sup = ctx.sup();
+    // ADR-0154: and no agent of the node may hold it, checked under the lock the start is made under.
+    if let Some(found) = &picked {
+        super::sessions::refuse_held(ctx, &sup, found)?;
+        sup.session_for_next_start(found.id.clone());
+    }
     // t-606: a pending sign-in's start, signed in now, takes the id it had.
     if let Some(id) = reuse {
         sup.reuse_id_for_next_start(id.clone());
@@ -2045,6 +2091,7 @@ pub(super) fn launch_in_folder(
     );
     sup.forget_reused_id();
     sup.forget_next_account();
+    sup.forget_next_session();
     let id = started.map_err(|e| {
         // t-606: an ACP agent nobody signed in: the caller may keep this start for its sign-in.
         if let SupervisorError::SignInRequired { agent, methods, .. } = &e {
@@ -2071,6 +2118,10 @@ pub(super) fn launch_in_folder(
     // waited for here, off the supervisor's lock (never in the tick), at most `FIRST_REPORT_WAIT`.
     crate::supervisor::await_first_reports(&ctx.supervisor, &id).map_err(sup_err)?;
     if let Some(ev) = &ctx.events {
+        // ADR-0154: the entry the start's record makes in the session ledger is marked as picked in that same write.
+        if let (Some(_), Some(ledger)) = (&picked, &ctx.ledger) {
+            ledger.picked_at_start(id.as_str());
+        }
         let git_root = if a.separate_worktree {
             let root = req.worktree_root.join(&req.name);
             agora_platform::canonicalize_plain(&root)
@@ -2106,6 +2157,14 @@ pub(super) fn launch_in_folder(
         // ADR-0060: a session id the node chose at launch, recorded right after the start.
         if let Some(session) = &session {
             ev.session_reported(&id, session);
+        }
+    }
+    // ADR-0154: and again here, for a start recorded without it (the node's tick writes it too): the pick is in the session ledger
+    // before the start is answered, so a restart right after never replaces the conversation with a new one. As every ledger write,
+    // a failed one never stops the agent.
+    if picked.is_some() {
+        if let Some(ledger) = &ctx.ledger {
+            ledger.set_picked(id.as_str(), true, crate::grants::now_ms());
         }
     }
     ctx.wake_git();

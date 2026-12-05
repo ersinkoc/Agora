@@ -150,6 +150,7 @@ impl Env {
         fresh
             .restore(Restore {
                 account: account.map(str::to_string),
+                picked: false,
                 id: id.clone(),
                 kind: "k".into(),
                 project,

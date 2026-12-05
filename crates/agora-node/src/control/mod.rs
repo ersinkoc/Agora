@@ -45,6 +45,7 @@ mod bound_terminal;
 mod client;
 mod execute;
 mod server;
+mod sessions;
 mod sign_in;
 
 pub(crate) use actions::preview_changed;

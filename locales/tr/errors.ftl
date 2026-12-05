@@ -62,6 +62,9 @@ agent-sign_in_required = Bu ajanın başlayabilmesi için bu makinede oturum aç
     }
 # F2460 (mac/agent-40): needs a native read.
 agent-sign_in_confined = Bu ajanın başlayabilmesi için bu makinede oturum açılması gerekiyor ({ $methods }). Ajan bir tarayıcıyla oturum açıyor, ama bu makinede klasörüyle sınırlıyken tarayıcı açamıyor. Bu makinede bir terminalde ajanın kendi girişiyle, belgelerinin söylediği gibi oturum açın, sonra ajanı yeniden başlatın.
+# ADR-0154: needs a native read.
+agent-session_not_found = { $kind } ajanının o önceki konuşması artık makinede bu klasörde değil. Hiçbir şey başlatılmadı; yeniden seçin.
+agent-session_in_use = Bu makinedeki bir ajan ({ $agent_id }) o konuşmayı zaten tutuyor. Hiçbir şey başlatılmadı; bunun yerine o ajana gidin.
 agent-sign_in-not_pending = Bu makinede artık { $agent_id } olarak oturum açılmayı bekleyen bir şey yok: ajanı yeniden başlatın.
 agent-sign_in-method_unknown = { $agent_id } ajanı { $method_id } oturum açma yöntemini sunmuyor.
 agent-sign_in-approval_mismatch = { $agent_id } için seçilen { $method_id } oturum açma yöntemi bu makinenin sunduğu yöntem değil, bu yüzden hiçbir şey çalıştırılmadı. Yeniden seçin.

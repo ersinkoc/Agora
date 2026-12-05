@@ -385,6 +385,7 @@ impl Supervisor {
             });
             entry.fresh_next = quick
                 && !status.success()
+                && !entry.picked
                 && self
                     .kinds
                     .get(&entry.agent.kind)
@@ -879,6 +880,8 @@ impl Supervisor {
                 prompts_typing: 0,
                 native_since: None,
                 fresh_next: false,
+                // ADR-0154: a picked conversation stays one, so its resume never falls back to a new conversation.
+                picked: r.picked,
                 // ADR-0060: no launch option comes back with a resume.
                 launch: LaunchChoice::default(),
             },

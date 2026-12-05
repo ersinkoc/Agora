@@ -62,6 +62,8 @@ agent-sign_in_required = This agent needs signing in on this machine before it c
        *[other] Sign in with the agent's own login on this machine, as its documentation says, then start it again.
     }
 agent-sign_in_confined = This agent needs signing in on this machine before it can start ({ $methods }). It signs in through a browser, which it cannot open on this machine while it is confined to its folder. Sign it in with the agent's own login in a terminal on this machine, as its documentation says, then start it again.
+agent-session_not_found = That earlier conversation of { $kind } is no longer in this folder on the machine. Nothing was started; choose again.
+agent-session_in_use = An agent on this machine ({ $agent_id }) already has that conversation. Nothing was started; go to that agent instead.
 agent-sign_in-not_pending = Nothing waits to be signed in as { $agent_id } on this machine any more: start the agent again.
 agent-sign_in-method_unknown = Agent { $agent_id } offers no sign-in method { $method_id }.
 agent-sign_in-approval_mismatch = Sign-in method { $method_id } for { $agent_id } is not the one this machine offered, so nothing was run. Choose it again.

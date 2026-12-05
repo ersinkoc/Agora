@@ -367,6 +367,7 @@ fn an_interrupted_agent_the_supervisor_holds_again_is_listed_in_agents_only() {
         .unwrap()
         .restore(agora_node::supervisor::Restore {
             account: None,
+            picked: false,
             id: agora_core::AgentId::new(plain.clone()),
             kind: entry.kind.clone(),
             project: agora_core::ProjectId::portable("00000000-0000-4000-8000-000000000001")

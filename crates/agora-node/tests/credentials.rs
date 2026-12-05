@@ -278,6 +278,7 @@ fn a_resumed_agent_gets_its_secret_again() {
     let mut sup = s.supervisor(policy, kinds);
     sup.restore(Restore {
         account: None,
+        picked: false,
         id: id.clone(),
         kind: "crr".into(),
         project,
@@ -298,6 +299,7 @@ fn a_resumed_agent_gets_its_secret_again() {
     let project = agora_node::git::discover_checkout(&s.repo).unwrap().project;
     sup.restore(Restore {
         account: None,
+        picked: false,
         id: id.clone(),
         kind: "crr".into(),
         project,
