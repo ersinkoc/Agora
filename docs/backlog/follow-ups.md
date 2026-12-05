@@ -264,16 +264,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
 
-- **ADR-0118 step 4/5: Codex's hooks, and hooks on Windows.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
-  (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
-  `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
-  tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
-  agent its hooks file read only (decision 8). Codex was checked with a login on Linux (2026-12-04,
-  [the note](../reviews/2026-12-04-codex-hooks-real-login.md)): `-c 'hooks.<Event>=[…]'` hooks run once the person trusts them in
-  Codex's "Hooks need review" dialog, which is asked once per machine while the command line is the same for every agent;
-  `PermissionRequest` says blocked, `Stop` and `Interrupt` idle, `SessionStart` comes only with the first prompt. What remains is a
-  `codex.toml` `[hooks]` section in that format, and the decision in [decisions.md](decisions.md) ("Codex's hooks: one review per
-  machine"). Not checked: macOS, Windows, `PostToolUse`.
+- **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
+  ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
+  machine; ADR-0118 step 6). On Windows no hooks are given, for any agent, confined or not, until a check of how each tool runs a hook
+  command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Not checked for Codex: a run with a login on
+  macOS, `PostToolUse` with a login, and Windows.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.

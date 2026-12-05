@@ -457,44 +457,98 @@ pub fn claude_settings(
     serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap_or_default()
 }
 
-fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
-    let quote = |w: &str| sh_quote(w);
-    let mut events: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
+/// ADR-0118 decision 9: the report command one `[[hooks.event]]` runs, every word quoted for a POSIX shell. It holds no socket, token or
+/// agent id (those come from the environment), so it is the same for every agent of a kind.
+fn hook_command(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    agora: &Path,
+) -> String {
+    let state = match e.state {
+        crate::manifest::HookState::Working => "working",
+        crate::manifest::HookState::Blocked => "blocked",
+        crate::manifest::HookState::Idle => "idle",
+        crate::manifest::HookState::Done => "done",
+    };
+    let mut words = vec![
+        sh_quote(&agora.to_string_lossy()),
+        "agent".into(),
+        "report".into(),
+        "--state".into(),
+        state.into(),
+        "--event".into(),
+        sh_quote(&e.name),
+    ];
+    if let Some(path) = &spec.session {
+        words.extend(["--session-from".to_string(), sh_quote(path)]);
+    }
+    words.join(" ")
+}
+
+/// The manifest's events grouped by name, in the order each name first appears; events of one name keep the manifest's order.
+fn events_by_name(
+    spec: &crate::manifest::HooksSpec,
+) -> Vec<(&str, Vec<&crate::manifest::HookEvent>)> {
+    let mut events: Vec<(&str, Vec<&crate::manifest::HookEvent>)> = Vec::new();
     for e in &spec.event {
-        let state = match e.state {
-            crate::manifest::HookState::Working => "working",
-            crate::manifest::HookState::Blocked => "blocked",
-            crate::manifest::HookState::Idle => "idle",
-            crate::manifest::HookState::Done => "done",
-        };
-        let mut words = vec![
-            quote(&agora.to_string_lossy()),
-            "agent".into(),
-            "report".into(),
-            "--state".into(),
-            state.into(),
-            "--event".into(),
-            quote(&e.name),
-        ];
-        if let Some(path) = &spec.session {
-            words.extend(["--session-from".to_string(), quote(path)]);
-        }
-        let hook = json!({"type": "command", "command": words.join(" "), "timeout": 5});
-        let mut entry = serde_json::Map::new();
-        if let Some(m) = &e.matcher {
-            entry.insert("matcher".into(), json!(m));
-        }
-        entry.insert("hooks".into(), json!([hook]));
         match events.iter_mut().find(|(n, _)| *n == e.name) {
-            Some((_, list)) => list.push(serde_json::Value::Object(entry)),
-            None => events.push((e.name.clone(), vec![serde_json::Value::Object(entry)])),
+            Some((_, list)) => list.push(e),
+            None => events.push((e.name.as_str(), vec![e])),
         }
     }
-    let hooks: serde_json::Map<String, serde_json::Value> = events
+    events
+}
+
+fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
+    let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
         .into_iter()
-        .map(|(n, list)| (n, serde_json::Value::Array(list)))
+        .map(|(name, list)| {
+            let list = list
+                .into_iter()
+                .map(|e| {
+                    let hook = json!({"type": "command", "command": hook_command(spec, e, agora), "timeout": 5});
+                    let mut entry = serde_json::Map::new();
+                    if let Some(m) = &e.matcher {
+                        entry.insert("matcher".into(), json!(m));
+                    }
+                    entry.insert("hooks".into(), json!([hook]));
+                    serde_json::Value::Object(entry)
+                })
+                .collect();
+            (name.to_string(), serde_json::Value::Array(list))
+        })
         .collect();
     serde_json::Value::Object(hooks)
+}
+
+/// ADR-0118 step 4 (t-2321): the hooks of `format = "codex_config_flags"`, given as `-c hooks.<Event>=[…]` arguments and no file
+/// (checked on codex-cli 0.172.0 and 0.174.0: `matcher` and `command` are strings, `timeout` is whole seconds). Each runs the same
+/// report command as [`claude_settings_json`]'s, so the arguments are the same for every agent: Codex asks the person to review them
+/// once per machine, and again only when the node's program path changes.
+pub fn codex_config_flags(spec: &crate::manifest::HooksSpec, agora: &Path) -> Vec<String> {
+    events_by_name(spec)
+        .into_iter()
+        .flat_map(|(name, list)| {
+            let groups: Vec<String> = list
+                .into_iter()
+                .map(|e| {
+                    let matcher = e
+                        .matcher
+                        .as_deref()
+                        .map(|m| format!("matcher={},", toml_string(m)))
+                        .unwrap_or_default();
+                    format!(
+                        "{{{matcher}hooks=[{{type=\"command\",command={},timeout=5}}]}}",
+                        toml_string(&hook_command(spec, e, agora))
+                    )
+                })
+                .collect();
+            [
+                "-c".to_string(),
+                format!("hooks.{name}=[{}]", groups.join(",")),
+            ]
+        })
+        .collect()
 }
 
 /// `s` as a TOML basic string, quotes included.

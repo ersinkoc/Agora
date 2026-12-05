@@ -392,3 +392,73 @@ fn a_status_line_report_needs_its_runs_token_and_its_own_rate_and_names_the_kind
     );
     sup.stop(&id).unwrap();
 }
+
+/// t-2321 (ADR-0118 step 4): a kind whose hooks are arguments (`codex_config_flags`) is started with one `-c hooks.<Event>=[…]` per
+/// event, each running the node's program with the same words for every agent, and no hooks file is written for it. A kind with a
+/// file format still gets its file (the control).
+#[test]
+fn hooks_given_as_arguments_reach_the_launch_and_write_no_file() {
+    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX {
+        return;
+    }
+    let e = env("argshooks");
+    let mut sup = supervisor(&e);
+    let root = e.dir.join("hooks");
+    sup.set_hooks_root(root.clone());
+    let out = e.dir.join("args");
+    sup.register(
+        Manifest::parse(&format!(
+            "kind = \"codexy\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 19\n[process]\n\
+             launch = [\"sh\", \"-c\", \"printf '%s\\\\n' \\\"$@\\\" > \\\"$0.$$.tmp\\\" && mv \\\"$0.$$.tmp\\\" \\\"$0\\\"; sleep 60\", \"{}\"]\n\
+             [hooks]\nformat = \"codex_config_flags\"\nsession = \"session_id\"\n\
+             [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+            out.display()
+        ))
+        .unwrap(),
+    );
+    sup.register(manifest("hooky", "true", true));
+    let a = sup
+        .start(&request(&e, "codexy", "a"), Instant::now())
+        .unwrap();
+    let until = Instant::now() + Duration::from_secs(20);
+    while !out.is_file() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let args = std::fs::read_to_string(&out).expect("the agent wrote its arguments");
+    let lines: Vec<&str> = args.lines().collect();
+    assert_eq!(lines.len(), 4, "{lines:?}");
+    assert_eq!((lines[0], lines[2]), ("-c", "-c"));
+    // The node's program, as the launch hook names it (the agent's worktree, then `agora`), and the same words otherwise.
+    let worktree = sup
+        .list()
+        .into_iter()
+        .find(|v| v.id == a)
+        .map(|v| v.worktree)
+        .unwrap();
+    let program = worktree.join("agora");
+    for (line, event, state) in [
+        (lines[1], "UserPromptSubmit", "working"),
+        (lines[3], "Stop", "idle"),
+    ] {
+        assert_eq!(
+            line,
+            format!(
+                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'{}' agent report --state {state} --event '{event}' --session-from 'session_id'\",timeout=5}}]}}]",
+                program.display()
+            )
+        );
+    }
+    assert!(sup.report_token(&a).is_some(), "its reports have a token");
+    assert!(
+        !root.join(format!("{}.json", a.as_str())).exists(),
+        "no hooks file for an argument format"
+    );
+    // The control: a file format still writes its file.
+    let b = sup
+        .start(&request(&e, "hooky", "b"), Instant::now())
+        .unwrap();
+    assert!(root.join(format!("{}.json", b.as_str())).is_file());
+    sup.stop(&a).unwrap();
+    sup.stop(&b).unwrap();
+}

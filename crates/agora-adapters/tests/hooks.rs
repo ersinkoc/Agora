@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use agora_adapters::inject::{claude_settings_json, hooks_args};
+use agora_adapters::inject::{claude_settings_json, codex_config_flags, hooks_args};
 use agora_adapters::Manifest;
 
 /// The events ADR-0118 decision 9 first named for Claude Code (the shipped manifest adds `PermissionRequest`, its 2026-11-30 amendment).
@@ -101,4 +101,81 @@ fn the_shipped_claude_code_manifest_reports_these_events() {
         hooks_args(h, Path::new("/run/a.json")).unwrap(),
         ["--settings", "/run/a.json"]
     );
+}
+
+/// t-2321: Codex's hooks as `-c hooks.<Event>=[…]` arguments, against a golden file (only added, never edited): one argument per event
+/// name in the manifest's order, a matcher only where one is given, every command the same report command as Claude Code's, quoted
+/// for a POSIX shell and then as a TOML string (a path with a quote and a backslash stays one word and one string).
+#[test]
+fn the_codex_arguments_match_their_golden_copy_and_quote_every_word() {
+    let text = MANIFEST
+        .replace("min_engine = 1", "min_engine = 19")
+        .replace(
+            "format = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]",
+            "format = \"codex_config_flags\"",
+        );
+    let m = Manifest::parse(&text).unwrap();
+    let h = m.hooks.as_ref().unwrap();
+    let args = codex_config_flags(h, Path::new("/opt/it's \"here\"\\/agora"));
+    let golden = include_str!("fixtures/hooks/codex_config_flags.txt").replace("\r\n", "\n");
+    assert_eq!(args.join("\n"), golden.trim_end());
+    assert_eq!(args.len(), 12);
+    assert!(args.iter().step_by(2).all(|a| a == "-c"));
+    // Each value is TOML that gives back the very command Claude Code's file holds.
+    let settings: serde_json::Value = serde_json::from_str(&claude_settings_json(
+        &Manifest::parse(MANIFEST).unwrap().hooks.unwrap(),
+        Path::new("/opt/it's \"here\"\\/agora"),
+    ))
+    .unwrap();
+    for pair in args.chunks(2) {
+        let (key, value) = pair[1].split_once('=').unwrap();
+        let event = key.strip_prefix("hooks.").unwrap();
+        let parsed: toml::Value = toml::from_str(&format!("v = {value}")).unwrap();
+        let list = parsed["v"].as_array().unwrap();
+        let want = settings["hooks"][event].as_array().unwrap();
+        assert_eq!(list.len(), want.len(), "{event}");
+        for (got, want) in list.iter().zip(want) {
+            assert_eq!(
+                got.get("matcher").and_then(|m| m.as_str()),
+                want.get("matcher").and_then(|m| m.as_str())
+            );
+            let hook = &got["hooks"][0];
+            assert_eq!(hook["type"].as_str(), Some("command"));
+            assert_eq!(
+                hook["command"].as_str(),
+                want["hooks"][0]["command"].as_str()
+            );
+            assert_eq!(hook["timeout"].as_integer(), Some(5));
+        }
+    }
+}
+
+/// The shipped Codex manifest (t-2321, ADR-0118 step 4) asks for each of these events, once, with the state it reports, no matcher,
+/// and no `SessionStart` (which Codex runs only beside the first prompt); its arguments are the same for any agent of the node.
+#[test]
+fn the_shipped_codex_manifest_reports_these_events() {
+    let m = Manifest::parse(include_str!("../../../manifests/agents/codex.toml")).unwrap();
+    let h = m.hooks.as_ref().expect("codex has [hooks]");
+    assert!(h.flag.is_empty());
+    let agora = Path::new("/usr/local/bin/agora");
+    let args = codex_config_flags(h, agora);
+    let want = [
+        ("UserPromptSubmit", "working"),
+        ("PreToolUse", "working"),
+        ("PermissionRequest", "blocked"),
+        ("PostToolUse", "working"),
+        ("Stop", "idle"),
+        ("Interrupt", "idle"),
+    ];
+    assert_eq!(args.len(), want.len() * 2, "{args:?}");
+    for (pair, (event, state)) in args.chunks(2).zip(want) {
+        assert_eq!(pair[0], "-c");
+        assert_eq!(
+            pair[1],
+            format!(
+                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'/usr/local/bin/agora' agent report --state {state} --event '{event}' --session-from 'session_id'\",timeout=5}}]}}]"
+            )
+        );
+    }
+    assert_eq!(codex_config_flags(h, agora), args, "the same every time");
 }

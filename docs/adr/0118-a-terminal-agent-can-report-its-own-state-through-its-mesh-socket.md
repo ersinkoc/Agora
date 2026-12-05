@@ -185,8 +185,8 @@ Constraints:
      meets "Hooks need review" at its first start only. The trust is kept in the person's config, by event, position and content, so
      a command line that is the same for every agent is reviewed once per machine. The events run with `session_id` on standard
      input. `PermissionRequest` comes as the question appears; a refused question runs `Interrupt` instead of `Stop`; `SessionStart`
-     waits for the first prompt. `notify` also runs for Codex's own title request, under another thread id. Shipping still waits
-     on the open question below.
+     waits for the first prompt. `notify` also runs for Codex's own title request, under another thread id. The maintainer decided
+     on 2026-12-05 (`docs/backlog/decisions.md`, ae84844fa) that Codex's hooks ship with one review per machine; built as step 6 below.
    - WrongStack ships no hooks (none known); it has an ACP kind.
 
 10. **Schema and protocol: no change to `schema/`.** `AgentStateChanged.reported = true` already means the agent reported the state;
@@ -250,7 +250,8 @@ The maintainer resolved these questions on 2026-11-27.
 - Use `idle` for the ordinary Claude Code end of turn and five seconds as the initial trust window.
 - Enable reporting for verified, configured hooks with the node policy opt-out in decision 2.
 - Keep the existing client source label. Test same-state events at the node and hub before considering a second notifier filter.
-- Keep Codex hooks disabled while their startup waits at the review dialog.
+- Keep Codex hooks disabled while their startup waits at the review dialog. (Resolved 2026-12-05: the review is asked once per
+  machine, so they ship; see step 6.)
 - Keep the session mismatch check through `/clear` and the holder reattachment checks in decision 2.
 
 ## Status of the build
@@ -316,3 +317,16 @@ The maintainer resolved these questions on 2026-11-27.
    (the real `agora agent report`), `crates/agora/tests/hold_node.rs` `a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not`,
    and `agora-platform`'s `ancestry_tests`. macOS and Windows: `agora-platform` and `agora-fake-agent` pass clippy for both targets
    here (the node crate needs a C cross compiler for `ring`); the tests run in the pre-release CI.
+6. Step 5, Codex (t-2321, 2026-12-05, after the maintainer's decision "Codex hooks ship with one review per machine"). Manifest engine
+   19: `[hooks] format = "codex_config_flags"` has no `flag` and writes no file; `agora_adapters::inject::codex_config_flags` gives one
+   `-c` `hooks.<Event>=[{matcher=…, hooks=[{type="command", command=…, timeout=5}]}]` per event name, each command the same report
+   command as Claude Code's (golden file `crates/agora-adapters/tests/fixtures/hooks/codex_config_flags.txt`). The keys were read on
+   codex-cli 0.174.0 on macOS with a scratch `CODEX_HOME` (`timeout` is whole seconds; a string there fails to load). `codex.toml`
+   reports `UserPromptSubmit`, `PreToolUse` and `PostToolUse` as working, `PermissionRequest` as blocked, `Stop` and `Interrupt` as idle,
+   with `session = "session_id"`; it leaves out `SessionStart` (it comes only beside the first prompt) and `notify` (it also runs for
+   Codex's own title request). The arguments hold no socket, token or agent id, so Codex asks "Hooks need review" once per machine, and
+   again only when the node's program path changes; its review screens read blocked, and "Continue without trusting" runs no hook and
+   leaves the agent on its screen rules. A confined agent gets the node's program (no file to grant). Windows gives no hooks
+   (`HOOK_COMMANDS_POSIX`). Test: `crates/agora-node/tests/self_report.rs`
+   `hooks_given_as_arguments_reach_the_launch_and_write_no_file`, `crates/agora-adapters/tests/hooks.rs`. Not checked: Codex on
+   macOS with a login, `PostToolUse` with a login, Windows.

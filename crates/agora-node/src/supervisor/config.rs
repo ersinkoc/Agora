@@ -55,6 +55,18 @@ impl Supervisor {
         ) else {
             return Ok((Vec::new(), Vec::new()));
         };
+        // t-2321: hooks given as arguments (Codex's `-c hooks.<Event>=[…]`) need no file; a confined agent runs the node's program.
+        if let Some(h) = hooks
+            .filter(|h| agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()))
+        {
+            let args = match h.format.as_str() {
+                "codex_config_flags" => {
+                    agora_adapters::inject::codex_config_flags(h, &endpoint.command)
+                }
+                _ => return Ok((Vec::new(), Vec::new())),
+            };
+            return Ok((args, vec![endpoint.command.clone()]));
+        }
         let format = hooks.map_or_else(
             || status.as_ref().map(|(s, _)| s.format.as_str()),
             |h| Some(h.format.as_str()),

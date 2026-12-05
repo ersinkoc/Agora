@@ -15,7 +15,8 @@ use serde::Deserialize;
 /// 16: `[reply] person_origin` and `person_skip_flags`, for tools that write their own notices as the person's (ADR-0150).
 /// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
 /// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
-pub const ENGINE_VERSION: u32 = 18;
+/// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
+pub const ENGINE_VERSION: u32 = 19;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -755,6 +756,8 @@ pub struct StatusWindow {
 
 /// ADR-0118 decision 8: the writers of a hooks file, one per configuration shape.
 pub const HOOK_FORMATS: &[&str] = &["claude_settings_json"];
+/// ADR-0118 step 4 (t-2321): the hook formats given as launch arguments, with no file and no `flag` (`min_engine` 19).
+pub const HOOK_FLAG_FORMATS: &[&str] = &["codex_config_flags"];
 /// The most `[[hooks.event]]` entries, and the longest event name, matcher or session path.
 pub const MAX_HOOK_EVENTS: usize = 16;
 pub const MAX_HOOK_TEXT: usize = 64;
@@ -763,9 +766,10 @@ pub const MAX_HOOK_TEXT: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HooksSpec {
-    /// The writer of the per-run hooks file ([`HOOK_FORMATS`]).
+    /// The writer of the per-run hooks file ([`HOOK_FORMATS`]), or the arguments that carry the hooks ([`HOOK_FLAG_FORMATS`]).
     pub format: String,
-    /// Added to the launch command; holds `{hooks_file}`.
+    /// Added to the launch command; holds `{hooks_file}`. Empty for a format of [`HOOK_FLAG_FORMATS`].
+    #[serde(default)]
     pub flag: Vec<String>,
     /// A dotted path in the hook's standard input JSON that holds the session id.
     pub session: Option<String>,
@@ -1596,7 +1600,8 @@ impl Manifest {
         Ok(())
     }
 
-    /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}`, `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
+    /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}` (none for a format of [`HOOK_FLAG_FORMATS`], which needs
+    /// engine 19), `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
     /// events; event names of `A-Za-z0-9_` and a session path of `A-Za-z0-9_.` (they go into a shell command, quoted, and stay plain
     /// words on any shell), and matchers of printable characters (they go into JSON only), each at most [`MAX_HOOK_TEXT`].
     fn validate_hooks(&self) -> Result<(), ManifestError> {
@@ -1615,10 +1620,16 @@ impl Manifest {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
         };
         let at = |f: &str| invalid(format!("hooks.{f}"));
-        if !HOOK_FORMATS.contains(&h.format.as_str()) {
+        if HOOK_FLAG_FORMATS.contains(&h.format.as_str()) {
+            if self.min_engine < 19 {
+                return Err(at("min_engine"));
+            }
+            if !h.flag.is_empty() {
+                return Err(at("flag"));
+            }
+        } else if !HOOK_FORMATS.contains(&h.format.as_str()) {
             return Err(at("format"));
-        }
-        if !h.flag.iter().any(|a| a.contains("{hooks_file}"))
+        } else if !h.flag.iter().any(|a| a.contains("{hooks_file}"))
             || h.flag.iter().any(|a| a.contains('\0'))
         {
             return Err(at("flag"));
@@ -3849,6 +3860,41 @@ mod hooks_tests {
         }
         assert!(parse(&format!("{HOOKS}{}", STOP.repeat(14))).is_ok());
         assert!(parse(&HOOKS.replace("session = \"session_id\"\n", "trust_ms = 60000\n")).is_ok());
+    }
+
+    /// t-2321: a format given as arguments needs engine 19 and has no flag; a file format still needs `{hooks_file}`.
+    #[test]
+    fn hooks_given_as_arguments_need_engine_19_and_no_flag() {
+        let codex = "[hooks]\nformat = \"codex_config_flags\"\nsession = \"session_id\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+        let at = |engine: u32, tail: &str| {
+            Manifest::parse(&format!(
+                "{}{tail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let h = at(19, codex).unwrap().hooks.unwrap();
+        assert!(h.flag.is_empty());
+        assert!(
+            at(18, codex).is_err(),
+            "an engine-18 manifest cannot ask for it"
+        );
+        let with_flag = codex.replace(
+            "[hooks]\n",
+            "[hooks]\nflag = [\"--settings\", \"{hooks_file}\"]\n",
+        );
+        assert!(
+            at(19, &with_flag).is_err(),
+            "no flag for an argument format"
+        );
+        // A file format without a flag is still refused, now that `flag` may be left out.
+        assert!(at(
+            19,
+            &codex.replace("codex_config_flags", "claude_settings_json")
+        )
+        .is_err());
+        // A status line shares the hooks' one file, so it never goes with an argument format.
+        let status = "[status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n";
+        assert!(at(19, &format!("{codex}{status}")).is_err());
     }
 
     #[test]

@@ -82,5 +82,6 @@ the machine, folder and branch, and the agent's terminal or chat. On the left, t
 | `Every device registered on the hub is already trusted on this machine.` | This browser is trusted; choose the folder again. If the window still asks, reload it |
 | `Nothing was trusted: this is not an interactive terminal.` | Run it in a terminal you type in, not from a script or a pipe |
 | "Your role does not let you choose this folder. Ask the owner." | You are signed in as a team member; the owner gives you projects ([Work as a team](team.md)) |
+| A new Codex agent shows **Needs you** at once, with "Hooks need review" in its terminal | Agora gives Codex hooks that tell it the agent's state; each runs Agora's own program as `agent report`. Codex asks once on each machine (and again after Agora moved to another folder). Choose **Review hooks** to see them, then trust them. **Trust all and continue** also trusts any other new hook of yours. If you choose **Continue without trusting**, the agent works as before and Agora reads its state from the screen |
 | The agent starts and says it is not logged in | Sign in to the agent itself on that machine (its own login command), then start it again |
 | Anything else | `agora doctor` on the machine the agent runs on |
