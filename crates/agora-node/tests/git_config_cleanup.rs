@@ -151,6 +151,29 @@ impl Rig {
         }
     }
 
+    /// The launch file is removed by the thread that ends a launch that failed; its copies go with it, but not necessarily in one
+    /// directory operation. Wait for the folder to be empty without applying [`Self::files`]'s pairing check mid-cleanup (t-2868).
+    fn wait_empty(&self) {
+        let end = Instant::now() + Duration::from_secs(15);
+        loop {
+            let names = std::fs::read_dir(gitconfig::directory(&self.data()))
+                .map(|d| {
+                    d.filter_map(Result::ok)
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if names.is_empty() {
+                return;
+            }
+            assert!(
+                Instant::now() < end,
+                "launch files were not removed: {names:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// What the agent named `name` wrote to `gcg` in its worktree (one `$GIT_CONFIG_GLOBAL` per line), waiting for `lines` of it.
     fn seen(&self, sup: &mut Supervisor, name: &str, lines: usize) -> Vec<String> {
         let file = self.dir.join("worktrees").join(name).join("gcg");
@@ -315,7 +338,7 @@ fn a_start_that_fails_after_the_file_was_written_leaves_none() {
                 .any(|e| matches!(e, SupervisorEvent::Exited { .. }))
         });
     }
-    assert_eq!(rig.files(), Vec::<String>::new());
+    rig.wait_empty();
     // An adapter that ends before it answers.
     let mut sup = rig.supervisor(
         "[adapter]\ncommand = [\"/bin/sh\", \"-c\", \"exit 1\"]",
@@ -323,7 +346,7 @@ fn a_start_that_fails_after_the_file_was_written_leaves_none() {
         vec![],
     );
     assert!(sup.start(&rig.request("two"), Instant::now()).is_err());
-    assert_eq!(rig.files(), Vec::<String>::new());
+    rig.wait_empty();
 }
 
 fn fake_agent() -> PathBuf {
