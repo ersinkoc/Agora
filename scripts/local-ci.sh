@@ -13,6 +13,8 @@
 #
 # Environment: PW_DIR names a folder with node_modules/playwright-core (browser steps); CHROME a Chromium (default: Playwright's);
 # CARGO_TARGET_DIR as usual. Logs go to .temp_files/local-ci/<step>.log (ignored by git).
+# For the WebKit steps on Linux, use the same Playwright version as ci.yml and run
+# `"$PW_DIR/node_modules/.bin/playwright-core" install --with-deps webkit` before local-ci. Installing missing OS packages may need sudo.
 set -u
 root=$(git rev-parse --show-toplevel) || exit 2
 cd "$root" || exit 2
