@@ -1,1 +1,0 @@
-- Ctrl/Cmd-clicking a terminal link in the web or desktop window opens it locally without sending the click to the running program.

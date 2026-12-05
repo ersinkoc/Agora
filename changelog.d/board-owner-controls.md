@@ -1,1 +1,0 @@
-- The web board shows priority, labels, and recent task history. Owners can create, edit, order, and archive shared tasks, and can take back or reassign a task from its details.

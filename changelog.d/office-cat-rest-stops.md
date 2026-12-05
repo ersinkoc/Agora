@@ -1,1 +1,0 @@
-- The 3D Office cat stops to look around, naps on a cushion by the meeting room, and gets up when an agent comes near (ADR-0129).

@@ -1,1 +1,0 @@
-- Busy buildings in the 3D Office open additional garden courts, with an orchard, flowers and a fountain. Agents spread out across the paths and use a shared promenade to reach the lift (ADR-0129).

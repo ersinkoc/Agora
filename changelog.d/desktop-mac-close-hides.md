@@ -1,1 +1,0 @@
-- On a Mac, closing the desktop app's window (⌘W) hides it and the app runs on, with its notifications; the Dock icon shows it again and ⌘Q quits.

@@ -1,1 +1,0 @@
-- Copy last reply is available for Codex terminal agents. While a new reply is pending, the command leaves the previous answer out (ADR-0150).

@@ -1,1 +1,0 @@
-- Importing a colour file with separate light and dark colours (iTerm2's two sets, or Windows Terminal settings whose default profile names a dark and a light scheme) now fills both your light and dark themes, and Windows Terminal settings import the scheme your default profile uses rather than the first one.

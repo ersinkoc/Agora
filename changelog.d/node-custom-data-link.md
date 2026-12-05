@@ -1,1 +1,0 @@
-- An enrolled node started with `--data` now prints the hub link folder it will use. Set a separate `AGORA_HOME` to use a separate hub identity (t-2163).

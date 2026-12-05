@@ -1,1 +1,0 @@
-- The desktop app opens its window where and as large as it was left, maximized if it was; a place on a display that is gone opens it as before.

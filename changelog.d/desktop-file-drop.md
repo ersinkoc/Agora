@@ -1,1 +1,0 @@
-- In the desktop app, a file dropped on the terminal or the chat of an agent on this machine pastes its path, quoted for the shell, at the cursor (with no Enter); on another machine's pane it says why nothing was pasted.

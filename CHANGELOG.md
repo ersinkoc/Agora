@@ -6,6 +6,145 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.55
+
+- After a hub takeover, a machine that reconnects to the new hub keeps the old hub's certificate authority, so it can still tell the old
+  hub that it was replaced. Before, a second connection replaced the kept authority with the new one, and the old hub was never told
+  (t-2260).
+- Starting an agent in a folder can continue one of its earlier conversations there instead of a new one. The start window and the
+  terminal client list the agent's conversations in that folder, newest first, with the first message as a title. One already open in
+  Agora is marked, and the window offers to go to that agent instead (ADR-0154).
+- Ctrl/Cmd-clicking a terminal link in the web or desktop window opens it locally without sending the click to the running program.
+- An enrolled node started with `--data` now prints the hub link folder it will use. Set a separate `AGORA_HOME` to use a separate hub identity (t-2163).
+- Release expired Preview feedback and its typing reservation while it waits on a blocked terminal input queue.
+- Keep Preview feedback instructions and delivery receipts when switching between desktop and phone layouts in the same window, and show development setup when element selection is unavailable.
+- A new guide, "Teach your agents to work together", shares Agora's own skill `agora-mesh` with a project's agents from Settings >
+  Shared with agents. The skill teaches an agent the mesh tools: who is there, held files, the task board, handoffs, messages, and when
+  to stop for your decision (t-2102, ADR-0122).
+- A machine no longer stays shown offline, with messages and commands not reaching it, while its node is still connected: when a
+  machine's newer connection replaces an older one, the hub now ends the older one, so the node dials again.
+- macOS: an agent confined to its folder that needs signing in is offered only its terminal sign-in methods, since it cannot open a
+  browser there. When it has none, the start window says why, instead of waiting for a sign-in card that never comes (T16, t-606).
+- `sudo agora confinement enable-namespaces` refuses a program path that AppArmor would read as a pattern (`*`, `?`, `[ ]`, `{ }`, `@`), which would have given user namespaces to every matching program. It no longer replaces an AppArmor profile named `agora` that it did not write. `disable-namespaces` removes only the exact profile the command wrote. When AppArmor refuses a new profile, the previous one is put back, and no temporary file is left behind (ADR-0151, F2426, F2427).
+- On Windows, Claude Code's plan limits reach Agora through PowerShell also when the program's path holds a typographic apostrophe,
+  as in a user name like "O’Connor" (F2454).
+- Desktop app: a dropped file's path is now pasted in double quotes that sh, bash, zsh, fish and PowerShell all read as one word, so
+  names like `John’s file` work in every shell. A name with `$` or `!` is no longer pasted on macOS and Linux (F2425).
+- `agora doctor` says when a Linux machine does not tell the node it is shutting down (no logind, as in a container), so the node
+  cannot save its state ahead of a shutdown there (K19). It also gives the right sentence for `files.show_secret = true` and for an
+  agent's install folder it does not search, which it described as an unreadable agent description before.
+- Keep Preview feedback delivery status available when switching apps on the same device.
+- Desktop app: a dropped file whose name has a backslash (on macOS and Linux) or a typographic quote (on Windows) is no longer pasted
+  into a terminal. Such a name could run a command in fish or PowerShell once you pressed Enter (F2424).
+- macOS: no other program acts for a confined agent outside its sandbox any more. `open` (apps, files and URLs), the clipboard
+  (`pbcopy`, `pbpaste`) and Apple Events to other apps are refused to it. Copying from its terminal in the window still works (T16).
+- Granting permission for Preview feedback applies to the selected agent and leaves the next Send to explicit review.
+- On Linux, each confined agent gets a user and mount namespace of its own where the system allows it: a `/dev/shm` no other agent can read or replace, and, for an agent allowed to make terminals, a terminal space of its own instead of every terminal of the user. Ubuntu 24.04 and later restrict this to programs an AppArmor profile allows: `sudo agora confinement enable-namespaces` writes that one profile for Agora (`disable-namespaces` removes it). Elsewhere, and until then, confined agents start as before, and `agora doctor` says which applies and why (ADR-0151).
+- A member or viewer now sees the shared board of a project they hold on any machine, in the window and in the terminal client. A
+  task held by an agent on a machine they do not hold stays in progress and shows "An agent on another machine": its title and
+  status, never who holds it, where, or why it was given back (ADR-0049 Amendment B, t-945).
+- Preview selection omits hidden text in closed details and intercepts the full selection gesture before a cooperating app can activate it.
+- In the desktop app, a file dropped on the terminal or the chat of an agent on this machine pastes its path, quoted for the shell, at the cursor (with no Enter); on another machine's pane it says why nothing was pasted.
+- Select an element in a Preview app that enables the development inspector, review its context, and copy the exact feedback or send it to a chosen agent where run-bound delivery is available.
+- In the 3D Office, the garden lift brings a platform to agents before they board. The platform carries them between floors and a light marks its current landing (ADR-0129).
+- On Windows, Claude Code's plan limits (its 5-hour and 7-day windows) now show for agents that are not confined, as on Linux and
+  macOS: its status line is run in the shell Claude Code uses (Git Bash, else PowerShell), and your own status line still shows.
+- The 3D Office cat stops to look around, naps on a cushion by the meeting room, and gets up when an agent comes near (ADR-0129).
+- An agent can no longer add a subtask under a task the owner archived; it is unknown to the agent, as for a claim.
+- opencode (structured) agents get the skills shared with agents, as Claude Code agents already do: each agent reads them from a
+  folder of the machine's own that holds nothing else, a restart keeps what it was given, and a resume gets the current ones; a
+  restart of any agent now writes its skills folder again whole, so a file put in it since is gone (ADR-0122, M8.4).
+- Preview reuses a forward you already opened on the same machine and port, and asks you to choose again if the machine you selected goes offline (ADR-0152).
+- In the 3D Office, walkers follow marked one-way garden paths and leave room for one another at court entrances and on the shared promenade (ADR-0129).
+- A trackpad swipe over a terminal program that has the mouse on (tmux with its mouse on, vim with `mouse=a`, htop) now scrolls it by as many rows as the swipe covers; a slow swipe did nothing and a fast one moved only a few rows.
+- A shared board stays usable when an older hub left a damaged copy of it under another spelling of the project's address: that copy is left out and kept as it was.
+- The desktop app opens its window where and as large as it was left, maximized if it was; a place on a display that is gone opens it as before.
+- The terminal client's review of a long request no longer cuts off a wide character at the end of a row; every character is
+  shown before the review counts as read (F2419).
+- On a Mac, closing the desktop app's window (⌘W) hides it and the app runs on, with its notifications; the Dock icon shows it again and ⌘Q quits.
+- The desktop app's menu bar is in the system's language (English or Turkish), including the items macOS adds to it itself.
+- On Windows, `agora doctor` notes when the `pwsh` on your PATH is the Microsoft Store app: Windows runs it outside an agent's
+  terminal, so the terminal's memory and CPU limits do not reach it or what it starts.
+- Ending a pipe agent also ends its background jobs in groups of their own, when the agent did not end on its own request (F2453).
+- On a Mac the desktop app's menu has Settings… with ⌘, which opens the hub's Settings.
+- On a Mac the desktop app's menu bar follows the system's conventions: Show All and Bring All to Front are there, Close Window is listed once (in File), and Open in Safe Mode shows its shortcut ⌘⌥⇧S.
+- A shared board can no longer be made unavailable after the hub restarts by an agent with an unusual id: the board refuses an agent
+  whose id is over 256 bytes or contains a `/` or a control character (F2452).
+- Installing an agent no longer fails now and then on a busy machine with "the program could not be run": the installed program is no
+  longer held open by the machine's own process while other tasks start (F2451).
+- Security: a machine following a hub takeover no longer trusts certificates that were added to the new hub's record beside the one
+  the owner signed. Such a record is refused, and a machine that already pinned one trusts only the signed certificate (F2415).
+- A chat's message box stays inside its pane when the window holds many panes: a short pane leaves the Agent address card and the Enter hint out (the full-size view keeps both), and nothing in an agent pane draws over the pane below.
+- Preview keeps pending listings when another machine comes online, avoiding duplicate requests and Activity rows.
+- Open Preview from the workspace bar or phone Tools menu, then view an open preview, open a reported app, or enter a port manually.
+- Copy last reply finds the start of a long turn up to 64 MiB back in the session file, and reports that no reply is available when the turn began further back, rather than copying the agent's text without its start.
+- Busy buildings in the 3D Office open additional garden courts, with an orchard, flowers and a fountain. Agents spread out across the paths and use a shared promenade to reach the lift (ADR-0129).
+- `agora hub releases add` identifies failed agent-list downloads and shows the URL that failed.
+- Long approval requests in the terminal client open a scrollable review. A fresh confirmation follows once the full detail has been shown.
+- Copy last reply is available for Claude Code terminal agents. Claude Code's own notices, such as a background task finishing or a helper's report, no longer count as your message, so the reply copied is the whole answer to your last message (ADR-0150).
+- A temporary error fetching a release's agent list now leaves the hub release unkept so the operation can be retried. A missing list on an older release is still accepted (F2412).
+- A lease can no longer be taken on a Windows alias of a file name (a trailing dot or space, a `:` stream such as `a.rs::$DATA`,
+  or an 8.3 short name such as `LONGFI~1.TXT`), so two agents cannot hold one file under two spellings. Such a path is refused
+  as one that cannot be locked, on every machine; a real file whose name Windows reads two ways (`notes~2.md`, `12:00.log`) is
+  leased through its folder (t-581).
+- Security: the node no longer shows changes, status or diffs for a workspace whose checked-out submodule keeps its Git data
+  somewhere other than where Git puts it (a `.git` naming another folder, a `commondir`, or a linked ref). An agent could
+  otherwise make the changes view print another repository's commit, or the text of a file it cannot read. Normal submodules
+  show their commit changes as before (F2410).
+- Overlapping updates to the signed first-party agent list preserve the newest accepted list and its version record (F2411).
+- Copy last reply is available for Codex terminal agents. While a new reply is pending, the command leaves the previous answer out (ADR-0150).
+- Agora recognises Codex 0.174's framed input box after typing and submits a notice when it can confirm the whole line.
+- An approval with an “Allow always” label that is too long to show in full loses that option. The web and terminal clients explain that part of the request was shortened (K13).
+- Renaming an agent that needs you works again: its pencil opens the name field only on the card you pressed, and leaving the field unchanged no longer keeps the automatic name as your own.
+- The scripts' token rotation message explains which credentials stay valid and how to review and revoke machine certificates (F2408).
+- Idle-agent reminders carry the unread message count. Sender details stay in the agent's inbox (ADR-0147, F2407).
+- A node can continue reconnecting after takeover when it resends a byte-identical event already stored by the hub (ADR-0086, t-947).
+- A kind's install folder that is, holds or leads into Agora's own folders (its data, its protected folders, its control token) is no
+  longer searched for the agent's program on any system, and `agora doctor` says which folder is left out and why.
+- Activity records one approval decision when several windows answer the same request and one succeeds (K18, F2405).
+- Choosing an agent account at launch requires a device marked as the owner's own on that machine (ADR-0134, F2404).
+- A helper another machine started here, resumed after this machine restarted, is still held at the helper limit: it can no longer
+  ask to start helpers as if a person had started it.
+- A standby machine whose permission the owner withdrew no longer makes an empty standby copy at every retry, and when it holds no copy
+  it no longer says "The copy is kept".
+- Codex agents now start, resume and carry on with `--no-daemon`, so they never run inside Codex's shared background server, outside
+  the agent's own process group and the machine's confinement. Codex needs codex-cli 0.156.0 or newer; an older one refuses to start
+  (update it with `codex update`).
+- In the 3D Office, agents and the cat give one another room to pass. Agents spread out on the wider garden terrace and take turns at the lift and task board (ADR-0129).
+- `agora hub takeover --from-standby` no longer says a standby copy was caught up: the copy knows the hub's newest position only from
+  when it last connected, so it now says how many positions the copy at least lacked and how old that is. An unattended takeover
+  (`--yes`) goes ahead only with the new `--accept-unknown-lag`, which the takeover's audit records; `--max-behind-positions` only
+  refuses a copy known to lack more.
+- With a standby connected, sign-out and password changes wait up to two seconds for the standby to receive them.
+  New passkeys, device registrations and machine certificate changes trigger an immediate feed. (ADR-0086, F2402)
+- A node that followed a hub takeover now follows a later change of the new hub's address in its link folder at its next try,
+  without a restart.
+- A hub listening on a link-local IPv6 address with its interface (such as `[fe80::1%2]:7443`) is now reached by its own machine and
+  by the addresses of a hub record: the URL writes the interface as `%25` (RFC 6874), and the machine dials that very interface.
+- On a Mac, Command+Left and Command+Right in a terminal now go to the start and end of the line, and Command+Backspace clears the line, as in other Mac terminals.
+- A task's detail shows an emoji sequence (a family, a heart with its selector, a keycap) as one emoji in the window and the
+  terminal client, and the window shows a Windows line break as a line break. Other hidden characters, direction controls and
+  control characters in it are still shown as escapes or left out, as before.
+- Importing a colour file with separate light and dark colours (iTerm2's two sets, or Windows Terminal settings whose default profile names a dark and a light scheme) now fills both your light and dark themes, and Windows Terminal settings import the scheme your default profile uses rather than the first one.
+- In the start window, Browse on a machine that does not trust this browser yet now shows the same notice and the command that fixes
+  it as choosing a folder does, instead of "The folder could not be listed".
+- Shared task detail, history and review reports now respect member and viewer project grants. Members can give a task only to
+  an agent on a machine where they have a grant for that task's project (ADR-0049 Amendment B).
+- In the 3D Office, agents and the cat walk around furniture. The floors have standing desks, a more detailed coffee bar and meeting area, and a planted garden path (ADR-0129).
+- The terminal board can create shared tasks and take back assignments. It shows task history, priorities, and labels, and warns when only part of the board is visible.
+- With a standby machine, the owner's machines page now says how it follows ("Standby machine: up to date / behind since … / not
+  connected") and warns when no standby machine is up to date. Security changes (a revoked device or machine, a plugin's grant taken
+  back, an approval decision) are confirmed only once the standby holds them, and a machine's activity is acknowledged only once the
+  standby holds it, so a takeover from the standby loses none of them (ADR-0086 step 4).
+- The web board shows priority, labels, and recent task history. Owners can create, edit, order, and archive shared tasks, and can take back or reassign a task from its details.
+- Activity now lists an approval decided after its request from here had failed, or decided at the machine itself, as the person
+  whose device signed it, marked "late" or "from the machine"; hovering says the machine reported it (K18).
+- The hub refuses a flood of connections from one place: one address may have at most 32 connections still opening (an IPv6
+  address counts by its /64), and the rest are closed at once. Your own machine and any address that signed in during the last
+  24 hours are never held back, so a flood from elsewhere does not lock you out (K16).
+- A Codex agent shows as Needs you while Codex offers its own update at start, or while one hook's details from its "Hooks need
+  review" dialog are open; before, both read as idle (K23).
+
 ## 0.3.54
 
 - Machines skip 0.3.53: 0.3.54 carries a security fix for hubs after a takeover, where a client certificate chain through an intermediate could pass for one of the hub's own authority (t-1143).

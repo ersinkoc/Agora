@@ -1,1 +1,0 @@
-- Idle-agent reminders carry the unread message count. Sender details stay in the agent's inbox (ADR-0147, F2407).

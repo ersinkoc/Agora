@@ -1,1 +1,0 @@
-- Open Preview from the workspace bar or phone Tools menu, then view an open preview, open a reported app, or enter a port manually.

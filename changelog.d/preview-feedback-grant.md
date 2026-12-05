@@ -1,1 +1,0 @@
-- Granting permission for Preview feedback applies to the selected agent and leaves the next Send to explicit review.

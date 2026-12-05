@@ -1,1 +1,0 @@
-- Activity records one approval decision when several windows answer the same request and one succeeds (K18, F2405).

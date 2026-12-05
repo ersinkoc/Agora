@@ -1,1 +1,0 @@
-- Preview reuses a forward you already opened on the same machine and port, and asks you to choose again if the machine you selected goes offline (ADR-0152).

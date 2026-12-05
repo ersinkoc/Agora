@@ -1,1 +1,0 @@
-- The scripts' token rotation message explains which credentials stay valid and how to review and revoke machine certificates (F2408).

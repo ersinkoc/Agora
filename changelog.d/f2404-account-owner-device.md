@@ -1,1 +1,0 @@
-- Choosing an agent account at launch requires a device marked as the owner's own on that machine (ADR-0134, F2404).

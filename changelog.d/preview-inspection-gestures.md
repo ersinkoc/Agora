@@ -1,1 +1,0 @@
-- Preview selection omits hidden text in closed details and intercepts the full selection gesture before a cooperating app can activate it.

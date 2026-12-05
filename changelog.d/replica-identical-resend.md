@@ -1,1 +1,0 @@
-- A node can continue reconnecting after takeover when it resends a byte-identical event already stored by the hub (ADR-0086, t-947).
