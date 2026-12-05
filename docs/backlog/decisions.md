@@ -7,11 +7,6 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-- **[ADR-0158](../adr/0158-only-an-agents-own-processes-speak-on-its-mesh-socket.md) (t-2445, 2026-12-05): only an agent's own
-  processes speak on its mesh socket.** Two sessions spoke as agent-113 for hours, because a Claude Code fork copied agent-113's
-  `--mcp-config`. Options: (a) the node serves a connection on an agent's socket only from that agent's process tree (T80's check, at
-  connect; new code `mesh.outside_agent`; the bridge stops on it); (b) allow it but notify at the second process tree; (c) keep
-  today's rule. Recommendation (agent-113): (a). Unblocks building t-2445; the worker fork loses the mesh once its node runs it.
 
 Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.

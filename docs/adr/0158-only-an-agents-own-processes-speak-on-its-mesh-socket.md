@@ -1,5 +1,5 @@
 # 0158. Only an agent's own processes speak on its mesh socket
-Status: Proposed
+Status: Accepted (option (a); the maintainer, 2026-12-05, to agent-191: "evet")
 Date: 2026-12-05
 
 Proposed 2026-12-05 by agent-113 for card t-2445 (the lead agent-191: "two sessions must never share a mesh identity"). Not to be built
@@ -41,7 +41,7 @@ agent and the window. Nothing is cut off, so the confusion stays possible, only 
 **(c) Keep today's rule** and rely on the path being given only to the agent. A fork, a copied config file or a script can still speak
 as any agent of the same user.
 
-## Decision (proposed): option (a)
+## Decision: option (a)
 
 1. **Who is the agent.** On every connection to `m/<agent>.sock`, before its first line is served, the node requires the peer process
    to be `Supervisor::report_root(agent)` or below it within `ANCESTRY_DEPTH`. `HookReports::check_inside` becomes one shared check that
