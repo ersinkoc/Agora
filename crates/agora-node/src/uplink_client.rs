@@ -105,6 +105,8 @@ pub const POST_DEADLINE: Duration = Duration::from_secs(40);
 /// Events sent per step; the hub acknowledges after each batch.
 const BATCH: usize = 64;
 const TICK: Duration = Duration::from_millis(50);
+/// t-2416: how often a link looks whether this machine trusts another device, to judge a refused hub record again.
+const RETAKE_EVERY: Duration = Duration::from_secs(2);
 /// How often the node pings the hub. A healthy hub answers every `PING` with a `PONG`, so even a node with nothing to say hears
 /// from the hub at least this often, and neither side ever takes a quiet link for a dead one.
 pub const PING_EVERY: Duration = Duration::from_secs(10);
@@ -1367,6 +1369,18 @@ where
 
     let limit = live.deadline;
     let mut last_ping = tokio::time::Instant::now();
+    // t-2416: the trust files as they are before the hub's first offer, so a device trusted after it refused one gets that record
+    // judged again without a restart (`hub_record::Retake`). One look at a time; a look only reads three files' metadata.
+    let retake = Arc::new(std::sync::Mutex::new(crate::hub_record::Retake::default()));
+    let retaking = Arc::new(AtomicBool::new(false));
+    let mut last_retake = tokio::time::Instant::now();
+    if let (Some(place), Some(devices)) = (&record, &devices) {
+        let _ = retake.lock().unwrap_or_else(|e| e.into_inner()).look(
+            place,
+            devices,
+            crate::grants::now_ms(),
+        );
+    }
     // When the hub was last heard from: any frame counts, a `PONG` is only what an idle hub sends.
     let mut last_heard = tokio::time::Instant::now();
     let mut waited = Wake::now();
@@ -1386,6 +1400,35 @@ where
                 limit,
             )
             .await?;
+        }
+        if last_retake.elapsed() >= RETAKE_EVERY && !retaking.swap(true, Ordering::AcqRel) {
+            last_retake = tokio::time::Instant::now();
+            match (record.clone(), devices.clone()) {
+                (Some(place), Some(devices)) => {
+                    let (retake, retaking) = (Arc::clone(&retake), Arc::clone(&retaking));
+                    tokio::task::spawn_blocking(move || {
+                        // Cleared however the look ends (a panic too), so this link always looks again.
+                        struct Done(Arc<AtomicBool>);
+                        impl Drop for Done {
+                            fn drop(&mut self) {
+                                self.0.store(false, Ordering::Release);
+                            }
+                        }
+                        let _done = Done(retaking);
+                        let judged = retake.lock().unwrap_or_else(|e| e.into_inner()).look(
+                            &place,
+                            &devices,
+                            crate::grants::now_ms(),
+                        );
+                        if let Some(Ok(_)) = judged {
+                            crate::log_line!(
+                                "hub record: taken again after this machine trusted its signer"
+                            );
+                        }
+                    });
+                }
+                _ => retaking.store(false, Ordering::Release),
+            }
         }
         if last_ping.elapsed() >= live.ping_every {
             put(
@@ -4480,6 +4523,141 @@ mod tests {
         });
         let _ = std::fs::remove_dir_all(&dir);
         assert!(matches!(r, Ok(Err(LinkError::Silent))), "{r:?}");
+    }
+
+    /// t-2416: the hub offers its record, signed by a browser this machine does not trust yet, and the node refuses it. The owner then
+    /// trusts that browser (`agora node trust --from-hub`): the link takes the record within a few seconds, with no restart and no new
+    /// offer from the hub, and the refusal `agora status` and `agora doctor` read is gone.
+    #[test]
+    fn a_record_refused_for_its_signer_is_taken_on_the_same_link_once_its_device_is_trusted() {
+        use crate::hub_record::tests::{ca, key, record, sign};
+        use ring::signature::KeyPair;
+        let dir = std::env::temp_dir().join(format!("agora-link-{}-retake", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+        let tail = sink.next_seq();
+        let file = dir.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let devices = Arc::new(crate::device_trust::DeviceTrust::new("n1", &file));
+        let (pinned, browser) = (ca(), key());
+        let offered = sign(&browser, record(&pinned, 1, 1, ""), "web-browser");
+        let place = crate::hub_record::Place {
+            dir: dir.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (answer, taken) = rt.block_on(async {
+            let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+            let (answer_tx, answer_rx) = tokio::sync::oneshot::channel();
+            let hub_offer = offered.clone();
+            let hub = tokio::spawn(async move {
+                let mut c = ws::accept(hub_io).await.unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::HELLO);
+                let welcome = Welcome {
+                    chosen_generation: 1,
+                    ..Default::default()
+                };
+                c.send(&frame(
+                    STREAM_CONTROL,
+                    kinds::WELCOME,
+                    welcome.encode_to_vec(),
+                ))
+                .await
+                .unwrap();
+                assert_eq!(c.recv().await.unwrap().unwrap().kind, kinds::RESUME);
+                c.send(&frame(
+                    STREAM_CONTROL,
+                    kinds::RESUME_OK,
+                    ResumeOk { from_seq: tail }.encode_to_vec(),
+                ))
+                .await
+                .unwrap();
+                // One offer, as at a connection; never offered again on this link.
+                let req = CommandRequest {
+                    request_id: "offer-1".into(),
+                    command: Some(command_request::Command::HubRecordOffer(
+                        agora_protocol::v1::HubRecordOffer {
+                            record: Some(hub_offer),
+                        },
+                    )),
+                    ..Default::default()
+                };
+                c.send(&frame(STREAM_COMMANDS, 0, req.encode_to_vec()))
+                    .await
+                    .unwrap();
+                let mut answer_tx = Some(answer_tx);
+                while let Ok(Some(f)) = c.recv().await {
+                    if (f.stream_id, f.kind) == (STREAM_COMMANDS, 1) {
+                        let r = CommandResponse::decode(f.payload.as_slice()).unwrap();
+                        if let Some(tx) = answer_tx.take() {
+                            let _ = tx.send(r.result);
+                        }
+                    }
+                }
+            });
+            let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+            let stop = AtomicBool::new(false);
+            let none = AtomicBool::new(false);
+            let talk = converse(
+                conn,
+                &sink,
+                &stop,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                // A quiet hub: no ping and no silence deadline within the test (the record is taken within RETAKE_EVERY).
+                Liveness {
+                    ping_every: Duration::from_secs(3600),
+                    deadline: Duration::from_secs(30),
+                    suspended_after: Duration::from_secs(60),
+                    post_deadline: POST_DEADLINE,
+                },
+                Some(Arc::clone(&devices)),
+                &none,
+                None,
+                false,
+                Some(place),
+                None,
+            );
+            let owner = async {
+                let answer = answer_rx.await.unwrap();
+                // The refusal is answered and noted; then the owner trusts the browser as one of their own devices.
+                assert!(crate::hub_record::last_untrusted(&dir).is_some());
+                crate::device_trust::confirm(
+                    &file,
+                    "web-browser",
+                    browser.public_key().as_ref(),
+                    true,
+                )
+                .unwrap();
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+                while crate::hub_record::read(&dir).is_none()
+                    && tokio::time::Instant::now() < deadline
+                {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                stop.store(true, Ordering::Release);
+                (answer, crate::hub_record::read(&dir))
+            };
+            let (out, _) = tokio::join!(owner, talk);
+            hub.abort();
+            out
+        });
+        let untrusted = crate::hub_record::last_untrusted(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            matches!(&answer, Some(command_response::Result::Err(e)) if e.code == "hub.record_untrusted"),
+            "{answer:?}"
+        );
+        assert_eq!(taken, Some(offered), "taken on the same link, no new offer");
+        assert_eq!(untrusted, None);
     }
 
     /// How long [`SlowOnce`] holds its slow write: longer than [`SLOW_LIVE`]'s `suspended_after`, well within its send deadline

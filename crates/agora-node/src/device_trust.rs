@@ -418,6 +418,16 @@ fn now() -> u64 {
 /// while the trusted-devices file holds that id with that same key.
 pub const OWNERS_FILE: &str = "trusted-devices.owners";
 
+/// t-2416: every file that decides whether a device may sign a hub record here ([`DeviceTrust::owner_signer`]): the trusted-devices file,
+/// its owners file and the revocations beside it.
+pub(crate) fn trust_files(file: &Path) -> [std::path::PathBuf; 3] {
+    [
+        file.to_path_buf(),
+        owners_path(file),
+        file.with_file_name(REVOCATIONS_FILE),
+    ]
+}
+
 fn owners_path(file: &Path) -> std::path::PathBuf {
     let name = file
         .file_name()

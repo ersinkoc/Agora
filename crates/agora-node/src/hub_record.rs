@@ -38,6 +38,9 @@ pub const REFUSED_FILE: &str = "hub-record-refused";
 /// shape: kept apart from [`REFUSED_FILE`] (it comes back at every connection and must not hide a conflict) and removed when a record
 /// is taken, so `agora status` and `agora doctor` can say this machine would not follow a takeover (white/agent-73, 0.3.52).
 pub const UNTRUSTED_FILE: &str = "hub-record-untrusted";
+/// t-2416: the record of that refusal itself (protobuf, owner-only), so the node judges it again as soon as it trusts another device
+/// ([`Retake`]) instead of waiting for the hub to offer it at the next connection. Removed with [`UNTRUSTED_FILE`].
+pub const OFFERED_FILE: &str = "hub-record-offered";
 /// The largest record file read.
 const MAX_FILE: u64 = 64 * 1024;
 const MAX_NAME: usize = 64;
@@ -321,10 +324,22 @@ pub fn offer(
                 );
             }
         }
+        // t-2416: the record refused for its signer, kept to be judged again when this node trusts another device (written only when it
+        // changed: the hub offers its record at every connection).
+        if e.code == ErrorCode::HubRecordUntrusted {
+            let bytes = r.encode_to_vec();
+            let path = place.dir.join(OFFERED_FILE);
+            if agora_platform::read_small_regular_file_no_follow(&path, MAX_FILE).ok()
+                != Some(bytes.clone())
+            {
+                let _ = agora_platform::write_private(&path, &bytes);
+            }
+        }
     }
     let taken = taken?;
     // A record taken (or the kept one confirmed): this node trusts its signer now, so an older untrusted refusal no longer stands.
     let _ = std::fs::remove_file(place.dir.join(UNTRUSTED_FILE));
+    let _ = std::fs::remove_file(place.dir.join(OFFERED_FILE));
     if let Taken::New { gap, new_ca } = taken {
         // A new CA can only be followed where the link folder can pin it; refused before anything is kept.
         let pin = match (new_ca, &place.pin) {
@@ -363,6 +378,61 @@ pub fn offer(
         }
     }
     Ok(taken)
+}
+
+/// t-2416: judges again the record this node last refused for its signer, once the devices it trusts change. The hub offers its record
+/// at every connection, so before this a device trusted afterwards (`agora node trust --from-hub`, the usual order of the guides) left
+/// the record refused, and `agora status` and `agora doctor` advising that same trust, until the node was restarted.
+///
+/// The kept offer is checked exactly as an offer from the hub is ([`offer`]): nothing about it is believed for having been kept. It is
+/// judged again only when the trust files changed since the last look while a refusal for an untrusted signer stands, so a refusal that
+/// stands writes and logs nothing more. The link looks every few seconds, starting before the hub's first offer.
+#[derive(Default)]
+pub struct Retake {
+    /// The trust files as they were at the last look.
+    seen: Option<Vec<Option<(u64, std::time::SystemTime)>>>,
+}
+
+impl Retake {
+    /// Judges the kept offer again if trust changed since the last look; `None` when nothing was judged.
+    pub fn look(
+        &mut self,
+        place: &Place,
+        devices: &crate::device_trust::DeviceTrust,
+        now_ms: u64,
+    ) -> Option<Result<Taken, Error>> {
+        let stamp = trust_stamp(devices);
+        let changed = self.seen.as_ref().is_some_and(|seen| *seen != stamp);
+        self.seen = Some(stamp);
+        if !changed || !place.dir.join(UNTRUSTED_FILE).exists() {
+            return None;
+        }
+        let r = read_offered(&place.dir)?;
+        Some(offer(place, devices, &r, now_ms))
+    }
+}
+
+/// The record last refused for its signer, if one is kept.
+fn read_offered(dir: &Path) -> Option<HubRecord> {
+    let bytes =
+        agora_platform::read_small_regular_file_no_follow(&dir.join(OFFERED_FILE), MAX_FILE)
+            .ok()?;
+    HubRecord::decode(bytes.as_slice()).ok()
+}
+
+/// The length and modification time of each file that decides whether a device may sign a hub record here (the trusted-devices file,
+/// its owners file, the revocations): every change writes one of them whole. It is not exact: a rewrite of the same length within one
+/// tick of a coarse file clock goes unseen, and then the hub's next offer (at the next connection) is judged as usual.
+fn trust_stamp(
+    devices: &crate::device_trust::DeviceTrust,
+) -> Vec<Option<(u64, std::time::SystemTime)>> {
+    crate::device_trust::trust_files(devices.file())
+        .iter()
+        .map(|path| {
+            let m = std::fs::symlink_metadata(path).ok()?;
+            Some((m.len(), m.modified().ok()?))
+        })
+        .collect()
 }
 
 /// ADR-0086 step 3: before a dial, finishes a follow that stopped between keeping a takeover's record and pinning its CA (a crash, a
@@ -512,12 +582,12 @@ pub fn dial_urls(link_url: &str, dir: Option<&Path>) -> Vec<String> {
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use ring::rand::SystemRandom;
     use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 
-    fn key() -> EcdsaKeyPair {
+    pub(crate) fn key() -> EcdsaKeyPair {
         let rng = SystemRandom::new();
         let pk = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
         EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pk.as_ref(), &rng).unwrap()
@@ -531,7 +601,7 @@ mod tests {
     }
 
     /// A CA certificate (PEM) made for the test, and its fingerprint.
-    fn ca() -> (String, String) {
+    pub(crate) fn ca() -> (String, String) {
         let key = rcgen::KeyPair::generate().unwrap();
         let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -540,7 +610,7 @@ mod tests {
         (pem, fp)
     }
 
-    fn record(ca: &(String, String), epoch: u64, serial: u64, prev: &str) -> HubRecord {
+    pub(crate) fn record(ca: &(String, String), epoch: u64, serial: u64, prev: &str) -> HubRecord {
         HubRecord {
             group_id: "0123456789abcdef0123456789abcdef".into(),
             epoch,
@@ -555,7 +625,7 @@ mod tests {
         }
     }
 
-    fn sign(k: &EcdsaKeyPair, mut r: HubRecord, device: &str) -> HubRecord {
+    pub(crate) fn sign(k: &EcdsaKeyPair, mut r: HubRecord, device: &str) -> HubRecord {
         r.signer_device_id = device.into();
         r.signature = k
             .sign(&SystemRandom::new(), &signed_message(&r))
@@ -1071,6 +1141,150 @@ mod tests {
         assert_eq!(connected(&d), None);
         note_connected(&d, 2);
         assert_eq!(connected(&d), Some(2));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-2416: the browser signs the record before the machine trusts it (the guides' order). The refusal stands while trust does not
+    /// change; once the owner's device is trusted the kept offer is judged again at the next look and taken, with no restart and no new
+    /// offer from the hub, and `agora status` and `agora doctor` no longer read a refusal. The kept offer is checked as an offer is: a
+    /// device trusted without the owner's mark still signs nothing, and the record of another Agora is not taken for being kept.
+    #[test]
+    fn a_record_refused_for_its_signer_is_taken_once_the_machine_trusts_that_device() {
+        let d = dir("retake");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let (browser, other) = (key(), key());
+        crate::device_trust::confirm(&file, "web-other", other.public_key().as_ref(), true)
+            .unwrap();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        let mut retake = Retake::default();
+        // The link looks before the hub's first offer.
+        assert_eq!(retake.look(&place, &devices, now), None);
+        let r = sign(&browser, record(&pinned, 1, 1, ""), "web-browser");
+        assert_eq!(
+            offer(&place, &devices, &r, now).unwrap_err().code,
+            ErrorCode::HubRecordUntrusted
+        );
+        assert!(last_untrusted(&d).is_some());
+        // Nothing changed: nothing is judged again (no log line or audit line per look).
+        assert_eq!(retake.look(&place, &devices, now), None);
+        // Trusted, but not as one of the owner's own devices: judged again and still refused, the note kept.
+        crate::device_trust::confirm(&file, "web-browser", browser.public_key().as_ref(), false)
+            .unwrap();
+        assert_eq!(
+            retake
+                .look(&place, &devices, now)
+                .map(|t| t.unwrap_err().code),
+            Some(ErrorCode::HubRecordUntrusted)
+        );
+        assert_eq!(read(&d), None);
+        assert!(last_untrusted(&d).is_some());
+        assert_eq!(retake.look(&place, &devices, now), None);
+        // `agora node trust --from-hub` marks it as the owner's: taken at the next look.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::device_trust::confirm(&file, "web-browser", browser.public_key().as_ref(), true)
+            .unwrap();
+        assert_eq!(
+            retake.look(&place, &devices, now),
+            Some(Ok(Taken::New {
+                gap: false,
+                new_ca: false
+            }))
+        );
+        assert_eq!(read(&d), Some(r.clone()));
+        assert_eq!(epoch(&d), 1);
+        assert_eq!(
+            last_untrusted(&d),
+            None,
+            "status and doctor read no refusal"
+        );
+        assert!(!d.join(OFFERED_FILE).exists());
+        // With no refusal standing, a later change of trust judges nothing.
+        crate::device_trust::confirm(&file, "web-later", key().public_key().as_ref(), true)
+            .unwrap();
+        assert_eq!(retake.look(&place, &devices, now), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-2416: a kept offer is judged as an offer is: trusting another of the owner's devices changes trust, and the record signed by a
+    /// device still not trusted stays refused, with nothing kept.
+    #[test]
+    fn a_kept_offer_gains_nothing_for_having_been_kept() {
+        let d = dir("retake-other");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let browser = key();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        let mut retake = Retake::default();
+        assert_eq!(retake.look(&place, &devices, now), None);
+        let r = sign(&browser, record(&pinned, 1, 1, ""), "web-browser");
+        assert_eq!(
+            offer(&place, &devices, &r, now).unwrap_err().code,
+            ErrorCode::HubRecordUntrusted
+        );
+        crate::device_trust::confirm(&file, "web-phone", key().public_key().as_ref(), true)
+            .unwrap();
+        assert_eq!(
+            retake
+                .look(&place, &devices, now)
+                .map(|t| t.unwrap_err().code),
+            Some(ErrorCode::HubRecordUntrusted)
+        );
+        assert_eq!(read(&d), None);
+        assert!(last_untrusted(&d).is_some());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-2416: the owner's mark added by hand to the owners file (docs/manual/files.md) is a change of trust too.
+    #[test]
+    fn an_owner_mark_added_by_hand_gets_the_kept_offer_judged_again() {
+        let d = dir("retake-owners");
+        let file = d.join(crate::approvals::TRUSTED_DEVICES_FILE);
+        let browser = key();
+        let devices = crate::device_trust::DeviceTrust::new("laptop", &file);
+        let pinned = ca();
+        let place = Place {
+            dir: d.clone(),
+            ca_pem: pinned.0.clone(),
+            pin: None,
+        };
+        let now = crate::grants::now_ms();
+        crate::device_trust::confirm(&file, "web-browser", browser.public_key().as_ref(), false)
+            .unwrap();
+        let mut retake = Retake::default();
+        assert_eq!(retake.look(&place, &devices, now), None);
+        let r = sign(&browser, record(&pinned, 1, 1, ""), "web-browser");
+        assert_eq!(
+            offer(&place, &devices, &r, now).unwrap_err().code,
+            ErrorCode::HubRecordUntrusted
+        );
+        assert_eq!(retake.look(&place, &devices, now), None);
+        let owners =
+            file.with_file_name(format!("{}.owners", crate::approvals::TRUSTED_DEVICES_FILE));
+        std::fs::write(
+            &owners,
+            format!("web-browser {}\n", hex(browser.public_key().as_ref())),
+        )
+        .unwrap();
+        assert_eq!(
+            retake.look(&place, &devices, now),
+            Some(Ok(Taken::New {
+                gap: false,
+                new_ca: false
+            }))
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }
