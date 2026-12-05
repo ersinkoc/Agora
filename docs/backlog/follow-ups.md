@@ -372,6 +372,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   seen is the hook review's detail screen (`hook_review_detail`), where `t` trusts a hook, which can then run outside the sandbox, and
   any prompt holds a `t`. Whether any dialog can appear after the empty composer at Codex's start needs a real Codex startup (the
   maintainer can run one; tests stay synthetic). If one can, one remedy is for the node to check the screen again while it types.
+- A limited device's signed action renews its trust before it is refused (agent-113, 2026-12-05, from the t-2104 review). In
+  `agora-node` `grants.rs`, the directory, account, sign-in, update and other signed actions call `verify_device` (a use: an endorsed
+  device's trust is renewed) and only then refuse a limited device (`auth.forbidden`). The bound-input path no longer does
+  (`grants/bound_input.rs`, t-2104): it authenticates the refusal with `vouches` and renews nothing. Low: the device is trusted and
+  signed the request; the same order would only stop a limited device's refused requests from keeping it trusted longer.
 - A download install needs `/bin/cp` or `/usr/bin/cp` (`agora-platform` `unix.rs` `copy_in_child`, F2451). A system with neither
   (NixOS) fails with NotFound. Fallback: `posix_spawn` of the node's own copier. Low; no fix now (agent-113, 2026-12-04).
 - **A divergent event ends the node's link with no code** ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md), S5,
