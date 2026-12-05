@@ -1,5 +1,6 @@
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
+import { refusalWords } from '../net/share';
 import { visible } from '../net/view';
 import { Icon } from './Icon';
 import { plain } from './boardColumns';
@@ -40,15 +41,28 @@ export function ModelChip({ agent, nested }: { agent: Pick<AgentTileModel, 'mode
 }
 
 // ADR-0122 decision 7: what of Settings → Shared with agents this agent was started with ("2 shared"); the names are the tooltip. It is
-// what it started with: a server shared or changed later reaches it at its next start. Nothing when it was started with none.
-export function SharedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'sharedItems'>; nested?: boolean }) {
+// what it started with: a server shared or changed later reaches it at its next start. Amendment B decision 7: an item its machine did
+// not give it is counted apart ("1 not given") and the tooltip says why, in the words Settings uses for that machine's refusal. Nothing
+// when it was started with none and none was held back.
+export function SharedChip({ agent, nested }: { agent: Pick<AgentTileModel, 'sharedItems' | 'notGivenItems'>; nested?: boolean }) {
   const names = (agent.sharedItems ?? []).map((n) => visible(plain(n, 48)));
-  if (names.length === 0) return null;
-  const full = t('agent-shared-title', { count: names.length, names: names.join(', ') });
+  const held = agent.notGivenItems ?? [];
+  if (names.length === 0 && held.length === 0) return null;
+  const full = [
+    ...(names.length ? [t('agent-shared-title', { count: names.length, names: names.join(', ') })] : []),
+    ...held.map((i) => {
+      const words = refusalWords({ node: '', code: 'share.refused', reason: i.code });
+      return t('agent-not-given-line', { name: visible(plain(i.name, 48)), reason: t(words.key, words.args) });
+    }),
+  ].join(' ');
+  const short = [
+    ...(names.length ? [t('agent-shared-chip', { count: names.length })] : []),
+    ...(held.length ? [t('agent-not-given-chip', { count: held.length })] : []),
+  ].join(' · ');
   const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
     <span role="img" aria-label={full} data-shared-chip className="tip ide-chip w-fit flex-none items-center gap-1 self-center" {...props}>
-      <Icon name="puzzle" className="size-3.5" /><span aria-hidden>{t('agent-shared-chip', { count: names.length })}</span>
+      <Icon name="puzzle" className="size-3.5" /><span aria-hidden>{short}</span>
     </span>
   );
 }

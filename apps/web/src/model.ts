@@ -74,6 +74,7 @@ export interface AgentTileModel {
   unreadMessages?: number;
   unreadSinceMs?: number;
   sharedItems?: string[]; // ADR-0122 decision 7: the names of the shared items (Settings → Shared with agents) it was started with
+  notGivenItems?: { name: string; code: string }[]; // ADR-0122 Amendment B decision 7: the shared items its machine did not give it, and why (its code)
   alwaysAllowed?: string[]; // ADR-0101: the actions of the "always" answers it holds (the "Asks less" chip), newest last
   runsInside?: { kind: string; name: string }; // ADR-0094: the agent a person runs by hand in this Shell (its kind and display name), while it runs
   // ADR-0094: the agent's own kind (`shell`) while another agent runs inside it; `kind` and `name` then show that agent, so the Shell is

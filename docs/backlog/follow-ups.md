@@ -401,6 +401,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
   built; build it only if the maintainer wants it.
+- **An agent pane's header chips overflow into its state at common widths** (seen with t-2316, 2026-12-06): the header's chips
+  (`layout/builtinPanels.tsx`: model, shared, no-ask, asks-less, confined, account, unread) are `flex-none`, so in the demo window at
+  1280 wide "codex · teal" with a model, the skip mark and its account leaves no room, and a shared chip draws over "Working". The
+  crumbs already truncate; the chips need a rule too (wrap to a second row, or fold the lesser chips into one), checked with
+  screenshots at 1280 and narrower in both themes. `scripts/screenshots-shared-not-given.mjs` shoots at 1600 until then.
 
 ## Windows (**win**)
 

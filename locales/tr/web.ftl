@@ -1296,6 +1296,11 @@ agent-shared-title = { $count ->
     [one] Ajanlarla paylaşılan 1 sunucuyla başlatıldı: { $names }. Bir değişiklik, ajan yeniden başlayınca ona ulaşır.
    *[other] Ajanlarla paylaşılan { $count } sunucuyla başlatıldı: { $names }. Bir değişiklik, ajan yeniden başlayınca ona ulaşır.
 }
+# ADR-0122 Amendment B decision 7: shared items the agent's machine did not give it; each line says why, in the refusal words of Settings.
+# t-2316: needs a native read.
+agent-not-given-chip = { $count } verilmedi
+# t-2316: needs a native read.
+agent-not-given-line = { $name } verilmedi: { $reason }.
 agent-runs-inside = Shell içinde { $name }
 # t-935: changed with the English text; needs a native read.
 agent-runs-inside-explain = Makinesi bu programı terminalin önünde buldu, terminalde görünenden değil. npm betiğiyle başlatılan bir ajan JavaScript çalışma ortamı olarak görünür ve tanınmaz; Windows'ta arka planda başlatılan bir ajan, istem öndeyken de işaretli kalır.

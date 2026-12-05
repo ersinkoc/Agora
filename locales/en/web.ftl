@@ -1330,6 +1330,9 @@ agent-shared-title = { $count ->
     [one] Started with 1 server shared with agents: { $names }. A change reaches it when it starts again.
    *[other] Started with { $count } servers shared with agents: { $names }. A change reaches it when it starts again.
 }
+# ADR-0122 Amendment B decision 7: shared items the agent's machine did not give it; each line says why, in the refusal words of Settings.
+agent-not-given-chip = { $count } not given
+agent-not-given-line = { $name } was not given: { $reason }.
 agent-runs-inside = { $name } in Shell
 agent-runs-inside-explain = Its machine found this program in front of the terminal, never from what the terminal shows. An agent started through an npm script shows as its JavaScript runtime and is not recognised; on Windows, an agent started in the background stays marked while the prompt is in front.
 agent-always-allowed-explain = You allowed { $count } of its requests for this session. It does not ask again for those until it ends.

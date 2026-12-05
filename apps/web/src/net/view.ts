@@ -144,8 +144,9 @@ export interface AgentV {
   // snapshot, the model the hub worked out).
   launchSettings?: { id: string; value: string }[];
   usageModel?: string;
-  // ADR-0122 decision 7: the shared items it was started with (`AgentStarted.shared_items`), name and version, at most 32.
-  sharedItems?: { name: string; hash: string }[];
+  // ADR-0122 decision 7: the shared items it was started with (`AgentStarted.shared_items`), name and version, at most 32. Amendment B
+  // decision 7: an item its machine did not give it carries why, as the machine's code (`not_given_code`); a given one has none.
+  sharedItems?: { name: string; hash: string; notGiven?: string }[];
   // ADR-0155: the run of its first start in its node's ledger (hex; the owner's window only), and the role the hub's snapshot named.
   firstRunId?: string;
   teamRole?: TeamRoleName;
@@ -164,9 +165,15 @@ export function unreadOf(count: number | null | undefined, sinceMs: Num, now: nu
 // ADR-0123: the model an agent runs on and its reasoning effort, one way for every kind (as the hub's snapshot works them out): the
 // adapter's current model (its name when it lists it), else the launch setting `model`, else the model its usage named; the adapter's
 // thought-level option (its choice's name), else the launch setting `effort`. Empty when not known. Every word is the agent's own.
-/** ADR-0122: the shared items an agent was started with, as the hub or its node said them (at most 32, unnamed ones left out). */
-export function sharedItemsOfStart(items: readonly { name?: string | null; itemHash?: string | null }[]): { name: string; hash: string }[] {
-  return items.filter((i) => !!i.name).slice(0, 32).map((i) => ({ name: i.name ?? '', hash: i.itemHash ?? '' }));
+/** ADR-0122: the shared items an agent was started with, as the hub or its node said them (at most 32, unnamed ones left out). An
+ *  item not given keeps its code only when it reads as one (`[a-z0-9_.]`, at most 64, as the hub keeps it); any other code still says
+ *  the item was not given, in the general words. */
+export function sharedItemsOfStart(items: readonly { name?: string | null; itemHash?: string | null; notGivenCode?: string | null }[]): { name: string; hash: string; notGiven?: string }[] {
+  return items.filter((i) => !!i.name).slice(0, 32).map((i) => ({
+    name: i.name ?? '',
+    hash: i.itemHash ?? '',
+    ...(i.notGivenCode ? { notGiven: /^[a-z0-9_.]{1,64}$/.test(i.notGivenCode) ? i.notGivenCode : 'other' } : {}),
+  }));
 }
 
 export function modelAndEffort(a: Pick<AgentV, 'session' | 'launchSettings' | 'usageModel'>): { model: string; effort: string } {
@@ -1196,7 +1203,8 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...me,
       provider: providerOf(shownKind ? kindProvider?.(a.nodeId, shownKind) : undefined, me.model),
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),
-      ...(a.sharedItems?.length ? { sharedItems: a.sharedItems.map((i) => i.name) } : {}),
+      ...(a.sharedItems?.some((i) => !i.notGiven) ? { sharedItems: a.sharedItems.filter((i) => !i.notGiven).map((i) => i.name) } : {}),
+      ...(a.sharedItems?.some((i) => i.notGiven) ? { notGivenItems: a.sharedItems.flatMap((i) => (i.notGiven ? [{ name: i.name, code: i.notGiven }] : [])) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
       ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs } : {}),
     } as AgentTileModel;

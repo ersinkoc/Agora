@@ -138,4 +138,32 @@ describe('shared with agents', () => {
     act(() => root.render(<SharedChip agent={{}} />));
     expect(host.querySelector('[data-shared-chip]')).toBeNull();
   });
+
+  // ADR-0122 Amendment B decision 7: an item its machine did not give it is counted apart and the tooltip says why.
+  it('keeps an item not given apart, with its code, from the start and from the snapshot', () => {
+    const v = emptyView();
+    applyEvent(v, 1, { producerId: 'mac', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'mac', kind: 'codex', sharedItems: [
+      { name: 'db', itemHash: 'h1' }, { name: 'review', itemHash: 'h2', notGivenCode: 'skills_not_loaded' }, { name: 'odd', itemHash: 'h3', notGivenCode: 'Not Loaded\n' },
+    ] } } as never);
+    const tile = tiles(v).find((x) => x.id === 'mac/agent-1');
+    expect(tile?.sharedItems).toEqual(['db']);
+    expect(tile?.notGivenItems).toEqual([{ name: 'review', code: 'skills_not_loaded' }, { name: 'odd', code: 'other' }]);
+    const s = fromSnapshot({ agents: [{ agentId: 'mac/agent-3', nodeId: 'mac', kind: 'codex', running: true, sharedItems: [{ name: 'review', itemHash: 'h2', notGivenCode: 'skill_header' }] }] } as never);
+    const only = tiles(s).find((x) => x.id === 'mac/agent-3');
+    expect(only?.sharedItems).toBeUndefined();
+    expect(only?.notGivenItems).toEqual([{ name: 'review', code: 'skill_header' }]);
+  });
+
+  it('says which items were not given and why, beside the ones that were', () => {
+    act(() => root.render(<SharedChip agent={{ sharedItems: ['db'], notGivenItems: [{ name: 'review', code: 'skills_not_loaded' }, { name: 'x\u202e', code: 'kind_takes_no_skills' }] }} />));
+    const chip = host.querySelector('[data-shared-chip]');
+    expect(chip?.textContent).toBe('1 shared · 2 not given');
+    const label = chip?.getAttribute('aria-label') ?? '';
+    expect(label).toContain('db');
+    expect(label).toContain('review was not given: this machine\'s version of the agent did not pass Agora\'s check that it loads shared skills');
+    expect(label).toContain('x\\u{202e} was not given: refused.');
+    expect(label).not.toContain('\u202e');
+    act(() => root.render(<SharedChip agent={{ notGivenItems: [{ name: 'review', code: 'skill_header' }] }} />));
+    expect(host.querySelector('[data-shared-chip]')?.textContent).toBe('1 not given');
+  });
 });
