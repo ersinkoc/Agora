@@ -72,8 +72,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
   same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not
   come), then passed alone. Check whether a /tmp write failure turns the refusal into another error.
-- **The hub ingests `AgentStarted` with any agent id** (F2452, 2026-12-04): a machine may announce an agent whose id is empty, over
-  256 bytes, or holds a `/` or a control character; the board refuses such callers (and such a handoff receiver or joined owner), but the view still shows them.
 - **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). On a disposable hub, a second machine coming online while a
   first listing reply was pending made the same browser send the first machine another `PreviewList`. Both requests had their own
   audit row. The window now keeps pending requests across machine-list changes. Pane reopens and socket reconnects after a

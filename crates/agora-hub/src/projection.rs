@@ -1390,6 +1390,8 @@ impl View {
                     w.head_commit = e.head_commit.clone();
                 }
             }
+            // F2452 (t-2866): ingest keeps such a start blank; one stored before that is not shown either.
+            Body::AgentStarted(e) if !plain_agent_id(&e.agent_id) => {}
             Body::AgentStarted(e) => {
                 if !e.worktree_id.is_empty() {
                     self.agent_workspaces.remove(&q(&e.agent_id));
@@ -4173,6 +4175,28 @@ mod tests {
         ));
         v.apply(&Event::default());
         assert_eq!(v, View::default());
+    }
+
+    /// F2452 (t-2866): a start whose id the hub could not key or read back, stored before ingest blanked such starts, lists no agent.
+    #[test]
+    fn a_start_with_an_unreadable_agent_id_lists_no_agent() {
+        let mut v = View::default();
+        let long = "a".repeat(agora_protocol::MAX_RETAINED_AGENT_ID_BYTES + 1);
+        for (seq, id) in [
+            (1, ""),
+            (2, "other/agent-1"),
+            (3, long.as_str()),
+            (4, "agent\u{1b}1"),
+        ] {
+            v.apply(&ev("n1", seq, started(id)));
+        }
+        assert!(
+            v.agents.is_empty(),
+            "{:?}",
+            v.agents.keys().collect::<Vec<_>>()
+        );
+        v.apply(&ev("n1", 5, started("agent-1")));
+        assert!(v.agents.contains_key("n1/agent-1"));
     }
 
     #[test]

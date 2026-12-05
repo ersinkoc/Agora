@@ -184,10 +184,17 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         // Refusing it would end the node's session, and the node would send it again on every redial: the link would stall for good.
         // ADR-0155 (t-2125 slice 2a-2): a node's team change is taken the same way until this hub keeps teams (it offers no
         // `team.v1`).
+        // F2452 (t-2866): an agent the hub could not key or read back (an id that is empty, too long, or holds a `/` or a control
+        // character; never one a node mints) is taken the same way: its number used, its body never stored or shown.
         let ignored = ignored_board
             || matches!(
                 &ev.body,
                 Some(agora_protocol::v1::event::Body::TeamChanged(_))
+            )
+            || matches!(
+                &ev.body,
+                Some(agora_protocol::v1::event::Body::AgentStarted(started))
+                    if !crate::projection::plain_agent_id(&started.agent_id)
             )
             || (!self.quota_routes
                 && matches!(
@@ -300,6 +307,13 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     };
     match ev.body.as_mut() {
         Some(Body::LocalTaskBoardChanged(_)) => {
+            ev.body = None;
+            ev.encode_to_vec() == row
+        }
+        // F2452 (t-2866): an agent start the hub kept blank for its id.
+        Some(Body::AgentStarted(started))
+            if !crate::projection::plain_agent_id(&started.agent_id) =>
+        {
             ev.body = None;
             ev.encode_to_vec() == row
         }
@@ -1018,6 +1032,66 @@ pub(crate) mod tests {
         let events = [
             event("n", 1),
             team_change(2, "n"),
+            event("n", 3),
+            event("n", 4),
+        ];
+        let (store, got) = resend_after_a_lagging_watermark(&events, true, true);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
+    }
+
+    fn agent_started(seq: u64, agent: &str) -> Vec<u8> {
+        Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: 1,
+            body: Some(Body::AgentStarted(agora_protocol::v1::AgentStarted {
+                agent_id: agent.into(),
+                node_id: "n".into(),
+                kind: "shell".into(),
+                ..Default::default()
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    /// F2452 (t-2866): an agent start whose id the hub could not key or read back (empty, over 256 bytes, with a `/` or a control
+    /// character) is stored without its body (seq consumed) and the session goes on; a plain id is kept whole. A refusal would end the
+    /// session, and the unacked event would come back at every reconnect.
+    #[test]
+    fn an_agent_start_with_an_unreadable_id_is_blanked_never_refused() {
+        let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+        let mut s = ready(&store, &sup, "n");
+        s.event(&event("n", 1)).unwrap();
+        let long = "a".repeat(agora_protocol::MAX_RETAINED_AGENT_ID_BYTES + 1);
+        for (seq, agent) in [
+            (2, ""),
+            (3, long.as_str()),
+            (4, "other/agent-1"),
+            (5, "agent\u{7}1"),
+        ] {
+            assert!(matches!(
+                s.event(&agent_started(seq, agent)).unwrap(),
+                Ingest::Applied { .. }
+            ));
+        }
+        s.event(&agent_started(6, "agent-1")).unwrap();
+        let rows = store.events_after(0, 10).unwrap();
+        assert_eq!(rows.len(), 6);
+        for row in &rows[1..5] {
+            let ev = Event::decode(row.payload.as_slice()).unwrap();
+            assert_eq!(ev.body, None, "seq {}", ev.seq);
+        }
+        let kept = Event::decode(rows[5].payload.as_slice()).unwrap();
+        assert!(matches!(kept.body, Some(Body::AgentStarted(a)) if a.agent_id == "agent-1"));
+        assert_eq!(store.acked("n").unwrap(), 6);
+    }
+
+    #[test]
+    fn a_resent_agent_start_the_hub_blanked_is_held() {
+        let events = [
+            event("n", 1),
+            agent_started(2, "other/agent-1"),
             event("n", 3),
             event("n", 4),
         ];
