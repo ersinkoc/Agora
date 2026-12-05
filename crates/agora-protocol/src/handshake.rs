@@ -62,6 +62,13 @@ pub const NODE_UPDATE_V1: &str = "node.update.v1";
 /// ADR-0089 decision 5: read the saved earlier structured session.
 pub const CHAT_EARLIER_HISTORY_V1: &str = "chat.history.earlier.v1";
 
+/// ADR-0156 slice 1 (t-2154): the hub takes owner-signed quota groups for a machine (`QuotaGroupSet`, `QuotaGroupClear`) and a project's
+/// quota settings (`ProjectQuotaSettingsSet`, `ProjectQuotaSettingsGet`). Named in the schema step; no hub offers it until the build steps.
+pub const QUOTA_SHARE_V1: &str = "quota.share.v1";
+/// ADR-0156 slice 1 (t-2154): the node applies owner-signed quota groups and sends `QuotaRouteObserved`. A node offers it only while its
+/// own `quota.share_to_projects` is on. Named in the schema step; no node offers it until the build steps.
+pub const QUOTA_ROUTES_V1: &str = "usage.quota_routes.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -90,6 +97,8 @@ pub const NAMED: &[&str] = &[
     NODE_UPDATE_V1,
     CHAT_EARLIER_HISTORY_V1,
     TEAM_V1,
+    QUOTA_SHARE_V1,
+    QUOTA_ROUTES_V1,
 ];
 
 /// What one side supports.

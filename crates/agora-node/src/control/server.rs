@@ -240,6 +240,8 @@ pub(super) fn handle_request(
         Some(cmd @ Cmd::AgentLaunch(a)) if !a.resume_session_id.is_empty() => Some(cmd),
         // Schema-only ADR-0155: refuse before a generic idempotency key can match a different command.
         Some(cmd @ (Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_))) => Some(cmd),
+        // ADR-0156 slice 1: a signed quota group verifies at execute, so no cached answer stands in for its signature.
+        Some(cmd @ (Cmd::QuotaGroupSet(_) | Cmd::QuotaGroupClear(_))) => Some(cmd),
         _ => None,
     };
     if let Some(cmd) = before_idempotency {

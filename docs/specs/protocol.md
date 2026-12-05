@@ -1898,6 +1898,38 @@ forwards either to a node that did not offer it.
   reader (manifest `[quota]`, `docs/specs/agent-manifest.md`; Codex only).
   Golden fixtures: `schema/fixtures/v1/agora.v1.AgentQuotaObserved.*` and `schema/fixtures/usage-quota/`.
 
+### Plan limits on routes (ADR-0156 slice 1)
+Schema step (t-2154): the messages are in `schema/agora/v1/quota.proto`; no hub or node acts on them yet. ADR-0091's `AgentQuotaObserved` and
+its rules above are unchanged.
+- **`QuotaGroupSet`** (`CommandRequest` arm 192) and **`QuotaGroupClear`** (193): the owner names, or ends, the quota group of one
+  `(kind, account)` on the machine in `target_node`; `account` empty is that machine's default login. `group` is 1 to 64 of `[a-z0-9-]`
+  (`quota_share::is_group_name`). Signed by an owner device (`signed_at_ms`, `nonce`, `signer_device_id`, `signature`); the machine
+  checks the signature against its owner devices before it applies one, and a newer `signed_at_ms` replaces the word in force for that
+  pair (a clear is kept as that word, so an older set cannot come back). Answer: `empty`.
+- **`ProjectQuotaSettingsSet`** (194) and **`ProjectQuotaSettingsGet`** (195), answered by **`ProjectQuotaSettings`** (`CommandOk` arm 87):
+  a project's `quota.share` (`share`, off by default) and `quota.routes` (`routes`: each a group name or a machine's own entry
+  `<node_id>/<kind>`, sorted and without repeats). Signed like a group; the hub checks it against the owner's devices and keeps it. It is
+  not sent to machines: a machine's own guard is its policy key `quota.share_to_projects`.
+- **`QuotaRouteObserved`** (`Event` arm 126, capability `usage.quota_routes.v1`, offered by a node only while its
+  `quota.share_to_projects` is on): `route` (1, the owner's group, empty when the reading has no owner route and always for `mixed`),
+  `kind` (2), `window` (3, as in `AgentQuotaObserved`), `level` (4: `ok` below 80 %, `low` from 80 %, `critical` from 95 %, `exhausted` for
+  a reading of 100 %), `percent` (5, optional, only when the owner chose the exact percent; never set in slice 1), `resets_at_ms` (6),
+  `observed_at_ms` (7), `attribution` (8: `run`, `default_login` or `mixed`), `source` (9: `statusline` or `file`). The machine is the
+  event's producer; there is no node field. It carries no account id or label, email, plan, credential or path.
+- **Schema step behaviour:** the hub answers the four commands `protocol.capability_missing` (`capability: quota.share.v1`) to its owner
+  (and `auth.forbidden` to anyone else); a node answers the two group commands `protocol.capability_missing` (`usage.quota_routes.v1`)
+  before any idempotency match; the hub refuses a `QuotaRouteObserved` from a node, and no project-scoped window is ever given one. Both
+  capabilities are in `handshake::RESERVED` until a build step offers them.
+- **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
+  length of the UTF-8 text, `:`, then the text):
+  - group set: `F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce)`;
+  - group clear: `F(group-clear) F(node_id) F(kind) F(account) F(signed_at_ms) F(nonce)`;
+  - project: `F(project) F(project_id) F(true|false) F(n) F(route_1) … F(route_n) F(signed_at_ms) F(nonce)`, `n` the number of routes.
+  Numbers are canonical decimals. `node_id` is the command's `target_node`, so a signature for one machine is no use on another. Vectors:
+  `schema/fixtures/signing/quota-share-v1.json` (written by a separate implementation); one place in Rust: `agora_protocol::quota_share`.
+- Golden fixtures: `schema/fixtures/v1/agora.v1.{QuotaGroupSet,QuotaGroupClear,ProjectQuotaSettingsSet,ProjectQuotaSettingsGet,
+  ProjectQuotaSettings,QuotaRouteObserved}.*` and `schema/fixtures/quota-routes/`.
+
 ### Giving a task to an agent (ADR-0095)
 Schema step approved by the maintainer on 2026-11-21. Handled by every node of this build, which advertises `task.dispatch`; the hub
 passes it (`hubcli.rs`). To an older node without the capability the hub refuses `TaskDispatch` with `protocol.capability_missing`.

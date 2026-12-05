@@ -102,6 +102,14 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_)) || unscoped_owner)
             // ADR-0155: setting a project role is reserved for the owner.
             && (!matches!(c, C::TeamRoleSet(_) | C::TeamUnbind(_)) || unscoped_owner)
+            // ADR-0156: quota groups and a project's quota settings are the unscoped owner's (and signed by an owner device).
+            && (!matches!(
+                c,
+                C::QuotaGroupSet(_)
+                    | C::QuotaGroupClear(_)
+                    | C::ProjectQuotaSettingsSet(_)
+                    | C::ProjectQuotaSettingsGet(_)
+            ) || unscoped_owner)
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
@@ -158,6 +166,13 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
         }
+        // ADR-0156 slice 1: the schema ships before the hub keeps project settings or routes a quota group to a machine.
+        Some(
+            C::QuotaGroupSet(_)
+            | C::QuotaGroupClear(_)
+            | C::ProjectQuotaSettingsSet(_)
+            | C::ProjectQuotaSettingsGet(_),
+        ) => Route::CapabilityMissing(agora_protocol::handshake::QUOTA_SHARE_V1),
         Some(
             C::LocalTaskReviewRead(_)
             | C::LocalTaskReviewDecide(_)
@@ -384,6 +399,35 @@ mod tests {
                 route(&who(Role::Member), None, &req),
                 Route::Forbidden { .. }
             ));
+        }
+    }
+
+    /// ADR-0156 slice 1: the quota commands are the owner's, and unavailable in this version, whether or not one names a machine.
+    #[test]
+    fn quota_commands_are_the_owners_and_unavailable_until_the_hub_keeps_them() {
+        for command in [
+            C::QuotaGroupSet(v1::QuotaGroupSet::default()),
+            C::QuotaGroupClear(v1::QuotaGroupClear::default()),
+            C::ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet::default()),
+            C::ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet::default()),
+        ] {
+            for target_node in ["", "laptop"] {
+                let req = CommandRequest {
+                    target_node: target_node.into(),
+                    command: Some(command.clone()),
+                    ..Default::default()
+                };
+                assert_eq!(
+                    route(&who(Role::Owner), None, &req),
+                    Route::CapabilityMissing(agora_protocol::handshake::QUOTA_SHARE_V1)
+                );
+                for role in [Role::Member, Role::Viewer] {
+                    assert!(matches!(
+                        route(&who(role), None, &req),
+                        Route::Forbidden { .. }
+                    ));
+                }
+            }
         }
     }
 

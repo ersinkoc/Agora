@@ -1,0 +1,15 @@
+{
+  "producerId": "laptop",
+  "seq": "62",
+  "atMs": "1796480160000",
+  "quotaRouteObserved": {
+    "route": "team-max",
+    "kind": "claude-code",
+    "window": "seven_day",
+    "level": "exhausted",
+    "resetsAtMs": "1796700000000",
+    "observedAtMs": "1796480159000",
+    "attribution": "default_login",
+    "source": "statusline"
+  }
+}

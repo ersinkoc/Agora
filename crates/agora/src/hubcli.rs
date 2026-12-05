@@ -27,9 +27,14 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
-/// writer (t-2125); the hub slice that agrees on it takes it out of here.
+/// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
+/// step that keeps project quota settings and routes quota groups, `usage.quota_routes.v1` with the node step that offers it.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_V1];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    agora_protocol::handshake::TEAM_V1,
+    agora_protocol::handshake::QUOTA_SHARE_V1,
+    agora_protocol::handshake::QUOTA_ROUTES_V1,
+];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's

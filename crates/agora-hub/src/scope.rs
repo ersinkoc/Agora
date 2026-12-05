@@ -615,6 +615,8 @@ impl Scope {
             | Body::TaskPickedUp(_) => false,
             // ADR-0155: the schema ships before the team writer and scoped projection.
             Body::TeamChanged(_) => false,
+            // ADR-0156 slice 1: a machine's plan on its owner's routes; the owner's unscoped windows only until slice 2's project view.
+            Body::QuotaRouteObserved(_) => false,
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.
             Body::PersonalNoticesChanged(_) => false,
             // ADR-0122: shared items are the owner's (they reach every agent on every machine).
@@ -1485,6 +1487,25 @@ mod tests {
         assert_eq!(full.session_replay().len(), 1);
         assert!(!s.admit(&obs));
         assert!(s.filter_view(&full).session_replay().is_empty());
+    }
+
+    /// ADR-0156 slice 1: a machine's plan on its owner's routes is not a project's until slice 2's project view.
+    #[test]
+    fn a_scoped_window_is_never_given_a_route_reading() {
+        let mut s = scope(&["n1/id:shared"]);
+        let obs = ev(
+            "n1",
+            Body::QuotaRouteObserved(v1::QuotaRouteObserved {
+                route: "team-max".into(),
+                kind: "claude-code".into(),
+                window: "five_hour".into(),
+                level: "low".into(),
+                attribution: "run".into(),
+                source: "statusline".into(),
+                ..Default::default()
+            }),
+        );
+        assert!(!s.admit(&obs));
     }
 
     #[test]

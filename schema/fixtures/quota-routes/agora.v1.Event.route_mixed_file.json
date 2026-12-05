@@ -1,0 +1,14 @@
+{
+  "producerId": "build-box",
+  "seq": "7",
+  "atMs": "1796480200000",
+  "quotaRouteObserved": {
+    "kind": "codex",
+    "window": "minutes:30",
+    "level": "ok",
+    "resetsAtMs": "1796481900000",
+    "observedAtMs": "1796480199000",
+    "attribution": "mixed",
+    "source": "file"
+  }
+}

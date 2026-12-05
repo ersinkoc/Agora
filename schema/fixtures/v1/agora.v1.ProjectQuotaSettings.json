@@ -1,0 +1,9 @@
+{
+  "projectId": "x",
+  "share": true,
+  "routes": [
+    "x"
+  ],
+  "signedAtMs": "1",
+  "signerDeviceId": "x"
+}

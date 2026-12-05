@@ -1,0 +1,72 @@
+{
+ "about": "ADR-0156 slice 1 agora-quota-share-v1: what an owner device signs for a quota group or a project's quota settings. The bytes: agora-quota-share-v1, one NUL byte, then the action and its fields, each as F(x) (F(x) = decimal byte length of the UTF-8 text, `:`, x). group-set: F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce). group-clear: F(group-clear) F(node_id) F(kind) F(account) F(signed_at_ms) F(nonce). project: F(project) F(project_id) F(true|false) F(number of routes) F(route) for each route in order, F(signed_at_ms) F(nonce). Numbers as canonical decimals; account empty for the default login. Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/quota_share_signing.rs.",
+ "cases": [
+  {
+   "name": "the default login of a machine in a shared group",
+   "action": "group-set",
+   "node_id": "laptop",
+   "kind": "claude-code",
+   "account": "",
+   "group": "team-max",
+   "signed_at_ms": 1796480000000,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "signed_hex": "61676f72612d71756f74612d73686172652d763100393a67726f75702d736574363a6c6170746f7031313a636c617564652d636f6465303a383a7465616d2d6d617831333a3137393634383030303030303033323a3030313132323333343435353636373738383939616162626363646465656666"
+  },
+  {
+   "name": "a named account in its own group",
+   "action": "group-set",
+   "node_id": "build-box",
+   "kind": "claude-code",
+   "account": "acct-2",
+   "group": "solo-b",
+   "signed_at_ms": 1796480000001,
+   "nonce": "ffeeddccbbaa99887766554433221100",
+   "signed_hex": "61676f72612d71756f74612d73686172652d763100393a67726f75702d736574393a6275696c642d626f7831313a636c617564652d636f6465363a616363742d32363a736f6c6f2d6231333a3137393634383030303030303133323a6666656564646363626261613939383837373636353534343333323231313030"
+  },
+  {
+   "name": "a group cleared",
+   "action": "group-clear",
+   "node_id": "laptop",
+   "kind": "claude-code",
+   "account": "",
+   "signed_at_ms": 1796480060000,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "signed_hex": "61676f72612d71756f74612d73686172652d76310031313a67726f75702d636c656172363a6c6170746f7031313a636c617564652d636f6465303a31333a3137393634383030363030303033323a3030313132323333343435353636373738383939616162626363646465656666"
+  },
+  {
+   "name": "a project sharing two routes",
+   "action": "project",
+   "project_id": "b7cd6c7e-52a3-41e4-ae3e-273c729da528",
+   "share": true,
+   "routes": [
+    "solo",
+    "team-max"
+   ],
+   "signed_at_ms": 1796480000002,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "signed_hex": "61676f72612d71756f74612d73686172652d763100373a70726f6a65637433363a62376364366337652d353261332d343165342d616533652d323733633732396461353238343a74727565313a32343a736f6c6f383a7465616d2d6d617831333a3137393634383030303030303233323a3030313132323333343435353636373738383939616162626363646465656666"
+  },
+  {
+   "name": "a project turned off, no routes",
+   "action": "project",
+   "project_id": "proje-ç",
+   "share": false,
+   "routes": [],
+   "signed_at_ms": 1796480000003,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "signed_hex": "61676f72612d71756f74612d73686172652d763100373a70726f6a656374383a70726f6a652dc3a7353a66616c7365313a3031333a3137393634383030303030303333323a3030313132323333343435353636373738383939616162626363646465656666"
+  },
+  {
+   "name": "a machine's own entry as a route",
+   "action": "project",
+   "project_id": "p1",
+   "share": true,
+   "routes": [
+    "build-box/codex"
+   ],
+   "signed_at_ms": 1796480000004,
+   "nonce": "00112233445566778899aabbccddeeff",
+   "signed_hex": "61676f72612d71756f74612d73686172652d763100373a70726f6a656374323a7031343a74727565313a3131353a6275696c642d626f782f636f64657831333a3137393634383030303030303433323a3030313132323333343435353636373738383939616162626363646465656666"
+  }
+ ]
+}

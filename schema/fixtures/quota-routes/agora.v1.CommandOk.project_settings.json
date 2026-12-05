@@ -1,0 +1,12 @@
+{
+  "projectQuotaSettings": {
+    "projectId": "b7cd6c7e-52a3-41e4-ae3e-273c729da528",
+    "share": true,
+    "routes": [
+      "solo",
+      "team-max"
+    ],
+    "signedAtMs": "1796480000002",
+    "signerDeviceId": "web-351abb7cad82a54b"
+  }
+}

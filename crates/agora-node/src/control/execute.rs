@@ -494,6 +494,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_) => {
             Err(capability_missing(agora_protocol::handshake::TEAM_V1))
         }
+        // ADR-0156 slice 1: schema only; this node applies no quota group yet (it offers no `usage.quota_routes.v1`).
+        Cmd::QuotaGroupSet(_) | Cmd::QuotaGroupClear(_) => Err(capability_missing(
+            agora_protocol::handshake::QUOTA_ROUTES_V1,
+        )),
         // ADR-0150: the agent's last reply, read from the session file its usage reader bound to the run (never the screen).
         Cmd::AgentLastReply(q) => {
             let files = ctx

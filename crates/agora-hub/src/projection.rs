@@ -666,6 +666,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskHistoryRecorded(_) => return Err("task_history_recorded"),
         // ADR-0155: nodes cannot publish team deltas before their writer is available.
         Body::TeamChanged(_) => return Err("team_changed"),
+        // ADR-0156 slice 1: schema only; the hub takes a node's route rows once it keeps them (capability `usage.quota_routes.v1`).
+        Body::QuotaRouteObserved(_) => return Err("quota_route_observed"),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
@@ -1930,6 +1932,8 @@ impl View {
             | Body::PreviewChanged(_)
             // ADR-0155: schema only until the team writer is available.
             | Body::TeamChanged(_)
+            // ADR-0156 slice 1: schema only; `named_node` refuses it from a node until the hub keeps route rows.
+            | Body::QuotaRouteObserved(_)
             | Body::AgentStartRefused(_) => {}
         }
     }
@@ -2028,6 +2032,29 @@ mod tests {
             )),
             Err("standby_following_changed")
         );
+    }
+
+    /// ADR-0156 slice 1 (schema step): a node's route reading is not taken, and changes no view, until the hub keeps route rows.
+    #[test]
+    fn a_route_reading_from_a_node_is_refused_in_the_schema_step() {
+        let body = Body::QuotaRouteObserved(QuotaRouteObserved {
+            route: "team-max".into(),
+            kind: "claude-code".into(),
+            window: "five_hour".into(),
+            level: "ok".into(),
+            attribution: "run".into(),
+            source: "statusline".into(),
+            ..Default::default()
+        });
+        assert_eq!(named_node(&body), Err("quota_route_observed"));
+        let mut view = View::default();
+        view.apply(&Event {
+            producer_id: "laptop".into(),
+            seq: 1,
+            body: Some(body),
+            ..Default::default()
+        });
+        assert!(view.session_replay().is_empty());
     }
 
     #[test]

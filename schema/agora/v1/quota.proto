@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0156 slice 1 (t-2154): plan limits a project may see, on routes its owner names. Carriage: `QuotaGroupSet` (192), `QuotaGroupClear`
+// (193), `ProjectQuotaSettingsSet` (194) and `ProjectQuotaSettingsGet` (195) are `CommandRequest` arms; `ProjectQuotaSettings` is the
+// `CommandOk` arm 87 (the two group commands answer `empty`); `QuotaRouteObserved` is the `Event` arm 126. Inert in this version: the hub
+// answers the commands `protocol.capability_missing` (`quota.share.v1`), a node refuses the group commands
+// (`usage.quota_routes.v1`), and the hub drops a `QuotaRouteObserved` from a node. ADR-0091's `AgentQuotaObserved` is unchanged.
+//
+// Every owner setting here is signed by an owner device under the domain `agora-quota-share-v1` (ADR-0156 implementation note 1; the
+// bytes in docs/specs/protocol.md "Plan limits on routes", vectors in schema/fixtures/signing/quota-share-v1.json). A group name and a
+// route that names a group follow the share name rule: 1 to 64 of `[a-z0-9-]`, so an email or a display name cannot be typed into one.
+
+// client -> hub -> node (`target_node`): the owner names the quota group of one kind and one account on that machine. The machine checks
+// the signature against its owner devices before it applies it; a newer `signed_at_ms` replaces the one in force for that (kind, account).
+message QuotaGroupSet {
+  // The agent kind (`claude-code`).
+  string kind = 1;
+  // The machine's own account id for that kind (ADR-0134); empty is the machine's default login. It stays on the machine: the group is
+  // what leaves it.
+  string account = 2;
+  // The group: 1 to 64 of `[a-z0-9-]`.
+  string group = 3;
+  // Milliseconds since the Unix epoch, the signing device's clock.
+  uint64 signed_at_ms = 4;
+  // 32 lowercase hex characters, fresh for each signature.
+  string nonce = 5;
+  string signer_device_id = 6;
+  bytes signature = 7;
+}
+
+// client -> hub -> node (`target_node`): the owner ends the group of one kind and one account on that machine (kept as the newest word for
+// that pair, so an older `QuotaGroupSet` cannot come back).
+message QuotaGroupClear {
+  string kind = 1;
+  string account = 2;
+  uint64 signed_at_ms = 3;
+  string nonce = 4;
+  string signer_device_id = 5;
+  bytes signature = 6;
+}
+
+// client -> hub: the owner turns `quota.share` on or off for one project and lists the routes its work may use (`quota.routes`). The hub
+// checks the signature against the owner's devices and keeps the setting; it is not sent to any machine (a machine's guard is its own
+// `quota.share_to_projects`).
+message ProjectQuotaSettingsSet {
+  string project_id = 1;
+  // `quota.share`: off by default.
+  bool share = 2;
+  // `quota.routes`: each a group name, or a machine's own entry `<node_id>/<kind>`; sorted, without repeats. Empty: only the routes the
+  // project's running agents already use.
+  repeated string routes = 3;
+  uint64 signed_at_ms = 4;
+  string nonce = 5;
+  string signer_device_id = 6;
+  bytes signature = 7;
+}
+
+message ProjectQuotaSettingsGet {
+  string project_id = 1;
+}
+
+// A project's quota settings as the hub keeps them; `share` false and no routes when none were set.
+message ProjectQuotaSettings {
+  string project_id = 1;
+  bool share = 2;
+  repeated string routes = 3;
+  // When and by which owner device the settings in force were signed; zero and empty when none were set.
+  uint64 signed_at_ms = 4;
+  string signer_device_id = 5;
+}
+
+// node -> hub (capability `usage.quota_routes.v1`, offered only while the machine's `quota.share_to_projects` is on): one observation of
+// one plan window, resolved on the machine to the route it belongs to when it was observed (ADR-0156 decision 5, implementation note 9).
+// The machine is the event's producer (no node field). No account id or label, email, plan or credential is in it.
+message QuotaRouteObserved {
+  // The owner's group the reading's account maps to; empty when the reading has no owner route: then it is the machine's own (machine,
+  // kind) entry, coupling unknown. Always empty when `attribution` is `mixed`.
+  string route = 1;
+  // The agent kind the reading belongs to (`claude-code`).
+  string kind = 2;
+  // `five_hour`, `seven_day`, or `minutes:<n>`, as in `AgentQuotaObserved`.
+  string window = 3;
+  // `ok` below 80 %, `low` from 80 %, `critical` from 95 %, or `exhausted` for a reading of 100 % (an observation: the hub calls a route
+  // exhausted only while `resets_at_ms` has not passed, and never from a lower reading).
+  string level = 4;
+  // The used percent, 0 to 100: only when the owner chose the exact percent for the project's view (ADR-0156 open question 1). Never set
+  // in slice 1.
+  optional uint32 percent = 5;
+  // Milliseconds since the Unix epoch: when the window resets, bounded as for `AgentQuotaObserved`.
+  uint64 resets_at_ms = 6;
+  // Milliseconds since the Unix epoch, node clock: when the machine read it.
+  uint64 observed_at_ms = 7;
+  // `run` (a status-line report from a run the machine launched, mapped by the account it was launched with), `default_login` (a reading
+  // the machine can show belongs to its default login), or `mixed` (no rule ties it to one account).
+  string attribution = 8;
+  // Where the machine took it from: `statusline` or `file`.
+  string source = 9;
+}

@@ -1,0 +1,11 @@
+{
+  "projectId": "x",
+  "share": true,
+  "routes": [
+    "x"
+  ],
+  "signedAtMs": "1",
+  "nonce": "x",
+  "signerDeviceId": "x",
+  "signature": "AQID"
+}
