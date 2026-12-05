@@ -168,8 +168,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
   a quick second click on a plugin's button can do nothing. The t-2754 recheck on Chrome 158 lost 18 of 60 second clicks at 150 ms
   with no retries or DOM query between the clicks. The missed pointer sequence reached the iframe element in the parent document
-  while the frame was already active. The plugin's button never received it. Moving focus synchronously or adding a separate
-  compositor layer still lost clicks.
+  while the frame was already active. The plugin's button never received it. Keeping `inert` through the first click and then
+  synchronously activating and focusing the frame reached 0 of 60 losses in two Chrome runs and one run at 6× CPU slowdown. A fresh
+  Chrome build lost 3 of 60 and also missed a click in the action flow without retries. The same candidate reached 0 of 60 losses
+  in macOS WebKit 27.2 with the real `PluginFrame` and loader under the hub's headers in a standalone fixture. The full demo fixture
+  timed out before it could click there.
 - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
