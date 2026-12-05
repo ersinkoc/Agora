@@ -178,6 +178,26 @@ export function buildingCounts(building: OfficeBuilding): StateCounts {
   return stateCounts(building.floors.flatMap((floor) => floor.agents));
 }
 
+/** One project a machine holds, with the agents working on it there. A floor without a project is a workspace, not a project. */
+export interface BuildingProject { id: string; name: string; agents: number }
+
+/** What a building tag shows: up to `limit` project chips and how many it left out ("+N"). */
+export function projectChips(projects: readonly BuildingProject[], limit = 2): { shown: BuildingProject[]; more: number } {
+  const shown = Math.max(0, limit);
+  return { shown: projects.slice(0, shown), more: Math.max(0, projects.length - shown) };
+}
+
+export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
+  const byId = new Map<string, BuildingProject>();
+  for (const floor of building.floors) {
+    if (!floor.projectId) continue;
+    const project = byId.get(floor.projectId) ?? { id: floor.projectId, name: floor.name, agents: 0 };
+    project.agents += floor.agents.length;
+    byId.set(floor.projectId, project);
+  }
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
 /** The first agent that needs you on a machine (or on one of its floors), in the order the map draws floors and agents: officePlan
  *  sorts both by name. An offline machine knows no live state, so it has none. */
 export function needsYouTarget(building: OfficeBuilding, floorId?: string): OfficeSelection | undefined {

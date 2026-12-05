@@ -8,7 +8,7 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey } from '../net/view';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, needsYouTarget, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
+import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, projectChips, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -316,12 +316,21 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
+                  const chips = projectChips(buildingProjects(entry));
                   return <Fragment key={entry.id}>
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
-                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts])}
+                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts, chips])}
                       onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
-                      <span className="office-tag-name">{visible(entry.name)}</span>
+                      <span className="office-building-body">
+                        <span className="office-tag-name">{visible(entry.name)}</span>
+                        {chips.shown.length > 0 && <span className="office-project-chips">
+                          {chips.shown.map((project) => <span key={project.id} className="office-project-chip" title={visible(project.name)}>
+                            <span dir="auto">{visible(project.name)}</span><span className="office-project-agents">{project.agents}</span>
+                          </span>)}
+                          {chips.more > 0 && <span className="office-project-chip office-project-more">{`+${chips.more}`}</span>}
+                        </span>}
+                      </span>
                       {entry.online ? <Tally counts={counts} />
                         : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}</small>}
                     </button>

@@ -38,7 +38,11 @@ describe('campus overview', () => {
     expect(overview).toMatchObject({ online: 2, machines: 3, working: 0, idle: 1, tasks: { open: 1, claimed: 0, review: 1 } });
     expect(overview.needsYou.map(({ name }) => name)).toEqual(['Holly']);
     expect(overview.attentionByMachine.get('m1')).toBe(1);
-    expect(overview.work).toEqual([{ id: 'p', name: 'Shared', count: 2, review: 1 }]);
+    expect(overview.work).toEqual([{ id: 'p', name: 'Shared', count: 2, review: 1, floors: [
+      { machine: 'm3', machineName: 'East', floor: 'project:p', floorName: 'Shared', agents: 1, online: false },
+      { machine: 'm2', machineName: 'North', floor: 'project:p', floorName: 'Shared', agents: 1, online: true },
+      { machine: 'm1', machineName: 'South', floor: 'project:p', floorName: 'Shared', agents: 2, online: true },
+    ] }]);
   });
 
   it('groups known cross-machine deliveries by direction and keeps their latest trace', () => {

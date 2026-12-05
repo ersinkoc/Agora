@@ -69,12 +69,25 @@ export function CampusOverview({ overview, projects, project, route, onProject, 
             </div>
           ))}
         </dl>
-        {!project && <OverviewRows rows={work} item={({ id, name, count, review }) => (
+        {!project && <OverviewRows rows={work} item={({ id, name, count, review, floors }) => (
           <li key={id}>
             <button type="button" className="office-row" onClick={() => onProject(id)}>
               <Icon name="folder" /><span>{visible(name)}<small>{t('office-campus-task-count', { count })}
                 {review > 0 && <> · {t('office-task-review')} {review}</>}</small></span><Icon name="chevron" />
             </button>
+            {floors.length > 0 && <div className="office-project-floors">
+              {floors.slice(0, 2).map((floor) => (
+                <button key={`${floor.machine}:${floor.floor}`} type="button" className="office-project-floor"
+                  title={`${visible(floor.machineName)} · ${visible(floor.floorName)}`}
+                  onClick={() => onVisit({ machine: floor.machine, floor: floor.floor })}>
+                  <Icon name="machine" /><span>{visible(floor.machineName)}</span>
+                  <span className="office-numeric">{floor.agents}</span>
+                </button>
+              ))}
+              {floors.length > 2 && <span className="office-project-floor office-project-more" title={t('office-show-more')}>
+                {`+${floors.length - 2}`}
+              </span>}
+            </div>}
           </li>
         )} />}
       </> : <p className="office-muted">{t('office-campus-no-work')}</p>}

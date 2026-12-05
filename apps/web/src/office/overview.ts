@@ -57,11 +57,26 @@ export function campusOverview(
     }
   }
 
+  // Where each project lives, so its work row can go straight to those floors. A project can be on several machines.
+  type ProjectFloor = { machine: string; machineName: string; floor: string; floorName: string; agents: number; online: boolean };
+  const floorsByProject = new Map<string, ProjectFloor[]>();
+  for (const building of buildings) {
+    for (const floor of building.floors) {
+      if (!floor.projectId) continue;
+      const list = floorsByProject.get(floor.projectId) ?? [];
+      list.push({ machine: building.id, machineName: building.name, floor: floor.id, floorName: floor.name,
+        agents: floor.agents.length, online: building.online });
+      floorsByProject.set(floor.projectId, list);
+    }
+  }
+  for (const list of floorsByProject.values()) list.sort((a, b) => a.machineName.localeCompare(b.machineName) || a.floorName.localeCompare(b.floorName));
+
   // Count each board once and summarize its work under the project.
   const tasks = { open: 0, claimed: 0, review: 0 };
-  const byProject = new Map<string, { id: string; name: string; count: number; review: number }>();
+  const byProject = new Map<string, { id: string; name: string; count: number; review: number; floors: ProjectFloor[] }>();
   for (const board of boards) {
-    const row = byProject.get(board.projectId) ?? { id: board.projectId, name: board.project, count: 0, review: 0 };
+    const row = byProject.get(board.projectId) ?? { id: board.projectId, name: board.project, count: 0, review: 0,
+      floors: floorsByProject.get(board.projectId) ?? [] };
     for (const task of board.tasks) {
       if (task.status === 'done') continue;
       tasks[task.status]++;

@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, needsYouTarget, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -92,6 +92,22 @@ describe('what a place and a desk say', () => {
       { id: 'f2', name: 'f2', agents: [someone('needs-you'), someone('idle')], tasks: [] },
     ] };
     expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, resting: 1, total: 3 });
+  });
+
+  it('names the projects a machine holds, with the agents on each, and leaves workspaces out', () => {
+    const floor = (id: string, projectId: string | undefined, name: string, states: OfficeAgent['state'][]): OfficeFloor =>
+      ({ id, projectId, name, agents: states.map((state, i) => ({ id: `${id}/${i}`, name: `a${i}`, state })), tasks: [] });
+    const building: OfficeBuilding = { id: 'm', name: 'm', online: true, floors: [
+      floor('project:b', 'b', 'Beta', ['working', 'idle']),
+      floor('workspace:w', undefined, 'scratch', ['working']),
+      floor('project:a', 'a', 'Alpha', ['needs-you']),
+    ] };
+    expect(buildingProjects(building)).toEqual([{ id: 'a', name: 'Alpha', agents: 1 }, { id: 'b', name: 'Beta', agents: 2 }]);
+    expect(buildingProjects({ ...building, floors: [] })).toEqual([]);
+    const three = [{ id: 'a', name: 'Alpha', agents: 1 }, { id: 'b', name: 'Beta', agents: 2 }, { id: 'c', name: 'Gamma', agents: 3 }];
+    expect(projectChips(three)).toEqual({ shown: three.slice(0, 2), more: 1 });
+    expect(projectChips(three, 1)).toEqual({ shown: three.slice(0, 1), more: 2 });
+    expect(projectChips([])).toEqual({ shown: [], more: 0 });
   });
 
   it('targets the first agent that needs you, on a live machine, floor by floor', () => {
