@@ -68,7 +68,10 @@ fn env(tag: &str) -> Option<Env> {
         return None;
     }
     std::env::set_var("AGORA_ACP_BRIDGE", AGORA);
-    let dir = std::env::temp_dir().join(format!("agora-csi-{tag}-{}", std::process::id()));
+    // Outside the system temp folder: on Linux a node whose home lies under a folder every agent may write (`/tmp`) refuses every
+    // confined start (`agent.sandbox_unavailable`, threat model T16), as `sandboxed_agent.rs` notes.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("agora-csi-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.join("demo");
     std::fs::create_dir_all(&repo).unwrap();
