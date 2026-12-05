@@ -37,6 +37,9 @@ const NEWEST_FILE: &str = "newest";
 /// ADR-0133 decision 2: the bindings of the running agents, so a run the holder keeps through a node restart gets its own back. Holds
 /// no secret value (launch ids, items, runs, and a live server's process); readable by this user only, written whole each time.
 const LAUNCHES_FILE: &str = "launches.json";
+/// ADR-0122 Amendment B decision 6: the Codex plugin folders this node wrote, so its start removes only its own (another node of the
+/// same user may share the Codex home). A JSON list of paths, written whole each time.
+const CODEX_PLUGINS_FILE: &str = "codex-plugins.json";
 
 /// This node's word on shared items (`policy`): `share.items = off` gives none; `share.mcp_commands`, when set, are the only
 /// programs a shared MCP server may run here.
@@ -281,6 +284,11 @@ pub struct SharedItems {
     /// ADR-0133 decision 4: the node's confinement, to tell an agent kept off the network (`worktree-offline`, by default or by its
     /// project's or kind's line, ADR-0047 decision 1), for which the bridge cannot run.
     sandboxes: Mutex<crate::sandbox::Sandboxes>,
+    /// ADR-0122 Amendment B: Codex's plugin cache folder for Agora's plugins (`<Codex home>/plugins/cache/agora-shared`), `None`
+    /// when no Codex home is known, and then no Codex agent gets a skill.
+    codex_cache: Mutex<Option<PathBuf>>,
+    /// Held while [`CODEX_PLUGINS_FILE`] is read and written again.
+    codex_lock: Mutex<()>,
 }
 
 /// What one launch id was given for: the agent, the item and its version, and the project and kind the agent runs in.
@@ -372,6 +380,88 @@ pub fn codex_plugin(agent: &str) -> String {
     format!("{CODEX_PLUGIN_PREFIX}{agent}")
 }
 
+/// ADR-0122 Amendment B decision 1: the Codex home an agent's process sees, from the node's own `CODEX_HOME` (`codex_home_var`) when it
+/// is an absolute path, `<home>/.codex` when it is unset or empty; `None` for a relative one (each agent would read it from its own
+/// folder) or when no home is known. The agent inherits the node's environment, and the Codex manifest sets no `CODEX_HOME` and names
+/// no account folder variable (ADR-0134) that would point it elsewhere: whoever adds either makes [`SharedItems::skills_dir_for`] use
+/// that agent's home.
+pub fn codex_home(
+    codex_home_var: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match codex_home_var.filter(|v| !v.is_empty()) {
+        Some(v) => Some(PathBuf::from(v)).filter(|p| p.is_absolute()),
+        None => home.filter(|h| h.is_absolute()).map(|h| h.join(".codex")),
+    }
+}
+
+/// Whether `dir` is gone: removed now, or not there. A folder that could not be removed stays on the node's list of its own folders.
+fn removed(dir: &Path) -> bool {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Whether `dir` is a folder [`write_skills`] may write as a Codex plugin: named `shared-with-agents-<word>` inside a folder named
+/// `agora-shared`. Checked before anything is written or removed there.
+fn codex_plugin_dir_ok(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| codex_plugin_word(n) && n.starts_with(CODEX_PLUGIN_PREFIX))
+        && dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(CODEX_MARKETPLACE))
+}
+
+/// Where the skills written by [`write_skills`] are found again on disk: the folder itself, or for Codex's plugin cache its one
+/// version folder (`None` when there is not exactly one, a real folder named as [`codex_plugin_version`] names them).
+fn skills_root_on_disk(
+    dir: &Path,
+    layout: agora_adapters::manifest::SkillsLayout,
+) -> Option<PathBuf> {
+    if layout != agora_adapters::manifest::SkillsLayout::CodexPluginCache {
+        return Some(dir.to_path_buf());
+    }
+    let mut versions = std::fs::read_dir(dir).ok()?.flatten().filter(|e| {
+        e.file_name().to_str().is_some_and(|n| {
+            n.len() == 16
+                && n.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        }) && std::fs::symlink_metadata(e.path()).is_ok_and(|m| m.is_dir())
+    });
+    let one = versions.next()?.path();
+    versions.next().is_none().then_some(one)
+}
+
+/// The launch arguments that give `agent` its shared skills in `dir`: the manifest's `flag` with `{skills_dir}`, or for Codex's plugin
+/// cache with `{plugin_id}`, the agent's own plugin (`shared-with-agents-<agent>@agora-shared`), which names no path.
+pub fn skills_flag(
+    spec: &agora_adapters::manifest::SkillsSpec,
+    dir: &Path,
+    agent: &str,
+) -> Result<Vec<String>, agora_adapters::inject::InjectError> {
+    match spec.layout {
+        agora_adapters::manifest::SkillsLayout::CodexPluginCache => {
+            agora_adapters::inject::plugin_args(
+                spec,
+                &format!("{}@{CODEX_MARKETPLACE}", codex_plugin(agent)),
+            )
+        }
+        _ => agora_adapters::inject::skills_args(spec, dir),
+    }
+}
+
+/// Whether a restart taken up from the holder is given the skills folder `dir` kept for it: the folder holds anything, or for Codex's
+/// plugin cache its one version holds a skill (the plugin's own folder always holds its version and manifest).
+pub fn skills_kept_on_disk(dir: &Path, layout: agora_adapters::manifest::SkillsLayout) -> bool {
+    let filled = |d: &Path| std::fs::read_dir(d).is_ok_and(|mut d| d.next().is_some());
+    match layout {
+        agora_adapters::manifest::SkillsLayout::CodexPluginCache => {
+            skills_root_on_disk(dir, layout).is_some_and(|root| filled(&root.join("skills")))
+        }
+        _ => filled(dir),
+    }
+}
+
 /// The version folder of a Codex plugin: the first 16 hex digits of a SHA-256 over every skill's name, file paths and contents, in
 /// order, each length-prefixed, so other skills give another folder.
 fn codex_plugin_version(skills: &[(String, v1::SkillDef)]) -> String {
@@ -447,10 +537,7 @@ pub fn write_skills(
     let plugin = dir
         .file_name()
         .and_then(|n| n.to_str())
-        .filter(|n| codex_plugin_word(n) && n.starts_with(CODEX_PLUGIN_PREFIX))
-        .filter(|_| {
-            dir.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(CODEX_MARKETPLACE))
-        });
+        .filter(|_| codex_plugin_dir_ok(dir));
     if layout == agora_adapters::manifest::SkillsLayout::CodexPluginCache && plugin.is_none() {
         return Err(bad());
     }
@@ -735,6 +822,8 @@ impl SharedItems {
             secret: Mutex::new(None),
             launcher: agora_platform::own_program().unwrap_or_else(|_| PathBuf::from("agora")),
             sandboxes: Mutex::new(crate::sandbox::Sandboxes::default()),
+            codex_cache: Mutex::new(None),
+            codex_lock: Mutex::new(()),
         };
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)
             .into_iter()
@@ -963,7 +1052,7 @@ impl SharedItems {
             .unwrap_or_else(|e| e.into_inner())
             .entry(agent.to_string())
             .or_default();
-        let dir = self.skills_dir(agent);
+        let dir = self.skills_dir_for(agent, layout);
         let mut skills = Vec::new();
         let mut words = Vec::new();
         for w in self.for_launch(project, kind) {
@@ -982,12 +1071,16 @@ impl SharedItems {
             words.push(w);
         }
         if skills.is_empty() {
-            let _ = std::fs::remove_dir_all(&dir);
+            self.remove_skills(agent);
             return skills;
         }
-        if let Err(e) = write_skills(&dir, layout, &skills) {
+        let written = match &dir {
+            Some(dir) => self.write_own_skills(dir, layout, &skills),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        if let Err(e) = written {
             crate::log_line!("shared skills: not written for {agent}: {}", e.kind());
-            let _ = std::fs::remove_dir_all(&dir);
+            self.remove_skills(agent);
             for w in &words {
                 self.say_refused(w, "share.refused", "skill_not_written");
             }
@@ -1049,6 +1142,109 @@ impl SharedItems {
     /// The folder of the shared skills an agent was given (outside its worktree; the node's own).
     pub fn skills_dir(&self, agent: &str) -> PathBuf {
         self.dir.join("skills").join(agent)
+    }
+
+    /// ADR-0122 Amendment B: the Codex home this node's agents see ([`codex_home`]); its plugin cache holds the Codex agents' skills.
+    pub fn set_codex_home(&self, home: Option<PathBuf>) {
+        *self.codex_cache.lock().unwrap_or_else(|e| e.into_inner()) =
+            home.map(|h| h.join("plugins").join("cache").join(CODEX_MARKETPLACE));
+    }
+
+    /// The folder `agent`'s shared skills go to for a kind that takes them laid out as `layout`: [`Self::skills_dir`], or for Codex's
+    /// plugin cache the agent's own plugin there (`None` when no Codex home is known, or the agent's id makes no plugin name).
+    pub fn skills_dir_for(
+        &self,
+        agent: &str,
+        layout: agora_adapters::manifest::SkillsLayout,
+    ) -> Option<PathBuf> {
+        if layout != agora_adapters::manifest::SkillsLayout::CodexPluginCache {
+            return Some(self.skills_dir(agent));
+        }
+        let cache = self
+            .codex_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        Some(cache.join(codex_plugin(agent))).filter(|d| codex_plugin_dir_ok(d))
+    }
+
+    /// The Codex plugin folders this node wrote and has not removed ([`CODEX_PLUGINS_FILE`]).
+    fn codex_written(&self) -> Vec<PathBuf> {
+        std::fs::read_to_string(self.dir.join(CODEX_PLUGINS_FILE))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Vec<PathBuf>>(&t).ok())
+            .unwrap_or_default()
+    }
+
+    fn set_codex_written(&self, paths: &[PathBuf]) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.dir)?;
+        let text = serde_json::to_string(paths).map_err(std::io::Error::other)?;
+        agora_platform::write_private(&self.dir.join(CODEX_PLUGINS_FILE), text.as_bytes())
+    }
+
+    /// [`write_skills`], with a Codex plugin folder recorded as this node's first: one whose record cannot be written is not written,
+    /// so the start's sweep always knows every folder this node put in the Codex home.
+    fn write_own_skills(
+        &self,
+        dir: &Path,
+        layout: agora_adapters::manifest::SkillsLayout,
+        skills: &[(String, v1::SkillDef)],
+    ) -> std::io::Result<()> {
+        if layout == agora_adapters::manifest::SkillsLayout::CodexPluginCache {
+            let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut written = self.codex_written();
+            if !written.iter().any(|p| p == dir) {
+                written.push(dir.to_path_buf());
+                self.set_codex_written(&written)?;
+            }
+        }
+        write_skills(dir, layout, skills)
+    }
+
+    /// `agent`'s shared skills are taken away: its folder in the node's data, and every Codex plugin folder this node wrote for it.
+    fn remove_skills(&self, agent: &str) {
+        let _ = std::fs::remove_dir_all(self.skills_dir(agent));
+        let name = codex_plugin(agent);
+        let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut written = self.codex_written();
+        let before = written.len();
+        written.retain(|p| {
+            if p.file_name() != Some(std::ffi::OsStr::new(&name)) {
+                return true;
+            }
+            // Kept on the list when it could not be removed, so the next end or start tries again.
+            codex_plugin_dir_ok(p) && !removed(p)
+        });
+        if written.len() != before {
+            let _ = self.set_codex_written(&written);
+        }
+    }
+
+    /// ADR-0122 Amendment B decision 6: at the node's start, every Codex plugin folder this node wrote for an agent it no longer runs or
+    /// holds (`keep`, its agents' ids) is removed. A folder another node wrote is never on this node's list, so it stays.
+    pub fn sweep_codex_plugins(&self, keep: &BTreeSet<String>) {
+        let _guard = self.codex_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut written = self.codex_written();
+        let before = written.len();
+        written.retain(|p| {
+            let agent = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(CODEX_PLUGIN_PREFIX));
+            if agent.is_some_and(|a| keep.contains(a)) {
+                return true;
+            }
+            if !codex_plugin_dir_ok(p) {
+                return false;
+            }
+            crate::log_line!(
+                "shared skills: removing a Codex plugin folder left from an agent that is gone"
+            );
+            !removed(p)
+        });
+        if written.len() != before {
+            let _ = self.set_codex_written(&written);
+        }
     }
 
     /// What `agent` was given at its launch (`AgentStarted.shared_items`); nothing for an agent started without shared items.
@@ -1519,7 +1715,7 @@ impl SharedItems {
         };
         if given.is_empty() {
             // Given nothing: no folder of skills either, whatever is there.
-            let _ = std::fs::remove_dir_all(self.skills_dir(agent));
+            self.remove_skills(agent);
             return;
         }
         self.rejudge();
@@ -1597,10 +1793,13 @@ impl SharedItems {
         layout: agora_adapters::manifest::SkillsLayout,
         skills: &[(String, v1::SkillDef)],
     ) -> bool {
-        let dir = self.skills_dir(agent);
-        if let Err(e) = write_skills(&dir, layout, skills) {
+        let written = match self.skills_dir_for(agent, layout) {
+            Some(dir) => self.write_own_skills(&dir, layout, skills),
+            None => Err(std::io::ErrorKind::NotFound.into()),
+        };
+        if let Err(e) = written {
             crate::log_line!("shared skills: not written again for {agent}: {}", e.kind());
-            let _ = std::fs::remove_dir_all(&dir);
+            self.remove_skills(agent);
             return false;
         }
         !skills.is_empty()
@@ -1619,11 +1818,21 @@ impl SharedItems {
         layout: Option<agora_adapters::manifest::SkillsLayout>,
     ) {
         let path = self.agent_file(agent);
-        let dir = self.skills_dir(agent);
+        let dir = match layout {
+            Some(layout) => self.skills_dir_for(agent, layout),
+            None => Some(self.skills_dir(agent)),
+        };
         let file = std::fs::read_to_string(&path)
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok());
-        let has_folder = std::fs::symlink_metadata(&dir).is_ok();
+        let has_folder = dir
+            .as_ref()
+            .is_some_and(|d| std::fs::symlink_metadata(d).is_ok());
+        let dir = dir.unwrap_or_else(|| self.skills_dir(agent));
+        // Where the skills are inside it (Codex's plugin keeps them in its one version folder).
+        let root = layout
+            .and_then(|l| skills_root_on_disk(&dir, l))
+            .unwrap_or_else(|| dir.clone());
         if file.is_none() && !has_folder {
             return;
         }
@@ -1651,7 +1860,7 @@ impl SharedItems {
         }
         if has_folder {
             // Read through real folders only: a skill is kept only when its own files are there as a version in scope has them.
-            let real_dir = std::fs::symlink_metadata(dir.join("skills")).is_ok_and(|m| m.is_dir())
+            let real_dir = std::fs::symlink_metadata(root.join("skills")).is_ok_and(|m| m.is_dir())
                 && std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir());
             let mut seen = BTreeSet::new();
             let skills: Vec<(String, v1::SkillDef)> = in_scope
@@ -1660,13 +1869,13 @@ impl SharedItems {
                 .filter_map(|w| Some((w.name.clone(), w.item.as_ref()?.skill.clone()?)))
                 .filter(|(name, skill)| {
                     agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME)
-                        && std::fs::symlink_metadata(dir.join("skills").join(name))
+                        && std::fs::symlink_metadata(root.join("skills").join(name))
                             .is_ok_and(|m| m.is_dir())
-                        && skill_on_disk(&dir, name, skill)
+                        && skill_on_disk(&root, name, skill)
                 })
                 .filter(|(name, _)| seen.insert(name.clone()))
                 .collect();
-            let before = std::fs::read_dir(dir.join("skills"))
+            let before = std::fs::read_dir(root.join("skills"))
                 .map(|d| d.count())
                 .unwrap_or(0);
             gone += before.saturating_sub(skills.len());
@@ -1675,9 +1884,7 @@ impl SharedItems {
                     self.rewrite_skills(agent, layout, &skills);
                 }
                 // A kind that takes no skill has no folder of them.
-                None => {
-                    let _ = std::fs::remove_dir_all(&dir);
-                }
+                None => self.remove_skills(agent),
             }
         }
         if gone > 0 {
@@ -1827,7 +2034,7 @@ impl SharedItems {
             }
         }
         let _ = std::fs::remove_file(self.agent_file(agent));
-        let _ = std::fs::remove_dir_all(self.skills_dir(agent));
+        self.remove_skills(agent);
         self.given
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -2540,6 +2747,243 @@ mod tests {
                 "{bad}: only Codex reads it"
             );
         }
+    }
+
+    /// ADR-0122 Amendment B decision 1: the Codex home is the node's `CODEX_HOME` when it is an absolute path, else `~/.codex`.
+    #[test]
+    fn the_codex_home_is_codex_home_or_the_users_dot_codex() {
+        // Absolute on every OS (a Unix-rooted path is not absolute on Windows).
+        let root = std::env::temp_dir();
+        let home = Some(root.join("u"));
+        assert_eq!(
+            codex_home(None, home.clone()),
+            Some(root.join("u").join(".codex"))
+        );
+        assert_eq!(
+            codex_home(Some("".into()), home.clone()),
+            Some(root.join("u").join(".codex"))
+        );
+        assert_eq!(
+            codex_home(Some(root.join("codex").into_os_string()), home.clone()),
+            Some(root.join("codex"))
+        );
+        // A relative CODEX_HOME would be read from each agent's own folder: no skill rather than a guess.
+        assert_eq!(codex_home(Some("rel".into()), home), None);
+        assert_eq!(codex_home(None, Some(PathBuf::from("rel"))), None);
+        assert_eq!(codex_home(None, None), None);
+    }
+
+    /// ADR-0122 Amendment B decisions 1, 3 and 6: a Codex agent's skills go into its own plugin in the Codex home's cache, named by the
+    /// launch flag and nowhere else, and the folder is on this node's list first. It goes when the agent ends. At the node's start, a
+    /// folder this node wrote for an agent it no longer has goes, one of an agent it has stays, and one this node never wrote (another
+    /// node of the same user) is never touched. Without a Codex home the agent gets no skill.
+    #[test]
+    fn a_codex_agents_skills_live_in_its_own_plugin_in_the_codex_home_until_it_ends() {
+        let d = temp("codex-home");
+        let s = open(&d.join("data"), SharePolicy::default());
+        let codex = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
+        let skill = ShareItem {
+            name: "review".into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: b"---\nname: review\ndescription: when reviewing\n---\nrules".to_vec(),
+                }],
+            }),
+        };
+        s.take(word("review", Some(skill), 1, ShareScope::default()));
+        // No Codex home known: no skill, said once, and nothing written anywhere.
+        assert!(s.skills_dir_for("agent-1", codex).is_none());
+        assert!(s.skills_for("agent-1", "p", "codex", codex).is_empty());
+        assert!(s.take_events().iter().any(|e| matches!(
+            e,
+            Body::ShareItemRefused(r) if r.reason == "skill_not_written"
+        )));
+        assert!(!d.join("data").join(DIR).join("skills").exists());
+
+        let home = d.join("codex");
+        s.set_codex_home(Some(home.clone()));
+        let cache = home.join("plugins").join("cache").join("agora-shared");
+        let plugin = cache.join("shared-with-agents-agent-1");
+        assert_eq!(s.skills_dir_for("agent-1", codex), Some(plugin.clone()));
+        // Another layout keeps the node's own folder.
+        assert_eq!(
+            s.skills_dir_for(
+                "agent-1",
+                agora_adapters::manifest::SkillsLayout::ClaudePlugin
+            ),
+            Some(s.skills_dir("agent-1"))
+        );
+        let given = s.skills_for("agent-1", "p", "codex", codex);
+        assert_eq!(given.len(), 1);
+        let version = skills_root_on_disk(&plugin, codex).expect("one version");
+        assert!(version
+            .join("skills")
+            .join("review")
+            .join("SKILL.md")
+            .is_file());
+        assert!(skills_kept_on_disk(&plugin, codex));
+        assert!(
+            !s.skills_dir("agent-1").exists(),
+            "nothing in the node's own folder"
+        );
+        assert_eq!(s.codex_written(), vec![plugin.clone()]);
+        // The flag names the agent's plugin, never a path.
+        let spec = agora_adapters::manifest::SkillsSpec {
+            layout: codex,
+            flag: vec![
+                "-c".into(),
+                "plugins={\"{plugin_id}\"={enabled=true}}".into(),
+            ],
+            env: None,
+        };
+        assert_eq!(
+            skills_flag(&spec, &plugin, "agent-1").unwrap(),
+            [
+                "-c",
+                "plugins={\"shared-with-agents-agent-1@agora-shared\"={enabled=true}}"
+            ]
+        );
+
+        s.agent_ended("agent-1");
+        assert!(!plugin.exists(), "gone when the agent ends");
+        assert!(cache.exists(), "the marketplace folder stays");
+        assert!(s.codex_written().is_empty());
+
+        // The start's sweep: agent-2 is gone, agent-3 is still this node's, agent-4's folder is another node's.
+        for a in ["agent-2", "agent-3"] {
+            assert_eq!(s.skills_for(a, "p", "codex", codex).len(), 1);
+        }
+        let foreign = cache.join("shared-with-agents-agent-4");
+        std::fs::create_dir_all(foreign.join("0123456789abcdef")).unwrap();
+        let keep: BTreeSet<String> = ["agent-3".to_string(), "agent-9".to_string()].into();
+        s.sweep_codex_plugins(&keep);
+        assert!(!cache.join("shared-with-agents-agent-2").exists());
+        assert!(cache.join("shared-with-agents-agent-3").exists());
+        assert!(
+            foreign.exists(),
+            "another node's folder is never on this node's list"
+        );
+        assert_eq!(
+            s.codex_written(),
+            vec![cache.join("shared-with-agents-agent-3")]
+        );
+        // The list survives the node: a new start reads it.
+        let again = open(&d.join("data"), SharePolicy::default());
+        again.sweep_codex_plugins(&BTreeSet::new());
+        assert!(!cache.join("shared-with-agents-agent-3").exists());
+        assert!(foreign.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// agent-66's review: a plugin folder that cannot be removed stays on the node's list, so its agent's end or the next start tries
+    /// again; once it can be removed, it goes and leaves the list.
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_plugin_that_cannot_be_removed_stays_on_the_list() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = temp("codex-stuck");
+        let s = open(&d.join("data"), SharePolicy::default());
+        let codex = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
+        s.set_codex_home(Some(d.join("codex")));
+        s.take(word(
+            "review",
+            Some(ShareItem {
+                name: "review".into(),
+                kind: ShareItemKind::Skill as i32,
+                mcp: None,
+                skill: Some(v1::SkillDef {
+                    description: "rules".into(),
+                    files: vec![v1::SkillFile {
+                        path: "SKILL.md".into(),
+                        content: b"---\nname: review\ndescription: d\n---\n".to_vec(),
+                    }],
+                }),
+            }),
+            1,
+            ShareScope::default(),
+        ));
+        assert_eq!(s.skills_for("agent-1", "p", "codex", codex).len(), 1);
+        let plugin = s.skills_dir_for("agent-1", codex).unwrap();
+        let version = skills_root_on_disk(&plugin, codex).unwrap();
+        let lock = |mode| {
+            std::fs::set_permissions(&version, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        lock(0o500);
+        s.agent_ended("agent-1");
+        let stuck = plugin.exists();
+        if stuck {
+            assert_eq!(s.codex_written(), vec![plugin.clone()], "kept to try again");
+            s.sweep_codex_plugins(&BTreeSet::new());
+            assert_eq!(s.codex_written(), vec![plugin.clone()]);
+            lock(0o700);
+        }
+        s.sweep_codex_plugins(&BTreeSet::new());
+        assert!(!plugin.exists());
+        assert!(s.codex_written().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0122 Amendment B decision 6: a Codex agent restarted after a crash keeps its plugin, written again with only the skills
+    /// still given (one revoked since goes); a run taken up without its start's list keeps the skills whose files in the plugin's
+    /// version are a version in scope; one given nothing has no plugin.
+    #[test]
+    fn a_codex_plugin_is_pruned_before_a_restart() {
+        let d = temp("codex-prune");
+        let s = open(&d.join("data"), SharePolicy::default());
+        let codex = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
+        s.set_codex_home(Some(d.join("codex")));
+        let skill = |name: &str| ShareItem {
+            name: name.into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: format!("---\nname: {name}\ndescription: d\n---\n").into_bytes(),
+                }],
+            }),
+        };
+        for n in ["a", "b"] {
+            s.take(word(n, Some(skill(n)), 1, ShareScope::default()));
+        }
+        assert_eq!(s.skills_for("agent-1", "p", "codex", codex).len(), 2);
+        let plugin = s.skills_dir_for("agent-1", codex).unwrap();
+        let names = |p: &Path| -> Vec<String> {
+            let root = skills_root_on_disk(p, codex).expect("one version");
+            let mut n: Vec<String> = std::fs::read_dir(root.join("skills"))
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(&plugin), ["a", "b"]);
+        // Something put in the plugin since, and `b` revoked.
+        let root = skills_root_on_disk(&plugin, codex).unwrap();
+        std::fs::create_dir_all(root.join("skills").join("planted")).unwrap();
+        s.take(word("b", None, 2, ShareScope::default()));
+        s.prune_for_restart("agent-1", "p", "codex", Some(codex));
+        assert_eq!(names(&plugin), ["a"]);
+        let given: Vec<String> = s.given("agent-1").into_iter().map(|i| i.name).collect();
+        assert_eq!(given, ["a"]);
+        // Taken up without its start's list: the skills on disk that are a version in scope stay.
+        s.forget_given("agent-1");
+        let root = skills_root_on_disk(&plugin, codex).unwrap();
+        std::fs::create_dir_all(root.join("skills").join("planted")).unwrap();
+        s.prune_for_restart("agent-1", "p", "codex", Some(codex));
+        assert_eq!(names(&plugin), ["a"]);
+        // Given nothing: no plugin.
+        s.given.lock().unwrap().insert("agent-1".into(), Vec::new());
+        s.prune_for_restart("agent-1", "p", "codex", Some(codex));
+        assert!(!plugin.exists());
+        assert!(s.codex_written().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ADR-0122 step 5: a launch gets the skills in its scope beside its servers, both named in what it was given; they are written as

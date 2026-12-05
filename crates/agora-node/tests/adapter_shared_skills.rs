@@ -180,7 +180,7 @@ impl Rig {
             })
         }));
         let data = self.data();
-        sup.set_kept_shared_hook(Box::new(move |id| {
+        sup.set_kept_shared_hook(Box::new(move |id, _| {
             (PathBuf::new(), Self::skills_dir(&data, id))
         }));
         let for_restart = Arc::clone(calls);

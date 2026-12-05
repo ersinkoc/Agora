@@ -464,13 +464,18 @@ impl Node {
             Arc::clone(&approvals),
             policy.share.clone(),
         ));
+        // ADR-0122 Amendment B: Codex agents read their shared skills from a plugin of theirs in the Codex home they see.
+        shared.set_codex_home(crate::shared_items::codex_home(
+            std::env::var_os("CODEX_HOME"),
+            crate::usage_files::home_dir(),
+        ));
         {
             // ADR-0133 decision 2: the holder's agents were taken up above; a binding kept on disk comes back only for the same run
             // (the supervisor's list is read and let go before the shared items' lock is taken).
-            let running: Vec<(String, [u8; 16], String, String)> = supervisor
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .list()
+            let agents = supervisor.lock().unwrap_or_else(|e| e.into_inner()).list();
+            // ADR-0122 Amendment B decision 6: a Codex plugin folder this node wrote for an agent it no longer has goes.
+            shared.sweep_codex_plugins(&agents.iter().map(|v| v.id.as_str().to_string()).collect());
+            let running: Vec<(String, [u8; 16], String, String)> = agents
                 .into_iter()
                 .filter(|v| v.running)
                 .filter_map(|v| Some((v.id.as_str().to_string(), v.run_id?, v.project, v.kind)))
@@ -508,15 +513,18 @@ impl Node {
                     } else {
                         Vec::new()
                     };
-                    let skills = match skills {
+                    let layout = skills;
+                    let given_skills = match layout {
                         Some(layout) => for_hook.skills_for(agent, project, kind, layout),
                         None => Vec::new(),
                     };
                     Some(crate::supervisor::SharedGiven {
                         servers_file: for_hook.agent_file(agent),
                         servers,
-                        skills_dir: for_hook.skills_dir(agent),
-                        skills,
+                        skills_dir: layout
+                            .and_then(|l| for_hook.skills_dir_for(agent, l))
+                            .unwrap_or_else(|| for_hook.skills_dir(agent)),
+                        skills: given_skills,
                     })
                 }));
             // ADR-0133 decision 2: a restart of an agent taken up from the holder is pointed at the servers' file and skills kept for
@@ -525,10 +533,12 @@ impl Node {
             supervisor
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .set_kept_shared_hook(Box::new(move |id| {
+                .set_kept_shared_hook(Box::new(move |id, layout| {
                     (
                         for_kept.kept_servers_file(id.as_str()),
-                        for_kept.skills_dir(id.as_str()),
+                        layout
+                            .and_then(|l| for_kept.skills_dir_for(id.as_str(), l))
+                            .unwrap_or_else(|| for_kept.skills_dir(id.as_str())),
                     )
                 }));
             // ADR-0122: a restart after a crash reuses the first launch's arguments; what was revoked since is taken out first, and the

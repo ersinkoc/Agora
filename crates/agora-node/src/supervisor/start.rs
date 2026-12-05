@@ -717,8 +717,12 @@ impl Supervisor {
                     {
                         if !given.skills.is_empty() {
                             argv.extend(
-                                agora_adapters::inject::skills_args(&sk, &given.skills_dir)
-                                    .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
+                                crate::shared_items::skills_flag(
+                                    &sk,
+                                    &given.skills_dir,
+                                    id.as_str(),
+                                )
+                                .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
                             );
                             read.push(given.skills_dir);
                         }
@@ -816,7 +820,7 @@ impl Supervisor {
                 // Written by the hook already; one it could not write gives no skill, and the agent starts without them.
                 if let (Some(sk), false) = (&skills_spec, given.skills.is_empty()) {
                     argv.extend(
-                        agora_adapters::inject::skills_args(sk, &given.skills_dir)
+                        crate::shared_items::skills_flag(sk, &given.skills_dir, id.as_str())
                             .map_err(|e| SupervisorError::Spawn(format!("skills: {e}")))?,
                     );
                     read.push(given.skills_dir);

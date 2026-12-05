@@ -244,7 +244,7 @@ mod adapter_option_tests {
             })
         }));
         let kept = file.clone();
-        sup.set_kept_shared_hook(Box::new(move |_| (kept.clone(), PathBuf::new())));
+        sup.set_kept_shared_hook(Box::new(move |_, _| (kept.clone(), PathBuf::new())));
         let id = AgentId::new("agent-1");
         let extras = sup.inject(&id, "flaggy", "p", &worktree, None).unwrap();
         let flags = |names: &[&str]| -> Vec<String> {
@@ -2130,7 +2130,7 @@ mod adapter_take_up_skills {
             None
         }));
         let kept = dir.clone();
-        sup.set_kept_shared_hook(Box::new(move |_| (PathBuf::new(), kept.clone())));
+        sup.set_kept_shared_hook(Box::new(move |_, _| (PathBuf::new(), kept.clone())));
         let restarts = Arc::new(Mutex::new(Vec::new()));
         let seen_restart = Arc::clone(&restarts);
         sup.set_restart_shared_hook(Box::new(move |id, _, kind, layout| {

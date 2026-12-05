@@ -283,8 +283,23 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   `shared_items::write_skills` writes the plugin's folder with one `<version>/` below it (the first 16 hex digits of a SHA-256 over
   the skills' names, paths and contents), whose `.codex-plugin/plugin.json` holds the folder's name and that hash alone;
   `shared_items::skill_policy_ok` refuses a skill with `agents/…`, `SKILL.json` or a dot-file for this layout (`skill_policy_file`,
-  compared without case). No shipped manifest uses it yet. Next: the folder in `CODEX_HOME` with removal, cleanup and pruning; the probe
-  per version; `codex.toml`; then decision 7 (schema).
+  compared without case). No shipped manifest uses it yet.
+- Slice 2 (t-2316, inert): the folder is in the Codex home, `CODEX_HOME` of the node (whose environment the agent inherits) when it is
+  an absolute path, `~/.codex` when it is unset or empty (`shared_items::codex_home`); a relative `CODEX_HOME`, or no home at all,
+  gives a Codex agent no skill (`skill_not_written`).
+  `SharedItems::skills_dir_for` names `<home>/plugins/cache/agora-shared/shared-with-agents-<agent>`; the launch flag, and the one
+  of a restart taken up from the holder, is `plugin_args` with `shared-with-agents-<agent>@agora-shared`
+  (`shared_items::skills_flag`), never a path. Each folder is recorded in the node's own `shared-items/codex-plugins.json` before it is
+  written; the folder goes when the agent ends, gives up, is stopped or its start fails, and at the node's start every recorded folder
+  of an agent it no longer has is removed (`SharedItems::sweep_codex_plugins`). A restart writes the plugin again with only the skills
+  still given (`prune_for_restart`, reading a run taken up without its list from the plugin's one version folder). Known limit
+  (agent-191's decision (a), 2026-12-05): two nodes of one user on one machine share `~/.codex`, and the plugin is named by the agent's
+  id alone, so agents of the same id on both would write the same folder; the record keeps each node's sweep off the other's folders,
+  and test nodes use a scratch `CODEX_HOME`. Residual (agora-ac's review): the plugin goes into the node's Codex home, so an agent
+  whose own environment points Codex elsewhere would not see it; `codex.toml` sets no `CODEX_HOME` and names no `[accounts]
+  config_dir_env`, and whoever adds either must make `SharedItems::skills_dir_for` use that agent's home. Tests: `shared_items.rs`
+  `a_codex_agents_skills_live_in_its_own_plugin_in_the_codex_home_until_it_ends`, `a_codex_plugin_is_pruned_before_a_restart`,
+  `the_codex_home_is_codex_home_or_the_users_dot_codex`. Next: the probe per version; `codex.toml`; then decision 7 (schema).
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's

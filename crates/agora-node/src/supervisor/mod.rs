@@ -127,8 +127,11 @@ pub struct SharedGiven {
 }
 
 /// ADR-0133 decision 2: where the node keeps an agent's shared servers' file and shared skills' folder `(servers file, skills folder)`,
-/// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew.
-pub type KeptSharedHook = Box<dyn Fn(&AgentId) -> (PathBuf, PathBuf) + Send>;
+/// for an agent taken up from the holder, whose launch ids came back with it (`SharedItems::recover`) and are not given anew. Given
+/// how the agent's kind takes skills, as Codex's are in its own plugin cache (ADR-0122 Amendment B).
+pub type KeptSharedHook = Box<
+    dyn Fn(&AgentId, Option<agora_adapters::manifest::SkillsLayout>) -> (PathBuf, PathBuf) + Send,
+>;
 
 /// ADR-0122: before an agent's process is started again `(agent, project, kind, how its kind takes skills)`: what it was given and
 /// may no longer have is taken out of its shared servers' file and skills, and its skills folder is written again with nothing but

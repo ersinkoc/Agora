@@ -1448,7 +1448,7 @@ impl Supervisor {
         let (Some(hook), Some(k)) = (&self.kept_shared_hook, self.kinds.get(kind)) else {
             return (Vec::new(), Vec::new());
         };
-        let (servers_file, skills_dir) = hook(id);
+        let (servers_file, skills_dir) = hook(id, k.manifest.skills.as_ref().map(|s| s.layout));
         let (mut argv, mut read) = (Vec::new(), Vec::new());
         if let Some(spec) = k
             .manifest
@@ -1464,9 +1464,8 @@ impl Supervisor {
             }
         }
         if let Some(sk) = &k.manifest.skills {
-            let filled = std::fs::read_dir(&skills_dir).is_ok_and(|mut d| d.next().is_some());
-            if filled {
-                if let Ok(args) = agora_adapters::inject::skills_args(sk, &skills_dir) {
+            if crate::shared_items::skills_kept_on_disk(&skills_dir, sk.layout) {
+                if let Ok(args) = crate::shared_items::skills_flag(sk, &skills_dir, id.as_str()) {
                     argv.extend(args);
                     read.push(skills_dir);
                 }
@@ -1502,7 +1501,7 @@ impl Supervisor {
                 if let Some(hook) = &self.restart_shared_hook {
                     hook(id, project, kind, Some(sk.layout));
                 }
-                let (_, dir) = self.kept_shared_hook.as_ref()?(id);
+                let (_, dir) = self.kept_shared_hook.as_ref()?(id, Some(sk.layout));
                 let filled =
                     std::fs::read_dir(dir.join("skills")).is_ok_and(|mut d| d.next().is_some());
                 if !filled {
@@ -1534,7 +1533,7 @@ impl Supervisor {
         ) else {
             return Vec::new();
         };
-        let (file, _) = hook(id);
+        let (file, _) = hook(id, None);
         let servers = std::fs::read_to_string(&file)
             .map(|t| agora_adapters::inject::servers_from_json(&t))
             .unwrap_or_default();
