@@ -23,12 +23,15 @@
   to with no download (`settings-agent-go-back-kept-*.png`; ADR-0142 Amendment A). An agent under "Add an agent" whose kind that list
   offers for this machine says so on its card ("On this machine's list") and, opened, offers **Install** too: the same plan and the same
   signature as the list's own button (M2.9, `settings-agent-card-install-*.png`). Not built yet: saved defaults per agent.
-- **Shared with agents** (ADR-0122, owner only): MCP servers every agent gets at its start, on every machine that trusts the device
-  that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each server (its program or
-  address, every project or one) with what each machine refused, in words; **Add a server** and **Change** open a form (a program
-  with its arguments and environment, or an address with its headers) that this device signs; removing one is asked first. An address
-  warns that agents may send what they read there; a server that names a secret is kept but not given to agents yet. Not built yet:
-  skills, and limiting a server to some agent kinds.
+- **Shared with agents** (ADR-0122, owner only): MCP servers and skills every agent gets at its start, on every machine that trusts
+  the device that published them. In the web window today: Settings → Shared with agents (`#/device/shared`) lists each item (a
+  server's program or address, or a skill; every project or one) with what each machine refused, in words; **Add** and **Change** open
+  a form that this device signs: a program with its arguments and environment, an address with its headers, or a skill (its name, when
+  to use it, and its instructions, written as its `SKILL.md`; other files of a skill are kept as they are). Removing one is asked first.
+  An address warns that agents may send what they read there; a server that names a secret is kept but not given to agents yet. A
+  skill reaches the kinds whose manifest has `[skills]` (Claude Code and opencode today), and the form says so. Agora's own onboarding
+  skill is `docs/skills/agora-mesh/SKILL.md` ([guide](../guides/share-the-agora-skill.md)). Not built yet: limiting an item to some
+  agent kinds.
 - **Helper** (ADR-0096, `#/device/helper`): the ready agents this browser knows. The built-in **Helper** (from
   `manifests/agents/presets/helper.json`) is read only and can be copied; a person adds, edits and removes their own: a name, its agents
   in order of preference (chosen from the kinds the machines list; installed ones, the chosen ones and Helper's suggestions first, every

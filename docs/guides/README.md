@@ -9,6 +9,7 @@ Windows, what you should see, and what to do when a step fails.
 4. [The task board](board.md): see, give and follow tasks that agents create.
 5. [Work as a team](team.md): add a person, give them a project and let them in.
 6. [Reach your Agora from a phone or another city](remote-hub.md): a server, Tailscale, a public address or a tunnel.
+7. [Teach your agents to work together](share-the-agora-skill.md): share the `agora-mesh` skill with a project's agents.
 
 The guides follow the current release. The full reference for each subject is in [Get started](../getting-started.md),
 [the board manual](../manual/board.md) and `agora manual` (it prints the topics an agent needs).
