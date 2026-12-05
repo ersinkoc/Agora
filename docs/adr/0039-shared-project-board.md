@@ -217,6 +217,13 @@ wrong hash is refused and changes nothing; RESET with the right hash sets the re
 the rest of the hub are untouched, the audit rows are linked and the standby holds the change before the answer; a member, a viewer and
 a scoped owner are refused; a healthy board is `board.recover_not_needed`; a fourth reset keeps three copies.
 
+**Note (t-2319; accepted by the maintainer, 2026-12-05, to agent-191: "evet").** Point 6 needs the window to know which board is refused, and
+nothing told it: a refused board shows as empty. `BoardRecoverAction` gains `BOARD_RECOVER_ACTION_STATUS = 3`, read only and not
+audited. For the owner of the whole hub it answers `BoardRecoverResult` with `total_bytes` and `sha256` (no `chunk`), or
+`board.recover_not_needed` while the board reads or has no saved copy. Anyone else gets `auth.forbidden`. The owner's window, with
+`board.recover.v1`, asks once when it opens a shared project's Board panel, and shows point 6's notice and buttons only for an answer
+with a record.
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only
