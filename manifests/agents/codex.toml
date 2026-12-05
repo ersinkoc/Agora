@@ -240,6 +240,15 @@ priority = 950
 region = "bottom_non_empty_lines(12)"
 all = [{ contains = "Update available" }, { contains = "Skip until next version" }]
 
+# The first-start sign-in menu (codex-cli 0.174.0, fixtures/codex/sign_in.screen) waits for the person. Its selected row is not an
+# idle input box; all three phrases come from the live bottom, never the viewport.
+[[rules]]
+id = "sign_in_prompt"
+state = "blocked"
+priority = 950
+region = "bottom_non_empty_lines(12)"
+all = [{ contains = "Choose how you want to use Codex" }, { contains = "Sign in with ChatGPT" }, { contains = "Press enter to continue" }]
+
 # In a folder Codex has not seen, it first asks whether to trust it ("Trust this folder?", `› 1. Trust and continue`) and waits;
 # the `›` row would otherwise read as the idle prompt. Captured on codex-cli 0.167.1 (fixtures/codex/trust.screen).
 # On a short terminal Codex draws only the top of the dialog (no menu, no "Trust this folder?" in the bottom rows: trust@24x20),
