@@ -1,0 +1,379 @@
+diff --git a/crates/agora-adapters/src/inject.rs b/crates/agora-adapters/src/inject.rs
+index af9865afe..4fde7f926 100644
+--- a/crates/agora-adapters/src/inject.rs
++++ b/crates/agora-adapters/src/inject.rs
+@@ -267,6 +267,29 @@ pub fn skills_args(
+     spec.flag.iter().map(|a| expand(a, &vars)).collect()
+ }
+ 
++/// ADR-0122 Amendment B: the arguments that enable an agent's own plugin in the tool's plugin cache (`[skills] flag` with
++/// `{plugin_id}`, `layout = "codex_plugin_cache"`). Only that placeholder is replaced, so the flag may hold the braces of an inline TOML
++/// table. The id is the node's own (`<plugin>@<marketplace>`, of `a-z0-9`, `-`, `_`, `.` and one `@`), so it can never close the table.
++pub fn plugin_args(
++    spec: &crate::manifest::SkillsSpec,
++    plugin_id: &str,
++) -> Result<Vec<String>, InjectError> {
++    let ok = !plugin_id.is_empty()
++        && plugin_id.len() <= 128
++        && plugin_id.matches('@').count() == 1
++        && plugin_id
++            .bytes()
++            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.@".contains(&b));
++    if !ok {
++        return Err(InjectError::Incomplete);
++    }
++    Ok(spec
++        .flag
++        .iter()
++        .map(|a| a.replace("{plugin_id}", plugin_id))
++        .collect())
++}
++
+ /// ADR-0122 (M8.4): the variable that gives an adapter agent the folder of its shared skills (`[skills] env`), when its kind names one.
+ /// `None` for a kind on the flag route, and for a folder whose path is not text (a variable set to a mangled path would name another).
+ pub fn skills_env(spec: &crate::manifest::SkillsSpec, dir: &Path) -> Option<(String, String)> {
+diff --git a/crates/agora-adapters/src/manifest.rs b/crates/agora-adapters/src/manifest.rs
+index 9055bc954..7cacfee23 100644
+--- a/crates/agora-adapters/src/manifest.rs
++++ b/crates/agora-adapters/src/manifest.rs
+@@ -16,7 +16,8 @@ use serde::Deserialize;
+ /// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
+ /// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
+ /// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
+-pub const ENGINE_VERSION: u32 = 19;
++/// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
++pub const ENGINE_VERSION: u32 = 20;
+ 
+ /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
+ pub const MAX_KIND_BYTES: usize = 64;
+@@ -888,6 +889,10 @@ pub enum SkillsLayout {
+     ClaudePlugin,
+     /// `skills/<name>/<the skill's files>` and nothing else (opencode's `OPENCODE_CONFIG_DIR`, `min_engine` 17).
+     SkillsFolder,
++    /// ADR-0122 Amendment B: a plugin in the tool's own plugin cache, `<plugin>/<version>/` holding `.codex-plugin/plugin.json` and
++    /// `skills/<name>/<the skill's files>`, enabled only by the agent's own flag, which names it as `{plugin_id}` (Codex's
++    /// `-c plugins={"<plugin>@<marketplace>"={enabled=true}}`, checked on codex-cli 0.174.0; `min_engine` 20).
++    CodexPluginCache,
+ }
+ 
+ /// Folders an agent asks to read or write when confined; `~/` stands for the home folder.
+@@ -1184,8 +1189,14 @@ impl Manifest {
+             let adapter = self.adapter.is_some() || self.structured.is_some();
+             match &sk.env {
+                 None => {
++                    // The plugin cache layout names its plugin, never a folder; every other layout names its folder.
++                    let names = if sk.layout == SkillsLayout::CodexPluginCache {
++                        "{plugin_id}"
++                    } else {
++                        "{skills_dir}"
++                    };
+                     if adapter
+-                        || !sk.flag.iter().any(|a| a.contains("{skills_dir}"))
++                        || !sk.flag.iter().any(|a| a.contains(names))
+                         || sk.flag.iter().any(|a| a.contains('\0'))
+                     {
+                         return Err(invalid("skills.flag"));
+@@ -1205,6 +1216,9 @@ impl Manifest {
+             {
+                 return Err(invalid("skills.env"));
+             }
++            if sk.layout == SkillsLayout::CodexPluginCache && self.min_engine < 20 {
++                return Err(invalid("skills.layout"));
++            }
+         }
+         if self.provider.len() > 32
+             || !self
+@@ -2057,6 +2071,42 @@ mod launch_tests {
+         }
+     }
+ 
++    /// ADR-0122 Amendment B: Codex's plugin cache layout names its plugin (`{plugin_id}`), never a folder, needs engine 20, and its
++    /// flag keeps the braces of an inline TOML table; only the node's own plugin id is put in it.
++    #[test]
++    fn the_codex_plugin_cache_layout_names_its_plugin_from_engine_20() {
++        let at = |engine: u32, tail: &str| {
++            Manifest::parse(
++                &with(tail).replace("min_engine = 2\n", &format!("min_engine = {engine}\n")),
++            )
++        };
++        let codex = "[skills]\nlayout = \"codex_plugin_cache\"\nflag = [\"-c\", \"plugins={\\\"{plugin_id}\\\"={enabled=true}}\"]\n";
++        let sk = at(20, codex).unwrap().skills.unwrap();
++        assert_eq!(sk.layout, SkillsLayout::CodexPluginCache);
++        assert_eq!(
++            crate::inject::plugin_args(&sk, "shared-with-agents-agent-1@agora-shared").unwrap(),
++            [
++                "-c",
++                "plugins={\"shared-with-agents-agent-1@agora-shared\"={enabled=true}}"
++            ]
++        );
++        for id in ["", "no-marketplace", "a@b@c", "x\"=1}@y", "A@b", "a b@c"] {
++            assert!(crate::inject::plugin_args(&sk, id).is_err(), "{id}");
++        }
++        assert!(
++            at(19, codex).is_err(),
++            "engine 19 does not know the layout's rules"
++        );
++        assert!(
++            at(20, &codex.replace("{plugin_id}", "{skills_dir}")).is_err(),
++            "it names no folder"
++        );
++        assert!(
++            at(20, &codex.replace("codex_plugin_cache", "claude_plugin")).is_err(),
++            "another layout names its folder"
++        );
++    }
++
+     /// M8.4: a kind started through an adapter takes its skills through a variable from the closed list, with that variable's layout,
+     /// and only from engine 17; a terminal kind keeps the flag. A variable the manifest also sets itself (its adapter's or ACP
+     /// command's environment, a secret it reads, its account folder's variable) is refused: the node's value must be the only one.
+diff --git a/crates/agora-node/src/shared_items.rs b/crates/agora-node/src/shared_items.rs
+index 2a8974721..d1bddc5d1 100644
+--- a/crates/agora-node/src/shared_items.rs
++++ b/crates/agora-node/src/shared_items.rs
+@@ -363,6 +363,41 @@ pub fn skill_header_ok(skill: &v1::SkillDef) -> bool {
+     false
+ }
+ 
++/// ADR-0122 Amendment B: the plugin cache's marketplace folder that holds every plugin of Agora's, and an agent's own plugin there.
++pub const CODEX_MARKETPLACE: &str = "agora-shared";
++
++pub fn codex_plugin(agent: &str) -> String {
++    format!("shared-with-agents-{agent}")
++}
++
++/// A name the node puts in a plugin cache path or its manifest: `a-z0-9`, `-`, `_` and `.` (not only dots), at most 96 bytes.
++fn codex_plugin_word(n: &str) -> bool {
++    !n.is_empty()
++        && n.len() <= 96
++        && n.bytes().any(|b| b != b'.')
++        && n.bytes()
++            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
++}
++
++/// ADR-0122 Amendment B decision 4: whether a skill holds only files a tool reads as the skill's text and resources, never as its
++/// metadata or policy, for a layout whose tool reads such files. Codex (codex-cli 0.174.0) reads `agents/openai.yaml` in a skill
++/// (its interface and dependencies); `SKILL.json` is refused too, as the amendment names it, and so is any dot-file or the whole
++/// `agents/` folder. Compared without case, since a folder on macOS or Windows finds `Agents/OpenAI.yaml` under either spelling.
++pub fn skill_policy_ok(
++    layout: agora_adapters::manifest::SkillsLayout,
++    skill: &v1::SkillDef,
++) -> bool {
++    if layout != agora_adapters::manifest::SkillsLayout::CodexPluginCache {
++        return true;
++    }
++    skill.files.iter().all(|f| {
++        let path = f.path.to_ascii_lowercase();
++        path != "skill.json"
++            && !path.starts_with("agents/")
++            && !path.split('/').any(|part| part.starts_with('.'))
++    })
++}
++
+ /// ADR-0122 step 5: writes `skills` into `dir` laid out as `layout` says, replacing what was there. The names and paths were checked
+ /// with the item (`agora_protocol::share`) and are checked again here, so nothing lands outside `dir`.
+ pub fn write_skills(
+@@ -387,6 +422,30 @@ pub fn write_skills(
+         }
+         // Nothing but the skills: the tool reads more from this folder (its own settings, agents, commands, plugins).
+         agora_adapters::manifest::SkillsLayout::SkillsFolder => std::fs::create_dir_all(dir)?,
++        // ADR-0122 Amendment B: `<plugin>/<version>/` in the tool's plugin cache. The node writes the plugin's manifest itself, from
++        // the folder's own names and nothing of an item's, so a signed item can add no app, server, hook or command through it
++        // (codex-cli 0.174.0 lists the skills as `<name of plugin.json>:<skill>`; `name`, `version` and `skills` are all it needs).
++        agora_adapters::manifest::SkillsLayout::CodexPluginCache => {
++            let word = |p: Option<&std::ffi::OsStr>| {
++                p.and_then(|n| n.to_str())
++                    .filter(|n| codex_plugin_word(n))
++                    .map(str::to_string)
++            };
++            let (Some(name), Some(version)) = (
++                word(dir.parent().and_then(Path::file_name)),
++                word(dir.file_name()),
++            ) else {
++                return Err(bad());
++            };
++            let meta = dir.join(".codex-plugin");
++            std::fs::create_dir_all(&meta)?;
++            let manifest =
++                serde_json::json!({"name": name, "version": version, "skills": "./skills/"});
++            agora_platform::write_private(
++                &meta.join("plugin.json"),
++                manifest.to_string().as_bytes(),
++            )?;
++        }
+     }
+     for (name, skill) in skills {
+         if !agora_protocol::share::valid_name(name, agora_protocol::share::MAX_NAME) {
+@@ -872,6 +931,10 @@ impl SharedItems {
+                 self.say_refused(&w, "share.refused", "skill_header");
+                 continue;
+             }
++            if !skill_policy_ok(layout, &sk) {
++                self.say_refused(&w, "share.refused", "skill_policy_file");
++                continue;
++            }
+             skills.push((w.name.clone(), sk));
+             words.push(w);
+         }
+@@ -2306,6 +2369,111 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&d);
+     }
+ 
++    /// ADR-0122 Amendment B: Codex's plugin folder is `<plugin>/<version>/` in its cache, and the node writes its manifest from those two
++    /// names alone (`name`, `version`, `skills`); a folder whose names are not the node's words, or that has no parent, is refused.
++    #[test]
++    fn a_codex_plugin_folder_holds_a_manifest_of_its_own_names_and_the_skills() {
++        let d = temp("codex-plugin");
++        let layout = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
++        let md = "---\nname: review\ndescription: when reviewing\n---\nCite the file.";
++        let skill = v1::SkillDef {
++            description: "x".into(),
++            files: vec![
++                v1::SkillFile {
++                    path: "SKILL.md".into(),
++                    content: md.as_bytes().to_vec(),
++                },
++                v1::SkillFile {
++                    path: "refs/style.md".into(),
++                    content: b"short".to_vec(),
++                },
++            ],
++        };
++        let skills = vec![("review".to_string(), skill)];
++        let dir = d
++            .join("plugins/cache")
++            .join(CODEX_MARKETPLACE)
++            .join(codex_plugin("agent-1"))
++            .join("0a1b2c3d");
++        write_skills(&dir, layout, &skills).unwrap();
++        let manifest: serde_json::Value =
++            serde_json::from_slice(&std::fs::read(dir.join(".codex-plugin/plugin.json")).unwrap())
++                .unwrap();
++        assert_eq!(
++            manifest,
++            serde_json::json!({"name": "shared-with-agents-agent-1", "version": "0a1b2c3d", "skills": "./skills/"})
++        );
++        assert_eq!(
++            std::fs::read_to_string(dir.join("skills/review/SKILL.md")).unwrap(),
++            md
++        );
++        assert!(dir.join("skills/review/refs/style.md").is_file());
++        assert!(!dir.join(".claude-plugin").exists());
++        for bad in [
++            d.join("plugins/cache/agora-shared/Shared/0a1b"),
++            d.join("plugins/cache/agora-shared/shared-with-agents-agent-1/a b"),
++            d.join("plugins/cache/agora-shared/shared-with-agents-agent-1/.."),
++            d.join("plugins/cache/agora-shared/../.."),
++        ] {
++            assert!(
++                write_skills(&bad, layout, &skills).is_err(),
++                "{}",
++                bad.display()
++            );
++        }
++        assert!(
++            write_skills(Path::new("0a1b"), layout, &skills).is_err(),
++            "no plugin folder above it"
++        );
++        let _ = std::fs::remove_dir_all(&d);
++    }
++
++    /// ADR-0122 Amendment B decision 4: a skill for Codex holds no file Codex reads as its metadata or policy (`agents/openai.yaml`,
++    /// `SKILL.json`, a dot-file), in any case; other layouts are not judged by it, and plain resources pass.
++    #[test]
++    fn a_skill_with_a_policy_file_is_not_given_to_codex() {
++        let codex = agora_adapters::manifest::SkillsLayout::CodexPluginCache;
++        let claude = agora_adapters::manifest::SkillsLayout::ClaudePlugin;
++        let with = |path: &str| v1::SkillDef {
++            description: "x".into(),
++            files: vec![
++                v1::SkillFile {
++                    path: "SKILL.md".into(),
++                    content: b"---\nname: a\n---\n".to_vec(),
++                },
++                v1::SkillFile {
++                    path: path.into(),
++                    content: b"x".to_vec(),
++                },
++            ],
++        };
++        for ok in [
++            "refs/style.md",
++            "scripts/run.sh",
++            "agents.md",
++            "assets/agents/logo.png",
++            "openai.yaml",
++        ] {
++            assert!(skill_policy_ok(codex, &with(ok)), "{ok}");
++        }
++        for bad in [
++            "agents/openai.yaml",
++            "Agents/OpenAI.yaml",
++            "agents/other.yaml",
++            "SKILL.json",
++            "skill.JSON",
++            ".mcp.json",
++            "refs/.hidden",
++            ".codex-plugin/plugin.json",
++        ] {
++            assert!(!skill_policy_ok(codex, &with(bad)), "{bad}");
++            assert!(
++                skill_policy_ok(claude, &with(bad)),
++                "{bad}: only Codex reads it"
++            );
++        }
++    }
++
+     /// ADR-0122 step 5: a launch gets the skills in its scope beside its servers, both named in what it was given; they are written as
+     /// a plugin folder of the node's own, a path that would leave it is refused, and the folder goes when the agent ends.
+     #[test]
+diff --git a/docs/adr/0122-skills-and-mcp-servers-shared-through-the-hub.md b/docs/adr/0122-skills-and-mcp-servers-shared-through-the-hub.md
+index 4c368f55e..0e3dd1127 100644
+--- a/docs/adr/0122-skills-and-mcp-servers-shared-through-the-hub.md
++++ b/docs/adr/0122-skills-and-mcp-servers-shared-through-the-hub.md
+@@ -272,6 +272,19 @@ Tests: `agora-fake-agent` only, never a real account. A fake Codex that loads a
+ or ignores it (the probe fails). Node tests for the layout, the generated `plugin.json`, the refusal of a policy file, the started-with
+ list with and without a reason, removal at each end, cleanup at start and pruning at restart.
+ 
++**Build status.**
++- Checked on macOS (2026-12-05, codex-cli 0.174.0, a scratch `CODEX_HOME` and `HOME`, no login), as on blackview: with the flag,
++  app-server `skills/list` names `shared-with-agents-agent-1:hello` (`pluginId` `shared-with-agents-agent-1@agora-shared`, scope
++  `user`); without it, nothing; the dotted `-c` form does nothing. Four app-server starts left the cache entry alone and wrote no
++  `config.toml`. `plugin.json` needs only `name` (`version` and `skills` are written anyway); the skills take the namespace of its
++  `name`, so the node writes the folder's own name there. The binary reads a skill's `agents/openai.yaml` (no `SKILL.json` is named).
++- Slice 1 (t-2316, inert): engine 20 `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in `flag`
++  (`agora_adapters::inject::plugin_args`, which replaces only that placeholder and takes only an id of `a-z0-9-_.` with one `@`);
++  `shared_items::write_skills` writes `<plugin>/<version>/.codex-plugin/plugin.json` from the two folder names alone;
++  `shared_items::skill_policy_ok` refuses a skill with `agents/…`, `SKILL.json` or a dot-file for this layout (`skill_policy_file`,
++  compared without case). No shipped manifest uses it yet. Next: the folder in `CODEX_HOME` with removal, cleanup and pruning; the probe
++  per version; `codex.toml`; then decision 7 (schema).
++
+ **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
+ scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's
+ rule that `-c` means embedded, is a separate change to its manifest, not part of this amendment.)
+diff --git a/docs/specs/agent-manifest.md b/docs/specs/agent-manifest.md
+index 393bf4997..c63c35e35 100644
+--- a/docs/specs/agent-manifest.md
++++ b/docs/specs/agent-manifest.md
+@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
+ display_name = "Example Agent"  # brand name, not translated
+ provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
+ version = "2026.11.06.1"        # manifest version
+-min_engine = 2                  # 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
++min_engine = 2                  # 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+ install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
+ 
+ [process]
+@@ -135,6 +135,13 @@ format = "json"                         # only json for now
+ # every restart the folder is written again with only the skills still given, so it holds nothing else.
+ # layout = "skills_folder"                   # `skills/<name>/<files>` and nothing else
+ # env = "OPENCODE_CONFIG_DIR"                # opencode: read as one more configuration folder (probed with opencode-ai 1.19.6)
++# ADR-0122 Amendment B (min_engine 20): a kind whose only loader is its own plugin cache. The folder is `<plugin>/<version>/` there
++# (`.codex-plugin/plugin.json` with only the plugin's `name`, `version` and `"skills": "./skills/"`, written by the node, then
++# `skills/<name>/<files>`), and `flag` names the plugin as {plugin_id} (`<plugin>@<marketplace>`), never a folder; only that
++# placeholder is replaced, so the flag may hold a TOML table's braces. A skill holding a file the tool reads as metadata or policy
++# (`agents/...`, `SKILL.json`, a dot-file; compared without case) is not given (`share.refused`, `skill_policy_file`).
++# layout = "codex_plugin_cache"
++# flag = ["-c", "plugins={\"{plugin_id}\"={enabled=true}}"]
+ 
+ [hooks]
+ # ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is
