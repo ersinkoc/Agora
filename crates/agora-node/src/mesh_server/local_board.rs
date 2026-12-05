@@ -864,6 +864,11 @@ impl LocalBoards {
         events
     }
 
+    /// Whether a project on this board has its Review on (one adopted for its team has it off, ADR-0155).
+    pub(super) fn offers_review(&self) -> bool {
+        self.projects.iter().any(|p| !self.review_off.contains(p))
+    }
+
     pub(super) fn projects(&self) -> impl Iterator<Item = &str> {
         self.projects.iter().map(String::as_str)
     }
@@ -1278,6 +1283,29 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!board.without_review("q") && review.review_enabled("q"));
+    }
+
+    /// ADR-0155: a board that holds only projects adopted for their teams offers no Review, when it is started and when it is opened
+    /// again; a project with Review on makes it offer Review.
+    #[test]
+    fn a_board_of_adopted_projects_only_offers_no_review() {
+        let dir = fresh_dir("adopted-only");
+        let mut active = Mesh::new(Limits::default());
+        let mut board = LocalBoards::start_empty(&dir, "n").unwrap();
+        adopt(&mut board, "q", &mut active).unwrap();
+        assert!(board.without_review("q") && !board.offers_review());
+        drop(board);
+        let mut again = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &Default::default(), &mut again)
+            .unwrap()
+            .unwrap();
+        assert!(board.without_review("q") && !board.offers_review());
+        drop(board);
+        let mut review = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut review)
+            .unwrap()
+            .unwrap();
+        assert!(board.without_review("q") && board.offers_review());
     }
 
     /// ADR-0155: a store a node cannot read (here a later version than any it knows) is set aside and no board is written in its place;

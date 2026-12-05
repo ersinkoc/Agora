@@ -140,6 +140,67 @@ impl MeshServer {
         Ok(project_team(project, &node, &team))
     }
 
+    /// ADR-0155 (t-2125 slice 2a-3): clears each binding on this node's board whose run is no longer the agent's live run (`live`:
+    /// the supervisor's), at the next team version, and tells the agents whose binding went that `is_current` says still run here
+    /// under that identity. The bindings are read before the runs, so a run bound after this look is no candidate: a binding is
+    /// cleared only while it still names the run found ended (`run_ended`). A change the board cannot take now (joining, frozen) is
+    /// tried again at the next sweep.
+    pub(crate) fn sweep_ended_runs(
+        &self,
+        live: impl Fn(&agora_core::AgentId) -> Option<[u8; 16]>,
+        is_current: impl Fn(&AgentIdentity) -> bool,
+    ) {
+        if !self.team_writer() {
+            return;
+        }
+        let bound = match self
+            .local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            Some(board) => board.bindings(),
+            None => return,
+        };
+        let ended: Vec<_> = bound
+            .into_iter()
+            .filter(|(_, identity, run)| live(&identity.agent) != Some(*run.as_bytes()))
+            .collect();
+        if ended.is_empty() {
+            return;
+        }
+        let (changed, node) = {
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_mut() else {
+                return;
+            };
+            let mut changed = Vec::new();
+            for (project, identity, run) in &ended {
+                // Refused when it was bound to another run meanwhile or lost its role: nothing to clear.
+                if let Ok(applied) = board.change_team(&self.mesh, project, |team| {
+                    writer::run_ended(team, identity, run).ok_or(())
+                }) {
+                    changed.extend(applied.changed);
+                }
+            }
+            (changed, board.node().to_string())
+        };
+        // Asked before the broker lock is taken: `is_current` reads the ledger.
+        let told: Vec<_> = changed
+            .iter()
+            .filter(|i| i.node.as_str() == node && is_current(i))
+            .map(|i| i.agent.clone())
+            .collect();
+        if told.is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for agent in &told {
+            mesh.team_notice(agent, now);
+        }
+    }
+
     fn is_shared(&self, project: &str) -> bool {
         self.shares.is_promoted(project) || self.shares.get(project).is_some_and(|(s, _)| s)
     }

@@ -141,6 +141,22 @@ impl LocalBoards {
         self.teams.get(project).cloned().unwrap_or_default()
     }
 
+    /// Each run bound on this board's teams to an agent of this node, with its project and identity.
+    pub(in crate::mesh_server) fn bindings(&self) -> Vec<(String, AgentIdentity, RunId)> {
+        self.teams
+            .iter()
+            .flat_map(|(project, team)| {
+                team.members()
+                    .filter(|(identity, _)| identity.node.as_str() == self.node)
+                    .filter_map(move |(identity, member)| {
+                        member
+                            .binding
+                            .map(|run| (project.clone(), identity.clone(), run))
+                    })
+            })
+            .collect()
+    }
+
     /// Whether this board writes `project` (with Review or without).
     pub(in crate::mesh_server) fn has_project(&self, project: &str) -> bool {
         self.projects.contains(project)

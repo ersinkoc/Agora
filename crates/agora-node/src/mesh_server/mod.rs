@@ -986,7 +986,12 @@ pub struct MeshServer {
     /// Serializes local writers. Take it before the broker lock when both are needed.
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
+    /// Whether this node offers local Review boards: a board opened at startup with at least one project whose Review is on. A
+    /// project adopted for its team (ADR-0155) is written on the board with its Review off, so adoption alone never sets it.
     local_review_available: AtomicBool,
+    /// Whether this node keeps a durable local board at all (opened at startup, or started by an adoption), so its changes are recorded
+    /// as events whatever the Review offer says (ADR-0155, agent-113's 2a-1 answer 3).
+    local_board_records: AtomicBool,
     /// ADR-0155: whether this node writes teams (`team.v1`); [`local_board::TEAM_WRITER`] until a test turns it on.
     team_writer: AtomicBool,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).

@@ -757,6 +757,8 @@ impl Node {
                     let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
                     // ADR-0147: when the running agents' unread messages were last looked at.
                     let mut notices_looked = Instant::now();
+                    // ADR-0155 (t-2125 slice 2a-3): when the team bindings of ended runs were last cleared.
+                    let mut teams_swept = Instant::now();
                     // ADR-0147 Amendment A: what the hub was told of each running agent's unread count.
                     let mut unread_feed = crate::unread_feed::UnreadFeed::new();
                     while !stop.load(Ordering::Acquire) {
@@ -1024,6 +1026,19 @@ impl Node {
                             mesh.observe(&v.id, state_word(v.state), v.parent.as_ref());
                         }
                         ev.record_bodies(mesh.take_events());
+                        // ADR-0155 (t-2125 slice 2a-3): a team role bound to a run that ended is unbound; this loop starts after
+                        // the agents kept by the holder were taken up, so a run taken up is never taken for one that ended.
+                        if teams_swept.elapsed() >= TEAM_SWEEP_EVERY {
+                            teams_swept = Instant::now();
+                            mesh.sweep_ended_runs(
+                                |a| sup.lock().unwrap_or_else(|e| e.into_inner()).live_run_id(a),
+                                |i| {
+                                    ledger_tick.get(i.agent.as_str()).is_some_and(|e| {
+                                        e.first_run == Some(*i.first_run.as_bytes())
+                                    })
+                                },
+                            );
+                        }
                         mesh.record_local_board_events(false, |bodies| {
                             ev.record_local_board_bodies(bodies)
                         });

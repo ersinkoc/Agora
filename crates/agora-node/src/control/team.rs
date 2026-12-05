@@ -557,4 +557,148 @@ mod tests {
         );
         assert_eq!(n.store(), None);
     }
+
+    fn identity(agent: &str, first: u8) -> AgentIdentity {
+        AgentIdentity {
+            node: agora_core::NodeId::new("n"),
+            agent: AgentId::new(agent),
+            first_run: agora_core::RunId::new([first; 16]),
+        }
+    }
+
+    impl Node {
+        /// The binding of `agent` in `p`'s team as the broker holds it, and the team's version.
+        fn bound(&self, agent: &str, first: u8) -> (Option<[u8; 16]>, u64) {
+            let mesh = self.mesh.mesh();
+            let mesh = mesh.lock().unwrap();
+            let team = mesh.team(P);
+            let bound = team
+                .member(&identity(agent, first))
+                .and_then(|m| m.binding)
+                .map(|r| *r.as_bytes());
+            (bound, team.version())
+        }
+
+        /// Sweeps with `live` as the supervisor's runs and the fixture's ledger as who still runs here.
+        fn sweep(&self, live: impl Fn(&AgentId) -> Option<[u8; 16]>) {
+            self.mesh.sweep_ended_runs(live, |i| attested(&self.ctx, i));
+        }
+    }
+
+    /// ADR-0155 (t-2125 slice 2a-3): a role bound to a run that ended is unbound at the next version, written before it is put in the
+    /// broker; the role stays, a live run's binding is kept, the agent is told, and a second sweep changes nothing.
+    #[test]
+    fn a_role_bound_to_a_run_that_ended_is_unbound_and_its_agent_told() {
+        let n = node("sweep");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.run(set(1, who("b", 2), &RUN_B, v1::TeamRole::Developer))
+            .unwrap();
+        assert_eq!((n.notices("a"), n.notices("b")), (1, 1));
+        let only_b = |a: &AgentId| (a.as_str() == "b").then_some(RUN_B);
+        n.sweep(only_b);
+        assert_eq!(n.bound("a", 1), (None, 3));
+        assert_eq!(n.bound("b", 2), (Some(RUN_B), 3));
+        assert_eq!(
+            n.mesh
+                .mesh()
+                .lock()
+                .unwrap()
+                .team(P)
+                .leader()
+                .map(|(i, _)| i.clone()),
+            Some(identity("a", 1))
+        );
+        assert_eq!((n.notices("a"), n.notices("b")), (2, 1));
+        let store = String::from_utf8(n.store().unwrap()).unwrap();
+        assert!(!store.contains(&"a1".repeat(16)), "{store}");
+        n.sweep(only_b);
+        assert_eq!(n.bound("a", 1), (None, 3));
+        assert_eq!(n.notices("a"), 2);
+    }
+
+    /// The bindings are read before the runs: a run bound while the sweep asks the supervisor is no candidate, and the binding the
+    /// sweep found ended is cleared only while it still names that run.
+    #[test]
+    fn a_run_bound_while_the_sweep_looks_is_kept() {
+        let n = node("sweep-race");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        const RUN_A2: [u8; 16] = [0xa2; 16];
+        let rebound = std::cell::Cell::new(false);
+        n.sweep(|a| {
+            if a.as_str() == "a" && !rebound.replace(true) {
+                // The owner binds a's new run now, proven live then.
+                team_command_with(
+                    &n.ctx,
+                    &set(1, who("a", 1), &RUN_A2, v1::TeamRole::Leader),
+                    |_| Some(RUN_A2),
+                )
+                .unwrap();
+            }
+            None
+        });
+        assert!(rebound.get());
+        assert_eq!(n.bound("a", 1), (Some(RUN_A2), 2));
+    }
+
+    #[test]
+    fn a_sweep_tells_no_agent_that_took_up_the_members_id() {
+        let n = node("sweep-reused");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.ledger.forget("a");
+        n.ledger.observe(
+            &agora_protocol::v1::event::Body::AgentStarted(v1::AgentStarted {
+                agent_id: "a".into(),
+                project_id: P.into(),
+                worktree_id: "/wt/a2".into(),
+                kind: "fake".into(),
+                run_id: vec![7; 16],
+                ..Default::default()
+            }),
+            3,
+        );
+        n.sweep(|_| Some([7; 16]));
+        assert_eq!(n.bound("a", 1), (None, 2));
+        assert_eq!(n.notices("a"), 1);
+    }
+
+    #[test]
+    fn with_the_writer_off_the_sweep_changes_nothing() {
+        let n = node("sweep-off");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.mesh.set_team_writer(false);
+        n.sweep(|_| None);
+        assert_eq!(n.bound("a", 1), (Some(RUN_A), 1));
+    }
+
+    /// agent-113's 2a-1 answer 3: a board started by an adoption records its changes as events (none before it), and the adoption does
+    /// not start offering Review.
+    #[test]
+    fn an_adopted_board_records_its_changes_and_offers_no_review() {
+        let n = node("adopt-records");
+        let mut said = None;
+        n.mesh.record_local_board_events(true, |b| {
+            said = Some(b);
+            Ok(())
+        });
+        assert_eq!(said, None, "no board, nothing recorded");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        assert!(!n.mesh.has_local_boards());
+        let mut said = Vec::new();
+        n.mesh.record_local_board_events(true, |b| {
+            said = b;
+            Ok(())
+        });
+        assert!(
+            said.iter().any(|b| matches!(
+                b,
+                agora_protocol::v1::event::Body::LocalTaskBoardChanged(c) if c.project_id == P
+            )),
+            "{said:?}"
+        );
+    }
 }

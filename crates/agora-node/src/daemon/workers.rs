@@ -567,6 +567,10 @@ pub(super) fn deliver_held(
 /// ADR-0147: how often the supervision loop looks at the running agents' unread mesh messages.
 pub(super) const NOTICE_LOOK_EVERY: Duration = Duration::from_secs(1);
 
+/// ADR-0155 (t-2125 slice 2a-3): how often the team bindings of runs that ended are cleared (a look reads the board's bindings and,
+/// only when there are some, each agent's live run).
+pub(super) const TEAM_SWEEP_EVERY: Duration = Duration::from_secs(2);
+
 /// ADR-0147: one look at the running agents for a notice of waiting messages. The supervisor's lock is let go before the broker's is
 /// taken; each notice the rule gives is delivered on a thread of its own ([`crate::mesh_notice::deliver`]).
 pub(super) fn look_for_notices(

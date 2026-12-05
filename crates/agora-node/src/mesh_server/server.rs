@@ -60,6 +60,7 @@ impl MeshServer {
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
             local_review_available: AtomicBool::new(false),
+            local_board_records: AtomicBool::new(false),
             team_writer: AtomicBool::new(local_board::TEAM_WRITER),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
@@ -99,7 +100,8 @@ impl MeshServer {
         let mut candidate = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match local_board::LocalBoards::open(data, node, projects, &mut candidate) {
             Ok(opened) => {
-                let available = opened.is_some();
+                let records = opened.is_some();
+                let available = opened.as_ref().is_some_and(|b| b.offers_review());
                 if let Some(board) = &opened {
                     for project in board.promoted_projects() {
                         self.shares
@@ -110,6 +112,7 @@ impl MeshServer {
                 *self.mesh.lock().unwrap_or_else(|e| e.into_inner()) = candidate;
                 self.local_review_available
                     .store(available, Ordering::Release);
+                self.local_board_records.store(records, Ordering::Release);
             }
             Err(error) => {
                 crate::log_line!("local board: unavailable at startup: {error}");
@@ -151,6 +154,10 @@ impl MeshServer {
         };
         if result.is_err() && started {
             *boards = None;
+        }
+        if result.is_ok() {
+            // Its changes are recorded from now on; the Review offer stays as it was.
+            self.local_board_records.store(true, Ordering::Release);
         }
         result
     }
@@ -276,7 +283,7 @@ impl MeshServer {
         record: impl FnOnce(Vec<Body>) -> io::Result<()>,
     ) {
         use std::sync::TryLockError;
-        if !self.has_local_boards() {
+        if !self.local_board_records.load(Ordering::Acquire) {
             return;
         }
         let mut retry = if full {
