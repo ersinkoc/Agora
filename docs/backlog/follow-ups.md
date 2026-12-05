@@ -392,6 +392,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   forever, and the person is told nothing. The hub should answer with a stable error code that the node shows in its status and the
   doctor, and then the node should hold off. That needs a protocol decision, since an error frame on the uplink may be a schema matter.
   No path on `main` reaches the divergence today (the audit's R0).
+- **Drop the twin suffix now that each agent shows its number?** (agent-191, 2026-12-05, t-2346, **decision**). Two agents of one kind
+  and colour on a machine get a twin suffix in their name ("shell · rose 2"). Since 471f726f8 the window also shows each agent's number
+  after its name, so such a row reads "shell · rose 2 #2". The name is shared by the window, the TUI and the mesh, so dropping the
+  suffix in only one client would split them. If it goes, it goes everywhere at once.
 - **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
