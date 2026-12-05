@@ -880,6 +880,7 @@ audit-action-agentsetconfig = Bir ajanın ayarlarını değiştirdi
 audit-action-agentcancelturn = Bir ajanın turunu durdurdu
 audit-action-renew = Bir makinenin sertifikasını yeniledi
 audit-action-boardedit = Panoyu düzenledi
+audit-action-boardrecover = Görev panosunu kurtarma aracını kullandı
 audit-action-taskdispatch = Bir ajana görev verdi
 audit-action-taskread = Görevin ayrıntılarına baktı
 audit-action-tasktakeback = Bir görevi ajandan geri aldı

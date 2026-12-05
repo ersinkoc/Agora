@@ -1,0 +1,1 @@
+- Activity shows a readable label for task board recovery actions.

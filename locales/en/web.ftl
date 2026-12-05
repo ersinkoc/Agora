@@ -925,6 +925,7 @@ audit-action-agentsetconfig = Changed an agent's settings
 audit-action-agentcancelturn = Stopped an agent's turn
 audit-action-renew = Renewed a machine's certificate
 audit-action-boardedit = Edited the board
+audit-action-boardrecover = Used task board recovery
 audit-action-taskdispatch = Gave a task to an agent
 audit-action-taskread = Viewed task details
 audit-action-tasktakeback = Took a task back from an agent

@@ -14,7 +14,7 @@ const AMBER =
   /\b(?:text|bg|border|ring|fill|stroke|outline|from|to|via|shadow|divide|decoration|caret|accent)-needs-you\b|--(?:state|color)-needs-you\b|\b(?:tint|line)-needs\b|\bkit-tone-needs\b|\bphone-card--needs\b|\btone(?:=["']|=\{[^}\n]*['"]|:\s*['"])needs['"]|(['"`])needs\1/g;
 
 const ALLOWED: Record<string, { uses: number; why: string }> = {
-  'office/office.css': { uses: 2, why: 'the directory and scene label of an agent who needs you, and the line under its name at its desk that says what it asks' },
+  'office/office.css': { uses: 7, why: 'the labels of agents who need you and the Needs you button on each machine or floor with waiting agents' },
   'design/tokens.css': { uses: 3, why: 'the token itself, Dark and Light' },
   'design/app.css': { uses: 32, why: 'the utility and its Tailwind colour, its tint and hairline, the kit tone, the state mark, the needs-you tile, the rail alert badge, the avatar dot, the map\'s ring of an agent that needs you (ADR-0129), a disk running low (ADR-0136), the terminal bell, the muted syntax colours mixed from the theme (content, like the diff), and the theme floor that keeps "needs you" out of a theme\'s state display, regions and fonts (ADR-0113)' },
   'components/kit/KitGallery.tsx': { uses: 4, why: 'the gallery shows the Needs you stat tile and request callout' },
