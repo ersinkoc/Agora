@@ -45,6 +45,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
   `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
   refused returned the record). It passed 3/3 alone and in the full rerun; unrelated to F2452. Find what a parallel test shares with it.
+- **Flaky: the reviewed-input tests' synthetic agent once missed its 8 s composer deadline** (agent-182, 2026-12-05, t-2103 follow-up,
+  **observe**): `synthetic agent never drew its composer` in `Fixture::terminal` (`crates/agora-node/src/control/bound_prompt/tests.rs`,
+  about line 148), once in 30 runs of the agora-node lib test binary with `bound grants:: terminal::tests control::server
+  --test-threads=4` on a loaded blackview. Not seen in the 12 + 5 runs that verified f1fb0c6b2. Leave it until a second sighting with
+  the run's load; then decide between a longer deadline and finding what slows the fake agent's start.
 - **The hub ingests `AgentStarted` with any agent id** (F2452, 2026-12-04): a machine may announce an agent whose id is empty, over
   256 bytes, or holds a `/` or a control character; the board refuses such callers (and such a handoff receiver or joined owner), but the view still shows them.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
