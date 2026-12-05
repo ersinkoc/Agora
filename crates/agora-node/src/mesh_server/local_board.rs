@@ -15,7 +15,7 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 
 mod promotion;
-mod teams;
+pub(super) mod teams;
 use promotion::Transfer;
 #[cfg(test)]
 use teams::TeamWrite;
@@ -916,8 +916,6 @@ impl LocalBoards {
     ///
     /// The durable write runs outside the mesh lock: the project's rows are snapshot, written, and the board takes over only if the
     /// broker still has the same rows. A few rounds of agents changing them meanwhile end in one round that holds the lock.
-    // ADR-0155 (t-2125): the team writer calls it in the next step.
-    #[allow(dead_code)]
     pub(super) fn adopt_without_review(
         &mut self,
         project: &str,

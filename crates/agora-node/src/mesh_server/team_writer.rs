@@ -1,0 +1,259 @@
+//! ADR-0155 (t-2125 slice 2): the owner's team commands on this node's board, for a project only this node writes.
+//!
+//! The control layer checks who is named (this node, the ledger's first run, the supervisor's live run) and hands a
+//! [`TeamRequest`] here with its run already proven. The change is checked (a dry run) before anything is written: a change refused by
+//! that check leaves the store as it was and the project off the board. Only then is the project put on the board (without Review) if it
+//! is not there yet, and the change written durably before it is answered. A change that passes the check but is refused at the write (a
+//! concurrent owner command moved the version, or the board turned Joining) leaves the project on the board without a team, which is
+//! harmless. Lock order: `local_boards`, then the mesh (as in adoption); a run proven at control time can end before the write and stay
+//! bound until the run-end sweep clears it.
+
+use agora_core::team::{AgentIdentity, Role, TeamError, TeamState};
+use agora_core::{NodeId, RunId};
+use agora_mesh::broker::team::{self as writer, ProvenRun, TeamRefusal};
+use agora_protocol::{v1, Error, ErrorCode};
+
+use super::local_board::teams::{id_ok, TeamWrite};
+use super::*;
+
+/// What the owner asks of a team.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TeamCommand {
+    /// `TeamRoleSet`: give the agent `role` (bound to `run` when given), or clear its role with `None`.
+    SetRole {
+        role: Option<Role>,
+        run: Option<ProvenRun>,
+    },
+    /// `TeamUnbind`: unbind the role's run, only while it is still `bound`.
+    Unbind { bound: RunId },
+}
+
+/// One team command, checked by the control layer: `identity` names this node, and a run in it is proven for that identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TeamRequest {
+    pub project: String,
+    pub expected: u64,
+    pub identity: AgentIdentity,
+    pub command: TeamCommand,
+}
+
+impl MeshServer {
+    /// Whether this node writes teams (`team.v1`): off until slice 2 turns it on.
+    pub(crate) fn team_writer(&self) -> bool {
+        self.team_writer.load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_team_writer(&self, on: bool) {
+        self.team_writer.store(on, Ordering::Release);
+    }
+
+    /// The hub said the project is shared.
+    #[cfg(test)]
+    pub(crate) fn mark_shared_for_test(&self, project: &str) {
+        self.shares.set(project, true);
+    }
+
+    /// Makes `request` to the team of a project this node alone writes, and answers with the team as written. Each agent whose role or
+    /// binding changed and that `is_current` says still runs here under that identity is told with the fixed team notice.
+    pub(crate) fn change_team(
+        &self,
+        request: &TeamRequest,
+        is_current: impl Fn(&AgentIdentity) -> bool,
+    ) -> Result<v1::ProjectTeam, Error> {
+        let project = request.project.as_str();
+        if !self.team_writer() {
+            return Err(Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TEAM_V1));
+        }
+        // A team is stored as this node writes it, so an id the store would refuse to read back is refused here.
+        if !id_ok(request.identity.node.as_str()) || !id_ok(request.identity.agent.as_str()) {
+            return Err(invalid("agent"));
+        }
+        if self.is_shared(project) {
+            // The hub writes a shared project's team.
+            return Err(invalid("project_id"));
+        }
+        // Judged against the team as it is now (an empty one at version 0 before the first change), before anything is written.
+        let on_board = {
+            let boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let on_board = boards.as_ref().is_some_and(|b| b.has_project(project));
+            let mut team = boards
+                .as_ref()
+                .filter(|_| on_board)
+                .map(|b| b.team(project))
+                .unwrap_or_default();
+            apply(&mut team, request).map_err(|e| refusal(&request.command, e))?;
+            on_board
+        };
+        if !on_board {
+            match self.adopt_local_board_without_review(project) {
+                Ok(()) => {}
+                // Another change put it on the board meanwhile: the write below judges this one against that team.
+                Err(e)
+                    if e.kind() == io::ErrorKind::AlreadyExists
+                        && self.board_has_project(project) => {}
+                // Shared meanwhile, as the adoption asked under the mesh lock.
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && self.is_shared(project) => {
+                    return Err(invalid("project_id"))
+                }
+                Err(e) if e.kind() == io::ErrorKind::StorageFull => {
+                    return Err(Error::new(ErrorCode::BoardFull).with("project_id", project))
+                }
+                Err(_) => {
+                    return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project))
+                }
+            }
+        }
+        let (applied, team, node) = {
+            let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(board) = boards.as_mut() else {
+                return Err(Error::new(ErrorCode::BoardUnavailable).with("project_id", project));
+            };
+            let applied = board
+                .change_team(&self.mesh, project, |team| apply(team, request))
+                .map_err(|e| match e {
+                    TeamWrite::Refused(e) => refusal(&request.command, e),
+                    TeamWrite::Joining => {
+                        Error::new(ErrorCode::TeamJoining).with("project_id", project)
+                    }
+                    TeamWrite::Full => Error::new(ErrorCode::BoardFull).with("project_id", project),
+                    TeamWrite::Unavailable => {
+                        Error::new(ErrorCode::BoardUnavailable).with("project_id", project)
+                    }
+                })?;
+            (applied, board.team(project), board.node().to_string())
+        };
+        // Asked before the broker lock is taken: `is_current` reads the ledger.
+        let told: Vec<_> = applied
+            .changed
+            .iter()
+            .filter(|i| i.node.as_str() == node && is_current(i))
+            .map(|i| i.agent.clone())
+            .collect();
+        let now = now_ms();
+        let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+        for agent in &told {
+            mesh.team_notice(agent, now);
+        }
+        drop(mesh);
+        Ok(project_team(project, &node, &team))
+    }
+
+    fn is_shared(&self, project: &str) -> bool {
+        self.shares.is_promoted(project) || self.shares.get(project).is_some_and(|(s, _)| s)
+    }
+
+    fn board_has_project(&self, project: &str) -> bool {
+        self.local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|b| b.has_project(project))
+    }
+}
+
+fn apply(
+    team: &mut TeamState,
+    request: &TeamRequest,
+) -> Result<agora_core::team::TeamApplied, TeamRefusal> {
+    match &request.command {
+        TeamCommand::SetRole { role, run } => writer::set_role(
+            team,
+            request.expected,
+            &request.identity,
+            *role,
+            run.as_ref(),
+        ),
+        TeamCommand::Unbind { bound } => {
+            writer::unbind(team, request.expected, &request.identity, bound)
+        }
+    }
+}
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+/// The refusal as the window words it (ADR-0155; the table agent-182's Team view maps): which field of the command was wrong.
+fn refusal(command: &TeamCommand, refusal: TeamRefusal) -> Error {
+    let unbind = matches!(command, TeamCommand::Unbind { .. });
+    let error = match refusal {
+        TeamRefusal::RunUnproven => return invalid("expected_run_id"),
+        TeamRefusal::Team(e) => e,
+    };
+    match error {
+        TeamError::StaleVersion { .. } | TeamError::VersionExhausted => invalid("team_version"),
+        TeamError::LeaderNeedsRun | TeamError::RunBoundElsewhere => invalid("expected_run_id"),
+        TeamError::NoRole | TeamError::NotBound if unbind => invalid("expected_bound_run_id"),
+        // A role cleared that the agent does not have, or a binding kept that it does not have: nothing to change.
+        TeamError::NoRole | TeamError::NotBound => invalid("change"),
+        TeamError::InvalidChange | TeamError::Unchanged => invalid("change"),
+        // Never from a statement: only a restored team can be inconsistent, and the store checks that when it reads it.
+        TeamError::Inconsistent => invalid("change"),
+    }
+}
+
+/// The team as the protocol carries it (`CommandOk.team`, `Snapshot.team`).
+pub(crate) fn project_team(project: &str, node: &str, team: &TeamState) -> v1::ProjectTeam {
+    v1::ProjectTeam {
+        project_id: project.to_string(),
+        local_board_node_id: node.to_string(),
+        team_version: team.version(),
+        members: team
+            .members()
+            .map(|(identity, member)| v1::TeamMember {
+                agent: Some(wire_identity(identity)),
+                role: wire_role(member.role) as i32,
+                bound_run_id: member
+                    .binding
+                    .map(|run| run.as_bytes().to_vec())
+                    .unwrap_or_default(),
+            })
+            .collect(),
+    }
+}
+
+pub(crate) fn wire_identity(identity: &AgentIdentity) -> v1::TeamAgentIdentity {
+    v1::TeamAgentIdentity {
+        node_id: identity.node.as_str().to_string(),
+        agent_id: identity.agent.as_str().to_string(),
+        first_run_id: identity.first_run.as_bytes().to_vec(),
+    }
+}
+
+pub(crate) fn wire_role(role: Role) -> v1::TeamRole {
+    match role {
+        Role::Leader => v1::TeamRole::Leader,
+        Role::Developer => v1::TeamRole::Developer,
+        Role::Reviewer => v1::TeamRole::Reviewer,
+        Role::Communications => v1::TeamRole::Communications,
+        Role::BoardKeeper => v1::TeamRole::BoardKeeper,
+    }
+}
+
+/// A role the command names: `None` for `UNSPECIFIED` or a number no release knows.
+pub(crate) fn role_of(value: i32) -> Option<Role> {
+    match v1::TeamRole::try_from(value).ok()? {
+        v1::TeamRole::Unspecified => None,
+        v1::TeamRole::Leader => Some(Role::Leader),
+        v1::TeamRole::Developer => Some(Role::Developer),
+        v1::TeamRole::Reviewer => Some(Role::Reviewer),
+        v1::TeamRole::Communications => Some(Role::Communications),
+        v1::TeamRole::BoardKeeper => Some(Role::BoardKeeper),
+    }
+}
+
+/// A 16-byte run id from the wire.
+pub(crate) fn run_of(bytes: &[u8]) -> Option<RunId> {
+    <[u8; 16]>::try_from(bytes).ok().map(RunId::new)
+}
+
+/// The identity a command names, with its node and first run well-formed.
+pub(crate) fn identity_of(wire: &v1::TeamAgentIdentity) -> Option<AgentIdentity> {
+    Some(AgentIdentity {
+        node: NodeId::new(wire.node_id.as_str()),
+        agent: agora_core::AgentId::new(wire.agent_id.as_str()),
+        first_run: run_of(&wire.first_run_id)?,
+    })
+}

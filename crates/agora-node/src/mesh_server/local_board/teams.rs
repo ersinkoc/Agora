@@ -141,11 +141,19 @@ impl LocalBoards {
         self.teams.get(project).cloned().unwrap_or_default()
     }
 
+    /// Whether this board writes `project` (with Review or without).
+    pub(in crate::mesh_server) fn has_project(&self, project: &str) -> bool {
+        self.projects.contains(project)
+    }
+
+    /// The node whose board this is.
+    pub(in crate::mesh_server) fn node(&self) -> &str {
+        &self.node
+    }
+
     /// Makes `change` to `project`'s team, writes it durably with the board and only then puts it in `mesh` and answers. A change that
     /// spends no version writes nothing. The project must be on this board, written here (not handed over) and not being handed over.
     /// A failed write freezes the board as every failed commit does, and the team stays as it was in memory and in the broker.
-    // ADR-0155 (t-2125): the team commands call it once `team.v1` is offered.
-    #[allow(dead_code)]
     pub(in crate::mesh_server) fn change_team<T, E>(
         &mut self,
         mesh: &Mutex<Mesh>,
@@ -214,7 +222,7 @@ fn member(m: StoredMember) -> Option<(AgentIdentity, TeamMember)> {
     ))
 }
 
-fn id_ok(id: &str) -> bool {
+pub(in crate::mesh_server) fn id_ok(id: &str) -> bool {
     !id.is_empty() && id.len() <= MAX_ID && !id.chars().any(char::is_control)
 }
 

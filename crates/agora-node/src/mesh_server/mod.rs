@@ -32,6 +32,8 @@ mod leases;
 mod local_board;
 mod replies;
 mod server;
+pub(crate) mod team_writer;
+pub(crate) use team_writer::{TeamCommand, TeamRequest};
 
 use connection::*;
 pub(crate) use leases::LeaseRenewals;
@@ -947,6 +949,8 @@ pub struct MeshServer {
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     local_review_available: AtomicBool,
+    /// ADR-0155: whether this node writes teams (`team.v1`); [`local_board::TEAM_WRITER`] until a test turns it on.
+    team_writer: AtomicBool,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.

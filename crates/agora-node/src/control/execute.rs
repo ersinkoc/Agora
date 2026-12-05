@@ -491,9 +491,8 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 result: Some(Ok_::AgentSessions(super::sessions::agent_sessions(ctx, q)?)),
             })
         }
-        Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_) => {
-            Err(capability_missing(agora_protocol::handshake::TEAM_V1))
-        }
+        // ADR-0155: the owner's team commands, for a project this node alone writes (`capability_missing` until the writer is on).
+        Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_) => super::team::team_command(ctx, cmd),
         // ADR-0156 slice 1 (t-2154): the owner's signed quota groups, checked and kept only while this machine's
         // `quota.share_to_projects` is on (a missing capability otherwise). The same word with a fresh nonce answers `empty` again; a byte-identical retry gets `empty` only through its idempotency key (its nonce is spent).
         Cmd::QuotaGroupSet(q) => {

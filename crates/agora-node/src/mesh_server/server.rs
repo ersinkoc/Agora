@@ -60,6 +60,7 @@ impl MeshServer {
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
             local_review_available: AtomicBool::new(false),
+            team_writer: AtomicBool::new(local_board::TEAM_WRITER),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
@@ -125,8 +126,6 @@ impl MeshServer {
 
     /// ADR-0155 decision 8: from now on the project's tasks are written on the node's durable board, its Review left off, because its
     /// team needs a writer. A node without a board starts one; on any failure nothing changes and the broker keeps the project alone.
-    // ADR-0155 (t-2125): the team writer calls it in the next step.
-    #[allow(dead_code)]
     pub(crate) fn adopt_local_board_without_review(&self, project: &str) -> io::Result<()> {
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let started = boards.is_none();
