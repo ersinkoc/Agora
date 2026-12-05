@@ -1440,6 +1440,20 @@ fn hub_record_refused_line(say: &Say, data: &std::path::Path) -> Option<String> 
     })
 }
 
+/// t-2555: the agents whose input box still holds a counted notice an older node typed and never entered, as the running node noted
+/// them; the node never enters it, so the person is told where to press Enter.
+fn notice_left_line(say: &Say, data: &std::path::Path) -> Option<String> {
+    let left = agora_node::notice_box::read(data);
+    if left.is_empty() {
+        return None;
+    }
+    let ids: Vec<&str> = left.iter().map(|(id, _)| id.as_str()).collect();
+    Some(say.text(
+        key!("status-notice-left-in-box"),
+        &[("agents", ids.join(", ").into())],
+    ))
+}
+
 /// `agora status`'s line when the hub's record was refused because the device that signed it is not one of the owner's devices this
 /// machine trusts: this machine would not follow a takeover until it does (white/agent-73, 0.3.52). Nothing once a record is taken.
 fn hub_record_untrusted_line(say: &Say, data: &std::path::Path) -> Option<String> {
@@ -1638,6 +1652,10 @@ pub fn status(say: &Say, o_data: &Option<PathBuf>) -> ExitCode {
                     detail_text(&line);
                 }
                 if let Some(line) = hub_record_stranded_line(say, &data) {
+                    detail_text(&line);
+                }
+                // t-2555: only while the node runs (it removes its note when it starts, and keeps it while it looks at the agents).
+                if let Some(line) = running.then(|| notice_left_line(say, &data)).flatten() {
                     detail_text(&line);
                 }
                 // ADR-0093: a holder from before 0.3.27 cannot keep structured agents across a node restart.
@@ -1940,6 +1958,18 @@ mod tests {
         let line = hub_record_untrusted_line(&say(), &data).unwrap();
         assert!(
             line.contains("web-860d") && line.contains("agora node trust --from-hub"),
+            "{line}"
+        );
+        // t-2555: the agents whose box holds an old notice, named, with what to do there; nothing without a note.
+        assert_eq!(notice_left_line(&say(), &data), None);
+        std::fs::write(
+            data.join(agora_node::notice_box::FILE),
+            "agent-24 1700000000000\nmac/agent-40 1700000001000\n",
+        )
+        .unwrap();
+        let line = notice_left_line(&say(), &data).unwrap();
+        assert!(
+            line.contains("agent-24, mac/agent-40") && line.contains("Enter"),
             "{line}"
         );
         let _ = std::fs::remove_dir_all(&data);

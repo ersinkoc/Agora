@@ -753,3 +753,21 @@ pub(super) fn session_report(agent: &Agent) -> Option<SupervisorEvent> {
             session: session.clone(),
         })
 }
+
+impl Supervisor {
+    /// t-2555: whether the agent's input box, as its kind's `input_box` rule reads it from the live bottom of its terminal (never the
+    /// viewport), passes `test`; `None` for an agent with no terminal or a kind without that rule, or a box the rule does not find. One
+    /// look under the terminal's lock, the rule matched after it is let go; called once per skipped notice, never on each look of a rule.
+    pub fn input_box_is(&self, id: &AgentId, test: impl Fn(&str) -> bool) -> Option<bool> {
+        let e = self.agents.get(id)?;
+        let term = e.terminal.as_ref()?;
+        let pattern = self
+            .kinds
+            .get(&e.agent.kind)?
+            .manifest
+            .input_box
+            .as_deref()?;
+        let text = term.inspect(Detector::input_box_text);
+        Detector::input_box_in(pattern, &text).map(|got| test(&got))
+    }
+}

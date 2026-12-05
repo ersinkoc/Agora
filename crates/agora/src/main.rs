@@ -943,6 +943,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("hub-record-untrusted", _) => key!("doctor-hub-record-untrusted"),
         ("skip-permissions", _) => key!("doctor-skip-permissions"),
         ("mesh-tell-idle", _) => key!("doctor-mesh-tell-idle"),
+        ("notice-left-in-box", _) => key!("doctor-notice-left-in-box"),
         ("policy-problems", _) => key!("doctor-policy-problems"),
         ("policy-unreadable", _) => key!("doctor-policy-unreadable"),
         ("remote-password-set", _) => key!("doctor-remote-password-set"),

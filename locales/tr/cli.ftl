@@ -275,6 +275,7 @@ doctor-mesh-tell-idle = { $detail ->
     [off] Ajanlar bekleyen mesajları gelen kutularını okuduklarında görür (politika: mesh.tell_idle = false).
    *[other] Okunmamış mesaj bildirimi yalnızca şu ajan türlerine gönderilir: { $detail } (politika: mesh.tell_idle).
 }
+doctor-notice-left-in-box = Eski bir Agora sürümü şu ajanların giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi: { $detail }. Agora onu sizin yerinize göndermez ve kutusu boşalana kadar böyle bir ajana yeni bildirim ulaşmaz: ajanın terminalinde Enter'a basın ya da kutuyu temizleyin.
 doctor-policy-problems = Düğümün politika dosyasındaki { $detail } satır anlaşılamadı; bunlar düzelene kadar hiçbir ajan izin sorularını atlayamaz.
 doctor-policy-unreadable = Düğümün politika dosyası { $detail } var ama okunamıyor, bu yüzden bu makinede hiçbir ajan başlamaz: içindeki bir satır onları kısıtlıyor olabilir. Agora'nın çalıştığı kullanıcının onu okuyabilmesini sağlayın (ya da varsayılanları kullanmak için silin), sonra düğümü yeniden başlatın ("agora node run").
 doctor-show-secret = Dosya tarayıcısı ve inceleme ekranı, bir projeye bakabilen herkese gizli dosyaları (.env dosyaları, özel anahtarlar, ...) olduğu gibi gösteriyor (politika: files.show_secret = true).
@@ -851,6 +852,7 @@ status-hub-record = hub kaydı: dönem { $epoch }, kayıt { $serial }, cihazın�
 status-hub-record-conflict = çelişen bir hub kaydı reddedildi: dönem { $epoch }, kayıt { $serial } için başka bir kayıt, cihaz { $device } ({ $when }); bu makine elindekini tuttu
 status-hub-record-other-group = başka bir Agora'nın hub kaydı reddedildi (dönem { $epoch }, kayıt { $serial }, cihaz { $device }, { $when })
 status-hub-record-untrusted = hub kaydı reddedildi: kaydı { $device } cihazı imzalamış ({ $when }) ve bu makine o cihaza kendi cihazlarınızdan biri olarak güvenmiyor; bu yüzden hub başka bir makineye taşınırsa onu izlemez. Burada `agora node trust --from-hub` çalıştırın, gösterdiği parmak izini o tarayıcıdaki "Bu cihaz" ile karşılaştırın ve y ile onaylayın
+status-notice-left-in-box = eski bir Agora sürümü { $agents } giriş kutusuna bir bekleyen mesaj bildirimi yazdı ve hiç göndermedi, bu yüzden onlara yeni bildirim ulaşmıyor: her birinin terminalinde Enter'a basın ya da kutuyu temizleyin
 status-hub-record-not-reached = { $epoch }. dönemin hub'ını ({ $name }) izliyor, henüz ulaşılamadı: bu makine önceki hub'ı reddediyor ve bunu denemeyi sürdürüyor
 status-update-auto-last-done = kendi yaptığı son güncelleme: { $version }, { $hours ->
     [0] bir saatten kısa süre önce

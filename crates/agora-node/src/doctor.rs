@@ -630,6 +630,14 @@ fn authority(data_dir: &Path, policy: &crate::daemon::Policy, now_ms: u64) -> Ve
         Status::Ok,
         policy.tell_idle.shown(),
     ));
+    // t-2555: agents whose box still holds a counted notice an older node typed and never entered; the node never enters it, so
+    // every notice after it waits until the person presses Enter there or clears the box. The running node keeps the note; with no
+    // node running it may be from the last run (removed at the next start), which the sentence's "older Agora" still reads true of.
+    let left = crate::notice_box::read(data_dir);
+    if !left.is_empty() {
+        let ids: Vec<&str> = left.iter().map(|(id, _)| id.as_str()).collect();
+        out.push(check("notice-left-in-box", Status::Warn, ids.join(", ")));
+    }
     if policy.show_secret {
         out.push(check("show-secret", Status::Warn, "true"));
     }
@@ -2109,6 +2117,27 @@ mod tests {
         assert_eq!(
             (w[0].status, w[0].detail.as_str()),
             (Status::Warn, "web-860d")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-2555: agents whose box holds an old counted notice the node noted are one warning naming them; none without a note.
+    #[test]
+    fn an_old_notice_left_in_a_box_is_a_warning_naming_the_agents() {
+        assert!(find(&authority_of("left-none", "", ""), "notice-left-in-box").is_empty());
+        let d = tmp("left-some");
+        std::fs::write(
+            d.join(crate::notice_box::FILE),
+            "agent-24 1700000000000\nmac/agent-40 1700000001000\n",
+        )
+        .unwrap();
+        let p = crate::daemon::read_policy(&d.join(crate::daemon::POLICY_FILE));
+        let c = authority(&d, &p, 1_000);
+        let w = find(&c, "notice-left-in-box");
+        assert_eq!(w.len(), 1, "{c:?}");
+        assert_eq!(
+            (w[0].status, w[0].detail.as_str()),
+            (Status::Warn, "agent-24, mac/agent-40")
         );
         let _ = std::fs::remove_dir_all(&d);
     }

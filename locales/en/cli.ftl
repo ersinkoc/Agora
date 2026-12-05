@@ -271,6 +271,7 @@ doctor-mesh-tell-idle = { $detail ->
     [off] Agents see waiting messages when they read their inbox (policy: mesh.tell_idle = false).
    *[other] Only these agent kinds get unread message reminders: { $detail } (policy: mesh.tell_idle).
 }
+doctor-notice-left-in-box = An older Agora typed a notice of waiting messages into the input box of these agents and never sent it: { $detail }. Agora does not send it for you, and no new notice reaches such an agent until its box is empty: press Enter in its terminal, or clear the box.
 doctor-policy-problems = { $detail ->
     [one] One line
    *[other] { $detail } lines
@@ -875,6 +876,7 @@ status-hub-record = hub record: epoch { $epoch }, record { $serial }, confirmed 
 status-hub-record-conflict = refused a conflicting hub record: another record of epoch { $epoch }, record { $serial }, from device { $device } ({ $when }); this machine kept the one it had
 status-hub-record-other-group = refused a hub record of another Agora (epoch { $epoch }, record { $serial }, from device { $device }, { $when })
 status-hub-record-untrusted = refused the hub's record: it is signed by device { $device } ({ $when }), which this machine does not trust as one of your own devices, so it would not follow a move of the hub to another machine. Run `agora node trust --from-hub` here, compare the fingerprint it shows with "This device" in that browser, and answer y
+status-notice-left-in-box = an older Agora typed a notice of waiting messages into the input box of { $agents } and never sent it, so no new notice reaches them: press Enter in each one's terminal, or clear the box
 status-hub-record-not-reached = following the hub of epoch { $epoch } ({ $name }), not reached yet: this machine refuses the hub before it and keeps trying this one
 status-update-auto-last-done = last update by itself: { $version }, { $hours ->
     [0] less than an hour ago
