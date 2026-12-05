@@ -117,6 +117,41 @@ pub fn locate_with(home: &Path, program: &str, dirs: &[PathBuf]) -> Option<Found
     locate_in(home, program).or_else(|| in_dirs(program, dirs).map(Found::You))
 }
 
+/// ADR-0069 Amendment B: diagnostic only. Call for a kind that cannot already start.
+/// The returned label is always a fixed folder name and contains neither the user name nor the node's PATH.
+pub fn find_program_outside_path(program: &str) -> Option<&'static str> {
+    let home = crate::usage_files::home_dir();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_program_outside_path_in(
+        program,
+        home.as_deref(),
+        &path,
+        agora_platform::common_program_folders(),
+    )
+}
+
+fn find_program_outside_path_in<'a>(
+    program: &str,
+    home: Option<&Path>,
+    path: &std::ffi::OsStr,
+    folders: &'a [&str],
+) -> Option<&'a str> {
+    folders.iter().copied().find(|label| {
+        let folder = match label.strip_prefix("~/") {
+            Some(relative) => {
+                let Some(home) = home else { return false };
+                home.join(relative)
+            }
+            None => PathBuf::from(label),
+        };
+        if !agora_platform::runnable_program_in(&folder, program) {
+            return false;
+        }
+        let canonical = std::fs::canonicalize(&folder).unwrap_or(folder);
+        !std::env::split_paths(path).any(|p| std::fs::canonicalize(&p).unwrap_or(p) == canonical)
+    })
+}
+
 /// `program` (a plain name) in one of `dirs`, as the `PATH` search finds it.
 fn in_dirs(program: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     if dirs.is_empty() || Path::new(program).components().count() != 1 {
@@ -1097,6 +1132,35 @@ pub fn healthy(checks: &[Check]) -> bool {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_outside_path_reports_the_first_fixed_folder_only() {
+        let home = tmp("outside-path");
+        let first = home.join("first");
+        let second = home.join("second");
+        let program = "fixture.exe";
+        for dir in [&first, &second] {
+            std::fs::create_dir(dir).unwrap();
+            let file = dir.join(program);
+            std::fs::write(&file, []).unwrap();
+            agora_platform::set_executable(&file, true).unwrap();
+        }
+        let folders = ["~/first", "~/second"];
+        let find = |name, path: &[&Path]| {
+            let path = std::env::join_paths(path).unwrap();
+            find_program_outside_path_in(name, Some(&home), &path, &folders)
+        };
+        assert_eq!(find(program, &[]), Some("~/first"));
+        assert_eq!(find(program, &[&first]), Some("~/second"));
+        assert_eq!(find(program, &[&first, &second]), None);
+        assert_eq!(find("../first/fixture.exe", &[]), None);
+        assert_eq!(find("not-here.exe", &[]), None);
+        if agora_platform::SHELL_SCRIPTS_RUN {
+            agora_platform::set_executable(&first.join(program), false).unwrap();
+            assert_eq!(find(program, &[]), Some("~/second"));
+        }
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     /// F2451's review: a program just written is "busy" while a child some other thread forked before the file was closed has not
     /// exec'd yet. Here that child waits 1.5 s before exec, longer than the old 1 s of retries: the program is run once it is free,

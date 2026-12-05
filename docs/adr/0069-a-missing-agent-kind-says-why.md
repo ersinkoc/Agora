@@ -47,6 +47,10 @@ installing. The node's PATH itself stays private (decision 1).
    Agora." (Windows: sign out and back in, or restart Agora there, once its folders are named.) Without it, today's sentence. The
    CLI (`agora agent kinds`, `agora doctor`) says the same from the node's answer.
 
+The fixed Windows folders named for t-2572 are `~/.local/bin`, `~/.cargo/bin`, `~/.bun/bin`, `~/AppData/Roaming/npm`,
+`~/.deno/bin`, `~/go/bin`, `~/AppData/Local/Microsoft/WinGet/Links` and `~/.wrongstack/bin`, in that order. The probe checks
+native executable names and Windows command shims by file metadata. It does not open or run them.
+
 ### Consequences
 One proto field with a golden fixture, `protocol.md`, the probe in `agora-platform` (one list per OS), the node filling it in the
 kinds answer, the web and CLI sentences in en and tr. No change to how agents start: a program found outside the PATH is still not

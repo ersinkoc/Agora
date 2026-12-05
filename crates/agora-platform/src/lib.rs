@@ -924,6 +924,41 @@ pub fn is_executable(meta: &std::fs::Metadata) -> bool {
     }
 }
 
+/// ADR-0069 Amendment B: diagnostic locations, expressed as fixed display names. They are never added to the launch PATH.
+pub fn common_program_folders() -> &'static [&'static str] {
+    #[cfg(target_os = "linux")]
+    {
+        linux::COMMON_PROGRAM_FOLDERS
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::COMMON_PROGRAM_FOLDERS
+    }
+    #[cfg(windows)]
+    {
+        windows::COMMON_PROGRAM_FOLDERS
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        &[]
+    }
+}
+
+/// Does this exact folder contain a runnable file for a bare program name? Only file metadata is inspected.
+pub fn runnable_program_in(folder: &std::path::Path, program: &str) -> bool {
+    if std::path::Path::new(program).file_name() != Some(std::ffi::OsStr::new(program)) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        windows::runnable_program_in(folder, program)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::metadata(folder.join(program)).is_ok_and(|m| m.is_file() && is_executable(&m))
+    }
+}
+
 /// Makes a folder usable by the current user only (the folder of installed adapters): `0700` on Unix; on Windows a protected ACL for
 /// the user and SYSTEM, passed on to everything below. A no-op elsewhere.
 pub fn restrict_to_owner(path: &std::path::Path) -> io::Result<()> {

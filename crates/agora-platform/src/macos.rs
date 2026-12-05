@@ -4,6 +4,19 @@ use std::ffi::CStr;
 use std::io;
 use std::path::PathBuf;
 
+pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
+    "~/.local/bin",
+    "~/bin",
+    "~/.cargo/bin",
+    "~/.npm-global/bin",
+    "~/.bun/bin",
+    "~/.deno/bin",
+    "~/go/bin",
+    "~/.volta/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+];
+
 /// Mach absolute-time to nanoseconds ratio as `(numer, denom)`.
 #[allow(deprecated)] // `libc` prefers the `mach2` crate; one stable call is not worth a new dependency
 fn timebase() -> (u64, u64) {

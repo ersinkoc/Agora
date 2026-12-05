@@ -1776,6 +1776,29 @@ pub(crate) fn search_dirs(child_path: Option<&std::ffi::OsStr>) -> Vec<PathBuf> 
     dirs
 }
 
+pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
+    "~/.local/bin",
+    "~/.cargo/bin",
+    "~/.bun/bin",
+    "~/AppData/Roaming/npm",
+    "~/.deno/bin",
+    "~/go/bin",
+    "~/AppData/Local/Microsoft/WinGet/Links",
+    "~/.wrongstack/bin",
+];
+
+pub(crate) fn runnable_program_in(folder: &Path, program: &str) -> bool {
+    let extensions = ["exe", "com", "bat", "cmd"];
+    match Path::new(program).extension().and_then(|ext| ext.to_str()) {
+        Some(ext) => {
+            extensions.iter().any(|e| ext.eq_ignore_ascii_case(e)) && folder.join(program).is_file()
+        }
+        None => extensions
+            .iter()
+            .any(|ext| folder.join(format!("{program}.{ext}")).is_file()),
+    }
+}
+
 /// See [`crate::program_path`]. Only a bare name with no extension is looked at, and only when no `<name>.exe` exists in
 /// [`search_dirs`] (so whatever starts today starts the same): then the first `.com`, `.bat` or `.cmd` of that name, folder by folder.
 pub(crate) fn program_path(program: &str, child_path: Option<&std::ffi::OsStr>) -> PathBuf {
@@ -2475,6 +2498,23 @@ pub(crate) fn disks(marks: &[&Path]) -> io::Result<Vec<crate::DiskSpace>> {
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn common_program_lookup_finds_windows_executables_and_shims() {
+        let dir =
+            std::env::temp_dir().join(format!("agora-common-programs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        for name in ["fixture.exe", "npm-agent.cmd", "file.ps1"] {
+            std::fs::write(dir.join(name), []).unwrap();
+        }
+        assert!(crate::runnable_program_in(&dir, "fixture"));
+        assert!(crate::runnable_program_in(&dir, "npm-agent"));
+        assert!(crate::runnable_program_in(&dir, "npm-agent.cmd"));
+        assert!(!crate::runnable_program_in(&dir, "file.ps1"));
+        assert!(!crate::runnable_program_in(&dir, "../fixture.exe"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// T27: while the panel's port is open, a socket with `SO_REUSEADDR` cannot bind beside it (it could beside a plain std or tokio
     /// listener), and it is free again once closed.

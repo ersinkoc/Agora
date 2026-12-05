@@ -4,6 +4,19 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+pub(crate) const COMMON_PROGRAM_FOLDERS: &[&str] = &[
+    "~/.local/bin",
+    "~/bin",
+    "~/.cargo/bin",
+    "~/.npm-global/bin",
+    "~/.bun/bin",
+    "~/.deno/bin",
+    "~/go/bin",
+    "~/.volta/bin",
+    "/usr/local/bin",
+    "/snap/bin",
+];
+
 pub(crate) fn stats(pid: u32) -> io::Result<crate::ProcessStats> {
     let bad = || io::Error::new(io::ErrorKind::InvalidData, "unexpected /proc format");
     // statm: size resident shared ... (in pages)
