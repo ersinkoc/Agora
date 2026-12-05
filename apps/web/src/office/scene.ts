@@ -339,9 +339,10 @@ export class OfficeScene {
     const light = p.daylight ? p.porcelain : p.ink;
     this.ambient.color.copy(light).lerp(p.litGlass, 0.29);
     this.ambient.groundColor.copy(light).lerp(p.stone, 0.37);
-    this.ambient.intensity = p.daylight ? 1.13 : 1.29;
+    // Daylight leans on the sun rather than the sky light, so faces and floors shade apart instead of washing out (t-2536).
+    this.ambient.intensity = p.daylight ? 0.9 : 1.29;
     this.sun.color.copy(light).lerp(p.wood, 0.10);
-    this.sun.intensity = p.daylight ? 1.42 : 1.91;
+    this.sun.intensity = p.daylight ? 1.7 : 1.91;
     this.fill.color.copy(p.litGlass);
     this.fill.intensity = p.daylight ? 0.40 : 0.96;
     for (const figure of this.figures.values()) figure.dispose();

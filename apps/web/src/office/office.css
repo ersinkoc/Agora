@@ -44,10 +44,10 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  border: 1px solid var(--border);
+  border: 1px solid var(--office-tag-line, var(--border));
   border-radius: var(--radius-s);
   background: var(--surface-1);
-  box-shadow: var(--shadow);
+  box-shadow: var(--office-tag-shadow, var(--shadow));
   color: var(--text);
   font-size: var(--text-12);
   font-weight: 650;
@@ -566,3 +566,8 @@
 .office-agent-messages { margin-block: var(--space-2); }
 .office-agent-messages h4 { margin: 0 0 var(--space-1); font-size: var(--text-12); }
 .office-agent-messages .office-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* t-2536: in the light theme a white label on a pale scene needs a firmer edge and the raised shadow to read as a label. */
+[data-theme='light'] .office-labels { --office-tag-line: color-mix(in srgb, var(--border), var(--text-muted) 30%); --office-tag-shadow: var(--shadow-pop); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) .office-labels { --office-tag-line: color-mix(in srgb, var(--border), var(--text-muted) 30%); --office-tag-shadow: var(--shadow-pop); }
+}

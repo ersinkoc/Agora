@@ -31,7 +31,8 @@ export function officePalette(element: HTMLElement) {
   const daylight = back.r * 0.2126 + back.g * 0.7152 + back.b * 0.0722 > 0.4;
   return {
     back, panel, slab, line, ink, muted, accent, mint, daylight,
-    stone: slab.clone().lerp(muted, daylight ? 0.18 : 0.12),
+    // In daylight the ground sits a step below the white labels and pale roofs, so they stand out from it (t-2536).
+    stone: slab.clone().lerp(muted, daylight ? 0.34 : 0.12),
     shadow: daylight ? muted.clone().lerp(violet, 0.12) : back,
     foliage: mint.clone().lerp(daylight ? teal : panel, daylight ? 0.34 : 0.15),
     wood: muted.clone().lerp(color('agent-rose'), 0.22).lerp(slab, 0.45),
@@ -517,8 +518,10 @@ export function roomInterior(b: Blocks, p: Palette) {
 export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, online: boolean, detail: boolean): (state: OfficeAgent['state']) => void {
   const { x, y, z } = at;
   const status = online ? p.states[agent.state] : p.states.idle;
+  // The desk mat carries the state: a pale slab needs more of the state colour than a dark one to show it (t-2536).
+  const mat = (color: Color) => color.clone().lerp(p.slab, p.daylight ? 0.74 : 0.88);
   b.shade(x + 0.13, y + 0.086, z - 0.06, 2.92, 3.59, p.shadow);
-  const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, status.clone().lerp(p.slab, 0.88));
+  const tint = b.addSlot(x, y + DESK_MAT_TOP - 0.026 / 2, z + 0.07, 1.72, 0.026, 1.43, mat(status));
   b.add(x, y + 0.69, z + DESK_TOP.z, DESK_TOP.width, 0.14, DESK_TOP.depth, p.wood);
   b.add(x, y + 0.767, z + DESK_TOP.z, 1.71, 0.03, 0.90, p.wood.clone().lerp(p.porcelain, 0.19));
   b.add(x + 0.61, y + 0.367, z - 0.71, 0.42, 0.67, 0.70, p.lane);
@@ -546,7 +549,7 @@ export function desk(b: Blocks, p: Palette, at: Vector3, agent: OfficeAgent, onl
   return (state) => {
     if (!online) return;
     const now = p.states[state];
-    b.paint(tint, now.clone().lerp(p.slab, 0.88));
+    b.paint(tint, mat(now));
     for (const line of lines) b.paint(line, now);
   };
 }
