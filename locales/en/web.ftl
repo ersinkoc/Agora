@@ -996,6 +996,7 @@ audit-action-agentlastreply = Read an agent's last reply
 audit-action-agentsessions = Looked at an agent's earlier conversations
 audit-action-standbygrantdraft = Prepared a standby permission
 audit-action-standbygrantset = Changed whether a machine may take over the hub
+audit-action-standbyflush = Waited for a standby to hold a change made on the hub machine
 # ADR-0086 Amendment B (t-947): letting a machine take over this Agora, on the owner's machine card.
 take-over-menu-allow = Let this machine take over…
 take-over-menu-stop = Stop letting it take over…

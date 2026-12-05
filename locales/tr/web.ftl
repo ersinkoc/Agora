@@ -952,6 +952,7 @@ audit-action-agentlastreply = Bir ajanın son yanıtını okudu
 audit-action-agentsessions = Bir ajanın önceki konuşmalarına baktı
 audit-action-standbygrantdraft = Bir yedek hub izni hazırladı
 audit-action-standbygrantset = Bir makinenin hub'ı devralıp alamayacağını değiştirdi
+audit-action-standbyflush = Hub makinesinde yapılan bir değişikliği bir yedek hub'ın almasını bekledi
 # ADR-0086 Ek B (t-947): sahibin makine kartında bir makinenin bu Agora'yı devralabilmesine izin vermek.
 take-over-menu-allow = Bu makine devralabilsin…
 take-over-menu-stop = Devralma iznini kaldır…
