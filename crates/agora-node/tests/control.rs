@@ -49,6 +49,23 @@ struct Env {
     repo: PathBuf,
 }
 
+/// The test's folder goes with it, also when the test fails. A test binds its `Env` before its node and clients, so they are
+/// dropped (and the node stopped) first.
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A folder a test made outside its `Env`, removed when the test ends, also when it fails.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 fn env(name: &str) -> Env {
     let dir = std::env::temp_dir().join(format!("agora-ctl-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -598,7 +615,6 @@ fn history_comes_before_the_snapshot_only_when_asked_and_never_with_a_resync() {
         terminal_id: s.terminal_id.clone(),
         data: vec![0x03],
     }));
-    let _ = std::fs::remove_dir_all(&e.dir);
 }
 
 /// What a hub needs to build its view: the node, its checkout, then for each agent its workspace, the agent and its
@@ -1459,7 +1475,6 @@ fn a_manifest_added_while_the_node_runs_is_listed_and_startable_without_a_restar
     let started = c.call(start_cmd("late"));
     assert!(started.is_ok(), "{started:?}");
     drop(n);
-    let _ = std::fs::remove_dir_all(&e.dir);
 }
 
 #[test]
@@ -1598,7 +1613,6 @@ fn a_node_with_an_empty_manifests_folder_offers_and_starts_every_built_in_kind_a
     let started = c.call(start_cmd("codex"));
     assert!(started.is_ok(), "{started:?}");
     drop(n);
-    let _ = std::fs::remove_dir_all(&e.dir);
 }
 
 #[test]
@@ -1936,6 +1950,7 @@ fn the_node_lists_a_folders_subfolders_for_the_folder_picker() {
     // Outside the node's own folder (the one its worktrees are in), which is never listed.
     let pick = std::env::temp_dir().join(format!("agora-pick-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&pick);
+    let _pick = Gone(pick.clone());
     std::fs::create_dir_all(pick.join("zeta")).unwrap();
     std::fs::create_dir_all(pick.join("alpha/.git")).unwrap();
     std::fs::write(pick.join("file.txt"), "x").unwrap();
@@ -1969,7 +1984,6 @@ fn the_node_lists_a_folders_subfolders_for_the_folder_picker() {
         }))),
         "protocol.invalid_message"
     );
-    let _ = std::fs::remove_dir_all(&pick);
 }
 
 fn diff_of(c: &mut Client, wt: &str) -> v1::GitDiffResult {
@@ -3197,7 +3211,6 @@ fn the_registry_policy_line_switches_registry_kinds_off_and_leaves_hand_made_one
             assert!(!s.agent_id.is_empty(), "{name}: {k}");
         }
         drop(n);
-        let _ = std::fs::remove_dir_all(&e.dir);
     }
 }
 
@@ -3388,5 +3401,4 @@ fn a_node_update_on_the_local_socket_needs_a_persons_signature() {
         .exists());
     drop(c);
     drop(n);
-    let _ = std::fs::remove_dir_all(&e.dir);
 }
