@@ -317,3 +317,14 @@ These narrow how the accepted decisions are built; none widens what an agent may
    default login never moves a queued reading to another route. When the node sees a different default login, its readings are `mixed`
    until the owner confirms the default login's route again. The run, the account and the default login's identity stay on the node;
    only the opaque route leaves it.
+10. **Slice 1 ties no reading to the default login** (t-2154 step 2c, Q-B, decided by agent-113 and agent-191 on 2026-12-05, fail-closed).
+   The node has no identity of its default login to see a changed login with (note 9), so in slice 1 every default-login reading, a
+   run's or a file's, is `mixed`, and only named accounts (ADR-0134) map to owner groups. The `default_login` attribution and the
+   machine's own `(machine, kind)` entry wait for a node-side default-login identity (`agora_node::quota_routes::DEFAULT_LOGIN`).
+   Residual: an agent the holder kept through a node restart has no recorded launch account on the new node, so its readings are
+   `mixed` too.
+11. **A hub never refuses a route reading** (t-2154 step 2c, Q-A, agent-113). Refusing a node's event ends its session, and the node sends
+   it again on every redial, so the link would stall for good. Until the hub keeps route rows (step 3), it stores a node's
+   `QuotaRouteObserved` blank: its number used, its body never stored or shown. The node sends route rows only while the connected hub's
+   Welcome lists `usage.quota_routes.v1`, and queues none otherwise. Hubs of 0.3.56 refuse it; a row the node logged under an agreeing
+   hub and then resends to such a hub is left to the node-side guard for gated arms (t-2547).

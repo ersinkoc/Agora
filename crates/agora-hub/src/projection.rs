@@ -673,8 +673,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskHistoryRecorded(_) => return Err("task_history_recorded"),
         // ADR-0155: nodes cannot publish team deltas before their writer is available.
         Body::TeamChanged(_) => return Err("team_changed"),
-        // ADR-0156 slice 1: schema only; the hub takes a node's route rows once it keeps them (capability `usage.quota_routes.v1`).
-        Body::QuotaRouteObserved(_) => return Err("quota_route_observed"),
+        // ADR-0156 slice 1: a reading of the producer's own machine (it has no node field). The session stores it blank until the hub
+        // keeps route rows (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its link.
+        Body::QuotaRouteObserved(_) => return Ok(None),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
         Body::ShareItemChanged(_) => return Err("share_item_changed"),
@@ -1970,7 +1971,7 @@ impl View {
             | Body::PreviewChanged(_)
             // ADR-0155: schema only until the team writer is available.
             | Body::TeamChanged(_)
-            // ADR-0156 slice 1: schema only; `named_node` refuses it from a node until the hub keeps route rows.
+            // ADR-0156 slice 1: the session stores a node's route reading blank until the hub keeps route rows.
             | Body::QuotaRouteObserved(_)
             | Body::AgentStartRefused(_) => {}
         }
@@ -2072,9 +2073,10 @@ mod tests {
         );
     }
 
-    /// ADR-0156 slice 1 (schema step): a node's route reading is not taken, and changes no view, until the hub keeps route rows.
+    /// ADR-0156 slice 1: a node's route reading names no other machine (it is never forged), and changes no view until the hub keeps
+    /// route rows (the session stores it blank).
     #[test]
-    fn a_route_reading_from_a_node_is_refused_in_the_schema_step() {
+    fn a_route_reading_from_a_node_names_no_other_machine_and_changes_no_view() {
         let body = Body::QuotaRouteObserved(QuotaRouteObserved {
             route: "team-max".into(),
             kind: "claude-code".into(),
@@ -2084,7 +2086,7 @@ mod tests {
             source: "statusline".into(),
             ..Default::default()
         });
-        assert_eq!(named_node(&body), Err("quota_route_observed"));
+        assert_eq!(named_node(&body), Ok(None));
         let mut view = View::default();
         view.apply(&Event {
             producer_id: "laptop".into(),

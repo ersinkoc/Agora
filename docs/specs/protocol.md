@@ -1960,8 +1960,9 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
     paced per `(route, attribution, kind, window)`, at most one every 5 seconds and only when the level or the reset time changed;
     `percent` is never set.
 - **The hub, until its step:** it answers the four commands `protocol.capability_missing` (`capability: quota.share.v1`) to its owner
-  (and `auth.forbidden` to anyone else), does not agree on `usage.quota_routes.v1`, refuses a `QuotaRouteObserved` from a node, and
-  no project-scoped window is ever given one. `quota.share.v1` is named (`handshake::NAMED`) and offered by neither side until the hub's
+  (and `auth.forbidden` to anyone else) and does not agree on `usage.quota_routes.v1`. It stores a node's `QuotaRouteObserved` blank
+  (its number used, its body never stored, shown or replicated; a resend of it is held, not divergent), so a node that sends one never
+  ends its session (ADR-0156 note 11), and no project-scoped window is ever given one. `quota.share.v1` is named (`handshake::NAMED`) and offered by neither side until the hub's
   step (`hubcli.rs` `RESERVED_ON_BOTH_SIDES`).
 - **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
   length of the UTF-8 text, `:`, then the text):

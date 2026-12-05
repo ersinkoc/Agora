@@ -166,12 +166,20 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             Some(Ok(Some(node))) if node != self.producer => return Err(invalid("node_id")),
             _ => {}
         }
-        let ignored = matches!(
+        let ignored_board = matches!(
             &ev.body,
             Some(agora_protocol::v1::event::Body::LocalTaskBoardChanged(change))
                 if !crate::projection::valid_local_board_change(&self.producer, change)
                     || !accepts_local_board(&self.producer, change)
         );
+        // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading is taken as a blank row, its number used and its body
+        // never stored or shown, until the hub keeps route rows. Refusing it would end the node's session, and the node would send it
+        // again on every redial: the link would stall for good.
+        let ignored = ignored_board
+            || matches!(
+                &ev.body,
+                Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
+            );
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.
         let rewritten = if ignored {
@@ -227,7 +235,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             }
             Append::Gap { expected } => Ingest::Gap { expected },
         };
-        if ignored
+        if ignored_board
             && matches!(ingest, Ingest::Applied { .. } | Ingest::Resynced { .. })
             && self
                 .last_ignored_board_log
@@ -245,8 +253,9 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
 }
 
 /// F2418: whether `row`, the event the hub holds at this producer's number, is the node's resent event `raw` as the hub stored it.
-/// Asked only when the number is held already. The hub rewrites two kinds before storing: a local board row it refuses is kept with
-/// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends), and a
+/// Asked only when the number is held already. The hub rewrites three kinds before storing: a local board row it refuses is kept with
+/// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends), a
+/// route reading (ADR-0156 slice 1) is always kept blank, and a
 /// plan-limit reading is cut to the hub's clock then (`bound_quota_time`): the row's own cut is applied, never the clock's now, and
 /// only a cut, which moves the time back. Everything else must be byte-exact. A blanked row matches any board change at the same
 /// producer, number and time, since its body is gone. That is accepted: the stored row shows nothing either way, and a refused change
@@ -260,7 +269,7 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
         return false;
     };
     match ev.body.as_mut() {
-        Some(Body::LocalTaskBoardChanged(_)) => {
+        Some(Body::LocalTaskBoardChanged(_)) | Some(Body::QuotaRouteObserved(_)) => {
             ev.body = None;
             ev.encode_to_vec() == row
         }
@@ -726,6 +735,60 @@ pub(crate) mod tests {
             )),
         }
         .encode_to_vec()
+    }
+
+    fn route_row(seq: u64) -> Vec<u8> {
+        Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: 1,
+            body: Some(Body::QuotaRouteObserved(
+                agora_protocol::v1::QuotaRouteObserved {
+                    route: "team-max".into(),
+                    kind: "claude-code".into(),
+                    window: "five_hour".into(),
+                    level: "critical".into(),
+                    resets_at_ms: 3_600_000,
+                    observed_at_ms: 1,
+                    attribution: "run".into(),
+                    source: "statusline".into(),
+                    ..Default::default()
+                },
+            )),
+        }
+        .encode_to_vec()
+    }
+
+    /// ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading never ends its session (that would stall its link for
+    /// good); it is taken as a blank row, its number used, and nothing of it is stored.
+    #[test]
+    fn a_route_reading_is_taken_blank_and_never_ends_the_session() {
+        let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+        let mut s = ready(&store, &sup, "n");
+        assert_eq!(
+            s.event(&event("n", 1)).unwrap(),
+            Ingest::Applied { acked: 1, pos: 1 }
+        );
+        assert_eq!(
+            s.event(&route_row(2)).unwrap(),
+            Ingest::Applied { acked: 2, pos: 2 }
+        );
+        assert_eq!(
+            s.event(&event("n", 3)).unwrap(),
+            Ingest::Applied { acked: 3, pos: 3 }
+        );
+        let held = store.events_after(1, 1).unwrap();
+        let ev = Event::decode(held[0].payload.as_slice()).unwrap();
+        assert_eq!((ev.producer_id.as_str(), ev.seq), ("n", 2));
+        assert!(ev.body.is_none(), "a route reading's body is never stored");
+    }
+
+    #[test]
+    fn a_resent_route_reading_the_hub_blanked_is_held() {
+        let events = [event("n", 1), route_row(2), event("n", 3), event("n", 4)];
+        let (store, got) = resend_after_a_lagging_watermark(&events, true, true);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
     }
 
     const RESENT: [Ingest; 3] = [
