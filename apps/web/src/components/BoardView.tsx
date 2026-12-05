@@ -3,7 +3,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { t } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
 import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './boardColumns';
-import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, lanesOf, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
+import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
 import { giveTaskOf } from '../net/give';
@@ -16,7 +16,8 @@ import { BoardReview } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
-import { ProjectTeam, useTeamTab } from './ProjectTeam';
+import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
+import { rolesByAgent, teamKey } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
@@ -45,7 +46,7 @@ function MachineDot({ id, colours }: { id: string; colours: ReadonlyMap<string, 
   return <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: machineColourVar(colours.get(id) ?? defaultMachineColour(id)) }} />;
 }
 
-function TaskChips({ task, colours }: { task: BoardTaskModel; colours: ReadonlyMap<string, MachineColour> }) {
+function TaskChips({ task, colours }: { task: BoardCard; colours: ReadonlyMap<string, MachineColour> }) {
   const folder = task.context?.path;
   const branch = task.context?.branch;
   return <div className="flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
@@ -54,6 +55,8 @@ function TaskChips({ task, colours }: { task: BoardTaskModel; colours: ReadonlyM
       <span className="min-w-0 truncate" dir="auto" title={visible(task.owner)}>{plain(task.owner, OWNER_MAX)}</span>
       {task.status === 'claimed' && task.ownerState && <StatusPill state={task.ownerState} />}
     </span>}
+    {/* ADR-0155 point 10: the holder's role in the project's team. */}
+    {task.owner && task.ownerRole && <span data-team-role-badge={task.ownerRole} className="kit-tag">{t(`team-role-${task.ownerRole}`)}</span>}
     {/* ADR-0049 Amendment B addendum: held by an agent on a machine this person does not hold the project on. */}
     {task.ownerHidden && <span className="inline-flex max-w-full items-center gap-1.5 rounded-s bg-surface-0 px-1.5 py-0.5 text-caption text-muted">
       <Icon name="terminal" className="size-3.5 shrink-0" />
@@ -86,7 +89,7 @@ function HeldFiles({ paths }: { paths: string[] }) {
 }
 
 function Card({ task, projectId, writer, frozen, give, review, column, onNavigate, selected, onSelect, onParent, colours, onDetails, stale }: {
-  task: BoardTaskModel;
+  task: BoardCard;
   projectId: string;
   writer?: string;
   frozen?: boolean;
@@ -175,7 +178,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
   query: BoardQuery;
   onChange: (q: BoardQuery) => void;
   shown: number;
-  tasks: BoardTaskModel[];
+  tasks: readonly BoardCard[];
   groups: readonly BoardGroup[];
   colours: ReadonlyMap<string, MachineColour>;
   add?: ReactNode;
@@ -192,6 +195,7 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
     </div>;
   const agents = filterChoices(tasks, query, 'agent');
   const machines = filterChoices(tasks, query, 'machine');
+  const roles = roleChoices(tasks, query);
   const labels = useMemo(() => boardLabels(tasks), [tasks]);
   const hasPriority = tasks.some(task => task.fields?.priority) || query.priority !== undefined;
   const ranked = hasPriority || tasks.some(task => task.fields?.rank);
@@ -224,11 +228,17 @@ function BoardTools({ query, onChange, shown, tasks, groups, colours, add }: {
           {labels.map(label => <option key={label.id} value={label.id}>{visible(label.name)}</option>)}
         </select>}
       </div>}
-      {(agents.length > 0 || machines.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+      {(agents.length > 0 || machines.length > 0 || roles.length > 0) && <div className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
         {facets('agent', agents)}
         {facets('machine', machines)}
+        {roles.length > 0 && <div role="group" aria-label={t('board-filter-role')} className="flex min-w-0 flex-wrap items-center gap-1">
+          <span className="text-caption text-muted">{t('board-filter-role')}</span>
+          {roles.map(role => <button key={role} type="button" aria-pressed={query.role === role} data-board-role={role}
+            className="kit-tag cursor-pointer hover:text-ink aria-pressed:bg-surface-raised aria-pressed:text-accent aria-pressed:ring-1 aria-pressed:ring-accent pointer-coarse:min-h-11"
+            onClick={() => onChange({ ...query, role: query.role === role ? undefined : role })}>{t(`team-role-${role}`)}</button>)}
+        </div>}
       </div>}
-      {(query.text.trim() || query.agent || query.machine || query.label || query.priority !== undefined) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
+      {filtering(query) && <span role="status" className="text-caption text-muted">{t('board-filter-count', { count: shown, total: tasks.length })}</span>}
     </div>
   );
 }
@@ -242,6 +252,10 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const headingPrefix = useId();
   const editing = useContext(BoardEditContext);
   const api = board.writer ? undefined : editing;
+  // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
+  const team = useContext(TeamContext);
+  const tasks = useMemo(() => withRoles(board.tasks, rolesByAgent(team?.teams?.get(teamKey(board.projectId, board.writer?.id)), team?.agents ?? [])),
+    [board.tasks, board.projectId, board.writer?.id, team?.teams, team?.agents]);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; trigger: HTMLElement }>();
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');
@@ -276,11 +290,11 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const focusParent = (id: string) => {
     const parent = board.tasks.find(task => task.id === id);
     if (!parent) return;
-    if (!choreTasks([parent], activeQuery).length) changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined });
+    if (!choreTasks(tasks.filter(task => task.id === id), activeQuery).length) changeQuery(unfiltered(activeQuery));
     setSelected(id);
     setReveal({ id });
   };
-  const lanes = lanesOf(board.tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
+  const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
   const canGive = useCanGive(board.writer ? '' : board.projectId);
   const add = board.shared && api?.edit && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
@@ -294,10 +308,10 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const columns = activeQuery.group === 'column' ? lanes.length : 0;
   return (
     <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col">
-      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={board.tasks} groups={groups} colours={colours} />
+      <BoardTools add={add} query={activeQuery} onChange={changeQuery} shown={matching} tasks={tasks} groups={groups} colours={colours} />
       {matching === 0 ? <div className="grid min-h-0 flex-1 place-content-center bg-surface-0 p-3">
         <EmptyState icon="search" title={t('board-filter-none-title')} line={t('board-filter-none-hint')}
-          action={<Button onClick={() => changeQuery({ ...activeQuery, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined })}>{t('board-filter-clear')}</Button>} />
+          action={<Button onClick={() => changeQuery(unfiltered(activeQuery))}>{t('board-filter-clear')}</Button>} />
       </div> : <div data-board-lanes="" className={`grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-auto bg-surface-0 p-3 ${columns === 4 ? 'md:grid-cols-2 xl:grid-cols-4' : columns ? 'md:grid-cols-3' : 'md:grid-cols-[repeat(auto-fill,minmax(16rem,1fr))]'}`}>
         {lanes.map((lane, i) => {
           const headId = `${headingPrefix}-${i}`;

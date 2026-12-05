@@ -1,8 +1,9 @@
 // A project's Team tab (ADR-0155 slice 1) as its owner sees it, in both themes of the gallery (`#/gallery`), at a desktop and a phone
 // width: the leader on top, every role with its machine and whether its run is live, the owner's buttons, and the five roles'
-// descriptions; then Change leader with an agent chosen, before anything is sent. It also checks that nothing scrolls sideways on the
-// phone and that the text uses no internal words.
-// Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png and team-leader-{dark,light}{,-narrow}.png.
+// descriptions; then Change leader with an agent chosen, before anything is sent; then the project's Board with each card's role and
+// the filter by role. It also checks that nothing scrolls sideways on the phone and that the text uses no internal words.
+// Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png, team-leader-{dark,light}{,-narrow}.png,
+// team-board-{dark,light}{,-narrow}.png and team-board-filter-{dark,light}.png.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-team.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -30,7 +31,8 @@ let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
 try {
   for (const [width, suffix] of [[1280, ''], [390, '-narrow']]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', hasTouch: width < 600 });
+    // The phone's Team box is taller than 900 px: a shot of an element taller than the viewport comes out shifted, so the phone's is taller.
+    const ctx = await browser.newContext({ viewport: { width, height: width < 600 ? 1600 : 900 }, locale: 'en-US', hasTouch: width < 600 });
     await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the default then */ } });
     const page = await ctx.newPage();
     await page.goto(`http://127.0.0.1:${server.address().port}/#/gallery`);
@@ -66,6 +68,29 @@ try {
       console.log(dialogShot);
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'detached', timeout: 5000 });
+
+      // The project's Board: each card with its holder's role, then filtered to one role.
+      const tasks = page.locator(`.theme-panel[data-theme="${theme}"] [data-polish-team-board]`);
+      await tasks.scrollIntoViewIfNeeded();
+      const badges = await tasks.locator('[data-task-id]').evaluateAll((cards) => cards.map((c) => c.querySelector('[data-team-role-badge]')?.textContent ?? '-'));
+      check(JSON.stringify(badges) === JSON.stringify(['-', 'Leader', 'Developer', '-', 'Reviewer']), `${theme}${suffix}: each card's role (${badges})`);
+      check(await tasks.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the Board does not scroll sideways`);
+      // On a phone the Board's tools scroll in their own strip: show its Roles row, as a person scrolling to it would see it.
+      const roleRow = tasks.locator('[data-board-role]').first();
+      await roleRow.scrollIntoViewIfNeeded();
+      check(await roleRow.isVisible(), `${theme}${suffix}: the Roles filter can be reached`);
+      const boardShot = join(out, `team-board-${theme}${suffix}.png`);
+      await tasks.screenshot({ path: boardShot });
+      console.log(boardShot);
+      await tasks.locator('[data-board-role="developer"]').click();
+      const kept = await tasks.locator('[data-task-id]').evaluateAll((cards) => cards.map((c) => c.getAttribute('data-task-id')));
+      check(JSON.stringify(kept) === JSON.stringify(['auth/t3']), `${theme}${suffix}: the role filter keeps the developer's card (${kept})`);
+      if (!suffix) {
+        const filterShot = join(out, `team-board-filter-${theme}.png`);
+        await tasks.screenshot({ path: filterShot });
+        console.log(filterShot);
+      }
+      await tasks.locator('[data-board-role="developer"]').click();
     }
     await ctx.close();
   }

@@ -163,6 +163,10 @@ place: another role, **Remove role** (**Remove as leader**), and, when its agent
 change goes to the board's writer at the team version the window holds; if someone changed the team first, the writer refuses and the
 tab says to look again.
 
+On the project's **Board** (ADR-0155 point 10), a card held by an agent with a role shows the role next to its holder, and the filters
+gain **Roles**: only the roles held by agents on the cards the other filters keep, in the team's order. A machine's local board shows that
+machine's team, never the shared board's.
+
 ![The Team tab in the dark theme](screens/team-dark.png)
 ![The Team tab in the light theme](screens/team-light.png)
 ![The Team tab on a narrow screen, dark](screens/team-dark-narrow.png)
@@ -171,5 +175,11 @@ tab says to look again.
 ![Change leader in the light theme](screens/team-leader-light.png)
 ![Change leader on a narrow screen, dark](screens/team-leader-dark-narrow.png)
 ![Change leader on a narrow screen, light](screens/team-leader-light-narrow.png)
+![The Board with each card's role, dark](screens/team-board-dark.png)
+![The Board with each card's role, light](screens/team-board-light.png)
+![The Board with each card's role on a narrow screen, dark](screens/team-board-dark-narrow.png)
+![The Board with each card's role on a narrow screen, light](screens/team-board-light-narrow.png)
+![The Board filtered to Developer, dark](screens/team-board-filter-dark.png)
+![The Board filtered to Developer, light](screens/team-board-filter-light.png)
 
 Captured from the gallery with `scripts/screenshots-team.mjs`.

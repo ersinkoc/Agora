@@ -3278,6 +3278,7 @@ board-filter-label = Görevleri süz
 board-filter-placeholder = Başlığa, ajana veya makineye göre süz
 board-filter-agent = Ajanlar
 board-filter-machine = Makineler
+board-filter-role = Roller
 board-filter-count = { $count } / { $total } görev
 board-filter-none-title = Eşleşen görev yok
 board-filter-none-hint = Başka sözcükler deneyin ya da süzgeci temizleyin.

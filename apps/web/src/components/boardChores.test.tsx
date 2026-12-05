@@ -4,10 +4,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
+import type { AgentTileModel } from '../model';
+import { runHex, teamKey, type TeamV } from '../net/team';
 import { ALL_TASKS, choreTasks, filterChoices, filtering, lanesOf, matches, roleChoices, unfiltered, withRoles } from './boardChores';
 import { COLUMN_PAGE } from './boardColumns';
 import { BoardColumns } from './BoardView';
 import { BoardTaskNavigation } from './boardTaskNavigation';
+import { TeamContext, type TeamSource } from './ProjectTeam';
 
 // ADR-0096 decision 6: the board's own chores (filter, sort, group), plain code over the board's data in this window; nothing is sent.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -131,6 +134,31 @@ describe('the board\'s tools', () => {
     expect(host.querySelector('[data-lane="claude · amber"] [data-task-id="p/3"]')?.textContent).toContain('Done');
     act(() => radio('Sort', 'Newest').click());
     expect(cards()[0]).toBe('p/5');
+  });
+
+  it('shows each holder\'s team role on its card and filters by it, from the board\'s own team only', () => {
+    const run = (byte: number) => new Uint8Array(16).fill(byte);
+    const team: TeamV = { projectId: 'p', writer: '', version: '4', members: [
+      { identity: { node: 'm1', agent: 'a1', firstRun: runHex(run(1))! }, role: 'leader', boundRun: runHex(run(11)) },
+      { identity: { node: 'm1', agent: 'a2', firstRun: runHex(run(2))! }, role: 'reviewer' },
+    ] };
+    const agent = (id: string, first: number, live: number): AgentTileModel => ({ id: `m1/${id}`, name: id, accent: '', machine: 'm1', machineId: 'm1', workspace: '', state: 'idle', preview: '',
+      firstRunId: runHex(run(first)), runId: run(live) });
+    const source: TeamSource = { teams: new Map([[teamKey('p', ''), team]]), agents: [agent('a1', 1, 11), agent('a2', 2, 12), agent('a3', 3, 13)], online: new Set(['m1']), speaks: () => true };
+    const held = (id: string, ownerId: string) => ({ ...task(id, `Task ${id}`, 'claimed', ownerId), ownerId });
+    const roleBoard: BoardModel = { ...board, tasks: [held('1', 'm1/a1'), held('2', 'm1/a2'), held('3', 'm1/a3'), task('4', 'Open')] };
+    act(() => root.render(<TeamContext.Provider value={source}><BoardColumns board={roleBoard} /></TeamContext.Provider>));
+    const badge = (id: string) => host.querySelector(`[data-task-id="p/${id}"] [data-team-role-badge]`)?.textContent;
+    expect([badge('1'), badge('2'), badge('3'), badge('4')]).toEqual(['Leader', 'Reviewer', undefined, undefined]);
+    expect([...host.querySelectorAll('[data-board-role]')].map((b) => b.textContent)).toEqual(['Leader', 'Reviewer']);
+    act(() => (host.querySelector('[data-board-role="reviewer"]') as HTMLElement).click());
+    expect(cards()).toEqual(['p/2']);
+    expect(host.querySelector('[data-board-tools] [role=status]')?.textContent).toBe('1 of 4 tasks');
+    act(() => (host.querySelector('[data-board-role="reviewer"]') as HTMLElement).click());
+    expect(cards()).toHaveLength(4);
+    // A local board of machine m1 has its own team: the shared board's roles are not its.
+    act(() => root.render(<TeamContext.Provider value={source}><BoardColumns board={{ ...roleBoard, writer: { id: 'm1', name: 'm1' } }} /></TeamContext.Provider>));
+    expect(host.querySelector('[data-team-role-badge], [data-board-role]')).toBeNull();
   });
 
   it('a task in review says its column when grouped by agent, and another board starts unfiltered', () => {

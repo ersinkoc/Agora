@@ -4,7 +4,7 @@ import { drafts } from '../plugins/drafts';
 import type { AgentTileModel, SessionModel } from '../model';
 import type { ChatLine, ChatSource } from '../net/chat';
 import type { QuotaObs } from '../net/quota';
-import type { ApprovalModel, BoardModel, MachineModel } from '../net/view';
+import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel } from '../net/view';
 import { ApprovalBanner } from './ApprovalBanner';
 import { GiveContext, type GiveApi } from './GiveTask';
 import { BoardEditContext } from './BoardTaskDetails';
@@ -160,6 +160,18 @@ const teamSource: TeamSource = {
   send: async () => {},
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
+// ADR-0155 point 10: the same project's Board, each card with its holder's role, and the filter by role.
+const teamCard = (id: string, title: string, status: BoardTaskModel['status'], holder?: { id: string; name: string; kind: string; accent: string }): BoardTaskModel => ({
+  id: `auth/${id}`, taskId: id, title, status, owner: holder?.name ?? '',
+  ...(holder ? { ownerId: holder.id, ownerAvatar: { kind: holder.kind, accent: holder.accent }, ownerState: 'idle' as const } : {}) });
+const teamHolder = (id: string) => { const a = teamSource.agents.find((x) => x.id === id)!; return { id, name: a.name, kind: a.kind ?? 'claude', accent: a.accent }; };
+const teamTasksBoard: BoardModel = { ...teamBoard, tasks: [
+  teamCard('t1', 'Split the token refresh into its own module', 'open'),
+  teamCard('t2', 'Plan the session store migration', 'claimed', teamHolder('laptop/a1')),
+  teamCard('t3', 'Move sessions to the new store', 'claimed', teamHolder('build/a3')),
+  teamCard('t4', 'Try the login page on a phone', 'claimed', teamHolder('laptop/a4')),
+  teamCard('t5', 'Check the rate limiter change', 'done', teamHolder('laptop/a2')),
+] };
 
 export function PolishGallery() {
   return (
@@ -189,6 +201,9 @@ export function PolishGallery() {
       </div>
       <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
+      </div>
+      <div data-polish-team-board className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
+        <TeamContext.Provider value={teamSource}><BoardColumns board={teamTasksBoard} /></TeamContext.Provider>
       </div>
       <div data-polish-usage className="max-w-sm rounded-l border border-line bg-surface-1 p-4">
         <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>

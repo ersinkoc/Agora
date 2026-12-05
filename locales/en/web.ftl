@@ -3395,6 +3395,7 @@ board-filter-label = Filter tasks
 board-filter-placeholder = Filter by title, agent or machine
 board-filter-agent = Agents
 board-filter-machine = Machines
+board-filter-role = Roles
 board-filter-count = { $count } of { $total } tasks
 board-filter-none-title = No task matches
 board-filter-none-hint = Try other words, or clear the filter.
