@@ -1,0 +1,114 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { AgentTileModel } from '../model';
+import {
+  MAX_FOLDERS, MAX_PROJECTS, STORAGE_KEY, addProject, mergeProjectLists, pinProject, projectListSnapshot, projectListValue, readProjectList,
+  removeProject, resetProjectList, type ProjectEntry,
+} from './projectList';
+import { sidebarProjects } from './sidebarProjects';
+
+class Memory {
+  m = new Map<string, string>();
+  getItem(k: string) { return this.m.get(k) ?? null; }
+  setItem(k: string, v: string) { this.m.set(k, v); }
+  removeItem(k: string) { this.m.delete(k); }
+}
+const entry = (at: number, extra: Partial<ProjectEntry> = {}): ProjectEntry => ({ name: 'p', folders: [], pinned: false, at, ...extra });
+
+describe('ADR-0157 the person\'s project list', () => {
+  let kv: Memory;
+  beforeEach(() => { kv = new Memory(); resetProjectList(); });
+
+  it('adds, pins and removes a project, and keeps it in this browser in the ADR\'s format', () => {
+    addProject('p-1', 'auth-service', { node: 'laptop', path: '/home/a/auth' }, true, kv, 10);
+    addProject('p-1', '', { node: 'build', path: '/srv/auth' }, undefined, kv, 20);
+    let list = projectListSnapshot(kv);
+    expect(list.get('p-1')).toEqual({ name: 'auth-service', pinned: true, at: 20, folders: [{ node: 'build', path: '/srv/auth' }, { node: 'laptop', path: '/home/a/auth' }] });
+    expect(JSON.parse(kv.getItem(STORAGE_KEY)!)).toEqual({ 'agora-projects': 1, projects: { 'p-1': list.get('p-1') } });
+    pinProject('p-1', false, '', kv, 30);
+    removeProject('p-1', kv, 40);
+    list = projectListSnapshot(kv);
+    expect(list.get('p-1')).toEqual({ name: '', folders: [], pinned: false, at: 40, removed: true });
+    expect(JSON.parse(kv.getItem(STORAGE_KEY)!).projects['p-1']).toEqual({ removed: true, at: 40 });
+    // Adding it again takes the mark away; its old folders and pin do not come back.
+    addProject('p-1', 'auth', { node: 'laptop', path: '/home/a/auth' }, undefined, kv, 50);
+    expect(projectListSnapshot(kv).get('p-1')).toEqual({ name: 'auth', folders: [{ node: 'laptop', path: '/home/a/auth' }], pinned: false, at: 50 });
+  });
+
+  it('checks every entry again on read and keeps what it does not know', () => {
+    const value = JSON.stringify({ 'agora-projects': 1, later: { x: 1 }, projects: {
+      ok: { name: ' a‮b\u0007 ', folders: [{ node: 'n', path: '/x' }, { node: 'n', path: '/x' }, { node: '', path: '/y' }, { node: 'n', path: 'bad\nline' }, { node: 'n', path: 'x'.repeat(4097) }], pinned: 'yes', at: -5, colour: 'teal' },
+      'has space': { name: 'x', at: 1 },
+      gone: { removed: true, at: 7, note: 1 },
+      junk: 3,
+    } });
+    const read = readProjectList(value);
+    expect(read.ok).toBe(true);
+    if (!read.ok) return;
+    expect([...read.list.projects.keys()]).toEqual(['ok', 'gone']);
+    const ok = read.list.projects.get('ok')!;
+    expect([ok.name, ok.folders, ok.pinned, ok.at, ok.extra]).toEqual(['a b', [{ node: 'n', path: '/x' }], false, 0, { colour: 'teal' }]);
+    expect(projectListValue(read.list.projects, read.list.extra)).toEqual({ 'agora-projects': 1, later: { x: 1 }, projects: {
+      gone: { note: 1, removed: true, at: 7 },
+      ok: { colour: 'teal', name: 'a b', folders: [{ node: 'n', path: '/x' }], pinned: false, at: 0 },
+    } });
+    expect(readProjectList(JSON.stringify({ 'agora-projects': 2, projects: {} }))).toEqual({ ok: false, newer: true });
+    for (const v of ['', 'not json', '[]', '{"agora-projects":"1"}', null]) expect(readProjectList(v)).toEqual({ ok: true, list: { projects: new Map() } });
+  });
+
+  it('keeps at most eight folders and five hundred entries, the oldest marks going first', () => {
+    for (let i = 0; i < MAX_FOLDERS + 2; i++) addProject('p', 'p', { node: 'n', path: `/f${i}` }, undefined, kv, i + 1);
+    expect(projectListSnapshot(kv).get('p')?.folders.map((f) => f.path)).toEqual(['/f9', '/f8', '/f7', '/f6', '/f5', '/f4', '/f3', '/f2']);
+    const many: Record<string, unknown> = {};
+    for (let i = 0; i < MAX_PROJECTS; i++) many[`p${i}`] = { name: 'x', at: 1000 + i };
+    many.mark1 = { removed: true, at: 5000 };
+    many.mark2 = { removed: true, at: 6000 };
+    const read = readProjectList(JSON.stringify({ 'agora-projects': 1, projects: many }));
+    if (!read.ok) throw new Error('read');
+    expect(read.list.projects.size).toBe(MAX_PROJECTS);
+    expect([read.list.projects.has('mark1'), read.list.projects.has('mark2'), read.list.projects.has('p0')]).toEqual([false, false, true]);
+  });
+
+  it('merges by project, the later time winning, the hub\'s on a tie, no time past the limit', () => {
+    const local = new Map([['a', entry(10, { name: 'mine' })], ['b', entry(30, { name: 'mine' })], ['c', entry(99_999, { name: 'future' })]]);
+    const remote = new Map([['a', entry(20, { removed: true, name: '' })], ['b', entry(30, { name: 'hub' })], ['d', entry(5, { name: 'hub only' })]]);
+    const merged = mergeProjectLists(local, remote, 1000);
+    expect([...merged].map(([id, e]) => [id, e.name, e.removed ?? false, e.at])).toEqual([
+      ['a', '', true, 20], ['b', 'hub', false, 30], ['c', 'future', false, 1000], ['d', 'hub only', false, 5],
+    ]);
+  });
+});
+
+describe('the left list by project', () => {
+  const agent = (id: string, projectId: string | undefined, startedMs: number, extra: Partial<AgentTileModel> = {}): AgentTileModel =>
+    ({ id: `m/${id}`, name: id, accent: '', machine: 'm', machineId: 'm', workspace: `/w/${projectId ?? id}`, state: 'idle', preview: '', startedMs, ...(projectId ? { projectId, project: projectId } : {}), ...extra });
+
+  it('shows kept projects without agents, pinned ones first by name, then the newest start first; a removed project\'s agents go to Other', () => {
+    const list = new Map<string, ProjectEntry>([
+      ['docs', entry(50, { name: 'docs-site' })],
+      ['web', entry(10, { name: 'web-shop', pinned: true })],
+      ['auth', entry(20, { name: 'auth-service', pinned: true })],
+      ['gone', entry(60, { removed: true, name: '' })],
+      ['gone-empty', entry(70, { removed: true, name: '' })],
+    ]);
+    const fleet = [agent('a1', 'auth', 5), agent('a2', 'parser', 100), agent('a3', 'web', 1), agent('a4', 'gone', 3), agent('a5', undefined, 40)];
+    const rows = sidebarProjects(fleet, list);
+    expect(rows.pinned.map((p) => [p.name, p.agents.map((a) => a.name)])).toEqual([['auth-service', ['a1']], ['web-shop', ['a3']]]);
+    expect(rows.recent.map((p) => [p.name, p.kept])).toEqual([['parser', false], ['docs-site', true], ['a5', false]]);
+    expect(rows.other.map((a) => a.name)).toEqual(['a4']);
+  });
+
+  it('a state change never moves a row; the search keeps a project by its name whole, or only the agents that match', () => {
+    const list = new Map([['docs', entry(50, { name: 'docs-site' })]]);
+    const fleet = [agent('alpha', 'auth', 5), agent('beta', 'auth', 6), agent('gamma', 'web', 7)];
+    const before = sidebarProjects(fleet, list).recent.map((p) => p.key);
+    const after = sidebarProjects(fleet.map((a) => ({ ...a, state: 'working' as const, since: 99_999 })), list).recent.map((p) => p.key);
+    expect(after).toEqual(before);
+    expect(before).toEqual(['docs', 'web', 'auth']);
+    expect(sidebarProjects(fleet, list, 'DOCS').recent.map((p) => [p.key, p.agents.length])).toEqual([['docs', 0]]);
+    expect(sidebarProjects(fleet, list, 'beta').recent.map((p) => [p.key, p.agents.map((a) => a.name)])).toEqual([['auth', ['beta']]]);
+    expect(sidebarProjects(fleet, list, 'nothing')).toEqual({ pinned: [], recent: [], other: [] });
+    // A project kept by a name of its own: the name finds it with all its agents.
+    const named = new Map([['auth', entry(1, { name: 'auth-service' })]]);
+    expect(sidebarProjects(fleet, named, 'service').recent.map((p) => [p.key, p.agents.map((a) => a.name)])).toEqual([['auth', ['alpha', 'beta']]]);
+  });
+});
