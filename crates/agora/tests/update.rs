@@ -12,26 +12,11 @@ use std::sync::Arc;
 const AGORA: &str = env!("CARGO_BIN_EXE_agora");
 
 fn sha256_hex(bytes: &[u8]) -> String {
-    // `sha256sum` (Linux) or `shasum -a 256` (macOS), fed on stdin.
-    let (tool, args): (&str, &[&str]) =
-        if Command::new("sha256sum").arg("--version").output().is_ok() {
-            ("sha256sum", &[])
-        } else {
-            ("shasum", &["-a", "256"])
-        };
-    let mut child = Command::new(tool)
-        .args(args)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(bytes).unwrap();
-    let out = child.wait_with_output().unwrap();
-    String::from_utf8_lossy(&out.stdout)
-        .split_whitespace()
-        .next()
-        .unwrap()
-        .to_string()
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// A server for a fixed set of paths; `/releases/latest` redirects to the tag page of `latest`, which can be missing.
