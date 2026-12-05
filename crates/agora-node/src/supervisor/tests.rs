@@ -290,6 +290,123 @@ mod adapter_option_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0122 Amendment C: a kind that takes one MCP file gets the one file in place of the worktree file at its launch (one flag,
+    /// the file readable by a confined agent), and an agent taken up from the holder, launched first with the worktree file, names the
+    /// file kept for it at its first restart, with its mesh server made again from the endpoint it has now. Once the file is gone, the
+    /// worktree file again.
+    #[test]
+    fn a_kind_that_takes_one_mcp_file_names_the_one_file_while_it_is_there() {
+        let root = std::env::temp_dir().join(format!("agora-sup-one-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worktree = root.join("work");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let file = root.join("shared/agent-1.json");
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"onefile\"\ndisplay_name = \"O\"\nversion = \"1\"\nmin_engine = 22\n[process]\nlaunch = [\"wstack\"]\n\
+                 [mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\nshared_in_config = true\n",
+            )
+            .unwrap(),
+        );
+        let socket = worktree.join("mesh.sock");
+        let endpoint = agora_adapters::inject::Endpoint {
+            command: PathBuf::from("/opt/agora"),
+            socket: socket.clone(),
+        };
+        let ep = endpoint.clone();
+        sup.set_launch_hook(Box::new(move |_| Some(ep.clone())));
+        let docs = agora_adapters::inject::SharedServer {
+            name: "docs".into(),
+            command: "npx".into(),
+            args: vec!["docs-server".into()],
+            env: Vec::new(),
+            url: String::new(),
+            headers: Vec::new(),
+        };
+        let given = vec![docs.clone()];
+        let for_hook = file.clone();
+        sup.set_shared_hook(Box::new(move |_, _, _, servers, _| {
+            assert!(servers, "a kind with shared_in_config takes servers");
+            Some(SharedGiven {
+                servers_file: for_hook.clone(),
+                servers: given.clone(),
+                skills_dir: PathBuf::new(),
+                skills: Vec::new(),
+            })
+        }));
+        let kept = file.clone();
+        sup.set_kept_shared_hook(Box::new(move |_, _| (kept.clone(), PathBuf::new())));
+        let id = AgentId::new("agent-1");
+        let one = [
+            "--mcp-config".to_string(),
+            file.to_string_lossy().into_owned(),
+        ];
+        let in_worktree = [
+            "--mcp-config".to_string(),
+            worktree
+                .join(".agora-mcp.json")
+                .to_string_lossy()
+                .into_owned(),
+        ];
+
+        let extras = sup.inject(&id, "onefile", "p", &worktree, None).unwrap();
+        assert_eq!(extras.argv, one, "one flag, naming the one file");
+        assert!(extras.read.contains(&file));
+        assert!(extras.servers.is_empty());
+        assert!(worktree.join(".agora-mcp.json").is_file());
+
+        // A take-up: launched for the endpoint made again, never given shared items anew, so the worktree file first.
+        let mut taken = sup
+            .extras_for(
+                &id,
+                "onefile",
+                "p",
+                &worktree,
+                None,
+                Some(endpoint.clone()),
+                None,
+                false,
+            )
+            .unwrap();
+        assert_eq!(taken.argv, in_worktree);
+        // The kept file names the mesh server as a node started from another place wrote it.
+        let old = agora_adapters::inject::Endpoint {
+            command: PathBuf::from("/old/place/agora"),
+            socket: socket.clone(),
+        };
+        std::fs::write(
+            &file,
+            agora_adapters::inject::config_json(&old, std::slice::from_ref(&docs)),
+        )
+        .unwrap();
+        sup.relaunch_one_file(&id, "onefile", &worktree, &mut taken, true);
+        assert_eq!(taken.argv, one, "the kept file at the first restart");
+        assert!(taken.read.contains(&file));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(v["mcpServers"]["agora-mesh"]["command"], "/opt/agora");
+        assert_eq!(v["mcpServers"]["docs"]["command"], "npx");
+
+        // Gone after a prune that could not write it again: the worktree file, so the agent keeps the mesh.
+        std::fs::remove_file(&file).unwrap();
+        sup.relaunch_one_file(&id, "onefile", &worktree, &mut taken, false);
+        assert_eq!(taken.argv, in_worktree);
+        // A kind without the key is never touched.
+        let mut other = Extras {
+            argv: vec!["--x".into()],
+            ..Extras::default()
+        };
+        sup.relaunch_one_file(&id, "flaggy", &worktree, &mut other, true);
+        assert_eq!(other.argv, ["--x"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// #902: an adapter the node gave up on always ends as a failure: its own failing code is kept, a signal (a crash, or SIGKILL from
     /// an out-of-memory killer) becomes the positive code a shell reports (never the negative value a window reads as a stop), and a
     /// status that is not known or says success goes out as exit code 1 without being said as its code.

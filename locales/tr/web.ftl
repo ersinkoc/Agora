@@ -2706,6 +2706,8 @@ shared-refused-secret-needs-launcher = gizli değer isteyen adresli bir sunucu a
 shared-refused-secret-url-not-allowed = bu makine o adrese gizli değer göndermiyor (politikadaki share.secret_urls)
 shared-refused-bridge-unavailable = bu makine ajanlarını ağdan uzak tutuyor; gizli değer isteyen adresli bir sunucu onlara ulaşamaz
 shared-refused-env-not-allowed = bir programın hangi kodu çalıştıracağını değiştiren bir değişken (PATH ya da LD_PRELOAD gibi) ayarlıyor; hiçbir paylaşılan sunucu bunu ayarlayamaz
+# t-2318: needs a native read.
+shared-refused-reserved-name = agora-mesh, ajanların birbirine ulaştığı sunucunun adı; başka bir ad seçin
 shared-refused-secret-not-allowed = bu makine o gizli değerin paylaşılan sunuculara gitmesine izin vermiyor (politikadaki share.secrets)
 shared-refused-secret = { $secret } gizli değeri bu makinede yok
 shared-refused-policy-off = bu makine paylaşılan sunucuları almıyor

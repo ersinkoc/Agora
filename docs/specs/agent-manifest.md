@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 22 with `[mcp] shared_in_config` (t-2318), 21 with `[hooks] windows_shell` (t-2569), 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -110,6 +110,15 @@ format = "json"                         # only json for now
 #                                              # that names one is given as the node's launcher or bridge.
 # server_url_flag = ["-c", "mcp_servers.{server_name}.url={server_url_toml}", ...]   # the same for a server at a URL:
 #                                              # {server_name}, {server_url_toml}, {server_headers_toml}; without it, no URL server.
+# shared_in_config = true                     # ADR-0122 Amendment C (min_engine 22): the kind takes one MCP file only (given its
+#                                              # `flag` twice, the last replaces the first: WrongStack's --mcp-config). An agent that
+#                                              # gets shared servers is given one file of the node's own, outside the worktree and
+#                                              # readable by its user only, holding `agora-mesh` (made by the same code as the
+#                                              # worktree file) and the shared servers; {config_file} in `flag` names it instead of
+#                                              # the worktree file, which is still written. Without shared servers the launch is as
+#                                              # without the key. A relaunch names the one file while it is there after the restart's
+#                                              # pruning, else the worktree file. Only with method = "cli_flag", format = "json", a
+#                                              # `path` and a `flag` naming {config_file}; never with shared_flag or server_flag.
 # [mcp.env]                                  # env: variables set for the agent
 # AGORA_MCP_SOCKET = "{socket}"
 

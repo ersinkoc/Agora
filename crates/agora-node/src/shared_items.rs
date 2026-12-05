@@ -211,6 +211,13 @@ pub fn judge(
         if env_loads_code {
             return Err(refusal("share.refused", "env_not_allowed"));
         }
+        // ADR-0122 Amendment C: the name of the node's own mesh server is never a shared server's, for any kind. In a kind's one
+        // file it would stand in the mesh server's place; every other kind's file and flags leave it out, so it would be listed as
+        // given without being given.
+        let mcp = w.item.as_ref().is_some_and(|i| i.mcp.is_some());
+        if mcp && w.name == agora_adapters::inject::MESH_SERVER {
+            return Err(refusal("share.refused", "reserved_name"));
+        }
         let url = w
             .item
             .as_ref()
@@ -1898,7 +1905,10 @@ impl SharedItems {
                 .and_then(Value::as_object_mut)
                 .is_some_and(|servers| {
                     let before = servers.len();
-                    servers.retain(|name, _| names.contains(name.as_str()));
+                    // The node's own mesh server (ADR-0122 Amendment C's one file) is no shared item: it stays.
+                    servers.retain(|name, _| {
+                        name == agora_adapters::inject::MESH_SERVER || names.contains(name.as_str())
+                    });
                     gone += before - servers.len();
                     servers.len() != before
                 });
@@ -2596,6 +2606,93 @@ mod tests {
         );
         let program = word("db", Some(item("db", "npx", "")), 10, ShareScope::default());
         assert_eq!(judge(&program, None, &no_urls, trusted), Ok(()));
+    }
+
+    /// ADR-0122 Amendment C: a server named like the node's own mesh server is refused (`reserved_name`) for every kind, so no agent
+    /// is given or listed with it, and one kept from before is dropped at the next look; a skill of that name is no server and stays.
+    #[test]
+    fn a_server_named_like_the_mesh_server_is_refused_for_every_kind() {
+        let mesh = word(
+            "agora-mesh",
+            Some(item("agora-mesh", "npx", "")),
+            10,
+            ShareScope::default(),
+        );
+        assert_eq!(
+            judge(&mesh, None, &SharePolicy::default(), trusted)
+                .unwrap_err()
+                .reason,
+            "reserved_name"
+        );
+        let remote = word(
+            "agora-mesh",
+            Some(item("agora-mesh", "", "https://mcp.example.com")),
+            10,
+            ShareScope::default(),
+        );
+        assert_eq!(
+            judge(&remote, None, &SharePolicy::default(), trusted)
+                .unwrap_err()
+                .reason,
+            "reserved_name"
+        );
+        let skill = ShareItem {
+            name: "agora-mesh".into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: b"---\nname: agora-mesh\ndescription: rules\n---\n".to_vec(),
+                }],
+            }),
+        };
+        let skill = word("agora-mesh", Some(skill), 10, ShareScope::default());
+        assert_eq!(
+            judge(&skill, None, &SharePolicy::default(), trusted),
+            Ok(())
+        );
+
+        let d = temp("reserved-name");
+        let s = open(&d, SharePolicy::default());
+        s.take(mesh.clone());
+        s.take(word(
+            "db",
+            Some(item("db", "npx", "")),
+            10,
+            ShareScope::default(),
+        ));
+        let said = s.take_events();
+        assert!(
+            matches!(&said[..], [Body::ShareItemRefused(r)] if r.name == "agora-mesh" && r.reason == "reserved_name"),
+            "{said:?}"
+        );
+        for kind in ["claude-code", "codex", "wrongstack"] {
+            let servers = s.servers_for("agent-1", "p", kind, Path::new("/run/m/a.sock"));
+            let names: Vec<&str> = servers.iter().map(|v| v.name.as_str()).collect();
+            assert_eq!(names, ["db"], "{kind}");
+            let given: Vec<String> = s.given("agent-1").into_iter().map(|i| i.name).collect();
+            assert_eq!(given, ["db"], "{kind}: listed only as given");
+        }
+        // Kept on disk by an older node: dropped and said at the next look.
+        let items = s.dir.clone();
+        assert!(items.join("db.pb").is_file() && !items.join("agora-mesh.pb").exists());
+        drop(s);
+        std::fs::write(items.join("agora-mesh.pb"), mesh.encode_to_vec()).unwrap();
+        let s = open(&d, SharePolicy::default());
+        s.rejudge();
+        let names: Vec<String> = s
+            .for_launch("p", "wrongstack")
+            .into_iter()
+            .map(|w| w.name)
+            .collect();
+        assert_eq!(names, ["db"]);
+        assert!(s
+            .take_events()
+            .iter()
+            .any(|b| matches!(b, Body::ShareItemRefused(r) if r.reason == "reserved_name")));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -4119,6 +4216,68 @@ mod tests {
         assert!(file["mcpServers"].as_object().unwrap().is_empty());
         assert!(plugin.join(".claude-plugin/plugin.json").is_file());
         assert!(!plugin.join("skills/style").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// ADR-0122 Amendment C: in the one file of a kind that takes one MCP file, the node's own mesh server is no shared item. A
+    /// restart's pruning, with or without the list of what the run was given, and the take-up's check of launcher entries keep it, so
+    /// the restarted agent stays on the mesh; the revoked shared server goes.
+    #[test]
+    fn the_mesh_server_in_the_one_file_survives_every_restart_prune() {
+        let d = temp("one-file-prune");
+        let s = open(&d, SharePolicy::default());
+        for name in ["db", "docs"] {
+            s.take(word(
+                name,
+                Some(item(name, "npx", "")),
+                1,
+                ShareScope::default(),
+            ));
+        }
+        // The mesh server's entry names the node's own program, as a launcher entry would, but runs `mesh stdio`.
+        let ep = agora_adapters::inject::Endpoint {
+            command: s.launcher.clone(),
+            socket: PathBuf::from("/run/m/agent-1.sock"),
+        };
+        let keys = |s: &SharedItems| {
+            let file: Value =
+                serde_json::from_str(&std::fs::read_to_string(s.agent_file("agent-1")).unwrap())
+                    .unwrap();
+            let mut k: Vec<String> = file["mcpServers"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+            k.sort();
+            k
+        };
+        let write = |s: &SharedItems| {
+            let servers = s.servers_for("agent-1", "p", "wrongstack", &ep.socket);
+            std::fs::create_dir_all(s.agent_file("agent-1").parent().unwrap()).unwrap();
+            std::fs::write(
+                s.agent_file("agent-1"),
+                agora_adapters::inject::config_json(&ep, &servers),
+            )
+            .unwrap();
+        };
+        write(&s);
+        assert_eq!(keys(&s), ["agora-mesh", "db", "docs"]);
+
+        // Known list: `db` revoked.
+        s.take(word("db", None, 2, ShareScope::default()));
+        s.prune_for_restart("agent-1", "p", "wrongstack", None);
+        assert_eq!(keys(&s), ["agora-mesh", "docs"]);
+
+        // No list (taken up without its ledger entry): `docs` revoked too; only the mesh server is left, and the file stays.
+        s.take(word("docs", None, 2, ShareScope::default()));
+        s.forget_given("agent-1");
+        s.prune_for_restart("agent-1", "p", "wrongstack", None);
+        assert_eq!(keys(&s), ["agora-mesh"]);
+
+        // The take-up's check of launcher entries does not take the mesh server for one.
+        assert_eq!(s.kept_servers_file("agent-1"), s.agent_file("agent-1"));
+        assert_eq!(keys(&s), ["agora-mesh"]);
         let _ = std::fs::remove_dir_all(&d);
     }
 

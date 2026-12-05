@@ -3,8 +3,8 @@ Status: Accepted (Amendments B and C: Accepted 2026-12-05)
 Date: 2026-11-27
 Amended: Amendment A (Accepted 2026-11-27, the maintainer's answer "Accept"): the node's launcher gives a shared MCP server its secrets.
 Amendment B (Codex loads shared skills from a folder of the node's in its plugin cache): Proposed 2026-12-04, below; not to be built until accepted.
-Amendment C (a kind that takes one MCP file gets the mesh server and the shared servers in one file outside the worktree): Proposed
-2026-12-04, below; not to be built until accepted.
+Amendment C (a kind that takes one MCP file gets the mesh server and the shared servers in one file outside the worktree): Accepted
+2026-12-05, built (t-2318), below.
 
 Accepted: 2026-11-27 (the maintainer's answer to the question listing the written decisions). The open questions' proposed answers stand.
 Decided later the same day (the maintainer): the additive `ShareItemSigned.name` (7), for a removal that carries no item, is covered
@@ -364,3 +364,26 @@ session listing a shared server's tools stays a person's check.
 
 No schema change. Open question (with a proposed answer): keep writing the worktree file for such a kind when it gets shared
 servers: yes (point 2), since the person's own runs in that folder use it.
+
+**Built (2026-12-05, t-2318).** Engine 22, `[mcp] shared_in_config` (`McpSpec::shared_in_config`), refused as point 1 says
+(`mcp.shared_in_config`). `agora_adapters::inject::config_json` writes the one file: the shared servers as `shared_json` writes them,
+then `agora-mesh` from `mesh_entry`, the code the worktree file's `json_config` uses too, put in last so nothing takes its place.
+`config_file_args` fills `flag` with `{config_file}` naming that file, and the node puts those arguments where the worktree file's
+were (the flag is given once, so this holds when WrongStack makes `--mcp-config` repeatable). The worktree file is still written.
+A relaunch (`Supervisor::relaunch_one_file`) names the one file while it is there after the restart's pruning, its `agora-mesh` made
+again from the agent's endpoint now (a take-up from the holder may come from a node started from another place), and otherwise the
+worktree file, so a restarted agent never leaves the mesh. An agent taken up from the holder finds the file kept for it as
+`kept_servers_file` leaves it. Both prunes keep the `agora-mesh` entry (it is no shared item): `prune_unknown` keeps it by name,
+and `prune_for_restart` and `kept_servers_file` never match it. The refusal of point 2 is built for **every kind**, not only such
+a kind (agent-191, 2026-12-05). `judge` refuses an MCP server item named `agora-mesh` with `share.refused`/`reserved_name`, when it
+is taken and again at the next look for one kept from before. Before, Claude Code's file and Codex's flags left it out silently
+while the started-with list still named it. A skill of that name is no server and stays allowed. Checked on WrongStack 1.7.39 on
+blackview (setup mode, scratch home, no account): one file holding `agora-mesh` and a shared stub starts both, and both still start
+beside a URL entry that cannot be reached and a program that does not exist, so one bad shared entry does not take the mesh server
+down. Tests: `manifest.rs` `shared_in_config_needs_one_json_file_named_by_its_flag_from_engine_22`, `inject.rs`
+`the_one_file_holds_the_mesh_server_and_the_shared_servers`, `shared_items.rs`
+`a_server_named_like_the_mesh_server_is_refused_for_every_kind` and `the_mesh_server_in_the_one_file_survives_every_restart_prune`,
+`supervisor/tests.rs` `a_kind_that_takes_one_mcp_file_names_the_one_file_while_it_is_there` (the take-up), and
+`crates/agora-node/tests/one_mcp_file.rs` (a stand-in agent that records its arguments, as the other launch tests use: one flag
+naming the one file, the restart after a prune, the worktree file once the one file is gone, and no change without shared servers).
+The one file is the servers' file the node already removes when the agent ends (`SharedItems::agent_ended`).

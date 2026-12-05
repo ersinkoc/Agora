@@ -1550,6 +1550,83 @@ impl Supervisor {
         Some(AdapterSkills { env, dir })
     }
 
+    /// ADR-0122 Amendment C: before a relaunch of an agent of a kind that takes one MCP file (`[mcp] shared_in_config`), which file its
+    /// flag names. The one file outside the worktree is used while it is there after the restart's pruning, with its mesh server made
+    /// again from the endpoint the agent has now (a take-up may come from a node started from another place), and the shared servers
+    /// still in it. When it is gone, or cannot be read or written again, the flag names the worktree file, so the agent keeps its mesh
+    /// server without the shared ones. `kept`: an agent taken up from the holder, whose one file is the one kept for it, found here.
+    pub(super) fn relaunch_one_file(
+        &self,
+        id: &AgentId,
+        kind: &str,
+        worktree: &Path,
+        extras: &mut Extras,
+        kept: bool,
+    ) {
+        let Some(spec) = self
+            .kinds
+            .get(kind)
+            .and_then(|k| k.manifest.mcp.as_ref())
+            .filter(|m| m.shared_in_config)
+        else {
+            return;
+        };
+        let Some(one) = extras.one_file.as_mut() else {
+            return;
+        };
+        if kept {
+            let layout = self
+                .kinds
+                .get(kind)
+                .and_then(|k| k.manifest.skills.as_ref().map(|s| s.layout));
+            one.file = self.kept_shared_hook.as_ref().and_then(|hook| {
+                let (file, _) = hook(id, layout);
+                let args =
+                    agora_adapters::inject::config_file_args(spec, worktree, &one.endpoint, &file)
+                        .ok()?;
+                Some((file, args))
+            });
+        }
+        let n = one.worktree_args.len();
+        if extras.argv.len() < n {
+            return;
+        }
+        // Both forms expand the same `flag`, so they are as long; one that is not is never spliced in (it would eat or leave a word).
+        let renewed = one.file.as_ref().filter(|(file, args)| {
+            if args.len() != n {
+                return false;
+            }
+            let Ok(text) = std::fs::read_to_string(file) else {
+                return false;
+            };
+            if serde_json::from_str::<serde_json::Value>(&text).is_err() {
+                return false;
+            }
+            let servers = agora_adapters::inject::servers_from_json(&text);
+            let again = agora_adapters::inject::config_json(&one.endpoint, &servers);
+            agora_platform::write_private(file, again.as_bytes()).is_ok()
+        });
+        let args = match renewed {
+            Some((file, args)) => {
+                if !extras.read.contains(file) {
+                    extras.read.push(file.clone());
+                }
+                args.clone()
+            }
+            None => {
+                if one.file.take().is_some() {
+                    // Operational log, not UI text.
+                    crate::log_line!(
+                        "shared items: {} restarts without its shared servers: its MCP file is gone",
+                        id.as_str()
+                    );
+                }
+                one.worktree_args.clone()
+            }
+        };
+        extras.argv.splice(..n, args);
+    }
+
     /// ADR-0122 decision 5: the flags that give a kind with `[mcp] server_flag` the servers its servers' file holds now (the node's own
     /// record, which a restart's hook has pruned and a take-up's hook has kept); none when the kind has no such flag or no file.
     pub(super) fn server_flags_from_file(&self, id: &AgentId, kind: &str) -> Vec<String> {

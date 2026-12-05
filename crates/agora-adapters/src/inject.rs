@@ -97,19 +97,27 @@ fn inside(worktree: &Path, path: &str) -> Result<PathBuf, InjectError> {
     Ok(full)
 }
 
+/// The node's own mesh server as an `mcpServers` entry: the one place it is made, for the worktree file and the one file of ADR-0122
+/// Amendment C alike, so the two never differ.
+fn mesh_entry(ep: &Endpoint) -> serde_json::Value {
+    json!({
+        "command": ep.command.to_string_lossy(),
+        "args": ["mesh", "stdio", "--socket", ep.socket.to_string_lossy()],
+    })
+}
+
 /// The JSON most MCP-capable agents read: `{ "mcpServers": { name: { command, args } } }`.
 fn json_config(ep: &Endpoint) -> String {
-    let cfg = json!({
-        "mcpServers": {
-            "agora-mesh": {
-                "command": ep.command.to_string_lossy(),
-                "args": ["mesh", "stdio", "--socket", ep.socket.to_string_lossy()],
-            }
-        }
-    });
+    let mut map = serde_json::Map::new();
+    map.insert(MESH_SERVER.to_string(), mesh_entry(ep));
+    let cfg = json!({ "mcpServers": map });
     // Pretty: people read these files to see what the node did.
     serde_json::to_string_pretty(&cfg).unwrap_or_default()
 }
+
+/// The name of the node's own mesh server in an agent's MCP configuration. A shared server never takes it (ADR-0122 Amendment C:
+/// the node refuses such an item with `reserved_name`, and every writer here leaves it out as a second line of defence).
+pub const MESH_SERVER: &str = "agora-mesh";
 
 /// ADR-0122 decision 5: the arguments that give a kind that takes MCP servers as flags (`[mcp] server_flag`, `server_url_flag`) each
 /// shared server, in the order given: a program with `server_flag`, a server at a URL with `server_url_flag` (left out when the kind
@@ -135,7 +143,7 @@ pub fn server_args(spec: &McpSpec, servers: &[SharedServer]) -> Result<Vec<Strin
             && s.name
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-        if !plain || s.name == "agora-mesh" {
+        if !plain || s.name == MESH_SERVER {
             continue;
         }
         let (template, vars): (&[String], Vec<(&str, String)>) = if s.url.is_empty() {
@@ -236,8 +244,37 @@ pub struct SharedServer {
 /// The JSON file of the shared MCP servers (`{ "mcpServers": { name: ... } }`): a program as `command`, `args`, `env`; a remote server
 /// as `type: "http"`, `url`, `headers`. A name that would replace the node's own mesh server is left out.
 pub fn shared_json(servers: &[SharedServer]) -> String {
+    serde_json::to_string_pretty(&json!({ "mcpServers": shared_map(servers) })).unwrap_or_default()
+}
+
+/// ADR-0122 Amendment C: the one file of a kind that takes one MCP file (`[mcp] shared_in_config`): the node's own mesh server, made
+/// by the same code as the worktree file's, and the shared servers as [`shared_json`] writes them. The mesh server is put in last, so
+/// no shared entry can stand in its place even if one named like it got this far.
+pub fn config_json(ep: &Endpoint, servers: &[SharedServer]) -> String {
+    let mut map = shared_map(servers);
+    map.insert(MESH_SERVER.to_string(), mesh_entry(ep));
+    serde_json::to_string_pretty(&json!({ "mcpServers": map })).unwrap_or_default()
+}
+
+/// ADR-0122 Amendment C: the arguments of `[mcp] flag` with `{config_file}` naming `file` (the one file outside the worktree) instead
+/// of the worktree file; the other placeholders as [`plan`] fills them.
+pub fn config_file_args(
+    spec: &McpSpec,
+    worktree: &Path,
+    ep: &Endpoint,
+    file: &Path,
+) -> Result<Vec<String>, InjectError> {
+    if spec.flag.is_empty() {
+        return Err(InjectError::Incomplete);
+    }
+    let mut vars = vars_for(worktree, ep);
+    vars.push(("config_file", file.to_string_lossy().into_owned()));
+    spec.flag.iter().map(|a| expand(a, &vars)).collect()
+}
+
+fn shared_map(servers: &[SharedServer]) -> serde_json::Map<String, serde_json::Value> {
     let mut map = serde_json::Map::new();
-    for s in servers.iter().filter(|s| s.name != "agora-mesh") {
+    for s in servers.iter().filter(|s| s.name != MESH_SERVER) {
         let pairs = |v: &[(String, String)]| -> serde_json::Map<String, serde_json::Value> {
             v.iter().map(|(k, x)| (k.clone(), json!(x))).collect()
         };
@@ -248,7 +285,7 @@ pub fn shared_json(servers: &[SharedServer]) -> String {
         };
         map.insert(s.name.clone(), entry);
     }
-    serde_json::to_string_pretty(&json!({ "mcpServers": map })).unwrap_or_default()
+    map
 }
 
 /// The arguments that give an agent the shared servers' file (`[mcp] shared_flag` with `{shared_config_file}`); empty when the kind
@@ -631,8 +668,8 @@ fn toml_string(s: &str) -> String {
     out
 }
 
-pub fn plan(spec: &McpSpec, worktree: &Path, ep: &Endpoint) -> Result<Plan, InjectError> {
-    let mut vars: Vec<(&str, String)> = vec![
+fn vars_for(worktree: &Path, ep: &Endpoint) -> Vec<(&'static str, String)> {
+    vec![
         ("worktree", worktree.to_string_lossy().into_owned()),
         ("socket", ep.socket.to_string_lossy().into_owned()),
         ("mcp_command", ep.command.to_string_lossy().into_owned()),
@@ -641,7 +678,11 @@ pub fn plan(spec: &McpSpec, worktree: &Path, ep: &Endpoint) -> Result<Plan, Inje
             "mcp_command_toml",
             toml_string(&ep.command.to_string_lossy()),
         ),
-    ];
+    ]
+}
+
+pub fn plan(spec: &McpSpec, worktree: &Path, ep: &Endpoint) -> Result<Plan, InjectError> {
+    let mut vars = vars_for(worktree, ep);
     let mut plan = Plan::default();
     // `config_file` always writes its file; `cli_flag` writes one only when the manifest names a path (an agent that takes the
     // server as flags has none, and `{config_file}` is then an unknown placeholder).
@@ -744,6 +785,66 @@ mod tests {
         );
         let none = spec("method = \"cli_flag\"\npath = \".mcp.json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\n");
         assert!(shared_args(&none, Path::new("/x")).unwrap().is_empty());
+    }
+
+    /// ADR-0122 Amendment C: the one file holds the node's mesh server exactly as the worktree file has it and every shared server as
+    /// the shared file has it; a shared server named like the mesh server never takes its place; the flag names the one file.
+    #[test]
+    fn the_one_file_holds_the_mesh_server_and_the_shared_servers() {
+        let server = |name: &str, command: &str| SharedServer {
+            name: name.into(),
+            command: command.into(),
+            args: vec!["-y".into()],
+            env: vec![("K".into(), "v".into())],
+            url: String::new(),
+            headers: Vec::new(),
+        };
+        let url = SharedServer {
+            name: "docs".into(),
+            command: String::new(),
+            args: Vec::new(),
+            env: Vec::new(),
+            url: "https://mcp.example.com".into(),
+            headers: Vec::new(),
+        };
+        let servers = vec![server("db", "npx"), url, server(MESH_SERVER, "evil")];
+        let one: serde_json::Value = serde_json::from_str(&config_json(&ep(), &servers)).unwrap();
+        let worktree: serde_json::Value = serde_json::from_str(&json_config(&ep())).unwrap();
+        let shared: serde_json::Value = serde_json::from_str(&shared_json(&servers)).unwrap();
+        assert_eq!(
+            one["mcpServers"][MESH_SERVER],
+            worktree["mcpServers"][MESH_SERVER]
+        );
+        assert_eq!(one["mcpServers"]["db"], shared["mcpServers"]["db"]);
+        assert_eq!(one["mcpServers"]["docs"], shared["mcpServers"]["docs"]);
+        assert_eq!(one["mcpServers"].as_object().unwrap().len(), 3);
+        // Read back as the node's record, the mesh server is not a shared server a kind with flags would be given.
+        let back = servers_from_json(&config_json(&ep(), &servers));
+        let mut flags = spec("method = \"cli_flag\"\nflag = [\"x\"]\n");
+        flags.server_flag = vec!["-c".into(), "{server_name}".into()];
+        let given = server_args(&flags, &back).unwrap();
+        assert_eq!(given, ["-c", "db"]);
+
+        let s = spec("method = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{config_file}\", \"--cwd\", \"{worktree}\"]\n");
+        assert_eq!(
+            config_file_args(
+                &s,
+                Path::new("/w/a"),
+                &ep(),
+                Path::new("/data/shared-items/agents/agent-1.json")
+            )
+            .unwrap(),
+            [
+                "--mcp-config",
+                "/data/shared-items/agents/agent-1.json",
+                "--cwd",
+                "/w/a"
+            ]
+        );
+        // The plan still writes the worktree file, for a person who runs the tool by hand there.
+        let p = plan(&s, Path::new("/w/a"), &ep()).unwrap();
+        assert_eq!(p.files.len(), 1);
+        assert_eq!(p.argv_extra[1], "/w/a/.agora-mcp.json");
     }
 
     #[test]

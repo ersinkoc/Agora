@@ -556,6 +556,8 @@ impl Supervisor {
             extras.read.extend(read);
             extras.servers = self.server_flags_from_file(id, &kind);
         }
+        // ADR-0122 Amendment C: a kind that takes one MCP file names the one file while it is there, else the worktree file.
+        self.relaunch_one_file(id, &kind, &worktree, &mut extras, kept_shared);
         let (argv, native, fresh, _) =
             self.argv_for_resume(&kind, session.as_deref(), false, fresh_next);
         self.notify_run(id, "", None);

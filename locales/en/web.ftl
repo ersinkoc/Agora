@@ -2815,6 +2815,7 @@ shared-refused-secret-needs-launcher = a server at an address that needs a secre
 shared-refused-secret-url-not-allowed = this machine does not send secrets to that address (its policy's share.secret_urls)
 shared-refused-bridge-unavailable = this machine keeps its agents off the network, so a server at an address that needs a secret cannot reach them
 shared-refused-env-not-allowed = it sets a variable that changes which code a program runs (such as PATH or LD_PRELOAD), which no shared server may set
+shared-refused-reserved-name = agora-mesh is the name of the server agents use to reach each other; choose another name
 shared-refused-secret-not-allowed = this machine does not let that secret go to shared servers (its policy's share.secrets)
 shared-refused-secret = does not hold the secret { $secret }
 shared-refused-policy-off = this machine does not take shared servers

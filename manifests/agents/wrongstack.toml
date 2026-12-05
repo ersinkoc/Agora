@@ -1,7 +1,7 @@
 kind = "wrongstack"
 display_name = "WrongStack"
-version = "2026.12.03.2"
-min_engine = 14
+version = "2026.12.05.1"
+min_engine = 22
 # #1262: WrongStack's own installer puts `wstack` here and adds it to the PATH in ~/.bashrc only, which a node started from a
 # service or a non-interactive shell does not read.
 install_dirs = ["~/.wrongstack/bin"]
@@ -26,8 +26,10 @@ skips_permissions = true
 
 [mcp]
 # `wstack --mcp-config <file|json>` takes extra MCP servers for the run and accepts a `.mcp.json` (WrongStack 1.5.3 `--help`). Given
-# twice, the last one replaces the first (checked on 1.7.31), so it has no `shared_flag`: see the follow-up "Shared MCP servers for
-# WrongStack".
+# twice, the last one replaces the first (checked on 1.7.31), so it has no `shared_flag`: it takes the owner's shared servers in one
+# file with the mesh server (`shared_in_config`, ADR-0122 Amendment C). Checked on 1.7.39 on blackview, 2026-12-05, in setup mode
+# (`--provider wrongstack-setup --model no-api-key`, scratch home, no account) with stub stdio servers that mark their start: one file
+# holding `agora-mesh` and a shared server starts both, and both still start beside an unreachable URL entry and a missing program.
 # Its agents have the mesh since at least 1.7.31 (1.7.22 started the server but never catalogued its tools): checked on gmktec on
 # 2026-12-04 with a stub stdio server and a local stand-in for an OpenAI-compatible endpoint (no account) that scripted the model's
 # calls: `tool_search` found `mcp__stub__ping` among the catalog's tools and `tool_use` ran it (the server saw the call).
@@ -35,6 +37,7 @@ method = "cli_flag"
 path = ".agora-mcp.json"
 format = "json"
 flag = ["--mcp-config", "{config_file}"]
+shared_in_config = true
 
 [resume]
 argv = ["wstack", "--resume", "{session_id}"]

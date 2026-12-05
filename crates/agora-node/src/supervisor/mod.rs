@@ -180,6 +180,20 @@ struct Extras {
     servers: Vec<String>,
     /// t-606 step B: never started through the holder (a sign-in's terminal ends with this node, and must not outlive it under an id).
     not_held: bool,
+    /// ADR-0122 Amendment C: for a kind that takes one MCP file (`[mcp] shared_in_config`), what a relaunch needs to name the one
+    /// file or the worktree file (`Supervisor::relaunch_one_file`).
+    one_file: Option<OneFile>,
+}
+
+/// ADR-0122 Amendment C: the two forms of a one-file kind's `[mcp] flag`, which lead `Extras::argv`.
+#[derive(Debug, Clone)]
+struct OneFile {
+    /// The endpoint the agent was launched for, whose mesh server the one file holds.
+    endpoint: agora_adapters::inject::Endpoint,
+    /// The flag naming the worktree file (as written, under confinement where the node put it).
+    worktree_args: Vec<String>,
+    /// The one file outside the worktree and the flag naming it, when the agent was given shared servers in it.
+    file: Option<(PathBuf, Vec<String>)>,
 }
 
 /// What to start.

@@ -776,13 +776,22 @@ impl Supervisor {
             .into_iter()
             .chain(std::iter::once(endpoint.command.clone()))
             .collect();
+        // ADR-0122 Amendment C: a kind that takes one MCP file keeps the flag naming the worktree file, so a relaunch can go back to
+        // it when the one file outside the worktree is gone.
+        let mut one_file = spec.shared_in_config.then(|| OneFile {
+            endpoint: endpoint.clone(),
+            worktree_args: plan.argv_extra.clone(),
+            file: None,
+        });
         let mut argv = plan.argv_extra;
         // ADR-0122 step 3b: the owner's shared MCP servers, in a file of the node's own outside the worktree (they may hold secrets),
         // only for a kind that says how it takes a second file. Step 5: the shared skills, in a folder of the node's own laid out as
         // the kind's `[skills]` says, only for a kind that says how it loads one.
         let skills_spec = self.kinds.get(kind).and_then(|k| k.manifest.skills.clone());
         // ADR-0122 decision 5: or, for a kind that takes them as flags, its `server_flag` (the file is then the node's record only).
-        let takes_servers = !spec.shared_flag.is_empty() || !spec.server_flag.is_empty();
+        // Amendment C: or, for a kind that takes one file, that file holding the mesh server too.
+        let takes_servers =
+            !spec.shared_flag.is_empty() || !spec.server_flag.is_empty() || spec.shared_in_config;
         let mut servers = Vec::new();
         if fresh_shared && (takes_servers || skills_spec.is_some()) {
             if let Some(given) = self
@@ -796,12 +805,33 @@ impl Supervisor {
                         std::fs::create_dir_all(dir)
                             .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
                     }
-                    agora_platform::write_private(
-                        &file,
-                        agora_adapters::inject::shared_json(&given.servers).as_bytes(),
-                    )
-                    .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
-                    if spec.shared_flag.is_empty() {
+                    let text = if spec.shared_in_config {
+                        agora_adapters::inject::config_json(&endpoint, &given.servers)
+                    } else {
+                        agora_adapters::inject::shared_json(&given.servers)
+                    };
+                    agora_platform::write_private(&file, text.as_bytes())
+                        .map_err(|e| SupervisorError::Spawn(e.to_string()))?;
+                    if let Some(one) = one_file.as_mut() {
+                        // The one file in place of the worktree file: the flag is given once (a second would replace the first).
+                        let args = agora_adapters::inject::config_file_args(
+                            &spec, worktree, &endpoint, &file,
+                        )
+                        .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
+                        // Both forms expand the same `flag`, so they are as long; a form that is not keeps the worktree file
+                        // rather than eat or leave a word of the arguments after it.
+                        if args.len() == one.worktree_args.len() && argv.len() >= args.len() {
+                            argv.splice(..args.len(), args.iter().cloned());
+                            one.file = Some((file.clone(), args));
+                            read.push(file);
+                        } else {
+                            // Operational log, not UI text.
+                            crate::log_line!(
+                                "shared items: {} starts without its shared servers: its MCP flag did not fit",
+                                id.as_str()
+                            );
+                        }
+                    } else if spec.shared_flag.is_empty() {
                         servers = agora_adapters::inject::server_args(&spec, &given.servers)
                             .map_err(|e| SupervisorError::Spawn(format!("mcp injection: {e}")))?;
                     } else {
@@ -834,6 +864,7 @@ impl Supervisor {
             options: Vec::new(),
             servers,
             not_held: false,
+            one_file,
         })
     }
 

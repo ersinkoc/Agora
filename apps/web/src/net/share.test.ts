@@ -102,6 +102,7 @@ describe('the shared items source', () => {
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'skill_not_written' }).key).toBe('shared-refused-skill-not-written');
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'skill_policy_file' }).key).toBe('shared-refused-skill-policy-file');
     expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'skills_not_loaded' }).key).toBe('shared-refused-skills-not-loaded');
+    expect(refusalWords({ node: 'n', code: 'share.refused', reason: 'reserved_name' }).key).toBe('shared-refused-reserved-name');
     expect(refusalWords({ node: 'n', code: 'approval.signature_invalid', reason: 'signature' }).key).toBe('shared-refused-signer-untrusted');
     expect(refusalWords({ node: 'n', code: 'share.secret_missing', reason: 'DOCS' })).toEqual({ key: 'shared-refused-secret', args: { secret: 'DOCS' } });
     expect(refusalWords({ node: 'n', code: 'share.secret_missing', reason: `A\u202eB${'x'.repeat(100)}` }).args?.secret).toBe(`A\\u{202e}B${'x'.repeat(100)}`.slice(0, 64));

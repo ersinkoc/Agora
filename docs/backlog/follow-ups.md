@@ -64,7 +64,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   **observe**): `synthetic agent never drew its composer` in `Fixture::terminal` (`crates/agora-node/src/control/bound_prompt/tests.rs`,
   about line 148), once in 30 runs of the agora-node lib test binary with `bound grants:: terminal::tests control::server
   --test-threads=4` on a loaded blackview. Not seen in the 12 + 5 runs that verified f1fb0c6b2. Leave it until a second sighting with
-  the run's load; then decide between a longer deadline and finding what slows the fake agent's start.
+  the run's load; then decide between a longer deadline and finding what slows the fake agent's start. Second sighting (agent-188, 2026-12-05 22:40): `exact_terminal_payload_signatures_retries_and_restart_through_local_control` at
+  `bound_prompt/tests.rs:162`, once in a full `cargo test -p agora-adapters -p agora-node --test-threads=4` on a loaded blackview
+  (other cargo jobs on the machine); 3/3 green alone.
 - **Flaky: `git_config_cleanup::a_start_that_fails_after_the_file_was_written_leaves_none`** (agent-188, 2026-12-05, **observe**): seen
   once in a full `cargo test -p agora-node -p agora-mesh -p agora --test-threads=4` on a loaded blackview while 847c17312 was gated. It
   panicked at `crates/agora-node/tests/git_config_cleanup.rs:326` (an adapter running `/bin/sh -c "exit 1"` was expected to refuse
@@ -298,13 +300,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   use (`plan_for`) and close one that stops being it (`instance_revoked`). What can keep an older version until the agent is launched
   again is only a plain server (no secret) or a skill whose name has a newer version in use. Telling those apart without the start's
   hashes would mean guessing from file times; not done.
-- **Shared MCP servers for WrongStack** (ADR-0122 step 3b): a second `--mcp-config` does not add to the first, it replaces it (checked
-  on gmktec, 2026-12-04, WrongStack 1.7.31, setup mode with no account, a scratch home and two stub stdio servers that mark their
-  start: `--mcp-config A --mcp-config B` starts only B's, `B A` only A's, one file holding both starts both). So a `shared_flag` like
-  Claude Code's would drop the agent's own `agora-mesh` server; it is not a manifest-only change. What would work: for a kind that
-  takes one config, the node writes one file outside the worktree holding `agora-mesh` and the shared servers (shared secrets stay
-  out of the worktree, as ADR-0122 keeps them) and passes only that one; a manifest key says so: ADR-0122 Amendment C (Proposed). (Codex
-  gets them as `-c` overrides through `[mcp] server_flag` since 2026-12-01; no secret is on its command line.)
 - **Hub CA for browsers, if ever** (narrowed after the guides steer people away from trusting the CA, T85): name constraints on the
   hub's CA itself would cut machines off when the leaf's names move, so it stays unconstrained. A second, browser-only CA constrained
   to the names of the moment (re-made when they change) is the shape that would fit; build it only if people keep asking to drop the

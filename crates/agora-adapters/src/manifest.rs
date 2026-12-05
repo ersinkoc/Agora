@@ -18,7 +18,8 @@ use serde::Deserialize;
 /// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
 /// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
 /// 21: `[hooks] windows_shell = "powershell"`, hooks given as arguments on Windows (ADR-0118 step 5, t-2569).
-pub const ENGINE_VERSION: u32 = 21;
+/// 22: `[mcp] shared_in_config`, the mesh server and the shared servers in one file outside the worktree (ADR-0122 Amendment C, t-2318).
+pub const ENGINE_VERSION: u32 = 22;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -341,6 +342,13 @@ pub struct McpSpec {
     /// URL server (one whose headers name a secret goes through the node's bridge, a program, ADR-0133).
     #[serde(default)]
     pub server_url_flag: Vec<String>,
+    /// ADR-0122 Amendment C (engine 22): the kind takes one MCP file only (a second `flag` replaces the first, WrongStack's
+    /// `--mcp-config`). An agent that gets shared servers is given one file of the node's own outside the worktree holding
+    /// `agora-mesh` and them, named by `{config_file}` in `flag` instead of the worktree file; one that gets none launches as without
+    /// it. Only with `method = "cli_flag"`, `format = "json"`, a `path` and a `flag` naming `{config_file}`; never with
+    /// `shared_flag`, `server_flag` or `server_url_flag`.
+    #[serde(default)]
+    pub shared_in_config: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1408,6 +1416,19 @@ impl Manifest {
             {
                 return Err(invalid("mcp.server_flag"));
             }
+            // ADR-0122 Amendment C: one file for the mesh server and the shared servers, so the flag must name that file and no
+            // other way of giving shared servers may be declared beside it.
+            if m.shared_in_config
+                && (self.min_engine < 22
+                    || m.method != McpMethod::CliFlag
+                    || m.format.as_deref() != Some("json")
+                    || m.path.is_none()
+                    || !m.flag.iter().any(|a| a.contains("{config_file}"))
+                    || per_server
+                    || !m.shared_flag.is_empty())
+            {
+                return Err(invalid("mcp.shared_in_config"));
+            }
             if !ok
                 || !m.shared_flag.iter().all(|arg| !arg.contains('\0'))
                 || !spawnable_env(&m.env)
@@ -2137,6 +2158,66 @@ mod launch_tests {
             at(20, &claude.replace("]\n", ", \"{plugin_id}\"]\n")).is_err(),
             "a folder layout names no plugin"
         );
+    }
+
+    /// ADR-0122 Amendment C: `shared_in_config` needs engine 22 and a JSON file named by `{config_file}` in a `cli_flag`, and no other
+    /// way of giving shared servers beside it.
+    #[test]
+    fn shared_in_config_needs_one_json_file_named_by_its_flag_from_engine_22() {
+        let at = |engine: u32, tail: &str| {
+            Manifest::parse(
+                &with(tail).replace("min_engine = 2\n", &format!("min_engine = {engine}\n")),
+            )
+        };
+        let one = "[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{config_file}\"]\nshared_in_config = true\n";
+        assert!(at(22, one).unwrap().mcp.unwrap().shared_in_config);
+        assert!(
+            !at(22, &one.replace("shared_in_config = true\n", ""))
+                .unwrap()
+                .mcp
+                .unwrap()
+                .shared_in_config
+        );
+        assert!(at(22, &one.replace("true", "false")).is_ok());
+        for (bad, why) in [
+            (at(21, one), "below engine 22"),
+            (
+                at(22, &one.replace("cli_flag", "config_file")),
+                "another method",
+            ),
+            (at(22, &one.replace("format = \"json\"\n", "")), "no format"),
+            (
+                at(22, &one.replace("path = \".agora-mcp.json\"\n", "")),
+                "no file",
+            ),
+            (
+                at(22, &one.replace("\"{config_file}\"", "\"/x.json\"")),
+                "a flag that does not name the file",
+            ),
+            (
+                at(
+                    22,
+                    &format!("{one}shared_flag = [\"--mcp-config\", \"{{shared_config_file}}\"]\n"),
+                ),
+                "with shared_flag",
+            ),
+            (
+                at(
+                    22,
+                    &format!("{one}server_flag = [\"-c\", \"{{server_name}}\"]\n"),
+                ),
+                "with server_flag",
+            ),
+            (
+                at(
+                    22,
+                    &format!("{one}server_url_flag = [\"-c\", \"{{server_name}}\"]\n"),
+                ),
+                "with server_url_flag",
+            ),
+        ] {
+            assert!(bad.is_err(), "{why}");
+        }
     }
 
     /// M8.4: a kind started through an adapter takes its skills through a variable from the closed list, with that variable's layout,
