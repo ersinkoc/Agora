@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addChunk, downloadName, sha256Hex, startDownload, verified, type Download, type Step } from './boardRecover';
+import { BOARD_RECOVER_CAPABILITY, addChunk, boardRecoverApi, downloadName, recoverErrorKey, sha256Hex, startDownload, verified, type Download, type Step } from './boardRecover';
+import type { Live } from './live';
 
 const bytes = (n: number, seed = 1) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) & 0xff);
 
@@ -69,5 +70,57 @@ describe('board recovery download', () => {
     expect(downloadName('github.com/acme/app', sha)).toBe('github.com-acme-app-board-aaaaaaaaaaaa.bin');
     expect(downloadName('../../etc', sha)).toBe('etc-board-aaaaaaaaaaaa.bin');
     expect(downloadName('', sha)).toBe('board-board-aaaaaaaaaaaa.bin');
+  });
+});
+
+describe('the owner\'s recovery commands', () => {
+  type Sent = { node: string; body: { boardRecover?: { projectId?: string; action?: number; offset?: number; expectedSha256?: string } } };
+  function hub(answer: (r: NonNullable<Sent['body']['boardRecover']>) => object) {
+    const sent: Sent[] = [];
+    const command = (async (node: string, body: Sent['body']) => {
+      sent.push({ node, body });
+      return { boardRecover: answer(body.boardRecover ?? {}) };
+    }) as unknown as Live['command'];
+    return { sent, api: boardRecoverApi(command, [BOARD_RECOVER_CAPABILITY]) };
+  }
+
+  it('is offered only when the hub offers the capability', () => {
+    expect(boardRecoverApi((async () => ({})) as unknown as Live['command'], ['board.history.v1'])).toBeUndefined();
+  });
+
+  it('STATUS names the refused record, and a board with nothing to recover is none', async () => {
+    const sha256 = 'b'.repeat(64);
+    const { api, sent } = hub(() => ({ totalBytes: 42, sha256 }));
+    expect(await api?.status('p1')).toEqual({ totalBytes: 42, sha256 });
+    expect(sent).toEqual([{ node: '', body: { boardRecover: { projectId: 'p1', action: 3 } } }]);
+    const none = boardRecoverApi((async () => { throw { code: 'board.recover_not_needed', params: { project_id: 'p1' } }; }) as unknown as Live['command'], [BOARD_RECOVER_CAPABILITY]);
+    expect(await none?.status('p1')).toBeUndefined();
+    const refused = boardRecoverApi((async () => { throw { code: 'auth.forbidden' }; }) as unknown as Live['command'], [BOARD_RECOVER_CAPABILITY]);
+    await expect(refused?.status('p1')).rejects.toEqual({ code: 'auth.forbidden' });
+    expect(await hub(() => ({ totalBytes: 1, sha256: 'not hex' })).api?.status('p1')).toBeUndefined();
+  });
+
+  it('EXPORT asks chunk by chunk from each next offset and keeps only the verified record', async () => {
+    const record = bytes(1000);
+    const answer = await chunked(record, 400);
+    const { api, sent } = hub(r => answer(r.offset ?? 0));
+    const got = await api?.download('p1');
+    expect(got?.kind === 'done' && got.bytes).toEqual(record);
+    expect(sent.map(s => [s.body.boardRecover?.action, s.body.boardRecover?.offset])).toEqual([[1, 0], [1, 400], [1, 800]]);
+    const forged = hub(r => ({ ...answer(r.offset ?? 0), chunk: bytes(answer(r.offset ?? 0).chunk.length, 5) }));
+    expect(await forged.api?.download('p1')).toEqual({ kind: 'fault', fault: 'unverified' });
+  });
+
+  it('RESET sends the downloaded hash and reads what the hub keeps', async () => {
+    const { api, sent } = hub(() => ({ keptCopies: 2, setAsideAtMs: 1700 }));
+    expect(await api?.reset('p1', 'c'.repeat(64))).toEqual({ keptCopies: 2, setAsideAtMs: 1700 });
+    expect(sent[0]?.body.boardRecover).toEqual({ projectId: 'p1', action: 2, expectedSha256: 'c'.repeat(64) });
+  });
+
+  it('says each refusal in its own words', () => {
+    expect(recoverErrorKey({ code: 'board.recover_mismatch' })).toBe('board-recover-mismatch');
+    expect(recoverErrorKey({ code: 'board.recover_not_needed' })).toBe('board-recover-not-needed');
+    expect(recoverErrorKey({ code: 'auth.forbidden' })).toBe('board-recover-forbidden');
+    expect(recoverErrorKey(new Error())).toBe('board-recover-failed');
   });
 });
