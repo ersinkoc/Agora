@@ -9,6 +9,7 @@ pub mod bound_prompt;
 pub mod dial;
 pub mod error;
 pub mod frame;
+pub mod gated_events;
 pub mod github_action;
 pub mod handshake;
 pub mod hub_record;

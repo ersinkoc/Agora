@@ -1,0 +1,203 @@
+//! Event arms a node sends only on a link whose hub agreed on their capability (t-2547).
+//!
+//! A hub that does not speak such an arm yet either does not know it, or knows it only to refuse it (a schema step names the arm and
+//! its capability before the build steps, and the hub's `named_node` answers it `protocol.invalid_message`). A refused event ends the
+//! session, and since the node sends the same event again on the next link, the node's whole stream stalls behind it. So on such a link
+//! the event goes without its body: its `producer_id`, `seq` and `at_ms` stay, the hub stores an event with no body (as it does with a
+//! local board row it ignores) and the numbering stays contiguous. What the body said is lost for that hub; each gated arm is a fact
+//! its writer states again on a link that agrees (unread counts at each welcome, a team at its next change, a quota reading at its
+//! next look).
+//!
+//! A resend never meets the full event: a hub resumes a node from its own record, so an event it holds is not sent to it again on a
+//! later link, and on one link the agreement does not change, so a resend is stripped the same way and has the same bytes.
+//!
+//! A new event arm that an older hub would refuse goes in [`GATED`] with its capability, in the step that adds it to the schema.
+
+use std::borrow::Cow;
+
+use prost::Message;
+
+use crate::handshake;
+use crate::v1::Event;
+
+/// Each gated arm of `Event.body`: its field number and the capability both sides must have agreed on for its body to be sent.
+pub const GATED: &[(u32, &str)] = &[
+    // ADR-0147 Amendment A: `AgentUnreadChanged`.
+    (124, handshake::MESH_UNREAD_V1),
+    // ADR-0155 slice 1: `TeamChanged`.
+    (125, handshake::TEAM_V1),
+    // ADR-0156 slice 1: `QuotaRouteObserved`.
+    (126, handshake::QUOTA_ROUTES_V1),
+];
+
+/// The capability `payload`'s body needs, read from its top-level keys without decoding it; `None` for an ungated arm, no body, or
+/// bytes that do not parse (sent as they are: the node encoded them itself).
+pub fn needed_capability(payload: &[u8]) -> Option<&'static str> {
+    let mut at = 0;
+    while at < payload.len() {
+        let key = varint(payload, &mut at)?;
+        let tag = u32::try_from(key >> 3).ok()?;
+        if let Some((_, cap)) = GATED.iter().find(|(t, _)| *t == tag) {
+            return Some(cap);
+        }
+        let skip = match key & 7 {
+            0 => {
+                varint(payload, &mut at)?;
+                0
+            }
+            1 => 8,
+            2 => usize::try_from(varint(payload, &mut at)?).ok()?,
+            5 => 4,
+            _ => return None,
+        };
+        at = at.checked_add(skip).filter(|end| *end <= payload.len())?;
+    }
+    None
+}
+
+/// `payload` as a link that agreed on `agreed` may carry it: unchanged, or, for a gated arm whose capability is not agreed, the same
+/// event without its body.
+pub fn for_link<'a, S: AsRef<str>>(payload: &'a [u8], agreed: &[S]) -> Cow<'a, [u8]> {
+    match needed_capability(payload) {
+        Some(cap) if !agreed.iter().any(|a| a.as_ref() == cap) => match Event::decode(payload) {
+            Ok(mut ev) => {
+                ev.body = None;
+                Cow::Owned(ev.encode_to_vec())
+            }
+            Err(_) => Cow::Borrowed(payload),
+        },
+        _ => Cow::Borrowed(payload),
+    }
+}
+
+/// A base-128 varint at `at`, at most 10 bytes; `at` moves past it.
+fn varint(buf: &[u8], at: &mut usize) -> Option<u64> {
+    let mut value = 0u64;
+    for shift in 0..10 {
+        let byte = *buf.get(*at)?;
+        *at += 1;
+        value |= u64::from(byte & 0x7f) << (7 * shift);
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::v1::event::Body;
+    use crate::v1::{self, NodeResources};
+
+    fn event(body: Option<Body>) -> Event {
+        Event {
+            producer_id: "laptop".into(),
+            seq: 41,
+            at_ms: 1_700_000_000_123,
+            body,
+        }
+    }
+
+    /// Each entry of the table is the arm prost encodes under that number: a renumbered arm or a wrong entry fails here.
+    #[test]
+    fn the_table_names_the_arms_by_their_field_numbers() {
+        let arms = [
+            (
+                Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                    agent_id: "agent-3".into(),
+                    count: 2,
+                    oldest_at_ms: 5,
+                }),
+                handshake::MESH_UNREAD_V1,
+            ),
+            (Body::TeamChanged(Default::default()), handshake::TEAM_V1),
+            (
+                Body::QuotaRouteObserved(Default::default()),
+                handshake::QUOTA_ROUTES_V1,
+            ),
+        ];
+        assert_eq!(arms.len(), GATED.len());
+        for (body, cap) in arms {
+            let bytes = event(Some(body.clone())).encode_to_vec();
+            assert_eq!(needed_capability(&bytes), Some(cap), "{body:?}");
+        }
+    }
+
+    #[test]
+    fn a_gated_arm_loses_only_its_body_on_a_link_that_did_not_agree() {
+        for (body, cap) in [
+            (Body::TeamChanged(Default::default()), handshake::TEAM_V1),
+            (
+                Body::QuotaRouteObserved(Default::default()),
+                handshake::QUOTA_ROUTES_V1,
+            ),
+            (
+                Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                    agent_id: "agent-3".into(),
+                    count: 2,
+                    oldest_at_ms: 5,
+                }),
+                handshake::MESH_UNREAD_V1,
+            ),
+        ] {
+            let full = event(Some(body)).encode_to_vec();
+            let other = [
+                handshake::TEAM_V1,
+                handshake::MESH_UNREAD_V1,
+                handshake::QUOTA_ROUTES_V1,
+            ]
+            .into_iter()
+            .filter(|c| *c != cap)
+            .collect::<Vec<_>>();
+            let sent = for_link(&full, &other);
+            assert_eq!(Event::decode(sent.as_ref()).unwrap(), event(None), "{cap}");
+            // Agreed: the same bytes, not even copied.
+            assert!(matches!(for_link(&full, &[cap]), Cow::Borrowed(b) if b == full.as_slice()));
+        }
+    }
+
+    #[test]
+    fn an_ungated_or_bodyless_event_is_passed_on_untouched() {
+        let none: [&str; 0] = [];
+        for ev in [
+            event(Some(Body::NodeResources(NodeResources {
+                node_id: "laptop".into(),
+                agents_running: 3,
+                ..Default::default()
+            }))),
+            event(None),
+            Event::default(),
+        ] {
+            let bytes = ev.encode_to_vec();
+            assert_eq!(needed_capability(&bytes), None);
+            assert!(matches!(for_link(&bytes, &none), Cow::Borrowed(b) if b == bytes.as_slice()));
+        }
+        // An ungated body that holds the key bytes of `TeamChanged` (1002 is the varint EA 07) is skipped by its length, never read
+        // inside.
+        let tricky = event(Some(Body::NodeResources(NodeResources {
+            node_id: "laptop".into(),
+            agents_running: 1002,
+            ..Default::default()
+        })))
+        .encode_to_vec();
+        assert!(tricky.windows(2).any(|w| w == [0xEA, 0x07]));
+        assert_eq!(needed_capability(&tricky), None);
+    }
+
+    #[test]
+    fn bytes_that_do_not_parse_are_left_as_they_are() {
+        let none: [&str; 0] = [];
+        for bad in [
+            vec![0x0a],             // a string key with no length
+            vec![0x0a, 0x05, b'a'], // a length past the end
+            vec![0x10, 0xff],       // a varint cut off
+            vec![0x0b],             // a group (wire type 3)
+            vec![0xff; 11],         // a varint longer than ten bytes
+        ] {
+            assert_eq!(needed_capability(&bad), None, "{bad:?}");
+            assert!(matches!(for_link(&bad, &none), Cow::Borrowed(_)));
+        }
+    }
+}
