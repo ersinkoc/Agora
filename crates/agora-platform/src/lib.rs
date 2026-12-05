@@ -2251,6 +2251,36 @@ pub const NODE_FILE_GRANT_WHEN_CONFINED: bool = cfg!(any(target_os = "linux", ta
 /// a command hook is not checked yet (cmd.exe or PowerShell would not read the quoting), so no hooks file is written there.
 pub const HOOK_COMMANDS_POSIX: bool = cfg!(unix);
 
+/// ADR-0118 step 5 (t-2569): the shell a tool runs a command hook given as an argument in, so the node quotes the hook's command for
+/// it: a POSIX shell, or PowerShell (single quotes, started with `&`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookShell {
+    Posix,
+    PowerShell,
+}
+
+/// The shell a tool will run such a hook in here: [`HookShell::Posix`] on Unix. On Windows only when the kind's manifest says the tool
+/// runs its hooks in PowerShell when it finds one (`windows_powershell`, `[hooks] windows_shell = "powershell"`) and one is there where
+/// Codex 0.174.0 looks (`pwsh.exe`, then `powershell.exe`, each on `PATH` and then in its standard folder); else `None`, as the tool
+/// would fall back to `cmd.exe`, which reads neither quoting.
+pub fn hook_shell(windows_powershell: bool) -> Option<HookShell> {
+    if HOOK_COMMANDS_POSIX {
+        let _ = windows_powershell;
+        return Some(HookShell::Posix);
+    }
+    if !windows_powershell {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        windows::hook_powershell_found().then_some(HookShell::PowerShell)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 /// ADR-0091 step 4 (t-823): the shell a tool runs its status line command in, so the node quotes the command for it and the reporter
 /// runs the person's own chained status line in the same kind of shell. Unix: a POSIX `sh`. Windows: Git Bash when the tool would
 /// find one, else PowerShell (each with the full path of its program).

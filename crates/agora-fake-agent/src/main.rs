@@ -54,6 +54,21 @@ fn main() -> ExitCode {
             None => ExitCode::from(1),
         };
     }
+    if std::env::args().nth(1).as_deref() == Some("--write-args") {
+        // t-2569: writes the arguments after its file's path to that file, one per line, as this program read them (so a test sees what
+        // reached it through the terminal and any `.cmd` shim), then stays as an agent would.
+        let mut args = std::env::args().skip(2);
+        let Some(file) = args.next() else {
+            return ExitCode::from(2);
+        };
+        let text: String = args.map(|a| a + "\n").collect();
+        let tmp = format!("{file}.tmp");
+        if std::fs::write(&tmp, text).is_err() || std::fs::rename(&tmp, &file).is_err() {
+            return ExitCode::from(1);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        return ExitCode::SUCCESS;
+    }
     if std::env::args().nth(1).as_deref() == Some("--print-env") {
         // Says which environment variables it was started with, so a test can see what a parent leaked into it.
         let mut lines: Vec<String> = std::env::vars()

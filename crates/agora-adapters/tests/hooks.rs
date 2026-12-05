@@ -3,8 +3,11 @@
 
 use std::path::Path;
 
-use agora_adapters::inject::{claude_settings_json, codex_config_flags, hooks_args};
+use agora_adapters::inject::{
+    claude_settings_json, codex_config_flags, codex_config_flags_for, hooks_args,
+};
 use agora_adapters::Manifest;
+use agora_platform::HookShell;
 
 /// The events ADR-0118 decision 9 first named for Claude Code (the shipped manifest adds `PermissionRequest`, its 2026-11-30 amendment).
 const MANIFEST: &str = r#"
@@ -178,4 +181,60 @@ fn the_shipped_codex_manifest_reports_these_events() {
         );
     }
     assert_eq!(codex_config_flags(h, agora), args, "the same every time");
+}
+
+/// t-2569 (ADR-0118 step 5): on Windows Codex runs a hook in PowerShell, so each command starts the node's program with `&`, every
+/// word in single quotes with each quote doubled (the curly ones too, which PowerShell also reads as quotes), and the path without its
+/// `\\?\` prefix; then a TOML string, as on Unix. Against a golden file (only added, never edited). The POSIX form is unchanged.
+#[test]
+fn the_codex_powershell_arguments_match_their_golden_copy() {
+    let text = MANIFEST
+        .replace("min_engine = 1", "min_engine = 19")
+        .replace(
+            "format = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]",
+            "format = \"codex_config_flags\"",
+        );
+    let m = Manifest::parse(&text).unwrap();
+    let h = m.hooks.as_ref().unwrap();
+    let agora = Path::new(r"\\?\C:\Program Files\O'Brien’s\agora.exe");
+    let args = codex_config_flags_for(h, agora, HookShell::PowerShell);
+    let golden =
+        include_str!("fixtures/hooks/codex_config_flags_powershell.txt").replace("\r\n", "\n");
+    assert_eq!(args.join("\n"), golden.trim_end());
+    // Without the prefix the arguments are the same, so the hash Codex keeps for its review stays the same.
+    assert_eq!(
+        codex_config_flags_for(
+            h,
+            Path::new(r"C:\Program Files\O'Brien’s\agora.exe"),
+            HookShell::PowerShell
+        ),
+        args
+    );
+    // A share keeps its two leading backslashes.
+    let unc = codex_config_flags_for(
+        h,
+        Path::new(r"\\?\UNC\srv\s\agora.exe"),
+        HookShell::PowerShell,
+    );
+    assert!(
+        unc[1].contains(r#"command="& '\\\\srv\\s\\agora.exe' agent report"#),
+        "{}",
+        unc[1]
+    );
+    // Each value is TOML whose command is the PowerShell line.
+    for pair in args.chunks(2) {
+        let (_, value) = pair[1].split_once('=').unwrap();
+        let parsed: toml::Value = toml::from_str(&format!("v = {value}")).unwrap();
+        let command = parsed["v"][0]["hooks"][0]["command"].as_str().unwrap();
+        assert!(
+            command
+                .starts_with(r"& 'C:\Program Files\O''Brien’’s\agora.exe' agent report --state "),
+            "{command}"
+        );
+    }
+    // The POSIX form is what `codex_config_flags` gives.
+    assert_eq!(
+        codex_config_flags_for(h, Path::new("/opt/agora"), HookShell::Posix),
+        codex_config_flags(h, Path::new("/opt/agora"))
+    );
 }

@@ -2,6 +2,9 @@
 //! corrected by the screen. Quiet `sh` agents stand in for real ones (never a real agent).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -461,6 +464,96 @@ fn hooks_given_as_arguments_reach_the_launch_and_write_no_file() {
         .start(&request(&e, "hooky", "b"), Instant::now())
         .unwrap();
     assert!(root.join(format!("{}.json", b.as_str())).is_file());
+    sup.stop(&a).unwrap();
+    sup.stop(&b).unwrap();
+}
+
+/// t-2569 (ADR-0118 step 5): on Windows, a kind whose hooks are arguments and whose tool runs them in PowerShell
+/// (`windows_shell = "powershell"`) is started with the PowerShell form, and each argument reaches the program byte for byte through
+/// the terminal: started directly, and through a `.cmd` shim as npm installs Codex (`cmd.exe` reads that command line, and the commands
+/// hold `&`). The node's program is in a folder whose name has a space, an apostrophe and a curly quote. Elsewhere, nothing to check.
+#[test]
+fn powershell_hooks_reach_a_program_and_a_cmd_shim_unchanged() {
+    use agora_platform::HookShell;
+    if agora_platform::HOOK_COMMANDS_POSIX
+        || agora_platform::hook_shell(true) != Some(HookShell::PowerShell)
+    {
+        return;
+    }
+    let e = env("pshooks");
+    let program = e.dir.join("Program O'Brien\u{2019}s").join("agora.exe");
+    let socket = e.dir.join("mesh.sock");
+    let mut sup = Supervisor::new(SupervisorConfig {
+        node: NodeId::new("node-1"),
+        restart: RestartPolicy::default(),
+        terminal: TerminalOptions::default(),
+        limits: NodeLimits::default(),
+    });
+    let endpoint_program = program.clone();
+    sup.set_launch_hook(Box::new(move |_| {
+        Some(agora_adapters::inject::Endpoint {
+            command: endpoint_program.clone(),
+            socket: socket.clone(),
+        })
+    }));
+    sup.set_hooks_root(e.dir.join("hooks"));
+    let fake = fake_agent_bin::path();
+    let shim = e.dir.join("shim").join("codexz.cmd");
+    std::fs::create_dir_all(shim.parent().unwrap()).unwrap();
+    std::fs::write(&shim, format!("@\"{fake}\" %*\r\n")).unwrap();
+    let toml = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\"));
+    let kind = |name: &str, launch: &str, out: &Path| {
+        Manifest::parse(&format!(
+            "kind = \"{name}\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = {}\n[process]\n\
+             launch = [{}, \"--write-args\", {}]\n\
+             [hooks]\nformat = \"codex_config_flags\"\nwindows_shell = \"powershell\"\nsession = \"session_id\"\n\
+             [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
+             [[hooks.event]]\nname = \"PermissionRequest\"\nstate = \"blocked\"\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
+            agora_adapters::manifest::ENGINE_VERSION,
+            toml(launch),
+            toml(&out.to_string_lossy()),
+        ))
+        .unwrap()
+    };
+    let direct_out = e.dir.join("direct.args");
+    let shim_out = e.dir.join("shim.args");
+    let direct = kind("codexy", &fake, &direct_out);
+    let want = agora_adapters::inject::codex_config_flags_for(
+        direct.hooks.as_ref().unwrap(),
+        &program,
+        HookShell::PowerShell,
+    );
+    sup.register(direct);
+    sup.register(kind("codexz", &shim.to_string_lossy(), &shim_out));
+    // The very line agent-84's probe ran (docs/reviews/2026-12-05-codex-hooks-windows.md), as a TOML string.
+    let quoted = program
+        .to_string_lossy()
+        .replace('\'', "''")
+        .replace('\u{2019}', "\u{2019}\u{2019}")
+        .replace('\\', "\\\\");
+    assert_eq!(want.len(), 6);
+    assert!(
+        want[1].contains(&format!(
+            "command=\"& '{quoted}' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'\""
+        )),
+        "{}",
+        want[1]
+    );
+    let a = sup
+        .start(&request(&e, "codexy", "a"), Instant::now())
+        .unwrap();
+    let b = sup
+        .start(&request(&e, "codexz", "b"), Instant::now())
+        .unwrap();
+    for out in [&direct_out, &shim_out] {
+        let until = Instant::now() + Duration::from_secs(20);
+        while !out.is_file() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let got = std::fs::read_to_string(out).expect("the agent wrote its arguments");
+        assert_eq!(got.lines().collect::<Vec<_>>(), want, "{}", out.display());
+    }
     sup.stop(&a).unwrap();
     sup.stop(&b).unwrap();
 }

@@ -330,3 +330,19 @@ The maintainer resolved these questions on 2026-11-27.
    (`HOOK_COMMANDS_POSIX`). Test: `crates/agora-node/tests/self_report.rs`
    `hooks_given_as_arguments_reach_the_launch_and_write_no_file`, `crates/agora-adapters/tests/hooks.rs`. Not checked: Codex on
    macOS with a login, `PostToolUse` with a login, Windows.
+7. Step 5 on Windows, Codex (t-2569, 2026-12-05, from the probe t-2450, `docs/reviews/2026-12-05-codex-hooks-windows.md`). Codex
+   0.174.0 runs a hook on Windows in PowerShell when it finds one (else `cmd.exe`), and the POSIX quoting fails there. Manifest
+   engine 21: `[hooks] windows_shell = "powershell"`, allowed only beside `codex_config_flags`, says so. `agora_platform::hook_shell`
+   answers PowerShell on Windows only with that key and only when PowerShell is where Codex looks (`pwsh.exe`, then `powershell.exe`,
+   each on `PATH` and then in its standard folder; the check is in `windows.rs`); otherwise no hooks, as before. Each command is then
+   `& '<node program>' agent report --state STATE --event 'EVENT' --session-from 'PATH'`, every word in PowerShell single quotes
+   with each quote doubled (the curly ones too), the program's path without `\\?\`, as a TOML string in one `-c` argument
+   (`agora_adapters::inject::codex_config_flags_for`, golden file `codex_config_flags_powershell.txt`). The Unix arguments are
+   unchanged byte for byte, so no machine is asked to review its hooks again. The arguments reach Codex as given whether it is a
+   program (`codex.exe`) or an npm `.cmd` shim, which `cmd.exe` reads (the commands hold `&`). A confined Windows agent still gets no
+   hooks (`NODE_FILE_GRANT_WHEN_CONFINED`). `codex.toml` sets the key. Tests: `crates/agora-adapters/tests/hooks.rs`
+   `the_codex_powershell_arguments_match_their_golden_copy`, `crates/agora-node/tests/self_report.rs`
+   `powershell_hooks_reach_a_program_and_a_cmd_shim_unchanged` (WHITE). Not checked: Codex's `cmd.exe` fallback (the node gives no
+   hooks then), a real permission request or tool call on Windows, Codex with a login on Windows. The node looks for PowerShell on its
+   own `PATH`, Codex on the agent's: where they differ (a `PATH` set for the kind or the account), Codex may fall back to `cmd.exe`
+   while the node gave PowerShell commands; each hook then fails and the screen rules carry on.

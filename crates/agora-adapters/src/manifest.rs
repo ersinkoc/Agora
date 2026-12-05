@@ -17,7 +17,8 @@ use serde::Deserialize;
 /// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
 /// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
 /// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
-pub const ENGINE_VERSION: u32 = 20;
+/// 21: `[hooks] windows_shell = "powershell"`, hooks given as arguments on Windows (ADR-0118 step 5, t-2569).
+pub const ENGINE_VERSION: u32 = 21;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -772,6 +773,9 @@ pub struct HooksSpec {
     /// Added to the launch command; holds `{hooks_file}`. Empty for a format of [`HOOK_FLAG_FORMATS`].
     #[serde(default)]
     pub flag: Vec<String>,
+    /// ADR-0118 step 5 (engine 21, t-2569): on Windows the tool runs a hook given as an argument in this shell when it finds one
+    /// (only `"powershell"`, only beside a format of [`HOOK_FLAG_FORMATS`]); without it Windows gets no hooks. Unix ignores it.
+    pub windows_shell: Option<String>,
     /// A dotted path in the hook's standard input JSON that holds the session id.
     pub session: Option<String>,
     /// How long the screen must read another state on every check before it replaces a hook's (1000..=60000).
@@ -1635,6 +1639,13 @@ impl Manifest {
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
         };
         let at = |f: &str| invalid(format!("hooks.{f}"));
+        if h.windows_shell.as_deref().is_some_and(|s| {
+            s != "powershell"
+                || self.min_engine < 21
+                || !HOOK_FLAG_FORMATS.contains(&h.format.as_str())
+        }) {
+            return Err(at("windows_shell"));
+        }
         if HOOK_FLAG_FORMATS.contains(&h.format.as_str()) {
             if self.min_engine < 19 {
                 return Err(at("min_engine"));
@@ -3966,6 +3977,39 @@ mod hooks_tests {
         // A status line shares the hooks' one file, so it never goes with an argument format.
         let status = "[status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n";
         assert!(at(19, &format!("{codex}{status}")).is_err());
+    }
+
+    /// t-2569: `windows_shell` is `"powershell"` only, needs engine 21, and goes only beside an argument format.
+    #[test]
+    fn a_windows_hook_shell_is_powershell_beside_an_argument_format_at_engine_21() {
+        let codex = "[hooks]\nformat = \"codex_config_flags\"\nwindows_shell = \"powershell\"\nsession = \"session_id\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
+        let at = |engine: u32, tail: &str| {
+            Manifest::parse(&format!(
+                "{}{tail}",
+                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
+            ))
+        };
+        let h = at(21, codex).unwrap().hooks.unwrap();
+        assert_eq!(h.windows_shell.as_deref(), Some("powershell"));
+        assert!(
+            at(20, codex).is_err(),
+            "an engine-20 manifest cannot ask for it"
+        );
+        assert!(at(21, &codex.replace("\"powershell\"", "\"cmd\"")).is_err());
+        let file = codex.replace(
+            "format = \"codex_config_flags\"",
+            "format = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]",
+        );
+        assert!(at(21, &file).is_err(), "not beside a file format");
+        // Without the key the section reads as before.
+        assert!(
+            at(19, &codex.replace("windows_shell = \"powershell\"\n", ""))
+                .unwrap()
+                .hooks
+                .unwrap()
+                .windows_shell
+                .is_none()
+        );
     }
 
     #[test]

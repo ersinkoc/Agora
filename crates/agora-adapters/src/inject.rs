@@ -14,7 +14,7 @@
 
 use std::fmt::{self, Write as _};
 
-use agora_platform::StatusLineShell;
+use agora_platform::{HookShell, StatusLineShell};
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::json;
@@ -489,6 +489,33 @@ fn hook_command(
     e: &crate::manifest::HookEvent,
     agora: &Path,
 ) -> String {
+    hook_command_in(spec, e, agora, HookShell::Posix)
+}
+
+/// [`hook_command`] for the shell the tool runs it in (ADR-0118 step 5, t-2569): in PowerShell the node's program is started with `&`,
+/// every word in single quotes with each quote doubled (the curly ones too), and the program's path without a `\\?\` prefix, so the
+/// words are the same however the node found its own path.
+fn hook_command_in(
+    spec: &crate::manifest::HooksSpec,
+    e: &crate::manifest::HookEvent,
+    agora: &Path,
+    shell: HookShell,
+) -> String {
+    let quote = |w: &str| match shell {
+        HookShell::Posix => sh_quote(w),
+        HookShell::PowerShell => ps_quote(w),
+    };
+    let program = match shell {
+        HookShell::Posix => quote(&agora.to_string_lossy()),
+        HookShell::PowerShell => {
+            let path = agora.to_string_lossy();
+            let path = match path.strip_prefix(r"\\?\UNC\") {
+                Some(share) => format!(r"\\{share}"),
+                None => path.strip_prefix(r"\\?\").unwrap_or(&path).to_string(),
+            };
+            format!("& {}", quote(&path))
+        }
+    };
     let state = match e.state {
         crate::manifest::HookState::Working => "working",
         crate::manifest::HookState::Blocked => "blocked",
@@ -496,16 +523,16 @@ fn hook_command(
         crate::manifest::HookState::Done => "done",
     };
     let mut words = vec![
-        sh_quote(&agora.to_string_lossy()),
+        program,
         "agent".into(),
         "report".into(),
         "--state".into(),
         state.into(),
         "--event".into(),
-        sh_quote(&e.name),
+        quote(&e.name),
     ];
     if let Some(path) = &spec.session {
-        words.extend(["--session-from".to_string(), sh_quote(path)]);
+        words.extend(["--session-from".to_string(), quote(path)]);
     }
     words.join(" ")
 }
@@ -551,6 +578,16 @@ fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::V
 /// report command as [`claude_settings_json`]'s, so the arguments are the same for every agent: Codex asks the person to review them
 /// once per machine, and again only when the node's program path changes.
 pub fn codex_config_flags(spec: &crate::manifest::HooksSpec, agora: &Path) -> Vec<String> {
+    codex_config_flags_for(spec, agora, HookShell::Posix)
+}
+
+/// [`codex_config_flags`] with each command quoted for the shell the tool runs it in here ([`agora_platform::hook_shell`]): on Windows
+/// Codex runs its hooks in PowerShell (ADR-0118 step 5, t-2569). [`HookShell::Posix`] gives exactly [`codex_config_flags`]'s arguments.
+pub fn codex_config_flags_for(
+    spec: &crate::manifest::HooksSpec,
+    agora: &Path,
+    shell: HookShell,
+) -> Vec<String> {
     events_by_name(spec)
         .into_iter()
         .flat_map(|(name, list)| {
@@ -564,7 +601,7 @@ pub fn codex_config_flags(spec: &crate::manifest::HooksSpec, agora: &Path) -> Ve
                         .unwrap_or_default();
                     format!(
                         "{{{matcher}hooks=[{{type=\"command\",command={},timeout=5}}]}}",
-                        toml_string(&hook_command(spec, e, agora))
+                        toml_string(&hook_command_in(spec, e, agora, shell))
                     )
                 })
                 .collect();

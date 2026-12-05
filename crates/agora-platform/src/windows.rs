@@ -3407,6 +3407,23 @@ pub(crate) fn status_line_powershell(exe: &Path, script: &str) -> std::process::
     cmd
 }
 
+/// See [`crate::hook_shell`]: whether Codex 0.174.0 would find PowerShell for its hooks (`shell_detect.rs`): `pwsh` on `PATH` or
+/// `C:\Program Files\PowerShell\7\pwsh.exe`, then `powershell` on `PATH` or `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+/// (its literal fallbacks, kept as written).
+pub(crate) fn hook_powershell_found() -> bool {
+    let on_path = |program: &str| {
+        std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .any(|dir| dir.join(program).is_file())
+        })
+    };
+    on_path("pwsh.exe")
+        || Path::new(r"C:\Program Files\PowerShell\7\pwsh.exe").is_file()
+        || on_path("powershell.exe")
+        || Path::new(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe").is_file()
+}
+
 /// See [`crate::status_line_shell`]: as a tool that prefers Git Bash finds it. The override, when set, must be an absolute path to a
 /// `bash` or `sh` program that is there, or the tool's choice is not known (`None`). Else Git for Windows in its standard folders or
 /// beside the `git.exe` on `PATH`; else `pwsh` (on `PATH`, then its usual folders), then Windows PowerShell.

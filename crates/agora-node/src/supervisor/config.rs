@@ -24,9 +24,20 @@ impl Supervisor {
         endpoint: Option<&agora_adapters::inject::Endpoint>,
     ) -> Result<(Vec<String>, Vec<PathBuf>), SupervisorError> {
         let manifest = self.kinds.get(kind).map(|k| &k.manifest);
-        let hooks = manifest
-            .and_then(|m| m.hooks.as_ref())
-            .filter(|_| agora_platform::HOOK_COMMANDS_POSIX);
+        // ADR-0118 step 5 (t-2569): hooks given as arguments go where the platform knows the shell the tool runs them in (on Windows,
+        // PowerShell when the manifest says so and one is there); a hooks file only where its POSIX quoting is read.
+        let (hooks, hook_shell) = match manifest.and_then(|m| m.hooks.as_ref()) {
+            Some(h) if agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()) => {
+                match agora_platform::hook_shell(h.windows_shell.as_deref() == Some("powershell")) {
+                    Some(shell) => (Some(h), shell),
+                    None => (None, agora_platform::HookShell::Posix),
+                }
+            }
+            Some(h) if agora_platform::HOOK_COMMANDS_POSIX => {
+                (Some(h), agora_platform::HookShell::Posix)
+            }
+            _ => (None, agora_platform::HookShell::Posix),
+        };
         let status = manifest.and_then(|m| {
             m.status_line.as_ref().and_then(|spec| {
                 let from_env = |name| {
@@ -61,7 +72,7 @@ impl Supervisor {
         {
             let args = match h.format.as_str() {
                 "codex_config_flags" => {
-                    agora_adapters::inject::codex_config_flags(h, &endpoint.command)
+                    agora_adapters::inject::codex_config_flags_for(h, &endpoint.command, hook_shell)
                 }
                 _ => return Ok((Vec::new(), Vec::new())),
             };

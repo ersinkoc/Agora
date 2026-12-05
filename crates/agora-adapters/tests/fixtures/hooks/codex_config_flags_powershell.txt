@@ -1,0 +1,12 @@
+-c
+hooks.SessionStart=[{hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state idle --event 'SessionStart' --session-from 'session_id'",timeout=5}]}]
+-c
+hooks.UserPromptSubmit=[{hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'",timeout=5}]}]
+-c
+hooks.PreToolUse=[{hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state working --event 'PreToolUse' --session-from 'session_id'",timeout=5}]}]
+-c
+hooks.PostToolUse=[{hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state working --event 'PostToolUse' --session-from 'session_id'",timeout=5}]}]
+-c
+hooks.Notification=[{matcher="permission_prompt",hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state blocked --event 'Notification' --session-from 'session_id'",timeout=5}]}]
+-c
+hooks.Stop=[{hooks=[{type="command",command="& 'C:\\Program Files\\O''Brien’’s\\agora.exe' agent report --state idle --event 'Stop' --session-from 'session_id'",timeout=5}]}]
