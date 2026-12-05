@@ -265,6 +265,31 @@ part (the native drop, this machine's node id, the point) is tested in `apps/des
 |---|---|---|
 | 27 | A real drop from Finder needs an unlocked screen: one file and two files with spaces and a `'` in their names, on a terminal of this machine's agent, at 100% and 120% zoom and on a second display; on a chat; on a pane of another machine. Expected: the quoted paths at the cursor with no Enter (a terminal, a chat's message box), and the note on the other machine's pane ([screenshots](../screenshots/desktop-drop-note-light.png), [dark](../screenshots/desktop-drop-note-dark.png)). | needs a person at an unlocked Mac |
 
+## Links, the plugin frame and opening Agora in the browser (2026-12-05, twelfth run)
+
+t-2886's macOS half: the [links checklist](2026-12-04-desktop-links-checklist.md) again, in the app built at main (`29d350604`, 0.3.56
+sources, with ADR-0048 Amendment B's **Open Agora in the browser**), behind a locked screen. The app had a test identifier
+(`dev.agora.desktop.t2886`) and the in-app driver of the earlier runs. A scratch hub and node from the same commit ran on `127.0.0.1`,
+with one Shell agent and one fake structured agent (`agora-fake-agent --acp`); no real agent, account or token. A stand-in `open`
+first in the app's `PATH` logged each address handed to the system's opener. Every click was the page's own (`click()`, or mouse
+events dispatched on the terminal's screen), since a real click reaches no page behind the lock.
+
+| # | What happened | Result |
+|---|---|---|
+| L1, L2 | A link in the fake agent's conversation (`https://example.org/t2886-chat`), clicked twice: two `open` lines with that address; the window stayed on the hub's page. | ok |
+| L3, L4 | `echo https://example.org/t2886-term` in the Shell agent, then a <kbd>⌘</kbd>+click on the link (mouse move, then press and release with ⌘ on the terminal's screen), twice: two `open` lines; the window stayed. The same click without ⌘ opened nothing. | ok |
+| L5 | Settings → Agents, a card's repository link: one `open` with the project's page. | ok |
+| L6 | `location` set to `https://example.org/`, `file:///etc/hosts`, the hub under `localhost:<tunnel port>` and the hub's own port: the window stayed on the hub's page each time, and nothing opened. | ok |
+| L7 | `window.open` with `javascript:alert(1)`, with a `javascript:` address that would mark its opener, and with `file:///etc/hosts`: each returned `null`, the opener was not marked, and nothing opened. | ok |
+| P1 | The sample plugin, packed with `scripts/pack-plugin.mjs` and loaded for development with its grants: its frame (`/plugin-frame.html`, `sandbox=allow-scripts`) listed both agents from the hub. | ok |
+| P2 | A reload with the plugin's pane open: the frame loaded again with both rows, and the window stayed. | ok |
+| B1 | The Preview pane says previews open in the browser and offers **Open Agora in the browser** ([light](../screenshots/t2886-desktop-preview-light.png), [dark](../screenshots/t2886-desktop-preview-dark.png)). One press: one `open https://127.0.0.1:<hub port>/`, the hub's own address from the app's saved hub; the window stayed. | ok |
+| B2 | A second press 0.5 s later: no second `open` (the shell's 2 s gap), but the pane then said "The app could not open your browser", under a browser that had just opened. A press 3 s later opened it again and cleared the words. | no, fixed |
+
+B2's cause: the shell answers `busy` inside its 2 s gap, and the page counted every answer but none as a failure. Fixed in the page
+(`apps/web/src/net/desktopBrowser.ts`): `busy` counts as opened, and seen in the app with the fix (two quick presses, one `open`, no
+words). Not run here: the command from safe mode, and from an app with no saved hub (`refused`).
+
 ## Screenshots
 
 WebKit's own snapshots of the page.

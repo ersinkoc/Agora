@@ -153,6 +153,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   on the links. Done on Linux (2026-12-05, in both themes, [review](../reviews/2026-12-05-desktop-linux.md)), with the page's own
   clicks carrying a user gesture: every row ok, the plugin frame after its fix (t-2295). Left: L1 to L4 and V2 of the
   [checklist](../reviews/2026-12-04-desktop-links-checklist.md) with real clicks by a person at a Linux desktop.
+  macOS again at main on 2026-12-05 (t-2886, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run)),
+  with **Open Agora in the browser**: every row ok after one fix.
 - **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
   `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
@@ -165,11 +167,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   Chrome build lost 3 of 60 and also missed a click in the action flow without retries. The same candidate reached 0 of 60 losses
   in macOS WebKit 27.2 with the real `PluginFrame` and loader under the hub's headers in a standalone fixture. The full demo fixture
   timed out before it could click there.
-- **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
-  tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
-  the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
-  (the app says previews open in the browser, recommended; the tunnel carries the preview ports; leave it) wait in
-  [decisions](decisions.md) ("The desktop app shows no preview").
 - **Windows file-path drops** (t-2849, 2026-12-05, **decision**). The Windows desktop app turns Tauri's native drag-and-drop handler
   off, because it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
   (`docs/design/file-drop.md`). If paths are wanted there, move panes by pointer events (`apps/web/src/layout/Workspace.tsx`, the same
