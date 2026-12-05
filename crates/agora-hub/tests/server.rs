@@ -83,6 +83,7 @@ fn online(node: &str) -> Body {
 
 fn agent(node: &str, id: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
+        first_run_id: Vec::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),
@@ -1715,6 +1716,7 @@ impl ClientAuth for Scoped {
 
 fn started(id: &str, project: &str) -> Body {
     Body::AgentStarted(v1::AgentStarted {
+        first_run_id: Vec::new(),
         account_id: String::new(),
         confinement: String::new(),
         confinement_on_restart: String::new(),

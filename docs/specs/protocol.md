@@ -2756,12 +2756,22 @@ fresh team snapshot and lets the owner decide again.
 `CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the
 acting person's and device's identifiers. Project members who can see that board receive its team changes and actor identity.
-`Snapshot.team` (18) contains the teams for boards visible to the requesting window. In the owner's snapshot, a project team
-can also include agents eligible for a first role, even before the first team update. Their member entries use the verified
-first-run identity, `TEAM_ROLE_UNSPECIFIED` and an empty binding. The writer projects an eligible entry only when it can verify
-the identity and the active run. The owner picks the current run from the corresponding agent snapshot. These entries do not
-change the team version and are absent from durable team state, command results, change events and board promotion.
+`Snapshot.team` (18) contains assigned roles for boards visible to the requesting window.
 `AgentSnapshot.team_role` (60) is unspecified for an agent without a role or when the window lacks access to that agent's project team.
+
+`AgentStarted.first_run_id` (40) is the node ledger's proven immutable 16-byte first run. It is empty when unproven, including
+older ledger entries. The writer refuses a supplied identity that has a different length or does not match the authenticated
+node event. The window receives it only as `AgentSnapshot.first_run_id` (61) in the unscoped owner's snapshot.
+This supplies the identity for an unassigned agent too.
+The current active run remains separate.
+
+`BoardJoinV2Result.team` (7) carries the durable team at the frozen transfer's exact version, including a positive version
+with no roles. `BoardJoinTaskV2.reviews` (15) is a source-local task ID mapped with the other task links at commit. A missing
+mapping refuses the transfer. The hub installs the whole board and team together. The node keeps its current writer when the
+destination cannot preserve Team state or review links. The first Team write adopts a durable V2 board if needed and keeps
+existing rows, ownership and the Review setting. The writer refuses agent review of an imported task when the reviewed task's
+former-holder history cannot be proved complete. The schema-only implementation refuses a V2 transfer containing either new
+board field until the writer supports it.
 
 `TaskSnapshot.reviews` (14) is an optional ID of a task on the same board. The participating Mesh `task_create` call supplies the
 link in `BoardCall.arguments_json` on a shared board. The local MCP broker uses the same argument. Send it only once that writer

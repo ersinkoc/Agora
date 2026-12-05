@@ -30,8 +30,7 @@ message ProjectTeam {
   string project_id = 1;
   string local_board_node_id = 2; // Empty for a shared board.
   uint64 team_version = 3;
-  // An owner's Snapshot.team may also project an eligible unassigned agent with UNSPECIFIED and no binding.
-  // Command results and persisted team state contain assigned roles only.
+  // Assigned roles only. The owner picks an unassigned agent using AgentSnapshot.first_run_id.
   repeated TeamMember members = 4;
 }
 

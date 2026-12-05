@@ -827,6 +827,29 @@ mod snapshot_budget_tests {
     }
 
     #[test]
+    fn ledger_identity_stays_off_window_events() {
+        let started = v1::Event {
+            body: Some(Body::AgentStarted(v1::AgentStarted {
+                first_run_id: vec![3; 16],
+                run_id: vec![7; 16],
+                account_id: "acct-0123456789abcdef".into(),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        for owner in [true, false] {
+            let Some(Body::AgentStarted(shown)) =
+                crate::scope::redact_account(&started, owner).and_then(|event| event.body)
+            else {
+                panic!("ledger identity was not removed");
+            };
+            assert!(shown.first_run_id.is_empty());
+            assert_eq!(shown.run_id, vec![7; 16]);
+            assert_eq!(shown.account_id.is_empty(), !owner);
+        }
+    }
+
+    #[test]
     fn the_shortened_binary_path_frees_budget_for_a_non_owner() {
         let mut view = fixture("/opt/a-machine-specific-installation-directory/agora");
         let message = say(&mut view, 128, "n1", "sender", &"hello ".repeat(40));

@@ -2871,6 +2871,7 @@ mod carry_on_tests {
     fn agent(l: &Ledger, id: &str, now: u64) {
         l.observe(
             &Body::AgentStarted(v1::AgentStarted {
+                first_run_id: Vec::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),

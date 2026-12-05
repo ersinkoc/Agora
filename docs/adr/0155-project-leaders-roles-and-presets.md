@@ -167,6 +167,27 @@ shape is agent-187's proposal (2026-12-05).
   - **Slice 2** (the leader's grant): `CommandRequest` `team_grant_set` = 190 (the owner-signed grant for the current leader's bound
     run, or its end); a signing domain `agora-team-grant-v1` with shared vectors; capability `team.leader_give.v1` (node); error codes
     `team.not_leader`, `team.grant_expired`, `team.grant_refused`; the mesh tool `task_give`.
+  - **Slice 1 supplement** (t-2253, approved by the maintainer on 2026-12-05 in the panel, answer "Dört alanı ve V2 devrini onayla",
+    relayed by agent-189; scope `.temp_files/t2125/schema-supplement-approved.md` at sha256 fbbafc72…a592a9):
+    - `AgentStarted` `first_run_id` = 40: the run of the agent's first start in the node's ledger. It is carried unchanged on restart,
+      resume, restatement and resync. The node sets it only when it creates a ledger entry and never infers it from the current run, so
+      an entry from an older ledger stays empty and cannot hold a role (`protocol.invalid_message` field `first_run_id`).
+    - The hub binds a run only to the (node from the link's certificate, agent, first run) that the node's authenticated
+      `AgentStarted` states.
+    - `AgentSnapshot` `first_run_id` = 61, sent only to the owner. The window echoes it in `TeamRoleSet.agent`, and the writer refuses
+      a value the node did not attest.
+    - `Snapshot.team` carries assigned roles only. The owner picks an unassigned agent through `AgentSnapshot.first_run_id` (61).
+    - `BoardJoinV2Result` `team` = 7: the node's durable team rows and version, frozen for the transfer and installed at that version
+      in the same commit as the board.
+      - A positive version is kept after every role is cleared.
+      - Team commands answer `team.joining` until the commit or the transfer's end.
+      - A later node `TeamChanged` at or below the installed version is ignored.
+    - A one-machine project without a durable local board gets one at its first Team write. Rows and ownership are kept, and its
+      Review setting does not change. The legacy `BoardJoin` carries no team.
+    - A node with a positive team version or a `reviews` link does not offer the join to a hub without `team.v1`: the join waits.
+    - `BoardJoinTaskV2` `reviews` = 15, mapped like `parent_task_id`; an unmapped id refuses the join.
+    - Former holders are not transferred (option (a)): a joined review task whose holder history is not proven complete refuses review
+      by every agent, and the board makes no independence claim for it. Carrying holder lists is a separate, unapproved proposal.
   All in `docs/specs/protocol.md` and `docs/specs/mesh-tools.md` when built.
 - Threat model: a new row. Risks and answers: a hub that invents or widens a leader (the node's own signature check); a leader that
   floods agents (rate limits, same-project scope, no skip-permissions targets by default); a leader that marks its own work reviewed

@@ -1,0 +1,12 @@
+{
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-1",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "running": true,
+      "runId": "BwcHBwcHBwcHBwcHBwcHBw==",
+      "firstRunId": "AwMDAwMDAwMDAwMDAwMDAw=="
+    }
+  ]
+}

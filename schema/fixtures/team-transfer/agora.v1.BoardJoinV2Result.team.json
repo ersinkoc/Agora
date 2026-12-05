@@ -1,0 +1,24 @@
+{
+  "transferId": "CQkJCQkJCQkJCQkJCQkJCQ==",
+  "sourceNodeId": "node-fixture",
+  "projectId": "project-fixture",
+  "boardRevision": "12",
+  "tasks": [
+    {
+      "taskId": "task-1",
+      "title": "Fixture work",
+      "state": "BOARD_JOIN_TASK_STATE_OPEN"
+    },
+    {
+      "taskId": "task-2",
+      "title": "Fixture review",
+      "state": "BOARD_JOIN_TASK_STATE_OPEN",
+      "reviews": "task-1"
+    }
+  ],
+  "team": {
+    "projectId": "project-fixture",
+    "localBoardNodeId": "node-fixture",
+    "teamVersion": "9"
+  }
+}

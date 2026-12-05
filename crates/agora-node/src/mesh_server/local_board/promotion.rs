@@ -236,6 +236,7 @@ impl LocalBoards {
             board_revision: self.revision.checked_add(1).ok_or_else(invalid)?,
             tasks,
             leases,
+            team: None,
         };
         let transfer = Transfer::prepare(authority, id, &snapshot)?;
         self.transfers.push(transfer);
@@ -524,6 +525,7 @@ pub(super) fn task(
         .transpose()
         .map_err(|_| invalid())?;
     let mut task = BoardJoinTaskV2 {
+        reviews: None,
         fields: row.task_fields()?,
         task_id: row.id.clone(),
         title: row.title.clone(),

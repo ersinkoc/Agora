@@ -164,6 +164,8 @@ message AgentSnapshot {
   bytes run_id = 59;
   // ADR-0155 slice 1. Unspecified when no role is assigned or this window cannot see the agent's project team.
   TeamRole team_role = 60;
+  // ADR-0155: the proven ledger identity, in the unscoped owner's snapshot only.
+  bytes first_run_id = 61;
 }
 
 message TerminalSnapshot {

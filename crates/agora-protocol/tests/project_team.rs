@@ -99,3 +99,56 @@ fn team_envelopes_keep_versions_run_ids_and_the_review_link() {
     assert_eq!(snapshot.agents[2].agent_id, "node-old/agent-2");
     assert_eq!(snapshot.tasks[1].reviews.as_deref(), Some("task-1"));
 }
+
+#[test]
+fn the_supplement_carries_identity_and_preserves_a_nonzero_empty_team() {
+    let pool = DescriptorPool::decode(FILE_DESCRIPTOR_SET).expect("descriptor set");
+    macro_rules! transfer {
+        ($name:literal, $case:literal) => {
+            check(
+                &pool,
+                concat!("agora.v1.", $name),
+                include_str!(concat!(
+                    "../../../schema/fixtures/team-transfer/agora.v1.",
+                    $name,
+                    ".",
+                    $case,
+                    ".json"
+                )),
+                include_bytes!(concat!(
+                    "../../../schema/fixtures/team-transfer/agora.v1.",
+                    $name,
+                    ".",
+                    $case,
+                    ".bin"
+                )),
+            )
+        };
+    }
+
+    let start: v1::AgentStarted = transfer!("AgentStarted", "resumed");
+    let snapshot: v1::Snapshot = transfer!("Snapshot", "owner");
+    let agent = &snapshot.agents[0];
+    assert_eq!(agent.first_run_id, start.first_run_id);
+    assert_eq!(agent.run_id, start.run_id);
+    assert_ne!(agent.first_run_id, agent.run_id);
+    assert!(snapshot.team.is_empty());
+    assert_eq!(agent.team_role(), v1::TeamRole::Unspecified);
+
+    let result: v1::BoardJoinV2Result = transfer!("BoardJoinV2Result", "team");
+    assert_eq!(result.tasks[1].reviews.as_deref(), Some("task-1"));
+    let team = result.team.expect("frozen team");
+    assert_eq!(team.team_version, 9);
+    assert!(team.members.is_empty());
+
+    let old = v1::CommandOk::decode(
+        include_bytes!("../../../schema/fixtures/board-join-v2/agora.v1.CommandOk.prepared.bin")
+            .as_slice(),
+    )
+    .expect("legacy board join");
+    let Some(v1::command_ok::Result::BoardJoinV2(old)) = old.result else {
+        panic!("missing legacy board join result");
+    };
+    assert!(old.team.is_none());
+    assert!(old.tasks.iter().all(|task| task.reviews.is_none()));
+}

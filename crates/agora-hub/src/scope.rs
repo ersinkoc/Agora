@@ -51,10 +51,16 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// scoped windows) gets it empty. `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
-        Some(Body::AgentStarted(s)) if !owner_window && !s.account_id.is_empty() => {
+        Some(Body::AgentStarted(s))
+            if !s.first_run_id.is_empty() || (!owner_window && !s.account_id.is_empty()) =>
+        {
             let mut shown = ev.clone();
             if let Some(Body::AgentStarted(s)) = &mut shown.body {
-                s.account_id.clear();
+                // ADR-0155: the ledger identity is projected through the owner's snapshot, never event payloads.
+                s.first_run_id.clear();
+                if !owner_window {
+                    s.account_id.clear();
+                }
             }
             Some(shown)
         }
@@ -843,6 +849,7 @@ mod tests {
         ev(
             node,
             Body::AgentStarted(v1::AgentStarted {
+                first_run_id: Vec::new(),
                 account_id: String::new(),
                 confinement: String::new(),
                 confinement_on_restart: String::new(),

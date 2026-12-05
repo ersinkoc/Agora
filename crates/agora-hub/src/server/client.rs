@@ -384,6 +384,7 @@ fn fitted_window_snapshot(
                 session_id: a.session_id.clone(),
                 running: a.running,
                 team_role: v1::TeamRole::Unspecified as i32,
+                first_run_id: Vec::new(),
                 run_id: if a.running {
                     a.run_id.map_or_else(Vec::new, |run| run.to_vec())
                 } else {

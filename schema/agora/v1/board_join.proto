@@ -3,6 +3,7 @@ syntax = "proto3";
 package agora.v1;
 
 import "agora/v1/events.proto";
+import "agora/v1/team.proto";
 
 // ADR-0125 Amendment A. Hub-to-node only, on a negotiated, authenticated link.
 // The destination authority comes from the connection, not the command body.
@@ -18,6 +19,7 @@ message BoardJoinV2Result {
   uint64 board_revision = 4;
   repeated BoardJoinTaskV2 tasks = 5;
   repeated BoardJoinLeaseBatch leases = 6;
+  ProjectTeam team = 7; // ADR-0155: the durable team at this transfer's frozen version.
 }
 
 enum BoardJoinTaskState {
@@ -45,6 +47,7 @@ message BoardJoinTaskV2 {
   repeated string report_refs = 12;
   TaskAnchor anchor = 13;
   TaskFields fields = 14; // ADR-0148: agent metadata, absent on older nodes.
+  optional string reviews = 15; // ADR-0155: the reviewed task's source-local ID.
 }
 
 // All paths in a live grant transfer together or none of them do.

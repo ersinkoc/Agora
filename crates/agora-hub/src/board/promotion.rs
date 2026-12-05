@@ -191,6 +191,9 @@ impl Boards {
         if snapshot.source_node_id != source
             || snapshot.project_id != project
             || snapshot.board_revision == 0
+            // ADR-0155: refuse a transfer carrying Team state until the writer can install it.
+            || snapshot.team.is_some()
+            || snapshot.tasks.iter().any(|row| row.reviews.is_some())
             || snapshot.tasks.len() > MAX_JOIN_TASKS
             || snapshot
                 .leases
@@ -389,6 +392,45 @@ mod tests {
     use super::*;
     use agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS;
     use agora_protocol::v1::{board_edit::Edit, BoardTaskArchive};
+
+    #[test]
+    fn schema_only_promotion_refuses_team_and_review_links() {
+        let boards = Boards::new();
+        let view = View::default();
+        let mut snapshot = BoardJoinV2Result {
+            source_node_id: "one".into(),
+            project_id: "p".into(),
+            board_revision: 1,
+            tasks: (1..=2)
+                .map(|id| BoardJoinTaskV2 {
+                    task_id: format!("t-{id}"),
+                    title: "fixture".into(),
+                    state: BoardJoinTaskState::Open as i32,
+                    ..Default::default()
+                })
+                .collect(),
+            team: Some(agora_protocol::v1::ProjectTeam {
+                team_version: 1,
+                project_id: "p".into(),
+                local_board_node_id: "one".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .is_none());
+        snapshot.team = None;
+        snapshot.tasks[1].reviews = Some("t-1".into());
+        assert!(boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .is_none());
+        snapshot.tasks[1].reviews = None;
+        let accepted = boards
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .unwrap();
+        assert_eq!(accepted.task_ids.len(), 2);
+    }
 
     #[test]
     fn archiving_a_done_task_makes_room_for_one_more_promoted_task() {

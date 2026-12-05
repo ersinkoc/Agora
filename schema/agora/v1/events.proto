@@ -335,6 +335,8 @@ message AgentStarted {
   // agent's ordinary configuration or an older node. The hub sends it only to owner windows (members, viewers and scoped windows get it
   // empty); a window shows the account's label from `AgentAccounts`.
   string account_id = 39;
+  // ADR-0155: the node ledger's proven immutable 16-byte first run. Empty when unproven or from an older node.
+  bytes first_run_id = 40;
 }
 
 message AgentStateChanged {
