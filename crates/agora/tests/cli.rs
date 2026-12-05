@@ -871,8 +871,12 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
     let (base_code, base_out, _) = cli(&s, &["doctor"]);
     assert!(!base_out.contains("agent keeper"), "{base_out}");
 
-    // A stand-in for the old holder: a process of ours that only sleeps. Nothing listens on a socket for it.
-    let mut fake = Command::new("sleep").arg("600").spawn().unwrap();
+    // The stand-in waits on the pipe held by this test. Nothing listens on a socket for it.
+    let mut fake = Command::new(fake_agent())
+        .arg("--acp")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
     let start = agora_platform::process_start_time(fake.id()).unwrap();
     std::fs::create_dir_all(s.home.join("run")).unwrap();
     let note = s.home.join("run/hold.link");
@@ -894,7 +898,7 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
     assert!(out.contains("2 agents now"), "{out}");
     // Read only: no socket was made or used, and the holder still runs.
     assert!(!s.home.join("run/hold.sock").exists());
-    assert!(agora_platform::process_start_time(fake.id()).is_some());
+    assert!(fake.try_wait().unwrap().is_none());
 
     // A version 2 holder: nothing.
     std::fs::write(&note, format!("2 {} {start}\n", fake.id())).unwrap();
@@ -903,8 +907,8 @@ fn doctor_notes_a_holder_that_speaks_only_link_version_1() {
 
     // Version 1 but the holder has ended: nothing.
     std::fs::write(&note, format!("1 {} {start}\n", fake.id())).unwrap();
-    let _ = fake.kill();
-    let _ = fake.wait();
+    drop(fake.stdin.take());
+    assert!(fake.wait().unwrap().success());
     let (_, out, _) = cli(&s, &["doctor"]);
     assert!(!out.contains("agent keeper"), "{out}");
     let _ = std::fs::remove_dir_all(&s.home);
