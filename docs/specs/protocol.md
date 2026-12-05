@@ -2828,7 +2828,8 @@ folded (ADR-0115) and only the folded project's saved board is recovered. The co
 for a board that reads, or a project with no saved board, it is `board.recover_not_needed` (`project_id`).
 
 - `STATUS` (3): the kept record's `total_bytes` and `sha256` (lowercase hex), no `chunk`. Read only and not audited; the owner's
-  window asks it when it opens a shared project's Board panel, and offers the recovery only for an answer with a record.
+  window asks it when it opens the Board panel of any board the hub keeps (one no node writes), and offers the recovery only for an
+  answer with a record.
 - `EXPORT` (1): at most 512 KiB of the record from `offset` as `chunk`, with the whole record's length and hash, and `next_offset`
   (0 when the chunk ends it); an `offset` beyond the record is `protocol.invalid_message` (`field` `offset`). The bytes are read as
   kept and never parsed. The first chunk is audited `BoardRecoverExport[project=…,bytes=…]` with its outcome, and is not given when
