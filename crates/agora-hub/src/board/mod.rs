@@ -1205,6 +1205,9 @@ impl Boards {
                 summary: t["summary"].as_str().map(str::to_string),
                 review,
                 fields,
+                reviews: None,
+                holders: Default::default(),
+                authors: Default::default(),
             });
         }
         let Some(next) = v["next"].as_u64() else {

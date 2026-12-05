@@ -26,7 +26,7 @@ pub(super) fn github_report_reply(
     let (project, local_review) = {
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
         let project = &mesh.agent_info(conn.agent())?.project;
-        (project.clone(), mesh.review_enabled(project))
+        (project.clone(), mesh.durable_board(project))
     };
     let unavailable = || {
         tool_reply(
@@ -98,7 +98,7 @@ pub(super) fn board_reply(
     let (project, limits) = {
         let m = mesh.lock().unwrap_or_else(|e| e.into_inner());
         let project = &m.agent_info(conn.agent())?.project;
-        if m.review_enabled(project) {
+        if m.durable_board(project) {
             return None;
         }
         (project.clone(), m.limits())
@@ -341,7 +341,7 @@ pub(super) fn take_next_reply(
         let Some(info) = mesh.agent_info(&agent) else {
             return Some(off("unknown_run"));
         };
-        if mesh.review_enabled(&info.project) {
+        if mesh.durable_board(&info.project) {
             return Some(off("not_shared"));
         }
         info.project.clone()
@@ -544,7 +544,7 @@ pub(super) fn hub_status(
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
         projects
             .iter()
-            .map(|project| mesh.review_enabled(project).then_some(None))
+            .map(|project| mesh.durable_board(project).then_some(None))
             .collect()
     };
     let Some(link) = remote.lock().unwrap_or_else(|e| e.into_inner()).clone() else {

@@ -1,0 +1,1 @@
+Coordinate the project's work. Check the board and who is available, clarify the next deliverables, and keep the owner informed of decisions and blockers. Use the board actions available to your current run. Ask the owner for decisions that require their approval.

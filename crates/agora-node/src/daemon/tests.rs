@@ -212,6 +212,66 @@ mod announce_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// ADR-0155 (supplement, field 40): a fresh agent's first `AgentStarted` says its first run; a restart with a new run repeats it
+    /// unchanged, and so does a re-statement. A process taken up without a ledger entry has no proven first run, and a start the
+    /// ledger cannot see (no ledger) says none either.
+    #[test]
+    fn agent_started_says_the_first_run_the_ledger_kept() {
+        let s = sink("first-run");
+        let first = |b: &Body, id: &str| match b {
+            Body::AgentStarted(a) if a.agent_id == id => {
+                Some((a.run_id.clone(), a.first_run_id.clone()))
+            }
+            _ => None,
+        };
+        let start = |s: &EventSink, id: &str, run: u8| {
+            let mark = s.next_seq() - 1;
+            s.agent_started_with(
+                &AgentId::new(id),
+                "p",
+                "n1",
+                "/wt/a",
+                "probe",
+                "",
+                &crate::launch_options::LaunchChoice::default(),
+                Some([run; 16]),
+                None,
+            );
+            said(s, mark).iter().find_map(|b| first(b, id)).unwrap()
+        };
+        assert_eq!(
+            start(&s, "agent-1", 1),
+            (vec![1; 16], Vec::new()),
+            "no ledger: none"
+        );
+        let ledger = Arc::new(crate::ledger::Ledger::in_memory());
+        s.set_ledger(Arc::clone(&ledger));
+        assert_eq!(start(&s, "agent-2", 2), (vec![2; 16], vec![2; 16]));
+        assert_eq!(
+            start(&s, "agent-2", 3),
+            (vec![3; 16], vec![2; 16]),
+            "a restart keeps it"
+        );
+        let mut up = view("agent-2", true, false);
+        up.run_id = Some([3; 16]);
+        let mark = s.next_seq() - 1;
+        s.announce_present(&[up], &[], Announce::Present);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| first(b, "agent-2")),
+            Some((vec![3; 16], vec![2; 16])),
+            "a re-statement keeps it"
+        );
+        let mut held = view("held", true, false);
+        held.run_id = Some([4; 16]);
+        let mark = s.next_seq() - 1;
+        s.agent_taken_up(&held, None);
+        assert_eq!(
+            said(&s, mark).iter().find_map(|b| first(b, "held")),
+            Some((vec![4; 16], Vec::new())),
+            "a take-up without an entry proves no first run"
+        );
+    }
+
     fn view(id: &str, running: bool, terminal: bool) -> AgentView {
         AgentView {
             launch_settings: Vec::new(),

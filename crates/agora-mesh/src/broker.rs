@@ -14,10 +14,12 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 pub(crate) mod fields;
+pub mod team;
 pub use fields::{
     backlog_order, redact_agent_task_fields, transferred_task_fields, valid_agent_task_fields,
     MAX_SHARED_ACTIVE_TASKS,
 };
+pub use team::{Holders, ProvenRun, TeamRefusal, MAX_TASK_HOLDERS};
 
 use agora_core::lease::{fold_path, normalize_acquire_path};
 use agora_core::{AgentId, LeaseError, LeaseTable, Task, TaskId, TaskState};
@@ -228,6 +230,11 @@ pub enum MeshError {
     LeaseUnknown(String),
     /// The node has not reserved message ids it may hand out yet (#965): a message now could repeat an id an earlier run used.
     IdsUnreserved,
+    /// ADR-0155 decision 5: the agent held `reviews`, the task that `task` reviews.
+    ReviewerIsAuthor {
+        task: String,
+        reviews: String,
+    },
 }
 
 impl MeshError {
@@ -303,6 +310,9 @@ impl MeshError {
                 Error::new(ErrorCode::LeaseNotFound).with("lease_id", l.as_str())
             }
             Self::IdsUnreserved => Error::new(ErrorCode::MeshUnavailable),
+            Self::ReviewerIsAuthor { task, reviews } => Error::new(ErrorCode::TaskReviewerIsAuthor)
+                .with("task_id", task.as_str())
+                .with("reviews", reviews.as_str()),
         }
     }
 }
@@ -382,6 +392,12 @@ pub struct TaskEntry {
     pub summary: Option<String>,
     pub review: Option<ReviewReport>,
     pub fields: Option<TaskFields>,
+    /// ADR-0155: the task this one reviews, on the same board.
+    pub reviews: Option<TaskId>,
+    /// ADR-0155: every agent that held this task.
+    pub holders: Holders,
+    /// ADR-0155: for a review task, the reviewed task's holders when the link was made (they stay refused once it is gone).
+    pub authors: Holders,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -390,6 +406,15 @@ pub enum TaskStatus {
     Claimed,
     Review,
     Done,
+}
+
+/// What a new task is tied to besides its dependencies.
+#[derive(Default)]
+pub(crate) struct TaskLinks<'a> {
+    pub parent_task_id: Option<TaskId>,
+    pub fields: Option<TaskFields>,
+    /// ADR-0155: the task it reviews.
+    pub reviews: Option<&'a str>,
 }
 
 #[derive(Clone)]
@@ -403,6 +428,9 @@ struct TaskRec {
     summary: Option<String>,
     review: Option<ReviewReport>,
     fields: Option<TaskFields>,
+    reviews: Option<TaskId>,
+    holders: Holders,
+    authors: Holders,
 }
 
 impl TaskRec {
@@ -480,6 +508,8 @@ pub struct Mesh {
     task_revision: u64,
     retained_claims: BTreeMap<TaskId, AgentId>,
     review_projects: BTreeSet<String>,
+    /// ADR-0155: projects whose board this broker writes durably without Review (adopted for their team).
+    durable_projects: BTreeSet<String>,
     leases: BTreeMap<String, LeaseTable>,
     batches: BTreeMap<String, LeaseBatch>,
     pinned_shared_board: bool,
@@ -499,6 +529,8 @@ pub struct Mesh {
     read_marks: BTreeMap<AgentId, ReadMark>,
     /// ADR-0147: how many `inbox_wait` calls each agent has waiting now (its connections say so).
     inbox_waits: BTreeMap<AgentId, u32>,
+    /// ADR-0155: each project's team, written where its board is.
+    teams: team::Teams,
 }
 
 impl Mesh {
@@ -516,6 +548,7 @@ impl Mesh {
             task_revision: 0,
             retained_claims: BTreeMap::new(),
             review_projects: BTreeSet::new(),
+            durable_projects: BTreeSet::new(),
             leases: BTreeMap::new(),
             batches: BTreeMap::new(),
             pinned_shared_board: false,
@@ -529,6 +562,7 @@ impl Mesh {
             sent_remote: VecDeque::new(),
             read_marks: BTreeMap::new(),
             inbox_waits: BTreeMap::new(),
+            teams: team::Teams::new(),
         }
     }
 
@@ -1021,6 +1055,7 @@ impl Mesh {
     /// disappear only once the node has committed the hub's acceptance.
     pub fn retire_review_board(&mut self, project: &str) {
         self.review_projects.remove(project);
+        self.durable_projects.remove(project);
         self.tasks.retain(|_, row| row.project != project);
         self.retained_claims
             .retain(|id, _| self.tasks.contains_key(id));
@@ -1739,6 +1774,9 @@ impl Mesh {
             summary: t.summary.clone(),
             review: t.review.clone(),
             fields: t.fields.clone(),
+            reviews: t.reviews.clone(),
+            holders: t.holders.clone(),
+            authors: t.authors.clone(),
         }
     }
 
@@ -1749,7 +1787,24 @@ impl Mesh {
         detail: &str,
         depends_on: &[String],
     ) -> Result<TaskId, MeshError> {
-        self.create_task(by, title, detail, depends_on, None, None)
+        self.create_task(by, title, detail, depends_on, TaskLinks::default())
+    }
+
+    /// ADR-0155: `task_create` with `reviews`, the task this one reviews (on the caller's board). The reviewed task's holders can never
+    /// take it.
+    pub fn task_create_reviewing(
+        &mut self,
+        by: &AgentId,
+        title: &str,
+        detail: &str,
+        depends_on: &[String],
+        reviews: &str,
+    ) -> Result<TaskId, MeshError> {
+        let links = TaskLinks {
+            reviews: Some(reviews),
+            ..TaskLinks::default()
+        };
+        self.create_task(by, title, detail, depends_on, links)
     }
 
     pub fn task_create_subtask(
@@ -1765,8 +1820,10 @@ impl Mesh {
             title,
             detail,
             depends_on,
-            Some(TaskId::new(parent)),
-            None,
+            TaskLinks {
+                parent_task_id: Some(TaskId::new(parent)),
+                ..TaskLinks::default()
+            },
         )
     }
 
@@ -1776,10 +1833,21 @@ impl Mesh {
         title: &str,
         detail: &str,
         depends_on: &[String],
-        parent_task_id: Option<TaskId>,
-        fields: Option<TaskFields>,
+        links: TaskLinks<'_>,
     ) -> Result<TaskId, MeshError> {
+        let TaskLinks {
+            parent_task_id,
+            fields,
+            reviews,
+        } = links;
         let project = self.caller(by)?.project.clone();
+        let (reviews, authors) = match reviews {
+            Some(r) => {
+                let (tid, held) = self.review_link(&project, r)?;
+                (Some(tid), held)
+            }
+            None => (None, Holders::default()),
+        };
         if let Some(parent) = &parent_task_id {
             if !self.review_enabled(&project) {
                 return Err(MeshError::SubtasksUnavailable(project));
@@ -1826,6 +1894,9 @@ impl Mesh {
                 summary: None,
                 review: None,
                 fields,
+                reviews,
+                holders: Holders::default(),
+                authors,
             },
         );
         Ok(id)
@@ -1924,6 +1995,7 @@ impl Mesh {
         candidate.id_ceiling = self.id_ceiling;
         candidate.task_revision = self.task_revision;
         candidate.review_projects = self.review_projects.clone();
+        candidate.durable_projects = self.durable_projects.clone();
         candidate.tasks = self
             .tasks
             .iter()
@@ -2028,6 +2100,11 @@ impl Mesh {
         self.next = self.next.max(next);
         for e in tasks {
             let mut task = Task::new(e.id.clone(), e.title.clone());
+            // An owner a store kept is a holder, whatever the store says of holders (fail closed for an older store).
+            let mut holders = e.holders.clone();
+            if let Some(owner) = &e.owner {
+                holders.note(owner);
+            }
             if let Some(owner) = &e.owner {
                 let _ = task.claim(owner);
                 match e.status {
@@ -2052,6 +2129,9 @@ impl Mesh {
                     summary: e.summary.clone(),
                     review: e.review.clone(),
                     fields: e.fields.clone(),
+                    reviews: e.reviews.clone(),
+                    holders,
+                    authors: e.authors.clone(),
                 },
             );
         }
@@ -2162,19 +2242,29 @@ impl Mesh {
             };
             (rec.project.clone(), self.deps_done(id, rec).is_ok())
         };
-        let target_is_live = self.agents.get(to).is_some_and(|a| a.project == project);
+        let target_is_live = self.agents.get(to).is_some_and(|a| a.project == project)
+            && self
+                .tasks
+                .get(&tid)
+                .is_some_and(|rec| self.may_review(rec, id, to).is_ok());
         let Some(rec) = self.tasks.get_mut(&tid) else {
             return false;
         };
         let changed = match rec.task.state() {
             TaskState::Claimed(owner) if owner == from => {
                 let _ = rec.task.release(from);
-                if target_is_live && deps_done {
-                    let _ = rec.task.claim(to);
+                if target_is_live && deps_done && rec.task.claim(to).is_ok() {
+                    rec.holders.note(to);
                 }
                 true
             }
-            TaskState::Open if target_is_live && deps_done => rec.task.claim(to).is_ok(),
+            TaskState::Open if target_is_live && deps_done => {
+                let claimed = rec.task.claim(to).is_ok();
+                if claimed {
+                    rec.holders.note(to);
+                }
+                claimed
+            }
             _ => false,
         };
         if changed {
@@ -2266,6 +2356,7 @@ impl Mesh {
         if !matches!(rec.task.state(), TaskState::Open) {
             return Err(MeshError::TaskNotOpen(id.to_owned()));
         }
+        self.may_review(rec, id, by)?;
         Ok(tid)
     }
 
@@ -2283,6 +2374,7 @@ impl Mesh {
         rec.task
             .claim(by)
             .map_err(|_| MeshError::TaskNotOpen(id.to_string()))?;
+        rec.holders.note(by);
         self.task_changed(&tid);
         Ok(())
     }
@@ -2345,6 +2437,17 @@ impl Mesh {
     /// Whether this broker is the Review writer for the project.
     pub fn review_enabled(&self, project: &str) -> bool {
         self.review_projects.contains(project)
+    }
+
+    /// ADR-0155: the node's durable board writes the project although its Review is off (it was adopted for its team).
+    pub fn enable_durable_board(&mut self, project: &str) {
+        self.durable_projects.insert(project.to_owned());
+    }
+
+    /// Whether this broker's durable board writes the project: with Review (ADR-0125 Amendment A) or without it (ADR-0155). Where its
+    /// tasks are written and routed is this, never Review alone.
+    pub fn durable_board(&self, project: &str) -> bool {
+        self.review_projects.contains(project) || self.durable_projects.contains(project)
     }
 
     pub fn task_complete_with_refs(
@@ -2768,6 +2871,8 @@ impl Mesh {
                 {
                     return Err(MeshError::RecipientUnknown(to.to_string()));
                 }
+                // ADR-0155 decision 5: a review task never goes to an author of the task it reviews.
+                self.may_review(rec, id, &target)?;
                 Some(tid)
             }
             None => None,
@@ -2777,7 +2882,9 @@ impl Mesh {
         if let Some(tid) = &tid {
             if let Some(rec) = self.tasks.get_mut(tid) {
                 let _ = rec.task.release(from);
-                let _ = rec.task.claim(&target);
+                if rec.task.claim(&target).is_ok() {
+                    rec.holders.note(&target);
+                }
             }
             self.task_changed(tid);
         }

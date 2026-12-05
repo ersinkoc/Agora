@@ -15,12 +15,26 @@ use prost::Message;
 use serde::{Deserialize, Serialize};
 
 mod promotion;
+mod teams;
 use promotion::Transfer;
+#[cfg(test)]
+use teams::TeamWrite;
+use teams::{StoredHolders, StoredTeam};
 
 const FILE: &str = "local-task-boards.json";
 const VERSION: u32 = 1;
+/// ADR-0155: the store's version once it holds anything an older node could not keep: a project adopted for its team without Review
+/// (`review_off`), a team, or a card's review provenance (the task it reviews, the agents that held it). An older node refuses to open
+/// it (it reads only [`VERSION`]) instead of turning Review on, dropping a team or forgetting who held a card; it sets the store aside,
+/// and a release that reads it takes it back. With the team writer on, every write is at this version; a store holding none of them
+/// written with it off stays at [`VERSION`].
+const VERSION_2: u32 = 2;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
+/// ADR-0155: the team writer is on, so a card's review provenance is kept on disk. Off, as long as the node does not offer `team.v1`:
+/// the store stays at [`VERSION`] for a board that is only Review, so going back to an older release never sets one aside for a feature
+/// nobody could use yet. It turns on with `team.v1`.
+pub(super) const TEAM_WRITER: bool = false;
 
 /// Kept under the broker lock for a transaction. The writer freezes after an
 /// uncertain disk write so a later command cannot overwrite that outcome.
@@ -40,6 +54,12 @@ pub(super) struct LocalBoards {
     transfer_reserve: usize,
     transfer_states: BTreeMap<String, (LocalTaskBoardState, u64)>,
     dirty_projects: BTreeSet<String>,
+    /// ADR-0155: projects this board writes because their team needed a durable writer, whose Review stays as it was (off).
+    review_off: BTreeSet<String>,
+    /// ADR-0155: the teams of this board's projects, as last written.
+    teams: BTreeMap<String, agora_core::team::TeamState>,
+    /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
+    team_writer: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -53,6 +73,12 @@ struct Stored {
     tasks: Vec<Row>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     transfers: Vec<Transfer>,
+    /// ADR-0155: written only at [`VERSION_2`].
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    review_off: BTreeSet<String>,
+    /// ADR-0155: written only at [`VERSION_2`]; a team's project is one of `projects`, never a Promoted one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    teams: Vec<StoredTeam>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -84,6 +110,14 @@ struct Row {
     assignment_revision: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fields: Option<Vec<u8>>,
+    /// ADR-0155 (written only at [`VERSION_2`]): the task this one reviews, the agents that ever held this one, and for a review task
+    /// the reviewed task's holders when the link was made.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviews: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holders: Option<StoredHolders>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    authors: Option<StoredHolders>,
 }
 
 pub(super) enum AnchorEdit {
@@ -223,7 +257,15 @@ impl Row {
             fields: task.fields.map(|fields| fields.encode_to_vec()),
             anchor: None,
             assignment_revision: None,
+            reviews: task.reviews.map(|id| id.as_str().into()),
+            holders: StoredHolders::from_holders(&task.holders),
+            authors: StoredHolders::from_holders(&task.authors),
         }
+    }
+
+    /// Whether the row says what only a [`VERSION_2`] store keeps.
+    fn has_provenance(&self) -> bool {
+        self.reviews.is_some() || self.holders.is_some() || self.authors.is_some()
     }
 
     fn into_entry(self) -> io::Result<TaskEntry> {
@@ -286,6 +328,17 @@ impl Row {
             summary: self.summary,
             review: report,
             fields,
+            reviews: self.reviews.map(TaskId::new),
+            holders: self
+                .holders
+                .map(StoredHolders::into_holders)
+                .unwrap_or(Some(Default::default()))
+                .ok_or_else(invalid)?,
+            authors: self
+                .authors
+                .map(StoredHolders::into_holders)
+                .unwrap_or(Some(Default::default()))
+                .ok_or_else(invalid)?,
         })
     }
 }
@@ -297,11 +350,49 @@ impl LocalBoards {
         configured: &BTreeSet<String>,
         mesh: &mut Mesh,
     ) -> io::Result<Option<Self>> {
+        Self::open_with(dir, node, configured, mesh, TEAM_WRITER)
+    }
+
+    /// [`Self::open`] with the team writer on or off.
+    fn open_with(
+        dir: &Path,
+        node: &str,
+        configured: &BTreeSet<String>,
+        mesh: &mut Mesh,
+        team_writer: bool,
+    ) -> io::Result<Option<Self>> {
         let path = dir.join(FILE);
-        let mut boards = Self {
+        let aside = path.with_extension("json.corrupt");
+        let missing =
+            matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound);
+        if missing && aside.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            // ADR-0155: an older node sets aside a store it cannot read (a newer version) and then writes no board. Back on a release
+            // that reads it, the store is taken back as it was; one that still cannot be read stays aside, and no board is written.
+            std::fs::rename(&aside, &path)?;
+            let mut candidate = mesh.clone();
+            return match Self::open_present(dir, node, configured, &mut candidate, team_writer) {
+                Ok(boards) => {
+                    *mesh = candidate;
+                    Ok(boards)
+                }
+                Err(e) => {
+                    std::fs::rename(&path, &aside)?;
+                    if e.kind() == io::ErrorKind::InvalidData {
+                        Ok(None)
+                    } else {
+                        Err(e)
+                    }
+                }
+            };
+        }
+        Self::open_present(dir, node, configured, mesh, team_writer)
+    }
+
+    fn empty(path: PathBuf, node: &str, projects: BTreeSet<String>) -> Self {
+        Self {
             path,
             node: node.into(),
-            projects: configured.clone(),
+            projects,
             revision: 0,
             failed: false,
             committed: None,
@@ -314,14 +405,57 @@ impl LocalBoards {
             transfer_reserve: 0,
             transfer_states: BTreeMap::new(),
             dirty_projects: BTreeSet::new(),
-        };
+            review_off: BTreeSet::new(),
+            teams: BTreeMap::new(),
+            team_writer: TEAM_WRITER,
+        }
+    }
+
+    /// ADR-0155: the first project adopted for its team on a node that has no board starts one, empty and unwritten until the
+    /// adoption commits. Never over a store that exists, nor over one an older node set aside (it is taken back at the next start).
+    pub(super) fn start_empty(dir: &Path, node: &str) -> io::Result<Self> {
+        let path = dir.join(FILE);
+        for taken in [&path, &path.with_extension("json.corrupt")] {
+            match taken.symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Self::empty(path, node, BTreeSet::new()))
+    }
+
+    fn open_present(
+        dir: &Path,
+        node: &str,
+        configured: &BTreeSet<String>,
+        mesh: &mut Mesh,
+        team_writer: bool,
+    ) -> io::Result<Option<Self>> {
+        let mut boards = Self::empty(dir.join(FILE), node, configured.clone());
+        boards.team_writer = team_writer;
         match agora_platform::read_small_regular_file_no_follow(&boards.path, MAX_BYTES) {
             Ok(bytes) => {
                 let stored: Stored = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-                if stored.version != VERSION || stored.node != node || stored.revision == 0 {
+                let version_ok = match stored.version {
+                    VERSION => {
+                        stored.review_off.is_empty()
+                            && stored.teams.is_empty()
+                            && !stored.tasks.iter().any(Row::has_provenance)
+                    }
+                    VERSION_2 => stored.review_off.is_subset(&stored.projects),
+                    _ => false,
+                };
+                if !version_ok || stored.node != node || stored.revision == 0 {
                     return Err(invalid());
                 }
-                let tasks = Self::validated_tasks(
+                boards.teams = teams::restore(stored.teams.clone())?;
+                if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
+                    return Err(invalid());
+                }
+                // A project the owner turned Review on for since is a Review board again.
+                boards.review_off = stored.review_off.difference(configured).cloned().collect();
+                let mut tasks = Self::validated_tasks(
                     stored.next,
                     &stored.projects,
                     stored.tasks.clone(),
@@ -329,6 +463,13 @@ impl LocalBoards {
                     stored.revision,
                     mesh.limits(),
                 )?;
+                // ADR-0155: a store written before the team writer was on does not say who held its cards. Once it is on, every such card
+                // counts as held by every agent, so none may review it (fail closed, once: the next write keeps it so).
+                if team_writer && stored.version == VERSION {
+                    for task in &mut tasks {
+                        task.holders = agora_mesh::broker::Holders::new([], true);
+                    }
+                }
                 boards.committed_rows = stored
                     .tasks
                     .into_iter()
@@ -338,7 +479,18 @@ impl LocalBoards {
                 boards.revision = stored.revision;
                 boards.projects.extend(stored.projects);
                 boards.restore_transfers(stored.transfers, mesh)?;
+                // A team is written where its board is: a project handed over has none here.
+                if boards
+                    .teams
+                    .keys()
+                    .any(|p| boards.board_state(p) == LocalTaskBoardState::Promoted)
+                {
+                    return Err(invalid());
+                }
                 mesh.import_tasks(stored.next, &tasks);
+                for (project, team) in &boards.teams {
+                    mesh.install_team(project, team.clone());
+                }
             }
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound
@@ -351,7 +503,12 @@ impl LocalBoards {
             Err(e) => return Err(e),
         }
         for project in &boards.projects {
-            if boards.board_state(project) != LocalTaskBoardState::Promoted {
+            if boards.board_state(project) == LocalTaskBoardState::Promoted {
+                continue;
+            }
+            if boards.review_off.contains(project) {
+                mesh.enable_durable_board(project);
+            } else {
                 mesh.enable_review(project);
             }
         }
@@ -524,13 +681,15 @@ impl LocalBoards {
                 .len();
         }
         let header = Stored {
-            version: VERSION,
+            version: VERSION_2,
             node: self.node.clone(),
             revision: self.revision.saturating_add(1),
             next,
             projects: self.projects.clone(),
             tasks: Vec::new(),
             transfers: Vec::new(),
+            review_off: self.review_off.clone(),
+            teams: teams::store(&self.teams),
         };
         let empty = serde_json::to_vec(&header).map_err(unavailable)?.len();
         // The header includes the two brackets delimiting the empty rows.
@@ -545,6 +704,11 @@ impl LocalBoards {
 
     fn row_with_anchor(&self, task: TaskEntry, edit: Option<&AnchorEdit>) -> Row {
         let mut row = Row::from_entry(task);
+        if !self.team_writer {
+            row.reviews = None;
+            row.holders = None;
+            row.authors = None;
+        }
         let before = self.committed_rows.get(&row.id);
         if let Some(before) = before {
             let same_assignment = row.owner == before.owner && row.state == before.state;
@@ -731,6 +895,122 @@ impl LocalBoards {
         self.failed = !unchanged;
     }
 
+    fn store_version(&self, rows: &[Row]) -> u32 {
+        // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
+        // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
+        if self.team_writer
+            || !self.review_off.is_empty()
+            || !self.teams.is_empty()
+            || rows.iter().any(Row::has_provenance)
+        {
+            VERSION_2
+        } else {
+            VERSION
+        }
+    }
+
+    /// ADR-0155 decision 8: a one-machine project whose team needs a durable writer gets this board, with its tasks as the broker has
+    /// them (rows and owners kept) and its Review left as it was (off). Committed before it counts: on a failed write the project stays
+    /// with the broker alone, as before, and nothing about it changes. A project already on this board (Review, Promoted) or on the
+    /// hub's (`shared`, asked under the mesh lock, where a legacy join decides too) is refused, never answered as adopted.
+    ///
+    /// The durable write runs outside the mesh lock: the project's rows are snapshot, written, and the board takes over only if the
+    /// broker still has the same rows. A few rounds of agents changing them meanwhile end in one round that holds the lock.
+    // ADR-0155 (t-2125): the team writer calls it in the next step.
+    #[allow(dead_code)]
+    pub(super) fn adopt_without_review(
+        &mut self,
+        project: &str,
+        mesh: &Mutex<Mesh>,
+        shared: impl Fn() -> bool,
+    ) -> io::Result<()> {
+        const ROUNDS: usize = 3;
+        if self.projects.contains(project) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if self.failed {
+            return Err(io::Error::other("local board is frozen"));
+        }
+        for round in 0..=ROUNDS {
+            let last = round == ROUNDS;
+            let active = mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let (snapshot, next) = (active.stage_project_tasks(project), active.next_id());
+            let mut held = Some(active);
+            if shared() {
+                drop(held);
+                return self.withdraw(project, next);
+            }
+            if !last {
+                held = None;
+            }
+            self.projects.insert(project.to_string());
+            self.review_off.insert(project.to_string());
+            if let Err(error) = self.commit_project(project, &snapshot, None) {
+                if round > 0 {
+                    // An earlier round wrote the project: the file must lose it again (or the board freezes).
+                    let _ = self.withdraw(project, snapshot.next_id());
+                } else if !self.failed {
+                    self.projects.remove(project);
+                    self.review_off.remove(project);
+                }
+                return Err(error);
+            }
+            let mut active = match held {
+                Some(active) => active,
+                None => mesh.lock().unwrap_or_else(|e| e.into_inner()),
+            };
+            if shared() {
+                let next = active.next_id();
+                drop(active);
+                return self.withdraw(project, next);
+            }
+            if last
+                || active.stage_project_tasks(project).export_tasks().1 == snapshot.export_tasks().1
+            {
+                active.enable_durable_board(project);
+                self.dirty_projects.insert(project.to_string());
+                self.dirty_rows.extend(
+                    snapshot
+                        .export_tasks()
+                        .1
+                        .into_iter()
+                        .map(|task| task.id.as_str().to_owned()),
+                );
+                return Ok(());
+            }
+        }
+        unreachable!("the last round holds the mesh lock and returns")
+    }
+
+    /// Takes a project written in an adoption that lost back off this board, so the file holds it no longer. A failed write freezes the
+    /// board, as every failed commit does.
+    fn withdraw(&mut self, project: &str, next: u64) -> io::Result<()> {
+        let refused = Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "project is shared",
+        ));
+        if !self.projects.remove(project) {
+            return refused;
+        }
+        self.review_off.remove(project);
+        self.teams.remove(project);
+        let rows: Vec<Row> = self
+            .committed_rows
+            .values()
+            .filter(|row| row.project != project)
+            .cloned()
+            .collect();
+        self.commit_rows(next, rows)?;
+        refused
+    }
+
+    /// Whether `project` is on this board without Review (ADR-0155).
+    // ADR-0155 (t-2125): the team writer calls it in the next step.
+    #[allow(dead_code)]
+    pub(super) fn without_review(&self, project: &str) -> bool {
+        self.review_off.contains(project)
+    }
+
     fn commit(&mut self, mesh: &Mesh) -> io::Result<()> {
         let (next, tasks) = mesh.export_tasks();
         let rows = tasks
@@ -747,20 +1027,23 @@ impl LocalBoards {
         }
         let revision = self.revision.checked_add(1).ok_or_else(invalid)?;
         let stored = Stored {
-            version: VERSION,
+            version: self.store_version(&rows),
             node: self.node.clone(),
             revision,
             next,
             projects: self.projects.clone(),
             tasks: rows,
             transfers: self.transfers.clone(),
+            review_off: self.review_off.clone(),
+            teams: teams::store(&self.teams),
         };
+        let full = || io::Error::new(io::ErrorKind::StorageFull, "local board is full");
         if stored.tasks.len() > MAX_TASKS {
-            return Err(io::Error::other("local board is full"));
+            return Err(full());
         }
         let bytes = serde_json::to_vec(&stored).map_err(io::Error::other)?;
         if (bytes.len() + self.transfer_reserve) as u64 > MAX_BYTES {
-            return Err(io::Error::other("local board is full"));
+            return Err(full());
         }
         let row_sizes: BTreeMap<_, _> = stored
             .tasks
@@ -790,6 +1073,798 @@ impl LocalBoards {
 mod tests {
     use super::*;
     use agora_mesh::broker::AgentInfo;
+    use serde_json::json;
+
+    fn agent_in(id: &str, project: &str) -> AgentInfo {
+        AgentInfo {
+            id: AgentId::new(id),
+            kind: "codex".into(),
+            node: "n".into(),
+            project: project.into(),
+            label: id.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        }
+    }
+
+    /// Adopts with the broker behind a lock, as the server holds it, and no hub share.
+    fn adopt(board: &mut LocalBoards, project: &str, active: &mut Mesh) -> io::Result<()> {
+        adopt_shared(board, project, active, || false)
+    }
+
+    fn adopt_shared(
+        board: &mut LocalBoards,
+        project: &str,
+        active: &mut Mesh,
+        shared: impl Fn() -> bool,
+    ) -> io::Result<()> {
+        let mesh = Mutex::new(std::mem::replace(active, Mesh::new(Limits::default())));
+        let result = board.adopt_without_review(project, &mesh, shared);
+        *active = mesh.into_inner().unwrap();
+        result
+    }
+
+    /// ADR-0155: a project the hub's board writes (a legacy share, decided under the mesh lock) is never adopted. A share that wins
+    /// while the adoption writes takes the project back off the file, so only one board ever writes it.
+    #[test]
+    fn a_shared_project_is_never_adopted_even_when_the_share_wins_during_the_write() {
+        let dir = fresh_dir("adopt-shared");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("b", "q"));
+        active
+            .task_create(&AgentId::new("b"), "on the hub", "", &[])
+            .unwrap();
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let file = dir.join(FILE);
+        let before = std::fs::read(&file).unwrap();
+        let refused = adopt_shared(&mut board, "q", &mut active, || true)
+            .err()
+            .unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(!active.durable_board("q") && !board.projects().any(|p| p == "q"));
+        // Shared only once the rows are written: the next write drops the project again.
+        let asked = std::cell::Cell::new(0);
+        let refused = adopt_shared(&mut board, "q", &mut active, || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        })
+        .err()
+        .unwrap();
+        assert_eq!(
+            (refused.kind(), asked.get()),
+            (io::ErrorKind::AlreadyExists, 2)
+        );
+        assert!(!active.durable_board("q") && !board.projects().any(|p| p == "q"));
+        assert!(!board.failed);
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(stored["projects"], json!(["p"]));
+        assert!(stored.get("review_off").is_none() && stored["tasks"] == json!([]));
+        assert_eq!(stored["version"], 1);
+    }
+
+    /// ADR-0155: agents changing the project's cards while its rows are written outside the mesh lock never leave the file behind the
+    /// broker: the board takes over only once the rows it wrote are the broker's.
+    #[test]
+    fn cards_changed_during_the_adoption_write_are_on_the_board() {
+        let dir = fresh_dir("adopt-race");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("b", "q"));
+        let agent = AgentId::new("b");
+        let task = active.task_create(&agent, "busy", "", &[]).unwrap();
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let mesh = std::sync::Arc::new(Mutex::new(active));
+        let changes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let busy = {
+            let (mesh, changes) = (mesh.clone(), changes.clone());
+            std::thread::spawn(move || loop {
+                let mut active = mesh.lock().unwrap();
+                // From the takeover on, its cards are written through the board, which this test does not do.
+                if active.durable_board("q") {
+                    return;
+                }
+                // A new card each time, so no two moments have the same rows (bounded well under the board's capacity).
+                if changes.load(std::sync::atomic::Ordering::Relaxed) < 2000 {
+                    active.task_create(&agent, "more", "", &[]).unwrap();
+                }
+                changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                drop(active);
+                std::thread::yield_now();
+            })
+        };
+        while changes.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            std::thread::yield_now();
+        }
+        board.adopt_without_review("q", &mesh, || false).unwrap();
+        busy.join().unwrap();
+        let active = mesh.lock().unwrap();
+        let mut live: Vec<String> = active
+            .export_tasks()
+            .1
+            .into_iter()
+            .map(|t| t.id.as_str().to_owned())
+            .collect();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        let mut written: Vec<String> = stored["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap().to_owned())
+            .collect();
+        live.sort();
+        written.sort();
+        assert!(live.iter().any(|id| id == task.as_str()));
+        assert_eq!(written, live);
+    }
+
+    fn fresh_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lb-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    /// ADR-0155: a project adopted for its team keeps its rows and owners and stays without Review, through a restart; only then is the
+    /// store written at version 2, which an older node (reading version 1 only) refuses instead of turning Review on.
+    #[test]
+    fn a_project_adopted_for_its_team_keeps_its_rows_and_stays_without_review() {
+        let dir = fresh_dir("adopt");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("a", "p"));
+        active.register(agent_in("b", "q"));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let file = dir.join(FILE);
+        let v1: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(v1["version"], 1);
+        assert!(v1.get("review_off").is_none());
+        let task = active
+            .task_create(&AgentId::new("b"), "team work", "", &[])
+            .unwrap();
+        active
+            .task_claim(&AgentId::new("b"), task.as_str())
+            .unwrap();
+        assert!(!active.review_enabled("q"));
+        adopt(&mut board, "q", &mut active).unwrap();
+        assert!(
+            board.without_review("q") && !active.review_enabled("q") && active.durable_board("q")
+        );
+        let v2: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            (v2["version"].clone(), v2["review_off"].clone()),
+            (json!(2), json!(["q"]))
+        );
+        // Adopting again is refused, never answered as adopted, and changes nothing; so is a project on the board with Review.
+        let before = std::fs::read(&file).unwrap();
+        for project in ["q", "p"] {
+            let refused = adopt(&mut board, project, &mut active).err().unwrap();
+            assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        assert!(active.review_enabled("p"));
+        drop(board);
+        let mut again = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut again)
+            .unwrap()
+            .unwrap();
+        assert!(board.without_review("q"));
+        assert!(
+            again.review_enabled("p") && !again.review_enabled("q") && again.durable_board("q")
+        );
+        let row = again
+            .export_tasks()
+            .1
+            .into_iter()
+            .find(|t| t.id == task)
+            .unwrap();
+        assert_eq!(
+            (row.project.as_str(), row.status, row.owner),
+            ("q", TaskStatus::Claimed, Some(AgentId::new("b")))
+        );
+        drop(board);
+        // The owner turning Review on for it makes it a Review board again.
+        let mut review = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &["p".into(), "q".into()].into(), &mut review)
+            .unwrap()
+            .unwrap();
+        assert!(!board.without_review("q") && review.review_enabled("q"));
+    }
+
+    /// ADR-0155: a store a node cannot read (here a later version than any it knows) is set aside and no board is written in its place;
+    /// a release that reads it takes it back as it was, with its rows and its projects without Review.
+    #[test]
+    fn a_store_set_aside_by_an_older_node_is_taken_back_and_never_replaced() {
+        let dir = fresh_dir("aside");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("b", "q"));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let task = active
+            .task_create(&AgentId::new("b"), "kept", "", &[])
+            .unwrap();
+        adopt(&mut board, "q", &mut active).unwrap();
+        drop(board);
+        let file = dir.join(FILE);
+        let aside = file.with_extension("json.corrupt");
+        let v2 = std::fs::read(&file).unwrap();
+        // What an older node does with it: refuse, set it aside, and from then on write no board.
+        let later = String::from_utf8(v2.clone())
+            .unwrap()
+            .replace("\"version\":2", "\"version\":3");
+        std::fs::write(&file, &later).unwrap();
+        let mut m = Mesh::new(Limits::default());
+        let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+            .err()
+            .unwrap();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        LocalBoards::quarantine(&dir).unwrap();
+        for _ in 0..2 {
+            let mut m = Mesh::new(Limits::default());
+            assert!(LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                .unwrap()
+                .is_none());
+            assert!(
+                !file.exists(),
+                "no board is written in place of the one set aside"
+            );
+            assert_eq!(std::fs::read(&aside).unwrap(), later.as_bytes());
+            assert!(m.export_tasks().1.is_empty());
+        }
+        // The version this node reads, set aside by an older node, comes back whole.
+        std::fs::write(&aside, &v2).unwrap();
+        let mut back = Mesh::new(Limits::default());
+        let board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut back)
+            .unwrap()
+            .unwrap();
+        assert!(file.exists() && !aside.exists());
+        assert!(board.without_review("q") && !back.review_enabled("q"));
+        assert!(back
+            .export_tasks()
+            .1
+            .iter()
+            .any(|t| t.id == task && t.project == "q"));
+    }
+
+    /// ADR-0155: a version and `review_off` that do not go together are not a store this node wrote.
+    #[test]
+    fn a_review_off_store_must_say_its_version() {
+        let dir = fresh_dir("adopt-version");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("b", "q"));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        adopt(&mut board, "q", &mut active).unwrap();
+        drop(board);
+        let file = dir.join(FILE);
+        let good = String::from_utf8(std::fs::read(&file).unwrap()).unwrap();
+        for bad in [
+            good.replace("\"version\":2", "\"version\":1"),
+            good.replace("\"review_off\":[\"q\"]", "\"review_off\":[\"r\"]"),
+        ] {
+            assert_ne!(bad, good);
+            std::fs::write(&file, &bad).unwrap();
+            let mut m = Mesh::new(Limits::default());
+            assert_eq!(
+                LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                    .err()
+                    .map(|e| e.kind()),
+                Some(io::ErrorKind::InvalidData),
+                "{bad}"
+            );
+        }
+    }
+
+    fn who(agent: &str, first: u8) -> agora_core::team::AgentIdentity {
+        agora_core::team::AgentIdentity {
+            node: agora_core::NodeId::new("n"),
+            agent: AgentId::new(agent),
+            first_run: agora_core::RunId::new([first; 16]),
+        }
+    }
+
+    fn proven(
+        identity: &agora_core::team::AgentIdentity,
+        run: u8,
+    ) -> agora_mesh::broker::ProvenRun {
+        agora_mesh::broker::ProvenRun {
+            identity: identity.clone(),
+            run: agora_core::RunId::new([run; 16]),
+        }
+    }
+
+    fn reopen(dir: &Path) -> (LocalBoards, Mutex<Mesh>) {
+        let mut mesh = Mesh::new(Limits::default());
+        let board = LocalBoards::open_with(dir, "n", &["p".into()].into(), &mut mesh, true)
+            .unwrap()
+            .unwrap();
+        (board, Mutex::new(mesh))
+    }
+
+    /// ADR-0155 (agent-113's condition): with the team writer off, as long as the node does not offer `team.v1`, a Review board whose
+    /// cards are claimed and handed on stays at version 1, which an older release reads.
+    #[test]
+    fn with_the_team_writer_off_a_claimed_card_leaves_the_store_at_version_1() {
+        let dir = fresh_dir("writer-off");
+        let mut active = Mesh::new(Limits::default());
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let mesh = Mutex::new(active);
+        let a = AgentId::new("a");
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        board
+            .mutate(&mesh, "p", |m| {
+                let id = m
+                    .task_create(&a, "work", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                m.task_claim(&a, id.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                m.task_release(&a, id.as_str());
+                Ok(())
+            })
+            .unwrap();
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(stored["version"], 1);
+        assert!(stored["tasks"][0].get("holders").is_none(), "{stored}");
+    }
+
+    /// ADR-0155: a version 1 store does not say who held its cards. Read with the team writer on, every card it holds counts as held by
+    /// every agent, so no agent may review it, and the next write keeps that (version 2, overflow).
+    #[test]
+    fn a_version_1_store_read_with_the_team_writer_on_lets_no_agent_review_its_cards() {
+        let dir = fresh_dir("writer-on");
+        let a = AgentId::new("a");
+        let c = AgentId::new("c");
+        let work = {
+            let mut active = Mesh::new(Limits::default());
+            let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+                .unwrap()
+                .unwrap();
+            let mesh = Mutex::new(active);
+            mesh.lock().unwrap().register(agent_in("a", "p"));
+            board
+                .mutate(&mesh, "p", |m| {
+                    m.task_create(&a, "work", "", &[])
+                        .map_err(|e| e.to_error(&m.limits()))
+                })
+                .unwrap()
+        };
+        let (mut board, mesh) = reopen(&dir);
+        for agent in ["a", "c"] {
+            mesh.lock().unwrap().register(agent_in(agent, "p"));
+        }
+        let review = board
+            .mutate(&mesh, "p", |m| {
+                m.task_create_reviewing(&a, "review", "", &[], work.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        assert!(matches!(
+            mesh.lock().unwrap().task_claim(&c, review.as_str()),
+            Err(agora_mesh::broker::MeshError::ReviewerIsAuthor { .. })
+        ));
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(stored["version"], 2);
+        let row = stored["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == work.as_str())
+            .unwrap();
+        assert_eq!(row["holders"]["overflow"], true, "{stored}");
+        // Read back from disk, it is still so.
+        drop((board, mesh));
+        let (_board, mesh) = reopen(&dir);
+        let mut m = mesh.lock().unwrap();
+        m.register(agent_in("c", "p"));
+        assert!(matches!(
+            m.task_claim(&c, review.as_str()),
+            Err(agora_mesh::broker::MeshError::ReviewerIsAuthor { .. })
+        ));
+    }
+
+    /// ADR-0155: with the team writer on, a card nobody ever held stays reviewable through restarts: the store is written at version 2
+    /// from the first write, so it is never read as one from before the switch.
+    #[test]
+    fn with_the_team_writer_on_a_card_nobody_held_stays_reviewable_through_restarts() {
+        let dir = fresh_dir("writer-on-fresh");
+        let (a, c) = (AgentId::new("a"), AgentId::new("c"));
+        let work = {
+            let (mut board, mesh) = reopen(&dir);
+            mesh.lock().unwrap().register(agent_in("a", "p"));
+            board
+                .mutate(&mesh, "p", |m| {
+                    m.task_create(&a, "work", "", &[])
+                        .map_err(|e| e.to_error(&m.limits()))
+                })
+                .unwrap()
+        };
+        drop(reopen(&dir));
+        let (mut board, mesh) = reopen(&dir);
+        for agent in ["a", "c"] {
+            mesh.lock().unwrap().register(agent_in(agent, "p"));
+        }
+        let review = board
+            .mutate(&mesh, "p", |m| {
+                m.task_create_reviewing(&a, "review", "", &[], work.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        mesh.lock()
+            .unwrap()
+            .task_claim(&c, review.as_str())
+            .unwrap();
+    }
+
+    /// ADR-0155 decision 8: a team is written in the board's own file (version 2), answered only once durable, and read back at its
+    /// version through a restart, also once every role is cleared, so a statement made against an older version stays refused.
+    #[test]
+    fn a_team_is_written_with_its_board_and_keeps_its_version_through_a_restart() {
+        use agora_core::team::{Role, TeamError};
+        use agora_mesh::broker::{team, TeamRefusal};
+        let dir = fresh_dir("team");
+        let (a, b) = (who("agent-1", 1), who("agent-2", 2));
+        {
+            let (mut board, mesh) = reopen(&dir);
+            board
+                .change_team(&mesh, "p", |t| {
+                    team::set_role(t, 0, &a, Some(Role::Leader), Some(&proven(&a, 1)))
+                })
+                .unwrap();
+            board
+                .change_team(&mesh, "p", |t| {
+                    team::set_role(t, 1, &b, Some(Role::Reviewer), None)
+                })
+                .unwrap();
+            assert_eq!(mesh.lock().unwrap().team("p"), board.team("p"));
+            // A project that is not on this board has no team written here.
+            assert_eq!(
+                board.change_team(&mesh, "elsewhere", |t| team::set_role(
+                    t,
+                    0,
+                    &a,
+                    Some(Role::Developer),
+                    None
+                )),
+                Err(TeamWrite::Unavailable)
+            );
+        }
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(stored["version"], 2);
+        assert_eq!(stored["teams"][0]["project"], "p");
+        assert_eq!(stored["teams"][0]["version"], 2);
+        let (mut board, mesh) = reopen(&dir);
+        let team = mesh.lock().unwrap().team("p");
+        assert_eq!(team.version(), 2);
+        assert_eq!(
+            team.leader().map(|(i, m)| (i.clone(), m.binding)),
+            Some((a.clone(), Some(agora_core::RunId::new([1; 16]))))
+        );
+        for (expected, who) in [(2, &a), (3, &b)] {
+            board
+                .change_team(&mesh, "p", |t| team::set_role(t, expected, who, None, None))
+                .unwrap();
+        }
+        drop(board);
+        let (mut board, mesh) = reopen(&dir);
+        assert_eq!(
+            (board.team("p").version(), board.team("p").members().count()),
+            (4, 0)
+        );
+        assert_eq!(mesh.lock().unwrap().team("p").version(), 4);
+        assert_eq!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                0,
+                &a,
+                Some(Role::Developer),
+                None
+            )),
+            Err(TeamWrite::Refused(TeamRefusal::Team(
+                TeamError::StaleVersion { current: 4 }
+            )))
+        );
+    }
+
+    /// ADR-0155: a refused statement writes nothing; one that does not fit the store's budget is refused as full and writes nothing,
+    /// and the board goes on writing.
+    #[test]
+    fn a_refused_or_oversized_team_statement_writes_nothing() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::{team, TeamRefusal};
+        let dir = fresh_dir("team-refused");
+        let (mut board, mesh) = reopen(&dir);
+        let a = who("agent-1", 1);
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 0, &a, Some(Role::Developer), None)
+            })
+            .unwrap();
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        assert_eq!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                1,
+                &a,
+                Some(Role::Leader),
+                Some(&proven(&who("agent-1", 9), 9)),
+            )),
+            Err(TeamWrite::Refused(TeamRefusal::RunUnproven))
+        );
+        let reserve = std::mem::replace(&mut board.transfer_reserve, MAX_BYTES as usize);
+        assert_eq!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                1,
+                &a,
+                Some(Role::Reviewer),
+                None
+            )),
+            Err(TeamWrite::Full)
+        );
+        board.transfer_reserve = reserve;
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+        assert_eq!(mesh.lock().unwrap().team("p").version(), 1);
+        assert_eq!(board.team("p").version(), 1);
+        assert!(!board.failed);
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 1, &a, Some(Role::Reviewer), None)
+            })
+            .unwrap();
+    }
+
+    /// ADR-0155: after a write whose outcome is unknown, the board freezes: no team change is written or shown, and the team stays as
+    /// it was in the broker.
+    #[test]
+    fn after_a_failed_team_write_nothing_more_is_written_or_shown() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        let dir = fresh_dir("team-failed");
+        let (mut board, mesh) = reopen(&dir);
+        let a = who("agent-1", 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                0,
+                &a,
+                Some(Role::Developer),
+                None
+            )),
+            Err(TeamWrite::Unavailable)
+        );
+        assert_eq!(mesh.lock().unwrap().team("p").version(), 0);
+        assert_eq!(board.team("p").version(), 0);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(
+            board.change_team(&mesh, "p", |t| team::set_role(
+                t,
+                0,
+                &a,
+                Some(Role::Developer),
+                None
+            )),
+            Err(TeamWrite::Unavailable)
+        );
+        assert!(!dir.join(FILE).exists());
+    }
+
+    /// ADR-0155: teams are read only as this node writes them: a team's project is on the board, its version is positive, its roles
+    /// are known, and a store holding one says version 2. Such a store is refused, not replaced.
+    #[test]
+    fn a_team_this_node_did_not_write_is_refused_and_not_replaced() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        let dir = fresh_dir("team-foreign");
+        {
+            let (mut board, mesh) = reopen(&dir);
+            board
+                .change_team(&mesh, "p", |t| {
+                    team::set_role(t, 0, &who("agent-1", 1), Some(Role::Developer), None)
+                })
+                .unwrap();
+        }
+        let file = dir.join(FILE);
+        let good = String::from_utf8(std::fs::read(&file).unwrap()).unwrap();
+        for bad in [
+            good.replace("\"version\":2,\"node\"", "\"version\":1,\"node\""),
+            good.replace("\"project\":\"p\"", "\"project\":\"r\""),
+            good.replace("developer", "owner"),
+            good.replace("\"version\":1,\"members\"", "\"version\":0,\"members\""),
+        ] {
+            assert_ne!(bad, good);
+            std::fs::write(&file, &bad).unwrap();
+            let mut m = Mesh::new(Limits::default());
+            assert_eq!(
+                LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)
+                    .err()
+                    .map(|e| e.kind()),
+                Some(io::ErrorKind::InvalidData),
+                "{bad}"
+            );
+            assert_eq!(std::fs::read(&file).unwrap(), bad.as_bytes());
+            assert_eq!(m.team("p").version(), 0);
+        }
+    }
+
+    /// ADR-0155 decision 5: a card's review provenance (the task it reviews, the agents that held either) is on disk, so a restart
+    /// never lets an author review its own work; it makes the store version 2.
+    #[test]
+    fn review_provenance_survives_a_restart() {
+        let dir = fresh_dir("provenance");
+        let (mut board, mesh) = reopen(&dir);
+        let (a, b, c) = (AgentId::new("a"), AgentId::new("b"), AgentId::new("c"));
+        for agent in ["a", "b", "c"] {
+            mesh.lock().unwrap().register(agent_in(agent, "p"));
+        }
+        let work = board
+            .mutate(&mesh, "p", |m| {
+                let id = m
+                    .task_create(&a, "work", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                m.task_claim(&a, id.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                Ok(id)
+            })
+            .unwrap();
+        board
+            .mutate(&mesh, "p", |m| {
+                m.task_release(&a, work.as_str());
+                Ok(())
+            })
+            .unwrap();
+        let review = board
+            .mutate(&mesh, "p", |m| {
+                m.task_create_reviewing(&c, "review", "", &[], work.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        board
+            .mutate(&mesh, "p", |m| {
+                m.task_claim(&b, work.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                // Held after the link was made, and given back: only the card's own holders remember b.
+                m.task_release(&b, work.as_str());
+                Ok(())
+            })
+            .unwrap();
+        drop((board, mesh));
+        let stored: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+        assert_eq!(stored["version"], 2);
+        let (_board, mesh) = reopen(&dir);
+        let mut m = mesh.lock().unwrap();
+        for agent in ["a", "b", "c"] {
+            m.register(agent_in(agent, "p"));
+        }
+        for author in [&a, &b] {
+            assert!(
+                matches!(
+                    m.task_claim(author, review.as_str()),
+                    Err(agora_mesh::broker::MeshError::ReviewerIsAuthor { .. })
+                ),
+                "{author:?}"
+            );
+        }
+        m.task_claim(&c, review.as_str()).unwrap();
+    }
+
+    /// ADR-0155 (until the writer sends field 7 and field 15): a project with a team, also one whose roles are all cleared, or with a
+    /// review link is never prepared for the hub: the join waits, and its cards never leave without the team or the link.
+    #[test]
+    fn a_project_with_a_team_or_a_review_link_is_not_handed_over_yet() {
+        use agora_core::team::Role;
+        use agora_mesh::broker::team;
+        use agora_protocol::v1::BoardJoinV2;
+        let prepare = |board: &mut LocalBoards, mesh: &Mutex<Mesh>, id: u8| {
+            let request = BoardJoinV2 {
+                project_id: "p".into(),
+                transfer_id: vec![id; 16],
+            };
+            board.prepare_transfer(&request, [9; 32], mesh, |_| Ok(None), |_, _| {}, 1)
+        };
+        let a = who("agent-1", 1);
+        let dir = fresh_dir("team-join");
+        let (mut board, mesh) = reopen(&dir);
+        board
+            .change_team(&mesh, "p", |t| {
+                team::set_role(t, 0, &a, Some(Role::Developer), None)
+            })
+            .unwrap();
+        board
+            .change_team(&mesh, "p", |t| team::set_role(t, 1, &a, None, None))
+            .unwrap();
+        assert!(prepare(&mut board, &mesh, 1).is_err());
+        assert_eq!(board.board_state("p"), LocalTaskBoardState::Writable);
+
+        let dir = fresh_dir("link-join");
+        let (mut board, mesh) = reopen(&dir);
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        let by = AgentId::new("a");
+        let work = board
+            .mutate(&mesh, "p", |m| {
+                m.task_create(&by, "work", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        assert!(
+            prepare(&mut board, &mesh, 2).is_ok(),
+            "a board without either goes"
+        );
+        let dir = fresh_dir("link-join-2");
+        let (mut board, mesh) = reopen(&dir);
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        board
+            .mutate(&mesh, "p", |m| {
+                let work = m
+                    .task_create(&by, "work", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))?;
+                m.task_create_reviewing(&by, "review", "", &[], work.as_str())
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+        let _ = work;
+        assert!(prepare(&mut board, &mesh, 3).is_err());
+        assert_eq!(board.board_state("p"), LocalTaskBoardState::Writable);
+    }
+
+    /// ADR-0155: an adoption that cannot be written leaves the project with the broker alone, and the board as it was.
+    #[test]
+    fn an_adoption_that_cannot_be_written_changes_nothing() {
+        let dir = fresh_dir("adopt-full");
+        let mut active = Mesh::new(Limits::default());
+        active.register(agent_in("b", "q"));
+        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+            .unwrap()
+            .unwrap();
+        let rows: Vec<TaskEntry> = (1..=MAX_TASKS + 1)
+            .map(|n| TaskEntry {
+                id: TaskId::new(format!("t-{n}")),
+                project: "q".into(),
+                title: "x".into(),
+                detail: String::new(),
+                depends_on: Vec::new(),
+                parent_task_id: None,
+                status: TaskStatus::Open,
+                owner: None,
+                creator: None,
+                summary: None,
+                review: None,
+                fields: None,
+                reviews: None,
+                holders: Default::default(),
+                authors: Default::default(),
+            })
+            .collect();
+        active.import_tasks((MAX_TASKS + 2) as u64, &rows);
+        let before = std::fs::read(dir.join(FILE)).unwrap();
+        assert!(adopt(&mut board, "q", &mut active).is_err());
+        assert!(!board.without_review("q") && !board.failed && !active.durable_board("q"));
+        assert!(!board.projects().any(|p| p == "q"));
+        assert_eq!(std::fs::read(dir.join(FILE)).unwrap(), before);
+        // The board still writes its own project.
+        let mesh = Mutex::new(active);
+        mesh.lock().unwrap().register(agent_in("a", "p"));
+        board
+            .mutate(&mesh, "p", |m| {
+                m.task_create(&AgentId::new("a"), "still works", "", &[])
+                    .map_err(|e| e.to_error(&m.limits()))
+            })
+            .unwrap();
+    }
 
     #[test]
     fn local_review_capacity_refuses_without_allocating_a_task_id() {
@@ -895,8 +1970,19 @@ mod tests {
             revision: board.revision + 1,
             next,
             projects: ["p".into()].into(),
-            tasks: tasks.into_iter().map(Row::from_entry).collect(),
+            // As the board writes them: with the team writer off, without review provenance.
+            tasks: tasks
+                .into_iter()
+                .map(|task| Row {
+                    reviews: None,
+                    holders: None,
+                    authors: None,
+                    ..Row::from_entry(task)
+                })
+                .collect(),
             transfers: Vec::new(),
+            review_off: BTreeSet::new(),
+            teams: Vec::new(),
         };
         let canonical_bytes = board.row_bytes;
         // Model already-encoded rows of the rest of the board taking nearly

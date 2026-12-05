@@ -947,6 +947,8 @@ pub struct MeshServer {
     /// A command acknowledges a local board change only after this store commits.
     local_boards: Arc<Mutex<Option<local_board::LocalBoards>>>,
     local_review_available: AtomicBool,
+    /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
+    local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.
     local_board_events: Mutex<Option<Instant>>,
     dir: PathBuf,

@@ -1,0 +1,255 @@
+//! ADR-0155 decision 8: the teams of the projects this board writes, kept in the same durable file as their cards.
+//!
+//! One file is one durable result: a team and the cards it leads are read, written and handed over together, so a restart can never take
+//! a team back to an older version than its cards, and a V2 hand-over (slice 3) freezes both at once. A store that holds a team is
+//! written at [`super::VERSION_2`], which an older node sets aside instead of reading (the board then waits for a release that reads it).
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+
+use agora_core::team::{AgentIdentity, Role, TeamMember, TeamState};
+use agora_core::{AgentId, NodeId, RunId};
+use agora_mesh::broker::{Holders, Mesh, MAX_TASK_HOLDERS};
+use agora_protocol::v1::LocalTaskBoardState;
+use serde::{Deserialize, Serialize};
+
+use super::{invalid, LocalBoards};
+
+/// Most projects with a team on one board, and most members of one team. The store's byte budget bounds them too.
+pub(in crate::mesh_server) const MAX_TEAMS: usize = 1024;
+pub(in crate::mesh_server) const MAX_MEMBERS: usize = 256;
+/// Longest node or agent id kept in a team or a holder list.
+const MAX_ID: usize = 256;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredTeam {
+    project: String,
+    version: u64,
+    members: Vec<StoredMember>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct StoredMember {
+    node: String,
+    agent: String,
+    first_run: String,
+    role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<String>,
+}
+
+/// ADR-0155 decision 5: the agents that ever held a task, as a row keeps them. `overflow`: more than the board remembers, so every agent
+/// counts as one (fail closed).
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredHolders {
+    agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    overflow: bool,
+}
+
+impl StoredHolders {
+    /// `None` for no holder at all, so a row that never had one says nothing.
+    pub(super) fn from_holders(holders: &Holders) -> Option<Self> {
+        let agents: Vec<String> = holders.agents().map(|a| a.as_str().to_string()).collect();
+        (!agents.is_empty() || holders.overflow()).then_some(Self {
+            agents,
+            overflow: holders.overflow(),
+        })
+    }
+
+    pub(super) fn into_holders(self) -> Option<Holders> {
+        if self.agents.len() > MAX_TASK_HOLDERS || !self.agents.iter().all(|a| id_ok(a)) {
+            return None;
+        }
+        let count = self.agents.len();
+        let holders = Holders::new(self.agents.into_iter().map(AgentId::new), self.overflow);
+        // The same agent twice is not a list this node wrote.
+        (holders.agents().count() == count).then_some(holders)
+    }
+}
+
+/// Why a team change was not made.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::mesh_server) enum TeamWrite<E> {
+    /// The change itself was refused; nothing was written.
+    Refused(E),
+    /// The project is being handed to the hub (ADR-0155 `team.joining`), or was: this board no longer writes its team.
+    Joining,
+    /// The team would pass [`MAX_TEAMS`], [`MAX_MEMBERS`] or the store's byte budget.
+    Full,
+    /// The board cannot write: it is not this project's, it froze after a write whose outcome is unknown, or the write failed now.
+    Unavailable,
+}
+
+impl StoredTeam {
+    fn from_team(project: &str, team: &TeamState) -> Self {
+        Self {
+            project: project.to_string(),
+            version: team.version(),
+            members: team
+                .members()
+                .map(|(identity, member)| StoredMember {
+                    node: identity.node.as_str().to_string(),
+                    agent: identity.agent.as_str().to_string(),
+                    first_run: hex(identity.first_run.as_bytes()),
+                    role: member.role.as_str().to_string(),
+                    binding: member.binding.map(|run| hex(run.as_bytes())),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The teams a store kept, checked as this node writes them: a positive version, members within bounds, one team per project.
+pub(super) fn restore(stored: Vec<StoredTeam>) -> std::io::Result<BTreeMap<String, TeamState>> {
+    if stored.len() > MAX_TEAMS {
+        return Err(invalid());
+    }
+    let mut teams = BTreeMap::new();
+    for team in stored {
+        if team.version == 0
+            || team.members.len() > MAX_MEMBERS
+            || teams.contains_key(&team.project)
+        {
+            return Err(invalid());
+        }
+        let members = team
+            .members
+            .into_iter()
+            .map(member)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(invalid)?;
+        let state = TeamState::restore(team.version, members).map_err(|_| invalid())?;
+        teams.insert(team.project, state);
+    }
+    Ok(teams)
+}
+
+pub(super) fn store(teams: &BTreeMap<String, TeamState>) -> Vec<StoredTeam> {
+    teams
+        .iter()
+        .map(|(project, team)| StoredTeam::from_team(project, team))
+        .collect()
+}
+
+impl LocalBoards {
+    /// The project's team as this board last wrote it (an empty team at version 0 before its first change).
+    pub(in crate::mesh_server) fn team(&self, project: &str) -> TeamState {
+        self.teams.get(project).cloned().unwrap_or_default()
+    }
+
+    /// Makes `change` to `project`'s team, writes it durably with the board and only then puts it in `mesh` and answers. A change that
+    /// spends no version writes nothing. The project must be on this board, written here (not handed over) and not being handed over.
+    /// A failed write freezes the board as every failed commit does, and the team stays as it was in memory and in the broker.
+    // ADR-0155 (t-2125): the team commands call it once `team.v1` is offered.
+    #[allow(dead_code)]
+    pub(in crate::mesh_server) fn change_team<T, E>(
+        &mut self,
+        mesh: &Mutex<Mesh>,
+        project: &str,
+        change: impl FnOnce(&mut TeamState) -> Result<T, E>,
+    ) -> Result<T, TeamWrite<E>> {
+        if !self.projects.contains(project) || self.failed {
+            return Err(TeamWrite::Unavailable);
+        }
+        if self.board_state(project) != LocalTaskBoardState::Writable {
+            return Err(TeamWrite::Joining);
+        }
+        let mut team = self.team(project);
+        let before = team.version();
+        let answer = change(&mut team).map_err(TeamWrite::Refused)?;
+        if team.version() == before {
+            return Ok(answer);
+        }
+        if team.members().count() > MAX_MEMBERS
+            || (!self.teams.contains_key(project) && self.teams.len() >= MAX_TEAMS)
+        {
+            return Err(TeamWrite::Full);
+        }
+        let previous = self.teams.insert(project.to_string(), team.clone());
+        let next = mesh.lock().unwrap_or_else(|e| e.into_inner()).next_id();
+        let rows = self.committed_rows.values().cloned().collect();
+        if let Err(error) = self.commit_rows(next, rows) {
+            match previous {
+                Some(previous) => self.teams.insert(project.to_string(), previous),
+                None => self.teams.remove(project),
+            };
+            // A write that was tried and failed froze the board, whatever its kind; only a refusal before writing is "full".
+            return Err(
+                if !self.failed && error.kind() == std::io::ErrorKind::StorageFull {
+                    TeamWrite::Full
+                } else {
+                    TeamWrite::Unavailable
+                },
+            );
+        }
+        mesh.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .install_team(project, team);
+        Ok(answer)
+    }
+}
+
+fn member(m: StoredMember) -> Option<(AgentIdentity, TeamMember)> {
+    if !id_ok(&m.node) || !id_ok(&m.agent) {
+        return None;
+    }
+    let binding = match m.binding {
+        Some(text) => Some(run(&text)?),
+        None => None,
+    };
+    Some((
+        AgentIdentity {
+            node: NodeId::new(m.node),
+            agent: AgentId::new(m.agent),
+            first_run: run(&m.first_run)?,
+        },
+        TeamMember {
+            role: Role::parse(&m.role)?,
+            binding,
+        },
+    ))
+}
+
+fn id_ok(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_ID && !id.chars().any(char::is_control)
+}
+
+fn hex(bytes: &[u8; 16]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A run id as [`hex`] writes it: exactly 32 lowercase hex digits.
+fn run(text: &str) -> Option<RunId> {
+    if text.len() != 32 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut bytes = [0u8; 16];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(RunId::new(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_ids_are_exactly_32_lowercase_hex_digits() {
+        let id = RunId::new([0xab; 16]);
+        assert_eq!(run(&hex(id.as_bytes())), Some(id));
+        for bad in [
+            "",
+            "AB".repeat(16).as_str(),
+            &"ab".repeat(15),
+            &"ab".repeat(17),
+            &format!("{}zz", "ab".repeat(15)),
+        ] {
+            assert_eq!(run(bad), None, "{bad}");
+        }
+    }
+}

@@ -1,0 +1,1 @@
+Review changes you did not work on. Check the task's requirements against the diff and its test evidence. Record findings with locations and explain which ones block acceptance. The owner makes the acceptance decision.

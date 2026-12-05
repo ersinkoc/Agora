@@ -12,16 +12,18 @@ pub mod project;
 pub mod restart;
 pub mod secrets;
 pub mod task;
+pub mod team;
 pub mod text;
 pub mod worktree;
 
 pub use agent::{Agent, AgentState, IntegrationLevel, StateSource, Terminal, TerminalPurpose};
 pub use events::{Consumer, EventLog, ProducerId, Receive};
-pub use ids::{AgentId, CheckoutId, NodeId, TaskId, TerminalId, WorktreeId};
+pub use ids::{AgentId, CheckoutId, NodeId, RunId, TaskId, TerminalId, WorktreeId};
 pub use lease::{Lease, LeaseError, LeaseTable};
 pub use project::{
     fold_project_id, normalize_remote, same_project, ProjectError, ProjectId,
     CASE_INSENSITIVE_HOSTS,
 };
 pub use task::{Task, TaskError, TaskState};
+pub use team::{AgentIdentity, Role, TeamApplied, TeamChange, TeamError, TeamMember, TeamState};
 pub use worktree::{Checkout, Worktree, WorktreeError};

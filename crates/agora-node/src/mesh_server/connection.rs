@@ -610,13 +610,21 @@ pub(super) fn route(
     // ADR-0112: what the node offers now (the hub may have reconnected since the last line).
     let fleet = links.fleet.offered(allowed);
     s.conn.set_fleet(fleet);
-    let local_review = {
+    // Subtasks come with Review; where the project's tasks are written is its durable board, with or without Review (ADR-0155).
+    let (local_review, local_durable) = {
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
         mesh.agent_info(s.conn.agent())
-            .is_some_and(|agent| mesh.review_enabled(&agent.project))
+            .map_or((false, false), |agent| {
+                (
+                    mesh.review_enabled(&agent.project),
+                    mesh.durable_board(&agent.project),
+                )
+            })
     };
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());
+    // ADR-0155: a project on the node's board for its team keeps the pickup a one-machine project has (listed, answered `not_shared`
+    // by the node itself); only Review takes it away.
     s.conn
         .set_take_next(!local_review && links.take_next.offered(allowed));
     if let Some(msg) = take_next_reply(&s.conn, text, mesh, links) {
@@ -665,7 +673,7 @@ pub(super) fn route(
         return Step::Reply(msg);
     }
     let sent_at_ms = mono_ms();
-    let local_request = (local_review && s.conn.initialized())
+    let local_request = (local_durable && s.conn.initialized())
         .then(|| agora_protocol::jsonrpc::parse_line(text).ok())
         .flatten();
     let lease_id = local_request.as_ref().and_then(|request| match request {

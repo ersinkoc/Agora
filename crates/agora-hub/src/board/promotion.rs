@@ -168,6 +168,9 @@ fn entry(
             Some(fields) => Some(agora_mesh::broker::transferred_task_fields(fields, source)?),
             None => None,
         },
+        reviews: None,
+        holders: Default::default(),
+        authors: Default::default(),
     })
 }
 

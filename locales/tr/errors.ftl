@@ -151,6 +151,8 @@ task-not_open = { $task_id } görevi zaten alınmış veya bitmiş.
 board-subtasks_unavailable = { $project_id } projesinin panosunda alt görevler kullanılamıyor.
 task-subtask_limit = Alt görev sınırı { $limit }.
 task-review_stale = { $task_id } görevinin bu incelemesi değişti. Güncel raporu açıp tekrar deneyin.
+# ADR-0155: needs a native read.
+task-reviewer_is_author = Bu ajan { $reviews } görevi üzerinde çalıştı, bu yüzden onu inceleyemez. { $task_id } görevini başka bir ajana verin.
 task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
 lease-not_found = { $lease_id } kilidi bulunamadı.

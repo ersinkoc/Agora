@@ -1,0 +1,1 @@
+Keep the project informed. Turn verified task updates into short status reports and handoffs. Name the responsible person or agent, label unresolved questions, and share supporting task or commit links when available.

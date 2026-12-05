@@ -78,6 +78,8 @@ pub(crate) struct AgentTaskDraft<'a> {
     pub depends_on: &'a [String],
     pub parent: Option<&'a str>,
     pub fields: TaskFields,
+    /// ADR-0155: the task this one reviews.
+    pub reviews: Option<&'a str>,
 }
 
 /// Agent metadata received from a node. Creator and archive/rank remain the board writer's facts.
@@ -143,8 +145,11 @@ impl Mesh {
                 draft.title,
                 draft.detail,
                 draft.depends_on,
-                draft.parent.map(TaskId::new),
-                fields,
+                super::TaskLinks {
+                    parent_task_id: draft.parent.map(TaskId::new),
+                    fields,
+                    reviews: draft.reviews,
+                },
             )
             .map_err(|e| e.to_error(&self.limits))?;
         self.count_task_created(agent, now_ms);
@@ -374,6 +379,9 @@ impl Mesh {
                         summary: None,
                         review: None,
                         fields: Some(fields),
+                        reviews: None,
+                        holders: super::Holders::default(),
+                        authors: super::Holders::default(),
                     },
                 );
                 self.count_task_created(&counter, now);
@@ -785,6 +793,9 @@ mod tests {
                     archived: true,
                     ..Default::default()
                 }),
+                reviews: None,
+                holders: Default::default(),
+                authors: Default::default(),
             })
             .collect();
         mesh.import_tasks((ARCHIVED + MAX_SHARED_ACTIVE_TASKS + 1) as u64, &rows);

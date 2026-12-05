@@ -60,6 +60,7 @@ impl MeshServer {
             mesh,
             local_boards: Arc::new(Mutex::new(None)),
             local_review_available: AtomicBool::new(false),
+            local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
             handoffs: Mutex::new(None),
@@ -89,6 +90,10 @@ impl MeshServer {
         node: &str,
         projects: &std::collections::BTreeSet<String>,
     ) {
+        *self
+            .local_board_at
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((data.to_path_buf(), node.to_owned()));
         let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
         let mut candidate = self.mesh.lock().unwrap_or_else(|e| e.into_inner()).clone();
         match local_board::LocalBoards::open(data, node, projects, &mut candidate) {
@@ -116,6 +121,39 @@ impl MeshServer {
                 }
             }
         }
+    }
+
+    /// ADR-0155 decision 8: from now on the project's tasks are written on the node's durable board, its Review left off, because its
+    /// team needs a writer. A node without a board starts one; on any failure nothing changes and the broker keeps the project alone.
+    // ADR-0155 (t-2125): the team writer calls it in the next step.
+    #[allow(dead_code)]
+    pub(crate) fn adopt_local_board_without_review(&self, project: &str) -> io::Result<()> {
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let started = boards.is_none();
+        if started {
+            let at = self
+                .local_board_at
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let Some((dir, node)) = at else {
+                return Err(io::ErrorKind::NotFound.into());
+            };
+            *boards = Some(local_board::LocalBoards::start_empty(&dir, &node)?);
+        }
+        // Asked under the mesh lock, as `board_join` decides a legacy share there: one of the two wins, never both.
+        let shared = || {
+            self.shares.is_promoted(project)
+                || self.shares.get(project).is_some_and(|(shared, _)| shared)
+        };
+        let result = match boards.as_mut() {
+            Some(board) => board.adopt_without_review(project, &self.mesh, shared),
+            None => Err(io::ErrorKind::NotFound.into()),
+        };
+        if result.is_err() && started {
+            *boards = None;
+        }
+        result
     }
 
     pub(crate) fn release_unadopted_local_board_claims(&self) {
@@ -1073,8 +1111,8 @@ impl MeshServer {
         let now = now_ms();
         let (tasks, leases, any_agent) = {
             let mut mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            // ADR-0125 Amendment A: a Review board needs a durable handover that can carry its reports and links.
-            if mesh.review_enabled(project) || self.shares.is_promoted(project) {
+            // ADR-0125 Amendment A: a durable board (with or without Review, ADR-0155) needs a durable handover that can carry its reports and links.
+            if mesh.durable_board(project) || self.shares.is_promoted(project) {
                 return Err(board_unavailable(project));
             }
             // Shared first: a board call from now on goes to the hub.
@@ -1231,7 +1269,7 @@ impl MeshServer {
             .mesh
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .review_enabled(project)
+            .durable_board(project)
         {
             return BoardRoute::Local;
         }
@@ -1331,7 +1369,7 @@ impl MeshServer {
                 .mesh
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .review_enabled(project);
+                .durable_board(project);
             if persistent {
                 self.mesh
                     .lock()
@@ -1475,7 +1513,7 @@ impl MeshServer {
             let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
             mesh.agent_info(agent)
                 .map(|a| a.project.clone())
-                .filter(|p| mesh.review_enabled(p))
+                .filter(|p| mesh.durable_board(p))
         });
         if let Some(project) = project {
             if let Some(boards) = self
@@ -1757,7 +1795,7 @@ impl MeshServer {
                 let mesh = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
                 mesh.agent_info(agent)
                     .map(|a| a.project.clone())
-                    .filter(|p| mesh.review_enabled(p))
+                    .filter(|p| mesh.durable_board(p))
             };
             if let (Some(boards), Some(project)) = (boards.as_mut(), project) {
                 if let Err(error) = boards.mutate(&self.mesh, &project, |m| {
@@ -1843,9 +1881,9 @@ impl MeshServer {
         // is exposed through its own projection rather than forging hub events.
         events.retain(|event| match event {
             Body::TaskFieldsChanged(_) => false,
-            Body::TaskChanged(task) => !mesh.review_enabled(&task.project_id),
-            Body::TaskReviewChanged(review) => !mesh.review_enabled(&review.project_id),
-            Body::TaskParentLinked(link) => !mesh.review_enabled(&link.project_id),
+            Body::TaskChanged(task) => !mesh.durable_board(&task.project_id),
+            Body::TaskReviewChanged(review) => !mesh.durable_board(&review.project_id),
+            Body::TaskParentLinked(link) => !mesh.durable_board(&link.project_id),
             _ => true,
         });
         events

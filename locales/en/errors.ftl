@@ -146,6 +146,7 @@ task-not_open = Task { $task_id } is already taken or done.
 board-subtasks_unavailable = Subtasks are unavailable on the board for { $project_id }.
 task-subtask_limit = The subtask limit is { $limit }.
 task-review_stale = This review of task { $task_id } has changed. Open the current report and try again.
+task-reviewer_is_author = That agent worked on task { $reviews }, so it cannot review it. Give task { $task_id } to another agent.
 task-blocked = Task { $task_id } waits for { $depends_on }.
 task-not_owner = Task { $task_id } belongs to another agent.
 lease-not_found = Lease { $lease_id } was not found.

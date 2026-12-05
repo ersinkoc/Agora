@@ -611,9 +611,21 @@ impl EventSink {
         let _ = self.try_write_as(body, learn);
     }
 
-    fn try_write_as(&self, body: Body, learn: bool) -> io::Result<()> {
+    fn try_write_as(&self, mut body: Body, learn: bool) -> io::Result<()> {
         if let Some(ledger) = self.ledger.get().filter(|_| learn) {
             ledger.observe(&body, now_ms());
+        }
+        // ADR-0155 (supplement, field 40): the first run is what the ledger kept from the agent's first start, read after it learned
+        // this start, so a fresh agent's first `AgentStarted` already says it and a restart, resume, take-up or re-statement repeats
+        // it unchanged. Never taken from the event itself: an entry from an older ledger (or no ledger) leaves it empty.
+        if let Body::AgentStarted(started) = &mut body {
+            started.first_run_id = self
+                .ledger
+                .get()
+                .and_then(|l| l.get(&started.agent_id))
+                .and_then(|e| e.first_run)
+                .map(Vec::from)
+                .unwrap_or_default();
         }
         // Only the few kinds a resync announcement repeats take this lock; every other event goes straight to the log.
         if Reported::keeps(&body) {

@@ -128,6 +128,10 @@ pub struct Entry {
     /// ADR-0154: it was started on an earlier conversation the person picked, so a resume that fails at once is never replaced by a new
     /// conversation (`[resume] fresh_argv`), after a restart of the node too. Absent in an older entry: false.
     pub picked: bool,
+    /// ADR-0155 decision 1: the run of this agent's first start in this ledger, the third part of its team identity. Set only when the
+    /// entry is made by a first start (never by a restatement of a process the node takes up, never from a later run), and kept through
+    /// restarts and resumes. `None` in an entry from before: such an agent can hold no role until it is started anew.
+    pub first_run: Option<[u8; 16]>,
 }
 
 #[derive(Debug, Clone)]
@@ -446,6 +450,23 @@ fn number(v: &Value, k: &str) -> u64 {
     v.get(k).and_then(Value::as_u64).unwrap_or(0)
 }
 
+/// A run id as the ledger writes it: 32 lowercase hex digits.
+fn run_hex(run: &[u8; 16]) -> String {
+    run.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// A run id [`run_hex`] wrote; anything else is not known.
+fn hex_run(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 || !text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    let mut run = [0u8; 16];
+    for (i, byte) in run.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(text.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(run)
+}
+
 fn flag(v: &Value, k: &str) -> bool {
     v.get(k).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -525,6 +546,7 @@ impl Entry {
             "confinement": self.confinement,
             "confinement_next": self.confinement_next,
             "picked": self.picked,
+            "first_run": self.first_run.map(|r| run_hex(&r)),
         })
     }
 
@@ -632,6 +654,7 @@ impl Entry {
             confinement: level_word(v, "confinement"),
             confinement_next: level_word(v, "confinement_next"),
             picked: flag(v, "picked"),
+            first_run: v.get("first_run").and_then(Value::as_str).and_then(hex_run),
         };
         (!e.agent_id.is_empty() && !e.kind.is_empty()).then_some(e)
     }
@@ -1398,6 +1421,11 @@ fn apply(st: &mut State, body: &Body, now: u64) -> bool {
             if fresh {
                 e.agent_id = a.agent_id.clone();
                 e.started_at_ms = now;
+                // ADR-0155: only a first start names the first run. A process the node takes up or re-states (`same_process`) without
+                // an entry is not a first start: its identity is not known, and none is made up from the run it has now.
+                if !a.same_process {
+                    e.first_run = <[u8; 16]>::try_from(a.run_id.as_slice()).ok();
+                }
             }
             e.kind = bounded(&a.kind);
             e.project_id = bounded(&a.project_id);
@@ -1716,6 +1744,68 @@ mod tests {
                 .unwrap()
                 .picked
         );
+    }
+
+    /// ADR-0155: only a first start names the first run; restarts, resumes and a restart of the node keep it, a process taken up without
+    /// an entry gets none, and an entry from before (or with a value the ledger does not write) has none.
+    #[test]
+    fn only_a_first_start_names_the_first_run_and_it_is_kept() {
+        let dir = temp("first-run");
+        let run = |n: u8, same_process: bool, id: &str| {
+            Body::AgentStarted(v1::AgentStarted {
+                agent_id: id.into(),
+                project_id: "p".into(),
+                worktree_id: "/wt/a".into(),
+                kind: "fake".into(),
+                run_id: vec![n; 16],
+                same_process,
+                ..Default::default()
+            })
+        };
+        let l = Ledger::open(&dir, 1).unwrap();
+        l.observe(&run(0xab, false, "agent-1"), 1);
+        assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
+        // A restart (a new run) and a restatement keep it.
+        l.observe(&run(2, false, "agent-1"), 2);
+        l.observe(&run(2, true, "agent-1"), 3);
+        assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
+        // A process taken up with no entry is not a first start.
+        l.observe(&run(5, true, "agent-2"), 4);
+        assert_eq!(l.get("agent-2").unwrap().first_run, None);
+        // A start without a 16-byte run names none.
+        l.observe(&started("agent-3", "/wt/c", ""), 5);
+        assert_eq!(l.get("agent-3").unwrap().first_run, None);
+        drop(l);
+        let l = Ledger::open(&dir, 20).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().first_run, Some([0xab; 16]));
+        drop(l);
+        let file = dir.join(LEDGER_DIR).join(LEDGER_FILE);
+        let text = std::fs::read_to_string(&file).unwrap();
+        let hex = "ab".repeat(16);
+        assert!(text.contains(&hex));
+        for bad in [hex.to_uppercase(), "ab".repeat(15), String::new()] {
+            std::fs::write(&file, text.replace(&hex, &bad)).unwrap();
+            assert_eq!(
+                Ledger::open(&dir, 30)
+                    .unwrap()
+                    .get("agent-1")
+                    .unwrap()
+                    .first_run,
+                None,
+                "{bad}"
+            );
+        }
+        // An entry from before has no field at all.
+        std::fs::write(
+            &file,
+            text.replace(&format!(",\"first_run\":\"{hex}\""), ""),
+        )
+        .unwrap();
+        let l = Ledger::open(&dir, 40).unwrap();
+        assert_eq!(l.get("agent-1").unwrap().first_run, None);
+        // Its next restart does not make one up from the run it has then.
+        l.observe(&run(7, false, "agent-1"), 41);
+        assert_eq!(l.get("agent-1").unwrap().first_run, None);
     }
 
     /// t-574: the account a run started with is kept through a restart of the node; an entry with none written, or with a value that is

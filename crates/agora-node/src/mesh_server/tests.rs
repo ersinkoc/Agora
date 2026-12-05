@@ -4002,6 +4002,141 @@ mod server_tests {
     }
 
     #[test]
+    fn a_project_adopted_for_its_team_writes_its_tasks_on_the_durable_board_without_review() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-team-board-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let register = |server: &MeshServer| {
+            server
+                .register(AgentInfo {
+                    id: AgentId::new("a"),
+                    kind: "fixture".into(),
+                    node: "n".into(),
+                    project: "p".into(),
+                    label: "a".into(),
+                    worktree: String::new(),
+                    state: "idle".into(),
+                })
+                .unwrap()
+        };
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        let link = Arc::new(RecordingLink::default());
+        server.set_remote(link.clone() as Arc<dyn RemoteLink>);
+        server.open_local_boards(&dir, "n", &Default::default());
+        // A node without Review projects has no board until a team needs one.
+        assert!(server.local_boards.lock().unwrap().is_none());
+        // Cards the broker already holds, one claimed, come along and keep working.
+        let sock = register(&server);
+        let before = {
+            let agent = AgentId::new("a");
+            let mut mesh = server.mesh.lock().unwrap();
+            let task = mesh.task_create(&agent, "before", "", &[]).unwrap();
+            mesh.task_claim(&agent, task.as_str()).unwrap();
+            task
+        };
+        // Never started over a store an older node set aside: nothing changes, and the broker keeps the project alone.
+        let aside = dir.join("local-task-boards.json.corrupt");
+        std::fs::write(&aside, b"{}").unwrap();
+        assert!(server.adopt_local_board_without_review("p").is_err());
+        assert!(server.local_boards.lock().unwrap().is_none());
+        assert!(!server.mesh.lock().unwrap().durable_board("p"));
+        std::fs::remove_file(&aside).unwrap();
+        server.adopt_local_board_without_review("p").unwrap();
+        {
+            let mesh = server.mesh.lock().unwrap();
+            assert!(mesh.durable_board("p") && !mesh.review_enabled("p"));
+        }
+        let stored = std::fs::read_to_string(dir.join("local-task-boards.json")).unwrap();
+        assert!(stored.contains("\"before\""), "{stored}");
+        // A project the hub's board writes is never adopted.
+        server.shares.set("s", true);
+        assert!(server.adopt_local_board_without_review("s").is_err());
+        assert!(!server.mesh.lock().unwrap().durable_board("s"));
+        // Its cards never leave for the hub without its team (t-2253 carries the team).
+        assert!(server
+            .prepare_local_promotion(
+                &agora_protocol::v1::BoardJoinV2 {
+                    project_id: "p".into(),
+                    transfer_id: vec![1; 16],
+                },
+                [9; 32],
+                |_: &mut String, _: usize| {},
+            )
+            .is_err());
+        let mut client = Client::new(&sock);
+        assert_eq!(
+            client.tool(
+                "task_complete",
+                json!({"task_id": before.as_str(), "summary": "done", "refs": []})
+            )["ok"],
+            true
+        );
+        let task = client.tool("task_create", json!({"title": "team only"}));
+        let task = task["task_id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            client.tool("task_claim", json!({"task_id": task}))["ok"],
+            true
+        );
+        assert_eq!(
+            client.tool(
+                "task_complete",
+                json!({"task_id": task, "summary": "done", "refs": []})
+            )["ok"],
+            true
+        );
+        // Written on the node's own board, never asked of the hub.
+        assert!(matches!(
+            server.board_call(&AgentId::new("a"), "p", "task_list", &json!({})),
+            BoardRoute::Local
+        ));
+        assert!(link.0.lock().unwrap().is_empty());
+        let stored = std::fs::read_to_string(dir.join("local-task-boards.json")).unwrap();
+        assert!(stored.contains("team only") && stored.contains("\"review_off\""));
+        // Review stays off: there is no report to read and nothing waits for the person.
+        assert!(server
+            .local_review_report(&agora_protocol::v1::LocalTaskReviewRead {
+                project_id: "p".into(),
+                task_id: task.clone(),
+                report_revision: 1,
+            })
+            .is_err());
+        let listed = client.tool("task_list", json!({}));
+        assert_eq!(listed.as_array().unwrap().len(), 2, "{listed}");
+        assert!(
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|t| t["status"] == "done"),
+            "{listed}"
+        );
+        drop(client);
+        drop(server);
+
+        let server = MeshServer::new(&dir, Limits::default()).unwrap();
+        server.open_local_boards(&dir, "n", &Default::default());
+        {
+            let mesh = server.mesh.lock().unwrap();
+            assert!(mesh.durable_board("p") && !mesh.review_enabled("p"));
+        }
+        let mut client = Client::new(&register(&server));
+        let listed = client.tool("task_list", json!({}));
+        let mut titles: Vec<_> = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["title"].as_str().unwrap().to_owned())
+            .collect();
+        titles.sort();
+        assert_eq!(titles, ["before", "team only"], "{listed}");
+        drop(client);
+        drop(server);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_refused_subtask_never_changes_if_the_local_board_can_work_offline() {
         if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
             return;
@@ -4230,6 +4365,15 @@ mod server_tests {
         assert_eq!(take(&mut c)["error"]["params"]["reason"], "not_shared");
 
         hub.shared.store(true, Ordering::Release);
+        // ADR-0155: a project on the node's board for its team keeps the tool as a one-machine project has it, and the node itself
+        // says `not_shared`: the hub is never asked for it.
+        server.mesh().lock().unwrap().enable_durable_board("p");
+        let before = hub.asked.lock().unwrap().len();
+        assert!(listed(&mut c));
+        let result = take(&mut c);
+        assert_eq!(result["error"]["code"], "task.pickup_off");
+        assert_eq!(result["error"]["params"]["reason"], "not_shared");
+        assert_eq!(hub.asked.lock().unwrap().len(), before);
         server.mesh().lock().unwrap().enable_review("p");
         let before = hub.asked.lock().unwrap().len();
         assert!(!listed(&mut c));

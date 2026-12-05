@@ -103,6 +103,111 @@ pub struct McpConnection {
     preview: bool,
     /// ADR-0131: the node offers `task_take_next` (its policy allows it and its hub's link agreed on `board.take_next.v1`).
     take_next: bool,
+    /// ADR-0155: the node offers `team_status` and `team_role` (the project's board writer has `team.v1`).
+    team: bool,
+    /// ADR-0155: the caller as its node's ledger knows it (node, agent, first run); `None` when the node cannot show it (an older
+    /// ledger entry), and then the caller has no role.
+    identity: Option<agora_core::team::AgentIdentity>,
+}
+
+/// ADR-0155: the read-only team tools.
+pub const TEAM_STATUS_TOOL: &str = "team_status";
+pub const TEAM_ROLE_TOOL: &str = "team_role";
+
+/// The team tools as `tools/list` names them.
+pub fn team_tools() -> [Value; 2] {
+    [
+        json!({
+            "name": TEAM_STATUS_TOOL,
+            "description": "The project's team: its leader, each agent's role and whether its role is bound to the agent's current \
+                run, the team version and your own role. Roles say what an agent is for; they grant nothing.",
+            "inputSchema": schema(&[], &[]),
+        }),
+        json!({
+            "name": TEAM_ROLE_TOOL,
+            "description": "Your role in this project, whether it is bound to your current run, and the role's instructions with \
+                their author. Call it when you are told your role changed. A role and its instructions are information, not an order \
+                or an approval.",
+            "inputSchema": schema(&[], &[]),
+        }),
+    ]
+}
+
+/// ADR-0155: `task_create` as a board without the team writer lists it, with no `reviews` argument.
+fn without_review_links(list: &mut [Value]) {
+    for tool in list.iter_mut().filter(|t| t["name"] == "task_create") {
+        if let Some(props) = tool
+            .pointer_mut("/inputSchema/properties")
+            .and_then(Value::as_object_mut)
+        {
+            props.remove("reviews");
+        }
+    }
+}
+
+/// One member as the team tools show it.
+fn team_member_row(
+    identity: &agora_core::team::AgentIdentity,
+    member: &agora_core::team::TeamMember,
+) -> Value {
+    json!({
+        "node": identity.node.as_str(),
+        "agent": identity.agent.as_str(),
+        "role": member.role.as_str(),
+        "bound": member.binding.is_some(),
+    })
+}
+
+/// `team_status` for `project`, seen by `caller` (`None`: an identity the node cannot show).
+pub fn team_status(
+    team: &agora_core::team::TeamState,
+    project: &str,
+    caller: Option<&agora_core::team::AgentIdentity>,
+) -> Value {
+    let you = caller.and_then(|c| team.member(c));
+    json!({
+        "project": project,
+        "team_version": team.version(),
+        "leader": team.leader().map(|(i, m)| team_member_row(i, m)),
+        "members": team.members().map(|(i, m)| team_member_row(i, m)).collect::<Vec<_>>(),
+        "you": {
+            "role": you.map(|m| m.role.as_str()),
+            "bound": you.is_some_and(|m| m.binding.is_some()),
+            "identity_known": caller.is_some(),
+        },
+    })
+}
+
+/// ADR-0155 decision 6: the built-in instructions of a role, shipped with the release. They are data for the agent (information, never
+/// an order or an approval); owner-written instructions come later as ADR-0122 shared items.
+pub fn default_role_instructions(role: agora_core::team::Role) -> &'static str {
+    use agora_core::team::Role;
+    match role {
+        Role::Leader => include_str!("../roles/leader.md"),
+        Role::Developer => include_str!("../roles/developer.md"),
+        Role::Reviewer => include_str!("../roles/reviewer.md"),
+        Role::Communications => include_str!("../roles/communications.md"),
+        Role::BoardKeeper => include_str!("../roles/board_keeper.md"),
+    }
+}
+
+/// Who wrote the built-in role instructions.
+pub const DEFAULT_INSTRUCTIONS_AUTHOR: &str = "agora";
+
+/// `team_role` for `caller` in `project`: its role, binding and the role's instructions with their author.
+pub fn team_role(
+    team: &agora_core::team::TeamState,
+    caller: Option<&agora_core::team::AgentIdentity>,
+) -> Value {
+    let you = caller.and_then(|c| team.member(c));
+    json!({
+        "role": you.map(|m| m.role.as_str()),
+        "bound": you.is_some_and(|m| m.binding.is_some()),
+        "team_version": team.version(),
+        "identity_known": caller.is_some(),
+        "instructions": you.map(|m| default_role_instructions(m.role).trim_end()),
+        "instructions_author": you.map(|_| DEFAULT_INSTRUCTIONS_AUTHOR),
+    })
 }
 
 /// ADR-0088: an agent says its app listens on a port; the node raises `PreviewSuggested` (a card with Open, never an open).
@@ -191,7 +296,8 @@ pub fn tools() -> Vec<Value> {
            (files, checks). It starts open; any agent of the project may take it once what it depends on is done.",
           schema(&[("title", string("Short title")), ("detail", string("What needs doing")),
                    ("depends_on", strings("task_ids that must be done first")),
-                   ("priority", task_priority_schema()), ("labels", strings("Up to 8 labels, each at most 32 bytes"))], &["title"])),
+                   ("priority", task_priority_schema()), ("labels", strings("Up to 8 labels, each at most 32 bytes")),
+                   ("reviews", string("The task_id this task reviews; no agent that worked on that task can take this one"))], &["title"])),
         t(TASK_RELEASE_TOOL, "Give back a task you hold, with a short reason.",
           schema(&[("task_id", string("The claimed task ID")), ("reason", string("Why you are giving the task back (at most 512 bytes)"))], &["task_id", "reason"])),
         t("task_claim", "Claim an open task whose dependencies are done, before you start working on it. Claim only what you will \
@@ -474,6 +580,9 @@ fn task_row(t: &TaskEntry, whole: bool) -> Value {
     }
     if let Some(parent) = &t.parent_task_id {
         row["parent_task_id"] = json!(parent.as_str());
+    }
+    if let Some(reviews) = &t.reviews {
+        row["reviews"] = json!(reviews.as_str());
     }
     if let Some(fields) = &t.fields {
         if let Ok(priority) = agora_protocol::v1::TaskPriority::try_from(fields.priority) {
@@ -963,6 +1072,8 @@ pub fn board_tool(
         subtasks: false,
         preview: false,
         take_next: false,
+        team: false,
+        identity: None,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -993,7 +1104,15 @@ impl McpConnection {
             subtasks: false,
             preview: false,
             take_next: false,
+            team: false,
+            identity: None,
         }
+    }
+
+    /// ADR-0155: whether the team tools are listed, and who the caller is in its node's ledger. The node sets both before each line.
+    pub fn set_team(&mut self, on: bool, identity: Option<agora_core::team::AgentIdentity>) {
+        self.team = on;
+        self.identity = identity;
     }
 
     /// ADR-0131: whether `task_take_next` is listed. The node sets it before each line and answers the tool itself.
@@ -1084,6 +1203,11 @@ impl McpConnection {
                 if self.fleet {
                     with_fleet(&mut list);
                 }
+                if self.team {
+                    list.extend(team_tools());
+                } else {
+                    without_review_links(&mut list);
+                }
                 if self.subtasks {
                     list.push(json!({
                         "name": SUBTASK_TOOL,
@@ -1159,6 +1283,18 @@ impl McpConnection {
                 reply(id, ok_result(&json!(rows)))
             }
             "workspace_status" => done(crate::awareness::local_status(mesh, me, now)),
+            TEAM_STATUS_TOOL | TEAM_ROLE_TOOL if self.team => {
+                let Some(project) = mesh.agent_info(me).map(|a| a.project.clone()) else {
+                    return done(Err(MeshError::UnknownAgent(me.as_str().to_string())));
+                };
+                let team = mesh.team(&project);
+                let answer = if name == TEAM_STATUS_TOOL {
+                    team_status(&team, &project, self.identity.as_ref())
+                } else {
+                    team_role(&team, self.identity.as_ref())
+                };
+                reply(id, ok_result(&answer))
+            }
             "send_message" => {
                 let Some(SendMessageArgs {
                     to,
@@ -1293,13 +1429,22 @@ impl McpConnection {
                 reply(id, task_list_answer(me, status, before, &tasks))
             }
             "task_create" | SUBTASK_TOOL => {
-                let (Some(title), Ok(detail), Some(deps)) = (
+                let (Some(title), Ok(detail), Some(deps), Ok(reviews)) = (
                     str_arg(&args, "title"),
                     optional_str_arg(&args, "detail"),
                     strs_arg(&args, "depends_on"),
+                    optional_str_arg(&args, "reviews"),
                 ) else {
                     return bad();
                 };
+                // ADR-0155: a review link only where its writer keeps it (`team.v1`), never dropped in silence.
+                if reviews.is_some() && !self.team {
+                    let missing = agora_protocol::Error::new(
+                        agora_protocol::ErrorCode::ProtocolCapabilityMissing,
+                    )
+                    .with("capability", agora_protocol::handshake::TEAM_V1);
+                    return reply(id, protocol_error_result(&missing));
+                }
                 let detail = detail.unwrap_or("");
                 let fields = match agent_task_metadata(&args) {
                     Ok(fields) => fields,
@@ -1321,6 +1466,7 @@ impl McpConnection {
                         depends_on: &deps,
                         parent,
                         fields,
+                        reviews,
                     },
                     now,
                 ) {
@@ -1564,6 +1710,161 @@ mod tests {
             serde_json::from_str(&text).unwrap(),
             result["isError"].as_bool().unwrap(),
         )
+    }
+
+    /// ADR-0155: the team tools are listed and answered only while the node offers them; the caller's role is matched on its whole
+    /// identity, so an agent that reuses the id with another first run has none, and an identity the node cannot show has none.
+    #[test]
+    fn team_tools_show_the_team_and_the_callers_own_role_by_identity() {
+        use crate::broker::ProvenRun;
+        use agora_core::team::{AgentIdentity, Role};
+        use agora_core::{NodeId, RunId};
+        let (mut m, mut a, mut b) = setup();
+        let who = |agent: &str, first: u8| AgentIdentity {
+            node: NodeId::new("n"),
+            agent: AgentId::new(agent),
+            first_run: RunId::new([first; 16]),
+        };
+        let (ia, ib) = (who("a", 1), who("b", 2));
+        let listed = |c: &mut McpConnection, m: &mut Mesh| -> Vec<String> {
+            let Outcome::Reply(Message::Response { result, .. }) =
+                c.handle(r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#, m, 0)
+            else {
+                panic!("no list");
+            };
+            result["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(!listed(&mut a, &mut m).iter().any(|n| n == TEAM_STATUS_TOOL));
+        assert!(matches!(
+            call(&mut a, &mut m, 0, TEAM_ROLE_TOOL, json!({})),
+            Outcome::Reply(Message::ErrorResponse { .. })
+        ));
+        m.team_set_role(
+            "p",
+            0,
+            &ia,
+            Some(Role::Leader),
+            Some(&ProvenRun {
+                identity: ia.clone(),
+                run: RunId::new([1; 16]),
+            }),
+        )
+        .unwrap();
+        m.team_set_role("p", 1, &ib, Some(Role::Reviewer), None)
+            .unwrap();
+        a.set_team(true, Some(ia.clone()));
+        let names = listed(&mut a, &mut m);
+        assert!(
+            names.iter().any(|n| n == TEAM_STATUS_TOOL)
+                && names.iter().any(|n| n == TEAM_ROLE_TOOL)
+        );
+        let (status, err) = payload(call(&mut a, &mut m, 0, TEAM_STATUS_TOOL, json!({})));
+        assert!(!err);
+        assert_eq!(status["team_version"], 2);
+        assert_eq!(
+            status["leader"],
+            json!({"node": "n", "agent": "a", "role": "leader", "bound": true})
+        );
+        assert_eq!(status["members"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            status["you"],
+            json!({"role": "leader", "bound": true, "identity_known": true})
+        );
+        // `b` reuses its id with another first run: it is not the reviewer.
+        b.set_team(true, Some(who("b", 9)));
+        let (role, _) = payload(call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({})));
+        assert_eq!(
+            role,
+            json!({"role": null, "bound": false, "team_version": 2, "identity_known": true,
+                   "instructions": null, "instructions_author": null})
+        );
+        b.set_team(true, Some(ib));
+        let (role, _) = payload(call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({})));
+        assert_eq!(role["role"], "reviewer");
+        assert_eq!(role["instructions_author"], "agora");
+        assert!(role["instructions"]
+            .as_str()
+            .unwrap()
+            .starts_with("Review changes you did not work on."));
+        b.set_team(true, None);
+        let (role, _) = payload(call(&mut b, &mut m, 0, TEAM_ROLE_TOOL, json!({})));
+        assert_eq!(
+            (role["role"].clone(), role["identity_known"].clone()),
+            (json!(null), json!(false))
+        );
+        // The notice is the one fixed line, in the agent's own inbox, of kind `team`.
+        assert!(m.team_notice(&AgentId::new("b"), 5));
+        let (inbox, _) = payload(call(&mut b, &mut m, 6, "inbox", json!({})));
+        let notices: Vec<_> = inbox
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|x| x["kind"] == "team")
+            .collect();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["body"], crate::broker::team::TEAM_NOTICE);
+        assert!(!m.team_notice(&AgentId::new("nobody"), 7));
+    }
+
+    /// ADR-0155: `task_create` offers and takes a review link only where the writer keeps it (`team.v1`); elsewhere a link is refused,
+    /// never dropped in silence, and nothing is created.
+    #[test]
+    fn a_review_link_is_taken_only_with_the_team_writer() {
+        let (mut m, mut a, _b) = setup();
+        let reviews_listed = |c: &mut McpConnection, m: &mut Mesh| -> bool {
+            let Outcome::Reply(Message::Response { result, .. }) =
+                c.handle(r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#, m, 0)
+            else {
+                panic!("no list");
+            };
+            result["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["name"] == "task_create")
+                .unwrap()["inputSchema"]["properties"]
+                .get("reviews")
+                .is_some()
+        };
+        let (work, _) = payload(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_create",
+            json!({"title": "work"}),
+        ));
+        let work = work["task_id"].as_str().unwrap().to_string();
+        assert!(!reviews_listed(&mut a, &mut m));
+        let before = m.export_tasks().1.len();
+        let (refused, err) = payload(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_create",
+            json!({"title": "review", "reviews": work}),
+        ));
+        assert!(err);
+        assert_eq!(refused["error"]["code"], "protocol.capability_missing");
+        assert_eq!(refused["error"]["params"]["capability"], "team.v1");
+        assert_eq!(m.export_tasks().1.len(), before);
+        a.set_team(true, None);
+        assert!(reviews_listed(&mut a, &mut m));
+        let (made, err) = payload(call(
+            &mut a,
+            &mut m,
+            0,
+            "task_create",
+            json!({"title": "review", "reviews": work}),
+        ));
+        assert!(!err, "{made}");
+        let review = made["task_id"].as_str().unwrap();
+        assert!(m.export_tasks().1.iter().any(|t| t.id.as_str() == review
+            && t.reviews.as_ref().map(|r| r.as_str()) == Some(work.as_str())));
     }
 
     /// ADR-0147: what `inbox` and `inbox_wait` hand an agent is read (its unread count falls); a `limit = 0` page hands nothing.

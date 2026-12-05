@@ -196,6 +196,18 @@ impl LocalBoards {
         if !self.project_writable(project) {
             return Err(invalid());
         }
+        // ADR-0155: a project with a team (a positive version, also with every role cleared), a review link or on this board for its
+        // team hands over its frozen team and links with its cards (field 7, field 15). Until the writer sends them, the join waits
+        // here: its cards never leave without the team, and no review link is dropped.
+        if self.review_off.contains(project)
+            || self.teams.contains_key(project.as_str())
+            || self
+                .committed_rows
+                .values()
+                .any(|row| row.project == *project && row.reviews.is_some())
+        {
+            return Err(invalid());
+        }
         let (next, limits, grants) = {
             let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
             (
