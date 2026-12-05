@@ -12,15 +12,8 @@ Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 
 Decided 2026-12-04 (to agent-113): ADR-0049 Amendment B addendum option (a) (t-945, `owner_redacted` 13/6, `Subscribe.scoped_shared_boards` 4)
 and ADR-0151 option (a) accepted.
 Decided 2026-12-04 (to agent-113): a file dropped on a terminal or a chat, option (a) ([the note](../design/file-drop.md)).
-
-- **[ADR-0155](../adr/0155-project-leaders-roles-and-presets.md) (Proposed 2026-12-05, t-2101, agent-113 for agent-189).** One leader per
-  project chosen by the owner; roles (leader, developer, reviewer, communications, board keeper) that grant nothing; presets with a role;
-  an owner-signed, expiring grant that lets the leader's run give, create and (opt-in) take back stale tasks, checked by the board's
-  writer and again by each receiving node. Two decisions: slice 1 (team, roles, choosing and changing the leader, presets, the guide;
-  grants nothing; CR 189 and 191, OK 86, Event 125, Snapshot 18, AgentSnapshot 60, TaskSnapshot 14) can be accepted and its schema
-  approved on its own; slice 2 (CR 190 `team_grant_set`, `agora-team-grant-v1`) waits for the grant model: option (a) narrow first
-  slice, other machines opt in (recommended), (b) a run key the owner's grant binds, or (c) no leader gives yet. Unblocks the Team
-  view, choosing a leader, `team_status`/`team_role`, and then the leader's Give.
+Decided 2026-12-05 (to agent-189): [ADR-0155](../adr/0155-project-leaders-roles-and-presets.md), option (a). The maintainer accepted
+both implementation slices and their additive schema. Receiving machines opt in to assignments from other machines.
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run

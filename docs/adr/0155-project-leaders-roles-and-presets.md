@@ -1,12 +1,12 @@
 # 0155. A project has a leader, agents have roles, and roles start from presets
-Status: Proposed
+Status: Accepted
 Date: 2026-12-05
 
 Builds on ADR-0095 (the board and Give to an agent), ADR-0096 (ready-agent presets, shown as Helper), ADR-0122 (items shared with agents),
 ADR-0131 (an idle agent takes the next task), ADR-0148 (people shape the board, task history, give back), ADR-0125 (Review), ADR-0119
 (grants a target node keeps for another machine's agent), ADR-0020 and ADR-0041 (signed approvals), ADR-0039 (the shared board and
-joining it), ADR-0049 (people and scopes), ADR-0061 (devices a node trusts) and ADR-0147 (one fixed notice to an idle agent). Touches the
-threat model and the schema: nothing here is built before the maintainer accepts it and approves the schema slice.
+joining it), ADR-0049 (people and scopes), ADR-0061 (devices a node trusts) and ADR-0147 (one fixed notice to an idle agent). The two
+approved schema slices are listed under Consequences.
 
 Origin: the maintainer, 2026-12-05 (t-2101, through the lead agent-189): in the window, choose an existing agent as a project's leader,
 give agents team roles with role instructions, and let the leader distribute tasks and messages through the mesh. Presets for leader,
@@ -159,8 +159,7 @@ shape is agent-187's proposal (2026-12-05).
 
 ## Consequences
 
-- Schema (needs the maintainer's explicit approval; numbers checked against main and the numbers other Proposed ADRs hold on
-  2026-12-05), in two parts that are approved separately:
+- The maintainer explicitly approved the additive schema below on 2026-12-05. Land the two parts in build order.
   - **Slice 1** (team, roles, leader choice, presets): `CommandRequest` `team_role_set` = 189 (any role; `leader` is single) and
     `team_unbind` = 191; `CommandOk` `team` = 86; `Event` `team_changed` = 125; `Snapshot` `team` = 18 (each project's team, scoped as
     the board is); `AgentSnapshot` `team_role` = 60; `TaskSnapshot` `reviews` = 14; the team version on each change; capability
@@ -190,16 +189,17 @@ shape is agent-187's proposal (2026-12-05).
 - **The leader's node signs each give with a key of its own.** Not now: a node's key is certified by the hub's CA, so it would prove no
   more than the stamp does today against a hub that mints certificates. A device key per run is a larger change (left for later).
 
-## The decision the grant model needs (the maintainer's)
+## Grant model decision record
 
-The leader's power rests on two assumptions that only the maintainer can accept or reject:
+On 2026-12-05, the maintainer accepted both implementation slices and their additive schema and chose option (a), as recorded
+through lead agent-189. The decision accepts the two bounded residuals in point 4:
 - a receiving node on **another** machine does not check the leader's run on its own; it trusts the stamp the leader's node and the
   hub carry (point 4), within the signed grant;
 - a node that was offline or restarted learns of a replacement only when the writer tells it; the version it kept on disk stops a
   rollback, not a statement it never received.
 
-Options:
-- **(a) Narrow first slice (recommended).** As written: same-machine gives follow the grant; other machines take them only where the
+Options considered:
+- **(a) Narrow grant model (accepted).** As written: same-machine gives follow the grant; other machines take them only where the
   owner turned `team.leader_give = other_machines` on; grants last 4 hours by default and 24 at most; versions kept on disk.
 - **(b) A run identity the owner's grant binds.** The leader's node makes a key for the bound run that never leaves it; the grant the
   owner signs names its public half, and every give is signed with it, so another machine checks the give without trusting the stamp.
@@ -226,9 +226,9 @@ Other open questions:
    actions off. The owner chooses D (version 3). Machine 2 drops the queued U, which returns to open as "leader changed"; A's next call
    answers `team.not_leader`; T and R keep their history, and T's card shows "given by A (former leader)".
 
-## Build order (once accepted and the schema slice approved)
+## Build order
 
-Two slices. The first grants nothing and can be accepted, approved and built while the grant model (above) waits.
+Build the team and its tools first, then add the leader's grant under the accepted grant model.
 
 **Slice 1: team, roles, the leader, presets and the guide** (no grant):
 1. Schema slice 1 (Consequences); golden fixtures.
@@ -238,7 +238,7 @@ Two slices. The first grants nothing and can be accepted, approved and built whi
    screenshots in both themes. CLI `agora team show|lead|role|unbind`. The guide in Shared with agents (with t-2102).
 4. Acceptance steps 1, 2 and 4 (start from preset, choose and change the leader, review independence) with a person giving the tasks.
 
-**Slice 2: the leader's grant** (after the maintainer picks (a) or (b)):
+**Slice 2: the leader's grant under option (a)**:
 5. Schema slice 2 (Consequences) and its signing vectors; the threat-model row.
 6. Node: the stamp on leader calls, grant and version checks (versions on disk), `team.leader_give`, `task_give` delivery and the dropped
    queued give. Window: the grant's actions and end on the leader's row, Remove and Renew. CLI `agora team grant`.

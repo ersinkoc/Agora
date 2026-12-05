@@ -111,6 +111,10 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   subtasks, held files and handoff deliveries with acknowledging an unconfirmed one; an agent's helper permissions (`e`: its machine's
   grants and other machines' standing grants, revoked from there); accepted-task notices in the team chat; the Changes panel; the board's owner settings (notices, automatic pickup, `m` to offer a
   task); the Conversation panel; the Files and File manager panels (2026-11-29).
+- [ ] **M8.10 Project teams and leader delegation** ([ADR-0155](../adr/0155-project-leaders-roles-and-presets.md), Accepted 2026-12-05,
+  option (a), both schema slices approved). First land the team schema and fixtures (t-2124), then project roles, owner-selected
+  leadership, review independence, the guide and role presets in the window, CLI and mesh. The second slice adds the owner-signed
+  grants and the receiving machine's opt-in for assignments across machines. Verify both slices with the ADR's two-machine fake-agent flow.
 
 ---
 
