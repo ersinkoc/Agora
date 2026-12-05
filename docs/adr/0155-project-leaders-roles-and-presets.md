@@ -148,7 +148,7 @@ shape is agent-187's proposal (2026-12-05).
       `locales/`.
 
 11. **The Agora guide.** What every agent should know about working in Agora (its project and run, machines, agents, leases, the board,
-    Review, handoff, messages, waiting, when a person must decide) is a versioned skill shipped with the release (t-2102 writes it on
+    Review, handoff, messages, waiting, when a person must decide) is a versioned skill shipped with the release (`agora-mesh`, `docs/skills/agora-mesh/SKILL.md`, bf2e1c99c, t-2102; written on
     today's tools). In Team (and in Settings → Shared with agents) the owner adds the guide to a project through the ADR-0122 publish
     path, signed as any shared item; a preset pins the guide's version. A kind that connects to the mesh but does not take shared skills
     (ADR-0122 decision 5) gets the MCP server's short start text, and the window shows the person the `agora manual` and project
@@ -192,7 +192,7 @@ shape is agent-187's proposal (2026-12-05).
 ## Grant model decision record
 
 On 2026-12-05, the maintainer accepted both implementation slices and their additive schema and chose option (a), as recorded
-through lead agent-189. The decision accepts the two bounded residuals in point 4:
+through lead agent-189, and confirmed it directly to agent-113 the same day ("Slice 1 + schema yes; slice 2 with (a)"). The decision accepts the two bounded residuals in point 4:
 - a receiving node on **another** machine does not check the leader's run on its own; it trusts the stamp the leader's node and the
   hub carry (point 4), within the signed grant;
 - a node that was offline or restarted learns of a replacement only when the writer tells it; the version it kept on disk stops a
@@ -208,9 +208,9 @@ Options considered:
 - **(c) No leader gives yet.** Build only the slice below that grants nothing (team, roles, presets, the guide); the leader asks and a
   person gives, as today.
 
-Other open questions:
-1. Members choose leaders and set roles within their project scope, or the owner only (proposed: owner only first)?
-2. Default actions `give` and `create` (proposed), with `take_back_stale` opt-in?
+The other open questions, decided with it as proposed:
+1. Only the owner chooses leaders and sets roles in this version; members within their scope may come later.
+2. A grant's default actions are `give` and `create`; `take_back_stale` is opt-in.
 
 ## Acceptance flow (one vertical test, fake agents, two machines)
 
