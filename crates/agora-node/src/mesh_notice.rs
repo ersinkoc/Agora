@@ -261,6 +261,9 @@ pub struct Notices {
     state: Mutex<State>,
     /// Where the audit file is (`None`: not written).
     audit: Mutex<Option<PathBuf>>,
+    /// t-2555: the agents whose box holds a counted notice an older node typed and never entered (kept in memory only until
+    /// [`Self::set_audit_dir`] names the data folder).
+    left: Mutex<crate::notice_box::Left>,
 }
 
 impl Notices {
@@ -285,11 +288,39 @@ impl Notices {
     /// Writes the audit to `<data_dir>/`[`AUDIT_FILE`].
     pub fn set_audit_dir(&self, data_dir: &Path) {
         *self.audit.lock().unwrap_or_else(|e| e.into_inner()) = Some(data_dir.join(AUDIT_FILE));
+        *self.left() = crate::notice_box::Left::at(data_dir);
+    }
+
+    fn left(&self) -> std::sync::MutexGuard<'_, crate::notice_box::Left> {
+        self.left.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// t-2555: what a skipped try's extra look saw in `agent`'s box: an old counted notice (noted, for status and doctor) or not.
+    fn old_notice_seen(&self, agent: &AgentId, old: bool) {
+        if old {
+            self.left().mark(agent, crate::daemon::now_ms());
+        } else {
+            self.left().clear(agent);
+        }
+    }
+
+    /// t-2555: whether `agent` is noted as having an old notice left in its box.
+    pub fn old_notice_left(&self, agent: &AgentId) -> bool {
+        self.left().holds(agent)
     }
 
     /// One look at the running agents: who gets a notice now. Each [`Attempt`] returned is in flight until [`Self::finished`]; runs
     /// not seen are forgotten.
     pub fn tick(&self, seen: &[Seen], now: Instant, now_ms: u64) -> Vec<Attempt> {
+        // t-2555: an agent stays noted only while it runs, between turns, with messages waiting: an Enter the person pressed there
+        // (it works, then reads its inbox) or its end lets it go without another try.
+        self.left().keep(|id| {
+            seen.iter().any(|v| {
+                &v.id == id
+                    && matches!(v.state, AgentState::Idle | AgentState::Done)
+                    && v.unread.as_ref().is_some_and(|u| u.count > 0)
+            })
+        });
         let mut s = self.s();
         let State {
             policy,
@@ -381,6 +412,9 @@ impl Notices {
                 }
             }
         }
+        if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
+            self.left().clear(&attempt.agent);
+        }
         let path = self.audit.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(path) = path {
             audit(
@@ -444,7 +478,7 @@ pub fn deliver(
                 let outcome =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         match attempt.route {
-                            Route::Terminal => terminal(&sup, &attempt),
+                            Route::Terminal => terminal(&sup, &attempt, &done),
                             Route::Structured => structured(&sup, &chat, &attempt),
                         }
                     }))
@@ -470,7 +504,7 @@ impl<F: FnOnce()> Drop for OnDrop<F> {
 
 /// The terminal path: the startup rule, with the agent marked as having a notice typed into it from the first look until the Enter
 /// (review F3: a person's `AgentPrompt` waits for it and a held dispatch prompt is not pasted, so neither lands in the box with it).
-fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
+fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt, notices: &Notices) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
     if !lock().notice_begin(&attempt.agent) {
         return Outcome::Skipped(Skip::Busy);
@@ -492,6 +526,16 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
             (Err(refusal), seen) => (Err(refusal), seen),
         }
     };
+    // t-2555: not ready with an idle screen whose box is not the notice: one more look, at the box only, for a counted notice an
+    // older node typed and never entered. Never answered with input: the agent is only noted, for status and doctor to name.
+    if let (Err(StartupRefusal::NotReady), Some(c)) = (&delivered, seen) {
+        if c.state == Some(AgentState::Idle) && !c.shows {
+            let old = lock().input_box_is(&attempt.agent, crate::notice_box::is_old_notice);
+            if let Some(old) = old {
+                notices.old_notice_seen(&attempt.agent, old);
+            }
+        }
+    }
     match delivered {
         Ok(outcome) => outcome,
         Err(refusal) => Outcome::Skipped(Skip::from_refusal(refusal, seen)),

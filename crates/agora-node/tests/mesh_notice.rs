@@ -448,7 +448,8 @@ fn other_text_in_the_box_gets_no_enter() {
         return;
     }
     let env = Env::new("draft", "");
-    let id = env.ready_terminal("tell");
+    // Three boxes: the first is taken by `first`, the second holds the old text, the third is there once the person enters it.
+    let id = env.ready_terminal("tell-three");
     let old =
         "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
     env.type_raw(&id, old);
@@ -464,6 +465,31 @@ fn other_text_in_the_box_gets_no_enter() {
     assert_eq!(s.matches("[Agora]").count(), 1, "nothing typed: {s}");
     assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
     assert!(!env.audit().contains("confirmed"), "{}", env.audit());
+    // t-2555: the old counted notice is named for status and doctor (agent id and time only), and still gets no input.
+    let data = env.root.join("data");
+    let named = || {
+        agora_node::notice_box::read(&data)
+            .iter()
+            .any(|(a, _)| a == &id)
+    };
+    env.wait("the agent named as holding an old notice", named);
+    let note = std::fs::read_to_string(data.join(agora_node::notice_box::FILE)).unwrap();
+    assert!(
+        !note.contains("[Agora]"),
+        "no screen text in the note: {note}"
+    );
+    let s = env.screen(&id);
+    assert!(
+        s.ends_with(&in_box) && !s.contains("SUBMITTED:[Agora]"),
+        "still no input: {s}"
+    );
+    // The person presses Enter there: the old text goes, the next try enters the current notice, and the agent is no longer named.
+    env.type_raw(&id, "\r");
+    env.wait("the current notice entered", || {
+        env.screen(&id).contains(&format!("SUBMITTED:{}", notice()))
+    });
+    env.wait("the name dropped", || !named());
+    assert!(!data.join(agora_node::notice_box::FILE).exists());
 }
 
 /// Review F4: while the terminal's input line is held up, a try queues its text, does not see it in time and gives up; that text must
