@@ -27,7 +27,7 @@ pub(crate) struct Topic {
 }
 
 /// Every topic, in the order the list shows them.
-pub(crate) static TOPICS: [Topic; 9] = [
+pub(crate) static TOPICS: [Topic; 10] = [
     Topic {
         id: "scripting",
         summary: key!("cli-manual-topic-scripting"),
@@ -72,6 +72,11 @@ pub(crate) static TOPICS: [Topic; 9] = [
         id: "github",
         summary: key!("cli-manual-topic-github"),
         text: include_str!("../../../docs/manual/github.md"),
+    },
+    Topic {
+        id: "team",
+        summary: key!("cli-manual-topic-team"),
+        text: include_str!("../../../docs/manual/team.md"),
     },
 ];
 

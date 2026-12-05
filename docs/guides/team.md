@@ -8,6 +8,9 @@ run in a terminal on **the hub's machine** (the computer you set up first); the 
 Three roles: **owner** (everything, you), **member** (works in the projects given to them: starts and stops agents, types to them,
 approves what their own browser signs) and **viewer** (sees the projects given to them, changes nothing).
 
+This guide is about people. The roles of a project's agents (its leader, developers and reviewers) are another thing: see the
+window's **Team** view or `agora manual team`.
+
 ## 1. Add the person
 
 ```

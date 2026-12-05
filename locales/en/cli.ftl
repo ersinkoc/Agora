@@ -60,6 +60,7 @@ cli-usage =
       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
+      agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
       agora panel
@@ -161,6 +162,18 @@ cli-manual-topic-mesh = The mesh tools agents use to coordinate, create tasks, a
 cli-manual-topic-board = Use the task board, give a task to an agent, and review its work.
 cli-manual-topic-files = Where each file lives in the Agora folder, and how it is read.
 cli-manual-topic-github = Connect a repository and follow its pull requests and issues.
+cli-manual-topic-team = Give a project's agents roles (leader, developer, reviewer ...) from the hub's machine.
+# ADR-0155 slice 1 (t-2158): `agora team` on the hub's machine.
+cli-team-no-hub = No hub is running from { $dir }. `agora team` reads and changes the team your hub keeps, so run it on the machine that runs the hub.
+cli-team-hub-unreachable = The hub did not answer ({ $reason }). Nothing was changed.
+cli-team-not-supported = This hub does not keep project teams yet. Nothing was changed.
+cli-team-empty = Nobody in this project has a role yet. Choose a leader with `agora team lead PROJECT_ID MACHINE/AGENT_ID`.
+cli-team-bad-role = There is no role called { $role }. Roles: leader, developer, reviewer, communications, board_keeper, none.
+cli-team-not-eligible = { $agent } cannot take this change in { $project }: the hub knows no agent by that name whose first run it can check, or it has no role to unbind. Nothing was changed.
+cli-team-lead-done = { $agent } leads { $project } now (team version { $version }).
+cli-team-role-done = { $agent } is { $role } in { $project } now (team version { $version }).
+cli-team-role-cleared = { $agent } has no role in { $project } now (team version { $version }).
+cli-team-unbind-done = { $agent } keeps its role in { $project } with no running agent behind it (team version { $version }).
 cli-error = Error { $code }: { $message }
 cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
 

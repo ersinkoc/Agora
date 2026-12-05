@@ -1,0 +1,70 @@
+# Project teams
+
+A project's team is the roles its agents hold in that one project: one **leader**, and any number of **developer**, **reviewer**,
+**communications** and **board_keeper** agents. A role describes what an agent does for the project. It grants nothing: approvals,
+confinement and the board's rules stay as they are. The window's **Team** view and the commands below read and change the same team.
+
+These commands run on the hub's machine, as the hub's owner, like `agora pair open`. They need the hub. The project's board and the agents'
+own work keep going without it.
+
+## Read the team
+
+```
+agora team show github.com/acme/shop#9f1c2d
+```
+
+The first line is `version` and the team's version. Each next line is one role holder: the role, the agent as `MACHINE/AGENT_ID`, and
+how it is bound, separated by tabs. The leader comes first, then the other roles in the order above, then by agent.
+
+```
+version	7
+leader	far/agent-3	bound
+developer	mac/agent-12	not_bound
+reviewer	white/agent-4	offline
+```
+
+| Binding | Meaning |
+| --- | --- |
+| `bound` | The run the role was given to is running now. |
+| `not_bound` | The role is kept with no run behind it. |
+| `not_running` | The run the role was given to has ended, or another run of the agent is running. |
+| `offline` | The agent's machine is not connected to the hub. |
+
+`--json` prints one object: `project_id`, `version` and `members`, each with `role`, `agent` and `binding`. A project nobody has a
+role in prints `version 0` and says so on stderr.
+
+## Change it
+
+```
+agora team lead github.com/acme/shop#9f1c2d far/agent-3
+agora team role github.com/acme/shop#9f1c2d white/agent-4 reviewer
+agora team role github.com/acme/shop#9f1c2d white/agent-4 none
+agora team unbind github.com/acme/shop#9f1c2d far/agent-3
+```
+
+- `lead` makes the agent the project's one leader. The previous leader loses the role in the same change.
+- `role` gives a role. `none` takes the agent's role away.
+- `unbind` keeps the role and lets go of the run behind it, for an agent that stopped for good.
+
+The agent is named as `MACHINE/AGENT_ID`, as the window and `agent_status` write it. The hub checks it by the agent's first run, so an
+id that a later agent reuses never takes over an earlier agent's role. An agent the hub cannot check, or one with no role to
+unbind, is refused before anything is sent.
+
+Every change carries the team version it read. If the team changed in between (in the window, or by another of these commands), the
+change is refused with its error code and nothing is changed. Run `agora team show` and try again. A change is never retried by
+itself.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 1 | The hub is not running here, does not keep teams yet, or refused the change. The line says why. |
+| 2 | The command line was not understood, or the role does not exist. |
+
+## Example
+
+```
+agora team lead github.com/acme/shop#9f1c2d far/agent-3
+agora team show github.com/acme/shop#9f1c2d
+```

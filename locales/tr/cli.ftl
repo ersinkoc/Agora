@@ -60,6 +60,7 @@ cli-usage =
       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
       agora pair open [--minutes N] | close | status [--hub-dir DIR]
+      agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
       agora panel
@@ -156,6 +157,19 @@ cli-manual-topic-mesh = Ajanların iş birliği yapmak, görev oluşturmak ve g�
 cli-manual-topic-board = Görev panosunu kullan, bir ajana görev ver ve çalışmasını incele.
 cli-manual-topic-files = Agora klasöründe her dosyanın yeri ve nasıl okunduğu.
 cli-manual-topic-github = Bir depo bağla, pull request ve issue’ları takip et.
+# t-2158: needs a native read.
+cli-manual-topic-team = Bir projenin ajanlarına hub'ın makinesinden rol ver (lider, geliştirici, gözden geçiren ...).
+# ADR-0155 slice 1 (t-2158): `agora team` on the hub's machine. Needs a native read.
+cli-team-no-hub = { $dir } klasöründen çalışan bir hub yok. `agora team` hub'ınızın tuttuğu takımı okur ve değiştirir; bu yüzden onu hub'ı çalıştıran makinede çalıştırın.
+cli-team-hub-unreachable = Hub yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
+cli-team-not-supported = Bu hub henüz proje takımlarını tutmuyor. Hiçbir şey değiştirilmedi.
+cli-team-empty = Bu projede henüz kimsenin rolü yok. `agora team lead PROJE_KIMLIGI MAKINE/AJAN_KIMLIGI` ile bir lider seçin.
+cli-team-bad-role = { $role } adında bir rol yok. Roller: leader, developer, reviewer, communications, board_keeper, none.
+cli-team-not-eligible = { $agent }, { $project } projesinde bu değişikliği alamaz: hub bu adla, ilk çalışmasını doğrulayabildiği bir ajan bilmiyor ya da ayrılacak bir rolü yok. Hiçbir şey değiştirilmedi.
+cli-team-lead-done = { $agent } artık { $project } projesinin lideri (takım sürümü { $version }).
+cli-team-role-done = { $agent } artık { $project } projesinde { $role } (takım sürümü { $version }).
+cli-team-role-cleared = { $agent } artık { $project } projesinde rolsüz (takım sürümü { $version }).
+cli-team-unbind-done = { $agent }, { $project } projesindeki rolünü arkasında çalışan bir ajan olmadan koruyor (takım sürümü { $version }).
 cli-error = Hata { $code }: { $message }
 cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
 

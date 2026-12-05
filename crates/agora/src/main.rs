@@ -201,6 +201,7 @@ mod statuslinecmd;
 mod supervise;
 mod tailscale;
 mod takeovercmd;
+mod teamcmd;
 mod themecmd;
 mod trustcli;
 mod tuicmd;
@@ -683,6 +684,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
         ["panel"] => Box::new(|say, _| panelcmd::panel(say)),
         ["doctor"] => Box::new(doctor),
         ["tui"] => Box::new(tuicmd::tui),
+        // ADR-0155 slice 1: the roles of a project's agents, from the hub's machine.
+        ["team", op @ ("show" | "lead" | "role" | "unbind")] => {
+            Box::new(move |say, o| teamcmd::team(say, o, op))
+        }
         ["update"] => Box::new(update::update),
         // G10: how to drive and customize Agora, written for coding agents.
         ["manual"] => Box::new(|say, o| manualcmd::manual(say, o, None)),
