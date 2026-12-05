@@ -28,15 +28,22 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
 /// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
-/// step that keeps project quota settings and routes quota groups, `usage.quota_routes.v1` with the node step that offers it.
+/// step that keeps project quota settings and routes quota groups.
 /// ADR-0095 Amendment A (t-2315): `task.dispatch.local_writer.v1` leaves with the build steps that bind Give to a local board's writer.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
     agora_protocol::handshake::QUOTA_SHARE_V1,
-    agora_protocol::handshake::QUOTA_ROUTES_V1,
     agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
 ];
+
+/// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
+/// yet. ADR-0156 slice 1 (t-2154): a node offers `usage.quota_routes.v1` only while its `quota.share_to_projects` is on, and records
+/// route readings only for a hub that agreed; the step that keeps route rows on the hub (step 3) adds it to `HUB_CAPABILITIES` and
+/// takes it out of here.
+#[cfg(test)]
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
+    &[agora_protocol::handshake::QUOTA_ROUTES_V1];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -4531,7 +4538,8 @@ mod tests {
             assert!(
                 HUB_CAPABILITIES.contains(c)
                     || NOT_YET_ON_THE_HUB.contains(c)
-                    || RESERVED_ON_BOTH_SIDES.contains(c),
+                    || RESERVED_ON_BOTH_SIDES.contains(c)
+                    || OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB.contains(c),
                 "the hub does not agree on {c}"
             );
         }
@@ -4560,6 +4568,26 @@ mod tests {
             assert!(
                 !agora_node::uplink_client::CAPABILITIES.contains(c),
                 "a node offers {c}: take it out of RESERVED_ON_BOTH_SIDES"
+            );
+        }
+    }
+
+    /// A capability a node offers only under its policy is named, kept out of the node's fixed list (so a node whose policy is off
+    /// never offers it), and not agreed on by this hub until its step does: then it leaves the list.
+    #[test]
+    fn a_capability_offered_under_policy_waits_outside_the_fixed_lists() {
+        for c in OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB {
+            assert!(
+                agora_protocol::handshake::NAMED.contains(c),
+                "{c} is not named"
+            );
+            assert!(
+                !HUB_CAPABILITIES.contains(c),
+                "the hub agrees on {c}: take it out of OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB"
+            );
+            assert!(
+                !agora_node::uplink_client::CAPABILITIES.contains(c),
+                "every node offers {c}: it is not offered under policy"
             );
         }
     }
