@@ -8,6 +8,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **Show the hub CA fingerprint in the browser's certificate viewer** ([Windows guides review, finding 1](../reviews/2026-12-04-guides-windows.md#findings)).
+  The TLS handshake sends the hub certificate alone. Evaluate sending the CA as its issuer so the viewer can show the same fingerprint
+  as `agora hub fingerprint`. Review the networking change separately.
+
 - **A Restart announcement larger than the node's event cap can never be sent** (agora-86, 2026-12-04, found tracing the hub_link
   flake). On a resync the node states what is true now at the tail of its buffer. If that announcement (about 500 bytes per running
   agent) is larger than the event cap, it pushes itself out before it is sent: the link ends `Stale`, and each reconnect announces
@@ -414,6 +418,9 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   built; build it only if the maintainer wants it.
 
 ## Windows (**win**)
+
+- **Home's example command uses a Unix path on Windows** ([Windows guides review](../reviews/2026-12-04-guides-windows.md#findings)).
+  Show a Windows path in the first-run example on Windows.
 
 - **A verbatim root empties the conversation list (t-2204).** ADR-0154's session reader builds its glob as `{home}/…/projects/*/*.jsonl`.
   In a verbatim Windows path (`\\?\C:\…`) `/` is part of a name, so when a person sets `HOME`, `USERPROFILE` or the node's data path in

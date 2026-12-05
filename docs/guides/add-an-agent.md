@@ -8,14 +8,14 @@ program; it does not replace it. To try Agora without one, choose **Shell** belo
 
 On Home, choose **Start an agent** (also the **+** next to **Agents** on the left, or next to a machine's name).
 
-The window **Start an agent** opens, with **Machine** (your computer is chosen) and **Working folder**. Under **Known folders** you
-see the folder you typed `agora` in, as `machine · folder`.
+The window **Start an agent** opens with **Machine** (your computer is chosen) and **Working folder**. If you started `agora` from
+a Git checkout, it appears under **Known folders** as `machine · folder`.
 
 ## 2. Choose the folder
 
-Choose a folder under **Known folders**, or **Browse folders** to pick another. The agent works in this folder: its files and its
-current branch are kept. **Options** below has **Create an isolated working copy** if you want the agent on a copy of its own
-instead.
+Choose a folder under **Known folders**, type its path and choose **Use this folder**, or use **Browse folders** to pick one. The
+agent uses that folder's files and current branch. Under **Options**, choose **Create an isolated working copy** to give the agent
+its own copy.
 
 **The first time only**, the window then says, in red, that the machine "has to trust this browser once before it starts agents
 from it", with the command to run there and a **Copy** button (the reason it gives reads differently in some versions):
@@ -53,8 +53,8 @@ Under **Agent** you see the agents this machine can start:
 - **Installed**: their program is on this machine. **Terminal** ones run in a terminal as they do on their own; **Chat** ones talk to
   Agora in a structured way.
 - **Untested**: agents from the public agent list whose program is on this machine but that Agora was not tested with.
-- **Not installed**: agents Agora knows whose program this machine cannot find. Install the program there (its own installer), and
-  it moves to **Installed**.
+- **Not installed**: built-in agents whose programs this machine cannot find. Install the program on that machine and the agent
+  moves to **Installed**. Find more agents from the public list under **Settings** > **Agents**.
 
 Choose one. **How it acts** appears only for agents that offer those options; **Shell** has none. When **Ask before acting** and
 **Don't ask** are offered, **Ask before acting** is the default (the agent asks you before it changes things). Choose **Start**.

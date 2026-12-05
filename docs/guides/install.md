@@ -31,7 +31,8 @@ already running.
 
 ## 2. Set up this machine
 
-Go to the folder of a project you want your agents to work on (optional, but it saves a step later), and type:
+If you already have a project in Git, open its checkout in your terminal so it appears under **Known folders** when you start an
+agent. You can also run this from any folder and choose a working folder later. Type:
 ```
 agora
 ```
@@ -66,11 +67,13 @@ machines cannot reach it.
 
 ## 3. The first look at the window
 
-1. **The browser warns about the certificate.** Agora made its own certificate, which your browser does not know yet. Check the
-   fingerprint: in the terminal, `agora hub fingerprint` prints `The hub CA fingerprint (SHA-256): 1A:6E:...`. If it is the one the
-   browser shows, accept the warning for this address. Do not install Agora's certificate into your system's trusted certificates.
-2. **A card says "Confirm your Agora's address"**, with a name, an address and the same fingerprint. Choose **Confirm**: your
-   machines use it to find your Agora again if its address changes.
+1. **The browser warns about the certificate.** Agora made its own certificate, which your browser does not know yet. Proceed
+   past the warning only for the `https://localhost` address that `agora` opened or printed on this computer. For access from
+   another device, follow [Reach your Agora from a phone or another city](remote-hub.md).
+2. **A card says "Confirm your Agora's address"**, with a name, an address and a certificate fingerprint. Run `agora hub fingerprint`
+   in a terminal on this computer and compare its CA fingerprint with the one in the card. Choose **Confirm** only if they match.
+   Your machines use the confirmed address to find your Agora again if its address changes. Keep Agora's CA out of your system's
+   trusted certificates.
 3. **Home** says "Your machines are ready. Start the first agent." with **Start an agent** and **Add a machine**. Your
    computer is listed on the left under **Agents** with a green dot.
 
@@ -80,8 +83,8 @@ Next: [Start an agent](add-an-agent.md).
 
 - `agora` opens the window again (it starts Agora first if it is not running).
 - `agora status` says what runs: the hub, the node, their versions and addresses, and how many agents run.
-- `agora down` stops Agora on this machine. On Linux and macOS your agents keep running and come back into the window with the next
-  `agora`; on Windows they stop with it.
+- `agora down` stops Agora on this machine. Agents whose terminals Agora keeps open continue running and return to the window the
+  next time you run `agora`, including on Windows. Use `agora down --agents` to stop the agents too.
 - **To restart Agora** (after `agora --listen`, or an update): `agora down`, then `agora`. On Linux with the login service, restart
   the service instead: `systemctl --user restart agora-hub agora-node` (only `agora-node` on a machine that joined another's hub).
 - `agora doctor` checks everything Agora needs and says what is missing. Start here when something is wrong.
