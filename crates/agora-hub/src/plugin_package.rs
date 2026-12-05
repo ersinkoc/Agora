@@ -26,7 +26,7 @@ pub const MAX_FILES: usize = 64;
 pub const MANIFEST: &str = "agora-plugin.json";
 pub const BUNDLE_VERSION: f64 = 1.0;
 /// The capabilities (`apps/web/src/plugins/capabilities.ts`), the only names a manifest may ask for: rung 1's reads, then the actions of
-/// ADR-0114 Amendment B (P1), which the window takes only during the person's turn with the plugin's frame.
+/// ADR-0114 Amendment B (P1), and the host-drawn status and notice capabilities of Amendment C (P3).
 pub const CAPABILITIES: &[&str] = &[
     "agents.read",
     "usage.read",
@@ -39,6 +39,8 @@ pub const CAPABILITIES: &[&str] = &[
     "agent.focus",
     "prompt.prepare",
     "commands.add",
+    "status.show",
+    "notice.show",
 ];
 
 /// Why a package was refused: the window's codes (`PackageError` in `package.ts`), worded by `plugin-error-*` (window) and
@@ -820,7 +822,7 @@ impl Parser<'_> {
 mod tests {
     use super::*;
 
-    /// The hub takes exactly the names the window does (`READ_CAPABILITIES` then `ACTION_CAPABILITIES` in `capabilities.ts`), so a package
+    /// The hub takes exactly the names the window does (in `capabilities.ts`), so a package
     /// the window refuses is never installed, and one it takes is never refused here.
     #[test]
     fn the_capabilities_are_the_windows() {
@@ -838,6 +840,7 @@ mod tests {
         };
         let mut window = list("READ_CAPABILITIES");
         window.extend(list("ACTION_CAPABILITIES"));
+        window.extend(list("PRESENTATION_CAPABILITIES"));
         assert_eq!(window, CAPABILITIES);
     }
 

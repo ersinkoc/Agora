@@ -18,7 +18,11 @@ declare namespace AgoraPlugin {
    *  `prompt.prepare` writes a message into a chat agent's box for the person to read and send (it never sends one); `commands.add`
    *  lists the manifest's `commands` in the palette, where the person can give them keys (see `onCommand`). */
   type ActionCapability = 'pane.open' | 'agent.focus' | 'prompt.prepare' | 'commands.add';
-  type Capability = ReadCapability | ActionCapability;
+  type PresentationCapability = 'status.show' | 'notice.show';
+  type PresentationIcon = 'check' | 'clock' | 'gauge' | 'branch' | 'terminal' | 'code' | 'upload' | 'download' | 'puzzle';
+  type StatusTone = 'neutral' | 'working' | 'done';
+  type PresentationError = 'not-granted' | 'busy' | 'unavailable' | 'too-fast' | 'bad-text' | 'bad-icon';
+  type Capability = ReadCapability | ActionCapability | PresentationCapability;
 
   /** Why a read or a watch was refused: the `message` of the Error `agora.read` rejects with and `agora.watch` hands to `onError`.
    *  - `not-granted`: the person did not allow this capability (or has not looked at a new version's request yet);
@@ -173,6 +177,10 @@ declare namespace AgoraPlugin {
      *  for the person to read and send; the window marks it as yours and never sends it. A terminal agent, an ended one or a window that
      *  cannot type is `unavailable`; a box that holds text is `busy`. Resolves and rejects as `open` does. */
     prepare(agentId: string, text: string): Promise<null>;
+    /** `status.show`: set one plain-text segment (up to 32 characters) or clear it with null. */
+    status(text: string | null, options?: { icon?: PresentationIcon; tone?: StatusTone }): Promise<null>;
+    /** `notice.show`: ask the window to show one plain-text notice of up to 120 characters. */
+    notice(text: string, options?: { icon?: PresentationIcon }): Promise<null>;
     /** `commands.add`: the one handler for this plugin's own commands (its manifest's `commands`), called with the command's id when the
      *  person runs one from the palette or a key they gave it, and only while this panel is drawn. For 2 seconds after, the frame may take
      *  one action (`open`, `focus`, `prepare`) without a click in it. Setting another replaces it. */
@@ -192,7 +200,9 @@ declare namespace AgoraPlugin {
     | { agora: 1; type: 'unwatch'; id: number }
     | { agora: 1; type: 'open'; id: number; panel: string; agent: string | null }
     | { agora: 1; type: 'focus'; id: number; agent: string }
-    | { agora: 1; type: 'prepare'; id: number; agent: string; text: string };
+    | { agora: 1; type: 'prepare'; id: number; agent: string; text: string }
+    | { agora: 1; type: 'status'; id: number; text: string | null; icon?: string; tone?: string }
+    | { agora: 1; type: 'notice'; id: number; text: string; icon?: string };
 
   /** From the window to the frame. */
   type HostMessage =
@@ -209,7 +219,7 @@ declare namespace AgoraPlugin {
         files: { name: string; type: string; bytes: Uint8Array }[];
       }
     | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
-    | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError }
+    | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError | PresentationError }
     | { agora: 1; type: 'update'; id: number; data: unknown }
     | { agora: 1; type: 'command'; command: string };
 }

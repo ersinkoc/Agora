@@ -34,6 +34,16 @@ describe('grants', () => {
     expect(readGrants('nope')).toEqual({});
     expect(readGrants([1])).toEqual({});
   });
+
+  it('holds a new version that adds either presentation capability and grants neither implicitly', () => {
+    const old = grant(m1, ['agents.read']);
+    for (const cap of ['status.show', 'notice.show'] as const) {
+      const next = { version: '1.1.0', capabilities: [...m1.capabilities, cap] };
+      expect(grantState(next, old)).toBe('held');
+      expect(granted(next, old)).toEqual([]);
+      expect(granted(next, grant(next, ['agents.read']))).toEqual(['agents.read']);
+    }
+  });
 });
 
 function memory() {

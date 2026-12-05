@@ -57,6 +57,7 @@ import { usePlugins } from '../plugins/usePlugins';
 import { SafeModeNote } from '../plugins/PluginsDialog';
 import { SAFE } from '../plugins/safe';
 import { withPlugins } from '../plugins/registry';
+import { PluginPresentation } from '../plugins/PluginPresentation';
 import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS, panelAvailable, type PanelSources, type PanelState, type PreviewActions, type PreviewState } from '../layout/panels';
 import { CloseAgentContext } from './CloseAgent';
 import { LastReplyContext } from './LastReply';
@@ -224,7 +225,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const attentionMap = useMemo(() => assignAttention(attentionPanes, lastAttention.current, waiting), [attentionPanes, waiting]);
   useEffect(() => { lastAttention.current = attentionMap; }, [attentionMap]);
   const bindings = useMemo(() => ({ selection, attention: attentionMap }), [selection, attentionMap]);
-  const allPanes = panesOf(ws.layout.root);
+  const allPanes = useMemo(() => panesOf(ws.layout.root), [ws.layout.root]);
   const shownAgents = [...new Set(allPanes.map((p) => agentOf(p, bindings)).filter((x): x is string => !!x))];
   const focusedPane = findPane(ws.layout, ws.focus);
   const current = focusedPane ? fleet.find((a) => a.id === agentOf(focusedPane, bindings)) : undefined;
@@ -481,7 +482,11 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
         {needs > 0 && <button type="button" className="text-needs-you hover:underline" onClick={() => { setRailTab('needs'); setShowDetails(true); }}>{t('ide-status-needs', { count: needs })}</button>}
         {forgetError && <span role="alert" className="truncate text-danger">{t('closed-forget-failed', { reason: t(forgetReasonKey(forgetError)) })}</span>}
         <PublicReach variant="bar" />
-        <span className="flex-1" />
+        <PluginPresentation plugins={plugins.plugins} panes={allPanes} openPane={(id) => {
+          if (ws.zoom && ws.zoom !== id) dispatch({ type: 'restore' });
+          dispatch({ type: 'activate', pane: id });
+        }} narrow={narrow} />
+        {SAFE && <span className="flex-1" />}
         {SAFE && <SafeModeNote bar />}
       </footer>
 

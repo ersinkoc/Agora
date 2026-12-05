@@ -2,7 +2,7 @@
 // within the size limit and the rate; anything else is ignored and counted, and a malformed or oversized message stops the frame. A
 // capability not granted answers "not granted".
 import { describe, expect, it } from 'vitest';
-import { ACTION_BURST, ACTION_RATE, BURST, MAX_AGENT, MAX_CAP, MAX_PANEL, MAX_PREPARED, RATE, STOP_AFTER_RATE, actionCapability, actionGranted, badText, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
+import { ACTION_BURST, ACTION_RATE, BURST, MAX_AGENT, MAX_CAP, MAX_NOTICE_TEXT, MAX_PANEL, MAX_PREPARED, MAX_STATUS_TEXT, RATE, STOP_AFTER_RATE, actionCapability, actionGranted, badText, checkedPresentation, classify, frameFilter, gate, isPlainObject, messageRouter, parseInbound, rateLimiter } from './protocol';
 
 const read = (id: number, cap = 'agents.read') => ({ agora: 1, type: 'read', id, cap });
 const take = (f: ReturnType<typeof frameFilter>, data: unknown) => f.take(() => data);
@@ -20,7 +20,7 @@ describe('the message set', () => {
     ]) expect(parseInbound(bad), JSON.stringify(bad)).toBeUndefined();
   });
 
-  it('reads only plain objects with at most five fields, without serialising or walking anything else', () => {
+  it('reads only plain objects with a bounded number of fields, without serialising or walking anything else', () => {
     for (const v of [new Uint8Array(16), new ArrayBuffer(8), new Map(), new Date(), [1], 'x', 1, null, undefined]) {
       expect(isPlainObject(v), String(v)).toBe(false);
       expect(classify(v)).toBe('type');
@@ -40,6 +40,35 @@ describe('the message set', () => {
     // A capability name over its bound is too long, not a wrong type.
     expect(classify({ ...read(1), cap: 'x'.repeat(MAX_CAP + 1) })).toBe('size');
     expect(classify({ ...read(1), cap: 'x'.repeat(MAX_CAP) })).toEqual({ type: 'read', id: 1, cap: 'x'.repeat(MAX_CAP) });
+  });
+});
+
+describe('host-drawn plugin output', () => {
+  it('bounds text and options and accepts no agent, URL or style fields', () => {
+    const status = { agora: 1, type: 'status', id: 2, text: 'Ready', icon: 'check', tone: 'done' };
+    const notice = { agora: 1, type: 'notice', id: 3, text: 'Finished', icon: 'clock' };
+    expect(classify(status)).toEqual({ type: 'status', id: 2, text: 'Ready', icon: 'check', tone: 'done' });
+    expect(classify(notice)).toEqual({ type: 'notice', id: 3, text: 'Finished', icon: 'clock' });
+    expect(classify({ ...status, text: null })).toMatchObject({ type: 'status', text: null });
+    expect(classify({ ...notice, text: null })).toBe('type');
+    expect(classify({ ...status, text: 'x'.repeat(MAX_STATUS_TEXT + 1) })).toBe('size');
+    expect(classify({ ...notice, text: 'x'.repeat(MAX_NOTICE_TEXT + 1) })).toBe('size');
+    expect(classify({ ...notice, icon: 'x'.repeat(33) })).toBe('size');
+    for (const extra of [{ agent: 'a1' }, { style: 'color: red' }, { url: 'https://example.test' }, { tone: 'working' }]) {
+      expect(classify({ ...notice, ...extra })).toBe('type');
+    }
+  });
+
+  it('uses the fixed icon and tone lists and refuses hidden or multiline text', () => {
+    expect(checkedPresentation({ type: 'status', id: 1, text: 'Build ready' })).toEqual({ type: 'status', segment: { text: 'Build ready', tone: 'neutral' } });
+    expect(checkedPresentation({ type: 'notice', id: 1, text: 'Built', icon: 'check' })).toEqual({ type: 'notice', notice: { text: 'Built', icon: 'check' } });
+    for (const text of ['a\nb', 'a\tb', 'a\u202eb', 'a\u200bb', '\ud800', ' ']) {
+      expect(checkedPresentation({ type: 'notice', id: 1, text })).toBe('bad-text');
+    }
+    for (const icon of ['warn', 'bell', 'bolt', 'key', 'custom']) {
+      expect(checkedPresentation({ type: 'notice', id: 1, text: 'Built', icon })).toBe('bad-icon');
+    }
+    expect(checkedPresentation({ type: 'status', id: 1, text: 'Build ready', tone: 'danger' })).toBe('bad-text');
   });
 });
 

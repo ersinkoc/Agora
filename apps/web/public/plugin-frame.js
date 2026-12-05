@@ -44,6 +44,22 @@
     });
   }
   function refuse(code) { return Promise.reject(new Error(code)); }
+
+  function presentation(message, options, limit) {
+    if (typeof message.text !== 'string' && (message.type !== 'status' || message.text !== null)) return refuse('bad-text');
+    if (message.text !== null && message.text.length > limit) return refuse('too-long');
+    if (options != null && options.icon !== undefined) {
+      if (typeof options.icon !== 'string') return refuse('bad-icon');
+      if (options.icon.length > 32) return refuse('too-long');
+      message.icon = options.icon;
+    }
+    if (message.type === 'status' && options != null && options.tone !== undefined) {
+      if (typeof options.tone !== 'string') return refuse('bad-text');
+      if (options.tone.length > 32) return refuse('too-long');
+      message.tone = options.tone;
+    }
+    return ask(message);
+  }
   var urls = new Map();
   function blobUrl(f) {
     if (!urls.has(f.name)) urls.set(f.name, URL.createObjectURL(new Blob([f.bytes], { type: f.type })));
@@ -94,6 +110,12 @@
         if (typeof agentId !== 'string' || typeof text !== 'string') return refuse('unavailable');
         if (agentId.length > 128 || text.length > 4096) return refuse('too-long');
         return ask({ type: 'prepare', agent: agentId, text: text });
+      },
+      status: function (text, options) {
+        return presentation({ type: 'status', text: text }, options, 32);
+      },
+      notice: function (text, options) {
+        return presentation({ type: 'notice', text: text }, options, 120);
       },
       onCommand: function (fn) { onCommand = typeof fn === 'function' ? fn : null; },
       file: function (name) {

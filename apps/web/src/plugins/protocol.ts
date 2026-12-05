@@ -8,6 +8,8 @@
 //   open    { id, panel, agent }  open one of its own panels beside its pane (`pane.open`); `agent` an agent id or null (Amendment B)
 //   focus   { id, agent }         bring an agent the person can see to the front (`agent.focus`)
 //   prepare { id, agent, text }   write a message into a chat agent's box, for the person to read and send (`prompt.prepare`)
+//   status  { id, text, icon?, tone? }  keep or clear the host-drawn segment (Amendment C)
+//   notice  { id, text, icon? }         ask the host to show a notice (Amendment C)
 // Window → frame:
 //   load    { plugin, panel, granted, entry, scheme, lang, dir, files }   the checked files (once, in answer to `boot`)
 //   result  { id, ok: true, data } | { id, ok: false, error }   error: not-granted | unknown-capability | unavailable | too-many
@@ -19,7 +21,7 @@
 // The window takes a message only from a frame it made (by `event.source`, as an opaque frame's origin is "null"), at most RATE per
 // second (with a burst of BURST), only a plain object of a known type with exactly its fields, a capability name at most MAX_CAP long.
 // Anything else is ignored and counted, without serialising or walking it, and stops the frame (STOP_AFTER_RATE).
-import { type ActionCapability, type Capability, type ReadCapability, isReadCapability } from './capabilities';
+import { type ActionCapability, type Capability, type PresentationCapability, type ReadCapability, isReadCapability } from './capabilities';
 import { hasHidden } from '../net/hidden';
 
 export const PROTOCOL_VERSION = 1;
@@ -34,6 +36,12 @@ export const MAX_PANEL = 40;
 export const MAX_AGENT = 128;
 /** The longest message a plugin may prepare (B2). */
 export const MAX_PREPARED = 4096;
+export const MAX_STATUS_TEXT = 32;
+export const MAX_NOTICE_TEXT = 120;
+const MAX_PRESENTATION_OPTION = 32;
+export const PRESENTATION_ICONS = ['check', 'clock', 'gauge', 'branch', 'terminal', 'code', 'upload', 'download', 'puzzle'] as const;
+export type PresentationIcon = (typeof PRESENTATION_ICONS)[number];
+export type StatusTone = 'neutral' | 'working' | 'done';
 /** B3/B6: after the window sends `command`, the frame may take one action for this long (a command's turn). */
 export const COMMAND_TURN_MS = 2000;
 /** B6: `command` reaches one frame at most this many times a second (a held key runs a command once). */
@@ -51,15 +59,18 @@ export type Inbound =
   | { type: 'unwatch'; id: number }
   | { type: 'open'; id: number; panel: string; agent: string | null }
   | { type: 'focus'; id: number; agent: string }
-  | { type: 'prepare'; id: number; agent: string; text: string };
+  | { type: 'prepare'; id: number; agent: string; text: string }
+  | { type: 'status'; id: number; text: string | null; icon?: string; tone?: string }
+  | { type: 'notice'; id: number; text: string; icon?: string };
 export type ReadError = 'not-granted' | 'unknown-capability' | 'unavailable' | 'too-many';
 /** Why an action was not taken (B2): not allowed; not during the person's turn with this frame; the window is busy with a decision; no
  *  such panel or an agent this plugin cannot show (an unknown id and a hidden one answer the same); the layout is full; over the rate. */
 export type ActionError = 'not-granted' | 'no-gesture' | 'busy' | 'unavailable' | 'no-room' | 'too-fast' | 'bad-text';
+export type PresentationError = 'not-granted' | 'busy' | 'unavailable' | 'too-fast' | 'bad-text' | 'bad-icon';
 export type Outbound =
   | { agora: 1; type: 'load'; plugin: { id: string; name: string; version: string }; panel: string; granted: readonly Capability[]; entry: string; scheme: 'dark' | 'light'; lang: string; dir: 'ltr' | 'rtl'; files: { name: string; type: string; bytes: Uint8Array }[] }
   | { agora: 1; type: 'result'; id: number; ok: true; data: unknown }
-  | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError }
+  | { agora: 1; type: 'result'; id: number; ok: false; error: ReadError | ActionError | PresentationError }
   | { agora: 1; type: 'update'; id: number; data: unknown }
   | { agora: 1; type: 'command'; command: string };
 
@@ -72,7 +83,7 @@ export const noCounts = (): Counts => ({ type: 0, size: 0, rate: 0 });
 const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
 
 /** The most fields an inbound message has; a message with more is refused before anything else is read from it. */
-const MAX_KEYS = 5;
+const MAX_KEYS = 6;
 /** The longest capability name a message may carry (every name is far shorter). */
 export const MAX_CAP = 64;
 
@@ -117,6 +128,22 @@ export function classify(data: unknown): Inbound | 'type' | 'size' {
     case 'prepare':
       if (keys !== 'agent,agora,id,text,type' || !isId(data.id) || typeof data.agent !== 'string' || typeof data.text !== 'string') return 'type';
       return data.agent.length > MAX_AGENT || data.text.length > MAX_PREPARED ? 'size' : { type: 'prepare', id: data.id, agent: data.agent, text: data.text };
+    case 'status':
+    case 'notice': {
+      const { id, type, text, icon, tone } = data;
+      const optionalIcon = Object.hasOwn(data, 'icon');
+      const optionalTone = type === 'status' && Object.hasOwn(data, 'tone');
+      if (keys !== `agora,${optionalIcon ? 'icon,' : ''}id,text,${optionalTone ? 'tone,' : ''}type`
+          || !isId(id) || (optionalIcon && typeof icon !== 'string') || (optionalTone && typeof tone !== 'string')) return 'type';
+      if (typeof text !== 'string' && (type !== 'status' || text !== null)) return 'type';
+      if ((text?.length ?? 0) > (type === 'status' ? MAX_STATUS_TEXT : MAX_NOTICE_TEXT)
+          || (typeof icon === 'string' && icon.length > MAX_PRESENTATION_OPTION)
+          || (typeof tone === 'string' && tone.length > MAX_PRESENTATION_OPTION)) return 'size';
+      const fields = { id, ...(typeof icon === 'string' ? { icon } : {}) };
+      return type === 'status'
+        ? { type, text, ...fields, ...(typeof tone === 'string' ? { tone } : {}) }
+        : { type, text: text as string, ...fields };
+    }
     default: return 'type';
   }
 }
@@ -168,6 +195,26 @@ export function badText(text: string): boolean {
 }
 /** Whether the person allowed this action capability. */
 export const actionGranted = (cap: ActionCapability, granted: readonly Capability[]): boolean => granted.includes(cap);
+
+export type PresentationMessage = Extract<Inbound, { type: 'status' | 'notice' }>;
+export type PresentationText = { text: string; icon?: PresentationIcon };
+export type StatusSegment = PresentationText & { tone: StatusTone };
+export const presentationCapability = (m: PresentationMessage): PresentationCapability => m.type === 'status' ? 'status.show' : 'notice.show';
+
+/** Strip the transport fields and return only checked, host-renderable data. */
+export function checkedPresentation(m: PresentationMessage):
+  | { type: 'status'; segment: StatusSegment | null }
+  | { type: 'notice'; notice: PresentationText }
+  | 'bad-text' | 'bad-icon' {
+  const { text, icon } = m;
+  if (text !== null && (!text.trim() || hasHidden(text) || /[\p{Cc}\p{Cs}]/u.test(text))) return 'bad-text';
+  if (icon !== undefined && !(PRESENTATION_ICONS as readonly string[]).includes(icon)) return 'bad-icon';
+  const mark = icon === undefined ? {} : { icon: icon as PresentationIcon };
+  if (m.type === 'notice') return { type: 'notice', notice: { text: m.text, ...mark } };
+  const tone = m.tone ?? 'neutral';
+  if (tone !== 'neutral' && tone !== 'working' && tone !== 'done') return 'bad-text';
+  return { type: 'status', segment: text === null ? null : { text, ...mark, tone } };
+}
 
 /** One frame's filter: nothing from a stopped frame, then the rate (a message over it is not read), then the shape, which is
  *  cheap whatever is sent. Nothing is serialised to be measured: a message of the right shape is at most a few hundred bytes. */

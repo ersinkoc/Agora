@@ -17,7 +17,8 @@ import { pluginPanelId } from './package';
 import { pluginCommandId } from '../keys/commands';
 import { registerCommand } from '../keys/registry';
 import { ReloadNote } from './ReloadNote';
-import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, COMMAND_RATE, COMMAND_TURN_MS, MAX_WATCHES, actionCapability, actionGranted, badText, frameFilter, gate, messageRouter, rateLimiter } from './protocol';
+import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, COMMAND_RATE, COMMAND_TURN_MS, MAX_WATCHES, actionCapability, actionGranted, badText, checkedPresentation, frameFilter, gate, messageRouter, presentationCapability, rateLimiter } from './protocol';
+import { pluginPresentation } from './presentation';
 
 // One listener for every plugin frame of this window (protocol.ts `messageRouter`): a message is taken only from a frame's own window.
 let shared: MessageRouter | undefined;
@@ -56,8 +57,9 @@ const READ_TIMEOUT_MS = 5000;
 /** Whether the window is busy with a decision (ADR-0114 Amendment B, B4): a dialog of the window is open (a Review, the attention dialog,
  *  a confirmation, the Plugins dialog), or a request that asks in a dialog's role (a machine or a device asking to join). Every action
  *  then answers `busy` and nothing moves. */
+export const WINDOW_DIALOG = '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]';
 export function windowBusy(doc: Document): boolean {
-  for (const el of doc.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')) {
+  for (const el of doc.querySelectorAll(WINDOW_DIALOG)) {
     if (el.getClientRects().length > 0) return true;
   }
   return false;
@@ -94,6 +96,9 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
   const steals = useRef<number[]>([]);
   const flushNow = useRef<() => void>(() => {});
   const m = plugin.manifest;
+  useEffect(() => {
+    if (stopped) pluginPresentation.forgetOutput(m.id);
+  }, [stopped, m.id]);
   useEffect(() => {
     const win = frame.current?.contentWindow;
     if (!win) return;
@@ -236,6 +241,21 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
       }
       if (msg.type === 'unwatch') { watches.get(msg.id)?.close?.(); watches.delete(msg.id); return; }
       if (msg.type === 'open' || msg.type === 'focus' || msg.type === 'prepare') { act(msg); return; }
+      if (msg.type === 'status' || msg.type === 'notice') {
+        if (!booted) return;
+        if (!granted.includes(presentationCapability(msg))) {
+          post({ agora: 1, type: 'result', id: msg.id, ok: false, error: 'not-granted' });
+          return;
+        }
+        const checked = checkedPresentation(msg);
+        const result = typeof checked === 'string' ? { error: checked }
+          : checked.type === 'status' ? { error: pluginPresentation.acceptStatus(m.id, checked.segment) }
+          : pluginPresentation.acceptNotice(m.id, checked.notice);
+        if (result.error) post({ agora: 1, type: 'result', id: msg.id, ok: false, error: result.error });
+        else answer(msg.id, null, true);
+        if ('stop' in result && result.stop) { alive = false; setStopped('messages'); }
+        return;
+      }
       const g = gate(msg.cap, granted);
       if (!g.ok) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: g.error }); return; }
       if (msg.type === 'watch' && (watches.size >= MAX_WATCHES || watches.has(msg.id))) { post({ agora: 1, type: 'result', id: msg.id, ok: false, error: 'too-many' }); return; }

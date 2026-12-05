@@ -4,7 +4,7 @@ Date: 2026-11-25
 
 Accepted: 2026-11-25 (the maintainer, in the merger chat, chose "Sandboxed" for decision 1, the trade-off). The open questions were not answered; the proposed answers stand.
 Amended: 2026-11-26 (Amendment A below: the frame is a page the hub serves under its own header policy).
-Amendment C (P3, a status-line segment and notices the host draws): Proposed 2026-12-04, below; not to be built until accepted.
+Amendment C (P3, a status-line segment and notices the host draws): Accepted 2026-12-05, below.
 
 Answers ADR-0068's open question on custom panels ("the contract first, the loader later, or a plugin system now?"). Touches
 ADR-0020 and ADR-0028 (approvals are signed by a device key in the window), ADR-0048 (the desktop app), ADR-0097 (Proposed: the hub

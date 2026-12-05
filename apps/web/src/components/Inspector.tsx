@@ -161,7 +161,7 @@ export function Details({ tab, fleet = [], machines, now = Date.now(), attention
   const guard = useAnswerGuard(approvals.map((a) => a.id), (status) => JSON.stringify([tab, attention.filter((a) => !carded(a.id)).map((a) => [a.id, a.name, a.state]), notice ?? '',
     pairing?.cards.map((c) => c.id) ?? [], approvals.map((a) => [requestShown(a, agentOf(a.agentId)), status(a.id)])]), !!stale);
   return <>
-    {tab === 'needs' && <div className="grid gap-2">
+    {tab === 'needs' && <div className="grid gap-2" data-plugin-notice-needs="">
         {needs === 0 && <p className="muted">{t('attention-empty')}</p>}
         {attention.filter((a) => !carded(a.id)).map(a => <button key={a.id} type="button" className="ide-row justify-between border border-needs-you/60 px-3 py-2" onClick={() => onOpen(a.id)}><span className="truncate font-medium">{visible(a.name)}</span><StateBadge state={a.state} /></button>)}
         {notice && <p role="alert" className="text-danger">{notice}</p>}

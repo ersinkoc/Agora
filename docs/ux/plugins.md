@@ -304,6 +304,28 @@ any machine, so a viewer may show a plugin too. The hub answers these itself; a 
 (`protocol.invalid_message`, `target_node`). Setting and removing a grant are audit rows of the person (`plugin.grant`, `plugin.ungrant`).
 The messages are in `docs/specs/protocol.md`, "Plugins (ADR-0114)".
 
+## Status and notices (ADR-0114 Amendment C, P3)
+
+In **Plugins**, allow **Show a short line at the bottom of the window** or **Show you a short notice** to let that plugin contribute
+to the window. You can move its status segment up or down in the plugin order and mute its notices without taking away the
+permission. A plugin that adds either permission in an update waits for you to review it.
+
+- `agora.status(text, { icon, tone })` keeps one segment while at least one of the plugin's panels is open. The window shows up to
+  three, in the chosen order, after its own status items. A click brings that plugin's existing panel forward. Pass `null` to clear
+  the segment. Text is limited to 32 characters and updates within one second coalesce to the latest. Narrow windows and phones hide
+  the segments.
+- `agora.notice(text, { icon })` asks the window to show one notice for six seconds, with **Open** and **Dismiss**. The notice
+  may contain up to 120 characters. Notices are limited to one every 30 seconds and ten per hour per plugin. Repeated text within
+  five minutes is dropped. A notice arriving during a decision answers `busy` and is dropped. The queue holds at most three
+  other notices and drops entries older than 30 seconds. The phone and background windows answer `unavailable`. Repeated
+  `too-fast` results count toward the plugin's stop limit for this window.
+
+The window renders plain one-line text with the Plugin marker and the plugin's name. Optional icons are `check`, `clock`,
+`gauge`, `branch`, `terminal`, `code`, `upload`, `download` and `puzzle`. Status tones are `neutral`, `working` and `done`.
+The loader rejects oversized fields with `too-long`. The window rejects unsafe text or an invalid tone with `bad-text` and an
+unknown icon with `bad-icon`. Without permission the call answers `not-granted`. A notice can be read by assistive technology
+without moving focus. Open and Dismiss are window actions. Plugin notices stay inside this window.
+
 ## The community catalog
 
 ADR-0114 decision 7: a public repository of reviewed plugin archives, separate from the theme catalog, with an index signed by the
