@@ -7,30 +7,29 @@ is [`docs/skills/agora-mesh/SKILL.md`](../skills/agora-mesh/SKILL.md), checked a
 You share it once, from the window, and every agent of a kind that loads skills gets it when it starts. You need to be your Agora's
 owner, in a browser that is one of your devices ([Start an agent](add-an-agent.md), step 2).
 
-## 1. Open the skill's text
+## 1. Share it
 
-Open [`docs/skills/agora-mesh/SKILL.md`](../skills/agora-mesh/SKILL.md) for the release you run (in the repository, or on GitHub at
-that release's tag). It has two parts:
+In the window, open **Settings** (the gear at the top right), then **Shared with agents**. While the guide is not shared, the card
+offers **Share the Agora guide**: one click signs and shares the text this release ships, for every project. A project's **Team** tab
+offers the same button, and says whether that project's agents get the guide.
 
-- the header between the two `---` lines, with `name: agora-mesh` and `description: "…"`;
-- everything below the header: the instructions.
+The skill appears in the list as `agora-mesh`. An agent gets it at its **next start**: agents already running do not. Under the skill,
+the list says on which machine it was refused and why; "No machine refused it" means every machine took it.
 
-## 2. Share it
+After you update Agora, the card says the guide shared here is not this release's text and offers **Update the Agora guide**, which
+shares the new text for the same projects. To stop sharing it, remove it; agents already running keep it until they stop.
 
-In the window, open **Settings** (the gear at the top right), then **Shared with agents**, and choose **Add**:
+## 2. Or share it by hand
+
+To share the text of another release, or for one project only, choose **Add** in **Shared with agents**, and copy the skill from
+[`docs/skills/agora-mesh/SKILL.md`](../skills/agora-mesh/SKILL.md) for the release you run:
 
 1. **Name**: `agora-mesh`.
 2. **What it is**: **A skill**.
-3. **When to use it**: the description from the header, without its quotes.
+3. **When to use it**: the description from the header (between the two `---` lines), without its quotes.
 4. **Instructions**: everything below the header.
 5. **For**: the project whose agents should get it, or **Every project**.
 6. Choose **Sign and share**.
-
-The skill appears in the list with the project it is for. An agent gets it at its **next start**: agents already running do not.
-Under the skill, the list says on which machine it was refused and why; "No machine refused it" means every machine took it.
-
-To change it later (a new release changed the text), choose **Change** and paste the new instructions. To stop sharing it, remove
-it; agents already running keep it until they stop.
 
 ## 3. Which agents get it
 
@@ -58,7 +57,7 @@ It should name `agora-mesh` and say `workspace_status`. You can also ask it to l
 
 | What you see | What to do |
 | --- | --- |
-| **Shared with agents** has no **Add** | This browser has no device key: open Settings in your own browser |
+| **Shared with agents** has no **Add** or **Share the Agora guide** | This browser has no device key: open Settings in your own browser |
 | "Only the owner shares servers with agents." | Sharing is for your Agora's owner: ask the owner to share it |
 | "A name uses lowercase letters, digits and dashes, up to 64." | Type the name `agora-mesh` exactly |
 | "Say in one line, up to 512 bytes, when an agent should use it." | Paste the description on one line, without the quotes |

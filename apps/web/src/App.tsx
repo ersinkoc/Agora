@@ -832,8 +832,10 @@ export function App() {
       // Only the owner changes a team (the writer checks it too).
       ...(api && role === 'owner' ? { send: (request: { node: string; body: CommandBody }) => api.command(request.node, request.body) } : {}),
       speaks: () => hubCapabilities.includes(TEAM_CAPABILITY),
+      // ADR-0155 point 11: the Team tab offers the Agora guide where Settings → Shared with agents is (the owner, with a device key).
+      ...(sharedSource ? { shared: sharedSource } : {}),
     };
-  }, [hub, live, link, agents, hubCapabilities, api, role]);
+  }, [hub, live, link, agents, hubCapabilities, api, role, sharedSource]);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);

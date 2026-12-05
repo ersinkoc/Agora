@@ -30,8 +30,13 @@
   to use it, and its instructions, written as its `SKILL.md`; other files of a skill are kept as they are). Removing one is asked first.
   An address warns that agents may send what they read there; a server that names a secret is kept but not given to agents yet. A
   skill reaches the kinds whose manifest has `[skills]` (Claude Code and opencode today), and the form says so. Agora's own onboarding
-  skill is `docs/skills/agora-mesh/SKILL.md` ([guide](../guides/share-the-agora-skill.md)). Not built yet: limiting an item to some
-  agent kinds.
+  skill is `docs/skills/agora-mesh/SKILL.md` ([guide](../guides/share-the-agora-skill.md)): while it is not shared, or shared with
+  another release's text, the card offers **Share the Agora guide** (**Update the Agora guide**), which signs and shares this
+  release's text for every project (an update keeps the projects it was shared for); a project's Team tab offers the same (ADR-0155
+  point 11, t-2126). Not built yet: limiting an item to some agent kinds.
+  ![Shared with agents offering the Agora guide, dark](screens/shared-guide-dark.png)
+  ![Shared with agents offering the Agora guide, light](screens/shared-guide-light.png)
+  ![Shared with agents offering the Agora guide on a phone, light](screens/shared-guide-light-narrow.png)
 - **Helper** (ADR-0096, `#/device/helper`): the ready agents this browser knows. The built-in **Helper** (from
   `manifests/agents/presets/helper.json`) is read only and can be copied; a person adds, edits and removes their own: a name, its agents
   in order of preference (chosen from the kinds the machines list; installed ones, the chosen ones and Helper's suggestions first, every

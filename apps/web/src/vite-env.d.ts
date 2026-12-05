@@ -5,3 +5,7 @@ declare module '*.ftl?raw' {
 }
 /** The workspace's version (Cargo.toml), set at build time (vite.config.ts). */
 declare const __AGORA_VERSION__: string;
+declare module '*.md?raw' {
+  const text: string;
+  export default text;
+}

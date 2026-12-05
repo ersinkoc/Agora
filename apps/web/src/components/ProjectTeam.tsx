@@ -1,9 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { createContext, useContext, useId, useState } from 'react';
+import { createContext, useContext, useEffect, useId, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import { guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
+import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
@@ -25,6 +27,8 @@ export interface TeamSource {
   speaks: (board: Pick<BoardModel, 'writer'>) => boolean;
   /** The owner's window on a live link: sends one team change to the board's writer (rejects with the writer's refusal). */
   send?: (request: { node: string; body: CommandBody }) => Promise<unknown>;
+  /** The owner's items shared with agents (ADR-0122), where the Team tab offers the Agora guide (ADR-0155 point 11). */
+  shared?: SharedSource;
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
@@ -193,6 +197,46 @@ function StartRoleDialog({ onPick, onClose }: { onPick: (role: TeamRoleName) => 
   </Dialog.Root>;
 }
 
+/** ADR-0155 point 11 (t-2126): whether this project's agents get the Agora guide, and sharing it (or this release's text of it) when not. */
+function GuideSection({ source, projectId }: { source: SharedSource; projectId: string }) {
+  const [items, setItems] = useState<SharedItem[] | 'failed'>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [gen, setGen] = useState(0);
+  useEffect(() => {
+    let live = true;
+    source.list().then((next) => { if (live) setItems(next); }, () => { if (live) setItems('failed'); });
+    return () => { live = false; };
+  }, [source, gen]);
+  if (!Array.isArray(items)) return null;
+  const { state, item } = guideState(items);
+  // Shared with one other project only: this project's agents do not get it.
+  const elsewhere = !!item && !!item.scope.projectId && item.scope.projectId !== projectId;
+  const share = async () => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const r = await source.publish(guideItem(), { projectId: elsewhere ? '' : item?.scope.projectId ?? '', kinds: [] }, item?.issuedMs);
+      if (!r.ok) setError(publishErrorKey(r)); else setGen((g) => g + 1);
+    } catch {
+      setError(publishErrorKey({ code: 'hub.unreachable' }));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const line = state === 'none' || elsewhere ? 'team-guide-none' : state === 'other' ? 'team-guide-other' : 'team-guide-current';
+  return <section className="kit-card min-w-0 gap-2" data-team-guide={elsewhere ? 'elsewhere' : state} aria-labelledby={`team-guide-${projectId}`}>
+    <h3 id={`team-guide-${projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-guide-heading')}</h3>
+    <p className="m-0 text-xs text-muted">{t(line)}</p>
+    {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
+    {(state !== 'current' || elsewhere) && <div className="flex flex-wrap justify-end gap-2">
+      <Button size="sm" disabled={busy} data-team-guide-share="" onClick={() => { void share(); }}>
+        {t(state === 'other' && !elsewhere ? 'shared-guide-update' : 'shared-guide-share')}
+      </Button>
+    </div>}
+  </section>;
+}
+
 function RoleAbout({ role }: { role: TeamRoleName }) {
   return <details className="group min-w-0 text-xs">
     <summary className="flex cursor-pointer list-none items-center gap-1 rounded-xs text-muted pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
@@ -266,6 +310,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         <Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('role'); }}>{t('team-give-role')}</Button>
       </div>}
     </section>
+    {act && source?.shared && <GuideSection source={source.shared} projectId={board.projectId} />}
     <section className="grid min-w-0 gap-2 px-1">
       <h3 className="m-0 text-xs font-medium normal-case tracking-normal text-muted">{t('team-role-about')}</h3>
       {TEAM_ROLES.map((role) => <RoleAbout key={role} role={role} />)}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { t } from '../i18n';
 import { hasHidden } from '../net/hidden';
+import { guideItem, guideState } from '../net/guide';
 import { namesSecret, parseValues, publishErrorKey, refusalWords, validShareName, deviceName, type ShareItemDef, type SharedItem, type SharedSource, type SkillFileDef } from '../net/share';
 import { Icon } from './Icon';
 import { Button, Callout, ConfirmDialog, Pill, SegmentedControl } from './kit';
@@ -111,13 +112,20 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     if (!draft || busyRef.current) return;
     const item = draftItem(draft);
     if (typeof item === 'string') { setError(item); return; }
+    await send(item, draft.projectId);
+  };
+  // ADR-0155 point 11 (t-2126): the Agora guide as this release ships it, for every project (or, shared already, for the projects it was).
+  const guide = guideState(list);
+  const shareGuide = () => send(guideItem(), guide.item?.scope.projectId ?? '');
+  const send = async (item: ShareItemDef, projectId: string) => {
+    if (busyRef.current) return;
     busyRef.current = true;
     const gen = loadGen.current;
     setBusy(true);
     let settled = false;
     try {
       const before = list.find((x) => x.name === item.name);
-      const r = await source.publish(item, { projectId: draft.projectId, kinds: [] }, before?.issuedMs);
+      const r = await source.publish(item, { projectId, kinds: [] }, before?.issuedMs);
       if (loadGen.current !== gen) return;
       settled = true;
       busyRef.current = false;
@@ -179,6 +187,17 @@ export function SharedSettings({ source, machineName, projects, canSign }: {
     <SettingsCard id="shared" icon="puzzle" title={t('settings-shared')} description={t('shared-desc')}
       end={!draft && canSign ? <Button size="sm" onClick={() => { setError(undefined); setDraft(EMPTY); }}><Icon name="plus" className="size-3.5" />{t('shared-add')}</Button>
         : list.length > 0 ? <Pill>{t('shared-count', { count: list.length })}</Pill> : undefined}>
+      {Array.isArray(items) && canSign && !draft && guide.state !== 'current' && <SettingsBlock>
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2" data-shared-guide={guide.state}>
+          <span className="grid min-w-48 flex-1 basis-48 gap-0.5">
+            <span className="text-body font-medium text-ink">{t('shared-guide-title')}</span>
+            <span className="text-caption text-muted">{t(guide.state === 'none' ? 'shared-guide-line' : 'shared-guide-other')}</span>
+          </span>
+          <Button size="sm" disabled={busy} data-shared-guide-share="" onClick={() => { void shareGuide(); }}>
+            {t(guide.state === 'none' ? 'shared-guide-share' : 'shared-guide-update')}
+          </Button>
+        </div>
+      </SettingsBlock>}
       {items === undefined ? <SettingsBlock><p className="muted m-0" role="status">{t('shared-loading')}</p></SettingsBlock>
         : items === 'failed' ? <SettingsBlock><p className="m-0" role="status">{t('shared-load-failed')}</p></SettingsBlock>
         : list.length === 0 && !draft ? <SettingsBlock><p className="muted m-0">{t(canSign ? 'shared-empty' : 'shared-empty-no-device')}</p></SettingsBlock>

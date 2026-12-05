@@ -178,6 +178,11 @@ running with a known run on a connected machine, and then **Give it the role** (
 change as **Give a role**, tied to its current run. **×** forgets the start. The window keeps these starts in memory for ten minutes;
 an agent that was closed, or that has a role by then, is no longer listed there.
 
+**Agora guide** (ADR-0155 point 11), for the owner with a device key: whether this project's agents get the guide
+(`docs/skills/agora-mesh/SKILL.md`, shared with agents as `agora-mesh`) at their next start. When it is not shared, shared for another
+project only, or shared with another release's text, **Share the Agora guide** (**Update the Agora guide**) shares this release's text
+through Settings → Shared with agents' signed publish: for every project, or for the projects an older text was shared for.
+
 On the project's **Board** (ADR-0155 point 10), a card held by an agent with a role shows the role next to its holder, and the filters
 gain **Roles**: only the roles held by agents on the cards the other filters keep, in the team's order. A machine's local board shows that
 machine's team, never the shared board's.
