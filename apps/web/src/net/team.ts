@@ -168,6 +168,17 @@ export interface TeamRow<A extends TeamAgentLike> { member: TeamMemberV; agent?:
 
 const ROLE_ORDER: Record<TeamRoleName, number> = { leader: 0, developer: 1, reviewer: 2, communications: 3, board_keeper: 4 };
 
+/**
+ * ADR-0155 point 10, the Board's role badges: each agent tile id (`<node>/<agent>`) the team gives a role to, as `teamRows` matches it
+ * (its first run, or the run the writer bound when this window has no first runs). An agent of the same id with another first run has none.
+ */
+export function rolesByAgent(team: TeamV | undefined, agents: readonly TeamAgentLike[]): Map<string, TeamRoleName> {
+  const roles = new Map<string, TeamRoleName>();
+  if (team?.stale) return roles;
+  for (const row of teamRows(team, agents, new Set())) if (row.agent) roles.set(row.agent.id, row.member.role);
+  return roles;
+}
+
 /** The team's rows, leader first, then by role; each with the agent this window shows for it, if any. */
 export function teamRows<A extends TeamAgentLike>(team: TeamV | undefined, agents: readonly A[], online: ReadonlySet<string>): TeamRow<A>[] {
   if (!team) return [];

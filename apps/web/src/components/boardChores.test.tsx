@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import type { BoardModel, BoardTaskModel } from '../net/view';
-import { ALL_TASKS, choreTasks, filterChoices, lanesOf, matches } from './boardChores';
+import { ALL_TASKS, choreTasks, filterChoices, filtering, lanesOf, matches, roleChoices, unfiltered, withRoles } from './boardChores';
 import { COLUMN_PAGE } from './boardColumns';
 import { BoardColumns } from './BoardView';
 import { BoardTaskNavigation } from './boardTaskNavigation';
@@ -76,6 +76,29 @@ let host: HTMLElement;
 let root: Root;
 beforeEach(() => { setLanguage('en'); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
+
+describe('ADR-0155 roles on the Board', () => {
+  const held = (id: string, ownerId: string, status: BoardTaskModel['status'] = 'claimed') => ({ ...task(id, `Task ${id}`, status, ownerId), ownerId });
+  const roled = withRoles([held('1', 'm1/lead'), held('2', 'm1/dev'), held('3', 'm2/dev2', 'done'), task('4', 'Open one'), held('5', 'm1/plain')],
+    new Map([['m1/lead', 'leader'], ['m1/dev', 'developer'], ['m2/dev2', 'developer']] as const));
+
+  it('gives each card its holder\'s role, and keeps the very array when nobody has one', () => {
+    expect(roled.map((c) => c.ownerRole)).toEqual(['leader', 'developer', 'developer', undefined, undefined]);
+    expect(withRoles(tasks, new Map())).toBe(tasks);
+  });
+
+  it('filters by role, offers only the roles the other filters keep, and clears it with the rest', () => {
+    const q = { ...ALL_TASKS, role: 'developer' as const };
+    expect(choreTasks(roled, q).map((c) => c.taskId)).toEqual(['2', '3']);
+    expect(roleChoices(roled, ALL_TASKS)).toEqual(['leader', 'developer']);
+    // The chosen role stays offered even when the text leaves none of its cards.
+    expect(roleChoices(roled, { ...q, text: 'lead' })).toEqual(['leader', 'developer']);
+    expect(roleChoices(roled, { ...ALL_TASKS, text: 'lead' })).toEqual(['leader']);
+    expect(filtering(q)).toBe(true);
+    expect(filtering(unfiltered({ ...q, text: 'x', label: 'y', priority: 2, group: 'agent' }))).toBe(false);
+    expect(unfiltered(q).group).toBe('column');
+  });
+});
 
 describe('the board\'s tools', () => {
   const board: BoardModel = { projectId: 'p', project: 'shop', folders: [], tasks, leases: [] };

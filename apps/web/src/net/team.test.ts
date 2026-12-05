@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
 import { applyEvent, fromSnapshot } from './view';
-import { applyTeamChanged, keepTeam, leaderOf, memberFor, runBytes, runHex, teamKey, type TeamV } from './team';
+import { applyTeamChanged, keepTeam, leaderOf, memberFor, rolesByAgent, runBytes, runHex, teamKey, type TeamV } from './team';
 
 const fixture = (path: string) => readFileSync(`../../schema/fixtures/${path}`);
 const run = (byte: number) => new Uint8Array(16).fill(byte);
@@ -127,5 +127,22 @@ describe('ADR-0155 team in the window view', () => {
   it('turns a run id back into its 16 bytes', () => {
     expect(runBytes(hex(171))).toEqual(run(171));
     expect(runHex(new Uint8Array(17))).toBeUndefined();
+  });
+});
+
+describe('ADR-0155 roles on the Board', () => {
+  const run = (byte: number) => new Uint8Array(16).fill(byte);
+  const team: TeamV = { projectId: 'p', writer: '', version: '2', members: [
+    { identity: { node: 'm1', agent: 'a1', firstRun: runHex(run(1))! }, role: 'leader', boundRun: runHex(run(11)) },
+    { identity: { node: 'm1', agent: 'a2', firstRun: runHex(run(2))! }, role: 'developer' },
+  ] };
+
+  it('names the agent each role is on, never one of the same id with another first run, and nothing for a stale team', () => {
+    const agents = [{ id: 'm1/a1', firstRunId: runHex(run(1)), runId: run(11) }, { id: 'm1/a2', firstRunId: runHex(run(9)), runId: run(12) }];
+    expect([...rolesByAgent(team, agents)]).toEqual([['m1/a1', 'leader']]);
+    // A window without first runs knows the leader by the run the writer bound; the developer, bound to no run, it cannot tell.
+    expect([...rolesByAgent(team, [{ id: 'm1/a1', runId: run(11) }, { id: 'm1/a2', runId: run(12) }])]).toEqual([['m1/a1', 'leader']]);
+    expect(rolesByAgent({ ...team, stale: true }, agents).size).toBe(0);
+    expect(rolesByAgent(undefined, agents).size).toBe(0);
   });
 });

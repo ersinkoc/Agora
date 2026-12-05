@@ -1,4 +1,5 @@
 import { replaceHidden } from '../net/hidden';
+import { TEAM_ROLES, type TeamRoleName } from '../net/team';
 import type { BoardTaskModel } from '../net/view';
 import { OWNER_MAX, TITLE_MAX, columnsOf, pageOf, plain, type ColumnId } from './boardColumns';
 
@@ -7,7 +8,21 @@ import { OWNER_MAX, TITLE_MAX, columnsOf, pageOf, plain, type ColumnId } from '.
 // Pure over the board data. "Newest" is the order the window learnt of the tasks.
 export type BoardSort = 'added' | 'newest' | 'title';
 export type BoardGroup = 'column' | 'agent' | 'machine';
-export interface BoardQuery { text: string; sort: BoardSort; group: BoardGroup; agent?: string; machine?: string; priority?: number; label?: string }
+export interface BoardQuery { text: string; sort: BoardSort; group: BoardGroup; agent?: string; machine?: string; priority?: number; label?: string; role?: TeamRoleName }
+/** A card as the Board shows it: the task, and the team role of the agent holding it (ADR-0155 point 10), when it has one. */
+export type BoardCard = BoardTaskModel & { ownerRole?: TeamRoleName };
+/** The cards with each holder's team role from `roles` (agent tile id → role); the same array when no card holder has one. */
+export function withRoles(tasks: readonly BoardTaskModel[], roles: ReadonlyMap<string, TeamRoleName>): readonly BoardCard[] {
+  if (roles.size === 0) return tasks;
+  return tasks.map((task) => {
+    const role = task.ownerId ? roles.get(task.ownerId) : undefined;
+    return role ? { ...task, ownerRole: role } : task;
+  });
+}
+/** Whether the query filters anything out, so the Board says how many tasks match. */
+export const filtering = (q: BoardQuery) => !!(q.text.trim() || q.agent || q.machine || q.label || q.role || q.priority !== undefined);
+/** The query with every filter cleared, its sort and grouping kept. */
+export const unfiltered = (q: BoardQuery): BoardQuery => ({ ...q, text: '', agent: undefined, machine: undefined, label: undefined, priority: undefined, role: undefined });
 export const BOARD_SORTS: readonly BoardSort[] = ['added', 'newest', 'title'];
 export const BOARD_GROUPS: readonly BoardGroup[] = ['column', 'agent', 'machine'];
 export const ALL_TASKS: BoardQuery = { text: '', sort: 'added', group: 'column' };
@@ -27,8 +42,9 @@ export function matches(task: BoardTaskModel, text: string): boolean {
   return words.every((w) => hay.includes(w));
 }
 
-function matchesMetadata(task: BoardTaskModel, q: BoardQuery): boolean {
+function matchesMetadata(task: BoardCard, q: BoardQuery): boolean {
   return (q.priority === undefined || (task.fields?.priority ?? 0) === q.priority)
+    && (!q.role || task.ownerRole === q.role)
     && (!q.label || (task.fields?.labels ?? []).some(label => fold(label) === q.label));
 }
 
@@ -51,7 +67,7 @@ export function boardLabels(tasks: readonly BoardTaskModel[]): BoardIdentity[] {
 }
 
 /** The tasks that match. The default puts open cards in backlog order and preserves other card positions. */
-export function choreTasks(tasks: readonly BoardTaskModel[], q: BoardQuery): BoardTaskModel[] {
+export function choreTasks(tasks: readonly BoardCard[], q: BoardQuery): BoardCard[] {
   const kept = tasks.filter((task) => matches(task, q.text) && matchesMetadata(task, q)
     && (!q.agent || identity(task, 'agent').id === q.agent)
     && (!q.machine || identity(task, 'machine').id === q.machine));
@@ -78,7 +94,17 @@ function identity(task: BoardTaskModel, by: GroupedBy): BoardIdentity {
 const compareNames = (a: BoardIdentity, b: BoardIdentity) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) || a.id.localeCompare(b.id);
 
-export function filterChoices(tasks: readonly BoardTaskModel[], q: BoardQuery, by: GroupedBy): BoardIdentity[] {
+/** The roles held by agents on the cards the other filters keep, in the team's order; the chosen one always. */
+export function roleChoices(tasks: readonly BoardCard[], q: BoardQuery): TeamRoleName[] {
+  const held = new Set<TeamRoleName>(q.role ? [q.role] : []);
+  for (const task of tasks) {
+    if (task.ownerRole && matches(task, q.text) && matchesMetadata(task, { ...q, role: undefined })
+      && (!q.agent || identity(task, 'agent').id === q.agent) && (!q.machine || identity(task, 'machine').id === q.machine)) held.add(task.ownerRole);
+  }
+  return TEAM_ROLES.filter((role) => held.has(role));
+}
+
+export function filterChoices(tasks: readonly BoardCard[], q: BoardQuery, by: GroupedBy): BoardIdentity[] {
   const values = new Map<string, BoardIdentity>();
   const other = by === 'agent' ? 'machine' : 'agent';
   for (const task of tasks) {
@@ -91,11 +117,11 @@ export function filterChoices(tasks: readonly BoardTaskModel[], q: BoardQuery, b
 }
 
 /** A lane has its own count and page, whether it groups by status, agent or machine. */
-export type Lane = { id: string; total: number; cards: BoardTaskModel[] } & (
+export type Lane = { id: string; total: number; cards: BoardCard[] } & (
   { by: 'column'; column: ColumnId } | { by: 'agent'; agent: string } | { by: 'machine'; machine: BoardIdentity }
 );
 
-export function lanesOf(tasks: readonly BoardTaskModel[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string): Lane[] {
+export function lanesOf(tasks: readonly BoardCard[], q: BoardQuery, shown: Readonly<Record<string, number>> = {}, review = false, revealId?: string): Lane[] {
   const list = choreTasks(tasks, q);
   if (q.group === 'column') {
     const byColumn: Partial<Record<ColumnId, number>> = {};
@@ -103,7 +129,7 @@ export function lanesOf(tasks: readonly BoardTaskModel[], q: BoardQuery, shown: 
     return columnsOf(list, byColumn, review || tasks.some((t) => t.status === 'review'), revealId)
       .map((c) => ({ id: `col:${c.id}`, by: 'column', column: c.id, total: c.total, cards: c.cards }));
   }
-  const by = new Map<string, { group: BoardIdentity; tasks: BoardTaskModel[] }>();
+  const by = new Map<string, { group: BoardIdentity; tasks: BoardCard[] }>();
   for (const task of list) {
     const group = identity(task, q.group);
     const lane = by.get(group.id);
