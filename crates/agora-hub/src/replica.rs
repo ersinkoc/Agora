@@ -263,6 +263,70 @@ pub fn tails(
     })
 }
 
+/// The domain of [`last_event_hash`] (ADR-0086 Amendment D).
+pub const LAST_EVENT_DOMAIN: &[u8] = b"agora-replica-last-event-v1\0";
+
+/// A stored event as the replication stream carries it: the stored payload decoded, with `producer_id`, `seq` and `at_ms` as the
+/// log's columns hold them (a payload that does not decode is carried as those alone, so the standby's log has no hole). The standby
+/// stores this form, re-encoded; a copy installed from a snapshot holds the hub's bytes. Both read back as the same form, so it is what
+/// [`last_event_hash`] covers on either side.
+pub fn stream_event(e: crate::store::StoredEvent) -> agora_protocol::v1::Event {
+    use prost::Message;
+    let mut event = agora_protocol::v1::Event::decode(e.payload.as_slice()).unwrap_or_default();
+    event.producer_id = e.producer;
+    event.seq = e.seq;
+    event.at_ms = e.at_ms;
+    event
+}
+
+/// ADR-0086 Amendment D: what a copy states of the event it holds at its last position, and what the hub checks against its own
+/// event there before it continues the copy. SHA-256 over [`LAST_EVENT_DOMAIN`], the position (8 bytes big-endian), F(producer), seq
+/// and `at_ms` (8 bytes big-endian each) and F(the payload in the stream's form, [`stream_event`] encoded), F(x) being x's length as 8
+/// bytes big-endian and then x. Empty when there is no event (no position, or none held there). The stream's form rather than the
+/// stored bytes: the hub stores what a machine sent, which may carry fields this build does not know or not decode at all, and the
+/// standby stores the stream's re-encoding, so the stored bytes of one same event can differ between the two (agent-193).
+pub fn last_event_hash(e: Option<crate::store::StoredEvent>) -> Vec<u8> {
+    use prost::Message;
+    let Some(e) = e else {
+        return Vec::new();
+    };
+    let mut h = Sha256::new();
+    h.update(LAST_EVENT_DOMAIN);
+    h.update(e.pos.to_be_bytes());
+    field(&mut h, e.producer.as_bytes());
+    h.update(e.seq.to_be_bytes());
+    h.update(e.at_ms.to_be_bytes());
+    field(&mut h, &stream_event(e).encode_to_vec());
+    h.finalize().to_vec()
+}
+
+/// The event stored at `pos`, if any (0: none).
+pub fn event_at(
+    conn: &Connection,
+    pos: u64,
+) -> Result<Option<crate::store::StoredEvent>, StoreError> {
+    if pos == 0 {
+        return Ok(None);
+    }
+    let at = i64::try_from(pos).map_err(|_| StoreError(format!("{pos} out of range")))?;
+    let u = |v: i64| u64::try_from(v).unwrap_or(0);
+    Ok(conn
+        .query_row(
+            "SELECT pos, producer, seq, at_ms, payload FROM events WHERE pos = ?1",
+            [at],
+            |r| {
+                Ok(crate::store::StoredEvent {
+                    pos: u(r.get(0)?),
+                    producer: r.get(1)?,
+                    seq: u(r.get(2)?),
+                    at_ms: u(r.get(3)?),
+                    payload: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
 /// The hub's last event position, as the reader sees it now.
 pub fn last_pos(conn: &Connection) -> Result<u64, StoreError> {
     let pos: Option<i64> = conn.query_row("SELECT MAX(pos) FROM events", [], |r| r.get(0))?;

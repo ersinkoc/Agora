@@ -416,10 +416,34 @@ pub(crate) const COMPLETION_WAIT: Duration = Duration::from_secs(2);
 /// own, never the client's loop, the hub's lock or the store's. Timed out, the answer goes anyway and the audit says
 /// `standby.not_replicated[action=…]`, at most once an hour per action. [`Answer::Now`]: nothing to wait for.
 pub(crate) fn after_standby(hub: &Hub, action: &'static str, resp: v1::CommandResponse) -> Answer {
-    let replication = hub.replication();
     let ok = matches!(resp.result, Some(v1::command_response::Result::Ok(_)));
-    if !ok || !replication.attached() {
+    let Some(wait) = ok.then(|| flush_and_wait(hub)).flatten() else {
         return Answer::Now(Box::new(resp));
+    };
+    let store = hub.shared_store();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let waited = wait.await;
+        // The answer first (agent-113's review: an audit write waiting on a busy store must not make a committed change look failed),
+        // then the audit row, off the runtime and not waited for.
+        let _ = tx.send(resp);
+        if waited == Waited::TimedOut {
+            not_replicated(store, action);
+        }
+    });
+    Answer::Later(rx)
+}
+
+/// The wait of [`after_standby`], for a change already committed: every standby conversation is asked for a round now, the store's
+/// last position is read after that, and the returned future waits at most [`COMPLETION_WAIT`] for a standby holding both. It needs
+/// nothing of the hub, so a task of its own holds it. `None`: no standby is attached, nothing to wait for. Also the hub CLI's direct
+/// writers' flush (ADR-0086 Amendment C).
+pub(crate) fn flush_and_wait(
+    hub: &Hub,
+) -> Option<impl std::future::Future<Output = Waited> + Send + 'static> {
+    let replication = hub.replication();
+    if !replication.attached() {
+        return None;
     }
     // The change is committed; the flush's generation is taken after it, then the position (agent-113's order).
     let generation = replication.flush();
@@ -431,21 +455,16 @@ pub(crate) fn after_standby(hub: &Hub, action: &'static str, resp: v1::CommandRe
         .and_then(|c| rep::last_pos(&c).ok())
         .unwrap_or(u64::MAX);
     let waiter = replication.waiter();
-    let store = hub.shared_store();
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    tokio::spawn(async move {
-        let waited = waiter.wait(pos, generation, COMPLETION_WAIT).await;
-        // The answer first (agent-113's review: an audit write waiting on a busy store must not make a committed change look failed),
-        // then the audit row, off the runtime and not waited for.
-        let _ = tx.send(resp);
-        if waited == Waited::TimedOut {
-            let action = format!("standby.not_replicated[action={action}]");
-            drop(tokio::task::spawn_blocking(move || {
-                rep::audit_once(&store, "", &action, "standby.behind", now_ms())
-            }));
-        }
-    });
-    Answer::Later(rx)
+    Some(async move { waiter.wait(pos, generation, COMPLETION_WAIT).await })
+}
+
+/// The audit row of a change no standby held in time, `standby.not_replicated[action=…]`, at most once an hour per action, off the
+/// runtime and not waited for.
+pub(crate) fn not_replicated(store: Arc<crate::store::SqliteStore>, action: &str) {
+    let action = format!("standby.not_replicated[action={action}]");
+    drop(tokio::task::spawn_blocking(move || {
+        rep::audit_once(&store, "", &action, "standby.behind", now_ms())
+    }));
 }
 
 #[cfg(test)]
@@ -1440,13 +1459,9 @@ fn events_after(
 /// A stored event as the standby gets it: the stored payload with `producer_id`, `seq` and `at_ms` as the log's columns hold them (a
 /// payload that does not decode is carried as those alone, so the standby's log has no hole).
 fn positioned(e: crate::store::StoredEvent) -> v1::PositionedEvent {
-    let mut event = v1::Event::decode(e.payload.as_slice()).unwrap_or_default();
-    event.producer_id = e.producer;
-    event.seq = e.seq;
-    event.at_ms = e.at_ms;
     v1::PositionedEvent {
         pos: e.pos,
-        event: Some(event),
+        event: Some(rep::stream_event(e)),
     }
 }
 

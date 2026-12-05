@@ -505,3 +505,138 @@ fn a_failed_export_leaves_no_copy_and_touches_no_file() {
     assert!(crate::store::export_from(&reader, &nowhere).is_err());
     assert!(!nowhere.exists());
 }
+
+/// ADR-0086 Amendment D (agent-193): the hub stores what a machine sent, and the standby stores the stream's re-encoding, so the stored
+/// bytes of one same event differ when it carries a field this build does not know, does not decode, or states another number or time
+/// than the log's columns. The last-event hash is taken over the stream's form, so the two sides agree on it all the same; it differs
+/// for any other event.
+#[test]
+fn the_last_event_hash_is_the_same_on_the_hub_and_on_a_streamed_copy() {
+    use crate::store::{EventStore, StoredEvent};
+    use prost::Message;
+    let scratch = Scratch::new("last-event");
+    let hub = SqliteStore::open(&scratch.0.join("hub.db")).unwrap();
+    let copy = SqliteStore::open(&scratch.0.join("copy.db")).unwrap();
+    let known = agora_protocol::v1::Event {
+        producer_id: "n1".into(),
+        seq: 1,
+        at_ms: 1001,
+        body: Some(agora_protocol::v1::event::Body::NodeOnline(
+            agora_protocol::v1::NodeOnline {
+                node_id: "n1".into(),
+                hostname: "h".into(),
+                ..Default::default()
+            },
+        )),
+    }
+    .encode_to_vec();
+    // A field this build does not know (a newer machine's), after the known ones.
+    let mut unknown = known.clone();
+    prost::encoding::encode_key(9_999, prost::encoding::WireType::Varint, &mut unknown);
+    prost::encoding::encode_varint(7, &mut unknown);
+    // The payload says another time than the column.
+    let mut other_time = agora_protocol::v1::Event::decode(known.as_slice()).unwrap();
+    other_time.at_ms = 5;
+    let payloads: Vec<(&str, Vec<u8>)> = vec![
+        ("known", known.clone()),
+        ("unknown field", unknown),
+        ("undecodable", vec![0xff, 0xff]),
+        ("other time", other_time.encode_to_vec()),
+    ];
+    for (i, (_, payload)) in payloads.iter().enumerate() {
+        let seq = i as u64 + 1;
+        hub.append("n1", seq, 1000 + seq, payload).unwrap();
+    }
+    // What the stream carries, stored as the standby stores it (`standby_copy::Copy::events`).
+    let streamed: Vec<StoredEvent> = {
+        let conn = hub.lock().unwrap();
+        (1..=payloads.len() as u64)
+            .map(|pos| {
+                let e = stream_event(event_at(&conn, pos).unwrap().unwrap());
+                StoredEvent {
+                    pos,
+                    producer: e.producer_id.clone(),
+                    seq: e.seq,
+                    at_ms: e.at_ms,
+                    payload: e.encode_to_vec(),
+                }
+            })
+            .collect()
+    };
+    copy.append_replica(&streamed).unwrap().unwrap();
+    let (h, c) = (hub.lock().unwrap(), copy.lock().unwrap());
+    for (i, (name, _)) in payloads.iter().enumerate() {
+        let pos = i as u64 + 1;
+        let (on_hub, on_copy) = (
+            event_at(&h, pos).unwrap().unwrap(),
+            event_at(&c, pos).unwrap().unwrap(),
+        );
+        if *name != "known" {
+            assert_ne!(
+                on_hub.payload, on_copy.payload,
+                "{name}: the stored bytes differ"
+            );
+        }
+        assert_eq!(
+            last_event_hash(Some(on_hub)),
+            last_event_hash(Some(on_copy)),
+            "{name}"
+        );
+    }
+    // Another event at the position, or the same at another one, is another hash; no event is the empty one.
+    let first = event_at(&h, 1).unwrap().unwrap();
+    let hash = last_event_hash(Some(first.clone()));
+    assert_eq!(hash.len(), 32);
+    for changed in [
+        StoredEvent {
+            pos: 2,
+            ..first.clone()
+        },
+        StoredEvent {
+            producer: "n2".into(),
+            ..first.clone()
+        },
+        StoredEvent {
+            seq: 9,
+            ..first.clone()
+        },
+        StoredEvent {
+            at_ms: 9,
+            ..first.clone()
+        },
+        StoredEvent {
+            payload: payloads[2].1.clone(),
+            ..first.clone()
+        },
+    ] {
+        assert_ne!(last_event_hash(Some(changed)), hash);
+    }
+    assert!(last_event_hash(None).is_empty());
+    assert!(event_at(&h, 0).unwrap().is_none());
+    assert!(event_at(&h, 99).unwrap().is_none());
+}
+
+/// The hash is its documented bytes (docs/specs/protocol.md "Replication").
+#[test]
+fn the_last_event_hash_is_its_documented_bytes() {
+    use crate::store::StoredEvent;
+    use prost::Message;
+    let e = StoredEvent {
+        pos: 7,
+        producer: "n1".into(),
+        seq: 3,
+        at_ms: 1003,
+        payload: vec![0xff],
+    };
+    let carried = stream_event(e.clone()).encode_to_vec();
+    let mut want = Sha256::new();
+    want.update(b"agora-replica-last-event-v1\0");
+    want.update(7u64.to_be_bytes());
+    want.update(2u64.to_be_bytes());
+    want.update(b"n1");
+    want.update(3u64.to_be_bytes());
+    want.update(1003u64.to_be_bytes());
+    want.update((carried.len() as u64).to_be_bytes());
+    want.update(&carried);
+    assert_eq!(last_event_hash(Some(e)), want.finalize().to_vec());
+}

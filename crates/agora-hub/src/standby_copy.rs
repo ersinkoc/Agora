@@ -29,6 +29,10 @@ pub const INCOMING_FILE: &str = "standby.db.incoming";
 /// last commit it says how far behind the copy was at its last contact (a takeover from the copy shows it and `--max-behind` measures
 /// it).
 pub const HEAD_FILE: &str = "head";
+/// ADR-0086 Amendment D: there while the conversation that last wrote [`HEAD_FILE`] agreed on `hub.replica.head.v1`, so the hub's head
+/// came with every events frame and the lag at the last contact is known, not a lower bound. Written after that conversation's first
+/// head and removed before the first head of one that did not agree (an older hub): [`HEAD_FILE`] never says more than it is.
+pub const HEAD_STREAM_FILE: &str = "head-stream";
 /// The copy fenced off by the hub it followed (written by the standby program: `<word> <at_ms>`); removed only by a welcome at the
 /// copy's own group and epoch.
 pub const FENCED_FILE: &str = "fenced";
@@ -181,6 +185,8 @@ pub struct Copy {
     limits: Limits,
     pending: Option<Pending>,
     incoming: Option<Incoming>,
+    /// This conversation agreed on `hub.replica.head.v1` (ADR-0086 Amendment D): the hub's head comes with its events.
+    head_on_stream: bool,
 }
 
 fn io(e: std::io::Error) -> StoreError {
@@ -223,6 +229,7 @@ impl Copy {
             limits: Limits::default(),
             pending: None,
             incoming: None,
+            head_on_stream: false,
         })
     }
 
@@ -233,6 +240,41 @@ impl Copy {
 
     pub fn set_limits(&mut self, limits: Limits) {
         self.limits = limits;
+    }
+
+    /// ADR-0086 Amendment D: whether this conversation agreed on `hub.replica.head.v1` (both sides offered it in `Hello`), so the hub
+    /// sends its head with each events frame. Said before the welcome is applied.
+    pub fn set_head_on_stream(&mut self, on: bool) {
+        self.head_on_stream = on;
+    }
+
+    /// ADR-0086 Amendment D: the hub's head as an events frame carried it, kept once the frame is committed (never below the copy's
+    /// last position: a head is at least what was sent). Only in a conversation that agreed on it; otherwise the head stays the
+    /// welcome's.
+    pub fn stream_head(&self, head_pos: u64) -> Result<(), StoreError> {
+        if !self.head_on_stream {
+            return Ok(());
+        }
+        let last = self.max("SELECT MAX(pos) FROM events")?;
+        self.save_head(head_pos.max(last))
+    }
+
+    /// [`HEAD_STREAM_FILE`] as this conversation is: written (durably) when it agreed on the head on the stream, removed otherwise.
+    fn mark_head_source(&self) -> Result<(), StoreError> {
+        let mark = self.dir.join(HEAD_STREAM_FILE);
+        if self.head_on_stream {
+            let tmp = self.dir.join(format!("{HEAD_STREAM_FILE}.new"));
+            let mut f = std::fs::File::create(&tmp).map_err(io)?;
+            writeln!(f, "stream").map_err(io)?;
+            f.sync_all().map_err(io)?;
+            drop(f);
+            (self.replace)(&tmp, &mark).map_err(io)
+        } else {
+            match std::fs::remove_file(&mark) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io(e)),
+                _ => Ok(()),
+            }
+        }
     }
 
     /// The copy's group, as its own settings say (empty for a copy that holds nothing yet).
@@ -362,7 +404,15 @@ impl Copy {
         if own.is_empty() && !w.snapshot {
             return Ok(Err(Problem::NeedsSnapshot));
         }
-        self.save_head(w.last_pos)?;
+        // The head and its mark, in the order that never says more than is true when only the first is written: a head on the stream is
+        // written before its mark, and a mark that no longer holds is removed before the welcome's head.
+        if self.head_on_stream {
+            self.save_head(w.last_pos)?;
+            self.mark_head_source()?;
+        } else {
+            self.mark_head_source()?;
+            self.save_head(w.last_pos)?;
+        }
         // A hub of the copy's own group at its own epoch: whatever fenced the copy off before no longer holds.
         if !own.is_empty() && w.group_id == own && w.epoch == self.epoch {
             match std::fs::remove_file(self.dir.join(FENCED_FILE)) {
@@ -788,6 +838,7 @@ pub fn delete_copy_only(dir: &Path) {
         POSITION_FILE,
         position_new.as_str(),
         HEAD_FILE,
+        HEAD_STREAM_FILE,
     ] {
         let _ = std::fs::remove_file(dir.join(name));
     }

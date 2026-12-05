@@ -501,6 +501,12 @@ pub(crate) fn read_head(dir: &Path) -> Option<(u64, u64)> {
     w.next().is_none().then_some((pos, at))
 }
 
+/// ADR-0086 Amendment D: whether the conversation that last wrote the head had it on the stream ([`standby_copy::HEAD_STREAM_FILE`], a
+/// regular file, never through a link).
+pub(crate) fn head_on_stream(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(standby_copy::HEAD_STREAM_FILE)).is_ok_and(|m| m.is_file())
+}
+
 /// When the run named in `session` started, if that process still runs; `None` otherwise (or when the file is not exactly three
 /// integers).
 fn running_since(dir: &Path) -> Option<u64> {
@@ -525,21 +531,36 @@ pub(crate) enum Lag {
     /// Not even that is known: no head, no run that was running all along since the head was learned (writes made while none ran are
     /// not in the copy and cannot be counted), or nothing committed since the head was learned.
     Unknown,
+    /// ADR-0086 Amendment D: the copy lacked exactly `positions` of the hub's head at its last contact (learned at `head_at_ms`): the
+    /// conversation that wrote the head agreed on `hub.replica.head.v1`, so the head came with every events frame it got. Exact up to
+    /// the stream's latency; what the hub stored after the last contact is not in the copy (the seconds since it are shown).
+    Known { positions: u64, head_at_ms: u64 },
 }
 
-/// The copy's [`Lag`]: known as a lower bound only when `running_since` (the run that was running when the takeover began, and since
+/// The copy's [`Lag`]: [`Lag::Known`] when the conversation that wrote the head had it on the stream (`head_on_stream`, ADR-0086
+/// Amendment D) and the run was running all along since, as below; otherwise known as a lower bound only when `running_since` (the run that was running when the takeover began, and since
 /// when) started no later than the head was learned (that run heard every write after it, or kept dialling for it) and the copy committed
 /// since then, or reached the head.
 pub(crate) fn behind(
     head: Option<(u64, u64)>,
     acked: Option<(u64, u64)>,
     running_since: Option<u64>,
+    head_on_stream: bool,
 ) -> Lag {
     let Some((head_pos, head_at)) = head else {
         return Lag::Unknown;
     };
     if running_since.is_none_or(|since| since > head_at) {
         return Lag::Unknown;
+    }
+    // ADR-0086 Amendment D: the head came with the events and the run that heard it was running all along since (agent-192's review:
+    // without such a run the hub's writes after the last contact were never heard, and the interim stays), so at the last contact it
+    // was the hub's head. What the copy acknowledged is at most what it committed, so the lag is never said smaller than it was.
+    if head_on_stream {
+        return Lag::Known {
+            positions: head_pos.saturating_sub(acked.map_or(0, |(pos, _)| pos)),
+            head_at_ms: head_at,
+        };
     }
     let (pos, at) = acked.unwrap_or((0, 0));
     if pos >= head_pos {
@@ -823,7 +844,7 @@ pub fn take_over(say: &Say, o: &Opts) -> ExitCode {
     let last_contact = files.acked.map(|(_, at)| at).max(head.map(|(_, at)| at));
     let facts = crate::takeovercmd::StandbyFacts {
         committed_pos: files.acked.map_or(0, |(pos, _)| pos),
-        behind: behind(head, files.acked, since),
+        behind: behind(head, files.acked, since, head_on_stream(&dir)),
         heard_s: last_contact.map(|at| now_ms().saturating_sub(at) / 1000),
     };
     match crate::takeovercmd::take_over_from(
@@ -1448,48 +1469,48 @@ mod tests {
             head_at_ms: 5_000,
         };
         assert_eq!(
-            behind(None, Some((10, 9_000)), ran),
+            behind(None, Some((10, 9_000)), ran, false),
             Lag::Unknown,
             "no head"
         );
-        assert_eq!(behind(None, None, ran), Lag::Unknown);
+        assert_eq!(behind(None, None, ran, false), Lag::Unknown);
         assert_eq!(
-            behind(Some((100, 5_000)), Some((40, 65_000)), ran),
+            behind(Some((100, 5_000)), Some((40, 65_000)), ran, false),
             at_least(60)
         );
         assert_eq!(
-            behind(Some((100, 5_000)), Some((40, 5_000)), ran),
+            behind(Some((100, 5_000)), Some((40, 5_000)), ran, false),
             at_least(60)
         );
         // agent-113's review: a copy far behind that committed a little a second after the head is behind by its positions.
         assert_eq!(
-            behind(Some((1_000_000, 5_000)), Some((40, 6_000)), ran),
+            behind(Some((1_000_000, 5_000)), Some((40, 6_000)), ran, false),
             at_least(999_960)
         );
         assert_eq!(
-            behind(Some((100, 5_000)), Some((40, 4_999)), ran),
+            behind(Some((100, 5_000)), Some((40, 4_999)), ran, false),
             Lag::Unknown,
             "committed before the head was learned"
         );
         assert_eq!(
-            behind(Some((100, 5_000)), None, ran),
+            behind(Some((100, 5_000)), None, ran, false),
             Lag::Unknown,
             "nothing committed"
         );
         // Ruling (a): no run running when the takeover began, or one started after the head was learned: writes made while none ran
         // are not in the copy and cannot be counted.
         assert_eq!(
-            behind(Some((10, 5_000)), Some((10, 9_000)), None),
+            behind(Some((10, 5_000)), Some((10, 9_000)), None, false),
             Lag::Unknown,
             "not running"
         );
         assert_eq!(
-            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_001)),
+            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_001), false),
             Lag::Unknown,
             "started after the head"
         );
         assert_eq!(
-            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_000)),
+            behind(Some((10, 5_000)), Some((10, 9_000)), Some(5_000), false),
             at_least(0),
             "started as the head was learned"
         );
@@ -1506,21 +1527,89 @@ mod tests {
             head_at_ms: 5_000,
         };
         assert_eq!(
-            behind(Some((10, 5_000)), Some((15, 9_000)), ran),
+            behind(Some((10, 5_000)), Some((15, 9_000)), ran, false),
             past_head,
             "past the head"
         );
         assert_eq!(
-            behind(Some((10, 5_000)), Some((10, 9_000)), ran),
+            behind(Some((10, 5_000)), Some((10, 9_000)), ran, false),
             past_head,
             "at the head"
         );
-        assert_eq!(behind(Some((10, 5_000)), Some((12, 1_000)), ran), past_head);
         assert_eq!(
-            behind(Some((0, 5_000)), None, ran),
+            behind(Some((10, 5_000)), Some((12, 1_000)), ran, false),
+            past_head
+        );
+        assert_eq!(
+            behind(Some((0, 5_000)), None, ran, false),
             past_head,
             "an empty hub"
         );
+    }
+
+    /// ADR-0086 Amendment D: when the head came on the stream and the run was running all along since it was learned, the lag at the
+    /// last contact is known exactly (the head minus what the copy acknowledged), whenever it committed; without a head, or without such
+    /// a run (agent-192's review: the hub's writes after the last contact were never heard), the interim stays.
+    #[test]
+    fn a_head_on_the_stream_makes_the_lag_known() {
+        let ran = Some(1_000);
+        let known = |positions: u64| Lag::Known {
+            positions,
+            head_at_ms: 5_000,
+        };
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 4_000)), ran, true),
+            known(60)
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((100, 4_999)), ran, true),
+            known(0)
+        );
+        assert_eq!(behind(Some((100, 5_000)), None, ran, true), known(100));
+        // An acknowledgement past the head (written after a later frame than the head's): never below 0.
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((120, 6_000)), ran, true),
+            known(0)
+        );
+        assert_eq!(
+            behind(None, Some((40, 4_000)), Some(1_000), true),
+            Lag::Unknown
+        );
+        // No run running all along since the head was learned: the interim's answer, never a known lag.
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 6_000)), None, true),
+            Lag::Unknown,
+            "not running"
+        );
+        assert_eq!(
+            behind(Some((100, 5_000)), Some((40, 6_000)), Some(5_001), true),
+            Lag::Unknown,
+            "started after the head"
+        );
+    }
+
+    /// The mark that the head came on the stream is a regular file; a link or a folder in its place is not it.
+    #[test]
+    fn the_head_on_the_stream_is_marked_by_a_regular_file_only() {
+        let dir = scratch("head-stream");
+        assert!(!head_on_stream(&dir));
+        std::fs::write(dir.join(standby_copy::HEAD_STREAM_FILE), "stream\n").unwrap();
+        assert!(head_on_stream(&dir));
+        std::fs::remove_file(dir.join(standby_copy::HEAD_STREAM_FILE)).unwrap();
+        std::fs::create_dir(dir.join(standby_copy::HEAD_STREAM_FILE)).unwrap();
+        assert!(!head_on_stream(&dir));
+        std::fs::remove_dir(dir.join(standby_copy::HEAD_STREAM_FILE)).unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::write(dir.join("elsewhere"), "stream\n").unwrap();
+            std::os::unix::fs::symlink(
+                dir.join("elsewhere"),
+                dir.join(standby_copy::HEAD_STREAM_FILE),
+            )
+            .unwrap();
+            assert!(!head_on_stream(&dir), "through a link");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `session` names the running run only while its process (pid and start time) runs; anything else is no run.

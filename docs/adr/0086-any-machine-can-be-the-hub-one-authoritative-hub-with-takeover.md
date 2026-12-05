@@ -456,6 +456,15 @@ OK.
    continues the copy only when they are equal; otherwise (another event there, no event there, or one retention removed) the copy
    is not a prefix of the hub's log and gets a snapshot, as a copy ahead of the hub does today. The hash covers the producer and seq
    with the payload, so no separate (pos, producer, seq) triple is needed: field 9, reserved as a spare, stays unused.
+   *Clarified 2026-12-05 by agent-191 under the maintainer's acceptance (agent-193's finding):* "stored payload" is the payload in
+   the form the stream carries it, the stored event decoded with `producer_id`, `seq` and `at_ms` set from the log's columns and
+   encoded again (`agora_hub::replica::stream_event`), on both sides. The hub stores what a machine sent (fields this build does not
+   know, a payload that does not decode, another time than the column), and the standby stores the stream's re-encoding, so the bytes
+   of one same event can differ between the two; hashed raw, every such copy would be refused and sent a snapshot at each connection.
+   One case still differs, safely: a hub of a newer build streams a field the standby's build does not know, which the standby drops
+   when it re-encodes, so such a copy gets a snapshot at each connection until the standby is updated. The form is deterministic only
+   while no `map` field is reachable from `Event` (prost encodes a map in no fixed order); `crates/agora-protocol/tests/event_no_map.rs`
+   keeps it so.
 2. **The hub's head comes with the events.** `ReplicaEvents.head_pos = 2`: the hub's last position when it read that page (at least
    the page's last position). The standby keeps it with when it arrived (the `head` file, as the welcome's head is kept today). With
    the stream sending each write promptly, the copy's lag at its last contact is `head_pos - committed`, exact up to the stream's

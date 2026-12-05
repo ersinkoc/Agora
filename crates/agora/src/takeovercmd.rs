@@ -51,9 +51,10 @@ pub(crate) enum Source {
 pub(crate) struct StandbyFacts {
     /// The last position the copy committed.
     pub committed_pos: u64,
-    /// How far behind the hub the copy was (F2403): at least the positions it lacked of the head its last welcome named, or not known
-    /// at all. Never proven to be caught up: the head moves only at a welcome. A `--yes` takeover refuses an unknown lag, refuses a lower
-    /// bound beyond `--max-behind-positions` (0 by default), and otherwise goes ahead only with `--accept-unknown-lag`.
+    /// How far behind the hub the copy was (F2403): exactly the positions it lacked at its last contact when the hub's head came on the
+    /// stream (ADR-0086 Amendment D); otherwise at least the positions it lacked of the head its last welcome named, or not known at all.
+    /// A `--yes` takeover refuses a lag beyond `--max-behind-positions` (0 by default) and an unknown one; a lower bound within it goes
+    /// ahead only with `--accept-unknown-lag`, a known lag within it without.
     pub behind: crate::standbyrun::Lag,
     /// How long ago the hub was last heard from, in seconds: shown, never refused for (a takeover an hour after the hub died is normal).
     pub heard_s: Option<u64>,
@@ -291,10 +292,10 @@ pub(crate) fn take_over_from(
             say.err(key!("cli-takeover-standby-newer"), &[]);
             return Err(ExitCode::from(1));
         }
-        // Unattended (F2403): the lag is only ever a lower bound, since the head moves only at a welcome. Not even that known: refused. A
-        // lower bound beyond `--max-behind-positions` (0 by default): refused. Otherwise the true lag is still not proven, so it goes ahead
-        // only with `--accept-unknown-lag`, and the takeover's audit says so. Until the hub's head comes on the stream (ADR-0086
-        // amendment), `--max-behind-positions` is a refusal bound only.
+        // Unattended (F2403, ADR-0086 Amendment D): a copy whose head came on the stream knows its lag at the last contact, and
+        // `--max-behind-positions` (0 by default) is the bound that lets it through. Otherwise the lag is only ever a lower bound, since
+        // the head moved only at a welcome: not even that known, refused; beyond the bound, refused; within it the true lag is still
+        // not proven, so it goes ahead only with `--accept-unknown-lag`, and the takeover's audit says so.
         if o.yes {
             let allowed = o.max_behind_positions.unwrap_or(0);
             let n = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
@@ -327,6 +328,17 @@ pub(crate) fn take_over_from(
                     return Err(ExitCode::from(1));
                 }
                 crate::standbyrun::Lag::AtLeast { .. } => {}
+                crate::standbyrun::Lag::Known { positions, .. } if positions > allowed => {
+                    say.err(
+                        key!("cli-takeover-standby-positions-known"),
+                        &[
+                            ("positions", n(positions).into()),
+                            ("allowed", n(allowed).into()),
+                        ],
+                    );
+                    return Err(ExitCode::from(1));
+                }
+                crate::standbyrun::Lag::Known { .. } => {}
             }
         }
         // The old hub, asked once: one that still answers is not lost, and one that cannot be asked might not be. Unattended that
@@ -445,6 +457,16 @@ pub(crate) fn take_over_from(
                         ("seconds", n(ago_s(head_at_ms)).into()),
                     ],
                 ),
+                crate::standbyrun::Lag::Known {
+                    positions,
+                    head_at_ms,
+                } => say.out(
+                    key!("cli-takeover-standby-behind-known"),
+                    &[
+                        ("positions", n(positions).into()),
+                        ("seconds", n(ago_s(head_at_ms)).into()),
+                    ],
+                ),
                 crate::standbyrun::Lag::Unknown => {
                     say.out(key!("cli-takeover-standby-behind-unknown"), &[])
                 }
@@ -523,13 +545,18 @@ pub(crate) fn take_over_from(
     if let Err(e) = hub.take_over(&record, now) {
         return Err(refused(say, e));
     }
-    // F2403: a takeover from a standby copy never knew how far behind the copy was (the head moves only at a welcome): its audit says
-    // so, with when the head was learned (0 when not even that is known), next to the takeover's own row.
-    if let Source::Standby(facts) = source {
-        let since = match facts.behind {
-            crate::standbyrun::Lag::AtLeast { head_at_ms, .. } => head_at_ms,
-            crate::standbyrun::Lag::Unknown => 0,
-        };
+    // F2403: a takeover from a standby copy whose head did not come on the stream never knew how far behind the copy was (the head
+    // moved only at a welcome): its audit says so, with when the head was learned (0 when not even that is known), next to the
+    // takeover's own row. A known lag (ADR-0086 Amendment D) writes no such row.
+    let unknown_since = match source {
+        Source::Standby(facts) => match facts.behind {
+            crate::standbyrun::Lag::AtLeast { head_at_ms, .. } => Some(head_at_ms),
+            crate::standbyrun::Lag::Unknown => Some(0),
+            crate::standbyrun::Lag::Known { .. } => None,
+        },
+        Source::Export => None,
+    };
+    if let Some(since) = unknown_since {
         let _ = agora_hub::audit::Audit::new(hub.store()).record(
             now,
             "hub",
