@@ -283,10 +283,13 @@ t-967's zoom and saved port, and the fixes for findings 3 to 5, were seen in the
 The shifted <kbd>⌘</kbd><kbd>+</kbd> alias and focus-aware zoom keys on Windows/Linux are deferred; those systems use View without
 taking Control keys from terminals.
 
+Done by the maintainer at the unlocked Mac on 2026-12-05 (eleventh run), reported through agent-191: <kbd>⌘</kbd><kbd>W</kbd> and
+**File → Close Window** (then the Dock), the notifications (finding 6's click on the banner and in Notification Center included), the
+confirming Enter of a real input method (rows 3 and 7), Help → **Open in Safe Mode**, and <kbd>⌘</kbd><kbd>Q</kbd>. No failures were
+reported. This session saw none of it on screen or in a log: the build of main it started for the run (0.3.55 sources, ad hoc signed)
+was still running when the report came, so the checks were most likely made in the maintainer's own Agora app (0.3.56).
+
 Still open, for a person at the Mac:
-- the confirming Enter of a real input method, and the candidate window's place (rows 3 and 7);
+- the candidate window's place for a real input method (rows 3 and 7);
 - a file dropped from Finder on a terminal, a chat and another machine's pane (row 27);
-- momentum on a real trackpad (rows 4 and 24 to 26 had no momentum);
-- a click on a notification, on its banner and in Notification Center, after the notify-rust 4.19.0 fix (finding 6);
-- <kbd>⌘</kbd><kbd>W</kbd>, <kbd>⌘</kbd><kbd>Q</kbd> and **File → Close Window** pressed at an unlocked Mac (closing hides the window since
-  the eighth run, row 22).
+- momentum on a real trackpad (rows 4 and 24 to 26 had no momentum).
