@@ -11,17 +11,17 @@ The web inspector, reviewed feedback, client delivery state and hub routing guar
 [ADR-0153](../adr/0153-run-bound-preview-feedback-input.md) and the
 [bridge contract](../specs/preview-selection-bridge.md).
 
-The client findings below are fixed and independently verified. No concrete defect was found in the hub guard at `24a67ad9f`.
-**This is not approval of the node delivery implementation or evidence of an active Send.** The capability was disabled for the
-verified client and hub candidates. The node path is outside this report. Run-bound authorization, actual adapter/terminal
-delivery, cancellation, replay and partial-write outcomes still need independent runtime verification.
+The original client findings below are fixed and independently verified. No concrete defect was found in the hub guard at
+`24a67ad9f`. Those checks preceded node activation. Later native, wire, terminal and actual browser Send results are recorded in
+[activation evidence](#verification-scope-and-activation-evidence). Three subsequent adverse-case findings remain open, so the
+passing normal paths do not constitute final runtime signoff.
 
 Feature code and fixes were written on blackview and reviewed there before pushing. The reviewer used the shared macOS checkout
 for checks and task-owned proof artifacts, preserving other sessions' edits. Frozen SDK/component exports were test inputs, not
 additional checkouts. All browser fixtures used private profiles and synthetic data; clipboard tests replaced the browser API and
 never accessed the system clipboard. No installed coding agent, account or live service was used.
 
-## Executed checks
+## Checks before node activation
 
 Browser checks used Chrome `158.0.8127.89` on macOS.
 
@@ -77,7 +77,7 @@ The independently reproduced old failures and corrected results remain in task-o
 `listener-grant-autoresend-proof.json`, `listener-grant-fixed-proof.json` and the
 `receipt-proof-ui-lifecycle-red-*` / `receipt-proof-ui-lifecycle-fixed-*` records. Source hashes and mock boundaries are included.
 
-## Hub boundary and remaining runtime work
+## Hub boundary before node activation
 
 The hub verifies the current user's trusted signing key, recomputes the digest of the exact text, binds source/run/input/deadline,
 and requires that the active forward belongs to the verified signer. This proves the opener device; no extra WebSocket-session
@@ -85,24 +85,18 @@ entry requirement was introduced. Status does not require the old run to remain 
 capabilities, both commands bypass the outer idempotency cache, and audit records bounded identifiers rather than text or its
 digest. Refused source references receive no verified-forward audit field.
 
-Prepared adapter wire proofs use the test agent and independent signing/input/acknowledgement records. A raw PTY test program
-passed ten owned-PTY selfchecks, including fragmented UTF-8 framing, LF/TAB/CR preservation and paused reading; all children were
-reaped. **That validates the fixture only.** An empty paused log does not prove zero bytes entered the kernel buffer.
-
-Before activation, test the reviewed node path with the test agent: original-run binding, safe readiness/framing, exact multiline
-bytes, policy aliases, authenticated retry, outer-cache tampering, queue limits, trust/grant revocation, restart and uncertain
-partial writes. Repeat the final Select/review/Send/status flow through the real hub and node. These pending checks are not replaced
-by the green client and hub gates above.
+The prepared runtime proofs were subsequently executed against activation `dd90fcebe`; results and remaining findings are below.
+Earlier helper-only PTY selfchecks do not establish node delivery.
 
 ## Adapter prerequisite and component cost
 
-On `a41eb0bc8`, including `c905106c3` and `f2da02e51`, native macOS checks passed459 adapter/test-agent tests (two existing
-ignored) and179 protocol/i18n tests. The schema check against the actual parent of the error-code change passed. Independent
+On `a41eb0bc8`, including `c905106c3` and `f2da02e51`, native macOS checks passed 459 adapter/test-agent tests (two existing
+ignored) and 179 protocol/i18n tests. The schema check against the actual parent of the error-code change passed. Independent
 writer review found no concrete defect: the caller guard runs without the pending lock; timeout/detach is checked again before
 writing, and `InputRefused` writes zero bytes. Run/epoch/policy checks remain the node caller's responsibility. Errors after writing
 starts do not prove zero-byte refusal.
 
-The exact `70c1d4987` delivery component was measured with production React and420 samples across three repeats after warmup.
+The exact `70c1d4987` delivery component was measured with production React and 420 samples across three repeats after warmup.
 The fixture verified every eligible option and preservation of the pinned selection during single-agent updates. Source SHA-256:
 `3a01e994a24cb0b2db15746728f2353849a0d895a63ff143dbc7a7b534975468`.
 
@@ -117,3 +111,68 @@ cost increases with fleet size. The measured cases do not justify another implem
 confirmed disabled; development Profiler measurements are retained separately in the local proof records.
 
 The published test-agent terminal helper at `c905106c3` also passed five owned-PTY sanity cases, with source and binary hashes unchanged and all five children reaped. This checks the helper program only, not the node delivery path.
+
+## Verification scope and activation evidence
+
+The earlier client, SDK, hub and adapter-prerequisite checks in this report cover their listed candidates before node activation.
+The capability was disabled for those checks, and their Copy-only results do not establish node delivery. The report now also
+includes independent macOS execution of activation `dd90fcebe` at `abc0bc32b` (intervening changes were documentation only).
+**Final runtime signoff remains withheld: t-2104, t-2108 and the responsive-state defect in t-1726 are open.**
+
+All integrated delivery and browser proofs used private synthetic projects, sessions, keys and the public test agent. No installed coding agent, account
+or live service was used. Browser clipboard checks replaced the API; they did not access the system clipboard. Chrome was
+`158.0.8127.89`. These results do not replace verification of the fixes on their eventual source and binaries.
+
+| Check | Executed result | Evidence under `.temp_files/preview-implementation/` |
+| --- | --- | --- |
+| Native node gate | 1616 passed, zero failed, 11 existing ignored across 78 targets; 501.66 s | `activation-node-native.json` |
+| Focused native gates | Four hub tests, five CLI capability tests and Node/Hub all-target Clippy with warnings denied passed | `activation-focused-native.json` |
+| Build and web gate | Fresh CLI/test-agent build, regenerated web bindings, typecheck and private production build passed | `activation-build.json`, `activation-web-build.json` |
+| Signed adapter integration | Eight independent wire checks passed against the actual hub/node and public test adapter | `receipt-proof-run-8xZCVN/report.json` |
+| Signed terminal integration | Five actual-node/public-test-agent PTY cases passed | `receipt-proof-terminal-run-r5MqP4/report.json` |
+| Browser Send | Wide and independent 390 px Select/review/Grant/Send/Delivered runs passed; one matching fake echo per send | `ui-send-activation.json`, `ui-phone-send-activation.json` |
+
+The adapter proof independently constructed canonical P-256 bytes, read authoritative Snapshot run IDs and waited for the matching
+PreviewChanged source. It verified exact Unicode/LF/TAB text and acknowledgement, explicit Status, three exact retries producing
+one prompt, same-key corrupted-auth refusal, changed-text/input-ID conflict and zero adapter prompts for CR/ESC/DEL/NUL/C1.
+An owned fake-process crash changed the run; queued old-run input cancelled, stale input could not reach its replacement, and a
+fresh input reached the new run. Revoking the signer refused retry and Status. Its recording wrapper forwards requests to the
+public fake adapter; independent input/acknowledgement records and wrapper source hashes are in the receipt. Cleanup had no errors.
+
+The PTY proof observed exact UTF-8/LF/TAB bracketed paste plus one CR, once. Busy input wrote zero bytes and cancelled when its
+original run stopped; an unframed composer refused admission with zero bytes. Dialog/interrupted cases retained only the framed
+body, without CR, and returned Unconfirmed. These cases exercised node delivery, unlike the earlier helper-only PTY selfchecks.
+All five private-stack cleanups completed without errors.
+
+The browser runs exercised real cross-origin selection, exact review/Copy, omission and invalidation, an explicitly chosen agent,
+an agent-scoped grant, explicit review/Send after Allow, Delivered and a single fake echo. Both themes were inspected for wide and
+phone selection and for wide/phone Delivered. The independent phone run passed in 23.62 s. This does not establish receipt
+persistence when crossing the desktop/phone breakpoint; that separate failing case remains open below.
+
+The shared public fake binary was rebuilt by the parallel native suite. Browser/PTY execution therefore used the immutable
+`bin-activation/` pair; browser manifests record unchanged before/after hashes. The main binary SHA-256 was
+`bb9f4aae83369be80318a0dd21bab4eebcb19f3d93ab95dc0791a52043292996`; the copied fake was
+`845e8003d9676246eb8882f1fa76a696d324d48ec1de4568552d7408c4b5e80f`. The earlier adapter-wire run recorded a different
+public-fake build (`db737abcc4977df0113eaf3d0eee0d0ee47b968ffdcfb6c91f8b92cd58757b97`); these were not one identical binary pair.
+
+## Open blockers and proof limits
+
+| Finding | Independent evidence and required verification |
+| --- | --- |
+| t-2104: expired authorization renews trust | Authentic expired submit and Status returned `approval.expired` while extending an endorsed device from one day to 90 days. Reject lower expiry before the renewing verifier; independently rerun both cases after the fix. |
+| t-2108: cancelled terminal input retains payloads and workers | Blocked input jobs retained 32→64→96 expired 64 KiB payloads, delivery workers and typing holds, including after receipt eviction, while falling outside active 8/32 budgets. Cancellation must release pending ownership; verify that late callbacks write nothing and started writes remain uncertain. |
+| t-1726: desktop/phone transition loses local delivery state | At a fixed Preview route, desktop→phone→desktop after Delivered discarded the instruction and receipt. No automatic resend occurred: the transcript remained one author message/one fake echo. Preserve device-scoped instruction and delivery ownership; continue invalidating page context and destination choice. |
+
+The t-2104 executable uses the exact extracted `verify_bound_action` method in a documented Grants field-holder wrapper, linked
+to real NodeApprovals, DeviceTrust, DeviceLimits and P-256 verification. It does not claim an intact ControlContext/socket proof.
+Source SHA-256 was `6f61f4bdcd2bdb5a61d157f138ac2d0decadabc3a3cf5e1cd3ebc90a0d712fba`; the method, linked-library hashes and
+isolated trust-store outcomes are preserved in `expired-trust-renewed/proof.json`.
+
+The t-2108 executable uses verbatim InputLine/Receipts extracts, logical receipt time, synthetic wire/error shapes and documented
+callback/Typing stand-ins. It does not run ControlContext, signature verification, a PTY or a hub. Each line held at most four jobs,
+below LINE_JOBS=16; a fixed terminal set is still bounded per line, so this is not a claim of unlimited memory on one line. Expired
+callbacks wrote nothing; releasing the blockers dropped every payload/hold and joined all workers. Exact production/extract hashes
+and results are in `retention-source.json` and `retention-proof-receipt.json`.
+
+Green normal-path runs do not close these adverse-case findings. Final signoff requires the published fixes, independent red/green
+regressions, relevant native/web checks and repeated actual adapter, PTY and browser Send/status flows on the fixed candidate.
