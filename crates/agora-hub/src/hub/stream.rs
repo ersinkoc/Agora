@@ -537,7 +537,7 @@ impl Hub {
 
 /// F2420: why the restore would refuse `bytes`, a board an older hub stored under another spelling of `project`, on its own, or
 /// `None` when it would take it. It is judged by the restore itself, on a scratch board, so the rules are the same.
-fn refused_spelling(
+pub(super) fn refused_spelling(
     project: &str,
     bytes: &[u8],
     now_ms: u64,

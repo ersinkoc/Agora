@@ -25,6 +25,7 @@ use crate::projection::View;
 use crate::session::{Ingest, NodeSession, SessionError};
 use crate::store::{Append, EventStore, SqliteStore, StoreError};
 
+mod board_recover;
 mod boards;
 mod github_drafts;
 mod ingest;

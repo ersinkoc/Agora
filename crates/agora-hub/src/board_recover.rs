@@ -41,8 +41,8 @@ fn set_aside_key(project: &str, at_ms: u64) -> String {
 /// Why a recovery step did nothing.
 #[derive(Debug)]
 pub(crate) enum RecoverError {
-    /// The project has no saved board (`board.recover_not_needed`).
-    NoRecord,
+    /// The project has no saved board, or (decided by the hub) one that reads (`board.recover_not_needed`).
+    NotNeeded,
     /// The record's SHA-256 is not the one the owner exported (`board.recover_mismatch`).
     Mismatch,
     /// EXPORT from past the record's end (`protocol.invalid_message`, field `offset`).
@@ -111,7 +111,7 @@ pub(crate) fn export(
             |r| r.get(0),
         )
         .optional()?
-        .ok_or(RecoverError::NoRecord)?
+        .ok_or(RecoverError::NotNeeded)?
     };
     let total = bytes.len();
     let start = usize::try_from(offset)
@@ -169,7 +169,7 @@ pub(crate) fn reset(
             r.get(0)
         })
         .optional()?
-        .ok_or(RecoverError::NoRecord)?;
+        .ok_or(RecoverError::NotNeeded)?;
     let sha256 = sha256_hex(&bytes);
     if sha256 != expected_sha256 {
         return Err(RecoverError::Mismatch);
@@ -355,7 +355,7 @@ mod tests {
         ));
         assert!(matches!(
             export(&store, "q", 0),
-            Err(RecoverError::NoRecord)
+            Err(RecoverError::NotNeeded)
         ));
         assert_eq!(store.setting("board.p").unwrap(), Some(record));
 
@@ -376,7 +376,7 @@ mod tests {
         ));
         assert!(matches!(
             reset(&store, "q", &sha256_hex(b"{damaged"), 5, &OWNER),
-            Err(RecoverError::NoRecord)
+            Err(RecoverError::NotNeeded)
         ));
         assert_eq!(
             store.setting("board.p").unwrap().as_deref(),
