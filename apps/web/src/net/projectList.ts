@@ -10,6 +10,7 @@
 // is checked again on read, as a name typed in the list is; unknown fields are kept as they were.
 import { useSyncExternalStore } from 'react';
 import { plainText } from './agentKinds';
+import { hasHidden } from './hidden';
 
 export const STORAGE_KEY = 'agora.projects.v1';
 export const FORMAT_KEY = 'agora-projects';
@@ -52,7 +53,7 @@ export const cleanProjectName = (raw: string): string => plainText(raw, MAX_PROJ
 const bytes = (s: string) => new TextEncoder().encode(s).length;
 // A folder path is a machine's answer, shown as text: one line, no hidden characters, within the bound; anything else is left out.
 // eslint-disable-next-line no-control-regex
-const pathOk = (p: unknown): p is string => typeof p === 'string' && p.length > 0 && bytes(p) <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(p);
+const pathOk = (p: unknown): p is string => typeof p === 'string' && p.length > 0 && bytes(p) <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(p) && !hasHidden(p);
 /** A project id the list keeps: the machine's id for the folder as it gave it (spaces included), one line, within the bound. */
 // eslint-disable-next-line no-control-regex
 export const projectIdOk = (id: string) => id.length > 0 && bytes(id) <= MAX_ID_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(id);

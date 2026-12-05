@@ -34,6 +34,16 @@ describe('ADR-0157 the person\'s project list', () => {
     expect(projectListSnapshot(kv).get('p-1')).toEqual({ name: 'auth', folders: [{ node: 'laptop', path: '/home/a/auth' }], pinned: false, at: 50 });
   });
 
+  it('refuses folder paths with hidden characters', () => {
+    addProject('plain', 'Plain', { node: 'n', path: '/home/a/plain' }, undefined, kv, 10);
+    addProject('hidden', 'Hidden', { node: 'n', path: '/home/a/\u{200b}hidden' }, undefined, kv, 20);
+    expect(projectListSnapshot(kv).get('plain')?.folders).toEqual([{ node: 'n', path: '/home/a/plain' }]);
+    expect(projectListSnapshot(kv).get('hidden')).toBeUndefined();
+    const read = readProjectList(JSON.stringify({ 'agora-projects': 1, projects: { kept: { name: 'Kept', folders: [{ node: 'n', path: '/bad\u{202e}' }], at: 30 } } }));
+    if (!read.ok) throw new Error('read');
+    expect(read.list.projects.get('kept')?.folders).toEqual([]);
+  });
+
   it('checks every entry again on read and keeps what it does not know', () => {
     const value = JSON.stringify({ 'agora-projects': 1, later: { x: 1 }, projects: {
       ok: { name: ' a‮b\u0007 ', folders: [{ node: 'n', path: '/x' }, { node: 'n', path: '/x' }, { node: '', path: '/y' }, { node: 'n', path: 'bad\nline' }, { node: 'n', path: 'x'.repeat(4097) }], pinned: 'yes', at: -5, colour: 'teal' },
