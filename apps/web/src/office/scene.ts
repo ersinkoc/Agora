@@ -48,6 +48,8 @@ interface Figure {
   board: Vector3;
   human: Group;
   marker: ReturnType<typeof avatar>['marker'];
+  halo: ReturnType<typeof avatar>['halo'];
+  dispose: ReturnType<typeof avatar>['dispose'];
   pose: ReturnType<typeof avatar>['pose'];
   restSole: number;
   stride: number;
@@ -332,6 +334,7 @@ export class OfficeScene {
     this.sun.intensity = p.daylight ? 1.42 : 1.91;
     this.fill.color.copy(p.litGlass);
     this.fill.intensity = p.daylight ? 0.40 : 0.96;
+    for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
     this.blocks = new Blocks(this.oak);
     this.model.clear();
@@ -1098,6 +1101,11 @@ export class OfficeScene {
       this.shadows?.place(index, x, routeY, z, surface);
     }
     marker.position.y = live && agent.state === 'needs-you' ? Math.sin(time * 3) * 0.13 : 0;
+    // The halo breathes and turns only while motion is allowed; paused or reduced motion keeps it still.
+    if (figure.halo.visible) {
+      figure.halo.scale.setScalar(moving ? 1 + Math.sin(time * 3.1 + figure.seat) * 0.07 : 1);
+      figure.halo.rotation.z = moving ? time * 0.55 + figure.seat : 0;
+    }
     // Keep an idle agent's desk identifiable at floor scale. A visit to that agent or a traced
     // delivery follows the figure, as do the labels of agents returning to work.
     const deskLabel = resting && this.selection?.floor && !this.selection.agent && !this.route;
@@ -1180,6 +1188,7 @@ export class OfficeScene {
     this.controls.dispose();
     this.walker.dispose();
     this.clearRoute();
+    for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
     this.recallTrail.dispose();
     this.oak.dispose();

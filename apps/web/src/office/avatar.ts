@@ -1,10 +1,13 @@
-import { Group } from 'three';
+import { Group, Mesh, MeshBasicMaterial, TorusGeometry } from 'three';
 import { avatarMotion } from './avatarMotion';
 import type { OfficeAgent } from './model';
 import type { Blocks, Palette } from './scenery';
 
 type Part = Parameters<Blocks['figure']>[0][number];
 type Profile = 'visor' | 'pilot' | 'survey' | 'orb' | 'console';
+
+// One geometry for every halo, so a rebuild makes no new geometry; each avatar owns only its (theme-coloured) material.
+const HALO_GEOMETRY = new TorusGeometry(0.34, 0.045, 8, 32);
 
 /** Related manifest kinds share a silhouette. Additional kinds get a stable profile. */
 function profileFor(kind: string | undefined): Profile {
@@ -103,12 +106,22 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
     ? b.figure([[0.26, 1.52, 0, 0.10, 0.10, 0.10, status]], online, 'sphere')
     : b.figure([[0, 1.53, 0, 0.21, 0.11, 0.21, status]], online);
   marker.add(alert, plain);
+  // The halo is the one thing on the floor that says "needs you" from farther away than the exclamation above the head: an amber ring
+  // that follows the figure, visible only in that state and painted with the state colour (in place, like the desk and the mark).
+  const haloMaterial = new MeshBasicMaterial({ color: status, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false });
+  const halo = new Mesh(HALO_GEOMETRY, haloMaterial);
+  halo.rotation.x = Math.PI / 2;
+  halo.position.y = 1.62;
+  halo.visible = false;
+  human.add(halo);
   const paint = (state: OfficeAgent['state']) => {
     const needs = state === 'needs-you' && online;
     alert.visible = needs;
     plain.visible = !needs;
+    halo.visible = needs;
     if (!online) return;
     const now = p.states[state];
+    if (needs) haloMaterial.color.copy(now);
     for (const [mesh, count] of [[alert, 2], [plain, 1]] as const) {
       for (let i = 0; i < count; i++) mesh.setColorAt(i, now);
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -117,5 +130,5 @@ export function avatar(b: Blocks, p: Palette, agent: OfficeAgent, index: number,
   paint(agent.state);
   human.add(marker);
   const boot = limbs[3]!;
-  return { human, marker, paint, pose, restSole: boot[1] - boot[4] / 2 };
+  return { human, marker, halo, paint, pose, restSole: boot[1] - boot[4] / 2, dispose: () => haloMaterial.dispose() };
 }

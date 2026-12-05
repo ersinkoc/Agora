@@ -178,6 +178,18 @@ export function buildingCounts(building: OfficeBuilding): StateCounts {
   return stateCounts(building.floors.flatMap((floor) => floor.agents));
 }
 
+/** The first agent that needs you on a machine (or on one of its floors), in the order the map draws floors and agents: officePlan
+ *  sorts both by name. An offline machine knows no live state, so it has none. */
+export function needsYouTarget(building: OfficeBuilding, floorId?: string): OfficeSelection | undefined {
+  if (!building.online) return undefined;
+  for (const floor of building.floors) {
+    if (floorId && floor.id !== floorId) continue;
+    const agent = floor.agents.find((entry) => entry.state === 'needs-you');
+    if (agent) return { machine: building.id, floor: floor.id, agent: agent.id };
+  }
+  return undefined;
+}
+
 /** What an agent's desk label says it is doing: the task it took on the project board, else (a chat agent) the first line of what it
  *  last said. A terminal's bottom line changes with every spinner frame, so a terminal agent gets none. At most `max` characters. */
 export function agentDoing(

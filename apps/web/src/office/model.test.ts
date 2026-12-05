@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, officeActivity, officePlan, stateCounts } from './model';
+import { agentDoing, buildingCounts, needsYouTarget, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -92,6 +92,19 @@ describe('what a place and a desk say', () => {
       { id: 'f2', name: 'f2', agents: [someone('needs-you'), someone('idle')], tasks: [] },
     ] };
     expect(buildingCounts(building)).toEqual({ needsYou: 1, working: 1, resting: 1, total: 3 });
+  });
+
+  it('targets the first agent that needs you, on a live machine, floor by floor', () => {
+    const floor = (id: string, agents: { id: string; state: OfficeAgent['state'] }[]): OfficeFloor =>
+      ({ id, name: id, agents: agents.map(({ id: agentId, state }) => ({ id: agentId, name: agentId, state })), tasks: [] });
+    const building: OfficeBuilding = { id: 'm', name: 'm', online: true, floors: [
+      floor('alpha', [{ id: 'm/a', state: 'working' }, { id: 'm/b', state: 'needs-you' }]),
+      floor('beta', [{ id: 'm/c', state: 'needs-you' }]),
+    ] };
+    expect(needsYouTarget(building)).toEqual({ machine: 'm', floor: 'alpha', agent: 'm/b' });
+    expect(needsYouTarget(building, 'beta')).toEqual({ machine: 'm', floor: 'beta', agent: 'm/c' });
+    expect(needsYouTarget({ ...building, online: false })).toBeUndefined();
+    expect(needsYouTarget({ ...building, floors: [floor('alpha', [{ id: 'm/a', state: 'idle' }])] })).toBeUndefined();
   });
 
   it("says the task the agent took, else a chat agent's first line, never a terminal's", () => {

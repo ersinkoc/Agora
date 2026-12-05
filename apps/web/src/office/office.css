@@ -469,6 +469,17 @@
 .office-tally .state--idle { color: var(--text-muted); }
 .office-tag .office-tally svg, .office-agent-tag > .state__mark { width: 0.75rem; height: 0.75rem; }
 .office-tag-note { color: var(--text-muted); font-weight: 500; }
+/* The one count on a machine or floor tag that is a call to action: amber, its state's shape and its words, never colour alone. */
+.office-needs-chip {
+  --office-status: var(--state-needs-you);
+  z-index: 2;
+  border-color: color-mix(in srgb, var(--state-needs-you) 58%, var(--border));
+  background: var(--tint-needs);
+  color: var(--state-needs-you);
+  font-variant-numeric: tabular-nums;
+}
+.office-needs-chip .state__mark { width: 0.9rem; height: 0.9rem; }
+.office-needs-chip:hover, .office-needs-chip:focus-visible { border-color: var(--state-needs-you); }
 .office-building-tag[data-online='false'] { border-style: dashed; background: color-mix(in srgb, var(--surface-1) 80%, transparent); color: var(--text-muted); }
 .office-agent-tag { align-items: flex-start; text-align: start; }
 .office-agent-tag > .state__mark { flex: none; margin-block-start: 0.2rem; color: var(--office-status); }

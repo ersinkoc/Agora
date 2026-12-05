@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BoardView } from '../components/BoardView';
 import { Icon } from '../components/Icon';
 import { askKind } from '../components/ApprovalRequest';
@@ -8,7 +8,7 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey } from '../net/view';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
+import { agentDoing, buildingCounts, needsYouTarget, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -46,6 +46,16 @@ function Tally({ counts }: { counts: StateCounts }) {
       </span>
     ))}
   </span>;
+}
+
+// "N need you" on a machine or a floor tag: its own button, so a click flies to the first such desk instead of opening the place.
+function NeedsYouChip({ point, count, onFocus }: { point: string; count: number; onFocus: () => void }) {
+  if (count === 0) return null;
+  return <button type="button" className="office-tag office-needs-chip" data-point={point} data-sig={`needs-you:${count}`} hidden
+    title={t('state-needs-you')} onClick={onFocus}>
+    <Mark state="needs-you" />
+    <span>{t('office-tally-needs-you', { count })}</span>
+  </button>;
 }
 
 // What each picture means, and what each state looks like: the office's legend.
@@ -96,6 +106,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const labels = useRef<HTMLDivElement>(null);
@@ -104,6 +115,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const booted = useRef(false);
 
   const visit = useCallback((location?: OfficeSelection) => {
+    window.clearTimeout(focusTimer.current);
     setPicked(location);
     setWalkKey((key) => location?.floor && key === officeKey(location.machine, location.floor) ? key : undefined);
     setRouteKey(undefined);
@@ -111,6 +123,14 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     setRepository(undefined);
     setInvestigation(undefined);
   }, []);
+  /** Fly to a machine's (or a floor's) first agent that needs you: its floor first, then its desk a beat later. */
+  const focusNeedsYou = useCallback((entry: OfficeBuilding, floorId?: string) => {
+    const target = needsYouTarget(entry, floorId);
+    if (!target) return;
+    if (picked?.machine === target.machine && picked?.floor === target.floor) { visit(target); return; }
+    visit({ machine: target.machine, floor: target.floor });
+    focusTimer.current = window.setTimeout(() => visit(target), 700);
+  }, [picked?.machine, picked?.floor, visit]);
   const showCampus = () => {
     setPicked(undefined);
     setWalkKey(undefined);
@@ -211,6 +231,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const leaveWalk = useCallback(() => setWalkKey(undefined), []);
 
   useEffect(() => { if (routeKey && !route) setRouteKey(undefined); }, [routeKey, route]);
+  useEffect(() => () => window.clearTimeout(focusTimer.current), []);
 
   // A floor's desk labels say how long each agent has been in its state: read the clock again twice a minute while one is shown.
   const showsFloor = !!picked?.floor;
@@ -295,23 +316,31 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 {sceneBuildings.slice(0, CAMPUS_LIMIT).map((entry) => {
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
-                  return <button key={entry.id} type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
-                    data-online={entry.online} data-sig={JSON.stringify([entry.online, counts])}
-                    onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
-                    <span className="office-dot" data-online={entry.online} aria-hidden="true" />
-                    <span className="office-tag-name">{visible(entry.name)}</span>
-                    {entry.online ? <Tally counts={counts} />
-                      : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}</small>}
-                  </button>;
+                  return <Fragment key={entry.id}>
+                    <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
+                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts])}
+                      onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
+                      <span className="office-dot" data-online={entry.online} aria-hidden="true" />
+                      <span className="office-tag-name">{visible(entry.name)}</span>
+                      {entry.online ? <Tally counts={counts} />
+                        : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}</small>}
+                    </button>
+                    {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
+                  </Fragment>;
                 })}
               </>}
-              {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => (
-                <button key={entry.id} type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
-                  data-sig={JSON.stringify(stateCounts(entry.agents))}>
-                  <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
-                  {building.online ? <Tally counts={stateCounts(entry.agents)} /> : <small className="office-tag-note">{t('machine-offline')}</small>}
-                </button>
-              ))}
+              {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => {
+                const counts = stateCounts(entry.agents);
+                return <Fragment key={entry.id}>
+                  <button type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
+                    data-sig={JSON.stringify(counts)}>
+                    <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
+                    {building.online ? <Tally counts={counts} /> : <small className="office-tag-note">{t('machine-offline')}</small>}
+                  </button>
+                  {building.online && <NeedsYouChip point={officeKey(building.id, entry.id)} count={counts.needsYou}
+                    onFocus={() => focusNeedsYou(building, entry.id)} />}
+                </Fragment>;
+              })}
               {!unavailable && !walking && !route && recalling.map((cue) => (
                 <button key={cue.id} type="button" className="office-tag office-recall-tag" data-point={cue.point} hidden
                   onClick={() => visit(cue.place.location)}>

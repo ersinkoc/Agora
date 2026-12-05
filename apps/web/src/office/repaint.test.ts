@@ -1,4 +1,4 @@
-import { Color, Group, InstancedMesh, Matrix4, Vector3 } from 'three';
+import { Color, Group, InstancedMesh, Matrix4, Vector3, type MeshBasicMaterial } from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { Blocks, desk, floorSignal, officeFloor, type officePalette } from './scenery';
 import { avatar } from './avatar';
@@ -85,6 +85,19 @@ describe('a change of state is painted in place', () => {
     paint('idle');
     expect([alert!.visible, plain!.visible]).toEqual([false, true]);
     expect(colorAt(plain!, 0)).toBe('888888');
+  });
+
+  it('lights a halo above an agent that needs you, and only a live one', () => {
+    const b = new Blocks();
+    const { halo, paint } = avatar(b, palette, agent('working'), 0, true);
+    expect(halo.visible).toBe(false);
+    paint('needs-you');
+    expect(halo.visible).toBe(true);
+    expect((halo.material as MeshBasicMaterial).color.getHexString()).toBe('ff8800');
+    paint('idle');
+    expect(halo.visible).toBe(false);
+    const offline = avatar(b, palette, agent('needs-you'), 0, false);
+    expect(offline.halo.visible).toBe(false);
   });
 
   it('an offline desk keeps the idle colours whatever the state', () => {
