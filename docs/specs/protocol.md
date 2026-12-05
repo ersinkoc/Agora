@@ -2890,8 +2890,9 @@ for a board that reads, or a project with no saved board, it is `board.recover_n
 
 ### Project teams (ADR-0155, slice 1)
 
-The schema reserves these messages ahead of the board writer. Until that writer is available, the hub and node omit
-`team.v1`, refuse team commands with `protocol.capability_missing` for `team.v1`, and emit no team state.
+A node offers `team.v1` while its mesh writes its node-local boards' teams, and the hub agrees on it and offers it to every window
+(t-2125 slice 2b-3b); a machine or hub of an older release omits it, and a team command to it is refused with
+`protocol.capability_missing` for `team.v1`. The hub's own writer for a project its shared board writes comes with slice 3.
 
 `team.v1` identifies the team protocol. The board writer is authoritative for the project team. `local_board_node_id` is the
 writer of a local board and is empty for a shared board. A team command comes from an authenticated owner session. Assigning a
@@ -2945,8 +2946,7 @@ gap keeps the team stale until its next snapshot. The hub keeps a statement only
 (an identity of the writer's machine, a 16-byte first run, a known role, a bound run of 0 or 16 bytes, at most 256 members, no
 removals in a full statement, at most one leader among the members it names); one that breaks them is kept without its body and
 reaches no window. A delta that would leave two leaders depends on the team held: the hub drops it, and a window drops it too and
-marks that team stale. The hub offers `team.v1` from slice 2b-3; until then every node `TeamChanged` is
-kept without its body.
+marks that team stale. On a link that did not agree `team.v1` every node `TeamChanged` is kept without its body.
 `AgentSnapshot.team_role` (60) is unspecified for an agent without a role or when the window lacks access to that agent's project team.
 
 `AgentStarted.first_run_id` (40) is the node ledger's proven immutable 16-byte first run. It is empty when unproven, including

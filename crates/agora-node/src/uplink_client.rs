@@ -1238,6 +1238,10 @@ where
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);
     }
+    // ADR-0155 (t-2125 slice 2b-3b): this node writes its node-local boards' teams and tells its hub of them.
+    if mesh.as_ref().is_some_and(|mesh| mesh.team_writer()) {
+        capabilities.push(agora_protocol::handshake::TEAM_V1);
+    }
     let promotion_offered = promotion_ca.is_some()
         && mesh
             .as_ref()

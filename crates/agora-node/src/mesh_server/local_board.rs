@@ -31,10 +31,10 @@ const VERSION: u32 = 1;
 const VERSION_2: u32 = 2;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
-/// ADR-0155: the team writer is on, so a card's review provenance is kept on disk. Off, as long as the node does not offer `team.v1`:
-/// the store stays at [`VERSION`] for a board that is only Review, so going back to an older release never sets one aside for a feature
-/// nobody could use yet. It turns on with `team.v1`.
-pub(super) const TEAM_WRITER: bool = false;
+/// ADR-0155: the team writer is on, so a card's review provenance is kept on disk and the node offers `team.v1` (t-2125 slice 2b-3b).
+/// From this release a board's store is written at [`VERSION_2`]: going back to a release before it sets the store aside (and a release
+/// that reads it takes it back).
+pub(super) const TEAM_WRITER: bool = true;
 
 /// Kept under the broker lock for a transaction. The writer freezes after an
 /// uncertain disk write so a later command cannot overwrite that outcome.
@@ -1148,7 +1148,7 @@ mod tests {
         active
             .task_create(&AgentId::new("b"), "on the hub", "", &[])
             .unwrap();
-        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
             .unwrap()
             .unwrap();
         let file = dir.join(FILE);
@@ -1252,7 +1252,7 @@ mod tests {
         let mut active = Mesh::new(Limits::default());
         active.register(agent_in("a", "p"));
         active.register(agent_in("b", "q"));
-        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
             .unwrap()
             .unwrap();
         let file = dir.join(FILE);
@@ -1452,7 +1452,7 @@ mod tests {
     fn with_the_team_writer_off_a_claimed_card_leaves_the_store_at_version_1() {
         let dir = fresh_dir("writer-off");
         let mut active = Mesh::new(Limits::default());
-        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
             .unwrap()
             .unwrap();
         let mesh = Mutex::new(active);
@@ -1484,9 +1484,10 @@ mod tests {
         let c = AgentId::new("c");
         let work = {
             let mut active = Mesh::new(Limits::default());
-            let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
-                .unwrap()
-                .unwrap();
+            let mut board =
+                LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
+                    .unwrap()
+                    .unwrap();
             let mesh = Mutex::new(active);
             mesh.lock().unwrap().register(agent_in("a", "p"));
             board
@@ -1993,7 +1994,7 @@ mod tests {
                 state: "idle".into(),
             });
         }
-        let mut board = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut active)
+        let mut board = LocalBoards::open_with(&dir, "n", &["p".into()].into(), &mut active, false)
             .unwrap()
             .unwrap();
         let mesh = Mutex::new(active);

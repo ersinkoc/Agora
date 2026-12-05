@@ -40,6 +40,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::BOARD_HISTORY_V1.to_owned());
+    // ADR-0155 (t-2125 slice 2b-3b): every window reads the teams of the boards it sees; only the unscoped owner changes one
+    // (`dispatch::route`).
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::TEAM_V1.to_owned());
     if access.role == Role::Owner && access.projects.is_none() {
         welcome
             .capabilities

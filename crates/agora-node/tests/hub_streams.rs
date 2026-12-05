@@ -198,6 +198,9 @@ fn hub_test(
             let hello = v1::Hello::decode(hello.payload.as_slice()).unwrap();
             let cap = agora_protocol::handshake::TASK_HANDOFF_V1;
             assert!(hello.capabilities.iter().any(|c| c == cap));
+            // ADR-0155 (t-2125 slice 2b-3b): a node whose mesh writes teams offers them.
+            let teams = agora_protocol::handshake::TEAM_V1;
+            assert!(hello.capabilities.iter().any(|c| c == teams));
             vec![cap.to_string()]
         } else {
             Vec::new()

@@ -26,14 +26,11 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
-/// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0122 Amendment B decision 7 (t-2316):
+/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0122 Amendment B decision 7 (t-2316):
 /// `share.items.not_given` leaves with the build step in which a node sends the items an agent was not given and the hub keeps them.
+/// (ADR-0155's `team.v1` left with t-2125 slice 2b-3b.)
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    agora_protocol::handshake::TEAM_V1,
-    agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,
-];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
@@ -81,6 +78,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `agora_node::uplink_client::CAPABILITIES`), are kept whole on a link that agreed (`agora_hub::session`) and shown only to the
     // owner's unscoped windows (`agora_hub::scope`).
     agora_protocol::handshake::QUOTA_ROUTES_V1,
+    // ADR-0155 (t-2125 slice 2b-3b): node-local boards' teams. A node offers it while its mesh writes teams (so not in
+    // `agora_node::uplink_client::CAPABILITIES`); the hub routes team commands to it and keeps its statements, and every window is
+    // offered it (`agora_hub::server::client::client_welcome`). `the_hub_agrees_on_teams` checks it.
+    agora_protocol::handshake::TEAM_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
@@ -4575,6 +4576,14 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0155 (t-2125 slice 2b-3b): the hub agrees on teams, which a node offers while its mesh writes them.
+    #[test]
+    fn the_hub_agrees_on_teams() {
+        let c = agora_protocol::handshake::TEAM_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!RESERVED_ON_BOTH_SIDES.contains(&c));
     }
 
     /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.

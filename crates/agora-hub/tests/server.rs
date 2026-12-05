@@ -2080,6 +2080,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
     let mut capabilities = vec![
         agora_protocol::handshake::BOARD_EDIT_V1,
         agora_protocol::handshake::BOARD_HISTORY_V1,
+        // ADR-0155 (t-2125 slice 2b-3b): every window reads its boards' teams.
+        agora_protocol::handshake::TEAM_V1,
     ];
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);

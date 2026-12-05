@@ -110,19 +110,28 @@ fn a_machine_without_a_hub_is_told_where_to_run_it() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// ADR-0155 (t-2125 slice 2b-3b): a hub that keeps teams answers `show` with the project's team (none yet here) and refuses a change
+/// for an agent it does not know, changing nothing.
 #[test]
-fn a_hub_that_keeps_no_teams_yet_changes_nothing_and_says_so() {
+fn a_hub_that_keeps_teams_shows_an_empty_one_and_refuses_an_agent_it_does_not_know() {
     let root = tmp("fence");
     let (_hub, dir) = hub(&root);
+    let o = team(&root, &dir, &["show", "demo"]);
+    assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+    assert_eq!(String::from_utf8_lossy(&o.stdout), "version\t0\n");
+    assert!(
+        err(&o).contains("Nobody in this project has a role yet."),
+        "{}",
+        err(&o)
+    );
     for args in [
-        &["show", "demo"][..],
-        &["lead", "demo", "mac/agent-1"],
+        &["lead", "demo", "mac/agent-1"][..],
         &["unbind", "demo", "mac/agent-1"],
     ] {
         let o = team(&root, &dir, args);
         assert_eq!(o.status.code(), Some(1), "{args:?}: {}", err(&o));
         assert!(
-            err(&o).contains("This hub does not keep project teams yet."),
+            err(&o).contains("Nothing was changed."),
             "{args:?}: {}",
             err(&o)
         );
