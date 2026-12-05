@@ -3609,7 +3609,10 @@ mod takeover_tests {
         assert_eq!(hub.record_for_path(&path(1), b), None);
         // A wrong tag, another path: nothing.
         let mut wrong = path(2);
-        wrong.replace_range(wrong.len() - 2.., "00");
+        // Flip one hex digit: forcing the last byte to `00` is a no-op when the valid tag already ends in `00`.
+        let last = wrong.len() - 1;
+        let flipped = if wrong.as_bytes()[last] == b'0' { "1" } else { "0" };
+        wrong.replace_range(last.., flipped);
         assert_eq!(hub.record_for_path(&wrong, b), None);
         assert_eq!(
             hub.record_for_path("/.well-known/agora/hub-record/x", b),
