@@ -14,6 +14,8 @@ import { RunsInsideChip } from './RunsInside';
 import { LimitChip } from './Quota';
 import { ModelChip } from './ModelChip';
 import { FinishedMark, useFinishedUnseen } from './FinishedMark';
+import { AgentNumber } from './AgentNumber';
+import type { AgentNumberLabel } from '../net/agentNumber';
 import { visible } from '../net/hidden';
 
 // What the fleet console adds to a tile: where it is drawn (the group already names the machine or the project, so the tile names the
@@ -23,6 +25,7 @@ export interface TileContext {
   ask?: string; // what the agent asks permission for, when it waits on a request
   now?: number;
   same?: ProjectSpread; // the project is open on more than one machine (net/fleet.ts, `sharedAcross`)
+  number?: AgentNumberLabel; // its number after its name (t-2346; `net/agentNumber.ts`, worked out over the tiles shown)
 }
 
 // The one line that says what the agent is doing, from what the window has: the last line of its terminal when it has a preview,
@@ -42,11 +45,11 @@ export const kindOf = (a: { kind?: string; name: string }): string => a.kind || 
 
 // Who it is and how it is: the avatar (its colour lives here, never on an edge of the tile), the name, and the state as a pill. Failed is
 // the red pill with a cross in a ring (ADR-0102).
-function Head({ agent, failed }: { agent: AgentTileModel; failed: boolean }) {
+function Head({ agent, failed, number }: { agent: AgentTileModel; failed: boolean; number?: AgentNumberLabel }) {
   return (
     <span className="tile__head">
       <AgentAvatar accent={agent.accent} kind={kindOf(agent)} />
-      <span className="tile__name">{visible(agent.name)}</span>
+      <span className="tile__name">{visible(agent.name)}{/* A space, so the number moves to the next line whole instead of breaking the name. */}{number && ' '}<AgentNumber label={number} /></span>
       <FinishedMark agentId={agent.id} />
       <StatusPill state={shownState(agent).state} label={shownState(agent).short} failed={failed} />
     </span>
@@ -97,7 +100,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
       onClick={() => onOpen?.(agent.id)}
       aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}` })}
     >
-      <Head agent={agent} failed={failed} />
+      <Head agent={agent} failed={failed} number={context.number} />
       {line ? <span className="tile__activity" dir="auto">{visible(line)}</span> : null}
       <span className="tile__foot">
         <RunsInsideChip agent={agent} nested />

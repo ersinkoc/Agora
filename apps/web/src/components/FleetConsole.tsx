@@ -25,6 +25,8 @@ import type { StartChoice } from './StartApproval';
 import { PairRecentList, PairWindowControl, type PairingUi } from './Pairing';
 import { PairRequest } from './PairRequest';
 import { isolated, peerText } from './pairChoice';
+import { AgentNumber } from './AgentNumber';
+import { agentNumberLabels, type AgentNumberLabel } from '../net/agentNumber';
 
 export const ATTENTION_SHOWN = 6;
 
@@ -100,7 +102,7 @@ interface RowModel {
 // A plain yes or no has Allow and Deny in its card (the same answer, signed the same way, as the banner above the terminal); anything with
 // something to read opens the agent, where the whole request is. A start or a switch (#1070) opens Review here, over Home: the same dialog
 // the agent's card opens, so it takes one Review wherever it is seen.
-export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing }: {
+export function AttentionQueue({ items, machines, now, onOpen, onResolve, onReview, stale, pairing, numbers: given }: {
   items: readonly AttentionItem[];
   machines: readonly MachineModel[];
   now: number;
@@ -113,7 +115,11 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
   stale?: boolean;
   // ADR-0065: answers a machine's request to join, in the full card the row opens.
   pairing?: PairingUi;
+  // t-2346: the agents' numbers, worked out over everything shown with the queue (else over the queue's own agents).
+  numbers?: ReadonlyMap<string, AgentNumberLabel>;
 }) {
+  const own = useMemo(() => (given ? undefined : agentNumberLabels(items.flatMap((it) => (it.kind !== 'pair' && it.agent ? [it.agent] : [])))), [given, items]);
+  const numbers = given ?? own ?? new Map<string, AgentNumberLabel>();
   const machineName = (id: string) => machines.find((m) => m.id === id)?.name;
   // The key of "Next that needs me" as it is now (N unless the person changed it; none, no hint).
   const nextKey = shownKey(useKeymap(), 'attention.next');
@@ -205,7 +211,7 @@ export function AttentionQueue({ items, machines, now, onOpen, onResolve, onRevi
     const why = `fleet-stale-why-${it.key}`;
     const off = { 'aria-disabled': !(it.kind === 'approval' && canAnswer(it.approval.id)) || undefined, disabled: stale, 'aria-describedby': stale ? why : undefined };
     return card(it.key, 'fleet-ask', icon,
-      <bdi className="fleet-ask__name">{title}</bdi>,
+      <><bdi className="fleet-ask__name">{title}</bdi>{agent && <AgentNumber label={numbers.get(agent.id)} className="ms-1.5" />}</>,
       <>
         {/* A request that can be answered here is shown whole, never cut; the others may be cut because they are read in the full card. */}
         <p className={`fleet-ask__what${inline ? '' : ' fleet-ask__what--clamp'}`} title={ask}>{inline ? <span className="fleet-ask__cmd" dir="auto">{ask}</span> : ask}</p>
@@ -358,6 +364,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const [filter, setFilter] = useState<FleetFilter | undefined>();
   const by = useGroupBy();
   const spread = useMemo(() => projectSpread(fleet), [fleet]);
+  const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   // ADR-0123: one provider or one model at a time; offered once the agents run on more than one.
   const [pick, setPick] = useState<string | undefined>();
   const picks = useMemo(() => modelPicks(view.sorted), [view.sorted]);
@@ -375,14 +382,14 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
   const body = empty ? (
     <>
       <DiskAlertsBlock alerts={disks} />
-      {view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} />}
+      {view.attention.length > 0 && <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} />}
       {pairing && <PairRecentList recent={pairing.recent} />}
       <FleetEmpty kind={empty} machines={machines} onStart={onStart} onRetry={onRetry} pairing={pairing && (empty === 'empty' || empty === 'first-run') && link === 'live' ? pairing : undefined} guest={guest} watching={watching} />
     </>
   ) : (
     <>
       <DiskAlertsBlock alerts={disks} />
-      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} />
+      <AttentionQueue items={view.attention} machines={machines} now={now} onOpen={onOpen} onResolve={onResolve} onReview={onReview} stale={link !== 'live'} pairing={pairing} numbers={numbers} />
       {pairing && <PairRecentList recent={pairing.recent} />}
       {pairing?.window?.open && <PairWindowControl ui={pairing} />}
       <section className="fleet-groups" aria-label={t('fleet-panel')}>
@@ -408,7 +415,7 @@ export function FleetConsole({ fleet, machines, approvals, usage, link, now, onO
             {by === 'project' && spread.get(g.key) && <ProjectHint spread={spread.get(g.key) as ProjectSpread} />}
             {g.agents.length === 0 ? (g.online ? <p className="muted m-0">{t('fleet-no-agents-here')}</p> : null) : (
               <div className="fleet-grid">
-                {g.agents.map((a) => <AgentTile key={a.id} agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), now, same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} />)}
+                {g.agents.map((a) => <AgentTile key={a.id} agent={a} onOpen={onOpen} context={{ group: by, ask: asks.get(a.id), now, number: numbers.get(a.id), same: by !== 'project' && a.projectId && sharedAcross(spread.get(a.projectId)) ? spread.get(a.projectId) : undefined }} />)}
               </div>
             )}
           </section>

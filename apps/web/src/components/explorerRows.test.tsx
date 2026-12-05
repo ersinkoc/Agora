@@ -38,7 +38,11 @@ describe('an Agents-list row (#945)', () => {
       expect(cell.nextElementSibling?.hasAttribute('data-agent-facts')).toBe(true);
       const name = cell.querySelector('[data-agent-name]') as HTMLElement;
       expect(name.textContent).toBe(a.name);
-      expect(name.className).toContain('flex-none'); // "started by …" gives way first
+      // "started by …" gives way first (its room is only what is left over, `flex-1` from nothing), then the name, never its number (t-2346).
+      expect(name.className).toContain('shrink');
+      expect(name.className).not.toContain('flex-none');
+      const note = cell.querySelector('.ms-1\\.5.hidden')?.parentElement;
+      if (a.parentName) expect(note?.className).toContain('flex-1');
       expect(name.className).toContain('truncate');
       expect(row.title.startsWith(a.name)).toBe(true); // the full name when it is cut
       expect(row.title).toContain('Shared');

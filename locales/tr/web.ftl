@@ -2119,6 +2119,8 @@ project-add-folder = Klasör
 project-pin-on-add = En üste sabitle
 project-add-note = Listenize eklenir. Makinede hiçbir şey değişmez ve hiçbir ajan başlamaz.
 project-add-confirm = Projeyi ekle
+# t-2346: the accessible name of an agent's number after its name; $id is its full id ("mac/agent-40").
+agent-number = Ajan { $id }
 workspaces-not-made = Bu ajanın klasörünü bu makine oluşturmadı, bu yüzden burada kaldırılacak bir çalışma alanı yok.
 closed-remove-workspace = Çalışma alanını kaldır…
 forget-machine-explain = Makine ve biten ajanları her pencereden kalkar. Geçmişi ve kullanımı kalır. Yeniden bağlanırsa geri gelir.

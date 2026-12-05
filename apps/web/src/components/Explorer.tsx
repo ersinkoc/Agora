@@ -21,6 +21,8 @@ import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, ty
 import { projectListSnapshot, removeProject, restoreProject, useProjectList, type ProjectEntry } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, RemoveProjectDialog, useProjectAdding } from './SidebarProjects';
+import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
+import { AgentNumber } from './AgentNumber';
 
 const LARGE_FLEET = 120;
 const agentId = (agent: AgentTileModel) => agent.id;
@@ -57,6 +59,8 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   doingOf?: (agent: AgentTileModel) => string | undefined;
 }) {
   const [filter, setFilter] = useState('');
+  // t-2346: each agent's number after its name, with its machine where two shown agents share one.
+  const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const [viewport, setViewport] = useState<HTMLElement | null>(null);
   const windowed = fleet.length >= LARGE_FLEET && typeof IntersectionObserver === 'function' && typeof ResizeObserver === 'function';
   const rowWindow = { viewport, current, windowed };
@@ -90,7 +94,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     for (const a of fleet) {
       if (a.closed && a.interrupted && !groups.has(machineKey(a))) groups.set(machineKey(a), new Map());
       if (a.closed) continue;
-      if (q && ![a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some(x => x.toLowerCase().includes(q))) continue;
+      if (q && ![a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some(x => x.toLowerCase().includes(q)) && !matchesAgentNumber(a.id, q)) continue;
       const folders = groups.get(machineKey(a)) ?? new Map<string, AgentTileModel[]>();
       const key = a.projectId ?? a.project ?? a.workspace;
       folders.set(key, [...(folders.get(key) ?? []), a]);
@@ -101,7 +105,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   // Closed agents wait in their own section until the owner clears them.
   const closed = useMemo(() => {
     const q = filter.trim().toLowerCase();
-    return fleet.filter((a) => a.closed && !a.interrupted && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q))))
+    return fleet.filter((a) => a.closed && !a.interrupted && (!q || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q)) || matchesAgentNumber(a.id, q)))
       .sort((a, b) => (b.endedMs ?? 0) - (a.endedMs ?? 0));
   }, [fleet, filter]);
   // ADR-0060: per machine, the agents its restart interrupted (shown under it, not with the closed ones).
@@ -110,7 +114,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const by = new Map<string, AgentTileModel[]>();
     for (const a of fleet) {
       if (!a.closed || !a.interrupted) continue;
-      if (q && ![a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q))) continue;
+      if (q && ![a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(q)) && !matchesAgentNumber(a.id, q)) continue;
       by.set(machineKey(a), [...(by.get(machineKey(a)) ?? []), a]);
     }
     return by;
@@ -119,7 +123,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   const flat = useMemo(() => {
     if (by === 'machine' || by === 'project') return [];
     const q = filter.trim().toLowerCase();
-    const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => x.toLowerCase().includes(q))));
+    const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => x.toLowerCase().includes(q)) || matchesAgentNumber(a.id, q)));
     return groupFleet(sortByUrgency(live), [], by);
   }, [fleet, filter, by]);
   // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
@@ -153,6 +157,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
                   <button type="button" className="ide-row flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
                     <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
                     <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
+                    <AgentNumber label={numbers.get(a.id)} />
                     {/* It did not finish: it stopped with its machine (real-machine run 2026-12-03, RM-20). Neutral, as a stop is. */}
                     <StatusMark state="idle" label={t('interrupted-state')} />
                   </button>
@@ -188,7 +193,9 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
       <AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" needsYou={a.state === 'needs-you'} />
       <span className="flex min-w-0 flex-1 flex-col gap-0.5" data-agent-lines>
         <span className="flex min-w-0 items-baseline overflow-hidden" data-agent-name-cell>
-          <span className="max-w-full flex-none truncate" data-agent-name>{visible(a.name)}</span>
+          {/* The name gives way before its number does (t-2346). */}
+          <span className="min-w-0 shrink truncate" data-agent-name>{visible(a.name)}</span>
+          <AgentNumber label={numbers.get(a.id)} className="ms-1.5" />
           {a.parentName && <span className="@container flex min-w-0 flex-1 items-baseline overflow-hidden">
             {/* Use the space after the name. If the note cannot keep 3rem plus its leading gap, the tooltip still names the parent. */}
             <span className="ms-1.5 hidden min-w-12 truncate text-xs font-normal text-muted @min-[3.375rem]:block">{t('helper-started-by', { name: visible(a.parentName) })}</span>
@@ -228,7 +235,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
 
   // The agents that need you, first and in every grouping but by state (which already puts them first): the decision the person owes.
   const waiting = by === 'state' ? [] : sortByUrgency(fleet.filter((a) => !a.closed && a.state === 'needs-you'
-    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(filter.trim().toLowerCase())))));
+    && (!filter.trim() || [a.name, a.machine, a.project ?? '', a.workspace].some((x) => x.toLowerCase().includes(filter.trim().toLowerCase())) || matchesAgentNumber(a.id, filter.trim().toLowerCase()))));
   // A group's head counts what needs you and what works, so a folded group still says it.
   const groupCounts = (list: readonly AgentTileModel[]) => {
     const live = list.filter((a) => !a.closed);
@@ -384,6 +391,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             <button type="button" className="ide-row flex-1" aria-current={current === a.id ? 'true' : undefined} aria-pressed={open.includes(a.id)} onClick={() => onToggle(a.id)} title={`${visible(a.machine)} · ${visible(a.workspace)}`}>
               <span className="opacity-60"><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span>
               <span className="min-w-0 flex-1 truncate text-muted">{visible(a.name)}</span>
+              <AgentNumber label={numbers.get(a.id)} />
               <span className="flex-none text-xs font-normal text-muted">{a.endedMs ? agoShort(a.endedMs, now) : ''}</span>
               <StatusMark state="finished" failed={endedWithError(a)} />
             </button>

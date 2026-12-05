@@ -64,6 +64,8 @@ const missingNote = (panel: string) =>
 
 export { PluginMark } from '../plugins/PluginMark';
 import { PluginMark } from '../plugins/PluginMark';
+import { AgentNumber } from '../components/AgentNumber';
+import { agentNumberLabels } from '../net/agentNumber';
 export const panelLabel = (panel: string) => panelName(PANEL_INFO, panel);
 
 export interface WorkspaceProps {
@@ -92,6 +94,8 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
   const visible = useMemo(() => new Set(visiblePanes(ws, narrow).map((p) => p.id)), [ws, narrow]);
   const all = panesOf(ws.layout.root);
   const byId = useMemo(() => new Map(fleet.map((a) => [a.id, a])), [fleet]);
+  // t-2346: an agent's number after its name in its tab and pane bar, with the machine where two agents share one (as in the list).
+  const numbers = useMemo(() => agentNumberLabels(fleet), [fleet]);
   const agentFor = (p: Pane) => { const id = agentOf(p, bindings); return id ? byId.get(id) : undefined; };
   // ADR-0113 amendment: with two machines or more, an agent's pane bar carries its machine's frame colour along its lower edge, so
   // typing into the wrong machine is harder; with one machine it would say nothing.
@@ -210,7 +214,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <span className="pane-bar__machine" data-machine-colour={frameColours.get(a.machineId)} title={t('pane-machine-colour', { machine: a.machine })}
             style={{ background: machineColourVar(frameColours.get(a.machineId) as MachineColour) }} />}
         {f.tabs ? (
-          <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); return { id: p.id, label: label(p), active: i === f.active, state: pa ? shownState(pa).state : undefined, word: pa ? shownState(pa).word : undefined, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
+          <TabStrip tabs={f.panes.map((p, i) => { const pa = agentFor(p); const n = pa ? numbers.get(pa.id) : undefined; return { id: p.id, label: n ? `${label(p)} ${n.text}` : label(p), active: i === f.active, state: pa ? shownState(pa).state : undefined, word: pa ? shownState(pa).word : undefined, failed: pa ? endedWithError(pa) : undefined }; })} onPick={(id) => dispatch({ type: 'activate', pane: id })}
             trailing={plusItems && focused ? <Menu label={t('ide-new-tab')} items={plusItems} className="ide-iconbtn m-1 flex-none self-center"><Icon name="plus" /></Menu> : undefined}>
             {f.panes.map((p, i) => {
               const pa = agentFor(p);
@@ -220,6 +224,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
                   onClick={() => dispatch({ type: 'activate', pane: p.id })} onKeyDown={(e) => tabKey(e, f, i)} {...dragProps(p)}>
                   {pa ? <AgentAvatar accent={pa.accent} kind={agentKind(pa)} size="s" /> : <Icon name="layout" className="size-3.5 text-muted" />}
                   <PaneName text={label(p)} />
+                  {pa && <AgentNumber label={numbers.get(pa.id)} />}
                   {panels.get(p.panel)?.plugin && <PluginMark dev={!!panels.get(p.panel)?.plugin?.dev} />}
                   {pa && <NoAskBadge agent={pa} nested bare />}
                   {pa && <FinishedMark agentId={pa.id} compact />}
@@ -233,6 +238,7 @@ export function Workspace({ ws, dispatch, fleet, bindings, narrow, panels, state
           <div className="@container flex min-w-0 flex-1 cursor-grab items-center gap-2 px-3 text-[0.8125rem]" title={t('layout-drag')} data-pane-label="" {...dragProps(front)}>
             {a ? <span className="flex flex-none" title={label(front)}><AgentAvatar accent={a.accent} kind={agentKind(a)} size="s" /></span> : <Icon name="layout" className="size-3.5 flex-none text-muted" />}
             <PaneName text={label(front)} className="font-medium" />
+            {a && <AgentNumber label={numbers.get(a.id)} />}
             {a && <NoAskBadge agent={a} bare />}
             {a && <FinishedMark agentId={a.id} compact />}
             {a && <StatusMark state={shownState(a).state} label={shownState(a).word} failed={endedWithError(a)} />}

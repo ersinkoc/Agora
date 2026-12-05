@@ -5,6 +5,7 @@
 // Pure over the fleet and the list.
 import type { AgentTileModel } from '../model';
 import { folderNameOf, projectKeyOf } from './fleet';
+import { matchesAgentNumber } from './agentNumber';
 import type { ProjectEntry, ProjectFolderRef, ProjectList } from './projectList';
 
 export interface SidebarProject {
@@ -35,7 +36,7 @@ function nameOf(entry: ProjectEntry | undefined, agents: readonly AgentTileModel
 
 const fold = (s: string) => s.toLocaleLowerCase();
 const agentMatches = (a: AgentTileModel, q: string) =>
-  [a.name, a.id, a.machine, a.project ?? '', a.workspace, a.branch ?? ''].some((x) => fold(x).includes(q));
+  [a.name, a.id, a.machine, a.project ?? '', a.workspace, a.branch ?? ''].some((x) => fold(x).includes(q)) || matchesAgentNumber(a.id, q);
 
 /**
  * The rows of the left list. `agents` are the live agents to group (closed ones are the caller's: the list shows them apart); `query`

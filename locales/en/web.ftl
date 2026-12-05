@@ -2186,6 +2186,8 @@ project-add-folder = Folder
 project-pin-on-add = Pin it to the top
 project-add-note = It is added to your list. Nothing on the machine changes, and no agent starts.
 project-add-confirm = Add project
+# t-2346: the accessible name of an agent's number after its name; $id is its full id ("mac/agent-40").
+agent-number = Agent { $id }
 workspaces-not-made = This machine did not make this agent's folder, so there is no workspace to remove here.
 closed-remove-workspace = Remove workspace…
 forget-machine-explain = It and its finished agents leave every window. Its history and usage stay. If it connects again, it comes back.
