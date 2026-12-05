@@ -81,6 +81,7 @@ cli-usage =
       agora doctor [--data DİZİN] [--manifests DİZİN] [--socket YOL]
       agora manual [KONU] [--json]
 cli-node-listening = Düğüm çalışıyor. Denetim soketi: { $socket }
+cli-node-link-custom-data = Bu düğüm { $dir } klasöründeki hub bağlantısını kullanıyor.
 cli-node-events-set-aside = Bu makine { $node_id } olarak bağlanmadan önce ({ $old_id } adıyla) kaydedilen olaylar bir kenara ayrıldı ve hub'a gönderilmeyecek: { $path }
 cli-agent-started = { $agent_id } ajanı { $worktree } içinde başlatıldı
 cli-agent-stopped = { $agent_id } ajanı durduruldu

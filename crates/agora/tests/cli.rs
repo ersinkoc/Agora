@@ -106,6 +106,60 @@ fn start_node_at(s: &Setup, cwd: &Path) -> NodeProc {
     node
 }
 
+#[test]
+fn node_with_custom_data_reports_the_machine_link_before_it_connects() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let s = setup("link-path");
+    let socket_dir = short_socket::SocketDir::new(&s.home, "link-path");
+    let socket = socket_dir.path().join("node.sock");
+    let link = s.home.join("link");
+    std::fs::create_dir(&link).unwrap();
+    // The link loader needs five files. A URL without a scheme and non-certificate contents make a hub connection impossible.
+    for (name, value) in [
+        ("node-id", "test-node"),
+        ("url", "invalid-test-url"),
+        ("ca.pem", "test ca"),
+        ("cert.pem", "test certificate"),
+        ("key.pem", "test key"),
+    ] {
+        std::fs::write(link.join(name), value).unwrap();
+    }
+    let stdout = s.home.join("node.stdout");
+    let stderr = s.home.join("node.stderr");
+    let data = s.home.join("custom-data");
+    let mut node = NodeProc(
+        Command::new(AGORA)
+            .current_dir(&s.home)
+            .args(["node", "run", "--socket"])
+            .arg(&socket)
+            .arg("--data")
+            .arg(&data)
+            .env("AGORA_HOME", &s.home)
+            .env("AGORA_LANG", "en")
+            .stdout(std::fs::File::create(&stdout).unwrap())
+            .stderr(std::fs::File::create(&stderr).unwrap())
+            .spawn()
+            .unwrap(),
+    );
+    let ready = format!("Node is running. Control socket: {}\n", socket.display());
+    let end = Instant::now() + Duration::from_secs(60);
+    while std::fs::read_to_string(&stdout).unwrap() != ready {
+        let exited = node.0.try_wait().unwrap().is_some();
+        assert!(
+            !exited && Instant::now() < end,
+            "node did not become ready: {}",
+            std::fs::read_to_string(&stderr).unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let diagnostic = std::fs::read_to_string(&stderr).unwrap();
+    let expected = format!("This node uses the hub link in {}.", link.display());
+    assert!(diagnostic.contains(&expected), "{diagnostic}");
+    assert!(data.join(agora_node::daemon::HOME_LOCK_FILE).is_file());
+}
+
 /// Run `agora <args>` and return (exit code, stdout, stderr).
 fn cli(s: &Setup, args: &[&str]) -> (i32, String, String) {
     let out = Command::new(AGORA)

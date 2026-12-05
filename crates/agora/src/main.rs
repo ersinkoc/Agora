@@ -1242,6 +1242,12 @@ fn node_run(say: &Say, o: &Opts) -> ExitCode {
             ],
         );
     }
+    if o.data.is_some() && link.is_some() {
+        say.err(
+            key!("cli-node-link-custom-data"),
+            &[("dir", hubcli::link_dir().display().to_string().into())],
+        );
+    }
     say.out(
         key!("cli-node-listening"),
         &[("socket", cfg.socket.display().to_string().into())],

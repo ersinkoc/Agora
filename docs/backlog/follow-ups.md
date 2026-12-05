@@ -394,9 +394,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
   built; build it only if the maintainer wants it.
-- `agora node run --data DIR` still reads the hub link from `~/.agora/link` (the machine's hub identity) unless `AGORA_HOME` is set, so a
-  test node started with only `--data` dials the hub as that machine and replaces its live link (gmktec-ubuntu, 2026-12-05). `--data`
-  could imply a link folder of its own, or the node could say at start which link it uses.
 
 ## Windows (**win**)
 

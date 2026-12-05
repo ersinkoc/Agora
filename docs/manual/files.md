@@ -50,6 +50,10 @@ Never edit these. They hold keys, certificates and the node's own state.
 | `adapters/` | adapters installed by `agora adapter install` |
 | `m/` | each agent's own mesh socket (`agora manual mesh`) |
 
+`agora node run --data DIR` selects the node's data folder. The hub link still comes from `link/` in
+the Agora folder. An enrolled node started with `--data` prints the link folder at startup. To run
+a separate node, set a separate `AGORA_HOME`. If it needs a hub connection, enroll it under a distinct node ID.
+
 Secrets never go in a file you write: `agora node secret set NAME` reads the value from standard input and keeps it on this machine.
 
 ## Kept by the web window, not in the folder
