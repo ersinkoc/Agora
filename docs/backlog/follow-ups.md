@@ -14,10 +14,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and wrongstack-acp and opencode-acp on the systems not yet
   measured.
 
-- **Show the hub CA fingerprint in the browser's certificate viewer** ([Windows guides review, finding 1](../reviews/2026-12-04-guides-windows.md#findings)).
-  The TLS handshake sends the hub certificate alone. Evaluate sending the CA as its issuer so the viewer can show the same fingerprint
-  as `agora hub fingerprint`. Review the networking change separately.
-
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
