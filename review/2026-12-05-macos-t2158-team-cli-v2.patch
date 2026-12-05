@@ -1,0 +1,1014 @@
+diff --git a/changelog.d/agora-team-cli.md b/changelog.d/agora-team-cli.md
+new file mode 100644
+index 000000000..f11900772
+--- /dev/null
++++ b/changelog.d/agora-team-cli.md
+@@ -0,0 +1,2 @@
++- `agora team show|lead|role|unbind` reads and changes a project's agent roles from the hub's machine, the same team as the window's
++  Team view; `agora manual team` explains it. A change made on top of an older team version is refused, never retried (ADR-0155, t-2158).
+diff --git a/crates/agora/src/main.rs b/crates/agora/src/main.rs
+index 8dfdb4758..9976b6f82 100644
+--- a/crates/agora/src/main.rs
++++ b/crates/agora/src/main.rs
+@@ -201,6 +201,7 @@ mod statuslinecmd;
+ mod supervise;
+ mod tailscale;
+ mod takeovercmd;
++mod teamcmd;
+ mod themecmd;
+ mod trustcli;
+ mod tuicmd;
+@@ -683,6 +684,10 @@ pub(crate) fn route<'a>(words: &[&'a str], opts: &Opts) -> Option<Run<'a>> {
+         ["panel"] => Box::new(|say, _| panelcmd::panel(say)),
+         ["doctor"] => Box::new(doctor),
+         ["tui"] => Box::new(tuicmd::tui),
++        // ADR-0155 slice 1: the roles of a project's agents, from the hub's machine.
++        ["team", op @ ("show" | "lead" | "role" | "unbind")] => {
++            Box::new(move |say, o| teamcmd::team(say, o, op))
++        }
+         ["update"] => Box::new(update::update),
+         // G10: how to drive and customize Agora, written for coding agents.
+         ["manual"] => Box::new(|say, o| manualcmd::manual(say, o, None)),
+diff --git a/crates/agora/src/manualcmd.rs b/crates/agora/src/manualcmd.rs
+index f85069491..5b3063ba1 100644
+--- a/crates/agora/src/manualcmd.rs
++++ b/crates/agora/src/manualcmd.rs
+@@ -27,7 +27,7 @@ pub(crate) struct Topic {
+ }
+ 
+ /// Every topic, in the order the list shows them.
+-pub(crate) static TOPICS: [Topic; 9] = [
++pub(crate) static TOPICS: [Topic; 10] = [
+     Topic {
+         id: "scripting",
+         summary: key!("cli-manual-topic-scripting"),
+@@ -73,6 +73,11 @@ pub(crate) static TOPICS: [Topic; 9] = [
+         summary: key!("cli-manual-topic-github"),
+         text: include_str!("../../../docs/manual/github.md"),
+     },
++    Topic {
++        id: "team",
++        summary: key!("cli-manual-topic-team"),
++        text: include_str!("../../../docs/manual/team.md"),
++    },
+ ];
+ 
+ fn find(id: &str) -> Option<&'static Topic> {
+diff --git a/crates/agora/src/teamcmd.rs b/crates/agora/src/teamcmd.rs
+new file mode 100644
+index 000000000..f1e4d1aa0
+--- /dev/null
++++ b/crates/agora/src/teamcmd.rs
+@@ -0,0 +1,640 @@
++//! `agora team show|lead|role|unbind` (ADR-0155 slice 1, t-2158): the roles of a project's agents, the same team and the same
++//! commands as the window's Team view (ADR-0155 point 10).
++//!
++//! It runs on the hub's machine, as its owner, like `agora pair`: one hub session reads the first snapshot and sends the change.
++//! - The team comes from `Snapshot.team`, which lists assigned roles only. A project nobody has a role in has no entry; its version
++//!   is 0, which the writer accepts only while the project has no team yet.
++//! - Which agent: `MACHINE/AGENT_ID`. Its durable identity is the member's when it holds a role, else the owner snapshot's
++//!   `AgentSnapshot.first_run_id`. When both are known they must agree (an id another agent had before is refused). The first run is
++//!   never inferred from the current `run_id`.
++//! - Every change carries the version it read. A writer that moved on refuses with its own code; the CLI prints it and never retries,
++//!   so two windows never race.
++//! - This path needs the hub. The project's board writer and the agents' own tools keep working without it.
++
++use std::process::ExitCode;
++use std::time::{Duration, Instant};
++
++use agora_i18n::{key, Arg};
++use agora_protocol::v1::{self, command_ok, command_request::Command as Cmd};
++use agora_tui::client::{ClientError, Hub, Session, Update};
++
++use crate::hubcli::{hub_dir, own_hub_addr, DEFAULT_LISTEN};
++use crate::{out_line, Opts, Say};
++
++/// How long the first snapshot and the writer's answer may take.
++const WAIT: Duration = Duration::from_secs(15);
++
++/// The words the CLI takes for a role. `none` clears it.
++fn role_of(word: &str) -> Option<Option<v1::TeamRole>> {
++    Some(Some(match word {
++        "leader" => v1::TeamRole::Leader,
++        "developer" => v1::TeamRole::Developer,
++        "reviewer" => v1::TeamRole::Reviewer,
++        "communications" => v1::TeamRole::Communications,
++        "board_keeper" => v1::TeamRole::BoardKeeper,
++        "none" => return Some(None),
++        _ => return None,
++    }))
++}
++
++/// The word `show` prints for a role: machine data for scripts, never translated (like the states of `agent list`).
++fn role_word(role: v1::TeamRole) -> &'static str {
++    match role {
++        v1::TeamRole::Leader => "leader",
++        v1::TeamRole::Developer => "developer",
++        v1::TeamRole::Reviewer => "reviewer",
++        v1::TeamRole::Communications => "communications",
++        v1::TeamRole::BoardKeeper => "board_keeper",
++        v1::TeamRole::Unspecified => "none",
++    }
++}
++
++/// `MACHINE/AGENT_ID`, both parts non-empty.
++fn parse_agent(s: &str) -> Option<(&str, &str)> {
++    let (node, id) = s.split_once('/')?;
++    (!node.is_empty() && !id.is_empty() && !id.contains('/')).then_some((node, id))
++}
++
++/// What a command line asks for.
++#[derive(Debug, PartialEq)]
++enum Ask<'a> {
++    Show(&'a str),
++    /// A role (`None` clears it) for an agent of a project.
++    Role(&'a str, (&'a str, &'a str), Option<v1::TeamRole>),
++    Unbind(&'a str, (&'a str, &'a str)),
++}
++
++/// A message to say: its Fluent key and arguments.
++type Said = (&'static str, Vec<(&'static str, Arg)>);
++
++/// The command line's request, or what to say when it is not understood.
++fn parse<'a>(op: &str, args: &'a [String]) -> Result<Ask<'a>, Said> {
++    let bad = || (key!("cli-bad-arguments"), Vec::new());
++    let args: Vec<&'a str> = args.iter().map(String::as_str).collect();
++    match (op, args.as_slice()) {
++        ("show", [p]) => Ok(Ask::Show(p)),
++        ("lead", [p, a]) => Ok(Ask::Role(
++            p,
++            parse_agent(a).ok_or_else(bad)?,
++            Some(v1::TeamRole::Leader),
++        )),
++        ("role", [p, a, r]) => {
++            let agent = parse_agent(a).ok_or_else(bad)?;
++            let role = role_of(r).ok_or_else(|| {
++                (
++                    key!("cli-team-bad-role"),
++                    vec![("role", Arg::Str((*r).to_string()))],
++                )
++            })?;
++            Ok(Ask::Role(p, agent, role))
++        }
++        ("unbind", [p, a]) => Ok(Ask::Unbind(p, parse_agent(a).ok_or_else(bad)?)),
++        _ => Err(bad()),
++    }
++}
++
++/// Where the change goes. ADR-0155 / t-2125: the project's board writer, as the hub routes it (open with agent-188: this seam is the
++/// only place that names the target).
++fn writer_target(_team: Option<&v1::ProjectTeam>) -> String {
++    String::new()
++}
++
++/// The running hub, as its owner (the hub folder's owner token, as `agora pair` reads it).
++fn connect(say: &Say, o: &Opts) -> Result<Session, ExitCode> {
++    let dir = hub_dir(o);
++    let file = |name: &str, max: u64| {
++        agora_platform::read_small_regular_file_no_follow(&dir.join(name), max)
++            .ok()
++            .and_then(|b| String::from_utf8(b).ok())
++    };
++    let (Some(token), Some(ca_pem)) = (file("token", 4096), file("ca.pem", 64 * 1024)) else {
++        say.err(
++            key!("cli-team-no-hub"),
++            &[("dir", dir.display().to_string().into())],
++        );
++        return Err(ExitCode::from(1));
++    };
++    let addr = own_hub_addr(&dir).unwrap_or_else(|| DEFAULT_LISTEN.to_string());
++    Session::connect(&Hub { addr, ca_pem }, token.trim()).map_err(|e| {
++        say.err(
++            key!("cli-team-hub-unreachable"),
++            &[("reason", reason(&e).into())],
++        );
++        ExitCode::from(1)
++    })
++}
++
++/// A stable word for why the hub could not be used, printed in the sentence as data (never Rust's own text).
++fn reason(e: &ClientError) -> &'static str {
++    match e {
++        ClientError::Unreachable => "unreachable",
++        ClientError::Refused => "refused",
++        ClientError::TooMany => "too_many",
++    }
++}
++
++/// The hub's first snapshot (its `Welcome`, which says what it supports, comes before it).
++fn first_snapshot(session: &mut Session) -> Option<v1::Snapshot> {
++    let start = Instant::now();
++    loop {
++        let left = WAIT.checked_sub(start.elapsed())?;
++        match session.next(left) {
++            Update::Snapshot(s) => return Some(*s),
++            Update::Closed => return None,
++            Update::Changed | Update::Quiet => {}
++        }
++    }
++}
++
++pub(crate) fn team(say: &Say, o: &Opts, op: &str) -> ExitCode {
++    let ask = match parse(op, &o.positional) {
++        Ok(ask) => ask,
++        Err((id, args)) => {
++            say.err(id, &args);
++            if id == key!("cli-bad-arguments") {
++                say.err(key!("cli-usage"), &[]);
++            }
++            return ExitCode::from(2);
++        }
++    };
++    let mut session = match connect(say, o) {
++        Ok(s) => s,
++        Err(code) => return code,
++    };
++    let Some(snapshot) = first_snapshot(&mut session) else {
++        say.err(
++            key!("cli-team-hub-unreachable"),
++            &[("reason", "no_snapshot".into())],
++        );
++        return ExitCode::from(1);
++    };
++    if !session.supports(agora_protocol::handshake::TEAM_V1) {
++        say.err(key!("cli-team-not-supported"), &[]);
++        return ExitCode::from(1);
++    }
++    let project = match &ask {
++        Ask::Show(p) | Ask::Role(p, ..) | Ask::Unbind(p, _) => *p,
++    };
++    let project_id = agora_core::fold_project_id(project);
++    let team = snapshot
++        .team
++        .iter()
++        .find(|t| agora_core::fold_project_id(&t.project_id) == project_id);
++    if let Ask::Show(_) = ask {
++        return show(say, o, &snapshot, project_id.as_ref(), team);
++    }
++    let Some(cmd) = change(&snapshot, project_id.as_ref(), team, &ask) else {
++        let (node, id) = match &ask {
++            Ask::Role(_, a, _) | Ask::Unbind(_, a) => *a,
++            Ask::Show(_) => ("", ""),
++        };
++        say.err(
++            key!("cli-team-not-eligible"),
++            &[
++                ("agent", format!("{node}/{id}").into()),
++                ("project", project.into()),
++            ],
++        );
++        return ExitCode::from(1);
++    };
++    match session.command_info(&writer_target(team), cmd, WAIT) {
++        Ok(v1::CommandOk {
++            result: Some(command_ok::Result::Team(after)),
++        }) => {
++            done(say, project, &ask, after.team_version);
++            ExitCode::SUCCESS
++        }
++        Ok(_) => {
++            say.remote_error(&v1::ErrorInfo {
++                code: "protocol.invalid_message".into(),
++                ..Default::default()
++            });
++            ExitCode::from(1)
++        }
++        Err(e) => {
++            // The writer's stable code (a version that moved on, an agent it does not take ...), worded in Fluent like any other.
++            say.remote_error(&e);
++            ExitCode::from(1)
++        }
++    }
++}
++
++/// Whether the hub snapshot's agent is `node`'s `id`. The snapshot keys an agent hub-wide as `NODE/AGENT`
++/// (`agora_hub::projection::qualified`), while a team identity and the command line keep the local id.
++fn is_agent(s: &v1::AgentSnapshot, node: &str, id: &str) -> bool {
++    s.node_id == node && agora_hub::projection::split_key(&s.agent_id) == Some((node, id))
++}
++
++/// The change to send, or `None` when the agent cannot be named in this project (no durable identity, or one that disagrees).
++fn change(
++    snapshot: &v1::Snapshot,
++    project_id: &str,
++    team: Option<&v1::ProjectTeam>,
++    ask: &Ask<'_>,
++) -> Option<Cmd> {
++    let (node, id) = match ask {
++        Ask::Role(_, a, _) | Ask::Unbind(_, a) => *a,
++        Ask::Show(_) => return None,
++    };
++    let (version, members) = team.map_or((0, &[][..]), |t| (t.team_version, &t.members[..]));
++    let member = members.iter().find(|m| {
++        m.agent
++            .as_ref()
++            .is_some_and(|a| a.node_id == node && a.agent_id == id)
++    });
++    let running = snapshot.agents.iter().find(|a| is_agent(a, node, id));
++    let proven = running.filter(|a| !a.first_run_id.is_empty());
++    let identity = match (member.and_then(|m| m.agent.clone()), proven) {
++        (Some(m), Some(a)) if m.first_run_id != a.first_run_id => return None,
++        (Some(m), _) => m,
++        (None, Some(a)) => v1::TeamAgentIdentity {
++            node_id: node.to_string(),
++            agent_id: id.to_string(),
++            first_run_id: a.first_run_id.clone(),
++        },
++        (None, None) => return None,
++    };
++    // The live run of this same agent, to bind; empty when it does not run.
++    let live = proven
++        .filter(|a| a.running && a.first_run_id == identity.first_run_id)
++        .map(|a| a.run_id.clone())
++        .unwrap_or_default();
++    Some(match ask {
++        Ask::Role(_, _, Some(role)) => Cmd::TeamRoleSet(v1::TeamRoleSet {
++            project_id: project_id.to_string(),
++            expected_team_version: version,
++            agent: Some(identity),
++            expected_run_id: live,
++            change: Some(v1::team_role_set::Change::Role(*role as i32)),
++        }),
++        Ask::Role(_, _, None) => Cmd::TeamRoleSet(v1::TeamRoleSet {
++            project_id: project_id.to_string(),
++            expected_team_version: version,
++            agent: Some(identity),
++            expected_run_id: Vec::new(),
++            change: Some(v1::team_role_set::Change::Clear(true)),
++        }),
++        // Only a role holder has a run bound to unbind.
++        Ask::Unbind(..) => Cmd::TeamUnbind(v1::TeamUnbind {
++            project_id: project_id.to_string(),
++            expected_team_version: version,
++            agent: Some(identity),
++            expected_bound_run_id: member?.bound_run_id.clone(),
++        }),
++        Ask::Show(_) => return None,
++    })
++}
++
++fn done(say: &Say, project: &str, ask: &Ask<'_>, version: u64) {
++    let version = Arg::Str(version.to_string());
++    let (id, agent, role) = match ask {
++        Ask::Role(_, (n, a), Some(v1::TeamRole::Leader)) => {
++            (key!("cli-team-lead-done"), format!("{n}/{a}"), None)
++        }
++        Ask::Role(_, (n, a), Some(r)) => (
++            key!("cli-team-role-done"),
++            format!("{n}/{a}"),
++            Some(role_word(*r)),
++        ),
++        Ask::Role(_, (n, a), None) => (key!("cli-team-role-cleared"), format!("{n}/{a}"), None),
++        Ask::Unbind(_, (n, a)) => (key!("cli-team-unbind-done"), format!("{n}/{a}"), None),
++        Ask::Show(_) => return,
++    };
++    let mut args = vec![
++        ("agent", Arg::Str(agent)),
++        ("project", Arg::Str(project.to_string())),
++        ("version", version),
++    ];
++    if let Some(r) = role {
++        args.push(("role", Arg::Str(r.to_string())));
++    }
++    say.out(id, &args);
++}
++
++/// One line of `show`.
++#[derive(Debug, PartialEq)]
++struct Row {
++    role: v1::TeamRole,
++    agent: String,
++    /// `bound`, `not_bound`, `not_running` or `offline`.
++    binding: &'static str,
++}
++
++/// The project's role holders, the leader first, then by role and agent.
++fn rows(snapshot: &v1::Snapshot, team: Option<&v1::ProjectTeam>) -> Vec<Row> {
++    let mut rows: Vec<Row> = team
++        .map(|t| &t.members[..])
++        .unwrap_or_default()
++        .iter()
++        .filter_map(|m| {
++            let a = m.agent.as_ref()?;
++            let role = m.role();
++            (role != v1::TeamRole::Unspecified).then_some(())?;
++            let online = snapshot
++                .nodes
++                .iter()
++                .any(|n| n.node_id == a.node_id && n.online);
++            let runs = snapshot.agents.iter().any(|s| {
++                is_agent(s, &a.node_id, &a.agent_id) && s.running && s.run_id == m.bound_run_id
++            });
++            let binding = if m.bound_run_id.is_empty() {
++                "not_bound"
++            } else if !online {
++                "offline"
++            } else if runs {
++                "bound"
++            } else {
++                "not_running"
++            };
++            Some(Row {
++                role,
++                agent: format!("{}/{}", a.node_id, a.agent_id),
++                binding,
++            })
++        })
++        .collect();
++    rows.sort_by(|a, b| (a.role as i32, &a.agent).cmp(&(b.role as i32, &b.agent)));
++    rows
++}
++
++fn show(
++    say: &Say,
++    o: &Opts,
++    snapshot: &v1::Snapshot,
++    project_id: &str,
++    team: Option<&v1::ProjectTeam>,
++) -> ExitCode {
++    let version = team.map_or(0, |t| t.team_version);
++    let rows = rows(snapshot, team);
++    if o.json {
++        let members: Vec<serde_json::Value> = rows
++            .iter()
++            .map(|r| serde_json::json!({"role": role_word(r.role), "agent": r.agent, "binding": r.binding}))
++            .collect();
++        out_line(
++            &serde_json::json!({"project_id": project_id, "version": version, "members": members})
++                .to_string(),
++        );
++    } else {
++        out_line(&format!("version\t{version}"));
++        for r in &rows {
++            if !out_line(&format!(
++                "{}\t{}\t{}",
++                role_word(r.role),
++                r.agent,
++                r.binding
++            )) {
++                break;
++            }
++        }
++    }
++    if rows.is_empty() {
++        say.err(key!("cli-team-empty"), &[]);
++    }
++    ExitCode::SUCCESS
++}
++
++#[cfg(test)]
++#[allow(clippy::unwrap_used, clippy::expect_used)]
++mod tests {
++    use super::*;
++
++    fn words(w: &[&str]) -> Vec<String> {
++        w.iter().map(|s| (*s).to_string()).collect()
++    }
++
++    fn agent(node: &str, id: &str, first: u8, run: u8, running: bool) -> v1::AgentSnapshot {
++        v1::AgentSnapshot {
++            node_id: node.into(),
++            // The hub-wide key, as the hub's snapshot carries it.
++            agent_id: format!("{node}/{id}"),
++            first_run_id: if first == 0 {
++                Vec::new()
++            } else {
++                vec![first; 16]
++            },
++            run_id: if run == 0 { Vec::new() } else { vec![run; 16] },
++            running,
++            ..Default::default()
++        }
++    }
++
++    fn member(node: &str, id: &str, first: u8, role: v1::TeamRole, bound: u8) -> v1::TeamMember {
++        v1::TeamMember {
++            agent: Some(v1::TeamAgentIdentity {
++                node_id: node.into(),
++                agent_id: id.into(),
++                first_run_id: vec![first; 16],
++            }),
++            role: role as i32,
++            bound_run_id: if bound == 0 {
++                Vec::new()
++            } else {
++                vec![bound; 16]
++            },
++        }
++    }
++
++    #[test]
++    fn command_lines_are_read_and_a_wrong_one_is_refused() {
++        let a = words(&["p", "mac/agent-3"]);
++        assert_eq!(
++            parse("lead", &a),
++            Ok(Ask::Role(
++                "p",
++                ("mac", "agent-3"),
++                Some(v1::TeamRole::Leader)
++            ))
++        );
++        let r = words(&["p", "mac/agent-3", "none"]);
++        assert_eq!(
++            parse("role", &r),
++            Ok(Ask::Role("p", ("mac", "agent-3"), None))
++        );
++        let bad = words(&["p", "mac/agent-3", "boss"]);
++        assert_eq!(
++            parse("role", &bad).unwrap_err().0,
++            key!("cli-team-bad-role")
++        );
++        for (op, w) in [
++            ("lead", &["p", "agent-3"][..]),
++            ("unbind", &["p", "mac/a/b"]),
++            ("show", &[]),
++        ] {
++            assert_eq!(
++                parse(op, &words(w)).unwrap_err().0,
++                key!("cli-bad-arguments"),
++                "{op} {w:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn a_first_assignment_names_the_agent_by_its_first_run_and_expects_a_blank_team() {
++        let snap = v1::Snapshot {
++            agents: vec![agent("mac", "agent-3", 7, 9, true)],
++            ..Default::default()
++        };
++        let ask = Ask::Role("p", ("mac", "agent-3"), Some(v1::TeamRole::Leader));
++        let Some(Cmd::TeamRoleSet(set)) = change(&snap, "p", None, &ask) else {
++            panic!("no change");
++        };
++        assert_eq!(set.expected_team_version, 0);
++        assert_eq!(set.agent.unwrap().first_run_id, vec![7; 16]);
++        assert_eq!(set.expected_run_id, vec![9; 16]);
++    }
++
++    #[test]
++    fn an_agent_without_a_proven_first_run_or_with_another_one_is_not_named() {
++        let unproven = v1::Snapshot {
++            agents: vec![agent("mac", "agent-3", 0, 9, true)],
++            ..Default::default()
++        };
++        let ask = Ask::Role("p", ("mac", "agent-3"), Some(v1::TeamRole::Reviewer));
++        assert!(change(&unproven, "p", None, &ask).is_none());
++        // agent-3 held a role, and the agent-3 running now is another agent (another first run).
++        let team = v1::ProjectTeam {
++            project_id: "p".into(),
++            team_version: 4,
++            members: vec![member("mac", "agent-3", 1, v1::TeamRole::Reviewer, 0)],
++            ..Default::default()
++        };
++        let reused = v1::Snapshot {
++            agents: vec![agent("mac", "agent-3", 7, 9, true)],
++            ..Default::default()
++        };
++        assert!(change(&reused, "p", Some(&team), &ask).is_none());
++    }
++
++    #[test]
++    fn clearing_and_unbinding_carry_the_version_read_and_unbinding_needs_a_role() {
++        let team = v1::ProjectTeam {
++            project_id: "p".into(),
++            team_version: 4,
++            members: vec![member("mac", "agent-3", 7, v1::TeamRole::Developer, 9)],
++            ..Default::default()
++        };
++        // The holder is gone from the snapshot; its member identity is enough to clear or unbind it.
++        let snap = v1::Snapshot::default();
++        let clear = Ask::Role("p", ("mac", "agent-3"), None);
++        let Some(Cmd::TeamRoleSet(set)) = change(&snap, "p", Some(&team), &clear) else {
++            panic!("no clear");
++        };
++        assert_eq!(set.expected_team_version, 4);
++        assert_eq!(set.change, Some(v1::team_role_set::Change::Clear(true)));
++        assert!(set.expected_run_id.is_empty());
++        let unbind = Ask::Unbind("p", ("mac", "agent-3"));
++        let Some(Cmd::TeamUnbind(u)) = change(&snap, "p", Some(&team), &unbind) else {
++            panic!("no unbind");
++        };
++        assert_eq!(
++            (u.expected_team_version, u.expected_bound_run_id),
++            (4, vec![9; 16])
++        );
++        let running = v1::Snapshot {
++            agents: vec![agent("mac", "agent-4", 5, 6, true)],
++            ..Default::default()
++        };
++        assert!(change(
++            &running,
++            "p",
++            Some(&team),
++            &Ask::Unbind("p", ("mac", "agent-4"))
++        )
++        .is_none());
++    }
++
++    #[test]
++    fn agents_are_found_by_the_hubs_qualified_key_and_the_same_local_id_on_two_machines_stays_apart(
++    ) {
++        // mac/agent-3 holds a role and does not run; far/agent-3 is another agent that runs.
++        let team = v1::ProjectTeam {
++            project_id: "p".into(),
++            team_version: 2,
++            members: vec![member("mac", "agent-3", 1, v1::TeamRole::Developer, 0)],
++            ..Default::default()
++        };
++        let snap = v1::Snapshot {
++            agents: vec![agent("far", "agent-3", 7, 9, true)],
++            ..Default::default()
++        };
++        let review = |node| Ask::Role("p", (node, "agent-3"), Some(v1::TeamRole::Reviewer));
++        let Some(Cmd::TeamRoleSet(mac)) = change(&snap, "p", Some(&team), &review("mac")) else {
++            panic!("mac/agent-3 not named");
++        };
++        assert_eq!(mac.agent.unwrap().first_run_id, vec![1; 16]);
++        assert!(
++            mac.expected_run_id.is_empty(),
++            "far's run bound to mac's agent"
++        );
++        let Some(Cmd::TeamRoleSet(far)) = change(&snap, "p", Some(&team), &review("far")) else {
++            panic!("far/agent-3 not named");
++        };
++        let far_identity = far.agent.unwrap();
++        assert_eq!(
++            (
++                far_identity.node_id.as_str(),
++                far_identity.agent_id.as_str()
++            ),
++            ("far", "agent-3")
++        );
++        assert_eq!(
++            (far_identity.first_run_id, far.expected_run_id),
++            (vec![7; 16], vec![9; 16])
++        );
++        // A snapshot entry keyed by the local id alone is not the hub's key: it names nobody.
++        let local = v1::Snapshot {
++            agents: vec![v1::AgentSnapshot {
++                agent_id: "agent-3".into(),
++                ..agent("far", "agent-3", 7, 9, true)
++            }],
++            ..Default::default()
++        };
++        assert!(change(&local, "p", None, &review("far")).is_none());
++    }
++
++    #[test]
++    fn show_lists_the_leader_first_and_says_how_each_holder_is_bound() {
++        let team = v1::ProjectTeam {
++            project_id: "p".into(),
++            team_version: 7,
++            members: vec![
++                member("white", "agent-4", 1, v1::TeamRole::Reviewer, 2),
++                member("mac", "agent-12", 3, v1::TeamRole::Developer, 0),
++                member("far", "agent-3", 5, v1::TeamRole::Leader, 6),
++                member("far", "agent-8", 7, v1::TeamRole::Developer, 8),
++            ],
++            ..Default::default()
++        };
++        let snap = v1::Snapshot {
++            nodes: ["far", "mac"]
++                .iter()
++                .map(|n| v1::NodeSnapshot {
++                    node_id: (*n).into(),
++                    online: true,
++                    ..Default::default()
++                })
++                .collect(),
++            agents: vec![
++                agent("far", "agent-3", 5, 6, true),
++                agent("far", "agent-8", 7, 9, true),
++            ],
++            ..Default::default()
++        };
++        let got = rows(&snap, Some(&team));
++        let got: Vec<(&str, &str, &str)> = got
++            .iter()
++            .map(|r| (role_word(r.role), r.agent.as_str(), r.binding))
++            .collect();
++        assert_eq!(
++            got,
++            vec![
++                ("leader", "far/agent-3", "bound"),
++                ("developer", "far/agent-8", "not_running"),
++                ("developer", "mac/agent-12", "not_bound"),
++                ("reviewer", "white/agent-4", "offline"),
++            ]
++        );
++        assert!(rows(&snap, None).is_empty());
++    }
++}
+diff --git a/crates/agora/tests/manual.rs b/crates/agora/tests/manual.rs
+index 60c1b966f..8aba2261a 100644
+--- a/crates/agora/tests/manual.rs
++++ b/crates/agora/tests/manual.rs
+@@ -4,7 +4,7 @@
+ 
+ use std::process::{Command, Output, Stdio};
+ 
+-const TOPICS: [&str; 9] = [
++const TOPICS: [&str; 10] = [
+     "scripting",
+     "themes",
+     "layouts",
+@@ -14,6 +14,7 @@ const TOPICS: [&str; 9] = [
+     "board",
+     "files",
+     "github",
++    "team",
+ ];
+ 
+ fn agora(lang: &str) -> Command {
+diff --git a/crates/agora/tests/team_cli.rs b/crates/agora/tests/team_cli.rs
+new file mode 100644
+index 000000000..157819cfa
+--- /dev/null
++++ b/crates/agora/tests/team_cli.rs
+@@ -0,0 +1,132 @@
++//! `agora team` (ADR-0155 slice 1, t-2158) with real `agora` processes: the command line is checked before anything is reached, a
++//! machine with no hub is told so, and a hub that does not keep teams yet (the release fence: `team.v1` is not advertised) is said
++//! to, with nothing sent. The writer's own answers are tested with t-2125.
++#![allow(clippy::unwrap_used, clippy::expect_used)]
++
++use std::io::{BufRead, BufReader};
++use std::path::{Path, PathBuf};
++use std::process::{Child, Command, Output, Stdio};
++
++const AGORA: &str = env!("CARGO_BIN_EXE_agora");
++
++struct Proc(Child);
++
++impl Drop for Proc {
++    fn drop(&mut self) {
++        let _ = self.0.kill();
++        let _ = self.0.wait();
++    }
++}
++
++fn agora(home: &Path, args: &[&str]) -> Command {
++    let mut c = Command::new(AGORA);
++    c.args(args).env("AGORA_HOME", home).env("AGORA_LANG", "en");
++    c
++}
++
++/// A folder of this test's own, under Cargo's target folder (never the system temp folder).
++fn tmp(name: &str) -> PathBuf {
++    let d = Path::new(env!("CARGO_TARGET_TMPDIR"))
++        .join(format!("team-cli-{}-{name}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&d);
++    std::fs::create_dir_all(&d).unwrap();
++    d
++}
++
++fn team(home: &Path, hub_dir: &Path, args: &[&str]) -> Output {
++    agora(home, &[&["team"], args].concat())
++        .arg("--hub-dir")
++        .arg(hub_dir)
++        .stdin(Stdio::null())
++        .output()
++        .unwrap()
++}
++
++fn err(o: &Output) -> String {
++    String::from_utf8_lossy(&o.stderr).into_owned()
++}
++
++/// A hub of the test's own, on a free port; its folder is what `agora team` reads.
++fn hub(root: &Path) -> (Proc, PathBuf) {
++    let (dir, home) = (root.join("hub"), root.join("hub-home"));
++    std::fs::create_dir_all(&home).unwrap();
++    let mut child = agora(
++        &home,
++        &[
++            "hub",
++            "run",
++            "--listen",
++            "127.0.0.1:0",
++            "--name",
++            "localhost",
++            "--hub-dir",
++        ],
++    )
++    .arg(&dir)
++    .stdout(Stdio::piped())
++    .stderr(Stdio::null())
++    .spawn()
++    .unwrap();
++    let mut line = String::new();
++    BufReader::new(child.stdout.take().unwrap())
++        .read_line(&mut line)
++        .unwrap();
++    assert!(line.contains("running on "), "{line}");
++    (Proc(child), dir)
++}
++
++#[test]
++fn a_wrong_command_line_is_refused_before_any_hub_is_reached() {
++    let root = tmp("args");
++    let nowhere = root.join("no-hub");
++    let o = team(&root, &nowhere, &["role", "demo", "mac/agent-1", "boss"]);
++    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
++    assert!(
++        err(&o).contains("There is no role called boss."),
++        "{}",
++        err(&o)
++    );
++    let o = team(&root, &nowhere, &["lead", "demo", "agent-1"]);
++    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
++    assert!(
++        err(&o).contains("The arguments were not understood."),
++        "{}",
++        err(&o)
++    );
++    let _ = std::fs::remove_dir_all(&root);
++}
++
++#[test]
++fn a_machine_without_a_hub_is_told_where_to_run_it() {
++    let root = tmp("nohub");
++    let o = team(&root, &root.join("no-hub"), &["show", "demo"]);
++    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
++    assert!(
++        err(&o).contains("run it on the machine that runs the hub"),
++        "{}",
++        err(&o)
++    );
++    assert!(o.stdout.is_empty());
++    let _ = std::fs::remove_dir_all(&root);
++}
++
++#[test]
++fn a_hub_that_keeps_no_teams_yet_changes_nothing_and_says_so() {
++    let root = tmp("fence");
++    let (_hub, dir) = hub(&root);
++    for args in [
++        &["show", "demo"][..],
++        &["lead", "demo", "mac/agent-1"],
++        &["unbind", "demo", "mac/agent-1"],
++    ] {
++        let o = team(&root, &dir, args);
++        assert_eq!(o.status.code(), Some(1), "{args:?}: {}", err(&o));
++        assert!(
++            err(&o).contains("This hub does not keep project teams yet."),
++            "{args:?}: {}",
++            err(&o)
++        );
++        assert!(o.stdout.is_empty(), "{args:?}");
++    }
++    let _ = std::fs::remove_dir_all(&root);
++}
+diff --git a/docs/guides/team.md b/docs/guides/team.md
+index debcd8283..2eb24944a 100644
+--- a/docs/guides/team.md
++++ b/docs/guides/team.md
+@@ -8,6 +8,9 @@ run in a terminal on **the hub's machine** (the computer you set up first); the
+ Three roles: **owner** (everything, you), **member** (works in the projects given to them: starts and stops agents, types to them,
+ approves what their own browser signs) and **viewer** (sees the projects given to them, changes nothing).
+ 
++This guide is about people. The roles of a project's agents (its leader, developers and reviewers) are another thing: see the
++window's **Team** view or `agora manual team`.
++
+ ## 1. Add the person
+ 
+ ```
+diff --git a/docs/manual/team.md b/docs/manual/team.md
+new file mode 100644
+index 000000000..5ef7fd505
+--- /dev/null
++++ b/docs/manual/team.md
+@@ -0,0 +1,70 @@
++# Project teams
++
++A project's team is the roles its agents hold in that one project: one **leader**, and any number of **developer**, **reviewer**,
++**communications** and **board_keeper** agents. A role describes what an agent does for the project. It grants nothing: approvals,
++confinement and the board's rules stay as they are. The window's **Team** view and the commands below read and change the same team.
++
++These commands run on the hub's machine, as the hub's owner, like `agora pair open`. They need the hub. The project's board and the agents'
++own work keep going without it.
++
++## Read the team
++
++```
++agora team show github.com/acme/shop#9f1c2d
++```
++
++The first line is `version` and the team's version. Each next line is one role holder: the role, the agent as `MACHINE/AGENT_ID`, and
++how it is bound, separated by tabs. The leader comes first, then the other roles in the order above, then by agent.
++
++```
++version	7
++leader	far/agent-3	bound
++developer	mac/agent-12	not_bound
++reviewer	white/agent-4	offline
++```
++
++| Binding | Meaning |
++| --- | --- |
++| `bound` | The run the role was given to is running now. |
++| `not_bound` | The role is kept with no run behind it. |
++| `not_running` | The run the role was given to has ended, or another run of the agent is running. |
++| `offline` | The agent's machine is not connected to the hub. |
++
++`--json` prints one object: `project_id`, `version` and `members`, each with `role`, `agent` and `binding`. A project nobody has a
++role in prints `version 0` and says so on stderr.
++
++## Change it
++
++```
++agora team lead github.com/acme/shop#9f1c2d far/agent-3
++agora team role github.com/acme/shop#9f1c2d white/agent-4 reviewer
++agora team role github.com/acme/shop#9f1c2d white/agent-4 none
++agora team unbind github.com/acme/shop#9f1c2d far/agent-3
++```
++
++- `lead` makes the agent the project's one leader. The previous leader loses the role in the same change.
++- `role` gives a role. `none` takes the agent's role away.
++- `unbind` keeps the role and lets go of the run behind it, for an agent that stopped for good.
++
++The agent is named as `MACHINE/AGENT_ID`, as the window and `agent_status` write it. The hub checks it by the agent's first run, so an
++id that a later agent reuses never takes over an earlier agent's role. An agent the hub cannot check, or one with no role to
++unbind, is refused before anything is sent.
++
++Every change carries the team version it read. If the team changed in between (in the window, or by another of these commands), the
++change is refused with its error code and nothing is changed. Run `agora team show` and try again. A change is never retried by
++itself.
++
++## Exit codes
++
++| Code | Meaning |
++| --- | --- |
++| 0 | Done. |
++| 1 | The hub is not running here, does not keep teams yet, or refused the change. The line says why. |
++| 2 | The command line was not understood, or the role does not exist. |
++
++## Example
++
++```
++agora team lead github.com/acme/shop#9f1c2d far/agent-3
++agora team show github.com/acme/shop#9f1c2d
++```
+diff --git a/locales/en/cli.ftl b/locales/en/cli.ftl
+index a326f210b..3e1290778 100644
+--- a/locales/en/cli.ftl
++++ b/locales/en/cli.ftl
+@@ -60,6 +60,7 @@ cli-usage =
+       agora hub devices [forget DEVICE_ID] [--hub-dir DIR]
+       agora hub releases add VERSION [--channel stable|preview] [--release-url URL] [--release-key FILE] | list | remove VERSION [--hub-dir DIR]
+       agora pair open [--minutes N] | close | status [--hub-dir DIR]
++      agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
+       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint FP]... [--include-others] [--replace]
+       agora panel
+@@ -161,6 +162,18 @@ cli-manual-topic-mesh = The mesh tools agents use to coordinate, create tasks, a
+ cli-manual-topic-board = Use the task board, give a task to an agent, and review its work.
+ cli-manual-topic-files = Where each file lives in the Agora folder, and how it is read.
+ cli-manual-topic-github = Connect a repository and follow its pull requests and issues.
++cli-manual-topic-team = Give a project's agents roles (leader, developer, reviewer ...) from the hub's machine.
++# ADR-0155 slice 1 (t-2158): `agora team` on the hub's machine.
++cli-team-no-hub = No hub is running from { $dir }. `agora team` reads and changes the team your hub keeps, so run it on the machine that runs the hub.
++cli-team-hub-unreachable = The hub did not answer ({ $reason }). Nothing was changed.
++cli-team-not-supported = This hub does not keep project teams yet. Nothing was changed.
++cli-team-empty = Nobody in this project has a role yet. Choose a leader with `agora team lead PROJECT_ID MACHINE/AGENT_ID`.
++cli-team-bad-role = There is no role called { $role }. Roles: leader, developer, reviewer, communications, board_keeper, none.
++cli-team-not-eligible = { $agent } cannot take this change in { $project }: the hub knows no agent by that name whose first run it can check, or it has no role to unbind. Nothing was changed.
++cli-team-lead-done = { $agent } leads { $project } now (team version { $version }).
++cli-team-role-done = { $agent } is { $role } in { $project } now (team version { $version }).
++cli-team-role-cleared = { $agent } has no role in { $project } now (team version { $version }).
++cli-team-unbind-done = { $agent } keeps its role in { $project } with no running agent behind it (team version { $version }).
+ cli-error = Error { $code }: { $message }
+ cli-invalid-directory-identity_changed = This folder's project identity changed since an agent last started here. Add --accept-project-id-change to start one anyway.
+ 
+diff --git a/locales/tr/cli.ftl b/locales/tr/cli.ftl
+index 2b0307697..1460a5727 100644
+--- a/locales/tr/cli.ftl
++++ b/locales/tr/cli.ftl
+@@ -60,6 +60,7 @@ cli-usage =
+       agora hub devices [forget CİHAZ_ID] [--hub-dir DİZİN]
+       agora hub releases add SÜRÜM [--channel stable|preview] [--release-url URL] [--release-key DOSYA] | list | remove SÜRÜM [--hub-dir DİZİN]
+       agora pair open [--minutes N] | close | status [--hub-dir DIR]
++      agora team show PROJECT_ID [--json] | lead PROJECT_ID MACHINE/AGENT_ID | role PROJECT_ID MACHINE/AGENT_ID ROLE | unbind PROJECT_ID MACHINE/AGENT_ID [--hub-dir DIR]
+       agora join [ADDRESS] [--id NAME] [--yes --fingerprint FP]... [--include-others] [--replace]
+       agora node enroll --hub URL --ca FILE|- --code CODE|- --id NAME [--yes --fingerprint PARMAK_İZİ]... [--include-others] [--replace]
+       agora panel
+@@ -156,6 +157,19 @@ cli-manual-topic-mesh = Ajanların iş birliği yapmak, görev oluşturmak ve g
+ cli-manual-topic-board = Görev panosunu kullan, bir ajana görev ver ve çalışmasını incele.
+ cli-manual-topic-files = Agora klasöründe her dosyanın yeri ve nasıl okunduğu.
+ cli-manual-topic-github = Bir depo bağla, pull request ve issue’ları takip et.
++# t-2158: needs a native read.
++cli-manual-topic-team = Bir projenin ajanlarına hub'ın makinesinden rol ver (lider, geliştirici, gözden geçiren ...).
++# ADR-0155 slice 1 (t-2158): `agora team` on the hub's machine. Needs a native read.
++cli-team-no-hub = { $dir } klasöründen çalışan bir hub yok. `agora team` hub'ınızın tuttuğu takımı okur ve değiştirir; bu yüzden onu hub'ı çalıştıran makinede çalıştırın.
++cli-team-hub-unreachable = Hub yanıt vermedi ({ $reason }). Hiçbir şey değiştirilmedi.
++cli-team-not-supported = Bu hub henüz proje takımlarını tutmuyor. Hiçbir şey değiştirilmedi.
++cli-team-empty = Bu projede henüz kimsenin rolü yok. `agora team lead PROJE_KIMLIGI MAKINE/AJAN_KIMLIGI` ile bir lider seçin.
++cli-team-bad-role = { $role } adında bir rol yok. Roller: leader, developer, reviewer, communications, board_keeper, none.
++cli-team-not-eligible = { $agent }, { $project } projesinde bu değişikliği alamaz: hub bu adla, ilk çalışmasını doğrulayabildiği bir ajan bilmiyor ya da ayrılacak bir rolü yok. Hiçbir şey değiştirilmedi.
++cli-team-lead-done = { $agent } artık { $project } projesinin lideri (takım sürümü { $version }).
++cli-team-role-done = { $agent } artık { $project } projesinde { $role } (takım sürümü { $version }).
++cli-team-role-cleared = { $agent } artık { $project } projesinde rolsüz (takım sürümü { $version }).
++cli-team-unbind-done = { $agent }, { $project } projesindeki rolünü arkasında çalışan bir ajan olmadan koruyor (takım sürümü { $version }).
+ cli-error = Hata { $code }: { $message }
+ cli-invalid-directory-identity_changed = Bu klasörün proje kimliği, burada son kez ajan başlatıldığından beri değişti. Yine de başlatmak için --accept-project-id-change ekleyin.
+ 
