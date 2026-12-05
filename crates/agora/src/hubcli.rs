@@ -30,12 +30,14 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
 /// step that keeps project quota settings and routes quota groups, `usage.quota_routes.v1` with the node step that offers it. ADR-0086
 /// Amendment D (t-2320): `hub.replica.head.v1` leaves with the step that checks the hash and sends the head on the hub and the standby.
+/// ADR-0095 Amendment A (t-2315): `task.dispatch.local_writer.v1` leaves with the build steps that bind Give to a local board's writer.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
     agora_protocol::handshake::QUOTA_SHARE_V1,
     agora_protocol::handshake::QUOTA_ROUTES_V1,
     agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
+    agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
 ];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers

@@ -1314,6 +1314,7 @@ mod tests {
                 "n1",
                 C::TaskDispatch(v1::TaskDispatch {
                     replace_claim_revision: 0,
+                    local_board_node_id: String::new(),
                     project_id: "p".into(),
                     task_id: "t".into(),
                     agent_id: "a".into(),

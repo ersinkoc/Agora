@@ -1224,6 +1224,7 @@ fn a_task_given_with_the_project_in_another_case_of_its_github_path_is_given() {
     let dispatch = |c: &mut Client, project: &str| {
         c.call(Cmd::TaskDispatch(v1::TaskDispatch {
             replace_claim_revision: 0,
+            local_board_node_id: String::new(),
             project_id: project.into(),
             task_id: task.clone(),
             agent_id: worker.clone(),
@@ -1286,6 +1287,7 @@ fn a_task_given_to_an_agent_arrives_as_data_and_refusals_move_nothing() {
     let dispatch = |c: &mut Client, project: &str, agent: &str, task: &str| {
         c.call(Cmd::TaskDispatch(v1::TaskDispatch {
             replace_claim_revision: 0,
+            local_board_node_id: String::new(),
             project_id: project.into(),
             task_id: task.into(),
             agent_id: agent.into(),
@@ -1527,6 +1529,7 @@ fn terminal_dispatches_need_a_paste_are_held_while_busy_and_lost_prompts_give_th
     let dispatch = |c: &mut Client, agent: &str, task: &str| {
         c.call(Cmd::TaskDispatch(v1::TaskDispatch {
             replace_claim_revision: 0,
+            local_board_node_id: String::new(),
             project_id: project.clone(),
             task_id: task.into(),
             agent_id: agent.into(),
@@ -1643,6 +1646,7 @@ fn a_paste_into_a_program_that_does_not_read_never_holds_the_dispatch_call() {
         let r = c
             .call(Cmd::TaskDispatch(v1::TaskDispatch {
                 replace_claim_revision: 0,
+                local_board_node_id: String::new(),
                 project_id: project.clone(),
                 task_id: task.clone(),
                 agent_id: deaf.clone(),
@@ -1733,6 +1737,7 @@ fn a_program_that_ends_with_a_write_blocked_gives_the_queued_dispatch_back() {
         let r = c
             .call(Cmd::TaskDispatch(v1::TaskDispatch {
                 replace_claim_revision: 0,
+                local_board_node_id: String::new(),
                 project_id: project.clone(),
                 task_id: task.clone(),
                 agent_id: dying.clone(),

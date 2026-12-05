@@ -52,6 +52,10 @@ pub const BOARD_TAKE_NEXT_V1: &str = "board.take_next.v1";
 /// ADR-0130 Amendment B: the node carries the hub's `TaskDispatch.dispatch_ref` into the claim it makes (`BoardCall.dispatch_ref`), so the
 /// hub can tell the person who gave the task when it is accepted. Named in the schema step; offered by nobody until the build steps.
 pub const TASK_DISPATCH_REF_V1: &str = "task.dispatch_ref.v1";
+/// ADR-0095 Amendment A: a `TaskDispatch` may name the node that writes a node-local Review board (`local_board_node_id`), and that
+/// node gives the task only from its own writable local board of the project. The window and terminal client offer Give on a local
+/// card only when the hub and that writer both offered it. Named in the schema step; offered by nobody until the build steps (t-2315).
+pub const TASK_DISPATCH_LOCAL_WRITER_V1: &str = "task.dispatch.local_writer.v1";
 /// ADR-0128: a node can durably deliver notices to a verified parent run's inbox.
 pub const TASK_ACCEPTANCE_NOTICE_V1: &str = "board.task_acceptance_notice.v1";
 /// ADR-0119: a helper started on another machine (`HelperStart`, `HelperStartResult`, `HelperFollow`, `HelperRelease`). Named in the
@@ -103,6 +107,7 @@ pub const NAMED: &[&str] = &[
     BOARD_TASK_ANCHORS_V1,
     BOARD_TAKE_NEXT_V1,
     TASK_DISPATCH_REF_V1,
+    TASK_DISPATCH_LOCAL_WRITER_V1,
     TASK_ACCEPTANCE_NOTICE_V1,
     MESH_SPAWN_REMOTE,
     MESH_UNREAD_V1,

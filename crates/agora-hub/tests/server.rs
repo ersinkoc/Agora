@@ -1498,6 +1498,50 @@ impl ClientAuth for Demotable {
     }
 }
 
+/// ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer stops at the hub while the target machine has not
+/// offered `task.dispatch.local_writer.v1`: an older machine would ignore the writer and give from its current board. The machine here
+/// answers nothing, so an answer at all shows it was not forwarded.
+#[tokio::test]
+async fn a_dispatch_bound_to_a_local_writer_stops_at_the_hub_while_the_machine_does_not_offer_it() {
+    let st = state(None);
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake(&mut node).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let req = v1::CommandRequest {
+        request_id: "d1".into(),
+        idempotency_key: String::new(),
+        target_node: "n1".into(),
+        command: Some(command_request::Command::TaskDispatch(v1::TaskDispatch {
+            project_id: "folder:3f9a2c".into(),
+            task_id: "t-7".into(),
+            agent_id: "agent-2".into(),
+            local_board_node_id: "n1".into(),
+            ..Default::default()
+        })),
+    };
+    client
+        .send(&f(STREAM_COMMANDS, 0, req.encode_to_vec()))
+        .await
+        .unwrap();
+    let fr = recv(&mut client).await;
+    assert_eq!((fr.stream_id, fr.kind), (STREAM_COMMANDS, 1));
+    let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+    assert_eq!(err_code(&r), "protocol.capability_missing", "{r:?}");
+    let Some(command_response::Result::Err(e)) = &r.result else {
+        panic!("{r:?}")
+    };
+    assert_eq!(
+        e.params.get("capability").and_then(|p| p.value.as_ref()),
+        Some(&v1::param_value::Value::Str(
+            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1.into()
+        )),
+        "{e:?}"
+    );
+}
+
 fn stop_request(id: &str, target: &str) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),

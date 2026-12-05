@@ -2012,6 +2012,12 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
   the hub carried from one sent on its own control socket (the uplink runs the hub's commands through that socket), so a local process
   that can open the socket can write any `by_user`. The hub's audit row of the command is the record of who asked; the event carries
   the node's copy, which is the sender's word.
+- **`local_board_node_id`** (6, ADR-0095 Amendment A, t-2315): the node that writes the node-local Review board the card was shown
+  from; empty is the dispatch above. Set, the task is given only from that writer's own writable local board of `project_id`, checked
+  again under the board lock; a frozen, promoted or missing local board refuses it, so a card ID from before a promotion never reaches
+  a shared task. Capability `task.dispatch.local_writer.v1`, offered by nobody yet: until the build steps the hub refuses a set value
+  to a node that did not offer it, before the rate counts it, with `protocol.capability_missing` (`capability`:
+  `task.dispatch.local_writer.v1`), and a node of this build refuses one on its own socket the same way.
 - **`TaskDispatchResult`** (`CommandOk` arm 31): `queued` (1) and `queue_len` (2) as in `AgentPromptResult`, `prompt_sha256` (3, lowercase
   hex SHA-256 of the prompt's UTF-8 bytes).
 - **`TaskDispatched`** (`Event` arm 68): `project_id` (1), `task_id` (2), `agent_id` (3), `by_user` (4), `prompt_sha256` (5), `queued` (6),
@@ -2021,7 +2027,8 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
 - **Limits:** at most 8 tries per minute per person, counted by the hub across all that person's windows and connections, every try that
   passed the access check, also one the node then refuses (`task.dispatch_limited`, `limit`); one dispatch per task at a time follows from
   the claim. A command sent on a node's own control socket is not counted (it never reaches the hub).
-- Golden fixtures: `schema/fixtures/v1/agora.v1.TaskDispatch*.*`, `agora.v1.TaskDispatched.*` and `schema/fixtures/task-dispatch/`.
+- Golden fixtures: `schema/fixtures/v1/agora.v1.TaskDispatch*.*`, `agora.v1.TaskDispatched.*`, `schema/fixtures/task-dispatch/` and
+  `schema/fixtures/task-dispatch-local/`.
 
 ### A kept agent's counters (ADR-0104)
 

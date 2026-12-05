@@ -7365,11 +7365,40 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         json!({"title": "Given by the owner"}),
     );
     let given = given["task_id"].as_str().unwrap().to_string();
+    // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer is refused by the hub while the machine does not
+    // offer `task.dispatch.local_writer.v1`, and by the machine itself on its own socket; neither claims the task (it is given below).
+    let bound = v1::TaskDispatch {
+        local_board_node_id: "laptop".into(),
+        project_id: project.clone(),
+        task_id: given.clone(),
+        agent_id: agent.clone(),
+        ..Default::default()
+    };
+    let r = call(&mut window, "laptop", Cmd::TaskDispatch(bound.clone()));
+    match &r.result {
+        Some(v1::command_response::Result::Err(e)) => {
+            assert_eq!(e.code, "protocol.capability_missing", "{e:?}");
+            assert_eq!(
+                e.params.get("capability").and_then(|p| p.value.as_ref()),
+                Some(&v1::param_value::Value::Str(
+                    "task.dispatch.local_writer.v1".into()
+                )),
+                "{e:?}"
+            );
+        }
+        other => panic!("the hub gives a bound dispatch: {other:?}"),
+    }
+    let e = local
+        .call(Cmd::TaskDispatch(bound))
+        .unwrap()
+        .expect_err("the machine gives a bound dispatch");
+    assert_eq!(e.code, "protocol.capability_missing", "{e:?}");
     let r = call(
         &mut window,
         "laptop",
         Cmd::TaskDispatch(v1::TaskDispatch {
             replace_claim_revision: 0,
+            local_board_node_id: String::new(),
             project_id: project.clone(),
             task_id: given.clone(),
             agent_id: agent.clone(),
@@ -7646,6 +7675,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
         "laptop",
         Cmd::TaskDispatch(v1::TaskDispatch {
             replace_claim_revision: 0,
+            local_board_node_id: String::new(),
             project_id: project.clone(),
             task_id: task.clone(),
             agent_id: agent.clone(),

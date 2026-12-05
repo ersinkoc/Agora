@@ -1,0 +1,10 @@
+{
+  "requestId": "r-1",
+  "targetNode": "laptop",
+  "taskDispatch": {
+    "projectId": "folder:3f9a2c",
+    "taskId": "t-7",
+    "agentId": "agent-2",
+    "localBoardNodeId": "laptop"
+  }
+}

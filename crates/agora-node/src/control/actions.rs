@@ -92,6 +92,13 @@ pub(super) fn task_dispatch(
     d: &v1::TaskDispatch,
 ) -> Result<v1::CommandOk, Error> {
     use crate::task_dispatch::{Given, Held, Slot};
+    // ADR-0095 Amendment A: a dispatch bound to a node-local board's writer is not built here yet (t-2315), and resolving it against
+    // the project's current board could give another card with the same ID: refused before anything is reserved or claimed.
+    if !d.local_board_node_id.is_empty() {
+        return Err(capability_missing(
+            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
+        ));
+    }
     let unknown = || Error::new(ErrorCode::MeshRecipientUnknown).with("to", d.agent_id.as_str());
     let gone = || Error::new(ErrorCode::AgentNotFound).with("agent_id", d.agent_id.as_str());
     let Some(mesh) = &ctx.mesh else {

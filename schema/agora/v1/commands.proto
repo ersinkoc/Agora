@@ -815,8 +815,12 @@ message TaskDispatch {
   // `task.dispatch_ref.v1` (a client's own value is replaced; none is written for an older node). Opaque to the node, which only carries
   // it into the claim it makes (`BoardCall.dispatch_ref`): never into `TaskDispatched`, the prompt, the agent or a log.
   bytes dispatch_ref = 5;
+  // ADR-0095 Amendment A: the node that writes the node-local Review board the card was shown from. Empty: today's dispatch (the
+  // project's current board). Set: the task is given only from that writer's own writable local board of `project_id`, checked again
+  // under the board lock; a frozen, promoted or missing local board refuses it, so an ID from before a promotion never reaches a shared
+  // task. Sent only where the hub and the writer negotiated `task.dispatch.local_writer.v1`; until then both refuse a set value.
+  string local_board_node_id = 6;
   // ADR-0148: an authenticated owner's request to replace this exact shared claim. Zero opens an unclaimed task as before.
-  // Tag 6 is allocated to local_board_node_id in ADR-0095 Amendment A.
   uint64 replace_claim_revision = 7;
 }
 

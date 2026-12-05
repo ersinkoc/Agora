@@ -2092,6 +2092,7 @@ mod hub_tests {
                 command: Some(agora_protocol::v1::command_request::Command::TaskDispatch(
                     agora_protocol::v1::TaskDispatch {
                         replace_claim_revision: 0,
+                        local_board_node_id: String::new(),
                         project_id: folded.clone(),
                         task_id: "t".into(),
                         agent_id: "a".into(),
@@ -3205,6 +3206,7 @@ mod hub_tests {
                 command: Some(v1::command_request::Command::TaskDispatch(
                     v1::TaskDispatch {
                         replace_claim_revision: 0,
+                        local_board_node_id: String::new(),
                         project_id: "p".into(),
                         task_id: task.into(),
                         agent_id: "a".into(),
