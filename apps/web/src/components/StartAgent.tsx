@@ -30,7 +30,7 @@ export function refusalWords(error: string, program: string | undefined): [strin
 }
 
 // ADR-0134 decision 4 (M3.10): `accounts`, the kind can start in one of the machine's accounts (none from an older machine).
-export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean;
+export interface KindChoice { kind: string; name: string; installed: boolean; level?: number; options?: LaunchOptionChoice[]; program?: string; foundOutside?: string; settings?: LaunchSettingChoice[]; provider?: string; accounts?: boolean; lastReply?: boolean;
   // ADR-0154: the machine lists the kind's earlier conversations in a folder and starts a picked one.
   sessions?: boolean }
 
@@ -320,7 +320,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
   // The chosen kind; one the machine cannot find can be chosen (to read why) but offers nothing and never starts.
   const chosenKind = Array.isArray(kinds) ? kinds.find((k) => k.kind === kind) : undefined;
   const startable = chosenKind?.installed ? chosenKind : undefined;
-  const missing = missingNote(chosenKind);
+  const missing = missingNote(chosenKind, machineOs);
   // Ids outside `[a-z0-9-]` are never offered (the hub relays the list; the machine decides).
   const offered: LaunchOptionChoice[] = usableOptions(startable?.options ?? []);
   // ADR-0066: only what the machine listed, only values it allows; empty when nothing is chosen (then the start is the one without settings).

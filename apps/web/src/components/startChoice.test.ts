@@ -31,6 +31,13 @@ describe('missingNote', () => {
     expect(missingNote({ installed: true, program: 'claude' })).toBeUndefined();
     expect(missingNote(undefined)).toBeUndefined();
   });
+  it('names the known folder only for a missing program, with recovery steps for the selected OS', () => {
+    const kind = { installed: false, program: 'codex', foundOutside: '~/.bun/bin' };
+    const args = { program: 'codex', folder: '~/.bun/bin' };
+    expect(missingNote(kind, 'linux')).toEqual(['start-program-outside-path', args]);
+    expect(missingNote(kind, 'windows')).toEqual(['start-program-outside-path-windows', args]);
+    expect(missingNote({ ...kind, installed: true }, 'windows')).toBeUndefined();
+  });
 });
 
 describe('shortBinary and trustCommand', () => {

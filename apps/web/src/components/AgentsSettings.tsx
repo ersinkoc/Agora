@@ -14,9 +14,10 @@ import { settingName } from './launchSettingsModel';
 import { SettingsBlock, SettingsCard } from './SettingsCard';
 import { bundledPreset, defaultPreset, presetStore } from '../readyAgent/presets';
 import type { KindChoice } from './StartAgent';
+import { foundOutsideNote } from './startChoice';
 
 const storage = (): Storage | undefined => { try { return window.localStorage; } catch { return undefined; } };
-const toInfo = (k: KindChoice, level: number): KindInfo => ({ kind: k.kind, name: k.name, installed: k.installed, level, program: k.program ?? '', settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '' });
+const toInfo = (k: KindChoice, level: number): KindInfo => ({ kind: k.kind, name: k.name, installed: k.installed, level, program: k.program ?? '', foundOutside: k.foundOutside, settings: k.settings ?? [], options: k.options ?? [], provider: k.provider ?? '' });
 // More machines than this are chosen from a list: a segmented control would not fit them.
 const SEGMENTS_MAX = 4;
 
@@ -95,7 +96,7 @@ function MachineAgents({ machine, known, failed, now, installs, installsFinished
             </div>
             <ul className="set-kinds">{missing.map((k) => {
               const entry = entryOf(k.kind);
-              return <KindCard key={k.kind} k={k} suggested={suggested.includes(k.kind)} onInstall={entry ? () => setOpening(entry) : undefined} />;
+              return <KindCard key={k.kind} k={k} os={machine.os} suggested={suggested.includes(k.kind)} onInstall={entry ? () => setOpening(entry) : undefined} />;
             })}</ul>
           </section>}
         </>}
@@ -119,10 +120,11 @@ function registryFacts(reg: RegistryInfo) {
   ];
 }
 
-function KindCard({ k, suggested, onInstall }: { k: KindInfo; suggested?: boolean; onInstall?: () => void }) {
+function KindCard({ k, os, suggested, onInstall }: { k: KindInfo; os?: string; suggested?: boolean; onInstall?: () => void }) {
   const { settings, options } = kindChoices(k);
   const untested = isRegistryKind(k.kind);
   const reg = registryInfo(k.kind);
+  const outside = foundOutsideNote(k, os);
 
   const how = runsAs(k.level);
   const name = plainText(k.name || k.kind);
@@ -167,7 +169,8 @@ function KindCard({ k, suggested, onInstall }: { k: KindInfo; suggested?: boolea
             <Button size="sm" variant="primary" onClick={onInstall}>{t('agents-install-from-list')}</Button>
             <span className="muted text-sm">{t('agents-install-from-list-desc')}</span>
           </p>}
-          {!k.installed && k.program && <p className="muted m-0">{t('agents-program-missing', { program: plainText(k.program, 32) })}</p>}
+          {outside ? <p className="muted m-0">{t(...outside)}</p>
+            : !k.installed && k.program && <p className="muted m-0">{t('agents-program-missing', { program: plainText(k.program, 32) })}</p>}
           {untested && <p className="muted m-0">{t('agents-untested-desc')}</p>}
           {reg && reg.runs !== 'binary' && <p className="muted m-0">{t('agents-runs-fetch', { program: reg.runs })}</p>}
         </div>

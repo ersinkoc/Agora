@@ -10,11 +10,21 @@ export function machineFor(current: string, online: readonly string[], initialNo
   return projects.find(p => online.includes(p.node))?.node ?? online[0] ?? '';
 }
 
+type ProgramAvailability = { installed: boolean; program?: string; foundOutside?: string };
+
+/** ADR-0069 Amendment B: a missing program may already be in a fixed folder that the node's PATH does not include. */
+export function foundOutsideNote(k: ProgramAvailability | undefined, os?: string): [string, Record<string, string>] | undefined {
+  if (!k || k.installed || !k.program || !k.foundOutside) return undefined;
+  return [os === 'windows' ? 'start-program-outside-path-windows' : 'start-program-outside-path', {
+    program: visible(k.program), folder: visible(k.foundOutside),
+  }];
+}
+
 /** ADR-0069 and finding L9: why the chosen kind cannot start, as a message id and its arguments, shown only while that kind is chosen: its
  * program by name, or the general sentence for a kind from an older machine that does not name it. Nothing for an installed kind. */
-export function missingNote(k: { installed: boolean; program?: string } | undefined): [string, Record<string, string>?] | undefined {
+export function missingNote(k: ProgramAvailability | undefined, os?: string): [string, Record<string, string>?] | undefined {
   if (!k || k.installed) return undefined;
-  return k.program ? ['start-not-installed-program', { program: visible(k.program) }] : ['start-not-installed-why'];
+  return foundOutsideNote(k, os) ?? (k.program ? ['start-not-installed-program', { program: visible(k.program) }] : ['start-not-installed-why']);
 }
 
 /** ADR-0069: where a machine's program runs from when its folder is not on that machine's PATH, as shown: the last two parts only

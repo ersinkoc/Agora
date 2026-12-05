@@ -10,7 +10,7 @@ import { replaceHidden } from './hidden';
 // ADR-0123: `provider` is the company behind the kind's models as its manifest names it (`anthropic`, `openai`, …), empty when the kind
 // uses many (the model's `provider/model` id names it then) or the machine is older.
 // ADR-0150: `lastReply` says the machine can read this kind's last reply ("Copy last reply"); false from an older machine.
-export interface KindInfo { kind: string; name: string; installed: boolean; level: number; program: string; settings: LaunchSettingChoice[]; options: LaunchOptionChoice[]; provider?: string; lastReply?: boolean }
+export interface KindInfo { kind: string; name: string; installed: boolean; level: number; program: string; foundOutside?: string; settings: LaunchSettingChoice[]; options: LaunchOptionChoice[]; provider?: string; lastReply?: boolean }
 
 /** How an agent runs, as the window says it. A chat agent has a structured conversation (ACP or an adapter); the rest run in a terminal. */
 export type RunsAs = 'terminal' | 'chat' | 'adapter';
@@ -73,6 +73,7 @@ const cleanKind = (v: unknown): KindInfo | undefined => {
   const obj = (e: unknown): e is Record<string, unknown> => typeof e === 'object' && e !== null;
   return {
     kind: r.kind.slice(0, 64), name: r.name.slice(0, 128), installed: r.installed === true, level: typeof r.level === 'number' ? r.level : 0, program: isStr(r.program) ? r.program.slice(0, 64) : '',
+    ...(isStr(r.foundOutside) && { foundOutside: r.foundOutside.slice(0, 96) }),
     provider: isStr(r.provider) && validProvider(r.provider) ? r.provider : '', lastReply: r.lastReply === true,
     settings: list(r.settings, obj).map((s) => ({ id: String(s.id ?? ''), label: String(s.label ?? ''), values: Array.isArray(s.values) ? s.values.filter(isStr).slice(0, 32) : [], defaultValue: String(s.defaultValue ?? '') })),
     options: list(r.options, obj).map((o) => ({ id: String(o.id ?? ''), label: String(o.label ?? ''), skipsPermissions: o.skipsPermissions === true })),
