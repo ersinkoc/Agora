@@ -3,6 +3,8 @@
 //! The node looks at its running agents' unread mesh messages (count and the oldest one's time) about once a second. A change is
 //! passed on at most once every [`EVERY`] per agent, carrying the newest values; a drop to 0 is passed on at once and is never held
 //! back. The first value of an agent the hub has not been told about is passed on only when it is not 0 (the hub's own is 0).
+//! Each run of an agent starts afresh: its `AgentStarted` cleared the hub's count, while its inbox (kept by its id) may still hold
+//! the same count.
 //! Content-free: a count and a time, never a message id, sender, body or path.
 //! Pure state, no clock or I/O of its own (the caller passes `now`), so it is deterministic to test.
 
@@ -32,8 +34,14 @@ impl UnreadNow {
     }
 }
 
+/// Which run of an agent a value belongs to: its node run identity and how often its supervisor restarted it. A new run (a restart,
+/// a resume under the same id) starts afresh.
+pub type Run = (Option<[u8; 16]>, u32);
+
 #[derive(Debug, Default)]
 struct Told {
+    /// The run this was told for.
+    run: Run,
     /// What the hub was told last (`None`: nothing yet, so it holds 0).
     value: Option<UnreadNow>,
     /// When that was.
@@ -51,18 +59,22 @@ impl UnreadFeed {
         Self::default()
     }
 
-    /// One look at the running agents: the changes to tell the hub now, in the order given. An agent that is no longer given is
-    /// forgotten (the hub clears its count when the agent ends), so it starts afresh if it comes back.
+    /// One look at the running agents (each with its run): the changes to tell the hub now, in the order given. An agent that is no
+    /// longer given is forgotten (the hub clears its count when the agent ends), and so is one given with another run (its new
+    /// `AgentStarted` cleared it), so either starts afresh.
     pub fn look(
         &mut self,
         now: Instant,
-        agents: &[(AgentId, UnreadNow)],
+        agents: &[(AgentId, Run, UnreadNow)],
     ) -> Vec<(AgentId, UnreadNow)> {
         self.told
-            .retain(|id, _| agents.iter().any(|(a, _)| a == id));
+            .retain(|id, told| agents.iter().any(|(a, run, _)| a == id && *run == told.run));
         let mut out = Vec::new();
-        for (id, value) in agents {
-            let told = self.told.entry(id.clone()).or_default();
+        for (id, run, value) in agents {
+            let told = self.told.entry(id.clone()).or_insert_with(|| Told {
+                run: *run,
+                ..Told::default()
+            });
             let last = told.value.unwrap_or_default();
             if *value == last {
                 continue;
@@ -101,14 +113,15 @@ mod tests {
     }
 
     const S: Duration = Duration::from_secs(1);
+    const R: Run = (Some([1; 16]), 0);
 
     #[test]
     fn a_first_count_is_told_at_once_and_a_first_zero_never() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        assert_eq!(f.look(t0, &[(a("a-1"), u(0, 0))]), vec![]);
+        assert_eq!(f.look(t0, &[(a("a-1"), R, u(0, 0))]), vec![]);
         assert_eq!(
-            f.look(t0 + S, &[(a("a-1"), u(2, 100)), (a("a-2"), u(0, 0))]),
+            f.look(t0 + S, &[(a("a-1"), R, u(2, 100)), (a("a-2"), R, u(0, 0))]),
             vec![(a("a-1"), u(2, 100))]
         );
     }
@@ -117,19 +130,19 @@ mod tests {
     fn changes_are_told_at_most_every_five_seconds_with_the_newest_values() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        assert_eq!(f.look(t0, &[(a("a-1"), u(1, 100))]).len(), 1);
+        assert_eq!(f.look(t0, &[(a("a-1"), R, u(1, 100))]).len(), 1);
         // Held: within 5 s of the last.
-        assert_eq!(f.look(t0 + S, &[(a("a-1"), u(2, 100))]), vec![]);
-        assert_eq!(f.look(t0 + 3 * S, &[(a("a-1"), u(3, 100))]), vec![]);
+        assert_eq!(f.look(t0 + S, &[(a("a-1"), R, u(2, 100))]), vec![]);
+        assert_eq!(f.look(t0 + 3 * S, &[(a("a-1"), R, u(3, 100))]), vec![]);
         // Due: the newest values, once.
         assert_eq!(
-            f.look(t0 + 5 * S, &[(a("a-1"), u(4, 100))]),
+            f.look(t0 + 5 * S, &[(a("a-1"), R, u(4, 100))]),
             vec![(a("a-1"), u(4, 100))]
         );
-        assert_eq!(f.look(t0 + 6 * S, &[(a("a-1"), u(4, 100))]), vec![]);
+        assert_eq!(f.look(t0 + 6 * S, &[(a("a-1"), R, u(4, 100))]), vec![]);
         // The oldest time alone moving is a change too.
         assert_eq!(
-            f.look(t0 + 10 * S, &[(a("a-1"), u(4, 250))]),
+            f.look(t0 + 10 * S, &[(a("a-1"), R, u(4, 250))]),
             vec![(a("a-1"), u(4, 250))]
         );
     }
@@ -138,15 +151,15 @@ mod tests {
     fn a_drop_to_zero_is_told_at_once() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        f.look(t0, &[(a("a-1"), u(3, 100))]);
+        f.look(t0, &[(a("a-1"), R, u(3, 100))]);
         assert_eq!(
-            f.look(t0 + S, &[(a("a-1"), u(0, 0))]),
+            f.look(t0 + S, &[(a("a-1"), R, u(0, 0))]),
             vec![(a("a-1"), u(0, 0))]
         );
         // A new count right after it waits its 5 s from the drop.
-        assert_eq!(f.look(t0 + 2 * S, &[(a("a-1"), u(1, 900))]), vec![]);
+        assert_eq!(f.look(t0 + 2 * S, &[(a("a-1"), R, u(1, 900))]), vec![]);
         assert_eq!(
-            f.look(t0 + 6 * S, &[(a("a-1"), u(1, 900))]),
+            f.look(t0 + 6 * S, &[(a("a-1"), R, u(1, 900))]),
             vec![(a("a-1"), u(1, 900))]
         );
     }
@@ -155,18 +168,21 @@ mod tests {
     fn a_change_that_goes_back_before_it_is_due_is_not_told() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        f.look(t0, &[(a("a-1"), u(2, 100))]);
-        assert_eq!(f.look(t0 + S, &[(a("a-1"), u(3, 100))]), vec![]);
-        assert_eq!(f.look(t0 + 6 * S, &[(a("a-1"), u(2, 100))]), vec![]);
+        f.look(t0, &[(a("a-1"), R, u(2, 100))]);
+        assert_eq!(f.look(t0 + S, &[(a("a-1"), R, u(3, 100))]), vec![]);
+        assert_eq!(f.look(t0 + 6 * S, &[(a("a-1"), R, u(2, 100))]), vec![]);
     }
 
     #[test]
     fn agents_are_limited_each_on_their_own() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        f.look(t0, &[(a("a-1"), u(1, 100))]);
+        f.look(t0, &[(a("a-1"), R, u(1, 100))]);
         assert_eq!(
-            f.look(t0 + S, &[(a("a-1"), u(2, 100)), (a("a-2"), u(1, 200))]),
+            f.look(
+                t0 + S,
+                &[(a("a-1"), R, u(2, 100)), (a("a-2"), R, u(1, 200))]
+            ),
             vec![(a("a-2"), u(1, 200))]
         );
     }
@@ -175,19 +191,39 @@ mod tests {
     fn an_agent_gone_and_back_and_a_new_link_start_afresh() {
         let t0 = Instant::now();
         let mut f = UnreadFeed::new();
-        f.look(t0, &[(a("a-1"), u(2, 100))]);
+        f.look(t0, &[(a("a-1"), R, u(2, 100))]);
         // Gone (the hub clears it on its end), back with the same count: told again at once.
         assert_eq!(f.look(t0 + S, &[]), vec![]);
         assert_eq!(
-            f.look(t0 + 2 * S, &[(a("a-1"), u(2, 100))]),
+            f.look(t0 + 2 * S, &[(a("a-1"), R, u(2, 100))]),
             vec![(a("a-1"), u(2, 100))]
         );
         // A new hub link: every count that is not 0 is told again, at once.
         f.relinked();
         assert_eq!(
-            f.look(t0 + 3 * S, &[(a("a-1"), u(2, 100)), (a("a-2"), u(0, 0))]),
+            f.look(
+                t0 + 3 * S,
+                &[(a("a-1"), R, u(2, 100)), (a("a-2"), R, u(0, 0))]
+            ),
             vec![(a("a-1"), u(2, 100))]
         );
+    }
+
+    /// A new run of the same agent (a restart, or a resume under the same id) is told its count again, even an unchanged one: its
+    /// `AgentStarted` cleared the hub's.
+    #[test]
+    fn a_new_run_of_the_same_agent_is_told_again() {
+        let t0 = Instant::now();
+        let mut f = UnreadFeed::new();
+        assert_eq!(f.look(t0, &[(a("a-1"), R, u(2, 100))]).len(), 1);
+        assert_eq!(f.look(t0 + S, &[(a("a-1"), R, u(2, 100))]), vec![]);
+        for run in [(Some([2; 16]), 0), (Some([2; 16]), 1), (None, 1)] {
+            assert_eq!(
+                f.look(t0 + 2 * S, &[(a("a-1"), run, u(2, 100))]),
+                vec![(a("a-1"), u(2, 100))],
+                "{run:?}"
+            );
+        }
     }
 
     #[test]

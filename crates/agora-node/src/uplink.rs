@@ -128,6 +128,13 @@ impl Uplink {
             return Err(UplinkError::BadGeneration(welcome.chosen_generation));
         }
         self.phase = Phase::Negotiated;
+        // ADR-0147 Amendment A: unread counts are recorded only for a hub that agreed on them too. Set before the resume, so a resync
+        // announcement this link asks for already says them.
+        let unread = agora_protocol::handshake::MESH_UNREAD_V1;
+        self.sink.set_unread_link(
+            self.capabilities.iter().any(|c| c == unread)
+                && welcome.capabilities.iter().any(|c| c == unread),
+        );
         Ok(())
     }
 
@@ -249,6 +256,35 @@ mod tests {
             ev.node_resources("n1", MARK, 0, 0);
         }));
         s
+    }
+
+    /// ADR-0147 Amendment A: the node records unread counts only when both sides offered `mesh.unread.v1`, decided anew at every
+    /// welcome.
+    #[test]
+    fn unread_counts_are_agreed_only_when_both_sides_offer_them() {
+        let s = bare("unread-link", 1 << 20);
+        let unread = agora_protocol::handshake::MESH_UNREAD_V1;
+        for (node, hub, agreed) in [
+            (true, true, true),
+            (true, false, false),
+            (false, true, false),
+            (true, true, true),
+        ] {
+            let offered: &[&str] = if node { &[unread] } else { &[] };
+            let mut up = Uplink::new(Arc::clone(&s), "test", offered);
+            up.hello().unwrap();
+            up.on_welcome(&Welcome {
+                chosen_generation: GENERATION,
+                capabilities: if hub {
+                    vec![unread.to_string()]
+                } else {
+                    Vec::new()
+                },
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(s.unread_link(), agreed, "node {node}, hub {hub}");
+        }
     }
 
     fn is_mark(b: &Body) -> bool {

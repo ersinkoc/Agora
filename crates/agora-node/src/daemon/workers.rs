@@ -612,6 +612,83 @@ pub(super) fn look_for_notices(
     }
 }
 
+/// ADR-0147 Amendment A: the running agents' unread mesh items (count and the oldest one's time) as the hub is told them, in the
+/// order given; an agent with none has a count of 0. One look under the broker's lock.
+pub(super) fn unread_now(
+    mesh: &crate::mesh_server::MeshServer,
+    running: &[AgentId],
+) -> Vec<(AgentId, crate::unread_feed::UnreadNow)> {
+    mesh.unread_of(running)
+        .into_iter()
+        .zip(running)
+        .map(|((_, unread), id)| {
+            let now = unread.map_or_else(crate::unread_feed::UnreadNow::default, |u| {
+                crate::unread_feed::UnreadNow::new(u.count, u.oldest_at_ms)
+            });
+            (id.clone(), now)
+        })
+        .collect()
+}
+
+/// ADR-0147 Amendment A: an agent's unread count as the event says it; content-free (no message id, sender, body or path).
+pub(super) fn unread_changed(id: &AgentId, now: crate::unread_feed::UnreadNow) -> Body {
+    Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+        agent_id: id.as_str().to_string(),
+        count: now.count,
+        oldest_at_ms: now.oldest_at_ms,
+    })
+}
+
+/// ADR-0147 Amendment A: one look at the running agents' unread counts; what changed is recorded for the hub, at most once per agent
+/// every 5 s and a drop to 0 at once ([`crate::unread_feed::UnreadFeed`]). Only while the hub link agreed on `mesh.unread.v1`;
+/// otherwise nothing is recorded and the feed forgets what it told, so a hub that agrees later is told every count that is not 0.
+pub(super) fn look_for_unread(
+    feed: &mut crate::unread_feed::UnreadFeed,
+    mesh: &crate::mesh_server::MeshServer,
+    ev: &EventSink,
+    views: &[crate::supervisor::AgentView],
+    now: Instant,
+) {
+    if !ev.unread_link() {
+        feed.relinked();
+        return;
+    }
+    let running: Vec<&crate::supervisor::AgentView> = views.iter().filter(|v| v.running).collect();
+    let ids: Vec<AgentId> = running.iter().map(|v| v.id.clone()).collect();
+    // Each with its run: a restart or a resume under the same id is told its count again (its `AgentStarted` cleared the hub's).
+    let values: Vec<_> = unread_now(mesh, &ids)
+        .into_iter()
+        .zip(&running)
+        .map(|((id, value), v)| (id, (v.run_id, v.restarts), value))
+        .collect();
+    for (id, value) in feed.look(now, &values) {
+        ev.record(unread_changed(&id, value));
+    }
+}
+
+/// ADR-0147 Amendment A: an announcement's `NodeOnline` and `AgentStarted`s clear the hub's counts of the agents they name, so each
+/// running agent's count that is not 0 is said again right after them (only to a hub that agreed on them). The feed keeps what it
+/// told: at worst it tells a held-back value once more.
+pub(super) fn restate_unread(
+    ev: &EventSink,
+    mesh: &crate::mesh_server::MeshServer,
+    views: &[crate::supervisor::AgentView],
+) {
+    if !ev.unread_link() {
+        return;
+    }
+    let running: Vec<AgentId> = views
+        .iter()
+        .filter(|v| v.running)
+        .map(|v| v.id.clone())
+        .collect();
+    for (id, now) in unread_now(mesh, &running) {
+        if now.count > 0 {
+            ev.restate(unread_changed(&id, now));
+        }
+    }
+}
+
 /// The node's agent kinds: the built-in manifests, then every `*.toml` in `dir` (a file there replaces the built-in kind of the same
 /// name or adds one; see `crate::manifests`), and each file that could not be read or parsed with the reason.
 /// The node reads them at start and again before it lists or starts agents, so a manifest added later is seen without a restart.

@@ -54,6 +54,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   about line 148), once in 30 runs of the agora-node lib test binary with `bound grants:: terminal::tests control::server
   --test-threads=4` on a loaded blackview. Not seen in the 12 + 5 runs that verified f1fb0c6b2. Leave it until a second sighting with
   the run's load; then decide between a longer deadline and finding what slows the fake agent's start.
+- **Flaky: `git_config_cleanup::a_start_that_fails_after_the_file_was_written_leaves_none`** (agent-188, 2026-12-05, **observe**): seen
+  once in a full `cargo test -p agora-node -p agora-mesh -p agora --test-threads=4` on a loaded blackview while 847c17312 was gated. It
+  panicked at `crates/agora-node/tests/git_config_cleanup.rs:326` (an adapter running `/bin/sh -c "exit 1"` was expected to refuse
+  `start`, but the start succeeded), then passed 3/3 alone. Likely the adapter's end racing its handshake under load. Leave it until a
+  second sighting.
+- **Flaky: `control_token::a_node_home_inside_a_folder_agents_may_write_refuses_to_start_a_confined_agent`** (agent-188, 2026-12-05,
+  **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
+  same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not
+  come), then passed alone. Check whether a /tmp write failure turns the refusal into another error.
 - **The hub ingests `AgentStarted` with any agent id** (F2452, 2026-12-04): a machine may announce an agent whose id is empty, over
   256 bytes, or holds a `/` or a control character; the board refuses such callers (and such a handoff receiver or joined owner), but the view still shows them.
 - **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
@@ -113,9 +122,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the default permission mode the footer may show the shell count without `⏵⏵ … on`; such a box gets no notice (a miss, nothing is
   typed). Capture that screen from Claude Code (`claude` without a mode, `!sleep 300`, Ctrl+B) and add the rule if it differs.
 - **The window's count of messages waiting for an agent** (ADR-0147 Amendment A, t-2314): the chip (c97db0713) and the schema with the
-  hub's side are in; left: the node sends `AgentUnreadChanged` on `mesh.unread.v1` links (inside a resync's restatement after its
-  `NodeOnline`, which clears the hub's counts), the window maps the snapshot and event into the chip and clamps a time in the future,
-  and the chip's click opens Team chat at the agent.
+  hub's side and the node's are in; left: the window maps the snapshot and event into the chip and clamps a time in the future, and
+  the chip's click opens Team chat at the agent.
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

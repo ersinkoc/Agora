@@ -96,6 +96,11 @@ fn node_announcer(
             ev.checkout_discovered(&node, id, root);
         }
         ev.announce_present(&views, &[], how);
+        // ADR-0147 Amendment A: the `NodeOnline` and the `AgentStarted`s above cleared the hub's counts of these agents: each count that
+        // is not 0 is said again right after them (only to a hub that agreed on them).
+        if let Some(mesh) = mesh.as_ref().and_then(std::sync::Weak::upgrade) {
+            restate_unread(ev, &mesh, &views);
+        }
         approvals.announce_waiting(|p| ev.approval_requested(p));
         for (e, resumable) in &interrupted {
             ev.agent_interrupted(e, *resumable);
@@ -235,6 +240,10 @@ pub struct EventSink {
     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
     github_thread: std::sync::OnceLock<std::thread::Thread>,
     github_pending: Mutex<crate::github::Refreshes>,
+    /// ADR-0147 Amendment A: the last hub link agreed on `mesh.unread.v1` (both sides offered it), so the node records its agents'
+    /// unread counts ([`EventSink::unread_link`]). Set at each welcome; kept while the link is down, since what is recorded meanwhile
+    /// is buffered for the same hub, and a count that drops while offline must still reach it.
+    unread_link: AtomicBool,
 }
 
 impl Drop for EventSink {

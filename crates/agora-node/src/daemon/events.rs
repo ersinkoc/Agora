@@ -100,6 +100,7 @@ impl EventSink {
             announcer: Mutex::new(None),
             reported: Mutex::new(Reported::default()),
             last_online: AtomicU64::new(0),
+            unread_link: std::sync::atomic::AtomicBool::new(false),
             process_run_id: Self::new_process_run_id(),
             set_aside,
             ledger: std::sync::OnceLock::new(),
@@ -315,6 +316,16 @@ impl EventSink {
         if lost(self.oldest_retained()) {
             self.announce_as(Announce::Restart);
         }
+    }
+
+    /// ADR-0147 Amendment A: the hub link's welcome said whether both sides agreed on `mesh.unread.v1` (see `unread_link`).
+    pub fn set_unread_link(&self, agreed: bool) {
+        self.unread_link.store(agreed, Ordering::Release);
+    }
+
+    /// ADR-0147 Amendment A: whether the node records `AgentUnreadChanged` now: only for a hub that agreed on `mesh.unread.v1`.
+    pub fn unread_link(&self) -> bool {
+        self.unread_link.load(Ordering::Acquire)
     }
 
     /// The `seq` of the last `NodeOnline` this sink recorded, 0 for none.

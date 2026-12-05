@@ -370,6 +370,120 @@ mod announce_tests {
             .collect()
     }
 
+    /// ADR-0147 Amendment A, with `agora-fake`-free agents (a mesh and views only): the node records an agent's unread count only
+    /// for a hub that agreed on `mesh.unread.v1`. Two messages give one event with count 2 and the first one's time; a third within
+    /// 5 s waits for its turn; a presence notice changes nothing; reading the inbox gives 0 at once; and a restart's announcement says
+    /// each count that is not 0 again right after the agent's `AgentStarted` (which clears the hub's), so a resync never zeroes it.
+    #[test]
+    fn unread_counts_are_told_to_an_agreed_hub_and_said_again_after_a_restart() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir.join("events"), "n1").unwrap();
+        let mesh = crate::mesh_server::MeshServer::new(
+            &dir.join("m"),
+            agora_mesh::broker::Limits::default(),
+        )
+        .unwrap();
+        let info = |id: &str| agora_mesh::broker::AgentInfo {
+            id: AgentId::new(id),
+            kind: "fixture".into(),
+            node: "n1".into(),
+            project: "p".into(),
+            label: id.into(),
+            worktree: String::new(),
+            state: "idle".into(),
+        };
+        mesh.register(info("a")).unwrap();
+        mesh.register(info("b")).unwrap();
+        let (a, b) = (AgentId::new("a"), AgentId::new("b"));
+        let send = |body: &str, at: u64| {
+            mesh.mesh()
+                .lock()
+                .unwrap()
+                .send_message(&b, "a", body, &[], None, at)
+                .unwrap();
+        };
+        let views = [view("a", true, false), view("b", true, false)];
+        let told = |mark: u64| -> Vec<(String, u32, u64)> {
+            said(&s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::AgentUnreadChanged(u) => Some((u.agent_id, u.count, u.oldest_at_ms)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let sec = Duration::from_secs(1);
+        let t0 = Instant::now();
+        let mut feed = crate::unread_feed::UnreadFeed::new();
+        send("one", 1_000);
+        send("two", 2_000);
+        // A hub that did not agree is told nothing.
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &views, t0);
+        assert_eq!(told(mark), []);
+        s.set_unread_link(true);
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + sec);
+        assert_eq!(told(mark), [("a".to_string(), 2, 1_000)]);
+        // A third message within 5 s waits; then the newest values, once.
+        send("three", 3_000);
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 2 * sec);
+        assert_eq!(told(mark), []);
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 6 * sec);
+        assert_eq!(told(mark), [("a".to_string(), 3, 1_000)]);
+        // A new run of the agent under the same id (a restart): its `AgentStarted` cleared the hub's count, so it is told again.
+        let mut restarted = views.clone();
+        restarted[0].restarts += 1;
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &restarted, t0 + 7 * sec);
+        assert_eq!(told(mark), [("a".to_string(), 3, 1_000)]);
+        let views = restarted;
+        // A presence notice (another agent joins) is not unread.
+        mesh.register(info("c")).unwrap();
+        let mark = s.next_seq() - 1;
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 12 * sec);
+        assert_eq!(told(mark), []);
+        // Reading the inbox (a page hands its whole range, as the `inbox` tool marks it): 0 at once.
+        {
+            let shared = mesh.mesh();
+            let mut m = shared.lock().unwrap();
+            let page = m.inbox(&a, None, 50).unwrap();
+            let last: u64 = page.last().unwrap().id[2..].parse().unwrap();
+            m.mark_read_upto(&a, last);
+        }
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 13 * sec);
+        assert_eq!(told(mark), [("a".to_string(), 0, 0)]);
+        send("four", 4_000);
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 19 * sec);
+        // A restart's announcement: the count again, after the agent's start; nothing for an agent with none.
+        let mark = s.next_seq() - 1;
+        s.node_online_with_runs("n1", views.iter());
+        s.announce_present(&views, &[], Announce::Restart);
+        restate_unread(&s, &mesh, &views);
+        let order: Vec<String> = said(&s, mark)
+            .into_iter()
+            .filter_map(|b| match b {
+                Body::NodeOnline(_) => Some("online".to_string()),
+                Body::AgentStarted(e) => Some(format!("started {}", e.agent_id)),
+                Body::AgentUnreadChanged(u) => Some(format!("unread {} {}", u.agent_id, u.count)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, ["online", "started a", "started b", "unread a 1"]);
+        // A hub that does not agree (an older one on the next link) gets no restatement and no change, and the feed starts again.
+        s.set_unread_link(false);
+        let mark = s.next_seq() - 1;
+        restate_unread(&s, &mesh, &views);
+        send("five", 5_000);
+        look_for_unread(&mut feed, &mesh, &s, &views, t0 + 30 * sec);
+        assert_eq!(told(mark), []);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn launched(s: &EventSink, id: &str, terminal: bool) {
         s.agent_launched(
             &AgentId::new(id),

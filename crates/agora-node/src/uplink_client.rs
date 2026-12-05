@@ -67,6 +67,8 @@ pub const CAPABILITIES: &[&str] = &[
     "usage.quota",
     // ADR-0095: claims a task for an agent, sends it the data-wrapped prompt (never over a running turn) and records `TaskDispatched`.
     "task.dispatch",
+    // ADR-0147 Amendment A (t-2314): an agent's unread Team chat count (`AgentUnreadChanged`), sent only when the hub offers it too.
+    agora_protocol::handshake::MESH_UNREAD_V1,
     // ADR-0060
     "agent.resume",
     // ADR-0108: the hub passes a person's forget of a closed agent on (`AgentForget` with the node's own id); the node removes the

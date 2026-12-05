@@ -2665,14 +2665,17 @@ the stored report binding during downgrade.
 mesh items wait unread for it (`agora_mesh::broker::Mesh::unread`: `message`, `ask`, `reply`, `handoff` and `task_accepted` items above
 its read mark, never a `presence` or `delivery_failed` notice, never its own) and when the oldest arrived (0 with a count of 0). It is
 content-free: no message id, sender, body, subject, reference or path. A node sends it only on a link that negotiated
-`mesh.unread.v1`, on a change, at most once per agent every 5 s with the newest values, a drop to 0 at once, and every count that is not
-0 again on a new link. The hub keeps the last one of a running agent in `AgentSnapshot.unread_messages` (57) and `unread_since_ms` (58);
+`mesh.unread.v1` (both sides offered it; decided at every welcome, and kept while the link is down so a change meanwhile is buffered for
+the same hub), on a change, at most once per agent every 5 s with the newest values, a drop to 0 at once. Every announcement (a
+restart's or a resync's) says each running agent's count that is not 0 again right after the agents' `AgentStarted`, which cleared it
+on the hub. A link that did not agree records nothing, and the next one that does is told every count that is not 0. The hub keeps the last one of a running agent in `AgentSnapshot.unread_messages` (57) and `unread_since_ms` (58);
 the agent's `AgentStarted`, `AgentExited`, `AgentInterrupted` and its node's `NodeOnline` clear both, and an event for an agent that
 does not run changes nothing. While the machine is offline the last value stays, as the agent's other last-known state.
 `oldest_at_ms` is the node's clock, kept as sent: a window shows a time in the future as now. The event
 reaches a window exactly where the agent's `AgentStateChanged` does (the viewer's grant for that agent): the count can include items
-from senders that window cannot see, never who sent them or what they say. The hub agrees on `mesh.unread.v1`; no node offers it until
-the node step of t-2314, so an older node and an older hub never send or receive the event.
+from senders that window cannot see, never who sent them or what they say. Both the hub and the node offer `mesh.unread.v1`, so an older
+node never sends the event, and none is sent on a link that did not agree. Events buffered while the machine is offline go to the next
+hub it reaches as they are; an older hub there decodes the unknown arm as an event with no body and ignores it.
 
 ### Project GitHub tracking (ADR-0141)
 

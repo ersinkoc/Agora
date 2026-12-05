@@ -735,6 +735,8 @@ impl Node {
                     let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
                     // ADR-0147: when the running agents' unread messages were last looked at.
                     let mut notices_looked = Instant::now();
+                    // ADR-0147 Amendment A: what the hub was told of each running agent's unread count.
+                    let mut unread_feed = crate::unread_feed::UnreadFeed::new();
                     while !stop.load(Ordering::Acquire) {
                         // ADR-0095: when the list below is taken (under the lock, after the tick): a dispatch made after this is not
                         // dropped by a list that predates it.
@@ -985,6 +987,7 @@ impl Node {
                         if notices_looked.elapsed() >= NOTICE_LOOK_EVERY {
                             notices_looked = Instant::now();
                             look_for_notices(&sup, &mesh, &chat, &views);
+                            look_for_unread(&mut unread_feed, &mesh, &ev, &views, notices_looked);
                         }
                         spawner.tick();
                         // ADR-0122: the hub's shared items, asked for and verified; what this node refused is said.
