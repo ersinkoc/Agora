@@ -121,6 +121,11 @@ import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
 import { TeamContext, type TeamSource } from './components/ProjectTeam';
 import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
+import { ProjectStartContext, useProjectStarter, type ProjectStarting } from './components/ProjectStart';
+import { rememberProjectStart } from './net/projectStart';
+import { sidebarProjects } from './net/sidebarProjects';
+import { visible } from './net/hidden';
+import { useProjectList } from './net/projectList';
 import { TEAM_CAPABILITY } from './net/team';
 
 // ADR-0059: why the machine refused the chosen launch option, as a message id (its `policy` parameter, a stable value).
@@ -140,6 +145,9 @@ function useHash(): [string, (h: string) => void] {
 }
 
 // The icon of each tool in the command palette (the same ones the tool panes use).
+
+// The development page's kinds (no hub): one the demo machine lacks, to show how it looks.
+const DEMO_KINDS: KindChoice[] = [{ kind: 'claude-code', name: 'Claude Code', installed: true, level: 3, sessions: true }, { kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true }, { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2 }];
 
 export function App() {
   const language = useSyncExternalStore(subscribeLanguage, getLanguage);
@@ -205,7 +213,7 @@ export function App() {
   const [proven, setProven] = useState<Set<string>>(new Set());
   const [notice, setNotice] = useState<string | undefined>();
   // `ready`: a ready agent ("Helper", ADR-0096) is started: the same window and signed start, with its kinds, settings and folder rule chosen.
-  const [starting, setStarting] = useState<{ node?: string; kind?: string; ready?: ReadyPreset } | false>(false);
+  const [starting, setStarting] = useState<{ node?: string; path?: string; kind?: string; ready?: ReadyPreset } | false>(false);
   // A terminal started from "New terminal" opens as a Terminal pane of the window instead of taking the whole window.
   const startedAsTerminal = useRef(false);
   const openStart = useCallback((node?: string, terminal = false) => { startedAsTerminal.current = terminal; setStarting({ ...(node ? { node } : {}), ...(terminal ? { kind: 'shell' } : {}) }); }, []);
@@ -356,6 +364,8 @@ export function App() {
     if ('failure' in r && r.failure === SIGN_IN_CARD) { setSignInLater(new Set()); setStarting(false); return undefined; }
     if ('failure' in r) return r.failure;
     const id = r.agentId;
+    // docs/ux/sidebar-projects.md: the project's usual agent on this device is the kind last started in it (a terminal is not one).
+    if (kind !== 'shell') rememberProjectStart(info.projectId, { node, kind, path: info.path });
     const ready = starting ? starting.ready : undefined;
     if (id && ready) readyStarted(`${node}/${id}`, ready, first);
     setStarting(false);
@@ -842,6 +852,29 @@ export function App() {
     };
     return undefined;
   }, [hub, api, live, changes, inspectDirectory, listDirectory]);
+  // docs/ux/sidebar-projects.md (t-2307): a project row's + and its menu's start entries, where this window may start agents. The start is
+  // `launchAgent`'s with the start window's defaults; the start window opens, filled in, whenever something is not clear.
+  const projectStarting = useMemo<ProjectStarting | undefined>(() => {
+    // The development page: the demo machines; a start stays "Starting…" (no agent comes).
+    if (!hub && import.meta.env.DEV && projectAdding) return {
+      machines: demoMachines, known: demoProjects, inspect: projectAdding.inspect, loadKinds: async () => DEMO_KINDS,
+      launch: async () => ({ agentId: 'demo-starting' }),
+      openStart: (at) => { startedAsTerminal.current = false; setStarting({ ...at }); },
+    };
+    if (!(hub && api && live && changes)) return undefined;
+    return {
+      machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, loadKinds,
+      launch: async (node, info, kind, settings) => {
+        const r = await launchAgent(node, info, kind, false, false, { ids: [], confirmed: [], settings });
+        // t-606: the machine keeps this start for its sign-in, on its card.
+        if ('failure' in r && r.failure === SIGN_IN_CARD) { setSignInLater(new Set()); return undefined; }
+        return r;
+      },
+      openStart: (at) => { startedAsTerminal.current = false; setStarting({ ...at }); },
+    };
+  }, [hub, api, live, changes, inspectDirectory, loadKinds, launchAgent, projectAdding]);
+  const projectStarter = useProjectStarter(projectStarting, agents);
+  const projectList = useProjectList();
   const giving = useGiveAsk();
   // What was heard of machines that do not take tasks belongs to one connection, and to a machine until it goes offline (an update restarts it).
   useEffect(() => { if (link === 'live') forgetGiveSupport(); }, [link]);
@@ -1095,6 +1128,14 @@ export function App() {
       ...cmd('attention.next'), ...cmd('go.home'), ...cmd('agent.start'), ...cmd('helper.start'),
       // The person's other ready agents, each by its name (the default one is "helper.start" above).
       ...(hub && changes ? presets.presets.filter((p) => p.id !== helperPreset?.id).map((p) => ({ id: `ready-${p.id}`, label: t('palette-start-ready', { name: readyName(p) }), run: () => { toWindow(); openReady(p); }, group: 'actions' as const, icon: 'plus' as const })) : []),
+      // docs/ux/sidebar-projects.md (t-2307): "Start an agent in <project>" for each project of the left list, doing what its + does.
+      ...(projectStarting ? (() => {
+        const rows = sidebarProjects(agents.filter((a) => !a.closed || !!a.interrupted), projectList);
+        return [...rows.pinned, ...rows.recent].filter((row) => projectStarter.planOf(row).act !== 'off').map((row) => ({
+          id: `project-start-${row.key}`, label: t('project-start-in', { project: visible(row.name) || t('fleet-no-project') }),
+          run: () => { toWindow(); projectStarter.plus(row); }, group: 'actions' as const, icon: 'plus' as const,
+        }));
+      })() : []),
       ...TOOL_PANELS.flatMap((p) => cmd(`tool.${p}`)), ...GLOBAL_PANEL_COMMANDS.flatMap(({ id }) => cmd(`panel.${id}`)), ...cmd('terminal.new'), ...cmd('go.machines'),
       ...objects, ...cmd('machines.allow'), ...cmd('window.lock'), ...cmd('go.settings'), ...cmd('go.audit'),
       ...(['system', 'en', 'tr'] as const).flatMap((l) => cmd(`language.${l}`)), ...cmd('theme.editor'), ...cmd('plugins.open'), ...cmd('window.safe-mode'),
@@ -1108,7 +1149,7 @@ export function App() {
       ...(giveApi ? givableTasks(boardList, giveApi.agents, giveApi.online, undefined, (id, writer) => !!giveApi.start && canStartFor(giveApi.start.projects, giveApi.start.machines, id, writer)).map((task) => ({ id: `give-${task.key}`, label: t('palette-give-task', { title: plain(task.title, 80) || t('board-task-untitled') }), run: () => giveAsk.ask(task), group: 'tasks' as const, icon: 'board' as const })) : []),
       ...allCommands().filter((c) => !placed.has(c.id)).flatMap((c) => cmd(c.id)),
     ];
-  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [api, agents, hub, changes, open, language, palette, live, info.passwordSet, pairing.ui, giveApi, boardList, giveSupport, keymap, commandsVersion, phone, presets, lastReplyAccess, projectStarting, projectStarter, projectList]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The one key listener of the window (docs/ux/keybindings.md): the keys in force, looked up on every key press.
   useEffect(() => listenForKeys({ map: () => keyStore.state().map, mac: IS_MAC }), []);
@@ -1118,11 +1159,11 @@ export function App() {
   const addAgent = () => { setStarting(false); go('#/device/agents'); };
   // ADR-0154: "Go to it" for an earlier conversation an agent of the machine holds: that agent, as a start opens the one it started.
   const openStartedAgent = (node: string, agentId: string) => { setStarting(false); window.location.hash = `#/agent/${encodeURIComponent(`${node}/${agentId}`)}`; };
-  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={demoMachines}
-    loadKinds={async () => [{ kind: 'claude-code', name: 'Claude Code', installed: true, level: 3, sessions: true }, { kind: 'codex', name: 'Codex', installed: true, level: 2, accounts: true }, { kind: 'shell', name: 'Shell', installed: true, level: 1 }, { kind: 'gemini', name: 'Gemini CLI', installed: false, level: 2 }]}
+  const startWindow = !hub && import.meta.env.DEV && starting ? <StartAgent initialNode={starting.node} initialPath={starting.path} initialKind={starting.kind} ready={starting.ready} onAddAgent={addAgent} projects={demoProjects} machines={demoMachines}
+    loadKinds={async () => DEMO_KINDS}
     loadAccounts={async (node) => { rememberAccounts(node, demoAccounts); return demoAccounts; }}
     loadSessions={async () => demoSessions(Date.now())} onOpenAgent={openStartedAgent}
-    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
+    list={async (_n, path) => demoList(path)} inspect={async (_n, path) => ({ path, projectId: 'demo', gitRoot: path, branch: 'main', portable: false })} onStart={async () => { setStarting(false); return undefined; }} onClose={() => setStarting(false)} /> : starting && live ? <StartAgent initialNode={starting ? starting.node : undefined} initialPath={starting ? starting.path : undefined} initialKind={starting ? starting.kind : undefined} ready={starting ? starting.ready : undefined} onAddAgent={addAgent} trust={device ? { id: device.id, key: device.publicKeyHex } : undefined}
     askApproval={device ? { can: (node) => canBeApprovedOn(live.trusted, node, mine, device.id), ask: askApproval } : undefined} projects={projectChoices(live)} machines={machines(live)} inspect={inspectDirectory} list={listDirectory} loadKinds={loadKinds} loadAccounts={loadAccounts} loadSessions={loadAgentSessions} onOpenAgent={openStartedAgent} onStart={startAgent} onClose={() => setStarting(false)} /> : undefined;
 
   // Served by the hub (a production build) and not signed in: ask for the code. Development keeps the demo data.
@@ -1187,7 +1228,7 @@ export function App() {
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
     <TeamContext.Provider value={teamSource}>
-    <ProjectAddContext.Provider value={projectAdding}>
+    <ProjectAddContext.Provider value={projectAdding}><ProjectStartContext.Provider value={projectStarting ? projectStarter : undefined}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
@@ -1238,7 +1279,7 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
-    </ProjectAddContext.Provider>
+    </ProjectStartContext.Provider></ProjectAddContext.Provider>
     </TeamContext.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>

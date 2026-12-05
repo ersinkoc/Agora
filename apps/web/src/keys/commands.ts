@@ -14,9 +14,10 @@ import { type Binding, type Stroke, parseBinding, strokeText } from './strokes';
  * - `window`: the window with its panes (not a phone, not Settings);
  * - `pane`: the pane in focus;
  * - `tabs`: a tab of the pane group in focus;
- * - `side`: the side panel's rail.
+ * - `side`: the side panel's rail;
+ * - `list`: the project row in focus in the left list (docs/ux/sidebar-projects.md).
  */
-export type CommandContext = 'anywhere' | 'window' | 'pane' | 'tabs' | 'side';
+export type CommandContext = 'anywhere' | 'window' | 'pane' | 'tabs' | 'side' | 'list';
 
 export interface CommandDef {
   id: string;
@@ -48,6 +49,8 @@ export const COMMANDS: readonly CommandDef[] = [
   { id: 'go.home', label: 'palette-go-home', group: 'go', icon: 'grid', context: 'anywhere', keys: [] },
   { id: 'agent.start', label: 'action-start-agent', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   // ADR-0096: start the person's default ready agent ("Helper") through the ordinary start window.
+  // docs/ux/sidebar-projects.md (t-2307): on a focused project row, what its + does. The palette lists each project instead.
+  { id: 'project.start-here', label: 'palette-project-start-here', group: 'actions', icon: 'plus', context: 'list', keys: ['a'], notInPalette: true },
   { id: 'helper.start', label: 'palette-start-helper', group: 'actions', icon: 'plus', context: 'anywhere', keys: [] },
   ...TOOL_PANELS.map((p): CommandDef => ({ id: `tool.${p}`, label: `palette-open-${p}`, group: 'actions', icon: TOOL_ICON[p], context: 'window', keys: [] })),
   ...GLOBAL_PANEL_COMMANDS.map(({ id, label }): CommandDef => ({ id: `panel.${id}`, label, group: 'actions', icon: id === 'preview' ? 'monitor' : 'layout', context: 'anywhere', keys: [] })),

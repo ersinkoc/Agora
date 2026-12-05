@@ -1,9 +1,9 @@
 # Proposal: the left list as projects you add and remove (t-2298)
 
-Status: **accepted by the maintainer on 2026-12-05** ("Evet, a"), being built. Built: the grouped list, Pinned and Recent, No agents
-yet, search, Add a project and Remove from list (t-2306; the list is kept in the browser until the hub's key, t-2305, lands). Still to
-build: the one-click start, the menu's start entries, the `a` key and the palette entry (t-2307). Until each part is built,
-[`main-window.md`](main-window.md) describes the window as it is. The part that needs the hub is
+Status: **accepted by the maintainer on 2026-12-05** ("Evet, a"), built. Built: the grouped list, Pinned and Recent, No agents
+yet, search, Add a project and Remove from list (t-2306; the list is kept on the hub, t-2305), and the one-click start, the menu's start
+entries, the `a` key and the palette entry (t-2307: `apps/web/src/components/ProjectStart.tsx`, the usual agent in
+`apps/web/src/net/projectStart.ts`, kept in this browser). The part that needs the hub is
 [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) (Accepted).
 
 The request (the maintainer, 2026-12-05): add and remove projects, start an agent inside a project straight from the left list, and make
@@ -36,6 +36,11 @@ the list quicker to use, like the project list on the left of a desktop coding t
 
 ![The project's menu, light](screens/sidebar-projects-menu-light.png)
 ![Starting, and a machine that is offline, dark](screens/sidebar-projects-starting-dark.png)
+
+As built (the development page's demo machines):
+
+![The built menu, dark](screens/sidebar-projects-start-menu-dark.png)
+![Two starts on their way, light](screens/sidebar-projects-start-starting-light.png)
 
 - **+ on the project row** (shown on hover or focus, always on a touch screen) starts the project's usual agent at once: the kind the
   person last started there, on the machine they last used for it, in the project's folder. Its tooltip names all three ("Start
@@ -115,3 +120,6 @@ to `locales/en` and `locales/tr` when it is built.
 All twelve, desktop and narrow, dark and light:
 `docs/ux/screens/sidebar-projects-{list,menu,starting,add,remove,narrow}-{dark,light}.png`. They are drawn from a mockup made of the
 real widget kit and design tokens. The checks in it (UI words only, nothing scrolls sideways) passed for every frame.
+The built start, its menu and two starts on their way, dark and light:
+`docs/ux/screens/sidebar-projects-start-{menu,starting}-{dark,light}.png`, written by `scripts/screenshots-sidebar-projects-start.mjs`
+against the app itself, with the same checks.

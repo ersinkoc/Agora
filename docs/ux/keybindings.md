@@ -22,7 +22,8 @@ A command is data (`apps/web/src/keys/commands.ts`):
   - `window`: the window with its panes (not a phone, not Settings);
   - `pane`: the pane in focus;
   - `tabs`: a tab of the pane group in focus;
-  - `side`: the side panel's rail.
+  - `side`: the side panel's rail;
+  - `list`: the project row in focus in the left list ([`sidebar-projects.md`](sidebar-projects.md)).
 - **group and icon:** the palette's heading and icon.
 - **default keys:** none, one, or several alternatives (Ctrl+K and ⌘K).
 - **fixed:** its keys are not the person's to change (only safe mode).
@@ -38,6 +39,7 @@ registers its rail. On Settings or on a phone, the window's commands are not on 
 | `attention.next` | Next that needs me | N |
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | Go to Home, my machines, Settings, Settings > Keyboard, Activity | none |
 | `agent.start`, `terminal.new` | Start an agent, start a new terminal | none |
+| `project.start-here` | On a focused project row in the left list: start its usual agent, as its + does (not in the palette, which lists "Start an agent in <project>" for each project instead; [`sidebar-projects.md`](sidebar-projects.md)) | A |
 | `helper.start` | Start Helper (ADR-0096; in the palette with the default ready agent's name, and one more entry per other ready agent; not offered to a viewer or without a usable preset) | none |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | Open the tool beside | none |
 | `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | Open the panel beside or bring it forward | none |

@@ -102,10 +102,12 @@ function presetSettings(preset: ReadyPreset, listed: readonly LaunchSettingChoic
   return state;
 }
 
-export function StartAgent({ projects, machines, initialNode, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
+export function StartAgent({ projects, machines, initialNode, initialPath, initialKind, forTask, ready, onAddAgent, trust, askApproval, loadKinds, loadAccounts, loadSessions, onOpenAgent, inspect, list, onStart, onClose }: {
   projects: readonly ProjectChoice[];
   machines: readonly MachineModel[];
   initialNode?: string;
+  // The folder to start in on `initialNode` (a project row's +, docs/ux/sidebar-projects.md); kept only when that machine is online.
+  initialPath?: string;
   // A kind to start on (a plain terminal asks for `shell`); when the machine offers no such kind nothing is chosen for the person.
   initialKind?: string;
   // ADR-0095 step 3: the start is for a board task. The window names the task, offers agents only (a plain terminal cannot take a task),
@@ -146,7 +148,7 @@ export function StartAgent({ projects, machines, initialNode, initialKind, forTa
   const machineOs = online.find(m => m.id === node)?.os;
   // The whole path only when the person asks for it (it can hold the machine's user name); a member never gets more than two parts.
   const [wholePath, setWholePath] = useState(false);
-  const [path, setPath] = useState(initialProject && initialProject.node === (preset ?? initialProject.node) ? initialProject.path ?? '' : '');
+  const [path, setPath] = useState(preset && initialPath ? initialPath : initialProject && initialProject.node === (preset ?? initialProject.node) ? initialProject.path ?? '' : '');
   const [kinds, setKinds] = useState<KindChoice[] | 'loading' | 'failed'>('loading');
   const [kind, setKind] = useState('');
   const [info, setInfo] = useState<DirectoryInfo>();

@@ -32,13 +32,16 @@ export const useProjectAdding = () => useContext(ProjectAddContext);
 export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('local:');
 
 /** A project row's menu: pin or unpin, its colour, and Remove from list. */
-export function ProjectMenu({ row, colour, onRemove, className }: { row: SidebarProject; colour?: MachineColour; onRemove: () => void; className?: string }) {
-  const items: MenuItem[] = [
+/** A project row's ⋯: its start entries first when this window may start agents (`start`, read when the menu opens; ProjectStart.tsx),
+ * then Pin or Unpin, Colour and Remove from list. */
+export function ProjectMenu({ row, colour, onRemove, start, className }: { row: SidebarProject; colour?: MachineColour; onRemove: () => void; start?: () => MenuItem[]; className?: string }) {
+  const own: MenuItem[] = [
     ...(keepable(row.key) ? [{ label: t(row.pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(row.key, !row.pinned, row.name) }] : []),
     ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(row.key, colour) }] : []),
     ...(keepable(row.key) ? [{ label: t('project-remove'), divider: true, run: onRemove }] : []),
   ];
-  if (items.length === 0) return null;
+  if (own.length === 0 && !start) return null;
+  const items = start ? () => [...start(), ...own.map((item, i) => (i === 0 ? { ...item, divider: true } : item))] : own;
   return <Menu label={t('project-actions', { name: visible(row.name) })} items={items} className={className}><Icon name="more" className="size-3.5" /></Menu>;
 }
 

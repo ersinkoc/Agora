@@ -81,6 +81,7 @@ Keyboard.
 | `go.home`, `go.machines`, `go.settings`, `go.keyboard`, `go.audit` | none |
 | `agent.start`, `terminal.new` | none |
 | `helper.start` (start Helper, the default ready agent) | none |
+| `project.start-here` (on a focused project row in the left list: start its usual agent, as its + does) | A |
 | `tool.terminal`, `tool.changes`, `tool.files`, `tool.manager` | none |
 | `panel.approvals`, `panel.tasks`, `panel.messages`, `panel.usage`, `panel.preview`, `panel.map` | none |
 | `machines.allow`, `window.lock` | none |

@@ -21,6 +21,8 @@ import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, ty
 import { projectListSnapshot, removeProject, restoreProject, useProjectList, type ProjectEntry } from '../net/projectList';
 import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
 import { AddProjectDialog, ProjectMenu, RemoveProjectDialog, useProjectAdding } from './SidebarProjects';
+import { useCommands } from '../keys/registry';
+import { ProjectPlus, ProjectStartNotes, startMenuItems, useProjectStarterOfWindow } from './ProjectStart';
 import { agentNumberLabels, matchesAgentNumber } from '../net/agentNumber';
 import { AgentNumber } from './AgentNumber';
 
@@ -134,6 +136,20 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter);
   }, [fleet, kept, filter, by]);
   const adding = useProjectAdding();
+  // docs/ux/sidebar-projects.md: + and the menu's start entries on a project row, where this window may start agents.
+  const starter = useProjectStarterOfWindow();
+  const machinesNow = starter?.starting?.machines ?? machines;
+  // `a` on a focused project row starts as its + does (`project.start-here`); the row in focus is read when the key comes.
+  const focusedRow = () => {
+    const key = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-project-row]')?.dataset.projectRow;
+    return key === undefined ? undefined : [...(rows?.pinned ?? []), ...(rows?.recent ?? [])].find((r) => r.key === key);
+  };
+  useCommands({
+    'project.start-here': starter && !watching ? {
+      run: () => { const row = focusedRow(); if (row) starter.plus(row); },
+      get available() { const row = focusedRow(); return !!row && starter.planOf(row).act !== 'off'; },
+    } : false,
+  });
   const [addOpen, setAddOpen] = useState(false);
   const [removing, setRemoving] = useState<SidebarProject>();
   const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
@@ -257,19 +273,31 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     const stopped = row.agents.filter((a) => a.closed);
     return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="mb-0.5">
       <div className="group flex items-center">
-        <button type="button" className="ide-row flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
+        <button type="button" className="ide-row flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)} data-project-row={row.key}
+          // The context-menu key or Shift+F10 opens the row's ⋯ (docs/ux/sidebar-projects.md).
+          onKeyDown={(e) => {
+            if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+            const more = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+            if (!more) return;
+            e.preventDefault();
+            more.click();
+          }}>
           <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
           <ProjectFolder colour={colour} />
           <span className="min-w-0 flex-1 truncate">{title}</span>
           {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
           {groupCounts(row.agents)}
         </button>
+        {starter && !watching && <ProjectPlus row={row} starter={starter} machines={machinesNow}
+          className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 disabled:group-hover:opacity-40 [@media(hover:none)]:opacity-100" />}
         <ProjectMenu row={row} colour={colour} onRemove={() => askRemove(row)}
+          start={starter && !watching ? () => startMenuItems(row, starter, machinesNow) : undefined}
           className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />
       </div>
       {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
         {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
-        {live.length === 0 && stopped.length === 0 && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
+        {starter && !watching && <ProjectStartNotes row={row} starter={starter} machines={machinesNow} />}
+        {live.length === 0 && stopped.length === 0 && !starter?.pending.has(row.key) && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
         <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
         {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
           <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
