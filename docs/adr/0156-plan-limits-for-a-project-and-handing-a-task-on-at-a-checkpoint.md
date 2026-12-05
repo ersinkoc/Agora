@@ -302,8 +302,9 @@ These narrow how the accepted decisions are built; none widens what an agent may
 5. **Threat model.** Slice 1 adds a row: cross-project usage shown to members and agents; a forged group mapping (closed by the owner's
    signature checked on the machine); a hub widening `quota.share` (closed by the machine's key); the `quota_changed` notice as untrusted
    data; and the transfer race (closed by `claim_revision` and the transfer id).
-6. **Freshness for advice.** A route is ready (decision 4) only on a reading at most one hour old, or newer than every other ready
-   reading's; a `seven_day` reading older than five hours is listed with the reason `aged` and not ranked as ready. Residual, stated: use
-   outside Agora (the person's own sessions) and a group member that never reports are invisible to the view.
+6. **Freshness for advice.** A route is ready (decision 4) only on a reading no older than one cap: one hour, or the reading's own
+   window length when that is shorter (a `minutes:30` window: 30 minutes). There is no other exception. An older reading, in any window,
+   is listed with the reason `aged` and its observation time, and never ranked. Residual, stated: use outside Agora (the person's own
+   sessions) and a group member that never reports are invisible to the view.
 7. **`critical` is the practical stop signal.** Claude Code may never report 100 %, so `exhausted` may rarely fire. Advice ranks a
    `critical` route last among the ready ones and its notice says little is left; it is still never called exhausted.
