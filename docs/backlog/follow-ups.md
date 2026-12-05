@@ -181,15 +181,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   dragging it (`apps/web/src/layout/Workspace.tsx`) may not work in the Windows app: to be checked there.
   - A file dropped on a terminal or a chat does nothing on any OS (the handler takes it, and nothing listens). What it should do is to
     decide: the terminal may be on another machine, so a local path is not always right.
-- **A click on the desktop app's notification is still to be seen working on macOS** (t-395 F6, 2026-12-04, **mac**, a person,
-  [review](../reviews/2026-12-03-desktop-macos.md)).
-  - What happened: the notifications came, but a click left the app hidden, on the page it was on, twice; the shell's `clicked` never ran.
-  - Cause, proven without a click: notify-rust 4.18.2's `wait_for_response` never waited for a notification without buttons, so the
-    plugin's wait ended about 0.1 s after the notification came (reported as expired) and the click reached nobody.
-  - Fix: the desktop app is on notify-rust 4.19.0, which waits for the click, also after the banner left (a probe still waited at 90 s).
-    Each listed notification then keeps a wait, so the shell removes its earlier ones before it shows the next (cost in the review).
-  - Still to be seen by a person on the Mac, in the rebuilt app with the app hidden: a click on the banner while it shows, and a click
-    on the notification in Notification Center later. Both should bring the window forward and open that agent.
 - **The hub has no cap across addresses on connections still opening** (t-832 HTTP audit, 2026-12-03). K16 caps each address
   (32 still opening, an IPv6 address by its /64; loopback and addresses signed in within 24 h exempt; threat model T111), but many
   addresses together can still hold the hub's descriptors (a 1024 soft limit when started by hand) while a flood lasts, each

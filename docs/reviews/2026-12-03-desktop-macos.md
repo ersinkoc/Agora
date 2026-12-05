@@ -138,7 +138,8 @@ How it was run, and where that differs from a person at a Mac:
      notification came, reported as expired, and any later click reached nobody. A probe doing what the plugin does (its own thread,
      the main run loop running) showed this with 4.18.2; with notify-rust 4.19.0, which asks for the click, it was still waiting
      90 s later, well after the banner left the screen.
-   - Fixed by moving the desktop app to notify-rust 4.19.0. The click itself is still to be seen by a person (follow-ups).
+   - Fixed by moving the desktop app to notify-rust 4.19.0. The click, on the banner and in Notification Center, was seen working by
+     the maintainer on 2026-12-05 (eleventh run).
    - The cost of the longer wait, measured with the probe (the plugin's way: a thread per notification, each polling the delivered
      list on the main run loop every 0.5 s), idle, on this Mac:
 
