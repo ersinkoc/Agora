@@ -3,16 +3,22 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import type { OfficeActivity, OfficeSelection } from './model';
+import { ChangeList } from './ChangeList';
+import type { OfficeChange } from './changes';
 import type { campusOverview, campusProjects } from './overview';
 
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
   route?: OfficeActivity;
+  changes: readonly OfficeChange[];
+  names: ReadonlyMap<string, string>;
+  locations: ReadonlyMap<string, OfficeSelection>;
+  now: number;
   onProject: (id: string) => void;
   onVisit: (location: OfficeSelection) => void;
   onRoute?: (route?: OfficeActivity) => void;
@@ -105,6 +111,8 @@ export function CampusOverview({ overview, projects, project, route, onProject, 
         </li>
       )} /> : <p className="office-muted">{t('office-campus-no-locations')}</p>}
     </section>}
+
+    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
 
     <section className="office-section">
       <h3>{t('office-campus-routes')}</h3>

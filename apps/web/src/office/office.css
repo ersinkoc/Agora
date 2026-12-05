@@ -533,6 +533,9 @@
   font-size: var(--text-12);
 }
 .office-building-tag[data-online='false'] { border-style: dashed; background: color-mix(in srgb, var(--surface-1) 80%, transparent); color: var(--text-muted); }
+/* A change just landed here: a short ring on the tag (never amber: a change is not a state), and the last-change line under it. */
+.office-building-tag[data-changed='true'] { box-shadow: 0 0 0 2px var(--accent), var(--shadow); }
+.office-change-note { color: var(--text-muted); font-weight: 500; }
 .office-agent-tag { align-items: flex-start; text-align: start; }
 .office-agent-tag > .state__mark { flex: none; margin-block-start: 0.2rem; color: var(--office-status); }
 .office-agent-tag small { max-width: 13rem; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }

@@ -10,6 +10,7 @@ import { boardKey as projectBoardKey, messageFor } from '../net/view';
 import { agoShort } from '../net/time';
 import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
+import { CHANGE_WINDOW_MS, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -180,6 +181,27 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     const place = agents.get(cue.id);
     return place?.location.floor ? [{ ...cue, place, point: officeKey(place.location.machine, place.location.floor, cue.id) }] : [];
   });
+  // "Just now": seed what the rows can date, then keep one short feed of the states that turn, the tasks that move and the requests
+  // that arrive while this window is open (t-2535). Nothing new crosses the protocol.
+  const names = useMemo(() => new Map(fleet.map((agent) => [agent.id, visible(agent.name)])), [fleet]);
+  const changeLocations = useMemo(() => new Map([...agents].map(([id, place]) => [id, place.location] as const)), [agents]);
+  const snapshot = useMemo(() => officeSnapshot(fleet, boards, approvals), [fleet, boards, approvals]);
+  const previousSnapshot = useRef<OfficeSnapshot | undefined>(undefined);
+  const [changes, setChanges] = useState<OfficeChange[]>(() => seedChanges(snapshot, Date.now()));
+  useEffect(() => {
+    if (!previousSnapshot.current) { previousSnapshot.current = snapshot; return; }
+    const fresh = diffChanges(previousSnapshot.current, snapshot, Date.now());
+    previousSnapshot.current = snapshot;
+    if (fresh.length) setChanges((feed) => mergeChanges(feed, fresh));
+  }, [snapshot]);
+  const lastChanges = useMemo(() => {
+    const byMachine = new Map<string, number>();
+    for (const change of changes) {
+      const machine = change.agentId ? agents.get(change.agentId)?.location.machine : undefined;
+      if (machine) byMachine.set(machine, Math.max(byMachine.get(machine) ?? 0, change.atMs));
+    }
+    return byMachine;
+  }, [changes, agents]);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
   const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
@@ -257,7 +279,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
 
   // A floor's desk labels say how long each agent has been in its state, and an offline building when it was last seen: read the clock
   // again twice a minute while one is shown.
-  const ticking = !!picked?.floor || buildings.some((entry) => !entry.online && !!entry.lastSeenMs);
+  const ticking = !!picked?.floor || buildings.some((entry) => !entry.online && !!entry.lastSeenMs) || changes.length > 0;
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
@@ -341,9 +363,11 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
                   const seen = lastSeen(entry);
+                  const changed = lastChanges.get(entry.id);
                   return <Fragment key={entry.id}>
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
-                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts, chips, seen])}
+                      data-online={entry.online} data-changed={changed !== undefined && now - changed < 60_000 ? 'true' : undefined}
+                      data-sig={JSON.stringify([entry.online, counts, chips, seen, changed ?? 0])}
                       onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
@@ -354,6 +378,8 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                           </span>)}
                           {chips.more > 0 && <span className="office-project-chip office-project-more">{`+${chips.more}`}</span>}
                         </span>}
+                        {changed !== undefined && now - changed < CHANGE_WINDOW_MS && <small className="office-tag-note office-change-note"
+                          title={t('office-last-change')}>{t('office-last-change')} · {agoShort(changed, now)}</small>}
                       </span>
                       {entry.online ? <Tally counts={counts} />
                         : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
@@ -467,7 +493,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
               setRouteKey(undefined);
             }}><Icon name="folder" />{t('office-places')}</button>
             <button type="button" className="kit-btn kit-btn--sm" aria-pressed={pane === 'traffic'} onClick={() => { setPane('traffic'); setRepository(undefined); setInvestigation(undefined); }}>
-              <Icon name="chat" />{t('office-activity')}{messages.length > 0 && <span className="office-numeric">{messages.length}</span>}
+              <Icon name="chat" />{t('office-activity')}{messages.length + changes.length > 0 && <span className="office-numeric">{messages.length + changes.length}</span>}
             </button>
           </div>
           {(pane === 'campus' || pane === 'github') && <div className="office-section office-provider">
@@ -500,12 +526,12 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
-            route={route} onProject={(id) => {
+            route={route} changes={changes} names={names} locations={changeLocations} now={now} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />
           : pane === 'traffic' ? <Traffic messages={messages} agents={agents} routes={unavailable ? new Map() : routes}
-            selection={selection} route={route} onVisit={visit} onRoute={showRoute} /> :
+            selection={selection} route={route} changes={changes} names={names} now={now} onVisit={visit} onRoute={showRoute} /> :
           <PlaceSearch places={places} onVisit={visit}>
             <div className="office-nav">
               <label>

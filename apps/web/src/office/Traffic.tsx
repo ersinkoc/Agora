@@ -5,13 +5,18 @@ import { visible } from '../net/hidden';
 import type { MessageModel } from '../net/view';
 import type { OfficePlace } from './directory';
 import { officeMessageKey, type OfficeActivity, type OfficeSelection } from './model';
+import { ChangeList } from './ChangeList';
+import type { OfficeChange } from './changes';
 
-export function Traffic({ messages, agents, routes, selection, route, onVisit, onRoute }: {
+export function Traffic({ messages, agents, routes, selection, route, changes = [], names = new Map(), now = Date.now(), onVisit, onRoute }: {
   messages: readonly MessageModel[];
   agents: ReadonlyMap<string, OfficePlace>;
   routes: ReadonlyMap<string, OfficeActivity>;
   selection?: OfficeSelection;
   route?: OfficeActivity;
+  changes?: readonly OfficeChange[];
+  names?: ReadonlyMap<string, string>;
+  now?: number;
   onVisit: (location: OfficeSelection) => void;
   onRoute: (route?: OfficeActivity) => void;
 }) {
@@ -26,7 +31,10 @@ export function Traffic({ messages, agents, routes, selection, route, onVisit, o
   const language = document.documentElement.lang || undefined;
   const time = useMemo(() => new Intl.DateTimeFormat(language, { hour: 'numeric', minute: '2-digit' }), [language]);
 
-  return <section className="office-section">
+  const locations = new Map([...agents].map(([id, place]) => [id, place.location] as const));
+  return <>
+    <ChangeList changes={changes} names={names} locations={locations} now={now} onVisit={onVisit} limit={4} />
+    <section className="office-section">
     <div className="office-section-heading">
       <h3>{t('office-recent')}</h3>
       {selection && <button type="button" className="kit-btn kit-btn--sm" aria-pressed={all} onClick={() => setAll(!all)}>
@@ -60,5 +68,6 @@ export function Traffic({ messages, agents, routes, selection, route, onVisit, o
         </li>;
       })}
     </ul>
-  </section>;
+  </section>
+  </>;
 }
