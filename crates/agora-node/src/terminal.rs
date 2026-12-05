@@ -542,10 +542,28 @@ struct LineState {
     held: usize,
     /// Their bytes.
     bytes: usize,
-    jobs: std::collections::VecDeque<(usize, LineJob)>,
+    jobs: std::collections::VecDeque<QueuedWrite>,
 }
 
 type LineJob = Box<dyn FnOnce() + Send>;
+
+struct QueuedWrite {
+    bytes: usize,
+    job: LineJob,
+    tag: Option<Arc<()>>,
+}
+
+pub(crate) struct PendingInput {
+    line: Arc<InputLine>,
+    tag: Arc<()>,
+}
+
+impl PendingInput {
+    /// Cancel only if the write is still queued. A running write owns its result.
+    pub(crate) fn cancel(self) -> bool {
+        self.line.cancel(&self.tag)
+    }
+}
 
 impl InputLine {
     fn state(&self) -> MutexGuard<'_, LineState> {
@@ -557,13 +575,23 @@ impl InputLine {
     /// Queues `job` of `bytes`; starts the line's thread when none runs. `Err` (with nothing queued) when the line is full or that
     /// thread cannot be started.
     fn push(self: &Arc<Self>, bytes: usize, job: LineJob) -> Result<(), LineError> {
+        self.enqueue(QueuedWrite {
+            bytes,
+            job,
+            tag: None,
+        })
+    }
+
+    fn enqueue(self: &Arc<Self>, entry: QueuedWrite) -> Result<(), LineError> {
         let mut st = self.state();
-        if st.held >= LINE_JOBS || (st.held > 0 && st.bytes.saturating_add(bytes) > LINE_BYTES) {
+        if st.held >= LINE_JOBS
+            || (st.held > 0 && st.bytes.saturating_add(entry.bytes) > LINE_BYTES)
+        {
             return Err(LineError::Full);
         }
         st.held += 1;
-        st.bytes = st.bytes.saturating_add(bytes);
-        st.jobs.push_back((bytes, job));
+        st.bytes = st.bytes.saturating_add(entry.bytes);
+        st.jobs.push_back(entry);
         if st.running {
             return Ok(());
         }
@@ -578,17 +606,37 @@ impl InputLine {
                 Ok(())
             }
             Err(e) => {
-                *st = LineState::default();
+                let failed = std::mem::take(&mut *st);
+                drop(st);
+                drop(failed);
                 Err(LineError::NoThread(e))
             }
         }
+    }
+
+    fn cancel(&self, tag: &Arc<()>) -> bool {
+        let mut st = self.state();
+        let removed = st
+            .jobs
+            .iter()
+            .position(|entry| entry.tag.as_ref().is_some_and(|id| Arc::ptr_eq(id, tag)))
+            .and_then(|index| st.jobs.remove(index));
+        let Some(entry) = removed else {
+            return false;
+        };
+        st.held -= 1;
+        st.bytes -= entry.bytes;
+        // A dropped job can take the supervisor lock to release its typing reservation.
+        drop(st);
+        drop(entry);
+        true
     }
 
     fn drain(&self) {
         // The bytes of the write just done, given back with the next look at the queue.
         let mut finished: Option<usize> = None;
         loop {
-            let (bytes, job) = {
+            let QueuedWrite { bytes, job, .. } = {
                 let mut st = self.state();
                 if let Some(b) = finished.take() {
                     st.held = st.held.saturating_sub(1);
@@ -652,6 +700,25 @@ impl InputHandle {
     ) -> Result<(), LineError> {
         let handle = self.clone();
         self.line.push(bytes, Box::new(move || job(&handle)))
+    }
+
+    /// Like [`Self::then`], with a handle to remove the work before the input line starts it.
+    pub(crate) fn then_cancellable(
+        &self,
+        bytes: usize,
+        job: impl FnOnce(&InputHandle) + Send + 'static,
+    ) -> Result<PendingInput, LineError> {
+        let handle = self.clone();
+        let tag = Arc::new(());
+        self.line.enqueue(QueuedWrite {
+            bytes,
+            job: Box::new(move || job(&handle)),
+            tag: Some(Arc::clone(&tag)),
+        })?;
+        Ok(PendingInput {
+            line: Arc::clone(&self.line),
+            tag,
+        })
     }
 
     /// Resize the process's terminal (see [`PtyControl::resize`]); not input.
@@ -1100,6 +1167,56 @@ mod tests {
             .is_none());
         let current = *line.write_generation();
         assert!(line.write_if_unchanged(current, || {}).is_some());
+    }
+
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn cancellation_drops_only_the_queued_payload_and_returns_its_reservation() {
+        let line = Arc::new(InputLine::default());
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        let (started, running) = std::sync::mpsc::channel();
+        let first = Arc::new(());
+        line.enqueue(QueuedWrite {
+            bytes: 1,
+            job: Box::new(move || {
+                started.send(()).unwrap();
+                let _ = blocked.recv();
+            }),
+            tag: Some(Arc::clone(&first)),
+        })
+        .unwrap();
+        running.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            !line.cancel(&first),
+            "the worker already owns the first write"
+        );
+
+        let payload = Arc::new(vec![b'x'; LINE_BYTES - 1]);
+        let observed = Arc::downgrade(&payload);
+        let waiting = Arc::new(());
+        line.enqueue(QueuedWrite {
+            bytes: payload.len(),
+            job: Box::new(move || drop(payload)),
+            tag: Some(Arc::clone(&waiting)),
+        })
+        .unwrap();
+        assert!(matches!(
+            line.push(1, Box::new(|| {})),
+            Err(LineError::Full)
+        ));
+        assert!(line.cancel(&waiting));
+        assert!(!line.cancel(&waiting));
+        assert!(observed.upgrade().is_none());
+        let state = line.state();
+        assert_eq!((state.held, state.bytes), (1, 1));
+        drop(state);
+
+        let (next, written) = std::sync::mpsc::channel();
+        line.push(LINE_BYTES - 1, Box::new(move || next.send(()).unwrap()))
+            .unwrap();
+        assert!(written.try_recv().is_err());
+        drop(release);
+        written.recv_timeout(Duration::from_secs(2)).unwrap();
     }
 
     /// Agora-ac's review of 06f588351: a terminal's input line holds at most [`LINE_JOBS`] writes or [`LINE_BYTES`] not yet done (the

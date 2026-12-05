@@ -47,12 +47,20 @@ impl Fixture {
     }
 
     fn ctx(&self, sup: Arc<Mutex<Supervisor>>) -> Arc<ControlContext> {
+        self.ctx_with_policy(sup, SignedCommands(Vec::new()))
+    }
+
+    fn ctx_with_policy(
+        &self,
+        sup: Arc<Mutex<Supervisor>>,
+        policy: SignedCommands,
+    ) -> Arc<ControlContext> {
         let approvals = Arc::new(NodeApprovals::new(
             NODE,
             Box::new(DeviceKey(self.key.public_key().as_ref().to_vec())),
         ));
         let grants = Arc::new(
-            Grants::new(NODE, Arc::clone(&approvals), SignedCommands(Vec::new()))
+            Grants::new(NODE, Arc::clone(&approvals), policy)
                 .with_directory_nonce_file(self.directory.0.join("nonces")),
         );
         ControlContext::new(
@@ -178,9 +186,23 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
         number: u8,
         text: &str,
     ) -> v1::AgentPromptBound {
+        self.signed_input_until(id, run, number, text, crate::grants::now_ms() + 60_000)
+    }
+
+    fn signed_input_until(
+        &self,
+        id: &AgentId,
+        run: [u8; 16],
+        number: u8,
+        text: &str,
+        expires_at_ms: u64,
+    ) -> v1::AgentPromptBound {
         let input_id = vec![number; 16];
         let mut request = v1::AgentPromptBound {
-            authorization: Some(self.authorization(&input_id)),
+            authorization: Some(v1::DirectoryAuthorization {
+                expires_at_ms,
+                ..self.authorization(&input_id)
+            }),
             agent_id: id.as_str().into(),
             expected_run_id: run.to_vec(),
             input_id,
@@ -262,6 +284,25 @@ fn wait_for_record(path: &Path, len: usize) {
         assert!(
             Instant::now() < deadline,
             "synthetic agent never received the expected bytes"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn wait_for_notice_slot(sup: &Mutex<Supervisor>, agent: &AgentId, free: bool, deadline: Instant) {
+    loop {
+        let mut sup = sup.lock().unwrap();
+        let available = sup.notice_begin(agent);
+        if available {
+            sup.notice_end(agent);
+        }
+        drop(sup);
+        if available == free {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "typing slot did not become free={free}"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -352,6 +393,142 @@ fn exact_terminal_payload_signatures_retries_and_restart_through_local_control()
     expected.extend_from_slice(b"\x1b[201~\r");
     wait_for_record(&record, expected.len());
     assert_eq!(std::fs::read(record).unwrap(), expected);
+}
+
+#[test]
+fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (agent, record) = fixture.terminal(&mut sup, "preview-deadline", "ready");
+    let run = sup.live_run_id(&agent).unwrap();
+    let input = sup.terminal(&agent).unwrap().input_handle().unwrap();
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    input
+        .then(1, move |_| {
+            let _ = blocked.recv();
+        })
+        .unwrap();
+
+    assert!(sup.notice_begin(&agent));
+    sup.notice_end(&agent);
+    let sup = Arc::new(Mutex::new(sup));
+    let socket = fixture.directory.0.join("control");
+    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let expired = fixture.signed_input_until(
+        &agent,
+        run,
+        1,
+        "Expired note must never reach the terminal.",
+        crate::grants::now_ms() + 1000,
+    );
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(expired.clone()))
+            .unwrap()
+            .state(),
+        State::Queued
+    );
+    wait_for_notice_slot(&sup, &agent, false, deadline);
+    wait_for_notice_slot(&sup, &agent, true, deadline);
+    let cancelled = answer(&mut client, fixture.status(&expired, 0x80)).unwrap();
+    assert_eq!(cancelled.state(), State::Cancelled);
+    assert_eq!(
+        cancelled.error.unwrap().code,
+        ErrorCode::ApprovalExpired.as_str()
+    );
+    assert!(std::fs::read(&record).unwrap().is_empty());
+
+    // Let the line drain only after observing cancellation. A fresh note should write once, with no expired bytes in front.
+    drop(release);
+    let fresh = fixture.submit(&agent, run, 2);
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(fresh.clone()))
+            .unwrap()
+            .state(),
+        State::Queued
+    );
+    assert_eq!(
+        fixture.wait(&mut client, &fresh, 0xa0).state(),
+        State::Delivered
+    );
+    let expected = format!("\x1b[200~{TEXT}\x1b[201~\r");
+    wait_for_record(&record, expected.len());
+    assert_eq!(std::fs::read(record).unwrap(), expected.as_bytes());
+}
+
+#[test]
+fn revocation_refuses_queued_terminal_feedback_before_any_byte() {
+    for revoke_trust in [false, true] {
+        let fixture = Fixture::new();
+        let mut sup = supervisor();
+        let (agent, record) = fixture.terminal(&mut sup, "preview-revoked", "ready");
+        let run = sup.live_run_id(&agent).unwrap();
+        let input = sup.terminal(&agent).unwrap().input_handle().unwrap();
+        let (release, blocked) = std::sync::mpsc::channel::<()>();
+        input
+            .then(1, move |_| {
+                let _ = blocked.recv();
+            })
+            .unwrap();
+
+        let sup = Arc::new(Mutex::new(sup));
+        let commands = vec!["agent.prompt_bound".into()];
+        let ctx = fixture.ctx_with_policy(Arc::clone(&sup), SignedCommands(commands.clone()));
+        let grants = ctx.local_review_grants.as_ref().unwrap();
+        let approvals = ctx.approvals.as_ref().unwrap();
+        let now = crate::grants::now_ms();
+        let expires_at_ms = now + 60_000;
+        let scope = format!("agent:{}", agent.as_str());
+        let grant_id = "fixture-grant";
+        let signed =
+            crate::grants::signed_message(NODE, grant_id, &scope, &commands, expires_at_ms);
+        grants
+            .create(
+                &v1::GrantCreate {
+                    grant_id: grant_id.into(),
+                    scope,
+                    commands,
+                    signer_device_id: "fixture-device".into(),
+                    expires_at_ms,
+                    signature: fixture.sign(&signed),
+                },
+                now,
+            )
+            .unwrap();
+
+        let socket = fixture.directory.0.join("control");
+        let _server = ControlServer::start(&socket, Arc::clone(&ctx)).unwrap();
+        let mut client = Client::connect(&socket).unwrap();
+        let request = fixture.submit(&agent, run, 1);
+        assert_eq!(
+            answer(&mut client, Cmd::AgentPromptBound(request.clone()))
+                .unwrap()
+                .state(),
+            State::Queued
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        wait_for_notice_slot(&sup, &agent, false, deadline);
+        let expected = if revoke_trust {
+            approvals.set_verifier(Box::new(DeviceKey(Vec::new())));
+            ErrorCode::ApprovalSignatureInvalid
+        } else {
+            grants.revoke(grant_id);
+            ErrorCode::ApprovalGrantRequired
+        };
+        drop(release);
+        wait_for_notice_slot(&sup, &agent, true, deadline);
+        // A newly trusted device can inspect the completed refusal. While untrusted it cannot read the receipt.
+        if revoke_trust {
+            approvals.set_verifier(Box::new(DeviceKey(
+                fixture.key.public_key().as_ref().to_vec(),
+            )));
+        }
+        let refused = fixture.wait(&mut client, &request, 0x80);
+        assert_eq!(refused.state(), State::Cancelled);
+        assert_eq!(refused.error.unwrap().code, expected.as_str());
+        assert!(std::fs::read(record).unwrap().is_empty());
+    }
 }
 
 #[test]

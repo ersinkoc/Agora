@@ -1,6 +1,7 @@
 //! ADR-0153: bounded, device-owned receipts. Terminal records never contain the reviewed text.
 
 use super::*;
+use std::sync::Weak;
 use v1::agent_prompt_bound_receipt::State;
 
 const PER_RUN: usize = 8;
@@ -42,6 +43,8 @@ pub(super) struct Ticket {
     key: Key,
     // A worker holding this ticket cannot act on a later receipt that reused a now-forgotten key.
     order: u64,
+    // Delivery owns a ticket until it has released the request. This also covers a worker that unwinds.
+    _work: Arc<()>,
 }
 
 #[derive(Clone)]
@@ -61,6 +64,7 @@ struct Record {
     order: u64,
     binding: Binding,
     phase: Phase,
+    work: Weak<()>,
 }
 
 #[derive(Default)]
@@ -90,7 +94,7 @@ fn unknown() -> Error {
 
 impl Record {
     fn active(&self) -> bool {
-        !matches!(self.phase, Phase::Finished { .. })
+        !matches!(self.phase, Phase::Finished { .. }) || self.work.strong_count() > 0
     }
 
     fn finish(&mut self, outcome: Outcome, now: u64) {
@@ -137,7 +141,7 @@ impl Receipts {
             if matches!(record.phase, Phase::Waiting) && record.binding.deadline <= now {
                 record.finish(Outcome::Cancelled(expired()), now);
             }
-            !matches!(record.phase, Phase::Finished { keep_until, .. } if keep_until <= now)
+            !matches!(record.phase, Phase::Finished { keep_until, .. } if keep_until <= now && !record.active())
         });
         records
     }
@@ -197,14 +201,17 @@ impl Receipts {
             }
             Nonce::Spent => {}
         }
+        let work = Arc::new(());
         let ticket = Ticket {
             key: key.clone(),
             order,
+            _work: Arc::clone(&work),
         };
         let record = Record {
             order,
             binding,
             phase: Phase::Waiting,
+            work: Arc::downgrade(&work),
         };
         let receipt = record.wire(&key, run_queued + 1, now);
         records.insert(key, record);
@@ -294,7 +301,8 @@ impl Receipts {
             .get_mut(&ticket.key)
             .filter(|record| record.order == ticket.order)
         {
-            if record.active() {
+            record.work = Weak::new();
+            if !matches!(record.phase, Phase::Finished { .. }) {
                 record.finish(outcome, now);
             }
         }
@@ -431,6 +439,53 @@ mod tests {
         );
         assert!(receipts
             .read(&k, &b.agent, b.run, 200 + RETAIN_MS)
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn expired_work_counts_until_its_worker_releases_it_even_after_receipt_retention() {
+        let receipts = Receipts::default();
+        let tickets = (0..PER_NODE as u16)
+            .map(|n| admit(&receipts, key(n), binding(n as u8, 200), 100))
+            .collect::<Vec<_>>();
+        let now = 200 + RETAIN_MS;
+        let first = binding(0, 200);
+        assert_eq!(
+            receipts
+                .read(&key(0), &first.agent, first.run, 200)
+                .unwrap()
+                .unwrap()
+                .state(),
+            State::Cancelled
+        );
+        assert_eq!(
+            receipts
+                .read(&key(0), &first.agent, first.run, now)
+                .unwrap()
+                .unwrap()
+                .state(),
+            State::Cancelled
+        );
+        assert!(!receipts.begin(&tickets[0], now));
+        assert_eq!(
+            receipts
+                .reserve(key(100), binding(100, now + 10), now, || panic!(
+                    "retained work still fills the node"
+                ))
+                .unwrap_err()
+                .code,
+            ErrorCode::AgentQueueFull
+        );
+        receipts.finish(&tickets[0], Outcome::Delivered, now);
+        assert!(receipts
+            .read(&key(0), &first.agent, first.run, now)
+            .unwrap()
+            .is_none());
+        admit(&receipts, key(100), binding(100, now + 10), now);
+        drop(tickets);
+        assert!(receipts
+            .read(&key(1), &first.agent, [1; 16], now + RETAIN_MS)
             .unwrap()
             .is_none());
     }

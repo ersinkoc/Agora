@@ -1,10 +1,11 @@
 //! ADR-0153: a terminal receives an exact bracketed paste only through a verified empty agent composer.
 
-use super::bound_prompt::{authenticate_submit, capability_missing, CAPABILITY};
+use super::bound_prompt::{authenticate_submit, capability_missing, signature_invalid, CAPABILITY};
 use super::bound_receipts::{Outcome, Ticket, Turn};
 use super::*;
 use crate::supervisor::BoundTerminalState;
-use crate::terminal::{InputHandle, LineError, LINE_JOBS};
+use crate::terminal::{InputHandle, LineError, PendingInput, LINE_JOBS};
+use std::sync::mpsc::Receiver;
 
 const PASTE_SETTLE: Duration = Duration::from_millis(150);
 const ECHO_WAIT: Duration = Duration::from_millis(500);
@@ -29,6 +30,10 @@ pub(super) fn deliver(
     run: [u8; 16],
     input: &InputHandle,
 ) -> Outcome {
+    let Some(authorization) = request.authorization.as_ref() else {
+        return Outcome::Cancelled(signature_invalid());
+    };
+    let deadline = authorization.expires_at_ms;
     let agent = AgentId::new(request.agent_id.as_str());
     loop {
         if ctx.admit().is_none() {
@@ -68,24 +73,59 @@ pub(super) fn deliver(
 
     let typing = Typing {
         ctx: Arc::clone(ctx),
-        agent,
+        agent: agent.clone(),
         run,
     };
     let (result, completed) = std::sync::mpsc::sync_channel(1);
     let callback_ticket = ticket.clone();
     let framed = crate::task_dispatch::paste_bytes(&request.text);
-    match input.then(framed.len() + 1, move |input| {
+    match input.then_cancellable(framed.len() + 1, move |input| {
         let outcome = write(&typing, &callback_ticket, request, input, &framed);
+        drop(framed);
         drop(typing);
+        drop(callback_ticket);
         let _ = result.send(outcome);
     }) {
-        Ok(()) => completed.recv().unwrap_or_else(|_| uncertain()),
+        Ok(pending) => wait_for_line(ctx, &agent, run, deadline, pending, completed),
         Err(LineError::Full) => Outcome::Cancelled(
             Error::new(ErrorCode::AgentQueueFull).with("limit", LINE_JOBS as i64),
         ),
         Err(LineError::NoThread(_)) => {
             Outcome::Cancelled(Error::new(ErrorCode::Internal).with("incident_id", CAPABILITY))
         }
+    }
+}
+
+fn wait_for_line(
+    ctx: &ControlContext,
+    agent: &AgentId,
+    run: [u8; 16],
+    deadline: u64,
+    pending: PendingInput,
+    completed: Receiver<Outcome>,
+) -> Outcome {
+    loop {
+        let until_expiry = deadline.saturating_sub(crate::grants::now_ms());
+        match completed.recv_timeout(Duration::from_millis(until_expiry.min(100))) {
+            Ok(outcome) => return outcome,
+            Err(RecvTimeoutError::Disconnected) => return uncertain(),
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        let cancellation = if deadline <= crate::grants::now_ms() {
+            expired()
+        } else if ctx.admit().is_none() {
+            offline(ctx)
+        } else if ctx.sup().live_run_id(agent) != Some(run) {
+            Error::new(ErrorCode::AgentRunChanged)
+        } else {
+            continue;
+        };
+        return if pending.cancel() {
+            Outcome::Cancelled(cancellation)
+        } else {
+            // The input line already took the job. Its pre-write checks and actual write settle the receipt.
+            completed.recv().unwrap_or_else(|_| uncertain())
+        };
     }
 }
 
