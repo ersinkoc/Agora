@@ -1,0 +1,175 @@
+// Real browser, disposable hub/two node identities, and a synthetic raw PTY. Needs Python 3 on Linux or macOS.
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startStack } from './browser-harness.mjs';
+
+if (process.env.AGORA_REMOTE_ORIGIN) throw new Error('Requires disposable local stack');
+const work = mkdtempSync(join(tmpdir(), 'agt-links-'));
+const received = join(work, 'pty.bin');
+const script = join(work, 'probe.py');
+const update = join(work, 'update');
+writeFileSync(script, String.raw`import os, select, sys, tty
+tty.setraw(0)
+with open(sys.argv[1], 'wb', buffering=0) as out:
+    os.write(1, b'\x1b[2J\x1b[HWAITING')
+    while True:
+        if os.path.exists(sys.argv[2]):
+            with open(sys.argv[2]) as command:
+                update = command.read()
+            os.unlink(sys.argv[2])
+            if update == 'repaint':
+                os.write(1, b'\x1b[2;1H\x1b[2Krepainted row')
+            if update == 'status':
+                os.write(1, b'\x1b[6;1Hstatus updated')
+            if update == 'untrack':
+                os.write(1, b'\x1b[?1000l\x1b[5;1H\x1b[2KUNTRACKED')
+        if not select.select([0], [], [], 0.02)[0]:
+            continue
+        data = os.read(0, 256)
+        if not data:
+            break
+        out.write(data)
+        if b'!' in data:
+            os.write(1, b'\x1b[2J\x1b[Hhttps://example.test/plain\r\n\x1b]8;;https://example.test/osc\x1b\\Label OSC\x1b]8;;\x1b\\\r\nordinary text\r\nREADY')
+        if b'~' in data:
+            os.write(1, b'\x1b[?1000h\x1b[?1006h\x1b[5;1HTRACKED')
+`);
+const bytes = () => readFileSync(received);
+async function until(get, label) {
+  const end = Date.now() + 10000;
+  for (;;) {
+    const value = await get();
+    if (value) return value;
+    if (Date.now() >= end) throw new Error(`Timed out: ${label}`);
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
+let stack;
+try {
+  stack = await startStack({ hostname: 'viewer-fixture', shellLaunch: ['python3', script, received, update] });
+  const { page, proj, origin } = stack;
+  const remote = await stack.addNode({ id: 'terminal-fixture', hostname: 'terminal-host-fixture', project: proj });
+  const id = remote.run(['agent', 'start', 'shell', '--cwd', proj]).match(/agent-\d+/)?.[0];
+  assert.ok(id);
+  await page.goto(`${origin}/#/agent/${encodeURIComponent(`terminal-fixture/${id}`)}`);
+  await page.evaluate(() => {
+    window.fixtureOpens = [];
+    window.open = (...args) => { window.fixtureOpens.push(args); return null; };
+  });
+  const rows = page.locator('.xterm-rows');
+  await until(async () => (await rows.first().innerText()).includes('WAITING'), 'probe ready');
+  const mark = async (key, from = bytes().length) => {
+    await page.focus('.xterm-helper-textarea');
+    await page.keyboard.type(key);
+    return until(() => {
+      const trace = bytes().subarray(from);
+      const pos = trace.indexOf(key);
+      return pos >= 0 ? trace.subarray(0, pos) : undefined;
+    }, `remote PTY marker ${key}`);
+  };
+  await mark('!');
+  await until(async () => (await rows.first().innerText()).includes('READY'), 'links drawn live');
+  const point = async (row, column) => {
+    const grid = await page.locator('.xterm-screen').evaluate(screen => {
+      const bounds = screen.getBoundingClientRect();
+      const host = screen.closest('[data-cols][data-rows]');
+      return { x: bounds.x, y: bounds.y, cw: bounds.width / Number(host.dataset.cols), ch: bounds.height / Number(host.dataset.rows) };
+    });
+    return [grid.x + (column + 0.5) * grid.cw, grid.y + (row + 0.5) * grid.ch];
+  };
+  const hover = async (row, column) => {
+    // Re-enter through a different cell so xterm refreshes its cached hit after pointer leave.
+    if (row < 2) await page.mouse.move(...await point(2, column));
+    const [x, y] = await point(row, column);
+    await page.mouse.move(x, y);
+    if (row < 2) await until(() => page.locator('.xterm-cursor-pointer').count(), 'link hover');
+  };
+  const click = async (row, column, mod) => {
+    await hover(row, column);
+    if (mod) await page.keyboard.down(mod);
+    await page.mouse.down();
+    await page.mouse.up();
+    if (mod) await page.keyboard.up(mod);
+  };
+  const measureGesture = async (gesture) => {
+    const prior = await page.evaluate(() => window.fixtureOpens.length);
+    const from = bytes().length;
+    await gesture();
+    const data = await mark('Z', from);
+    const opens = await page.evaluate(from => window.fixtureOpens.slice(from), prior);
+    return { opens, hex: data.toString('hex') };
+  };
+  const measure = (row, mod) => measureGesture(() => click(row, 3, mod));
+  const one = url => ({ opens: [[url, '_blank', 'noopener,noreferrer']], hex: '' });
+  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'));
+  assert.deepEqual(await measure(1, 'Meta'), one('https://example.test/osc'));
+  assert.deepEqual(await measure(0), { opens: [], hex: '' });
+  await mark('~');
+  await until(async () => (await rows.first().innerText()).includes('TRACKED'), 'mouse mode acknowledged');
+  const ordinary = await measure(2, 'Control');
+  assert.equal(ordinary.opens.length, 0);
+  assert.ok(ordinary.hex.startsWith('1b5b3c'), `tracked non-link sent ${ordinary.hex}`);
+  const plainClick = await measure(0);
+  assert.equal(plainClick.opens.length, 0);
+  assert.ok(plainClick.hex.startsWith('1b5b3c'), 'tracked plain click remains remote');
+  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'tracked plain address');
+  assert.deepEqual(await measure(1, 'Meta'), one('https://example.test/osc'), 'tracked OSC 8 link');
+  const quiet = { opens: [], hex: '' };
+  const localPress = async (row, action) => {
+    await hover(row, 3);
+    await page.keyboard.down('Control');
+    await page.mouse.down();
+    await action();
+    await page.mouse.up();
+    await page.keyboard.up('Control');
+  };
+  assert.deepEqual(await measureGesture(() => localPress(0, async () => {
+    writeFileSync(update, 'status');
+    await until(async () => (await rows.first().innerText()).includes('status updated'), 'unrelated row updated');
+  })), one('https://example.test/plain'), 'updates on other rows leave the gesture intact');
+  assert.deepEqual(await measureGesture(() => localPress(0, async () => {
+    await page.mouse.move(...await point(0, 12));
+  })), quiet, 'drag within the same link');
+  assert.deepEqual(await measureGesture(() => localPress(0, async () => {
+    await page.mouse.move(2, 2);
+  })), quiet, 'release outside the terminal');
+  assert.deepEqual(await measureGesture(() => localPress(0, async () => {
+    await page.keyboard.up('Control');
+    await page.keyboard.down('Control');
+  })), quiet, 'modifier released before mouseup');
+  assert.deepEqual(await measureGesture(() => localPress(0, async () => {
+    await page.locator('.xterm-screen').dispatchEvent('pointercancel', { bubbles: true });
+  })), quiet, 'pointer cancellation');
+  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'fresh press after cancellation');
+  const addedModifier = await measureGesture(async () => {
+    await hover(0, 3);
+    await page.mouse.down();
+    await page.keyboard.down('Control');
+    await page.mouse.up();
+    await page.keyboard.up('Control');
+  });
+  assert.deepEqual(addedModifier.opens, [], 'modifier added after a remote press');
+  assert.match(addedModifier.hex, /^1b5b3c/);
+  assert.deepEqual(await measureGesture(() => localPress(1, async () => {
+    writeFileSync(update, 'repaint');
+    await until(async () => (await rows.first().innerText()).includes('repainted row'), 'link overwritten during press');
+  })), quiet, 'link overwritten during press');
+  const disabledTracking = await measureGesture(async () => {
+    await hover(0, 3);
+    await page.mouse.down();
+    writeFileSync(update, 'untrack');
+    await until(async () => (await rows.first().innerText()).includes('UNTRACKED'), 'mouse mode disabled');
+    await page.keyboard.down('Control');
+    await page.mouse.up();
+    await page.keyboard.up('Control');
+  });
+  assert.deepEqual(disabledTracking.opens, [], 'a remote press stays remote after tracking is disabled');
+  assert.match(disabledTracking.hex, /^1b5b3c/);
+  assert.deepEqual(await measure(0, 'Control'), one('https://example.test/plain'), 'fresh press after disabling tracking');
+  console.log('terminal link gesture checks passed');
+} finally {
+  await stack?.close();
+  rmSync(work, { recursive: true, force: true });
+}

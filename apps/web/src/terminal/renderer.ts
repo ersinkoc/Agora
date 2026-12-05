@@ -5,7 +5,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { Terminal } from '@xterm/xterm';
+import { Terminal, type IBufferRange } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { terminalTheme } from './palette';
 import { terminalFontFamily } from './fonts';
@@ -13,7 +13,7 @@ import { type TerminalPrefs, terminalPrefs, terminalSize } from './prefs';
 import { clipboardOffer } from './clipboard';
 import { PasteGate, type PasteConfirm } from './paste';
 import { KeyboardProtocols, registerKeyboardProtocols, shortcut, terminalKey } from './keys';
-import { openLink } from './links';
+import { openLink, safeLink } from './links';
 import { searchDecorations, toHex } from './searchColours';
 import { followMouseEncoding } from './mouse';
 import { TouchScroll, Wheel, type WheelAction } from './wheel';
@@ -91,6 +91,17 @@ function searchColors() {
 }
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
+interface HoveredLink {
+  uri: string;
+  range: IBufferRange;
+  viewportY: number;
+  buffer: 'normal' | 'alternate';
+}
+
+function linkModifier(e: MouseEvent): boolean {
+  return (e.ctrlKey || e.metaKey) && !(MAC ? e.altKey : e.shiftKey);
+}
+
 export class XtermRenderer implements TerminalRenderer {
   private term: Terminal;
   private fitAddon = new FitAddon();
@@ -110,6 +121,8 @@ export class XtermRenderer implements TerminalRenderer {
   private scrollCb: ((atBottom: boolean) => void) | undefined;
   private lastAtBottom = true;
   private hoverCb: ((url: string | undefined) => void) | undefined;
+  private hoveredLink: HoveredLink | undefined;
+  private untrackedLinkPress = false;
 
   constructor() {
     const prefs = terminalPrefs();
@@ -134,7 +147,7 @@ export class XtermRenderer implements TerminalRenderer {
       macOptionClickForcesSelection: true,
       screenReaderMode: false,
       allowProposedApi: true,
-      linkHandler: { activate: (e, uri) => { if (e.ctrlKey || e.metaKey) openLink(uri); }, hover: (_e, uri) => this.hoverCb?.(uri), leave: () => this.hoverCb?.(undefined), allowNonHttpProtocols: false },
+      linkHandler: { activate: this.activateLink, hover: this.hoverLink, leave: this.leaveLink, allowNonHttpProtocols: false },
       theme: theme(),
     });
     this.term.loadAddon(this.fitAddon);
@@ -142,7 +155,7 @@ export class XtermRenderer implements TerminalRenderer {
     // Full-width and emoji characters take two cells, as they do on the node's screen (xterm's default width table is older).
     this.term.loadAddon(new Unicode11Addon());
     this.term.unicode.activeVersion = '11';
-    this.term.loadAddon(new WebLinksAddon((e, uri) => { if (e.ctrlKey || e.metaKey) openLink(uri); }, { hover: (_e, uri) => this.hoverCb?.(uri), leave: () => this.hoverCb?.(undefined) }));
+    this.term.loadAddon(new WebLinksAddon(this.activateLink, { hover: this.hoverLink, leave: this.leaveLink }));
     this.term.attachCustomKeyEventHandler((e) => this.onKey(e));
     this.term.onSelectionChange(() => { if (this.copyOnSelect && this.term.hasSelection()) void this.copy(); });
     this.term.onScroll(() => this.scrollState());
@@ -157,6 +170,97 @@ export class XtermRenderer implements TerminalRenderer {
     p.registerOscHandler(52, (data) => { const text = clipboardOffer(data); if (text !== undefined) this.clipboardCb?.(text); return true; });
     // A theme change repaints the terminal; the tokens have changed by the time the event fires.
     window.addEventListener('agora-theme', this.repaint);
+  }
+
+  private activateLink = (e: MouseEvent, uri: string) => {
+    if (this.untrackedLinkPress && e.button === 0 && linkModifier(e) && this.term.modes.mouseTrackingMode === 'none') {
+      this.untrackedLinkPress = false;
+      openLink(uri);
+    }
+  };
+
+  // Both of xterm's providers give us an inclusive, one-based buffer range.
+  private hoverLink = (_e: MouseEvent, uri: string, range: IBufferRange) => {
+    const { type, viewportY } = this.term.buffer.active;
+    this.hoveredLink = { uri, range, viewportY, buffer: type };
+    this.hoverCb?.(uri);
+  };
+
+  private leaveLink = () => {
+    this.hoveredLink = undefined;
+    this.hoverCb?.(undefined);
+  };
+
+  private hitsLink(e: MouseEvent, screen: Element, link: HoveredLink): boolean {
+    if (this.hoveredLink !== link) return false;
+    const { type, viewportY } = this.term.buffer.active;
+    if (type !== link.buffer || viewportY !== link.viewportY) return false;
+    const bounds = screen.getBoundingClientRect();
+    const dx = e.clientX - bounds.left, dy = e.clientY - bounds.top;
+    if (dx < 0 || dy < 0 || dx >= bounds.width || dy >= bounds.height) return false;
+    const { cols, rows } = this.term;
+    const x = Math.floor(dx * cols / bounds.width) + 1;
+    const y = Math.floor(dy * rows / bounds.height) + viewportY + 1;
+    const cell = y * cols + x;
+    const { start, end } = link.range;
+    return cell >= start.y * cols + start.x && cell <= end.y * cols + end.x;
+  }
+
+  private bindLinkPress(el: HTMLElement, screen: Element, signal: AbortSignal): void {
+    const doc = el.ownerDocument;
+    let press: AbortController | undefined;
+    signal.addEventListener('abort', () => press?.abort(), { once: true });
+    el.addEventListener('mousedown', (down) => {
+      this.untrackedLinkPress = false;
+      if (down.button !== 0 || down.buttons !== 1) return;
+      press?.abort();
+      if (!linkModifier(down) || !screen.contains(down.target as Node)) return;
+      if (this.term.modes.mouseTrackingMode === 'none') {
+        this.untrackedLinkPress = true;
+        return;
+      }
+      const link = this.hoveredLink;
+      if (!link || !this.hitsLink(down, screen, link) || !safeLink(link.uri)) return;
+
+      // Once the viewer owns the press, xterm must receive neither half, even if the opening is cancelled.
+      down.preventDefault();
+      down.stopImmediatePropagation();
+      press = new AbortController();
+      const captured = press;
+      const options = { capture: true, signal: captured.signal };
+      let cancelled = false;
+      const cancel = () => { cancelled = true; };
+      const rendered = this.term.onRender(({ start, end }) => {
+        const first = link.viewportY + start + 1;
+        const last = link.viewportY + end + 1;
+        if (first <= link.range.end.y && last >= link.range.start.y) cancel();
+      });
+      const scrolled = this.term.onScroll(cancel);
+      captured.signal.addEventListener('abort', () => {
+        rendered.dispose();
+        scrolled.dispose();
+        press = undefined;
+      });
+      doc.addEventListener('mousemove', (move) => {
+        if (!(move.buttons & 1)) { captured.abort(); return; }
+        if (el.contains(move.target as Node)) move.stopImmediatePropagation();
+        if (Math.hypot(move.clientX - down.clientX, move.clientY - down.clientY) > 4) cancel();
+      }, options);
+      doc.addEventListener('mouseup', (up) => {
+        if (up.button !== 0) return;
+        captured.abort();
+        if (!el.contains(up.target as Node)) return;
+        up.preventDefault();
+        up.stopImmediatePropagation();
+        if (!cancelled && linkModifier(up) && this.hitsLink(up, screen, link)) openLink(link.uri);
+      }, options);
+      doc.addEventListener('keyup', (e) => {
+        if (!e.ctrlKey && !e.metaKey) cancel();
+      }, options);
+      doc.addEventListener('pointercancel', () => captured.abort(), options);
+      doc.defaultView?.addEventListener('blur', () => captured.abort(), { signal: captured.signal });
+      this.term.focus();
+    }, { capture: true, signal });
   }
 
   private async copy(): Promise<boolean> {
@@ -277,6 +381,8 @@ export class XtermRenderer implements TerminalRenderer {
     this.term.open(el);
     this.useGpu(this.gpu);
     const signal = this.listeners.signal;
+    const screen = this.term.element?.querySelector('.xterm-screen');
+    if (screen) this.bindLinkPress(el, screen, signal);
     // xterm handles paste on both its textarea and its outer element (including the native menu and Linux middle click). Capture
     // them at the host before either handler runs, through the same cleaning and confirmation as the touch key bar.
     el.addEventListener('paste', (e) => {
