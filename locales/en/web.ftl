@@ -3261,6 +3261,8 @@ office-offline-agents = { $count ->
     [one] Offline · one agent
    *[other] Offline · { $count } agents
 }
+# t-2536: an offline machine's agent, with the state it was last reported in (it may have changed since).
+office-last-known = Last known: { $state }
 office-on-break = on a break in the garden
 office-asks-run = wants to run a command
 office-asks-edit = wants to change a file

@@ -215,6 +215,8 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   };
   // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break.
   const agentNow = agent && building?.online ? doingNow(agent, 160) : undefined;
+  // An offline machine's agents keep the state they were last reported in, said as such: it may have changed since.
+  const lastKnown = (entry: OfficeAgent) => t('office-last-known', { state: t(`state-${entry.state}`) });
   // An offline machine's picture is as old as the last time the hub heard from it.
   const lastSeen = (entry: OfficeBuilding) => !entry.online && entry.lastSeenMs ? t('machine-last-seen', { when: agoShort(entry.lastSeenMs, now) }) : undefined;
 
@@ -385,10 +387,10 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   const state = building.online ? entry.state : 'unknown';
                   const what = building.online ? doing(entry) : undefined;
                   return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state}
-                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what])} hidden
+                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
                     <Mark state={state} />
-                    <span>{visible(entry.name)}<small>{t(`state-${state}`)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                    <span>{visible(entry.name)}<small>{building.online ? t(`state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                   </button>;
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
@@ -549,7 +551,8 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
-                  {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p> : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>}</p>}
+                  {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
+                    : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
                   <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
                   {tile && <dl className="office-agent-details">
                     {tile.workspace && <div><dt>{t('office-agent-workspace')}</dt><dd dir="auto">{visible(tile.workspace)}</dd></div>}
@@ -580,7 +583,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   {floor.agents.map((entry) => <li key={entry.id}>
                     <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
                       <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />
-                      <span>{visible(entry.name)}</span>
+                      <span>{visible(entry.name)}{!building.online && <small>{lastKnown(entry)}</small>}</span>
                       <StateBadge state={building.online ? entry.state : 'unknown'} />
                     </button>
                   </li>)}

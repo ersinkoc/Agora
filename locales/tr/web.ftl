@@ -3144,6 +3144,8 @@ office-offline-agents = { $count ->
     [one] Çevrimdışı · bir ajan
    *[other] Çevrimdışı · { $count } ajan
 }
+# t-2536: an offline machine's agent, with the state it was last reported in (it may have changed since).
+office-last-known = Son bilinen: { $state }
 office-on-break = bahçede mola veriyor
 office-asks-run = bir komut çalıştırmak istiyor
 office-asks-edit = bir dosyayı değiştirmek istiyor
