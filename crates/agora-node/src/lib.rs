@@ -54,6 +54,7 @@ pub mod pairing_client;
 pub mod preview;
 pub mod preview_relay;
 pub mod quota_groups;
+pub mod quota_routes;
 pub mod release;
 pub mod runner_folders;
 pub mod sandbox;
