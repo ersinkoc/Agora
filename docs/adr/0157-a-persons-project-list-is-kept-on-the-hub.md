@@ -48,6 +48,9 @@ names with one more `UserSettings` key and no new message.
    by a device the machine trusts) and writes the entry; nothing on the machine changes and no agent starts. Removing writes the mark;
    it never deletes files, never stops an agent and never changes a board. An agent that needs you is shown whatever the list says.
    A project an agent runs in that is not on the list still shows, under "Other agents".
+   *Clarification of the approved flow (2026-12-05, t-2306):* "not on the list" means a project the person removed (it has a removal
+   mark). A project an agent runs in that the person never added or removed is shown as a project row of its own, as the proposal's
+   screens show; only a removed project's agents are listed under "Other agents" until they end.
 5. **Scope.** Only the person's own windows read the value. The hub does not read it, gives it to no agent, and the terminal client
    keeps its own lists. A viewer (ADR-0106) may keep a list too, of the projects they were given; they get no start button from it.
 6. **Older hubs** refuse the key (`protocol.invalid_message`, `field: key`): the window keeps the list in the browser (the same JSON
