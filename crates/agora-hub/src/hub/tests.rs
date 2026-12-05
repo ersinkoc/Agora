@@ -1031,12 +1031,12 @@ mod hub_tests {
                     &mut inner,
                     Delivered {
                         pos: 1,
-                        event: Event {
+                        event: Arc::new(Event {
                             producer_id: "n".into(),
                             seq: 1,
                             at_ms: 1,
                             body: None,
-                        },
+                        }),
                     },
                 );
             }))
@@ -1073,12 +1073,12 @@ mod hub_tests {
                 &mut inner,
                 Delivered {
                     pos: 1,
-                    event: Event {
+                    event: Arc::new(Event {
                         producer_id: "n".into(),
                         seq: 1,
                         at_ms: 1,
                         body: None,
-                    },
+                    }),
                 },
             );
             inner.subs_dropped
@@ -1840,7 +1840,7 @@ mod hub_tests {
             .iter()
             .skip(before)
             .filter_map(decode)
-            .map(|d| d.event)
+            .map(|d| Arc::unwrap_or_clone(d.event))
             .collect();
         assert!(added
             .iter()
@@ -5025,7 +5025,7 @@ mod hub_tests {
             .unwrap()
             .iter()
             .filter_map(decode)
-            .filter_map(|d| match d.event.body {
+            .filter_map(|d| match &d.event.body {
                 Some(Body::NodeLink(l)) if l.node_id == node => {
                     Some((l.up, l.reason, l.generation))
                 }
@@ -5058,7 +5058,7 @@ mod hub_tests {
         assert_eq!(view.nodes["n1"].last_event_ms, 5);
         assert!(!View::rebuild(hub.store()).unwrap().0.nodes["n1"].online);
         let live: Vec<_> = std::iter::from_fn(|| sub.live.try_recv().ok())
-            .filter_map(|d| match d.event.body {
+            .filter_map(|d| match &d.event.body {
                 Some(Body::NodeLink(l)) => Some((l.up, l.reason, l.generation)),
                 Some(Body::NodeOffline(_)) => Some((false, -1, 0)),
                 _ => None,

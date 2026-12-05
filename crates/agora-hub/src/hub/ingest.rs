@@ -100,7 +100,13 @@ impl Hub {
                         self.remember_task_notice_parent(verified);
                     }
                 }
-                Self::publish(g, Delivered { pos, event });
+                Self::publish(
+                    g,
+                    Delivered {
+                        pos,
+                        event: Arc::new(event),
+                    },
+                );
                 if let Some((who, action, node, outcome, at_ms)) = audit {
                     let _ = crate::audit::Audit::new(self.store())
                         .record(at_ms, &who, &action, &node, &outcome);
@@ -574,7 +580,13 @@ impl Hub {
                 .append(RESERVED_HUB_ID, seq, now_ms, &event.encode_to_vec())?
         {
             g.hub_seq = seq;
-            Self::publish(g, Delivered { pos, event });
+            Self::publish(
+                g,
+                Delivered {
+                    pos,
+                    event: Arc::new(event),
+                },
+            );
             return Ok(true);
         }
         Ok(false)

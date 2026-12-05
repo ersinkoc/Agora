@@ -159,7 +159,39 @@ The decoded repeat with five windows per process also lost all 50. These runs pl
 
 The hub's per-subscriber channel holds 1,024 events and drops the subscriber when its queue fills. It has a count limit.
 Consecutive groups of 1,024 offered events encoded to 89,290–95,579 bytes in this fixture, including their input frame envelopes.
-That range describes the input wire size. The channel holds cloned event objects, and its heap use depends on their contents.
+That range describes the input wire size. Since t-2887 (below) the channel holds a shared reference to the one event the hub
+keeps, not a copy per subscriber.
+
+### Legacy board refresh and per-subscriber copies (t-2887, 2026-12-06)
+
+The [t-803 fixture](#hub-delivery-during-local-board-churn-t-803-2026-12-04) (`legacy_local_board_refresh`, ignored, in
+`crates/agora-hub/src/server/client/legacy_refresh_measure.rs`) ran in process on gmktec (AMD Ryzen 7 PRO 6850H, 16 threads),
+release build, with 50 windows and 10 ms batches. Hub CPU is the `board-hub` thread's CPU time from `/proc` between `PERF_START` and
+`PERF_END`; that thread also serves the windows. Peak RSS is the fixture process's peak. Before is `29d350604`, after is the same tree
+with the change. The 2,000-card rows are two alternating runs each.
+
+| Cards, offered rate | Windows | Applied events/s before → after | Hub CPU before → after | Peak RSS before → after |
+| --- | --- | ---: | ---: | ---: |
+| 2,000, 5,000/s | Legacy | 4,902 / 4,882 → 4,988 / 4,990 | 10.61 / 10.89 s → 5.62 / 5.63 s | — |
+| 2,000, 5,000/s | Modern | 4,995 / 4,999 → 4,999 / 4,999 | 6.08 / 6.16 s → 3.92 / 3.94 s | — |
+| 4,095, 5,200/s | Legacy | 4,750 → 5,072 | 12.58 s → 6.64 s | 360.4 → 151.4 MiB |
+| 4,095, 5,200/s | Modern | 5,199 → 5,197 | 6.35 s → 4.01 s | 150.3 → 125.3 MiB |
+
+No run dropped a window, and every window reached the modern reference's final board. A legacy window still gets about one
+replacement snapshot a second while cards are removed (14.7 per window in a 15 s run). Its worst p95 catch-up delay was
+1.06 s before and 1.02 s after. Its bytes did not change (7.4 MB per window).
+
+Three costs were removed. Counters in a scratch build showed where the CPU went:
+
+- **The fan-out copied each event per subscriber, under the hub's lock.** The hub now offers one shared event (`Delivered.event` is
+  an `Arc`), and a window encodes it by reference (`positioned_payload`) instead of copying it into the message.
+- **Every legacy window copied keys for every board event** to track the cards it was shown (1.8 s of hub time per run). It now
+  looks them up by reference, and a refresh keeps them in place.
+- **Every legacy window built its own refresh** after a removal, about 1.3 ms each for 2,000 cards and 50 times per removal. The hub
+  now keeps the refresh one unscoped legacy window built (`LegacyRefresh`). Every other window like it that has not read past that
+  position sends the same refresh. A refresh for an adopted card is still built from the hub's view, which holds the adopting
+  event. The hub keeps one such refresh until a newer one replaces it: one snapshot frame (at most the 1 MiB payload cap), the
+  events after it, and its card keys.
 
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 

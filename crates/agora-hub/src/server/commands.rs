@@ -1022,7 +1022,7 @@ where
     let shown =
         crate::scope::redact_account(shown.as_ref().unwrap_or(&d.event), owner_window).or(shown);
     match shown {
-        Some(event) => send_positioned(conn, &crate::hub::Delivered { pos: d.pos, event }).await,
+        Some(event) => send_event_at(conn, d.pos, &event).await,
         None => send_positioned(conn, d).await,
     }
 }
@@ -1063,17 +1063,44 @@ pub(super) async fn send_positioned<S>(
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let p = v1::PositionedEvent {
-        pos: d.pos,
-        event: Some(d.event.clone()),
-    };
+    send_event_at(conn, d.pos, &d.event).await
+}
+
+/// [`send_positioned`] for an event this window holds by reference.
+pub(super) async fn send_event_at<S>(
+    conn: &mut Conn<S>,
+    pos: u64,
+    event: &v1::Event,
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
     conn.send(&frame(
         STREAM_EVENTS,
         kinds::POSITIONED_EVENT,
-        p.encode_to_vec(),
+        positioned_payload(pos, event),
     ))
     .await?;
     Ok(())
+}
+
+/// The bytes of `PositionedEvent { pos, event }`, encoded from a reference: every window sends the hub's one copy of an event, and
+/// none copies it to build the message (t-2887).
+pub(super) fn positioned_payload(pos: u64, event: &v1::Event) -> Vec<u8> {
+    use prost::encoding::{encoded_len_varint, key_len, message, uint64};
+    let event_len = event.encoded_len();
+    let mut buf = Vec::with_capacity(
+        uint64::encoded_len(1, &pos)
+            + key_len(2)
+            + encoded_len_varint(event_len as u64)
+            + event_len,
+    );
+    // As the derived encoder does: a proto3 scalar at its default is left out, a set message field is always written.
+    if pos != 0 {
+        uint64::encode(1, &pos, &mut buf);
+    }
+    message::encode(2, event, &mut buf);
+    buf
 }
 
 /// ADR-0086 step 2: what only the owner's full window gets of the stream: the hub record, which names internal addresses, and (ADR-0086

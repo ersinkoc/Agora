@@ -1,6 +1,7 @@
 //! Serving a client's connection: authentication, the welcome, snapshots, and the client's loop.
 
 use super::*;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Decides whether a bearer token is a signed-in user.
 pub trait ClientAuth {
@@ -730,21 +731,39 @@ fn fit_legacy_local_tasks(
 ) {
     for ((writer, project), board) in view.local_boards.iter() {
         for row in board.tasks.values() {
-            let change = legacy_local_task(writer, project, row);
+            // Built once and moved: the card goes either into the snapshot or into the event after it (t-2887).
+            let v1::TaskChanged {
+                task_id,
+                project_id,
+                title,
+                claimed_by_agent_id,
+                done,
+                ..
+            } = legacy_local_task(writer, project, row);
             let task = v1::TaskSnapshot {
-                task_id: change.task_id.clone(),
-                project_id: change.project_id.clone(),
-                title: change.title.clone(),
-                claimed_by_agent_id: change.claimed_by_agent_id.clone(),
-                done: change.done,
+                task_id,
+                project_id,
+                title,
+                claimed_by_agent_id,
+                done,
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
             if size <= MAX_INLINE_ITEM && size <= *remaining {
                 *remaining -= size;
                 snapshot.tasks.push(task);
-            } else if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
-                overflow.push(event);
+            } else {
+                let change = v1::TaskChanged {
+                    task_id: task.task_id,
+                    project_id: task.project_id,
+                    title: task.title,
+                    claimed_by_agent_id: task.claimed_by_agent_id,
+                    done: task.done,
+                    owner_redacted: false,
+                };
+                if let Some(event) = fitted_event(pos, v1::event::Body::TaskChanged(change)) {
+                    overflow.push(event);
+                }
             }
         }
     }
@@ -752,23 +771,57 @@ fn fit_legacy_local_tasks(
 
 #[derive(Default)]
 struct LegacyTasks {
-    review: std::collections::BTreeSet<(String, String, String)>,
-    raw: std::collections::BTreeMap<String, String>,
+    /// The local board cards this window was shown: writer, then project, then task. Nested so that a card the window already holds
+    /// is found by reference, with no copy of its keys (t-2887: every legacy window looks up every board event).
+    review: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    raw: BTreeMap<String, String>,
 }
 
 impl LegacyTasks {
+    /// The cards of `view`, kept in place: a refresh copies only the keys of cards this window did not hold yet (t-2887).
     fn reset_review(&mut self, view: &View) {
-        self.review = view
-            .shown()
-            .local_boards
-            .iter()
-            .flat_map(|((writer, project), board)| {
-                board
-                    .tasks
-                    .keys()
-                    .map(move |task| (writer.clone(), project.clone(), task.clone()))
-            })
-            .collect();
+        let shown = view.shown();
+        let boards = &shown.local_boards;
+        self.review.retain(|writer, projects| {
+            projects.retain(|project, tasks| {
+                let Some(board) = boards.get(&(writer.clone(), project.clone())) else {
+                    return false;
+                };
+                tasks.retain(|task| board.tasks.contains_key(task));
+                true
+            });
+            !projects.is_empty()
+        });
+        for ((writer, project), board) in boards.iter() {
+            for task in board.tasks.keys() {
+                self.shown_card(writer, project, task);
+            }
+        }
+    }
+
+    /// What `refresh` shows, kept in place as [`Self::reset_review`] keeps it.
+    fn follow(&mut self, refresh: &crate::hub::LegacyRefresh) {
+        self.review.retain(|writer, projects| {
+            let Some(shown) = refresh.cards.get(writer) else {
+                return false;
+            };
+            projects.retain(|project, tasks| {
+                let Some(shown) = shown.get(project) else {
+                    return false;
+                };
+                tasks.retain(|task| shown.contains(task));
+                true
+            });
+            !projects.is_empty()
+        });
+        for (writer, projects) in &refresh.cards {
+            for (project, tasks) in projects {
+                for task in tasks {
+                    self.shown_card(writer, project, task);
+                }
+            }
+        }
+        self.raw.clone_from(&refresh.raw);
     }
 
     /// True when a card that was shown to this window just disappeared.
@@ -777,27 +830,51 @@ impl LegacyTasks {
         let Some(v1::event::Body::LocalTaskBoardChanged(change)) = &event.body else {
             return false;
         };
-        let writer = &event.producer_id;
+        let writer = event.producer_id.as_str();
         let project = agora_core::fold_project_id(&change.project_id);
         if change.state() == v1::LocalTaskBoardState::Promoted {
-            let before = self.review.len();
-            self.review
-                .retain(|(node, p, _)| node != writer || p != project.as_ref());
-            return self.review.len() != before;
+            return self
+                .review
+                .get_mut(writer)
+                .and_then(|projects| projects.remove(project.as_ref()))
+                .is_some_and(|tasks| !tasks.is_empty());
         }
         match &change.task {
             Some(Task::Upsert(row)) => {
-                self.review
-                    .insert((writer.clone(), project.into_owned(), row.task_id.clone()));
+                self.shown_card(writer, &project, &row.task_id);
                 false
             }
-            Some(Task::RemoveTaskId(task)) => {
-                self.review
-                    .remove(&(writer.clone(), project.into_owned(), task.clone()))
-            }
+            Some(Task::RemoveTaskId(task)) => self
+                .review
+                .get_mut(writer)
+                .and_then(|projects| projects.get_mut(project.as_ref()))
+                .is_some_and(|tasks| tasks.remove(task.as_str())),
             None => false,
         }
     }
+
+    /// Records a card as shown, copying its keys only when it is new to this window.
+    fn shown_card(&mut self, writer: &str, project: &str, task: &str) {
+        let Some(projects) = self.review.get_mut(writer) else {
+            let tasks = BTreeSet::from([task.to_owned()]);
+            self.review.insert(
+                writer.to_owned(),
+                BTreeMap::from([(project.to_owned(), tasks)]),
+            );
+            return;
+        };
+        match projects.get_mut(project) {
+            Some(tasks) => {
+                if !tasks.contains(task) {
+                    tasks.insert(task.to_owned());
+                }
+            }
+            None => {
+                projects.insert(project.to_owned(), BTreeSet::from([task.to_owned()]));
+            }
+        }
+    }
+
     fn reset_raw(&mut self, view: &View, snapshot: &v1::Snapshot, overflow: &[v1::Event]) {
         let in_snapshot = snapshot
             .tasks
@@ -810,16 +887,22 @@ impl LegacyTasks {
                 Some(v1::event::Body::TaskChanged(row)) => Some((&row.project_id, &row.task_id)),
                 _ => None,
             });
+        // One key buffer for the lookups: most rows of a legacy window are local board cards the hub's task list does not hold
+        // (t-2887).
+        let mut key = String::new();
         self.raw = in_snapshot
             .chain(after_snapshot)
             .filter_map(|(project, task)| {
-                let key = format!("{project}/{task}");
+                key.clear();
+                key.push_str(project);
+                key.push('/');
+                key.push_str(task);
                 let row = view.tasks.get(&key)?;
                 if row.done {
                     return None;
                 }
                 let writer = row.legacy_writer.clone()?;
-                Some((key, writer))
+                Some((key.clone(), writer))
             })
             .collect();
     }
@@ -887,26 +970,40 @@ where
     let cut = scope.as_ref().map(|scope| scope.filter_view(view));
     let owner = current.role == crate::users::Role::Owner;
     let scoped_view = cut.as_ref().unwrap_or(view);
-    if !local_review_boards {
-        legacy_tasks.reset_review(scoped_view);
-    }
-    let (body, overflow) = fitted_window_snapshot(
+    let (snapshot, after) = window_snapshot(
         scoped_view,
         pos,
         owner || scope.is_some(),
         hub_local,
         local_review_boards,
+        owner && scope.is_none(),
+        legacy_tasks,
     );
-    legacy_tasks.reset_raw(scoped_view, &body, &overflow);
-    conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, body.encode_to_vec()))
-        .await?;
-    // G020: what did not fit follows at the snapshot's position, from the same view.
-    for event in overflow {
-        send_positioned(conn, &crate::hub::Delivered { pos, event }).await?;
+    send_snapshot(conn, pos, snapshot, &after).await?;
+    Ok(scope)
+}
+
+/// The encoded snapshot of `view` (the window's own view, cut to its scope) and the events that follow it at `pos`, in order; resets
+/// what `legacy_tasks` knows of the window to what they show.
+fn window_snapshot(
+    view: &View,
+    pos: u64,
+    owner: bool,
+    hub_local: Option<&str>,
+    local_review_boards: bool,
+    handoffs: bool,
+    legacy_tasks: &mut LegacyTasks,
+) -> (Vec<u8>, Vec<v1::Event>) {
+    if !local_review_boards {
+        legacy_tasks.reset_review(view);
     }
-    if owner && scope.is_none() && !view.handoff_deliveries.is_empty() {
+    // G020: what did not fit follows at the snapshot's position, from the same view.
+    let (body, mut after) =
+        fitted_window_snapshot(view, pos, owner, hub_local, local_review_boards);
+    legacy_tasks.reset_raw(view, &body, &after);
+    if handoffs && !view.handoff_deliveries.is_empty() {
         // Active reservations must stay reachable even when the base snapshot fills the frame.
-        let included: std::collections::BTreeSet<_> = body
+        let included: BTreeSet<_> = body
             .task_handoff_deliveries
             .iter()
             .map(|status| status.delivery_id.as_str())
@@ -920,27 +1017,61 @@ where
             })
             .collect();
         overflow.sort_unstable_by_key(|(seq, _)| *seq);
-        for (seq, status) in overflow {
-            send_positioned(
-                conn,
-                &crate::hub::Delivered {
-                    pos,
-                    event: v1::Event {
-                        producer_id: crate::ca::RESERVED_HUB_ID.into(),
-                        seq: *seq,
-                        at_ms: status.changed_at_ms,
-                        body: Some(v1::event::Body::TaskHandoffDeliveryChanged(status.clone())),
-                    },
-                },
-            )
-            .await?;
-        }
+        after.extend(overflow.into_iter().map(|(seq, status)| v1::Event {
+            producer_id: crate::ca::RESERVED_HUB_ID.into(),
+            seq: *seq,
+            at_ms: status.changed_at_ms,
+            body: Some(v1::event::Body::TaskHandoffDeliveryChanged(status.clone())),
+        }));
     }
     // ADR-0090: snapshots are followed by the last replacement-style session events in scope.
-    for event in scoped_view.session_replay() {
-        send_positioned(conn, &crate::hub::Delivered { pos, event }).await?;
+    after.extend(view.session_replay());
+    (body.encode_to_vec(), after)
+}
+
+async fn send_snapshot<S>(
+    conn: &mut Conn<S>,
+    pos: u64,
+    snapshot: Vec<u8>,
+    after: &[v1::Event],
+) -> Result<(), ServeError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    conn.send(&frame(STREAM_EVENTS, kinds::SNAPSHOT, snapshot))
+        .await?;
+    for event in after {
+        send_event_at(conn, pos, event).await?;
     }
-    Ok(scope)
+    Ok(())
+}
+
+/// t-2887: the refresh of an unscoped legacy window at `pos`, as every such window like it gets it ([`crate::hub::LegacyRefresh`]).
+fn legacy_refresh(
+    view: &View,
+    pos: u64,
+    owner: bool,
+    hub_local: Option<String>,
+) -> crate::hub::LegacyRefresh {
+    let mut tasks = LegacyTasks::default();
+    let (snapshot, after) = window_snapshot(
+        view,
+        pos,
+        owner,
+        hub_local.as_deref(),
+        false,
+        owner,
+        &mut tasks,
+    );
+    crate::hub::LegacyRefresh {
+        pos,
+        owner,
+        hub_local,
+        snapshot,
+        after,
+        cards: tasks.review,
+        raw: tasks.raw,
+    }
 }
 
 async fn send_window_event<S>(
@@ -968,14 +1099,7 @@ where
                 if let Some(event) =
                     fitted_event(delivered.pos, v1::event::Body::TaskChanged(change))
                 {
-                    send_positioned(
-                        conn,
-                        &crate::hub::Delivered {
-                            pos: delivered.pos,
-                            event,
-                        },
-                    )
-                    .await?;
+                    send_event_at(conn, delivered.pos, &event).await?;
                 }
             }
             return Ok(());
@@ -1331,7 +1455,10 @@ where
                                 let Some(event) = s.project_board_event(&d.event) else {
                                     continue;
                                 };
-                                projected = crate::hub::Delivered { pos: d.pos, event };
+                                projected = crate::hub::Delivered {
+                                    pos: d.pos,
+                                    event: std::sync::Arc::new(event),
+                                };
                                 &projected
                             }
                             _ => &d,
@@ -1387,21 +1514,51 @@ where
             if access().as_ref() != Some(&current) {
                 return Err(ServeError::Refused);
             }
-            let (view, pos) = hub.view();
-            let view = with_live_standbys(view, hub);
             let hub_local = (owner && !restricted)
                 .then(|| hub.local_mark_for(None).0)
                 .flatten();
-            scope = send_window_snapshot(
-                &mut conn,
-                &current,
-                &view,
-                pos,
-                hub_local.as_deref(),
-                &sub,
-                &mut legacy_tasks,
-            )
-            .await?;
+            let pos = if !sub.local_review_boards && !restricted {
+                // t-2887: a removal refreshes every legacy window within the same second: one builds the refresh, the others that
+                // have not read past it send the same. An adoption is refreshed from the hub's view, which holds the adopting event
+                // this window has not read yet.
+                let kept = (!pending_adoption)
+                    .then(|| hub.legacy_refresh(last_pos, owner, hub_local.as_deref()))
+                    .flatten();
+                let refresh = match kept {
+                    Some(refresh) => refresh,
+                    None => {
+                        let (view, pos) = hub.view();
+                        let view = with_live_standbys(view, hub);
+                        let refresh = Arc::new(legacy_refresh(&view, pos, owner, hub_local));
+                        hub.keep_legacy_refresh(Arc::clone(&refresh));
+                        refresh
+                    }
+                };
+                legacy_tasks.follow(&refresh);
+                send_snapshot(
+                    &mut conn,
+                    refresh.pos,
+                    refresh.snapshot.clone(),
+                    &refresh.after,
+                )
+                .await?;
+                scope = None;
+                refresh.pos
+            } else {
+                let (view, pos) = hub.view();
+                let view = with_live_standbys(view, hub);
+                scope = send_window_snapshot(
+                    &mut conn,
+                    &current,
+                    &view,
+                    pos,
+                    hub_local.as_deref(),
+                    &sub,
+                    &mut legacy_tasks,
+                )
+                .await?;
+                pos
+            };
             last_pos = pos;
             snapshot_pos = pos;
             pending_adoption = false;
@@ -1419,14 +1576,7 @@ where
                     v1::PersonalNoticesChanged {},
                 )),
             };
-            send_positioned(
-                &mut conn,
-                &crate::hub::Delivered {
-                    pos: last_pos,
-                    event,
-                },
-            )
-            .await?;
+            send_event_at(&mut conn, last_pos, &event).await?;
         }
         // Watching the connection too: a client that went away ends this task.
         // A terminal frame from a node wakes this loop at once (input and output latency must not wait for the next tick).
@@ -1941,6 +2091,167 @@ mod local_board_snapshot_tests {
             [v1::Event { producer_id, body: Some(Body::TaskChanged(row)), .. }]
             if producer_id == crate::ca::RESERVED_HUB_ID && row.task_id == legacy.tasks[1].task_id
         ));
+    }
+
+    /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.
+    #[test]
+    fn a_kept_legacy_refresh_serves_only_windows_it_fits() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        assert!(hub.legacy_refresh(0, true, None).is_none());
+        let refresh = |pos, owner, hub_local: Option<&str>| {
+            Arc::new(crate::hub::LegacyRefresh {
+                pos,
+                owner,
+                hub_local: hub_local.map(str::to_owned),
+                ..Default::default()
+            })
+        };
+        hub.keep_legacy_refresh(refresh(10, true, Some("n1")));
+        let kept =
+            |after, owner, hub_local| hub.legacy_refresh(after, owner, hub_local).map(|r| r.pos);
+        assert_eq!(kept(10, true, Some("n1")), Some(10));
+        assert_eq!(kept(3, true, Some("n1")), Some(10));
+        assert_eq!(kept(11, true, Some("n1")), None, "the window read past it");
+        assert_eq!(kept(3, false, Some("n1")), None, "a member's window");
+        assert_eq!(kept(3, true, None), None, "another hub machine mark");
+        // An older build never replaces a newer one; a newer one does.
+        hub.keep_legacy_refresh(refresh(8, false, None));
+        assert_eq!(kept(3, true, Some("n1")), Some(10));
+        hub.keep_legacy_refresh(refresh(12, false, None));
+        assert_eq!(kept(3, false, None), Some(12));
+        assert_eq!(kept(3, true, Some("n1")), None);
+    }
+
+    /// t-2887: a legacy window that follows a kept refresh holds the same cards as one that built it from the view.
+    #[test]
+    fn following_a_kept_refresh_is_resetting_from_its_view() {
+        let mut view = View::default();
+        for (revision, (writer, task)) in (1..).zip([("a", "t-1"), ("a", "t-2"), ("b", "t-1")]) {
+            view.checkouts.insert(
+                writer.into(),
+                (writer.into(), "p".into(), "/project".into()),
+            );
+            view.apply(&v1::Event {
+                producer_id: writer.into(),
+                seq: revision,
+                body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision,
+                    task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                        task_id: task.into(),
+                        title: task.into(),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            });
+        }
+        let refresh = legacy_refresh(&view, 9, true, None);
+        let (snapshot, after) = fitted_window_snapshot(&view, 9, true, None, false);
+        assert_eq!(refresh.snapshot, snapshot.encode_to_vec());
+        assert_eq!(refresh.after, after);
+        let mut built = LegacyTasks::default();
+        built.reset_review(&view);
+        let mut followed = LegacyTasks::default();
+        followed.shown_card("c", "p", "gone");
+        followed.shown_card("a", "p", "t-9");
+        followed.follow(&refresh);
+        assert_eq!(followed.review, built.review);
+        assert_eq!(followed.review["a"]["p"].len(), 2);
+    }
+
+    /// t-2887: a window encodes the hub's shared event by reference, to the very bytes the derived encoder makes of a copy.
+    #[test]
+    fn a_positioned_event_encoded_by_reference_is_the_derived_encoding() {
+        let events = [
+            v1::Event::default(),
+            v1::Event {
+                producer_id: "writer".into(),
+                seq: 7,
+                at_ms: 1_700_000_000_000,
+                body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision: 3,
+                    task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                        task_id: "t-1".into(),
+                        title: "é".repeat(300),
+                        ..Default::default()
+                    })),
+                    ..Default::default()
+                })),
+            },
+        ];
+        for event in &events {
+            for pos in [0, 1, 127, 128, u64::MAX] {
+                let derived = v1::PositionedEvent {
+                    pos,
+                    event: Some(event.clone()),
+                }
+                .encode_to_vec();
+                assert_eq!(positioned_payload(pos, event), derived);
+            }
+        }
+    }
+
+    /// t-2887: a legacy window's shown cards, kept in place across a refresh, still say which removal it must refresh for.
+    #[test]
+    fn legacy_cards_are_followed_across_events_and_a_refresh() {
+        let board_event =
+            |writer: &str, revision, state: v1::LocalTaskBoardState, task| v1::Event {
+                producer_id: writer.into(),
+                seq: revision,
+                body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                    project_id: "p".into(),
+                    revision,
+                    state: state as i32,
+                    task,
+                })),
+                ..Default::default()
+            };
+        let upsert = |task: &str| {
+            Some(Task::Upsert(v1::LocalTaskBoardRow {
+                task_id: task.into(),
+                title: task.into(),
+                ..Default::default()
+            }))
+        };
+        let remove = |task: &str| Some(Task::RemoveTaskId(task.into()));
+        let open = v1::LocalTaskBoardState::Unspecified;
+        let view_of = |cards: &[(&str, &str)]| {
+            let mut view = View::default();
+            for (revision, (writer, task)) in (1..).zip(cards) {
+                view.checkouts.insert(
+                    (*writer).into(),
+                    ((*writer).into(), "p".into(), "/project".into()),
+                );
+                view.apply(&board_event(writer, revision, open, upsert(task)));
+            }
+            view
+        };
+
+        let mut legacy = LegacyTasks::default();
+        legacy.reset_review(&view_of(&[("a", "t-1"), ("a", "t-2"), ("b", "t-1")]));
+        assert!(legacy.observe(&board_event("a", 9, open, remove("t-1"))));
+        assert!(!legacy.observe(&board_event("a", 10, open, remove("t-1"))));
+        assert!(!legacy.observe(&board_event("c", 1, open, remove("t-1"))));
+        assert!(!legacy.observe(&board_event("a", 11, open, upsert("t-3"))));
+        assert!(!legacy.observe(&board_event("a", 12, open, upsert("t-3"))));
+        assert!(legacy.observe(&board_event("a", 13, open, remove("t-3"))));
+        let promoted = v1::LocalTaskBoardState::Promoted;
+        assert!(legacy.observe(&board_event("b", 9, promoted, None)));
+        assert!(!legacy.observe(&board_event("b", 10, promoted, None)));
+
+        // A refresh drops the cards the view no longer holds and adds the ones it holds again.
+        legacy.reset_review(&view_of(&[("a", "t-1"), ("b", "t-2")]));
+        assert!(!legacy.observe(&board_event("a", 14, open, remove("t-2"))));
+        assert!(legacy.observe(&board_event("a", 15, open, remove("t-1"))));
+        assert!(legacy.observe(&board_event("b", 11, open, remove("t-2"))));
+        assert!(legacy
+            .review
+            .values()
+            .flat_map(BTreeMap::values)
+            .all(BTreeSet::is_empty));
     }
 }
 

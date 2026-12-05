@@ -320,7 +320,13 @@ impl Hub {
         )?;
         g.hub_seq += events.len() as u64;
         for (pos, event) in positions.into_iter().zip(events) {
-            Self::publish(g, Delivered { pos, event });
+            Self::publish(
+                g,
+                Delivered {
+                    pos,
+                    event: Arc::new(event),
+                },
+            );
         }
         Ok(())
     }

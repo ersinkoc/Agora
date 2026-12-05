@@ -109,11 +109,38 @@ impl BoardRuns {
     }
 }
 
-/// One event with its place in the global log.
+/// One event with its place in the global log. The event is shared: the hub offers one copy to every subscriber (t-2887: a copy each,
+/// made under the hub's lock, held up ingest at 50 windows).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Delivered {
     pub pos: u64,
-    pub event: Event,
+    pub event: Arc<Event>,
+}
+
+/// t-2887: a board refresh built for a legacy window (`Subscribe.local_review_boards` off, no project scope), kept so that the next such
+/// window that refreshes at a position it has reached sends it instead of building its own: a removal on a busy board refreshes every
+/// legacy window within the same second. Plain data, built and read by the server layer. It holds no view, so the hub never copies its
+/// state for it. What it shows is as of its build: a window sent a kept one can see a standby machine's liveness up to one refresh
+/// cadence old, so nothing time-critical may be read from it.
+#[derive(Debug, Default)]
+pub(crate) struct LegacyRefresh {
+    /// The log position the snapshot is at.
+    pub(crate) pos: u64,
+    /// Built for the owner's window (it holds what only the owner sees).
+    pub(crate) owner: bool,
+    /// The machine the snapshot marks as the hub's own.
+    pub(crate) hub_local: Option<String>,
+    /// The encoded snapshot.
+    pub(crate) snapshot: Vec<u8>,
+    /// The events that follow the snapshot at its position, in order.
+    pub(crate) after: Vec<Event>,
+    /// The local board cards it shows: writer, then project, then task.
+    pub(crate) cards: std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    >,
+    /// The legacy writer of each hub task row it shows, by `project/task`.
+    pub(crate) raw: std::collections::BTreeMap<String, String>,
 }
 
 /// What a new subscriber receives.
@@ -260,6 +287,8 @@ pub struct Hub {
     /// The node last marked in an owner's snapshot and the log position at which this hub process saw it change, if it did (the outer
     /// `None` until the first owner subscribes).
     local_mark: Mutex<Option<(Option<String>, Option<u64>)>>,
+    /// t-2887: the last board refresh built for legacy windows ([`LegacyRefresh`]).
+    legacy_refresh: Mutex<Option<Arc<LegacyRefresh>>>,
     /// The hub's own numbers (`GET /api/metrics`, when `--metrics` turned it on).
     metrics: crate::metrics::Metrics,
     metrics_on: std::sync::atomic::AtomicBool,
@@ -309,7 +338,10 @@ pub struct Hub {
 fn decode(e: &crate::store::StoredEvent) -> Option<Delivered> {
     Event::decode(e.payload.as_slice())
         .ok()
-        .map(|event| Delivered { pos: e.pos, event })
+        .map(|event| Delivered {
+            pos: e.pos,
+            event: Arc::new(event),
+        })
 }
 
 /// K18: a signed decision the machine reports for a request the hub's view holds undecided (read before the event is folded in), as
@@ -558,6 +590,7 @@ impl Hub {
             rollup: Mutex::new(crate::audit::Rollup::default()),
             state_seen: Mutex::new(std::collections::HashMap::new()),
             local_mark: Mutex::new(None),
+            legacy_refresh: Mutex::new(None),
             release_fetches: Arc::default(),
             inner: Mutex::new(Inner {
                 view,
@@ -1473,6 +1506,33 @@ impl Hub {
         };
         *mark = Some((now.clone(), since));
         (now, after.filter(|n| since.is_none_or(|at| *n > at)))
+    }
+
+    /// t-2887: the kept legacy refresh, when it is at or after `after` and was built for a window like this one.
+    pub(crate) fn legacy_refresh(
+        &self,
+        after: u64,
+        owner: bool,
+        hub_local: Option<&str>,
+    ) -> Option<Arc<LegacyRefresh>> {
+        let kept = self
+            .legacy_refresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        kept.as_ref()
+            .filter(|r| r.pos >= after && r.owner == owner && r.hub_local.as_deref() == hub_local)
+            .cloned()
+    }
+
+    /// t-2887: keeps `refresh` for the next legacy window, unless the one kept is newer.
+    pub(crate) fn keep_legacy_refresh(&self, refresh: Arc<LegacyRefresh>) {
+        let mut kept = self
+            .legacy_refresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if kept.as_ref().is_none_or(|k| k.pos <= refresh.pos) {
+            *kept = Some(refresh);
+        }
     }
 
     /// The current view and the log position it reflects.
