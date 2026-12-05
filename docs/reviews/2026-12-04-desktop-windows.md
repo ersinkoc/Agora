@@ -17,7 +17,8 @@ How it was run:
 - **Watched from outside.** Screenshots are of the app's window only, trimmed to its frame. Links were checked by which window came
   to the front (the default browser, Zen) and its title. The page's address was read through WebView2's debugging port, on the
   scratch build only.
-- **Light theme only.** Every row was run in the light theme; the dark theme was not tried.
+- **Light theme only** in the first run. The second run (links, the plugin frame and the preview, 2026-12-05) ran each row in both
+  themes.
 
 **Result:**
 
@@ -30,6 +31,8 @@ How it was run:
   navigation policy.
 - **Not tried:** notifications. Windows notifications are off for the whole system on this PC.
 - **Two wording and UX notes** (finding 2 and the notes).
+- **Second run (2026-12-05):** second clicks, `javascript:` and `file:` new windows, the plugin frame and the preview all ok, in both
+  themes. It found a web bug that blanks the page at some window widths (finding 3).
 
 ## Start and links
 
@@ -71,6 +74,38 @@ How it was run:
 |---|---|---|
 | 16–18 | Not tried. The switch **Settings → App notifications → Show notifications** turns on and shows its two kinds ([19](../screenshots/desktop-windows-2026-12/19-app-notifications.png)). But notifications are off for the whole system on this PC (`PushNotifications\ToastEnabled = 0`). Set to 1 for a few minutes with the person's OK, Windows still reported the sender as `DisabledForUser`, so no notification could show; the value was set back to 0. The switch on Windows' own Settings page was not used. Also, a build run from `target\debug` posts its notifications as Windows PowerShell's app id: the notification plugin sets the app's own identifier only outside `target\debug` and `target\release`, and notify-rust then falls back to `Toast::POWERSHELL_APP_ID`. An installed build uses its own identifier. To be tried with notifications on, by the person or at the next run. | open |
 
+## Links, the plugin frame and the preview (2026-12-05, second run)
+
+The rest of the [links checklist](2026-12-04-desktop-links-checklist.md), its rows kept, run by agent-73 with the person's OK.
+
+How it was run:
+
+- **The build.** A debug build of the desktop app at `d07652c07`, with a test identifier (`dev.agora.desktop.t2273`, through
+  `TAURI_CONFIG`). Its webview data and saved hub were deleted afterwards.
+- **The scratch setup.** `target/debug/agora.exe` and the page (`apps/web/dist`) from the same commit, in a scratch home: a hub on
+  `127.0.0.1`, one Shell agent and one fake structured agent (`agora-fake-agent --acp`). No real agent, account or token.
+- **Clicks.** Links were clicked for real, as the system's mouse and keys. The rest used the page's own clicks through WebView2's
+  debugging port.
+- **Watching the opener.** Each address the app hands to the system's opener starts `rundll32` (`agora_platform::open_url`), so a
+  watcher logged each new `rundll32` around a click. Each one ended before its parent and command line could be read, so it is tied to
+  the click by its timing only. The run also checked which window came to the front: the default browser and its title, or the app.
+  Late in the run the person was using other windows, so from then on only the watcher and the page's own address count.
+- **Screenshots.** Of the page only, in both themes.
+
+| # | What happened | Result |
+|---|---|---|
+| L2 | A link in the fake agent's reply ([23](../screenshots/desktop-windows-2026-12/23-chat-link-light.png), [24](../screenshots/desktop-windows-2026-12/24-chat-link-dark.png)), clicked again and again; the app stayed on the hub's page after every click. In light: three clicks, each bringing the browser to the front, with that page after the first and third. After the second its front tab was another one, and only the third ran under the watcher: one `rundll32`. In dark, in a narrow pane where the link wraps over two lines: two clicks on its first line, each with one `rundll32` and the browser in front with that page. A click between those lines opened nothing, as on any page. | ok |
+| L4 | Two <kbd>Ctrl</kbd>+clicks on `https://example.org/…` echoed in the Shell agent's terminal (cmd), in each theme. Each click started one `rundll32`, the browser came to the front, and the app stayed ([25](../screenshots/desktop-windows-2026-12/25-terminal-link-light.png), [26](../screenshots/desktop-windows-2026-12/26-terminal-link-dark.png)). | ok |
+| L7 | `window.open` with `javascript:alert(1)`, with a `javascript:` address that would mark its opener, and with `file:///C:/Windows/win.ini`. Each returned `null`. No page or dialog appeared, the opener was not marked, no `rundll32` started, and the window stayed on the hub's page. | ok |
+| P1 | The sample plugin, packed with `scripts/pack-plugin.mjs` and loaded for development with its grants (as the macOS run did). Its frame loaded (`/plugin-frame.html`, `sandbox=allow-scripts`) and listed both agents from the hub, in both themes ([27](../screenshots/desktop-windows-2026-12/27-plugin-frame-light.png), [28](../screenshots/desktop-windows-2026-12/28-plugin-frame-dark.png)). | ok |
+| P2 | A reload with the plugin's pane open. The main page and `/plugin-frame.html` loaded again, both rows came back, and the window stayed on the hub's page. | ok |
+| V1 | A scratch `python -m http.server 18395 --bind 127.0.0.1`, opened from the Preview pane, in each theme. The pane says this window cannot reach the preview's own port, with no "Opening the preview…" under it ([29](../screenshots/desktop-windows-2026-12/29-preview-refused-light.png), [30](../screenshots/desktop-windows-2026-12/30-preview-refused-dark.png)). In light, the watcher saw no `rundll32` and the app kept the front. In both, the page's address stayed the hub's and no page opened. First the node had to trust the app's device (`agora node trust --from-hub`): before that, the pane said the machine does not trust this device. | ok |
+| V2 | **Open in a new tab**, once as a page click and once as a real click. Nothing opened: no `rundll32`, no page. The window stayed and kept the front. | ok |
+| V3 | **Close**: the pane went back to "No previews are open". The scratch server was stopped. | ok |
+
+The refusal's words still tell the person to open their Agora at its own address and port, which the app cannot do; the macOS run
+found the same. That is the follow-up "The desktop app shows no preview".
+
 ## Findings
 
 1. **The window stays blank at start on Windows.** Seen on debug builds from `053a45cef` on; the installed 0.3.52 was not tried.
@@ -90,6 +125,15 @@ How it was run:
    - It is not Windows-only code (`apps/web/src/terminal`), but it shows most on Windows, whose shells never ask for bracketed
      paste.
 
+3. **At some window widths, a saved layout blanks the page on every load (not Windows-only).** Seen in this app during the second run,
+   then also in Edge (headless) on the same hub. The layout is a split whose tab group holds both Preview and an agent pane.
+   - Blank at 1150, 1180, 1200, 1240 and 1260 px wide; fine at 1000, 1100, 1220, 1280 and 1400. The same tab group without the split
+     was fine at 1200 and 1280, the only widths tried. The theme makes no difference.
+   - React stops with error #185 (maximum update depth). The update comes from `TabStrip`'s measure (`apps/web/src/layout/TabStrip.tsx`),
+     at its `setHiddenIds` call.
+   - The layout stays saved, so each reload is blank again until it is changed by hand.
+   - Sent to agent-191; the fix is card t-2276 (blackview/agent-113), to be checked again at those widths.
+
 Notes, no change asked:
 
 1. A Windows user may try <kbd>Ctrl</kbd>+<kbd>V</kbd> first, as Windows Terminal pastes with it. Here it sends `^V` to the program,
@@ -101,4 +145,4 @@ Notes, no change asked:
 
 ## Still to do
 
-Row 0's fix (after review), rows 3 and 7 (an input method), rows 16–18 (notifications on), and the dark theme.
+Row 0's fix (after review), rows 3 and 7 (an input method), rows 16–18 (notifications on), and the dark theme for rows 1–15.

@@ -126,15 +126,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
   one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
   and in the browser's history (ADR-0088: never logged, the opener's only). A design is needed first.
-- **Run the desktop app's links on each system** (t-832 desktop audit, 2026-12-03, **mac**, **win**, release checklist). The
+- **Run the desktop app's links on each system** (t-832 desktop audit, 2026-12-03, **linux**, release checklist). The
   navigation and new-window rules (`apps/desktop/src-tauri/src/nav.rs`) are tested as a decision only; the mock runtime cannot
   drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
   https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
   page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one. Done on macOS
   (2026-12-04, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-the-preview-2026-12-04-fifth-run)), with the
-  page's own clicks behind a locked screen. Windows did the first click of each link and the window's navigations (its review, rows
-  10a to 10d). Left, as a ready [checklist](../reviews/2026-12-04-desktop-links-checklist.md): on Windows the second clicks, `javascript:`
-  and `file:` new windows, the plugin frame and the preview; on Linux every row.
+  page's own clicks behind a locked screen. Done on Windows (2026-12-04 and 2026-12-05, in both themes,
+  [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-the-preview-2026-12-05-second-run)), with real clicks
+  on the links. Left: every row of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md) on Linux.
 - **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
   `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
