@@ -1926,8 +1926,8 @@ forwards either to a node that did not offer it.
   Golden fixtures: `schema/fixtures/v1/agora.v1.AgentQuotaObserved.*` and `schema/fixtures/usage-quota/`.
 
 ### Plan limits on routes (ADR-0156 slice 1)
-Schema step (t-2154): the messages are in `schema/agora/v1/quota.proto`; no hub or node acts on them yet. ADR-0091's `AgentQuotaObserved` and
-its rules above are unchanged.
+The messages are in `schema/agora/v1/quota.proto` (t-2154); the node's side is built (below), the hub's keeps them inert until its step.
+ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
 - **`QuotaGroupSet`** (`CommandRequest` arm 192) and **`QuotaGroupClear`** (193): the owner names, or ends, the quota group of one
   `(kind, account)` on the machine in `target_node`; `account` empty is that machine's default login. `group` is 1 to 64 of `[a-z0-9-]`
   (`quota_share::is_group_name`). Signed by an owner device (`signed_at_ms`, `nonce`, `signer_device_id`, `signature`); the machine
@@ -1943,10 +1943,26 @@ its rules above are unchanged.
   a reading of 100 %), `percent` (5, optional, only when the owner chose the exact percent; never set in slice 1), `resets_at_ms` (6),
   `observed_at_ms` (7), `attribution` (8: `run`, `default_login` or `mixed`), `source` (9: `statusline` or `file`). The machine is the
   event's producer; there is no node field. It carries no account id or label, email, plan, credential or path.
-- **Schema step behaviour:** the hub answers the four commands `protocol.capability_missing` (`capability: quota.share.v1`) to its owner
-  (and `auth.forbidden` to anyone else); a node answers the two group commands `protocol.capability_missing` (`usage.quota_routes.v1`)
-  before any idempotency match; the hub refuses a `QuotaRouteObserved` from a node, and no project-scoped window is ever given one. Both
-  capabilities are in `handshake::RESERVED` until a build step offers them.
+- **The machine (`agora-node`, t-2154 step 2):** everything below only while the machine's own policy key `quota.share_to_projects` is
+  on (default off); otherwise it answers the two group commands `protocol.capability_missing` (`usage.quota_routes.v1`) before any
+  idempotency match, offers nothing and sends nothing.
+  - **Groups** (`grants::quota_group_action`, `quota_groups.rs`): a `QuotaGroupSet` or `QuotaGroupClear` is applied only when its
+    signature, over this machine's own node id, verifies against an owner device that is not limited to projects, its `signed_at_ms`
+    is within 15 minutes of the machine's clock, and its nonce was not seen in that time; the newest `signed_at_ms` per `(kind,
+    account)` is kept in `<data>/quota-groups.json` (written before the answer; an older word is `protocol.invalid_message`
+    `signed_at_ms`; at most 256 pairs, then `node.resource_limit`). Group commands are never answered from the idempotency cache.
+  - **Route rows** (`quota_routes.rs`): the machine offers `usage.quota_routes.v1` in its `Hello`, and records `QuotaRouteObserved`
+    only while the connected hub's `Welcome` lists it, that connection's word ending with it; with no agreeing hub a reading is dropped,
+    never queued, and a newly agreeing hub is told the last row of each route once. A reading is resolved when it is observed (ADR-0156
+    note 9), never again: a status-line reading counts for the account its run was launched with (`attribution` `run`, `route` that
+    account's group); a named account without a group, a run this machine did not launch, a file reading and, in slice 1, every
+    default-login reading are `mixed` (ADR-0156 note 10). A group signed after the reading was observed does not apply to it. Rows are
+    paced per `(route, attribution, kind, window)`, at most one every 5 seconds and only when the level or the reset time changed;
+    `percent` is never set.
+- **The hub, until its step:** it answers the four commands `protocol.capability_missing` (`capability: quota.share.v1`) to its owner
+  (and `auth.forbidden` to anyone else), does not agree on `usage.quota_routes.v1`, refuses a `QuotaRouteObserved` from a node, and
+  no project-scoped window is ever given one. `quota.share.v1` is named (`handshake::NAMED`) and offered by neither side until the hub's
+  step (`hubcli.rs` `RESERVED_ON_BOTH_SIDES`).
 - **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
   length of the UTF-8 text, `:`, then the text):
   - group set: `F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce)`;
