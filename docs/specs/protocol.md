@@ -2732,3 +2732,38 @@ revision to its dispatch reference. The node builds the prompt with earlier note
 A confirmed prompt failure sends back the exact shared claim revision. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
 of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.
+
+### Project teams (ADR-0155, slice 1)
+
+The schema reserves these messages ahead of the board writer. Until that writer is available, the hub and node omit
+`team.v1`, refuse team commands with `protocol.capability_missing` for `team.v1`, and emit no team state.
+
+`team.v1` identifies the team protocol. The board writer is authoritative for the project team. `local_board_node_id` is the
+writer of a local board and is empty for a shared board. A team command comes from an authenticated owner session. Assigning a
+role and binding a run do not issue a grant.
+
+`TeamRoleSet` (`CommandRequest` 189) names the project, exact current team version and the node's durable agent identity. The
+identity uses the node ID, the node-local agent ID and the 16-byte first run ID from the authenticated agent ledger. The `change`
+arm is required. `role = TEAM_ROLE_UNSPECIFIED` and `clear = false` are invalid. An unset `expected_run_id` assigns a non-leader
+role without a live binding. Choosing a leader and setting a live binding require the exact 16-byte current run ID. `clear = true`
+removes the role and its binding.
+
+`TeamUnbind` (`CommandRequest` 191) removes the named identity's matching binding while retaining its role. It requires the exact
+current team version and the exact 16-byte bound run ID. Version zero is the comparison value before the first team update.
+A different version gives `protocol.invalid_message` with `field = team_version` and leaves team state alone. The client reads a
+fresh team snapshot and lets the owner decide again.
+
+`CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
+the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the
+acting person's and device's identifiers. Project members who can see that board receive its team changes and actor identity.
+`Snapshot.team` (18) contains the teams for boards visible to the requesting window. In the owner's snapshot, a project team
+can also include agents eligible for a first role, even before the first team update. Their member entries use the verified
+first-run identity, `TEAM_ROLE_UNSPECIFIED` and an empty binding. The writer projects an eligible entry only when it can verify
+the identity and the active run. The owner picks the current run from the corresponding agent snapshot. These entries do not
+change the team version and are absent from durable team state, command results, change events and board promotion.
+`AgentSnapshot.team_role` (60) is unspecified for an agent without a role or when the window lacks access to that agent's project team.
+
+`TaskSnapshot.reviews` (14) is an optional ID of a task on the same board. The participating Mesh `task_create` call supplies the
+link in `BoardCall.arguments_json` on a shared board. The local MCP broker uses the same argument. Send it only once that writer
+advertises `team.v1`. The writer validates the link and uses the reviewed task's holder history for eligibility. The window learns
+the link on its next snapshot.

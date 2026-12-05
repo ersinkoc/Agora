@@ -1,0 +1,24 @@
+{
+  "projectId": "project-fixture",
+  "teamVersion": "9007199254740993",
+  "upserted": [
+    {
+      "agent": {
+        "nodeId": "node-new",
+        "agentId": "agent-1",
+        "firstRunId": "AgICAgICAgICAgICAgICAg=="
+      },
+      "role": "TEAM_ROLE_LEADER",
+      "boundRunId": "AwMDAwMDAwMDAwMDAwMDAw=="
+    }
+  ],
+  "removed": [
+    {
+      "nodeId": "node-old",
+      "agentId": "agent-1",
+      "firstRunId": "AQEBAQEBAQEBAQEBAQEBAQ=="
+    }
+  ],
+  "actorPersonId": "person-fixture",
+  "actorDeviceId": "device-fixture"
+}

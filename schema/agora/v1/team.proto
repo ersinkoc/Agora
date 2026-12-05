@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package agora.v1;
+
+// ADR-0155 slice 1. A role is descriptive. Only an authenticated team writer assigns a role or binds a run.
+enum TeamRole {
+  TEAM_ROLE_UNSPECIFIED = 0;
+  TEAM_ROLE_LEADER = 1;
+  TEAM_ROLE_DEVELOPER = 2;
+  TEAM_ROLE_REVIEWER = 3;
+  TEAM_ROLE_COMMUNICATIONS = 4;
+  TEAM_ROLE_BOARD_KEEPER = 5;
+}
+
+// The first run from the authenticated node ledger distinguishes different agents that had the same local id.
+message TeamAgentIdentity {
+  string node_id = 1;
+  string agent_id = 2;
+  bytes first_run_id = 3; // Exactly 16 bytes.
+}
+
+message TeamMember {
+  TeamAgentIdentity agent = 1;
+  TeamRole role = 2;
+  bytes bound_run_id = 3; // Exactly 16 bytes when bound, empty when unbound.
+}
+
+// The project's board writer is authoritative for assigned roles.
+message ProjectTeam {
+  string project_id = 1;
+  string local_board_node_id = 2; // Empty for a shared board.
+  uint64 team_version = 3;
+  // An owner's Snapshot.team may also project an eligible unassigned agent with UNSPECIFIED and no binding.
+  // Command results and persisted team state contain assigned roles only.
+  repeated TeamMember members = 4;
+}
+
+message TeamRoleSet {
+  string project_id = 1;
+  uint64 expected_team_version = 2; // Exact current version; zero before the first change.
+  TeamAgentIdentity agent = 3;
+  // Exactly 16 bytes when binding a live run. Choosing a leader requires it; empty for an unbound non-leader role.
+  bytes expected_run_id = 4;
+  oneof change {
+    TeamRole role = 5; // UNSPECIFIED is invalid.
+    bool clear = 6; // True removes the durable role and its binding. False is invalid.
+  }
+}
+
+message TeamUnbind {
+  string project_id = 1;
+  uint64 expected_team_version = 2;
+  TeamAgentIdentity agent = 3;
+  bytes expected_bound_run_id = 4; // Exactly 16 bytes. The matching role stays assigned.
+}
+
+// Apply all updates and removals together at this version. Choosing another leader upserts the new member and removes the old one.
+message TeamChanged {
+  string project_id = 1;
+  string local_board_node_id = 2; // Empty for a shared board.
+  uint64 team_version = 3;
+  repeated TeamMember upserted = 4;
+  repeated TeamAgentIdentity removed = 5;
+  string actor_person_id = 6;
+  string actor_device_id = 7;
+}

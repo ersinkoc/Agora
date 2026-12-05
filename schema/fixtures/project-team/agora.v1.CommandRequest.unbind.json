@@ -1,0 +1,14 @@
+{
+  "requestId": "fixture-unbind",
+  "idempotencyKey": "fixture-unbind",
+  "teamUnbind": {
+    "projectId": "project-fixture",
+    "expectedTeamVersion": "9007199254740993",
+    "agent": {
+      "nodeId": "node-new",
+      "agentId": "agent-1",
+      "firstRunId": "AgICAgICAgICAgICAgICAg=="
+    },
+    "expectedBoundRunId": "AwMDAwMDAwMDAwMDAwMDAw=="
+  }
+}

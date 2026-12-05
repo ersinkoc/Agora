@@ -34,6 +34,8 @@ pub const BOARD_JOIN_V2: &str = "board.join.v2";
 pub const BOARD_EDIT_V1: &str = "board.edit.v1";
 /// ADR-0148: task detail/history and guarded shared dispatch reassignment.
 pub const BOARD_HISTORY_V1: &str = "board.history.v1";
+/// ADR-0155: advertised once the project team writer is available.
+pub const TEAM_V1: &str = "team.v1";
 pub const BOARD_SUBTASKS_V1: &str = "board.subtasks.v1";
 pub const BOARD_TASK_ANCHORS_V1: &str = "board.task_anchors.v1";
 /// ADR-0131: the link carries `BoardCall { tool: "task_take_next" }` (an idle agent's automatic pickup) with the node's run id and

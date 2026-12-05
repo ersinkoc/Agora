@@ -14,6 +14,7 @@ import "agora/v1/preview.proto";
 import "agora/v1/release.proto";
 import "agora/v1/settings.proto";
 import "agora/v1/share.proto";
+import "agora/v1/team.proto";
 
 // Commands flow client -> hub -> node (docs/specs/protocol.md section 4). Every request has a request_id
 // and an idempotency_key; the response is Ok or Err.
@@ -220,6 +221,8 @@ message CommandRequest {
     AgentPromptBoundStatus agent_prompt_bound_status = 187;
     // ADR-0154: a kind's earlier sessions in a folder; sent only to a node with the capability `agent.sessions.v1`.
     AgentSessions agent_sessions = 188;
+    TeamRoleSet team_role_set = 189; // ADR-0155 slice 1, capability team.v1.
+    TeamUnbind team_unbind = 191;
   }
 }
 
@@ -333,6 +336,7 @@ message CommandOk {
     TaskReadResult task_read = 81; // ADR-0148.
     AgentPromptBoundReceipt agent_prompt_bound = 84; // ADR-0153.
     AgentSessionsResult agent_sessions = 85; // ADR-0154.
+    ProjectTeam team = 86; // ADR-0155 slice 1.
   }
 }
 

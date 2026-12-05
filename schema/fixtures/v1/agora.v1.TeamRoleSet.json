@@ -1,0 +1,11 @@
+{
+  "projectId": "project-fixture",
+  "expectedTeamVersion": "9007199254740992",
+  "agent": {
+    "nodeId": "node-new",
+    "agentId": "agent-1",
+    "firstRunId": "AgICAgICAgICAgICAgICAg=="
+  },
+  "expectedRunId": "AwMDAwMDAwMDAwMDAwMDAw==",
+  "role": "TEAM_ROLE_LEADER"
+}

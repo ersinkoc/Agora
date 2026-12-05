@@ -231,6 +231,9 @@ where
     };
     let resp = match crate::dispatch::route(who, scope, &req) {
         crate::dispatch::Route::Forward => None,
+        crate::dispatch::Route::CapabilityMissing(capability) => Some(refuse(
+            Error::new(ErrorCode::ProtocolCapabilityMissing).with("capability", capability),
+        )),
         crate::dispatch::Route::Forbidden { action } => {
             audit_command(hub, who, &req, &action, "auth.forbidden");
             Some(refuse(

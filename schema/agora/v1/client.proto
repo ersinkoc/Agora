@@ -6,6 +6,7 @@ import "agora/v1/common.proto";
 import "agora/v1/devices.proto";
 import "agora/v1/events.proto";
 import "agora/v1/share.proto";
+import "agora/v1/team.proto";
 
 // ADR-0027: what a client receives from the hub. The snapshot tables mirror the hub's view field for field; entity ids
 // are hub-wide keys `<node>/<local id>`. (The ADR calls these tables NodeState, AgentState, ...; AgentState is already the
@@ -161,6 +162,8 @@ message AgentSnapshot {
   string account_id = 56;
   // ADR-0153: the node's 16-byte run identity from AgentStarted, empty when no live run is known.
   bytes run_id = 59;
+  // ADR-0155 slice 1. Unspecified when no role is assigned or this window cannot see the agent's project team.
+  TeamRole team_role = 60;
 }
 
 message TerminalSnapshot {
@@ -202,6 +205,7 @@ message TaskSnapshot {
   // ADR-0049 Amendment B addendum (t-945): the task is held by an agent this scoped window cannot see; `claimed_by_agent_id` is then
   // empty and the task is not open. Set by the hub at the window boundary only, never by a node. Absent means false.
   bool owner_redacted = 13;
+  optional string reviews = 14; // ADR-0155 slice 1; a task on the same board.
 }
 
 message LocalReviewBoardSnapshot {
@@ -244,6 +248,7 @@ message Snapshot {
   // ADR-0086 step 2 (M3.9): the hub record now in force; in the owner's full snapshot only.
   HubRecord hub_record = 16;
   repeated LocalReviewBoardSnapshot local_review_boards = 17; // ADR-0125 Amendment A.
+  repeated ProjectTeam team = 18; // ADR-0155 slice 1, scoped like project boards.
 }
 
 // A pending sign-in as the hub keeps it: the node's announcement, and the terminal a running TERMINAL method uses (empty: none).

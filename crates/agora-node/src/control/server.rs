@@ -230,7 +230,7 @@ pub(super) fn handle_request(
     }
     // Signed actions with their own retry contract always verify at execute, even when the caller supplied a shared cache key.
     // ADR-0154: so do a kind's earlier conversations and a start that picked one, so no cached answer stands in for their signature.
-    let verified_at_execute = match &req.command {
+    let before_idempotency = match &req.command {
         Some(
             cmd @ (Cmd::AgentDefaultLogin(_)
             | Cmd::AgentPromptBound(_)
@@ -238,9 +238,11 @@ pub(super) fn handle_request(
             | Cmd::AgentSessions(_)),
         ) => Some(cmd),
         Some(cmd @ Cmd::AgentLaunch(a)) if !a.resume_session_id.is_empty() => Some(cmd),
+        // Schema-only ADR-0155: refuse before a generic idempotency key can match a different command.
+        Some(cmd @ (Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_))) => Some(cmd),
         _ => None,
     };
-    if let Some(cmd) = verified_at_execute {
+    if let Some(cmd) = before_idempotency {
         let resp = response(&req.request_id, execute(ctx, cmd));
         let _ = send(writer, STREAM_COMMANDS, KIND_RESPONSE, resp.encode_to_vec());
         return true;

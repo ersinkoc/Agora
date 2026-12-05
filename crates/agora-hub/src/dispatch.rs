@@ -27,6 +27,7 @@ pub enum Route {
     },
     /// A command the hub answers itself was sent with a `target_node`: `protocol.invalid_message` (`field: target_node`).
     TargetNotAllowed,
+    CapabilityMissing(&'static str),
     /// ADR-0053: the hub forgets a closed agent, named by its hub-wide key `node/agent` (`node` is its first part, for the audit).
     ForgetAgent {
         agent_id: String,
@@ -99,6 +100,8 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && (!matches!(c, C::AcknowledgeTaskHandoff(_)) || who.role == Role::Owner)
             // ADR-0153: only the unscoped owner may submit or look up reviewed feedback.
             && (!matches!(c, C::AgentPromptBound(_) | C::AgentPromptBoundStatus(_)) || unscoped_owner)
+            // ADR-0155: setting a project role is reserved for the owner.
+            && (!matches!(c, C::TeamRoleSet(_) | C::TeamUnbind(_)) || unscoped_owner)
             && (!matches!(c, C::TaskReviewDecide(_)) || unscoped_owner)
             && (!matches!(c, C::LocalTaskReviewDecide(_))
                 || (who.role == Role::Owner && who.projects.is_none()))
@@ -151,6 +154,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
     }
     let names_a_node = !req.target_node.is_empty();
     match &req.command {
+        // The schema ships before the board writer. Never route a team change to a node in this version.
+        Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
+        }
         Some(
             C::LocalTaskReviewRead(_)
             | C::LocalTaskReviewDecide(_)
@@ -355,6 +362,28 @@ mod tests {
             user: "u".into(),
             projects: None,
             session: String::new(),
+        }
+    }
+
+    #[test]
+    fn team_commands_are_unavailable_until_the_writer_is_enabled() {
+        let owner = who(Role::Owner);
+        for command in [
+            C::TeamRoleSet(v1::TeamRoleSet::default()),
+            C::TeamUnbind(v1::TeamUnbind::default()),
+        ] {
+            let req = CommandRequest {
+                command: Some(command),
+                ..Default::default()
+            };
+            assert_eq!(
+                route(&owner, None, &req),
+                Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
+            );
+            assert!(matches!(
+                route(&who(Role::Member), None, &req),
+                Route::Forbidden { .. }
+            ));
         }
     }
 

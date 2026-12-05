@@ -253,6 +253,7 @@ fn fitted_window_snapshot(
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
         local_review_boards: Vec::new(),
+        team: Vec::new(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
@@ -382,6 +383,7 @@ fn fitted_window_snapshot(
                 reported: a.reported,
                 session_id: a.session_id.clone(),
                 running: a.running,
+                team_role: v1::TeamRole::Unspecified as i32,
                 run_id: if a.running {
                     a.run_id.map_or_else(Vec::new, |run| run.to_vec())
                 } else {
@@ -541,6 +543,7 @@ fn fitted_window_snapshot(
         done: t.done,
         review: None,
         parent_task_id: None,
+        reviews: None,
         pickup_eligible: false,
         picked_up: None,
         anchor: None,

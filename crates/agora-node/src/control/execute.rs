@@ -491,6 +491,9 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 result: Some(Ok_::AgentSessions(super::sessions::agent_sessions(ctx, q)?)),
             })
         }
+        Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_) => {
+            Err(capability_missing(agora_protocol::handshake::TEAM_V1))
+        }
         // ADR-0150: the agent's last reply, read from the session file its usage reader bound to the run (never the screen).
         Cmd::AgentLastReply(q) => {
             let files = ctx

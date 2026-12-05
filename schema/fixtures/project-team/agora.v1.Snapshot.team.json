@@ -1,0 +1,63 @@
+{
+  "pos": "30",
+  "agents": [
+    {
+      "agentId": "node-new/agent-1",
+      "nodeId": "node-new",
+      "projectId": "project-fixture",
+      "runId": "AwMDAwMDAwMDAwMDAwMDAw==",
+      "teamRole": "TEAM_ROLE_LEADER"
+    },
+    {
+      "agentId": "node-old/agent-1",
+      "nodeId": "node-old",
+      "projectId": "project-fixture",
+      "running": true,
+      "runId": "BQUFBQUFBQUFBQUFBQUFBQ=="
+    },
+    {
+      "agentId": "node-old/agent-2",
+      "nodeId": "node-old",
+      "projectId": "project-fixture",
+      "running": true,
+      "runId": "BgYGBgYGBgYGBgYGBgYGBg=="
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "task-1",
+      "projectId": "project-fixture",
+      "title": "Build sample widget"
+    },
+    {
+      "taskId": "task-2",
+      "projectId": "project-fixture",
+      "title": "Review sample widget",
+      "reviews": "task-1"
+    }
+  ],
+  "team": [
+    {
+      "projectId": "project-fixture",
+      "teamVersion": "9007199254740993",
+      "members": [
+        {
+          "agent": {
+            "nodeId": "node-new",
+            "agentId": "agent-1",
+            "firstRunId": "AgICAgICAgICAgICAgICAg=="
+          },
+          "role": "TEAM_ROLE_LEADER",
+          "boundRunId": "AwMDAwMDAwMDAwMDAwMDAw=="
+        },
+        {
+          "agent": {
+            "nodeId": "node-old",
+            "agentId": "agent-1",
+            "firstRunId": "BAQEBAQEBAQEBAQEBAQEBA=="
+          }
+        }
+      ]
+    }
+  ]
+}

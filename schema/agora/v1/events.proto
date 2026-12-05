@@ -8,6 +8,7 @@ import "agora/v1/github.proto";
 import "agora/v1/preview.proto";
 import "agora/v1/release.proto";
 import "agora/v1/share.proto";
+import "agora/v1/team.proto";
 
 // Events are immutable facts (docs/specs/protocol.md section 3). Each producer numbers its events;
 // the receiver applies a (producer_id, seq) at most once.
@@ -111,6 +112,7 @@ message Event {
     LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
     // ADR-0086 step 4 (t-947 4d-4): how a standby machine's copy follows, on a change only (producer `hub`); the owner's full windows only.
     StandbyFollowingChanged standby_following_changed = 123;
+    TeamChanged team_changed = 125; // ADR-0155 slice 1, from the project's board writer.
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
