@@ -15,7 +15,8 @@ use std::time::{Duration, Instant};
 use agora_core::{AgentId, AgentState};
 use agora_mesh::broker::Unread;
 
-use crate::supervisor::Supervisor;
+use crate::spawn::StartupRefusal;
+use crate::supervisor::{ScreenCheck, Supervisor};
 
 /// How long the oldest unread message waits before the first notice, so a quick exchange is not interrupted.
 pub const GRACE: Duration = Duration::from_secs(20);
@@ -96,21 +97,86 @@ pub enum Outcome {
     Typed,
     /// Sent to a structured agent as a prompt.
     Sent,
-    /// Not delivered: the screen was not ready, the text did not show in the box (no Enter), a turn began, or the agent was gone.
-    Skipped,
-    /// Not delivered, nothing typed: the kind's box reads one line and the notice is longer than it has room for (review F2). Recorded
-    /// as `skipped reason=narrow`; tried again at the next idle moment, as any skip.
+    /// Not delivered, and why (t-2311); tried again at the next idle moment, as any skip.
+    Skipped(Skip),
+}
+
+/// Why a notice was not delivered, as the audit records it (`skipped reason=<word>`, t-2311). The screen's part is the rule's last look
+/// (`state=` the detected state, `ready=` the `[[ready]]` rules, `shows=` the `[[typed]]` rules and the box holding just the notice);
+/// never any text of the screen or of a message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    /// `busy`: a prompt is being typed into the terminal agent, or it is in its startup window: no look was taken.
+    Busy,
+    /// `not_ready`: the screen was not idle with the kind's empty input box; nothing was typed.
+    NotReady(Option<ScreenCheck>),
+    /// `typed`: typed, but the box never showed exactly the notice under the kind's `[[typed]]` rules: no Enter, so the text stays in
+    /// the box (and the box is not empty for the next try).
+    Typed(Option<ScreenCheck>),
+    /// `gone`: the agent ended, or its terminal went away.
+    Gone,
+    /// `narrow`: the kind's box reads one line and the notice is longer than it has room for (review F2); nothing was typed.
     Narrow,
+    /// `in_turn`: a structured agent not between turns (a notice is never queued behind one).
+    InTurn,
+    /// `failed`: the adapter refused the prompt or did not take it.
+    Failed,
+    /// `fault`: the delivery's thread did not start or panicked.
+    Fault,
+}
+
+impl Skip {
+    fn from_refusal(refusal: StartupRefusal, seen: Option<ScreenCheck>) -> Self {
+        match refusal {
+            StartupRefusal::NotReady => Self::NotReady(seen),
+            StartupRefusal::Typed => Self::Typed(seen),
+            StartupRefusal::Gone => Self::Gone,
+            StartupRefusal::Narrow => Self::Narrow,
+        }
+    }
+}
+
+fn state_word(state: Option<AgentState>) -> &'static str {
+    match state {
+        Some(AgentState::Working) => "working",
+        Some(AgentState::Blocked) => "blocked",
+        Some(AgentState::Idle) => "idle",
+        Some(AgentState::Done) => "done",
+        Some(AgentState::Unknown) => "unknown",
+        None => "none",
+    }
+}
+
+fn yes_no(b: bool) -> &'static str {
+    if b {
+        "yes"
+    } else {
+        "no"
+    }
 }
 
 impl Outcome {
-    pub fn word(self) -> &'static str {
-        match self {
-            Self::Typed => "typed",
-            Self::Sent => "sent",
-            Self::Skipped => "skipped",
-            Self::Narrow => "skipped reason=narrow",
-        }
+    /// The outcome's words on its audit line: `typed`, `sent`, or `skipped reason=<word>` with what the last look saw.
+    pub fn words(self) -> String {
+        let (reason, seen) = match self {
+            Self::Typed => return "typed".into(),
+            Self::Sent => return "sent".into(),
+            Self::Skipped(Skip::Busy) => ("busy", None),
+            Self::Skipped(Skip::NotReady(c)) => (
+                "not_ready",
+                c.map(|c| format!(" state={} ready={}", state_word(c.state), yes_no(c.ready))),
+            ),
+            Self::Skipped(Skip::Typed(c)) => (
+                "typed",
+                c.map(|c| format!(" state={} shows={}", state_word(c.state), yes_no(c.shows))),
+            ),
+            Self::Skipped(Skip::Gone) => ("gone", None),
+            Self::Skipped(Skip::Narrow) => ("narrow", None),
+            Self::Skipped(Skip::InTurn) => ("in_turn", None),
+            Self::Skipped(Skip::Failed) => ("failed", None),
+            Self::Skipped(Skip::Fault) => ("fault", None),
+        };
+        format!("skipped reason={reason}{}", seen.unwrap_or_default())
     }
 }
 
@@ -327,7 +393,8 @@ impl Notices {
 }
 
 /// One line of the node's own record, `<ms> mesh_notice <agent> count=<n> <outcome>` (owner-only, best effort: a full disk does not
-/// stop a notice). Never any text of a message. Past [`AUDIT_MAX_BYTES`] the file is moved aside first (one older file kept).
+/// stop a notice). Never any text of a message. Past [`AUDIT_MAX_BYTES`] the file is moved aside first (one older file kept). The line
+/// is written whole in one write on a file opened for appending, so lines of notices finishing at once never interleave (t-2311).
 pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: Outcome) {
     let id = agent.as_str();
     if id.is_empty()
@@ -342,12 +409,12 @@ pub fn audit(path: &Path, now_ms: u64, agent: &AgentId, count: usize, outcome: O
         old.push(".1");
         let _ = std::fs::rename(path, PathBuf::from(old));
     }
+    let line = format!(
+        "{now_ms} mesh_notice {id} count={count} {}\n",
+        outcome.words()
+    );
     if let Ok(mut f) = agora_platform::open_append_owner_created(path) {
-        let _ = writeln!(
-            f,
-            "{now_ms} mesh_notice {id} count={count} {}",
-            outcome.word()
-        );
+        let _ = f.write_all(line.as_bytes());
     }
 }
 
@@ -379,12 +446,12 @@ pub fn deliver(
                             Route::Structured => structured(&sup, &chat, &attempt),
                         }
                     }))
-                    .unwrap_or(Outcome::Skipped);
+                    .unwrap_or(Outcome::Skipped(Skip::Fault));
                 done.finished(&attempt, outcome, Instant::now());
             }
         });
     if spawned.is_err() {
-        notices.finished(&attempt, Outcome::Skipped, Instant::now());
+        notices.finished(&attempt, Outcome::Skipped(Skip::Fault), Instant::now());
     }
 }
 
@@ -404,17 +471,16 @@ impl<F: FnOnce()> Drop for OnDrop<F> {
 fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
     if !lock().notice_begin(&attempt.agent) {
-        return Outcome::Skipped;
+        return Outcome::Skipped(Skip::Busy);
     }
     // Ended however the rule ends, a panic included, so the agent is never left marked as having a notice typed into it.
-    let delivered = {
+    let (delivered, seen) = {
         let _typing = OnDrop(Some(|| lock().notice_end(&attempt.agent)));
-        crate::spawn::deliver_by_rule(sup, &attempt.agent, &attempt.text, true, || {})
+        crate::spawn::deliver_by_rule_seen(sup, &attempt.agent, &attempt.text, true, || {})
     };
     match delivered {
         Ok(()) => Outcome::Typed,
-        Err(crate::spawn::StartupRefusal::Narrow) => Outcome::Narrow,
-        Err(_) => Outcome::Skipped,
+        Err(refusal) => Outcome::Skipped(Skip::from_refusal(refusal, seen)),
     }
 }
 
@@ -426,8 +492,13 @@ fn structured(
 ) -> Outcome {
     let lock = || sup.lock().unwrap_or_else(|e| e.into_inner());
     let call = lock().adapter_submit_between_turns(&attempt.agent, &attempt.text);
-    let Ok(Some(call)) = call else {
-        return Outcome::Skipped;
+    let call = match call {
+        Ok(Some(call)) => call,
+        Ok(None) => return Outcome::Skipped(Skip::InTurn),
+        Err(crate::supervisor::SupervisorError::NotFound(_)) => {
+            return Outcome::Skipped(Skip::Gone)
+        }
+        Err(_) => return Outcome::Skipped(Skip::Failed),
     };
     let generation = call.generation();
     let entry = chat.push_user(
@@ -457,7 +528,7 @@ fn structured(
         Err(_) => {
             chat.retract(&attempt.agent, entry);
             lock().adapter_send_failed(&attempt.agent, generation);
-            Outcome::Skipped
+            Outcome::Skipped(Skip::Failed)
         }
     }
 }
@@ -618,7 +689,7 @@ mod tests {
             20_000,
         );
         assert_eq!(got.len(), 1);
-        n.finished(&got[0], Outcome::Skipped, t0 + 20 * SEC);
+        n.finished(&got[0], Outcome::Skipped(Skip::Busy), t0 + 20 * SEC);
         assert!(
             n.tick(
                 &[seen(AgentState::Idle, first.clone())],
@@ -710,6 +781,108 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "7 mesh_notice agent-3 count=2 typed\n"
         );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// t-2311: a skip says which refusal it was, with what the rule's last look saw, and nothing of the screen's text.
+    #[test]
+    fn a_skip_says_why() {
+        let look = |state, ready, shows| {
+            Some(ScreenCheck {
+                state,
+                ready,
+                shows,
+            })
+        };
+        let cases = [
+            (Outcome::Skipped(Skip::Busy), "skipped reason=busy"),
+            (
+                Outcome::Skipped(Skip::NotReady(look(Some(AgentState::Idle), false, false))),
+                "skipped reason=not_ready state=idle ready=no",
+            ),
+            (
+                Outcome::Skipped(Skip::NotReady(look(Some(AgentState::Working), true, false))),
+                "skipped reason=not_ready state=working ready=yes",
+            ),
+            (
+                Outcome::Skipped(Skip::NotReady(look(None, false, false))),
+                "skipped reason=not_ready state=none ready=no",
+            ),
+            (
+                Outcome::Skipped(Skip::NotReady(None)),
+                "skipped reason=not_ready",
+            ),
+            (
+                Outcome::Skipped(Skip::Typed(look(Some(AgentState::Idle), false, false))),
+                "skipped reason=typed state=idle shows=no",
+            ),
+            (Outcome::Skipped(Skip::Gone), "skipped reason=gone"),
+            (Outcome::Skipped(Skip::Narrow), "skipped reason=narrow"),
+            (Outcome::Skipped(Skip::InTurn), "skipped reason=in_turn"),
+            (Outcome::Skipped(Skip::Failed), "skipped reason=failed"),
+            (Outcome::Skipped(Skip::Fault), "skipped reason=fault"),
+            (Outcome::Typed, "typed"),
+            (Outcome::Sent, "sent"),
+        ];
+        for (outcome, words) in cases {
+            assert_eq!(outcome.words(), words);
+        }
+        assert_eq!(
+            Skip::from_refusal(StartupRefusal::Typed, None),
+            Skip::Typed(None)
+        );
+        assert_eq!(
+            Skip::from_refusal(StartupRefusal::Narrow, None),
+            Skip::Narrow
+        );
+    }
+
+    /// t-2311: notices finishing at once each leave one whole line (blackview's file had lines run into each other).
+    #[test]
+    fn lines_written_at_once_never_interleave() {
+        let d =
+            std::env::temp_dir().join(format!("agora-notice-audit-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join(AUDIT_FILE);
+        let (threads, each) = (8, 200);
+        std::thread::scope(|s| {
+            for t in 0..threads {
+                let path = &path;
+                s.spawn(move || {
+                    let agent = AgentId::new(format!("agent-{t}"));
+                    for i in 0..each {
+                        let outcome = Outcome::Skipped(Skip::NotReady(Some(ScreenCheck {
+                            state: Some(AgentState::Idle),
+                            ready: false,
+                            shows: false,
+                        })));
+                        audit(path, 1_796_000_000_000 + i, &agent, 1, outcome);
+                    }
+                });
+            }
+        });
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), threads * each as usize);
+        for line in lines {
+            let w: Vec<&str> = line.split(' ').collect();
+            assert!(
+                w.len() == 8
+                    && w[0].len() == 13
+                    && w[1] == "mesh_notice"
+                    && w[2].starts_with("agent-")
+                    && w[3..]
+                        == [
+                            "count=1",
+                            "skipped",
+                            "reason=not_ready",
+                            "state=idle",
+                            "ready=no"
+                        ],
+                "a line run into another: {line:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 }

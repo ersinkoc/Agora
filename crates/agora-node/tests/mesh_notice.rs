@@ -342,7 +342,8 @@ fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
 }
 
-/// A dialog on screen instead of the empty box: nothing is typed, and the try is recorded as skipped.
+/// A dialog on screen instead of the empty box: nothing is typed, and the try is recorded as skipped because the screen was not ready
+/// (t-2311: the reason is on the line).
 #[test]
 fn a_dialog_on_screen_gets_nothing_typed() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -357,14 +358,17 @@ fn a_dialog_on_screen_gets_nothing_typed() {
     env.wait("the dialog", || env.screen(&id).contains("TRUSTTHISFOLDER"));
     env.send(&id, &["hello"]);
     env.wait("a skipped try", || {
-        env.audit()
-            .contains(&format!("mesh_notice {id} count=1 skipped"))
+        env.audit().contains(&format!(
+            "mesh_notice {id} count=1 skipped reason=not_ready "
+        ))
     });
     assert!(!env.screen(&id).contains("[Agora]"), "{}", env.screen(&id));
 }
 
 /// The box does not show exactly the notice once typed (keys someone else typed stand for it here): no Enter is sent, and the text
-/// stays in the box for the person.
+/// stays in the box for the person. t-2311: the audit says so (`reason=typed`), and every later try finds the box not empty
+/// (`reason=not_ready`, the `[[ready]]` rules not matching an idle screen). That is what a kind whose `[[typed]]` rules miss its real
+/// box shows: Codex 0.174 without the frame, whose notices were all `skipped`.
 #[test]
 fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
     if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
@@ -374,8 +378,14 @@ fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
     let id = env.ready_terminal("tell-foreign");
     env.send(&id, &["hello"]);
     env.wait("a skipped try", || {
-        env.audit()
-            .contains(&format!("mesh_notice {id} count=1 skipped"))
+        env.audit().contains(&format!(
+            "mesh_notice {id} count=1 skipped reason=typed state=idle shows=no"
+        ))
+    });
+    env.wait("the next try", || {
+        env.audit().contains(&format!(
+            "mesh_notice {id} count=1 skipped reason=not_ready state=idle ready=no"
+        ))
     });
     let s = env.screen(&id);
     assert!(
@@ -407,8 +417,9 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
         .unwrap();
     env.send(&id, &["hello"]);
     env.wait("a try given up", || {
-        env.audit()
-            .contains(&format!("mesh_notice {id} count=1 skipped"))
+        env.audit().contains(&format!(
+            "mesh_notice {id} count=1 skipped reason=not_ready "
+        ))
     });
     let entered = format!("SUBMITTED:{}", notice(1));
     env.wait("the notice entered by a later try", || {

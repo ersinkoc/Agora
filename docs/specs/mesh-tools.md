@@ -121,10 +121,22 @@ inbox tool.` The node formats the unread count for `N`. Sender identities, bodie
 
 The owner switches it with the node policy line `mesh.tell_idle`: `true` (the default), `false`, or a list of kinds
 (`mesh.tell_idle = "codex, claude-code"`). Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
-shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), as
-`<ms> mesh_notice <agent> count=<n> typed|sent|skipped` (`skipped reason=narrow` for a box too narrow), never with any text of a
-message; past 1 MiB it is moved to
-`mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
+shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), one whole line per try
+(written in one write, so tries ending at once never run into each other), as `<ms> mesh_notice <agent> count=<n> <outcome>`, never
+with any text of a message or of the screen. The outcome is `typed`, `sent`, or `skipped reason=<why>` (t-2311):
+
+| `reason=` | Why nothing was entered |
+|---|---|
+| `not_ready state=<s> ready=<yes\|no>` | The screen was not idle with the kind's empty box; nothing typed. `state` and `ready` are what the rule's last look saw (`state=none`: no rule matched). A box still holding an earlier notice shows `state=idle ready=no`. |
+| `typed state=<s> shows=<yes\|no>` | Typed, but the box never showed exactly the notice under the `[[typed]]` rules: no Enter, the text stays in the box, so the next tries are `not_ready`. |
+| `narrow` | The box reads one line and the notice does not fit (above); nothing typed. |
+| `busy` | A person's prompt or the startup prompt was being typed into the agent; no look taken. |
+| `gone` | The agent or its terminal ended. |
+| `in_turn` | A structured agent not between turns. |
+| `failed` | The adapter refused the prompt or did not take it. |
+| `fault` | The delivery's thread did not start or stopped on an error. |
+
+Past 1 MiB the file is moved to `mesh-notices.log.1`. The window does not show the unread count yet: the agent's state has no field for it, and adding one is a
 schema change (ADR-0147 point 5).
 
 ## Safety rules

@@ -268,14 +268,31 @@ pub fn deliver_by_rule(
     one_line: bool,
     typing: impl FnOnce(),
 ) -> Result<(), StartupRefusal> {
+    deliver_by_rule_seen(supervisor, agent, text, one_line, typing).0
+}
+
+/// [`deliver_by_rule`], with the last look it took (`None`: none, or the agent was gone), so a caller can record why it refused
+/// (ADR-0147's audit, t-2311). Only for that record: the look decides nothing more.
+pub fn deliver_by_rule_seen(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+    one_line: bool,
+    typing: impl FnOnce(),
+) -> (Result<(), StartupRefusal>, Option<ScreenCheck>) {
     let sup = || {
         supervisor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     };
-    let look = |text: &str| match sup().screen_check(agent, text) {
-        Some(c) => Seen::Screen(c),
-        None => Seen::Gone,
+    let last = std::cell::Cell::new(None);
+    let look = |text: &str| {
+        let check = sup().screen_check(agent, text);
+        last.set(check);
+        match check {
+            Some(c) => Seen::Screen(c),
+            None => Seen::Gone,
+        }
     };
     let input = || sup().terminal(agent).and_then(|t| t.input_handle().ok());
     // The queued text's one state, moved once by compare-exchange: the write takes it from PENDING to WRITING before it writes (and
@@ -391,7 +408,7 @@ pub fn deliver_by_rule(
     if state.load(Ordering::Acquire) == TEXT_WRITING {
         typing();
     }
-    outcome
+    (outcome, last.get())
 }
 
 #[derive(Default)]

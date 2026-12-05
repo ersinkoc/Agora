@@ -104,6 +104,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   continuation carries box borders and sidebar characters (scratch evidence in `.temp_files/narrow-0147/wrongstack-{before-input,typed}@{80,100,120}x24.screen`).
   Supporting the framed box needs an engine design for reading the whole input across rows and measuring the input area independently
   of the terminal cursor before pasting. Keep the existing skip until that path can confirm the whole notice.
+- **ADR-0147 notices may still miss a Claude Code box whose footer names no mode** (low, 2026-12-05, t-2311 review N1 by agent-192).
+  t-2311 added the box with a shell running in the background (`⏵⏵ <mode> on · 1 shell · ↓ to manage`, `ready_shell.screen`). In
+  the default permission mode the footer may show the shell count without `⏵⏵ … on`; such a box gets no notice (a miss, nothing is
+  typed). Capture that screen from Claude Code (`claude` without a mode, `!sleep 300`, Ctrl+B) and add the rule if it differs.
 - **The window's count of messages waiting for an agent** (ADR-0147 point 5, 2026-12-03): not built, as the agent's state in the
   snapshot has no field for it; needs a schema step (the maintainer's OK). The node already counts them (`Mesh::unread`).
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,

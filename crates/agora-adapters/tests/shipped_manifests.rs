@@ -130,12 +130,14 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
             // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
             let name = f.file_stem().unwrap().to_string_lossy().into_owned();
             // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
-            let empty_box =
-                (name == "idle" || name == "answered" || name.starts_with("ready_framed@"))
-                    && !in_shell_only;
+            let empty_box = (name == "idle"
+                || name == "answered"
+                || name == "ready_shell"
+                || name.starts_with("ready_framed@"))
+                && !in_shell_only;
             let typed_text = match name.split('@').next() {
                 Some("typed") => Some("write the tests"),
-                Some("typed_framed") => Some(MESH_NOTICE),
+                Some("typed_framed" | "typed_unframed" | "typed_shell") => Some(MESH_NOTICE),
                 _ => None,
             };
             assert_eq!(
@@ -192,6 +194,47 @@ fn codex_framed_composer_does_not_confirm_an_edit_or_two_prompt_rows() {
     );
     let two_rows = captured.replace(MESH_NOTICE, &format!("{MESH_NOTICE}\r\n› Other draft"));
     assert!(!inspect(&two_rows).0);
+}
+
+/// t-2311: codex 0.174 without the frame. The box with the notice over the status line is confirmed (an edit shows as the edit), and
+/// neither a second `›` row nor a line between the box and the status line passes for one box. Codex draws the box's text in pieces, so
+/// each variant is drawn over the captured screen by cursor moves.
+#[test]
+fn codex_unframed_composer_does_not_confirm_two_prompt_rows() {
+    let root = root();
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root.join("codex.toml")).unwrap()).unwrap();
+    let typed = Detector::typed(&manifest);
+    let input_box = manifest.input_box.as_deref().unwrap();
+    let path = root.join("fixtures/codex/typed_unframed@120x24.screen");
+    let captured = std::fs::read(&path).unwrap();
+    let size = screen_size(&path);
+    // `rows`: lines drawn from the box's row down, each over a cleared row (the screen's status line is drawn again under them).
+    let inspect = |rows: &[&str]| {
+        let mut term = AlacrittyTerminal::new(size);
+        term.feed(&captured);
+        let at = (0..size.rows)
+            .find(|&r| term.line(r).starts_with("› "))
+            .expect("the box's row");
+        let status = term.line(at + 1);
+        let mut draw = String::new();
+        for (i, line) in rows.iter().chain([&status.as_str()]).enumerate() {
+            draw.push_str(&format!("\x1b[{};1H\x1b[2K{line}", usize::from(at) + 1 + i));
+        }
+        term.feed(draw.as_bytes());
+        (
+            typed.detect(&term).is_some(),
+            Detector::input_box(input_box, &term),
+        )
+    };
+
+    let boxed = |text: &str| format!("› {text}");
+    let notice = boxed(MESH_NOTICE);
+    assert_eq!(inspect(&[&notice]), (true, Some(MESH_NOTICE.to_string())));
+    let edited = MESH_NOTICE.replace("your inbox", "our inbox");
+    assert_eq!(inspect(&[&boxed(&edited)]), (true, Some(edited)));
+    assert!(!inspect(&[&notice, "› Other draft"]).0);
+    assert!(!inspect(&[&notice, "  more text"]).0);
 }
 
 #[test]
