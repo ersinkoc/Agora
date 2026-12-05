@@ -493,6 +493,8 @@ give-refused-waiting = This agent already has a task waiting for its turn to end
 give-refused-limited = You gave { $limit } tasks to agents in the last minute. Wait a moment, then try again.
 give-refused-grant = This machine needs your permission first. Allow it in the dialog and the task is sent.
 give-refused-offline = That machine is not connected right now.
+# t-2315: a card of a board kept on one machine, whose board was moved to the shared board, paused or is gone since the card was shown.
+give-refused-local-board = This board changed since you opened it, so the task was not given. Open the board again.
 give-refused-forbidden = You are not allowed to give tasks to this agent.
 give-target-gone = That agent stopped, was closed or left this project. Nothing was sent; choose another agent.
 give-grant-declined = The machine's permission was not given, so nothing was sent. You can try again.

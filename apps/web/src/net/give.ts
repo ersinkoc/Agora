@@ -37,9 +37,18 @@ export function noteRefusal(node: string, code: string, params: Record<string, s
 }
 // ADR-0132: machines whose current link is known not to speak `task.dispatch`, from the hub's published capabilities.
 let knownLacking = new Set<string>();
+// ADR-0095 Amendment A (t-2315): the capability that binds a dispatch to a node-local board's writer, and the machines whose current link
+// the hub published with it (so the hub and that machine both agreed on it). A local card's Give is offered only for these: an older hub
+// would drop the writer and give the task from the project's current board, which may hold another card with the same ID.
+export const LOCAL_WRITER = 'task.dispatch.local_writer.v1';
+let localWriters = new Set<string>();
 /** Takes what the hub publishes of each machine's link: a machine with a known list without `task.dispatch` is known not to take tasks;
  *  a machine without one (not known) is offered as before. */
 export function noteCapabilities(list: readonly { id: string; capabilities?: readonly string[] }[]): void {
+  const writers = new Set(list.filter((m) => m.capabilities?.includes(LOCAL_WRITER)).map((m) => m.id));
+  const writersChanged = writers.size !== localWriters.size || [...writers].some((id) => !localWriters.has(id));
+  localWriters = writers;
+  if (writersChanged) changed();
   const next = new Set(list.filter((m) => m.capabilities && !m.capabilities.includes('task.dispatch')).map((m) => m.id));
   // A machine whose current link is known to take tasks is offered again, whatever an older link's refusal taught.
   let relearned = false;
@@ -50,8 +59,11 @@ export function noteCapabilities(list: readonly { id: string; capabilities?: rea
 }
 /** Whether the window still offers giving tasks to agents on this machine. */
 export const offersGive = (node: string): boolean => !lacking.has(node) && !knownLacking.has(node);
+/** Whether a card of the local board `writer` keeps can be given: its machine takes tasks and the hub published its link with
+ *  [`LOCAL_WRITER`]. */
+export const offersLocalGive = (writer: string): boolean => !!writer && localWriters.has(writer) && offersGive(writer);
 /** Forgets what was heard (a new connection or another hub starts again; tests). */
-export function forgetGiveSupport(): void { if (lacking.size > 0 || knownLacking.size > 0) { lacking.clear(); knownLacking = new Set(); changed(); } }
+export function forgetGiveSupport(): void { if (lacking.size > 0 || knownLacking.size > 0 || localWriters.size > 0) { lacking.clear(); knownLacking = new Set(); localWriters = new Set(); changed(); } }
 /** Forgets what was heard of machines that are not connected now: one that comes back may have been updated. */
 export function forgetOffline(online: ReadonlySet<string>): void {
   let any = false;
@@ -97,10 +109,12 @@ export function cannotTakeKey(a: AgentTileModel | undefined, online?: ReadonlySe
  *  approvals (ADR-0058, ADR-0090 Amendment A). */
 export const actsFreelyNow = (a: AgentTileModel): boolean => !!a.skipsPermissions || actsFreely(a.session);
 
-/** The command for giving `task` to `agent`: to the agent's own machine, with `byUser` left empty (the hub writes who asked). */
+/** The command for giving `task` to `agent`: to the agent's own machine, with `byUser` left empty (the hub writes who asked). A local
+ *  board's card names its writer (ADR-0095 Amendment A), which is the agent's machine. */
 export function giveRequest(agent: AgentTileModel, task: GiveTask): { node: string; body: CommandBody } {
   const node = agent.machineId ?? '';
-  return { node, body: { taskDispatch: { projectId: task.projectId, taskId: task.taskId, agentId: agent.id.slice(agent.id.indexOf('/') + 1), byUser: '', ...(task.replacement ? { replaceClaimRevision: task.replacement.revision } : {}) } } };
+  return { node, body: { taskDispatch: { projectId: task.projectId, taskId: task.taskId, agentId: agent.id.slice(agent.id.indexOf('/') + 1), byUser: '',
+    ...(task.replacement ? { replaceClaimRevision: task.replacement.revision } : {}), ...(task.writer ? { localBoardNodeId: task.writer } : {}) } } };
 }
 
 /** The locale key (and its arguments) that says why a dispatch did not go through. */
@@ -130,7 +144,7 @@ type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$
 const waiting = new Map<string, (r: GiveResult) => void>();
 const waitKey = (node: string, body: CommandBody) => {
   const d = body.taskDispatch;
-  return d ? [node, d.agentId ?? '', d.projectId ?? '', d.taskId ?? '', d.replaceClaimRevision?.toString() ?? ''].join('\u0000') : '';
+  return d ? [node, d.agentId ?? '', d.projectId ?? '', d.taskId ?? '', d.replaceClaimRevision?.toString() ?? '', d.localBoardNodeId ?? ''].join('\u0000') : '';
 };
 
 async function run(command: Command, node: string, body: CommandBody): Promise<GiveResult> {
@@ -141,7 +155,8 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
     const err = e as { code?: string; params?: Record<string, string> };
     const code = err.code ?? '';
     noteRefusal(node, code, err.params);
-    const said = giveRefusal(code, err.params);
+    // A local card's board that is frozen, moved to the hub or gone: the card shown is not the one there any more.
+    const said = code === 'board.unavailable' && body.taskDispatch?.localBoardNodeId ? { key: 'give-refused-local-board' } : giveRefusal(code, err.params);
     if (code !== 'approval.grant_required') return { ok: false, ...said };
     const key = waitKey(node, body);
     return { ok: false, ...said, grant: new Promise<GiveResult>((resolve) => { waiting.get(key)?.({ ok: false, key: 'give-grant-declined' }); waiting.set(key, resolve); }) };
@@ -150,8 +165,8 @@ async function run(command: Command, node: string, body: CommandBody): Promise<G
 
 /** Sends the dispatch and says how it went; a refusal also teaches the window what the machine can do (`noteRefusal`). */
 export async function giveTask(command: Command, agent: AgentTileModel, task: GiveTask): Promise<GiveResult> {
-  // The dispatch wire cannot bind a local card to its writer across promotion.
-  if (task.writer) return { ok: false, key: 'give-failed' };
+  // A local card goes only to an agent on its writer's machine, and only while that machine's link carries the writer.
+  if (task.writer && (task.writer !== agent.machineId || !offersLocalGive(task.writer))) return { ok: false, key: 'give-failed' };
   const { node, body } = giveRequest(agent, task);
   if (!node) return { ok: false, key: 'give-failed' };
   return run(command, node, body);
@@ -190,8 +205,9 @@ export function givableTasks(
 ): GiveTask[] {
   const out: GiveTask[] = [];
   for (const b of boards) {
-    if (!b.projectId || b.writer || b.frozen || (!canStart?.(b.projectId)
-      && giveCandidates(agents, b.projectId, online).length === 0)) continue;
+    const writer = b.writer?.id;
+    if (!b.projectId || (writer !== undefined && !offersLocalGive(writer)) || b.frozen || (!canStart?.(b.projectId, writer)
+      && giveCandidates(agents, b.projectId, online, writer).length === 0)) continue;
     for (const t of b.tasks) {
       if (t.status !== 'open') continue;
       out.push(giveTaskOf(b, t));

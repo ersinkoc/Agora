@@ -257,6 +257,8 @@ struct HeldFiles {
 pub struct Board {
     pub project_id: String,
     pub writer: Option<String>,
+    /// A local board's cards can be given: its writer's link carries `task.dispatch.local_writer.v1` (ADR-0095 Amendment A).
+    pub local_give: bool,
     pub frozen: bool,
     pub partial: bool,
     pub task_actions: tasks::Actions,
@@ -778,6 +780,7 @@ pub fn board_for_writer(
     Board {
         project_id: project_id.to_string(),
         writer: writer.map(str::to_owned),
+        local_give: writer.is_some_and(|writer| offers_local_give(s, writer)),
         frozen,
         partial: columns.iter().any(|lane| lane.total > lane.cards.len())
             || (writer.is_none()
@@ -1243,10 +1246,12 @@ pub fn draw_board(
         keys.push(t(key!("tui-task-detail-key"), &[]));
     }
     keys.push(t(
-        if b.writer.is_some() {
+        if b.writer.is_some() && !b.local_give {
             key!("tui-board-local-keys")
         } else if watching {
             key!("tui-board-keys-viewer")
+        } else if b.writer.is_some() {
+            key!("tui-board-local-give-keys")
         } else {
             key!("tui-board-keys")
         },
@@ -1554,14 +1559,32 @@ pub fn confirm_lines(
         .collect())
 }
 
+/// Whether a card of the board machine `writer` keeps can be given (ADR-0095 Amendment A): the hub published that machine's link
+/// with both `task.dispatch` and `task.dispatch.local_writer.v1`. Unknown capabilities are not an offer.
+pub fn offers_local_give(s: &Snapshot, writer: &str) -> bool {
+    s.nodes.iter().any(|n| {
+        n.node_id == writer
+            && n.capabilities.as_ref().is_some_and(|c| {
+                ["task.dispatch", "task.dispatch.local_writer.v1"]
+                    .iter()
+                    .all(|want| c.names.iter().any(|name| name == want))
+            })
+    })
+}
+
 /// The command that gives task `task_id` of `project_id` to `a`, and the machine it goes to (the agent's own): `by_user` is left
-/// empty, the hub writes who asked.
-pub fn give_request(a: &AgentSnapshot, project_id: &str, task_id: &str) -> (String, Command) {
+/// empty, the hub writes who asked. A card of a board one machine keeps names that machine, `writer`, so only its board claims it.
+pub fn give_request(
+    a: &AgentSnapshot,
+    project_id: &str,
+    task_id: &str,
+    writer: Option<&str>,
+) -> (String, Command) {
     (
         a.node_id.clone(),
         Command::TaskDispatch(TaskDispatch {
             replace_claim_revision: 0,
-            local_board_node_id: String::new(),
+            local_board_node_id: writer.unwrap_or_default().to_string(),
             project_id: project_id.to_string(),
             task_id: task_id.to_string(),
             agent_id: local(&a.agent_id).to_string(),
@@ -2935,7 +2958,7 @@ mod tests {
             .iter()
             .find(|a| a.agent_id == "mac/agent-3")
             .unwrap();
-        let (node, cmd) = give_request(a, "p1", "t1");
+        let (node, cmd) = give_request(a, "p1", "t1", None);
         assert_eq!(node, "mac");
         assert_eq!(
             cmd,
@@ -2949,6 +2972,50 @@ mod tests {
                 dispatch_ref: Vec::new(),
             })
         );
+    }
+
+    /// ADR-0095 Amendment A (t-2315): a local board's card is given only while its writer's link carries the capability, and the
+    /// command names the writer.
+    #[test]
+    fn a_local_boards_card_is_given_only_while_its_writer_offers_it() {
+        let mut s = snapshot();
+        let machine = s.nodes.iter().position(|n| n.node_id == "mac").unwrap();
+        let local = |s: &Snapshot| {
+            board_for_writer(s, "p1", Some("mac"), &[], &BoardOptions::default(), &text)
+        };
+        s.nodes[machine].capabilities = None;
+        assert!(!offers_local_give(&s, "mac") && !local(&s).local_give);
+        s.nodes[machine].capabilities = Some(NodeCapabilities {
+            names: vec!["task.dispatch".into()],
+        });
+        assert!(!offers_local_give(&s, "mac"));
+        s.nodes[machine].capabilities = Some(NodeCapabilities {
+            names: vec!["task.dispatch.local_writer.v1".into()],
+        });
+        assert!(!offers_local_give(&s, "mac"));
+        s.nodes[machine].capabilities = Some(NodeCapabilities {
+            names: vec![
+                "task.dispatch".into(),
+                "task.dispatch.local_writer.v1".into(),
+            ],
+        });
+        assert!(offers_local_give(&s, "mac") && local(&s).local_give);
+        assert!(!offers_local_give(&s, "other"));
+        // A shared board does not use it.
+        assert!(!board(&s, "p1", &[], &text).local_give);
+
+        let a = s
+            .agents
+            .iter()
+            .find(|a| a.agent_id == "mac/agent-3")
+            .unwrap();
+        let (node, cmd) = give_request(a, "p1", "t1", Some("mac"));
+        assert_eq!(node, "mac");
+        let Command::TaskDispatch(d) = cmd else {
+            panic!("{cmd:?}")
+        };
+        assert_eq!(d.local_board_node_id, "mac");
+        assert_eq!(d.dispatch_ref, Vec::<u8>::new());
     }
 
     fn err(code: &str, params: &[(&str, &str)]) -> ErrorInfo {

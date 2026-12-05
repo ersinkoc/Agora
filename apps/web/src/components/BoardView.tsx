@@ -6,7 +6,7 @@ import { COLUMN_PAGE, OWNER_MAX, STATUS_COLUMN, plain, type ColumnId } from './b
 import { ALL_TASKS, BOARD_GROUPS, BOARD_SORTS, FILTER_MAX, boardLabels, choreTasks, filterChoices, filtering, lanesOf, roleChoices, unfiltered, withRoles, type BoardCard, type BoardGroup, type BoardIdentity, type BoardQuery, type Lane } from './boardChores';
 import { belowAnotherDialog } from './dialogStack';
 import { GiveButton, useCanGive } from './GiveTask';
-import { giveTaskOf } from '../net/give';
+import { giveTaskOf, offersLocalGive } from '../net/give';
 import { Icon, type IconName } from './Icon';
 import { AgentAvatar, Button, EmptyState, SegmentedControl, StatusPill, Tag, type Tone } from './kit';
 import { TaskAnchor, TaskContextButton } from './TaskAnchor';
@@ -296,7 +296,9 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
     setReveal({ id });
   };
   const lanes = lanesOf(tasks, activeQuery, shown, board.reviewEnabled, reveal?.id);
-  const canGive = useCanGive(board.writer ? '' : board.projectId);
+  // ADR-0095 Amendment A (t-2315): a local board's card is given on its writer's machine, while the hub published that machine's link with
+  // `task.dispatch.local_writer.v1`.
+  const canGive = useCanGive(board.writer && !offersLocalGive(board.writer.id) ? '' : board.projectId, board.writer?.id);
   const add = board.shared && api?.edit && <Button variant="primary" size="sm" onClick={event => setDialog({ trigger: event.currentTarget })}>
     <Icon name="plus" className="size-4" />{t('board-task-add')}
   </Button>;

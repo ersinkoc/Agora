@@ -474,6 +474,8 @@ give-refused-waiting = Bu ajanın, turunun bitmesini bekleyen bir görevi zaten 
 give-refused-limited = Son bir dakikada ajanlara { $limit } görev verdiniz. Biraz bekleyip yeniden deneyin.
 give-refused-grant = Bu makine önce izninizi istiyor. Açılan pencerede izin verin, görev gönderilir.
 give-refused-offline = O makine şu anda bağlı değil.
+# t-2315: tek makinede tutulan bir panonun kartı; kart gösterildikten sonra pano paylaşılan panoya taşındı, durdu ya da kalmadı.
+give-refused-local-board = Bu pano siz açtıktan sonra değişti, bu yüzden görev verilmedi. Panoyu yeniden açın.
 give-refused-forbidden = Bu ajana görev verme izniniz yok.
 give-target-gone = O ajan durdu, kapatıldı ya da bu projeden ayrıldı. Hiçbir şey gönderilmedi; başka bir ajan seçin.
 give-grant-declined = Makinenin izni verilmedi, bu yüzden hiçbir şey gönderilmedi. Yeniden deneyebilirsiniz.

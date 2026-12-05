@@ -34,6 +34,10 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   reconnects. Nothing is focused on "Give the task" and a held key
   never activates anything in the dialog; while the task is on its way the dialog stays open. A limited device is asked for a one-hour grant on that agent, and the dialog shows the answer once it is allowed (dismissed: nothing was sent, try again; while Allow is being
   signed and sent the question cannot be dismissed, and the task is sent again only for the question still being answered).
+  A card of a board one machine keeps (local Review, ADR-0095 Amendment A) has the action, in the card and the palette, only while the
+  hub published that machine's link with `task.dispatch.local_writer.v1`; the picker lists only that machine's agents and the dispatch
+  names the machine as the board's writer, so only that board claims the task. When that board is frozen, moved to the shared board or
+  gone, the answer is "This board changed since you opened it ... Open the board again."
 - **Start a new agent for this task** (ADR-0095 step 3, decision 3 "or start a new one"): in a window that can start agents the picker has
   this entry under the list of agents (under Helper, the picker's first entry since ADR-0096; without a usable Helper preset it is the
   main action when no agent of the project can take the task), so the card and the palette offer "Give to an agent" for such a task too. It is offered only when the task's project has a folder on a connected machine
@@ -93,7 +97,9 @@ Per project. Backed by the mesh task model (`docs/specs/mesh-tools.md`).
   loses its hub connection. A limited device is asked the console's one-hour grant question for that agent
   (`task.dispatch` only) and the task is sent again once it is allowed. The board shows the snapshot the console had when it opened: a
   task given from it moves to Doing at once (the keyboard stays on it), other changes show when the board is opened again. Starting a new agent for the task is not
-  offered in the terminal (start one with `s` or `f`, then give the task).
+  offered in the terminal (start one with `s` or `f`, then give the task). On a machine's local board Enter or `g` gives a Backlog task
+  under the same rule as the window (that machine's link carries `task.dispatch.local_writer.v1`, its agents only, the board's writer
+  named in the dispatch); otherwise the footer says that machine cannot give its tasks yet.
   ![Terminal board with the selected card's held files expanded](screens/tui-task-board.png)
 
 - Card: title, owner agent or human, dependencies, linked branch/worktree, messages count.

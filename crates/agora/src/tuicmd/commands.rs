@@ -592,7 +592,14 @@ pub(super) fn board_view(
                 notice = say.text(key!("tui-board-frozen"), &[]);
             }
             Wake::Key(b'\r' | b'\n' | b'g') => match cards.get(at).copied() {
-                Some((agora_tui::board::Column::Backlog, _)) if b.writer.is_some() => {
+                Some((agora_tui::board::Column::Backlog, _))
+                    if b.writer.as_deref().is_some_and(|writer| {
+                        !ask.c
+                            .snapshot
+                            .as_ref()
+                            .is_some_and(|s| agora_tui::board::offers_local_give(s, writer))
+                    }) =>
+                {
                     notice = say.text(key!("tui-board-local-give-unavailable"), &[]);
                 }
                 Some((agora_tui::board::Column::Backlog, card)) => {
@@ -1338,7 +1345,15 @@ pub(super) fn give_task(
             return board::cannot_take_text(&s, &agent_id, &ask.c.give_lacking, &text);
         };
         let name = board::agent_name(&s, a);
-        let (node, request) = board::give_request(a, &b.project_id, &task.task_id);
+        // A local board's card: still only while its writer's link carries it.
+        if b.writer
+            .as_deref()
+            .is_some_and(|writer| !board::offers_local_give(&s, writer))
+        {
+            return say.text(key!("tui-board-local-give-unavailable"), &[]);
+        }
+        let (node, request) =
+            board::give_request(a, &b.project_id, &task.task_id, b.writer.as_deref());
         let scope = format!(
             "agent:{}",
             agent_id
@@ -1380,7 +1395,12 @@ pub(super) fn give_task(
                 if board::lacks_give(&e) {
                     ask.c.give_lacking.note(&s, &node);
                 }
-                board::refusal_text(&e, &text)
+                if b.writer.is_some() && e.code == "board.unavailable" {
+                    // The machine no longer keeps this board as it was: frozen, moved to the shared board, or gone.
+                    say.text(key!("tui-give-refused-local-board"), &[])
+                } else {
+                    board::refusal_text(&e, &text)
+                }
             }
             Tried::Declined => say.text(key!("tui-give-grant-declined"), &[]),
             Tried::Line(l) => l,
