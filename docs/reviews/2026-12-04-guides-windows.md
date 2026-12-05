@@ -141,3 +141,12 @@ Notes, no change asked:
 - The Windows Firewall prompt: there was no network listener.
 - A real coding agent on the board.
 - The guides in Windows PowerShell 5.1.
+
+## Guide corrections (t-2418)
+
+[Install Agora and open it](../guides/install.md) now puts the CA fingerprint comparison in the address confirmation card and
+explains `agora down --agents` on Windows. The install guide and [Start an agent](../guides/add-an-agent.md) describe which
+folders appear under **Known folders** and how to choose other folders. Start an agent also describes the **Not installed** group
+and points to **Settings** > **Agents** for the public list. The CA certificate chain and the example path on Home are listed in
+[Follow-ups](../backlog/follow-ups.md). See the guide changes in
+[`1a518e36d`](https://github.com/ersinkoc/Agora/commit/1a518e36d91ee1903ef939bf3c55aef9c862ade9).
