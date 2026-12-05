@@ -25,7 +25,10 @@ try {
   const { chromium } = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
   browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox', '--host-resolver-rules=MAP hub.test 127.0.0.1'] });
-  const named = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage();
+  const namedContext = await browser.newContext({ ignoreHTTPSErrors: true });
+  // The left list opens grouped by project (t-2306); this script looks for machines.
+  await namedContext.addInitScript(() => { try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', 'machine'); } catch { /* the default then */ } });
+  const named = await namedContext.newPage();
   named.setDefaultTimeout(15_000);
   const errors = [];
   named.on('pageerror', (e) => errors.push(e.message));

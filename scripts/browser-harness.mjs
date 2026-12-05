@@ -56,7 +56,7 @@ const stopChild = (c) => new Promise((resolve) => {
   c.kill();
 });
 
-export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy } = {}) {
+export async function startStack({ viewport = { width: 1440, height: 900 }, scale = 1, hostname, binary, web = join(root, 'apps/web/dist'), projects = [], shellLaunch = ['sh'], nodePolicy, groupBy = 'machine' } = {}) {
   const bin = binary ?? process.env.AGORA_PERF_BIN ?? join(root, 'target/debug/agora');
   // The manifest names a file the node checks for, so it needs the `.exe` that Windows process creation would add.
   const fake = join(dirname(bin), `agora-fake-agent${process.platform === 'win32' ? '.exe' : ''}`);
@@ -144,7 +144,13 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     browser = webkit
       ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
       : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
-    const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale })).newPage();
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale });
+    // The left list opens grouped by project (t-2306). These scripts look for machines, so their window starts grouped by machine
+    // unless a script asks for another grouping (`groupBy: 'project'`); a choice the page saves later is kept.
+    await context.addInitScript((by) => {
+      try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', by); } catch { /* the default then */ }
+    }, groupBy);
+    const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('console', m => { if (m.type() === 'error') console.log(m.text()); });

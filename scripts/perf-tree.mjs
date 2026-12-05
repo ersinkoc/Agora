@@ -52,7 +52,10 @@ try {
   const code = execFileSync(bin, ['hub', 'login', '--hub-dir', hubDir], { env }).toString().match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
 
   browser = await chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
-  const page = await (await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } })).newPage();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1440, height: 900 } });
+  // The left list opens grouped by project (t-2306); this script looks for machines.
+  await context.addInitScript(() => { try { if (localStorage.getItem('agora.fleet.group') === null) localStorage.setItem('agora.fleet.group', 'machine'); } catch { /* the default then */ } });
+  const page = await context.newPage();
   const rows = 'aside nav li button.ide-row';
   const waitForRows = () => page.waitForFunction(([selector, count]) => {
     const mounted = document.querySelectorAll(selector).length;
