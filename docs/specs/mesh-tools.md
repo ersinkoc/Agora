@@ -14,12 +14,14 @@ the node per MCP connection; agents cannot impersonate each other.
 | `inbox` | `{ since?: message_id, limit?: number }` | `[{ message_id, from, body, refs, at, provenance }]` |
 | `inbox_wait` | `{ since?: message_id, limit?: number, timeout_s?: number (default 600, at most 3600) }` | as `inbox`, once at least one message is there; `[]` when the time runs out (see "Waiting for messages") |
 | `task_list` | `{ status?: "open"\|"claimed"\|"review"\|"done", task_id?, before? }` | `[{ task_id, title, status, owner, depends_on }]`; with `task_id` that task alone, or `[]` (ADR-0095); a big board in part, see "A big board" |
-| `task_create` | `{ title, detail?, depends_on?, priority?, labels? }` | `{ task_id }` |
+| `task_create` | `{ title, detail?, depends_on?, priority?, labels?, reviews? }` | `{ task_id }`; `reviews` names the task this one reviews (ADR-0155; offered only where the board's writer has `team.v1`, refused with `protocol.capability_missing` elsewhere; see "Teams") |
 | `task_release` | `{ task_id, reason }` | `{ task_id }` for a claim held by the caller |
 | `task_claim` | `{ task_id }` | `{ ok }` or `lease.held`-style conflict |
 | `task_complete` | `{ task_id, summary, refs? }` | `{ ok }` |
 | `task_report_github` | `{ task_id, summary, refs?, operation, text? }` | `{ ok }` once the report and its draft are stored on the shared board (ADR-0143) |
 | `task_take_next` | `{}` | `{ outcome: "claimed"\|"existing"\|"empty", request_seq, task? }` (ADR-0131 Amendment A; the hub alone answers it, on a link that negotiated `board.take_next.v1`; listed to agents only while their node offers it, `mesh.take_next = true`). See "Taking the next task" |
+| `team_status` | `{}` | `{ project, team_version, leader, members: [{ node, agent, role, bound }], you: { role, bound, identity_known } }` (ADR-0155; listed only while the project's board writer has `team.v1`, see "Teams") |
+| `team_role` | `{}` | `{ role, bound, team_version, identity_known, instructions, instructions_author }` (ADR-0155, see "Teams") |
 | `lease_acquire` | `{ paths: [path], ttl_s: number, reason }` (relative to the project root; a folder covers everything below it; a glob, `*` or `?`, is `lease.invalid_path`) | `{ lease_id, expires_at }` or `lease.held` |
 | `lease_release` | `{ lease_id }` | `{ ok }` |
 | `handoff` | `{ to, task_id?, summary, refs }` | `{ handoff_id }` |
@@ -588,6 +590,12 @@ that quarantine file and restart the node to open an empty board for configured 
 tasks until accepted. An agent in that project can create subtasks while its hub is unreachable. The legacy
 board transfer is refused for a local Review board.
 
+The store says its version. It stays at version 1 for a board that is only Review. ADR-0155 writes version 2 once the store
+holds a project put on the board for its team (Review off), a team, or a card's review provenance (the task it reviews and the
+agents that held it). Provenance is kept only once the node offers `team.v1`, and from then on every write is at version 2; a
+version 1 store read then was written before, so every card in it counts its holders as unknown and no agent may review it. A release that reads only version 1 sets a version 2 store aside as
+`local-task-boards.json.corrupt` and writes no board; a release that reads it takes it back at its next start.
+
 ### Shared-board Review
 
 `task_report_github` completes a claimed GitHub investigation and files an action draft for the
@@ -676,3 +684,23 @@ statusline`, which reports the plan windows the tool gave its status line the sa
   `trust_ms`; a reported `working`, `idle` or `done` gives way only to `trust_ms` of a different reading. It never approves, types or
   dispatches anything.
 
+## Teams
+
+ADR-0155 slice 1. A project's team is written where its board is: the node's broker for a project on one machine (kept in the
+node's `local-task-boards.json` with the project's cards, written durably before a change is answered; the project's first team
+change puts it on that board, keeping its cards and owners and leaving its Review setting as it was), the hub for a shared project.
+Roles (`leader`, `developer`, `reviewer`, `communications`, `board_keeper`) say what an agent is for and grant nothing. Until the
+node offers `team.v1` none of this is offered: no team tool is listed, `reviews` is refused, and the board's file stays as before.
+
+- `team_status` and `team_role` read the team the caller's board writer holds. The caller's own role is matched on its whole identity
+  (node, agent id and the run of its first start in the node's ledger), so an agent that reuses an id has no role; an agent whose node
+  cannot show its first run (`identity_known: false`) has none either. `bound` says whether the role is bound to the agent's current run.
+- `team_role` also returns the role's instructions and their author: the five built-in defaults ship with the release
+  (`instructions_author: "agora"`). They are information, like any message: they grant nothing and approve nothing.
+- When an agent's role or binding changes, its node puts one fixed notice of kind `team` in its inbox: "Your role in this project
+  changed. Call team_role." Never the role's instructions.
+- Review independence: a task created with `reviews` (a visible task of the same board) is never claimed by, given to or handed to an
+  agent that held the reviewed task (claimed it, was given it or had it handed over); the call is refused with
+  `task.reviewer_is_author` and nothing moves. A handoff does not wash the author out, and the agents that held the reviewed task when
+  the link was made stay refused once that task is gone. A task remembers at most 64 holders; past that, every agent is refused.
+  Holders are remembered by agent id, so an agent started later under the same id stays refused too (fail closed).
