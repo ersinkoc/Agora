@@ -277,6 +277,12 @@ function JoinSteps({ pairing }: { pairing?: PairingUi }) {
 // `guest`: the hub said this session is not the owner's (ADR-0049). A person sees only the projects the owner gave them, so an empty
 // window means no project is theirs yet, and the owner's setup (join codes, enrollment) is not theirs to do (#904).
 // `watching`: the hub said this person is a viewer (ADR-0106): nothing to start, so the first run says what they will see instead.
+/** The folder in Home's first-run command, spelled as a terminal on those machines spells one (the Windows guides review, t-2808):
+ * a Windows path when every machine online is Windows, else a POSIX path. */
+export function exampleFolder(online: readonly MachineModel[]): string {
+  return online.length > 0 && online.every((m) => m.os === 'windows') ? 'C:\\path\\to\\project' : '/path/to/project';
+}
+
 export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, watching }: { kind: 'connecting' | 'offline' | 'empty' | 'first-run'; machines: readonly MachineModel[]; onStart?: (machine?: string) => void; onRetry?: () => void; pairing?: PairingUi; guest?: boolean; watching?: boolean }) {
   const [adding, setAdding] = useState(false);
   const joinId = useId();
@@ -315,7 +321,7 @@ export function FleetEmpty({ kind, machines, onStart, onRetry, pairing, guest, w
               guest: adding a machine is the owner's setup (#904). */}
           {!guest && <Button aria-expanded={joining} aria-controls={joinId} onClick={() => setAdding(!adding)}><Icon name="machine" />{t('fleet-add-machine')}</Button>}
         </div>
-        {online.length > 0 && <div className="fleet-empty__step"><span className="fleet-empty__step-label">{t('fleet-firstrun-cli')}</span><CopyChip text="agora agent start codex --cwd /path/to/project" /></div>}
+        {online.length > 0 && <div className="fleet-empty__step"><span className="fleet-empty__step-label">{t('fleet-firstrun-cli')}</span><CopyChip text={`agora agent start codex --cwd ${exampleFolder(online)}`} /></div>}
         {!guest && <div id={joinId} hidden={!joining} className="fleet-empty__join">{joining && <JoinSteps pairing={pairing} />}</div>}
       </div>
     );

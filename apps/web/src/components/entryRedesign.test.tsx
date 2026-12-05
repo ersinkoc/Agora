@@ -7,7 +7,7 @@ import { setLanguage, t } from '../i18n';
 import type { MachineModel } from '../net/view';
 import { SignInCard, SignInPage } from '../screens';
 import { CommandPalette, groupPalette, type PaletteItem } from './CommandPalette';
-import { FleetEmpty } from './FleetConsole';
+import { exampleFolder, FleetEmpty } from './FleetConsole';
 import { CopyChip } from './kit';
 import type { PairingUi } from './Pairing';
 
@@ -96,6 +96,15 @@ describe('the empty Home', () => {
     const actions = Array.from(box.querySelectorAll<HTMLButtonElement>('.fleet-empty__actions button'));
     expect(actions.map((b) => [b.textContent, b.dataset.variant])).toEqual([[t('action-start-agent'), 'primary'], [t('fleet-add-machine'), 'secondary']]);
     expect(box.querySelector('.kit-copy code')?.textContent).toBe('agora agent start codex --cwd /path/to/project');
+  });
+
+  // t-2808 (the Windows guides review): the command is typed in a terminal on that machine, so its folder is spelled as that machine
+  // spells one.
+  it('spells the example folder the Windows way when every machine online is Windows', () => {
+    render(<FleetEmpty kind="first-run" machines={[machine('w1', { os: 'windows' }), machine('l1', { os: 'linux', online: false })]} onStart={() => {}} />);
+    expect($('.kit-copy code').textContent).toBe('agora agent start codex --cwd C:\\path\\to\\project');
+    expect(exampleFolder([machine('w1', { os: 'windows' }), machine('m1', { os: 'macos' })])).toBe('/path/to/project');
+    expect(exampleFolder([])).toBe('/path/to/project');
   });
 
   it('Start an agent starts on the one machine that is online', () => {

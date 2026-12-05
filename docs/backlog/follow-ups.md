@@ -446,9 +446,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **Home's example command uses a Unix path on Windows** ([Windows guides review](../reviews/2026-12-04-guides-windows.md#findings)).
-  Show a Windows path in the first-run example on Windows.
-
 - **A verbatim root empties the conversation list (t-2204).** ADR-0154's session reader builds its glob as `{home}/…/projects/*/*.jsonl`.
   In a verbatim Windows path (`\\?\C:\…`) `/` is part of a name, so when a person sets `HOME`, `USERPROFILE` or the node's data path in
   that form, the glob matches nothing and the list is empty (it fails closed: no wrong session is listed). Agora never sets one itself
