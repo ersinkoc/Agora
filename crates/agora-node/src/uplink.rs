@@ -72,6 +72,9 @@ pub struct Uplink {
     known_hub_epoch: u64,
     /// ADR-0086 step 3: the record itself, sent with the epoch: the proof a hub behind steps down on.
     hub_record: Option<agora_protocol::v1::HubRecord>,
+    /// t-2547: the capabilities this connection's hub agreed on (its `Welcome`). An event whose arm needs one it did not agree on is
+    /// sent without its body, its number kept (`agora_protocol::gated_events`).
+    agreed: Vec<String>,
 }
 
 impl Uplink {
@@ -87,6 +90,7 @@ impl Uplink {
             late_answers: 0,
             known_hub_epoch: 0,
             hub_record: None,
+            agreed: Vec::new(),
         }
     }
 
@@ -128,6 +132,13 @@ impl Uplink {
             return Err(UplinkError::BadGeneration(welcome.chosen_generation));
         }
         self.phase = Phase::Negotiated;
+        // t-2547: what both sides agreed on; the hub's `Welcome` lists only what it shares with this node's `Hello`.
+        self.agreed = welcome
+            .capabilities
+            .iter()
+            .filter(|c| self.capabilities.contains(c))
+            .cloned()
+            .collect();
         // ADR-0147 Amendment A: unread counts are recorded only for a hub that agreed on them too. Set before the resume, so a resync
         // announcement this link asks for already says them.
         let unread = agora_protocol::handshake::MESH_UNREAD_V1;
@@ -218,7 +229,17 @@ impl Uplink {
         };
         self.cursor += batch.len() as u64;
         self.handed_out += batch.len() as u64;
-        Ok(batch)
+        // t-2547: a gated arm this hub did not agree on goes without its body, so an older hub never refuses it and stalls the stream;
+        // every other event is passed on as it is, without being decoded.
+        Ok(batch
+            .into_iter()
+            .map(
+                |payload| match agora_protocol::gated_events::for_link(&payload, &self.agreed) {
+                    std::borrow::Cow::Borrowed(_) => payload,
+                    std::borrow::Cow::Owned(stripped) => stripped,
+                },
+            )
+            .collect())
     }
 
     /// The hub acknowledged everything up to `up_to_seq` (ADR-0026 `EventAck`): the buffer may drop it.
@@ -316,6 +337,118 @@ mod tests {
             .iter()
             .map(|b| Event::decode(b.as_slice()).unwrap())
             .collect()
+    }
+
+    /// t-2547: a gated arm reaches a hub that agreed on its capability with its body, and any other hub without it, numbered as it was
+    /// (the stream stays contiguous); an ungated event is sent as it is, even one holding a gated arm's key bytes inside.
+    #[test]
+    fn a_gated_arm_goes_without_its_body_to_a_hub_that_did_not_agree() {
+        use agora_protocol::handshake::{MESH_UNREAD_V1, QUOTA_ROUTES_V1, TEAM_V1};
+        use agora_protocol::v1::{AgentUnreadChanged, NodeResources};
+        let s = bare("gated", 1 << 20);
+        let ungated = Body::NodeResources(NodeResources {
+            node_id: "n1".into(),
+            // 1002 is the varint EA 07, `TeamChanged`'s key bytes.
+            agents_running: 1002,
+            ..Default::default()
+        });
+        let gated = [
+            (Body::TeamChanged(Default::default()), TEAM_V1),
+            (
+                Body::AgentUnreadChanged(AgentUnreadChanged {
+                    agent_id: "a1".into(),
+                    count: 2,
+                    oldest_at_ms: 5,
+                }),
+                MESH_UNREAD_V1,
+            ),
+            (
+                Body::QuotaRouteObserved(Default::default()),
+                QUOTA_ROUTES_V1,
+            ),
+        ];
+        let mut bodies = vec![ungated.clone()];
+        bodies.extend(gated.iter().map(|(b, _)| b.clone()));
+        s.record_bodies(bodies);
+        let all = [TEAM_V1, MESH_UNREAD_V1, QUOTA_ROUTES_V1];
+        for (offered, hub) in [
+            (&all[..], &all[..]),
+            (&all[..], &[][..]),
+            // A capability only the hub names is not agreed: the node did not offer it.
+            (&[][..], &all[..]),
+            (&all[..], &[TEAM_V1][..]),
+        ] {
+            let mut up = streaming_with(&s, offered, hub);
+            let sent = decoded(&up.next_batch(100).unwrap());
+            assert_eq!(
+                sent.iter().map(|e| e.seq).collect::<Vec<_>>(),
+                [1, 2, 3, 4],
+                "{hub:?}"
+            );
+            assert!(sent.iter().all(|e| e.producer_id == "n1" && e.at_ms > 0));
+            assert_eq!(sent[0].body.as_ref(), Some(&ungated));
+            for (e, (body, cap)) in sent[1..].iter().zip(&gated) {
+                let agreed = offered.contains(cap) && hub.contains(cap);
+                assert_eq!(
+                    e.body.as_ref(),
+                    agreed.then_some(body),
+                    "{cap} offered {offered:?} hub {hub:?}"
+                );
+            }
+        }
+    }
+
+    /// A connection streaming from the first event, whose node offered `offered` and whose hub agreed on `hub`.
+    fn streaming_with(sink: &Arc<EventSink>, offered: &[&str], hub: &[&str]) -> Uplink {
+        let mut up = Uplink::new(Arc::clone(sink), "t", offered);
+        up.hello().unwrap();
+        up.on_welcome(&Welcome {
+            chosen_generation: GENERATION,
+            capabilities: hub.iter().map(|c| (*c).to_string()).collect(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            up.on_resume_ok(&ResumeOk { from_seq: 1 }).unwrap(),
+            Replay::Resumed
+        );
+        up
+    }
+
+    /// ADR-0155 (agent-188's test, on the generic guard): a team change goes to a hub that agreed on other capabilities but not
+    /// `team.v1` without its body, at its own seq, its neighbours unchanged; a `team.v1` hub gets it whole.
+    #[test]
+    fn a_team_change_goes_without_its_body_to_a_hub_without_team_v1() {
+        let team = agora_protocol::handshake::TEAM_V1;
+        let s = bare("teams", 1 << 20);
+        s.node_resources("n1", 1, 0, 0);
+        let change = agora_protocol::v1::TeamChanged {
+            project_id: "p".into(),
+            local_board_node_id: "n1".into(),
+            team_version: 3,
+            ..Default::default()
+        };
+        s.record_bodies(vec![Body::TeamChanged(change.clone())]);
+        s.node_resources("n1", 2, 0, 0);
+        let offered = [team, "team", "share.items"];
+        let with = decoded(
+            &streaming_with(&s, &offered, &[team])
+                .next_batch(100)
+                .unwrap(),
+        );
+        // A hub that agreed other capabilities, not `team.v1`.
+        let without = decoded(
+            &streaming_with(&s, &offered, &[team.trim_end_matches(".v1"), "share.items"])
+                .next_batch(100)
+                .unwrap(),
+        );
+        assert_eq!(with.len(), 3);
+        assert_eq!(without.len(), 3);
+        assert_eq!(with[1].body, Some(Body::TeamChanged(change)));
+        assert_eq!((without[1].seq, &without[1].body), (with[1].seq, &None));
+        for i in [0, 2] {
+            assert_eq!(without[i], with[i], "only the team change is blanked");
+        }
     }
 
     #[test]
