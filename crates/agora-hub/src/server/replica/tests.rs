@@ -9,7 +9,10 @@ use tokio::io::DuplexStream;
 fn support() -> Support {
     Support {
         generations: vec![1],
-        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        capabilities: vec![
+            agora_protocol::handshake::HUB_REPLICA_V1.to_string(),
+            agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string(),
+        ],
         required: vec![],
     }
 }
@@ -34,11 +37,23 @@ async fn connect(hub: &Arc<Hub>, timing: ReplicaTiming) -> Standby {
     connect_as(hub, "laptop", "s-1", timing).await
 }
 
+/// A standby as the ones before ADR-0086 Amendment D: it offers no `hub.replica.head.v1`.
 async fn connect_as(
     hub: &Arc<Hub>,
     node: &'static str,
     serial: &'static str,
     timing: ReplicaTiming,
+) -> Standby {
+    connect_offering(hub, node, serial, timing, false).await
+}
+
+/// A standby that offers `hub.replica.head.v1` when `head` (and the welcome agrees on it then).
+async fn connect_offering(
+    hub: &Arc<Hub>,
+    node: &'static str,
+    serial: &'static str,
+    timing: ReplicaTiming,
+    head: bool,
 ) -> Standby {
     let (client, server) = tokio::io::duplex(4 << 20);
     let hub = Arc::clone(hub);
@@ -50,10 +65,14 @@ async fn connect_as(
     let mut conn = agora_protocol::ws::connect(client, "ws://localhost/")
         .await
         .unwrap();
+    let mut capabilities = vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()];
+    if head {
+        capabilities.push(agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string());
+    }
     let hello = v1::Hello {
         role: v1::Role::Standby as i32,
         protocol_generations: vec![1],
-        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        capabilities,
         ..Default::default()
     };
     conn.send(&frame(STREAM_CONTROL, kinds::HELLO, hello.encode_to_vec()))
@@ -69,6 +88,12 @@ async fn connect_as(
     assert!(welcome
         .capabilities
         .contains(&agora_protocol::handshake::HUB_REPLICA_V1.to_string()));
+    assert_eq!(
+        welcome
+            .capabilities
+            .contains(&agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string()),
+        head
+    );
     Standby {
         conn,
         serving,
@@ -389,6 +414,80 @@ async fn a_copy_continues_only_when_it_can() {
     let r = v1::ReplicaRefused::decode(f.payload.as_slice()).unwrap();
     assert_eq!(r.error.unwrap().code, "hub.standby_schema");
     assert!(s.next().await.is_none(), "the connection ends");
+}
+
+/// The events frames' heads, until one holds `pos`.
+async fn heads_until(s: &mut Standby, pos: u64) -> Vec<(u64, u64)> {
+    let mut got = Vec::new();
+    loop {
+        let (f, _) = s.until(kinds::REPLICA_EVENTS).await;
+        let e = v1::ReplicaEvents::decode(f.payload.as_slice()).unwrap();
+        let last = e.events.last().map_or(0, |e| e.pos);
+        got.push((last, e.head_pos));
+        if last >= pos {
+            return got;
+        }
+    }
+}
+
+/// ADR-0086 Amendment D (f2401, F2403): with the head agreed on, the hub continues a copy only when the copy's last event is its own
+/// event at that position, and each events frame carries the hub's head (at least the frame's last position). A standby that does not
+/// offer it is continued as before and gets no head.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_proves_its_last_event_and_the_events_carry_the_head() {
+    let dir = Scratch::new("head");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let group = hub.group_id().unwrap();
+    let epoch = hub.hub_epoch();
+    for n in ["a", "b", "c"] {
+        hub.emit_for_test(online(n), 5).unwrap();
+    }
+    let db = dir.0.join("hub.db");
+    let at = max_of(&db, "SELECT MAX(pos) FROM events") - 1;
+    let hash_at = |pos: u64| {
+        let reader = crate::store::open_reader(&db).unwrap();
+        rep::last_event_hash(rep::event_at(&reader, pos).unwrap())
+    };
+    let hello = |last_event_hash: Vec<u8>| v1::ReplicaHello {
+        group_id: group.clone(),
+        epoch,
+        after_pos: at,
+        last_event_hash,
+        ..cold()
+    };
+
+    // The copy's last event is the hub's own: continued, and the head comes with the events, the next write's too.
+    let mut s = connect_offering(&hub, "laptop", "s-1", quick(), true).await;
+    s.ask(hello(hash_at(at))).await;
+    let w = welcome_of(&s.next().await.unwrap());
+    assert!(!w.snapshot);
+    assert_eq!(heads_until(&mut s, at + 1).await, vec![(at + 1, at + 1)]);
+    hub.emit_for_test(online("d"), 5).unwrap();
+    let heads = heads_until(&mut s, at + 2).await;
+    assert!(
+        heads
+            .iter()
+            .all(|(last, head)| head >= last && *head >= at + 2),
+        "{heads:?}"
+    );
+    s.end().await;
+
+    // Another event at that position (a restored hub's own, f2401), or no proof at all: a snapshot, never a continuation.
+    for proof in [hash_at(at - 1), Vec::new(), vec![0; 32]] {
+        let mut s = connect_offering(&hub, "laptop", "s-1", quick(), true).await;
+        s.ask(hello(proof)).await;
+        assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+        s.end().await;
+    }
+
+    // A standby before the amendment: no proof checked (it sends none), continued as before, no head in its frames.
+    let mut s = connect_offering(&hub, "laptop", "s-1", quick(), false).await;
+    s.ask(hello(Vec::new())).await;
+    assert!(!welcome_of(&s.next().await.unwrap()).snapshot);
+    let heads = heads_until(&mut s, at + 2).await;
+    assert!(heads.iter().all(|(_, head)| *head == 0), "{heads:?}");
+    s.end().await;
 }
 
 /// A grant that stops being in force mid-stream ends it within the recheck, not at the next feed round: withdrawn (with the signed

@@ -495,6 +495,14 @@ the two fields; `scripts/check-schema.sh`.
 **Threat model.** T109's statement that the standby's chain verifies as the hub's extends to the log: a standby continues only a hub
 that proves the copy's last event is its own.
 
+**Built** (t-2320): the takeover's reading of the head (phase 0, 225b8e05b: `standbyrun.rs` takes the lag as known only for a run
+alive since the head came on the stream), the schema (821e212e6), and step D: both sides offer `hub.replica.head.v1`; the hub
+(`server/replica.rs`) sends a snapshot to an agreeing copy whose `last_event_hash` is not its own hash at `after_pos` (or is empty
+there) and puts its head, read once per page, in every events frame; the standby (`standby_client.rs`, `standby_copy.rs`) sends its
+hash, marks the head as streamed only when the hub agreed, and keeps each frame's head once the frame is committed. Tests:
+`server/replica/tests.rs` `a_copy_proves_its_last_event_and_the_events_carry_the_head`, `standby_client/tests.rs`
+`a_copy_keeps_the_streamed_head_and_proves_its_last_event`.
+
 ## 9. Open questions, with the proposed answer
 1. **Automatic or manual takeover first?** Manual first (steps 1 to 4); automatic (step 5) only after the manual path has run for a release and only with three machines.
 2. **Who may promote?** An owner, signing from a device already trusted on that machine; never a member or viewer.

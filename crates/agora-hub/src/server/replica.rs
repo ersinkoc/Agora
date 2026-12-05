@@ -631,6 +631,11 @@ where
     let mut welcome = agora_protocol::handshake::negotiate(&hello, support, node_id, now_ms())
         .map_err(ServeError::Protocol)?;
     welcome.hub_epoch = hub.hub_epoch();
+    // ADR-0086 Amendment D: only a conversation that agreed on the head checks the copy's last event and carries the head.
+    let head = welcome
+        .capabilities
+        .iter()
+        .any(|c| c == agora_protocol::handshake::HUB_REPLICA_HEAD_V1);
     conn.send(&frame(
         STREAM_CONTROL,
         kinds::WELCOME,
@@ -741,6 +746,7 @@ where
         group,
         epoch,
         schema,
+        head,
     };
     let thread = std::thread::Builder::new()
         .name("agora-replica".into())
@@ -888,6 +894,8 @@ struct Start {
     group: String,
     epoch: u64,
     schema: u32,
+    /// Both sides agreed on `hub.replica.head.v1` (ADR-0086 Amendment D).
+    head: bool,
 }
 
 struct Producer {
@@ -919,6 +927,8 @@ struct State {
     flushed: u64,
     /// `data_version` when the last feed round looked: an unchanged database is not read again.
     fed_version: i64,
+    /// Each events frame carries the hub's head (`ReplicaEvents.head_pos`, ADR-0086 Amendment D): agreed on in this conversation.
+    head: bool,
 }
 
 impl Producer {
@@ -1038,11 +1048,18 @@ impl Producer {
             return Ok(());
         }
         // A copy is continued only when it is of this group, under this epoch, and nothing of it is ahead of this hub.
-        let snapshot = a.group_id != start.group
+        let mut snapshot = a.group_id != start.group
             || a.epoch != start.epoch
             || a.after_pos > last_pos
             || a.audit_after_id > audit_end
             || a.chain_after_seq > chain_end;
+        // ADR-0086 Amendment D: and, when the head was agreed on, only when the copy's last event is this hub's own event at that
+        // position (another event there, none, or one retention removed: the copy is no prefix of this log). An older standby sends no
+        // hash and offers no capability: continued as before, it cannot be checked.
+        if start.head && !snapshot && a.after_pos > 0 {
+            let own = rep::last_event_hash(rep::event_at(&reader, a.after_pos)?);
+            snapshot = own.is_empty() || own != a.last_event_hash;
+        }
         let welcome = v1::ReplicaWelcome {
             group_id: start.group.clone(),
             epoch: start.epoch,
@@ -1068,6 +1085,7 @@ impl Producer {
             version: i64::MIN,
             flushed: 0,
             fed_version: i64::MIN,
+            head: start.head,
         };
         if self
             .send(
@@ -1226,7 +1244,18 @@ impl Producer {
                 break;
             }
             let full = page.len() == EVENT_PAGE;
-            let mut batch = v1::ReplicaEvents::default();
+            // The hub's head when it read this page, never below the page's last position (ADR-0086 Amendment D item 2): one indexed
+            // MAX per page, only in a conversation that agreed on it.
+            let head_pos = if st.head {
+                let last = page.last().map_or(0, |e| e.pos);
+                rep::last_pos(reader)?.max(last)
+            } else {
+                0
+            };
+            let mut batch = v1::ReplicaEvents {
+                head_pos,
+                ..Default::default()
+            };
             let mut bytes = 0usize;
             for e in page {
                 let positioned = positioned(e);
@@ -1264,7 +1293,10 @@ impl Producer {
             pos: last,
             ..st.marks
         };
+        // The next frame of the same page carries the same head.
+        let head_pos = batch.head_pos;
         let payload = std::mem::take(batch).encode_to_vec();
+        batch.head_pos = head_pos;
         if let Err(h) = self.send(reader, kinds::REPLICA_EVENTS, payload, marks)? {
             return Ok(Err(h));
         }

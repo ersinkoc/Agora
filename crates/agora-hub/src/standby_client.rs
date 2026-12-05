@@ -123,16 +123,30 @@ where
     let hello = v1::Hello {
         role: v1::Role::Standby as i32,
         protocol_generations: vec![GENERATION],
-        capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+        capabilities: vec![
+            agora_protocol::handshake::HUB_REPLICA_V1.to_string(),
+            // ADR-0086 Amendment D: the copy proves its last event, and the hub's head comes with each events frame.
+            agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string(),
+        ],
         ..Default::default()
     };
     send(conn, kinds::HELLO, STREAM_CONTROL, hello.encode_to_vec()).await?;
-    match receive(conn, timing.silence).await? {
+    let welcome = match receive(conn, timing.silence).await? {
         None => return Ok(Ended::Silent),
         Some(Next::Ended(e)) => return Ok(e),
-        Some(Next::Frame(f)) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::WELCOME) => {}
+        Some(Next::Frame(f)) if (f.stream_id, f.kind) == (STREAM_CONTROL, kinds::WELCOME) => {
+            v1::Welcome::decode(f.payload.as_slice()).unwrap_or_default()
+        }
         Some(Next::Frame(_)) => return Ok(Ended::Closed),
-    }
+    };
+    // Said for each conversation, before the hello is built and the welcome applied: an older hub agrees on nothing new, and this run
+    // then keeps the interim (the head as the welcome says it).
+    copy.set_head_on_stream(
+        welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::HUB_REPLICA_HEAD_V1),
+    );
     send(
         conn,
         kinds::REPLICA_HELLO,
@@ -186,7 +200,11 @@ where
                     return Ok(Ended::Closed);
                 };
                 match copy.events(&e)? {
-                    Ok(()) => true,
+                    // The head once the frame's events are committed (kept only when the head was agreed on).
+                    Ok(()) => {
+                        copy.stream_head(e.head_pos)?;
+                        true
+                    }
                     Err(p) => return Ok(Ended::Problem(p)),
                 }
             }

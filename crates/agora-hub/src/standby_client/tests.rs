@@ -30,19 +30,33 @@ fn standby_timing() -> Timing {
     }
 }
 
-/// The hub's side on one end of an in-memory connection; the standby's end is returned.
+/// The hub's side on one end of an in-memory connection, a hub before ADR-0086 Amendment D (no `hub.replica.head.v1`); the standby's
+/// end is returned.
 async fn hub_end(
     hub: &Arc<Hub>,
     timing: ReplicaTiming,
+) -> (Conn<DuplexStream>, tokio::task::JoinHandle<()>) {
+    hub_end_offering(hub, timing, false).await
+}
+
+/// As [`hub_end`], a hub that offers `hub.replica.head.v1` when `head`.
+async fn hub_end_offering(
+    hub: &Arc<Hub>,
+    timing: ReplicaTiming,
+    head: bool,
 ) -> (Conn<DuplexStream>, tokio::task::JoinHandle<()>) {
     let (client, server) = tokio::io::duplex(4 << 20);
     let hub = Arc::clone(hub);
     let serving = tokio::spawn(async move {
         let (mut conn, _) = agora_protocol::ws::accept_with_token(server).await.unwrap();
         let first = conn.recv().await.unwrap().unwrap();
+        let mut capabilities = vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()];
+        if head {
+            capabilities.push(agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string());
+        }
         let support = Support {
             generations: vec![1],
-            capabilities: vec![agora_protocol::handshake::HUB_REPLICA_V1.to_string()],
+            capabilities,
             required: vec![],
         };
         let _ = serve_replica(conn, first, &hub, &support, "laptop", "s-1", timing).await;
@@ -282,6 +296,121 @@ async fn a_copy_opened_again_is_continued() {
     assert_eq!(max(&copy_db, "SELECT MAX(pos) FROM events"), end);
     serving.abort();
     let _ = following.await;
+}
+
+fn head_of(copy_dir: &Path) -> u64 {
+    let line = std::fs::read_to_string(copy_dir.join(crate::standby_copy::HEAD_FILE)).unwrap();
+    line.split_whitespace().next().unwrap().parse().unwrap()
+}
+
+fn marked(copy_dir: &Path) -> bool {
+    copy_dir
+        .join(crate::standby_copy::HEAD_STREAM_FILE)
+        .is_file()
+}
+
+/// ADR-0086 Amendment D on the standby's side: against a hub that agrees on the head, the copy marks its head as streamed, keeps each
+/// events frame's head, and opened again proves its last event with the hub's own hash, so the hub continues it; against an older hub
+/// the mark goes and the head is the welcome's (the interim).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_keeps_the_streamed_head_and_proves_its_last_event() {
+    let dir = Scratch::new("head");
+    let hub_dir = dir.0.join("hub");
+    let copy_dir = dir.0.join("standby");
+    std::fs::create_dir_all(&hub_dir).unwrap();
+    std::fs::create_dir_all(&copy_dir).unwrap();
+    let (hub, _) = hub_with_standby(&hub_dir);
+    let hub = Arc::new(hub);
+    let hub_db = hub_dir.join("hub.db");
+    let copy_db = copy_dir.join(crate::standby_copy::COPY_FILE);
+
+    let (conn, serving) = hub_end_offering(&hub, quick(), true).await;
+    let (following, acked) = start(conn, Copy::open(&copy_dir, plain_rename()).unwrap());
+    let end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("caught up", || acked_past(&acked, end)).await;
+    assert!(marked(&copy_dir), "the head is on the stream");
+    for i in 0..3 {
+        hub.emit_for_test(online(&format!("n{i}")), 3000 + i)
+            .unwrap();
+    }
+    let end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("the new events", || acked_past(&acked, end)).await;
+    // The head came with the events (the welcome's was older), kept once the frame was committed.
+    until("the streamed head", || {
+        head_of(&copy_dir) == u64::try_from(end).unwrap()
+    })
+    .await;
+    serving.abort();
+    let (copy, _) = following.await.unwrap();
+    drop(copy);
+
+    // Opened again: the copy's proof of its last event is the hub's own hash at that position (the byte compare across the sides).
+    let mut copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+    copy.set_head_on_stream(true);
+    let hello = copy.hello().unwrap();
+    assert_eq!(hello.after_pos, u64::try_from(end).unwrap());
+    let reader = crate::store::open_reader(&hub_db).unwrap();
+    let own = crate::replica::last_event_hash(
+        crate::replica::event_at(&reader, hello.after_pos).unwrap(),
+    );
+    assert!(!own.is_empty());
+    assert_eq!(hello.last_event_hash, own);
+    // Not said when the head is not agreed on.
+    copy.set_head_on_stream(false);
+    assert!(copy.hello().unwrap().last_event_hash.is_empty());
+
+    // Against an older hub: continued, the mark goes, the head is the welcome's.
+    hub.emit_for_test(online("old"), 4000).unwrap();
+    let (conn, serving) = hub_end(&hub, quick()).await;
+    let (following, acked) = start(conn, copy);
+    let end = max(&hub_db, "SELECT MAX(pos) FROM events");
+    until("the event after", || acked_past(&acked, end)).await;
+    assert!(!marked(&copy_dir), "an older hub: the interim");
+    assert_eq!(head_of(&copy_dir), u64::try_from(end).unwrap());
+    assert_eq!(max(&copy_db, "SELECT MAX(pos) FROM events"), end);
+    serving.abort();
+    let (copy, _) = following.await.unwrap();
+    drop(copy);
+
+    // And a hub that agrees again continues the copy: its proof holds, no snapshot.
+    let mut copy = Copy::open(&copy_dir, plain_rename()).unwrap();
+    copy.set_head_on_stream(true);
+    let (mut conn, serving) = hub_end_offering(&hub, quick(), true).await;
+    let hello_frame = v1::Hello {
+        role: v1::Role::Standby as i32,
+        protocol_generations: vec![1],
+        capabilities: vec![
+            agora_protocol::handshake::HUB_REPLICA_V1.to_string(),
+            agora_protocol::handshake::HUB_REPLICA_HEAD_V1.to_string(),
+        ],
+        ..Default::default()
+    };
+    conn.send(&frame(
+        STREAM_CONTROL,
+        kinds::HELLO,
+        hello_frame.encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    conn.recv().await.unwrap().unwrap();
+    let hello = copy.hello().unwrap();
+    assert!(!hello.last_event_hash.is_empty());
+    conn.send(&frame(
+        STREAM_EVENTS,
+        kinds::REPLICA_HELLO,
+        hello.encode_to_vec(),
+    ))
+    .await
+    .unwrap();
+    let w = conn.recv().await.unwrap().unwrap();
+    assert_eq!(w.kind, kinds::REPLICA_WELCOME);
+    assert!(
+        !v1::ReplicaWelcome::decode(w.payload.as_slice())
+            .unwrap()
+            .snapshot
+    );
+    drop(conn);
+    serving.abort();
 }
 
 fn event(pos: u64, producer: &str, seq: u64) -> v1::PositionedEvent {

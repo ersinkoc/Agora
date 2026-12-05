@@ -28,15 +28,13 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
 /// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
-/// step that keeps project quota settings and routes quota groups, `usage.quota_routes.v1` with the node step that offers it. ADR-0086
-/// Amendment D (t-2320): `hub.replica.head.v1` leaves with the step that checks the hash and sends the head on the hub and the standby.
+/// step that keeps project quota settings and routes quota groups, `usage.quota_routes.v1` with the node step that offers it.
 /// ADR-0095 Amendment A (t-2315): `task.dispatch.local_writer.v1` leaves with the build steps that bind Give to a local board's writer.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
     agora_protocol::handshake::QUOTA_SHARE_V1,
     agora_protocol::handshake::QUOTA_ROUTES_V1,
-    agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
     agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
 ];
 
@@ -48,6 +46,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0086 Amendment B (t-947): the owner's standby grants (`StandbyGrantDraft`, `StandbyGrantSet`).
     agora_protocol::handshake::HUB_STANDBY_V1,
     agora_protocol::handshake::HUB_REPLICA_V1,
+    // ADR-0086 Amendment D (t-2320): a standby's copy is continued only when its last event is this hub's own, and each events frame
+    // carries the hub's head. Only standbys offer it, so `the_hub_agrees_on_the_replica_head` checks it.
+    agora_protocol::handshake::HUB_REPLICA_HEAD_V1,
     "terminal.raw",
     "workspace.directory",
     "directory.list",
@@ -4534,6 +4535,14 @@ mod tests {
                 "the hub does not agree on {c}"
             );
         }
+    }
+
+    /// ADR-0086 Amendment D: the hub agrees on the replica head with a standby that offers it; no node offers it.
+    #[test]
+    fn the_hub_agrees_on_the_replica_head() {
+        let c = agora_protocol::handshake::HUB_REPLICA_HEAD_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// A reserved capability is one nobody offers yet: once the hub agrees on it or a node offers it, it leaves the list.

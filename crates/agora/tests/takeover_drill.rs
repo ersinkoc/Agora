@@ -1247,7 +1247,11 @@ fn takeover_drill(name: &str) -> Report {
             "--yes",
             "--old-hub",
             OLD_HUB,
-            // F2403: the copy's lag cannot be proven until the hub's head is on the stream; the drill says it accepts that.
+            // ADR-0086 Amendment D: the head comes on the stream, so the copy's lag at its last contact is known; the drill kills A
+            // under load and measures what was lost, so it lets any known lag through (and an unknown one, should the run not hear
+            // the head all along).
+            "--max-behind-positions",
+            "1000000000",
             "--accept-unknown-lag",
         ],
     );

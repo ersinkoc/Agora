@@ -341,9 +341,19 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     );
     m.as_it_was(&out);
     wait_known();
-    // F2403: unattended, a lag that cannot be proven (the head moves only at a welcome) is refused without `--accept-unknown-lag`.
+    // ADR-0086 Amendment D (F2403): the hub and the standby agree on the head, so it comes with every events frame and the lag is
+    // known: unattended, no `--accept-unknown-lag` is needed, and only the old hub that answers refuses it.
+    assert!(
+        standby
+            .join(agora_hub::standby_copy::HEAD_STREAM_FILE)
+            .is_file(),
+        "the head is on the stream"
+    );
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
-    assert!(!ok && out.contains("cannot be proven"), "{out}");
+    assert!(
+        !ok && !out.contains("cannot be proven") && out.contains("old hub still answers"),
+        "{out}"
+    );
     m.as_it_was(&out);
     wait_known();
     // The old hub still answers: unattended, nothing is taken over.
@@ -352,7 +362,8 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     m.as_it_was(&out);
     wait_known();
     // At its last contact the copy lacked 50 positions, a second after the head (agent-113's review: positions, not seconds):
-    // unattended, refused; `--max-behind-positions 100` lets it through (then refused here by the old hub that answers).
+    // unattended, refused; `--max-behind-positions 100` lets it through without `--accept-unknown-lag` (Amendment D: a known lag),
+    // then refused here by the old hub that answers.
     let lacking = || {
         let (s, a) = (words("session"), words("acked"));
         std::fs::write(standby.join("head"), format!("{} {}\n", a[0] + 50, s[2])).unwrap();
@@ -364,7 +375,10 @@ fn a_standby_copy_takes_over_only_when_it_should() {
     };
     lacking();
     let (ok, out) = takeover(&["--yes", "--old-hub", "blackview"]);
-    assert!(!ok && out.contains("lacked at least 50 positions"), "{out}");
+    assert!(
+        !ok && out.contains("lacked 50 positions, more than the 0 allowed"),
+        "{out}"
+    );
     m.as_it_was(&out);
     wait_known();
     lacking();
@@ -374,7 +388,6 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         "blackview",
         "--max-behind-positions",
         "100",
-        "--accept-unknown-lag",
     ]);
     assert!(
         !ok && !out.contains("more than the") && out.contains("old hub still answers"),
@@ -533,12 +546,12 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         "--yes",
         "--old-hub",
         "blackview",
-        "--accept-unknown-lag",
     ]);
     assert!(ok, "{out}");
-    // F2403: never "caught up" from a stale head: at least 0 positions, the rest not known; the takeover's audit says so.
+    // ADR-0086 Amendment D: the head came on the stream and the run heard it all along, so the lag is known (none here, the copy had
+    // caught up): no `--accept-unknown-lag`, and no audit row for an unknown lag.
     assert!(
-        out.contains("lacked at least 0 positions")
+        out.contains("lacked 0 positions of the hub's head")
             && out.contains("no longer keeps a standby copy"),
         "{out}"
     );
@@ -555,10 +568,7 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         |r| r.get(0),
     )
     .unwrap();
-    assert_eq!(
-        lag_rows, 1,
-        "the takeover's audit says the lag was not known"
-    );
+    assert_eq!(lag_rows, 0, "a known lag is no unknown one");
     assert!(
         !new_dir.join("hub.db.from-standby").exists(),
         "the export goes"

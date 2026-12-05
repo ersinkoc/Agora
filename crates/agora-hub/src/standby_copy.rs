@@ -367,6 +367,14 @@ impl Copy {
     pub fn hello(&self) -> Result<v1::ReplicaHello, StoreError> {
         let group = self.group()?;
         let m = self.marks()?;
+        // ADR-0086 Amendment D: the hash of the copy's event at its position, in the stream's form (as the hub hashes its own), so
+        // the hub continues the copy only as a prefix of its log; sent only when this conversation agreed on the head.
+        let last_event_hash = if self.head_on_stream && m.pos > 0 {
+            let conn = self.store()?.lock()?;
+            replica::last_event_hash(replica::event_at(&conn, m.pos)?)
+        } else {
+            Vec::new()
+        };
         Ok(v1::ReplicaHello {
             epoch: if group.is_empty() { 0 } else { self.epoch },
             group_id: group,
@@ -375,8 +383,7 @@ impl Copy {
             schema_version: schema(),
             audit_after_id: m.audit_id,
             chain_after_seq: m.chain_seq,
-            // ADR-0086 Amendment D: sent once this standby offers `hub.replica.head.v1` (t-2320, the step after the schema).
-            last_event_hash: Vec::new(),
+            last_event_hash,
         })
     }
 
