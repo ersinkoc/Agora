@@ -1028,11 +1028,15 @@ impl CertSource for Renewer {
         let _guard = (self.hold)()?;
         // The folder's own address first, then the CA (t-832): a renewal (which dials the address) and a later start reach the new hub,
         // not the old one. `reconcile` finishes a follow only while the CA is not pinned yet, so the CA is the last thing written: a stop
-        // between any two writes leaves the CA unpinned and the next dial's `reconcile` writes the rest. The old address is kept beside
-        // the CA before, written only once per epoch, so a second pass after a stop never replaces it with the new one.
+        // between any two writes leaves the CA unpinned and the next dial's `reconcile` writes the rest. The old address and CA are kept
+        // beside it, each written only once per epoch, so a second pass after a stop never replaces them with the new ones.
+        // t-2260: a pass that finds this CA pinned already (a node pins at every offer of the record, and a `reconcile` may have read the
+        // pinned CA before an offer pinned it) keeps nothing as the one before: `ca.pem` and `url` are then the new hub's, and the notify
+        // of the old hub (which reads the CA before) could no longer verify it. Nor does it bring back a CA before already deleted.
+        let repeat = read(&self.dir, "ca.pem").as_deref() == Some(ca_pem);
         if let Some(url) = url {
             let kept = self.dir.join(format!("url.before-{epoch}"));
-            if !kept.exists() {
+            if !repeat && !kept.exists() {
                 if let Some(before) = read(&self.dir, "url") {
                     self.ops.write(&kept, before.as_bytes())?;
                 }
@@ -1041,11 +1045,11 @@ impl CertSource for Renewer {
         }
         // The CA before: never read by a dial that serves, only by the proof-only notify of the old hub (`hub_notify`), and deleted 90
         // days after (docs/design/hub-takeover.md).
-        if let Some(before) = read(&self.dir, "ca.pem") {
-            self.ops.write(
-                &self.dir.join(format!("ca.pem.before-{epoch}")),
-                before.as_bytes(),
-            )?;
+        let kept = self.dir.join(format!("ca.pem.before-{epoch}"));
+        if !repeat && !kept.exists() {
+            if let Some(before) = read(&self.dir, "ca.pem") {
+                self.ops.write(&kept, before.as_bytes())?;
+            }
         }
         self.ops
             .write(&self.dir.join("ca.pem"), ca_pem.as_bytes())?;
@@ -1408,6 +1412,49 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(&j.dir);
         }
+    }
+
+    /// t-2260: a second pin of the same epoch (a node pins at every offer of the record, and a `reconcile` may read the pinned CA
+    /// before an offer pins it) keeps the CA and address before: the proof-only notify dials the old hub with them. Overwritten with the
+    /// new ones, the old hub's certificate no longer verified and every notify ended after the first TLS flights.
+    #[test]
+    fn a_second_pin_of_the_same_epoch_keeps_the_ca_before() {
+        use crate::uplink_client::CertSource;
+        let j = joined("pintwice");
+        let new_ca = ca();
+        for _ in 0..3 {
+            let none: AskFn = away();
+            renewer(&j, 0, none, Arc::new(Real))
+                .pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"))
+                .unwrap();
+        }
+        assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem);
+        assert_eq!(read_file(&j.dir, "url"), "wss://mac.local:7443");
+        assert_eq!(read_file(&j.dir, "ca.pem.before-2"), j.ca.pem);
+        assert_eq!(read_file(&j.dir, "url.before-2"), "wss://localhost:1");
+        let _ = std::fs::remove_dir_all(&j.dir);
+    }
+
+    /// t-2260: once the CA and address before are deleted (90 days on), a later pin of the same record brings neither back, and never
+    /// as the new hub's.
+    #[test]
+    fn a_pin_after_the_before_files_went_brings_none_back() {
+        use crate::uplink_client::CertSource;
+        let j = joined("pinafter");
+        let new_ca = ca();
+        let none: AskFn = away();
+        let r = renewer(&j, 0, none, Arc::new(Real));
+        r.pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"))
+            .unwrap();
+        r.drop_previous_ca(2);
+        r.pin_ca(&new_ca.pem, 2, Some("wss://mac.local:7443"))
+            .unwrap();
+        assert!(!j.dir.join("ca.pem.before-2").exists());
+        assert!(!j.dir.join("url.before-2").exists());
+        assert_eq!(r.previous_ca(2), None);
+        assert_eq!(read_file(&j.dir, "ca.pem"), new_ca.pem);
+        assert_eq!(read_file(&j.dir, "url"), "wss://mac.local:7443");
+        let _ = std::fs::remove_dir_all(&j.dir);
     }
 
     /// The address before a takeover goes with the CA before, 90 days on: a stop between the two removals leaves the CA before, so
