@@ -13,10 +13,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   of the user still connects as one. Root them at the adapter process the node started, as terminal agents are rooted at their
   terminal's process, and check every shipped adapter's MCP chain on the three systems first.
 
-- **Cap the connections waiting on one agent's mesh socket** (agent-192's review of t-2445). A connection to a terminal agent between
-  runs waits unserved (a thread polling every `POLL`) until the agent has its root again or the endpoint stops; a same-user process
-  can park many on an endpoint that stays registered. Cap the connections per endpoint, or the waiting ones, and refuse past it.
-
 - **Show the hub CA fingerprint in the browser's certificate viewer** ([Windows guides review, finding 1](../reviews/2026-12-04-guides-windows.md#findings)).
   The TLS handshake sends the hub certificate alone. Evaluate sending the CA as its issuer so the viewer can show the same fingerprint
   as `agora hub fingerprint`. Review the networking change separately.

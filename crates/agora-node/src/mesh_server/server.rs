@@ -1647,6 +1647,17 @@ impl MeshServer {
                         conns.retain(|(h, _)| !h.is_finished());
                         match listener.accept() {
                             Ok(stream) => {
+                                // ADR-0158 follow-up (agent-192's review of t-2445): at most `MAX_AGENT_CONNECTIONS` at once on
+                                // one agent's socket. A connection waiting for its agent's root holds a thread until the endpoint
+                                // stops, so a process could otherwise park any number of them; one past the cap is closed with
+                                // nothing said, so a bridge retries it as after any drop. Not `mesh.outside_agent`: on that the
+                                // agent's own bridge would stop for good, and the cap says nothing of who connected. An outsider
+                                // cannot hold the slots while the agent runs (it is judged and refused at its first line); ones
+                                // parked between runs are refused within a `POLL` once it runs again, and the bridge redials.
+                                if conns.len() >= MAX_AGENT_CONNECTIONS {
+                                    let _ = stream.shutdown();
+                                    continue;
+                                }
                                 // No worker without a way to close it: when the handle cannot be had (no descriptors left), the
                                 // connection is refused (closed at once) rather than served by a thread leaving could wait on.
                                 let Ok(closer) = stream.try_clone() else {
@@ -1937,6 +1948,10 @@ impl Drop for MeshServer {
 }
 
 /// How often the inbox writer copies new items out of the broker and writes them.
+/// ADR-0158 follow-up: the most connections served or waiting at once on one agent's mesh socket. An agent uses a few (its MCP
+/// client's bridge, a hook's short report, a status-line reading); far below the threads and descriptors a node can spare per agent.
+pub(super) const MAX_AGENT_CONNECTIONS: usize = 32;
+
 const INBOX_FLUSH_EVERY: Duration = Duration::from_millis(50);
 
 /// One pass of the inbox writer: under the store's lock, the new items of each bound run are copied out of the broker (under its lock,

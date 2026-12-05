@@ -3471,6 +3471,47 @@ mod server_tests {
         done(server, dir);
     }
 
+    /// ADR-0158 follow-up (agent-192's review of t-2445): one agent's socket holds at most `MAX_AGENT_CONNECTIONS` connections at
+    /// once (served, idle or waiting for the agent's root); one more is closed at once with nothing said, and the agent's other
+    /// socket and a later connection, once one ends, are served as before.
+    #[test]
+    fn one_agents_socket_holds_a_bounded_number_of_connections() {
+        if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+            return;
+        }
+        let (server, dir, a, b) = two_agents("cap");
+        let cap = crate::mesh_server::server::MAX_AGENT_CONNECTIONS;
+        let mut held: Vec<agora_platform::LocalStream> = (0..cap - 1)
+            .map(|_| agora_platform::local_connect(&a).unwrap())
+            .collect();
+        // The endpoint takes them in order: a served `initialize` on the last one proves it took every one before it.
+        let mut last = Wire::open(&a);
+        last.initialize("2025-06-18");
+        // At the cap: one more is closed without a word.
+        let mut over = agora_platform::local_connect(&a).unwrap();
+        over.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut byte = [0u8; 1];
+        let read = std::io::Read::read(&mut over, &mut byte);
+        assert!(matches!(read, Ok(0)), "closed at once, not served: {read:?}");
+        // The other agent's socket is not affected.
+        let mut other = Wire::open(&b);
+        other.initialize("2025-06-18");
+        // One ends: a new connection is served again.
+        drop(held.pop());
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut w = Wire::open(&a);
+            w.send(r#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#);
+            if w.next(Duration::from_millis(500)).is_some() {
+                break;
+            }
+            assert!(Instant::now() < end, "served again once one ended");
+        }
+        drop(held);
+        drop(last);
+        done(server, dir);
+    }
+
     /// A mesh server with agents `a1` and `b1` registered; their sockets.
     fn two_agents(tag: &str) -> (MeshServer, PathBuf, PathBuf, PathBuf) {
         let dir = std::env::temp_dir().join(format!("agora-in-{tag}-{}", std::process::id()));
