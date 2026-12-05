@@ -307,7 +307,17 @@ impl EventSink {
     pub(super) fn announce_as(&self, how: Announce) {
         let announcer = self.announcer.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(f) = &*announcer {
+            // t-2866: the size cap keeps the announcement until the hub acknowledges it (`DiskEventLog::hold_from`), so one larger than
+            // the cap (many running agents) is never pushed out by itself before it is sent. `log` is taken alone, as everywhere.
+            {
+                let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+                let first = log.next_seq();
+                log.hold_from(first);
+            }
             f(self, how);
+            let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+            let last = log.next_seq().saturating_sub(1);
+            log.hold_through(last);
         }
     }
 

@@ -82,7 +82,10 @@ and before the oldest retained event; then the agents before it really died, and
 (no ended agents, no resolved approvals), as after a restart. If the hub has that `NodeOnline`, or the replay delivers it,
 the hub already reset what came before it, so the announcement leaves what the hub knows of running agents in place: their
 view never shows them as ended, and their shared-board tasks and leases stay theirs. If the announcement itself pushes that
-`NodeOnline` out of the buffer under the cap, a full announcement led by `NodeOnline` follows it. The hub applies the
+`NodeOnline` out of the buffer under the cap, a full announcement led by `NodeOnline` follows it. The cap never drops an announcement (this one, a start's or a
+catch-up's) the hub has not acknowledged, only what came before it, so one larger than the cap (many running agents) is still
+sent whole; what comes after it may grow to one more cap before that hold is given up, so the buffer stays within the
+announcement plus one cap (t-2866). The hub applies the
 retained events and then the announcement, so it ends at the node's present state; the re-stated `AgentExited`,
 `TerminalClosed` and `ApprovalResolved` change nothing the hub already had, and the board's next call releases the work of
 agents that ended. The lost events stay lost and are recorded as such (store, log, audit trail), never silently. Limits: a

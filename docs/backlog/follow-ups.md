@@ -18,12 +18,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   The TLS handshake sends the hub certificate alone. Evaluate sending the CA as its issuer so the viewer can show the same fingerprint
   as `agora hub fingerprint`. Review the networking change separately.
 
-- **A Restart announcement larger than the node's event cap can never be sent** (agora-86, 2026-12-04, found tracing the hub_link
-  flake). On a resync the node states what is true now at the tail of its buffer. If that announcement (about 500 bytes per running
-  agent) is larger than the event cap, it pushes itself out before it is sent: the link ends `Stale`, and each reconnect announces
-  the same oversized set again, so the node never resyncs. Shown under a 16 KiB test cap with about 30 agents. Unreachable at the
-  production cap (`EVENT_BUFFER_BYTES` = 64 MiB, about 120,000 running agents), so no fix now. If smaller caps are ever used, send
-  the announcement before it can be evicted, or keep it out of the cap's eviction.
 - **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
@@ -56,6 +50,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
   `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
   refused returned the record). It passed 3/3 alone and in the full rerun; unrelated to F2452. Find what a parallel test shares with it.
+- **Flaky: `standby_client::tests::a_copy_keeps_the_streamed_head_and_proves_its_last_event`** (agent-26, 2026-12-05, **observe**): seen
+  once in a full `cargo test -p agora-hub --test-threads=6` on a loaded gmktec while t-2866 was gated: `assertion left == right failed`
+  at `crates/agora-hub/src/standby_client/tests.rs:351`, left 5, right 4. It passed alone right after; unrelated to t-2866. Find what
+  the copy's count races with under load.
 - **Flaky: the reviewed-input tests' synthetic agent once missed its 8 s composer deadline** (agent-182, 2026-12-05, t-2103 follow-up,
   **observe**): `synthetic agent never drew its composer` in `Fixture::terminal` (`crates/agora-node/src/control/bound_prompt/tests.rs`,
   about line 148), once in 30 runs of the agora-node lib test binary with `bound grants:: terminal::tests control::server

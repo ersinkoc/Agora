@@ -596,6 +596,56 @@ mod tests {
         assert_eq!(online + 2, sent.len(), "the full announcement is last");
     }
 
+    /// t-2866 (agora-86's finding): a Restart announcement larger than the size cap used to push its own `NodeOnline` (and its first
+    /// facts) out before they were sent. It is kept from the cap until the hub has it: the whole announcement goes, led by `NodeOnline`,
+    /// and once the hub acknowledges it the cap applies again.
+    #[test]
+    fn a_restart_announcement_larger_than_the_cap_is_sent_whole() {
+        let s = bare("oversized", 2000);
+        s.set_announcer(Box::new(|ev, how| {
+            if how == Announce::Restart {
+                ev.node_online("n1");
+            }
+            // About 4 KB of facts under a 2000-byte cap, as many running agents would be.
+            for i in 0..5 {
+                let folder = std::path::PathBuf::from(format!("/f/{i}/{}", "x".repeat(800)));
+                ev.checkout_discovered("n1", "pad", &folder);
+            }
+            ev.node_resources("n1", MARK, 0, 0);
+        }));
+        s.node_online("n1");
+        for i in 0..150 {
+            s.node_resources("n1", i, i, 0);
+        }
+        assert!(s.oldest_retained() > s.last_online(), "the start is gone");
+        let (mut up, replay) = streaming(&s, 1);
+        assert!(matches!(replay, Replay::Resync { from_seq: 1, .. }));
+        let restart = s.last_online();
+        assert!(
+            restart >= s.oldest_retained(),
+            "the announcement's start is held"
+        );
+        let sent = decoded(&up.next_batch(1000).unwrap());
+        let online = sent
+            .iter()
+            .position(|e| matches!(e.body, Some(Body::NodeOnline(_))))
+            .expect("NodeOnline is sent");
+        assert_eq!(sent[online].seq, restart);
+        let facts = sent[online + 1..]
+            .iter()
+            .filter(|e| matches!(e.body, Some(Body::CheckoutDiscovered(_))))
+            .count();
+        assert_eq!(facts, 5, "every fact of the announcement");
+        assert!(sent.last().unwrap().body.as_ref().is_some_and(is_mark));
+        // Acknowledged, the announcement is under the cap's rule again.
+        let last = sent.last().unwrap().seq;
+        up.on_ack(last).unwrap();
+        for i in 0..150 {
+            s.node_resources("n1", i, i, 0);
+        }
+        assert!(s.oldest_retained() > last, "the cap applies again");
+    }
+
     /// A hub from before ADR-0054 ignores `SnapshotRequired` and keeps asking for the lost events: the connection ends as `Stale`
     /// (and is tried again later) instead of replaying the same events forever.
     #[test]

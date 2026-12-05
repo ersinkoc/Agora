@@ -113,6 +113,10 @@ pub struct DiskEventLog {
     /// t-582: a failed append's partial record could not be cut off: the next append cuts it off first, or fails rather than write
     /// after it.
     torn: bool,
+    /// t-2866: an announcement the hub does not have yet, `(first, last)` (`last` `None` while it is written): the size cap drops
+    /// none of it until it is acknowledged, so an announcement larger than the cap is never pushed out by itself before it is sent.
+    /// Given up when what came after it alone outgrows the cap, so the log stays within the announcement plus one cap.
+    hold: Option<(u64, Option<u64>)>,
     /// Test seam: the next record write stops after this many bytes and fails (a short write, then `ENOSPC`).
     #[cfg(test)]
     fail_after: Option<usize>,
@@ -161,6 +165,7 @@ impl DiskEventLog {
             end: pos,
             max_bytes,
             torn: false,
+            hold: None,
             #[cfg(test)]
             fail_after: None,
         };
@@ -209,6 +214,23 @@ impl DiskEventLog {
 
     pub fn acked(&self) -> u64 {
         self.acked
+    }
+
+    /// t-2866: an announcement starts at `seq`: the size cap keeps it from there until [`hold_through`](Self::hold_through) names its
+    /// end and the consumer acknowledges that. A second one while the first is held widens the hold to both.
+    pub fn hold_from(&mut self, seq: u64) {
+        self.hold = Some(match self.hold {
+            Some((first, _)) => (first.min(seq), None),
+            None => (seq, None),
+        });
+    }
+
+    /// t-2866: the announcement being held ends at `seq` (before its start: it wrote nothing, and nothing is held).
+    pub fn hold_through(&mut self, seq: u64) {
+        self.hold = match self.hold {
+            Some((first, _)) if seq >= first && seq > self.acked => Some((first, Some(seq))),
+            _ => None,
+        };
     }
 
     /// Number of retained events (acknowledged ones are reclaimed lazily).
@@ -299,6 +321,12 @@ impl DiskEventLog {
         // t-584 (C4): the rename itself lasts through a power loss too, as this doc promises.
         agora_platform::sync_parent_dir(&self.dir.join("ack"));
         self.acked = seq;
+        if self
+            .hold
+            .is_some_and(|(_, last)| last.is_some_and(|last| seq >= last))
+        {
+            self.hold = None;
+        }
         self.compact()
     }
 
@@ -434,11 +462,29 @@ impl DiskEventLog {
     /// many dropped events had not been acknowledged.
     fn evict(&mut self) -> io::Result<u64> {
         let target = self.max_bytes / 10 * 8;
-        let keep_from = self
+        let mut keep_from = self
             .offsets
             .iter()
             .position(|o| self.end - o <= target)
             .unwrap_or(self.offsets.len() - 1);
+        // t-2866: an announcement not yet acknowledged is kept whole, while what came after it stays within the cap.
+        if let Some((first, last)) = self.hold {
+            let index = |seq: u64| {
+                usize::try_from(seq.saturating_sub(self.first_seq)).unwrap_or(usize::MAX)
+            };
+            let after = last
+                .and_then(|last| self.offsets.get(index(last.saturating_add(1))).copied())
+                .unwrap_or(self.end);
+            if self.end - after > self.max_bytes {
+                // Operational log, not UI text: the announcement is dropped as before, and the hub resyncs again later.
+                crate::log_line!(
+                    "events: an announcement from {first} not yet acknowledged is no longer kept from the size cap: what came after it outgrew the cap"
+                );
+                self.hold = None;
+            } else {
+                keep_from = keep_from.min(index(first));
+            }
+        }
         if keep_from == 0 {
             return Ok(0);
         }
@@ -772,6 +818,59 @@ mod tests {
         fs::write(&path, bytes).unwrap();
         let log = DiskEventLog::open(&d, 1 << 20).unwrap();
         assert_eq!(log.replay_after(0).unwrap(), evs(1..=1));
+    }
+
+    /// t-2866: an announcement held from the size cap keeps every one of its events, however large, until the consumer acknowledges
+    /// its last; then the cap drops it again. What comes after it may grow up to one cap; past that the hold is given up, so the log is
+    /// never more than the announcement plus one cap.
+    #[test]
+    fn an_announcement_is_held_from_the_size_cap_until_it_is_acknowledged() {
+        let d = dir();
+        let rec = encode(&ev(100)).unwrap().len() as u64;
+        let cap = rec * 10 + HEADER_LEN;
+        let mut log = DiskEventLog::open(&d, cap).unwrap();
+        for i in 100..105 {
+            log.append(&ev(i)).unwrap();
+        }
+        // An announcement of 25 events: two and a half caps.
+        let first = log.next_seq();
+        log.hold_from(first);
+        for i in 0..25 {
+            log.append(&ev(200 + i)).unwrap();
+        }
+        let last = log.next_seq() - 1;
+        log.hold_through(last);
+        assert_eq!(
+            log.oldest_retained(),
+            first,
+            "what came before it went, none of it"
+        );
+        // What follows may grow to a cap while the announcement is held.
+        for i in 0..8 {
+            log.append(&ev(300 + i)).unwrap();
+        }
+        assert_eq!(log.oldest_retained(), first);
+        // Acknowledged: the cap applies again at the next append.
+        log.ack(last).unwrap();
+        log.append(&ev(400)).unwrap();
+        assert!(log.oldest_retained() > last);
+
+        // Never acknowledged: once what came after it outgrows the cap, the hold is given up.
+        let first = log.next_seq();
+        log.hold_from(first);
+        for i in 0..25 {
+            log.append(&ev(500 + i)).unwrap();
+        }
+        log.hold_through(log.next_seq() - 1);
+        for i in 0..12 {
+            log.append(&ev(600 + i)).unwrap();
+        }
+        assert!(log.oldest_retained() > first, "given up");
+        assert!(log.end <= cap, "within the cap again");
+        // An announcement that wrote nothing holds nothing.
+        log.hold_from(log.next_seq());
+        log.hold_through(log.next_seq() - 1);
+        assert_eq!(log.hold, None);
     }
 
     #[test]
