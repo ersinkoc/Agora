@@ -623,13 +623,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   now prints the state and the screen (dd5e0ef8); read them before widening the wait.
 
 - `apps/web` e2e "The same plugin sandbox checks under WebKit": `a plugin taking the focus while not in use cannot keep it` failed once
-  on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Not looked into yet. Again on run 46306576945
-  (97e05651, a test-only commit), the same words.
+  on CI run 46261157676 (88840a0c, a node-only commit): `stopped: ""; frames left 1`. Again on run 46306576945 (97e05651, a test-only
+  commit), the same words. On gmktec-ubuntu (t-2728, 2026-12-05, Playwright 1.64.0 and WebKit 27.2 WPE, web build from `40a3b2c1b`),
+  sandbox passed 46/46, gesture 15/15, and actions 21/21. In the full run and an isolated repeat, the frame held the keyboard in 0 of
+  20 samples and the shortcut opened `/?safe#/demo`. The two CI failures remain open.
   The gmktec-ubuntu Chromium failures on 2026-12-01 were reproduced with the assertion from `02fbc08a` (t-2271, 2026-12-05).
   That assertion required every Chromium run to stop the frame, even when the safe-mode shortcut worked. On Chromium 159.0.8154.6
   the old check failed with one frame still mounted and the shortcut at `/?safe#/demo`. With `c0bc66fe9`'s assertion, the same browser
-  passed all 46 checks: the frame held the keyboard in 0 of 20 samples, and the shortcut opened safe mode. The WebKit CI failures above
-  are still open: the old assertion already allowed the frame to stay mounted on WebKit.
+  passed all 46 checks: the frame held the keyboard in 0 of 20 samples, and the shortcut opened safe mode. The old assertion already
+  allowed the frame to stay mounted on WebKit.
 
 - `crates/agora/tests/front_door.rs:330` `status_says_not_connected_while_the_hub_refuses_the_node` failed once on Windows CI (run on
   d9f36145, a doc-comment-only commit): "The node could not leave the job of the terminal that started it … did not start within 20 s".
