@@ -27,9 +27,13 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
-/// writer (t-2125); the hub slice that agrees on it takes it out of here.
+/// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0122 Amendment B decision 7 (t-2316):
+/// `share.items.not_given` leaves with the build step in which a node sends the items an agent was not given and the hub keeps them.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_V1];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[
+    agora_protocol::handshake::TEAM_V1,
+    agora_protocol::handshake::SHARE_ITEMS_NOT_GIVEN,
+];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).

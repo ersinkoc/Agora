@@ -2111,6 +2111,7 @@ mod tests {
         let item = |name: String, hash: &str| v1::SharedItemRef {
             name,
             item_hash: hash.into(),
+            not_given_code: String::new(),
         };
         let mut items = vec![
             item("docs".into(), "h1"),

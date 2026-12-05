@@ -29,6 +29,7 @@ fn old_bytes_decode_with_no_shared_items_and_the_new_field_round_trips() {
     let item = v1::SharedItemRef {
         name: "db-tools".into(),
         item_hash: "c5c882981a65c2384993763faefc1f41b35ed86a9aaad80a5e2cffe342cd258d".into(),
+        not_given_code: String::new(),
     };
     let s = v1::AgentStarted {
         agent_id: "agent-1".into(),

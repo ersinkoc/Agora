@@ -316,7 +316,13 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   skills; the window names both new refusals (`skill_policy_file`, `skills_not_loaded`) in words, and its skill form names Codex
   among the kinds that load skills. Test: `crates/agora-adapters/tests/shipped_manifests.rs`
   `codex_loads_shared_skills_as_its_own_plugin_enabled_by_its_flag`. A real Codex session invoking a shared skill stays a person's
-  check. Next: decision 7 (schema).
+  check.
+- Decision 7, schema step (t-2316): `SharedItemRef.not_given_code` (3, empty when given) and the capability
+  `share.items.not_given`, offered by nobody yet (reserved on both sides in `hubcli.rs`). Golden fixtures in
+  `schema/fixtures/shared-item-not-given/`, checked by `crates/agora-protocol/tests/shared_item_not_given.rs` (a given item encodes
+  to the bytes of before). Next: the build step (the node sends the items an agent was not given on a link that agreed on it, the hub
+  keeps them in the agent's snapshot, the window says why in words). The hub's snapshot rebuilds each ref from its name and hash
+  (`crates/agora-hub/src/server/client.rs`) and must keep `not_given_code` there too, or a not-given item would show as given.
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's

@@ -2531,6 +2531,7 @@ mod tests {
         let item = |n: usize| v1::SharedItemRef {
             name: format!("db{n}"),
             item_hash: format!("h{n}"),
+            not_given_code: String::new(),
         };
         let mut v = View::default();
         let mut start = started("a");

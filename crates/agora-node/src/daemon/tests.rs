@@ -129,6 +129,7 @@ mod announce_tests {
         let item = |name: &str, hash: &str| v1::SharedItemRef {
             name: name.into(),
             item_hash: hash.into(),
+            not_given_code: String::new(),
         };
         ledger.observe(
             &Body::AgentStarted(v1::AgentStarted {

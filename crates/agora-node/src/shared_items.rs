@@ -999,6 +999,7 @@ impl SharedItems {
                 given.push(v1::SharedItemRef {
                     name: w.name.clone(),
                     item_hash: w.item_hash.clone(),
+                    not_given_code: String::new(),
                 });
                 servers.push(agora_adapters::inject::SharedServer {
                     name: w.name.clone(),
@@ -1029,6 +1030,7 @@ impl SharedItems {
             given.push(v1::SharedItemRef {
                 name: w.name.clone(),
                 item_hash: w.item_hash.clone(),
+                not_given_code: String::new(),
             });
             servers.push(agora_adapters::inject::SharedServer {
                 name: w.name.clone(),
@@ -1117,6 +1119,7 @@ impl SharedItems {
             .extend(words.iter().map(|w| v1::SharedItemRef {
                 name: w.name.clone(),
                 item_hash: w.item_hash.clone(),
+                not_given_code: String::new(),
             }));
         skills
     }
@@ -4193,6 +4196,7 @@ mod tests {
             .push(v1::SharedItemRef {
                 name: "docs".into(),
                 item_hash: s.st().used["docs"].item_hash.clone(),
+                not_given_code: String::new(),
             });
         s.take(word("lint", None, 3, ShareScope::default()));
         s.prune_for_restart("agent-2", "p", "claude-code", PLUGIN);

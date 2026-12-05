@@ -67,6 +67,11 @@ pub const MESH_UNREAD_V1: &str = "mesh.unread.v1";
 /// ADR-0122: shared skills and MCP servers (`ShareItemPublish`, `ShareItemList`, `ShareItemRemove`, `ShareItemGet`). Named in the
 /// schema step; no node or hub offers it until the build steps.
 pub const SHARE_ITEMS: &str = "share.items";
+/// ADR-0122 Amendment B decision 7: an agent's started-with list (`AgentStarted.shared_items`, `AgentSnapshot.shared_items`) also names
+/// the items in its scope that it was not given, each with `SharedItemRef.not_given_code`; a node sends those only on a link that
+/// negotiated this, since an older hub or window would show them as given. Named in the schema step (t-2316); offered by nobody until
+/// the build step.
+pub const SHARE_ITEMS_NOT_GIVEN: &str = "share.items.not_given";
 /// ADR-0019 Amendment A (t-601): the hub keeps releases its owner added (`agora hub releases`) and answers `ReleaseList` (the owner's
 /// window: every channel; a node: its own).
 pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
@@ -112,6 +117,7 @@ pub const NAMED: &[&str] = &[
     MESH_SPAWN_REMOTE,
     MESH_UNREAD_V1,
     SHARE_ITEMS,
+    SHARE_ITEMS_NOT_GIVEN,
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
     CHAT_EARLIER_HISTORY_V1,

@@ -471,6 +471,7 @@ fn shared_refs(items: &[(String, String)]) -> Vec<v1::SharedItemRef> {
         .map(|(name, item_hash)| v1::SharedItemRef {
             name: name.clone(),
             item_hash: item_hash.clone(),
+            not_given_code: String::new(),
         })
         .collect()
 }

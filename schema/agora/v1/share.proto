@@ -145,4 +145,9 @@ message ShareItemRefused {
 message SharedItemRef {
   string name = 1;
   string item_hash = 2;
+  // ADR-0122 Amendment B decision 7: empty when the agent was given the item. Set, the item is in the agent's scope but was not given,
+  // and this is why, as a `share.refused` reason (`skills_not_loaded`, `skill_policy_file`, `kind_takes_no_skills`, ...); `item_hash`
+  // is then the version that was not given. A node sends such a ref only on a link that negotiated `share.items.not_given`: an older
+  // hub or window would show it as given.
+  string not_given_code = 3;
 }
