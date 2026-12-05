@@ -414,6 +414,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
   board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
   en and tr, so the Turkish texts come with the slice that lists `team_role`.
+- **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
+  TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
+  writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
+  `writer_target()` comment, and add a test in `crates/agora/tests/team_cli.rs` that runs `lead`, `role`, `unbind` and `show` against
+  a disposable hub and node with the writer on.
 - **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
