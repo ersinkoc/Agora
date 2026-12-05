@@ -62,8 +62,11 @@ folder name; that is fixed in 32f4368a1.
    - the oldest unread message is at least 20 s old, so a quick exchange is not interrupted;
    - no notice went to this run in the last 5 minutes, unless messages arrived since the last one.
    The notice is exactly this text, in English, which every agent reads:
-   `[Agora] N new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.`
-   The node formats the unread count for `N`. The agent receives sender identities and message content through the scoped inbox.
+   `[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.`
+   The agent receives sender identities and message content through the scoped inbox.
+   Note (t-2542, 2026-12-05, agent-191 by the maintainer's decide-by-recommendation rule): the text first carried the count
+   (`N new message(s) are waiting…`); it carries none now, so a notice left unsent in a box equals every later one, and the rule of
+   point 3 gives it its Enter (two looks showing exactly it in the box), where a changed count had left it stuck for good.
 
 3. **Delivery uses the existing careful paths only.**
    - A structured agent (ACP or adapter) gets the notice as an ordinary prompt between turns, the same path as `AgentPrompt`.

@@ -4,7 +4,7 @@
 //! messages or after [`Timing::repeat`], and at most one try per [`Timing::retry`]. Plain data and a clock; the delivery itself is
 //! [`deliver`], on a thread of its own.
 //!
-//! The node formats the unread count in its fixed notice ([`text`]). Sender identities and message content stay in the inbox.
+//! The node's notice is one fixed line ([`TEXT`]), with no count (t-2542). Sender identities and message content stay in the inbox.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::Write;
@@ -95,6 +95,9 @@ pub enum Route {
 pub enum Outcome {
     /// Typed into a terminal agent and entered.
     Typed,
+    /// t-2542: the terminal agent's box already held exactly the notice (typed by an earlier try that got no Enter), so only its
+    /// Enter was sent.
+    Confirmed,
     /// Sent to a structured agent as a prompt.
     Sent,
     /// Not delivered, and why (t-2311); tried again at the next idle moment, as any skip.
@@ -160,6 +163,7 @@ impl Outcome {
     pub fn words(self) -> String {
         let (reason, seen) = match self {
             Self::Typed => return "typed".into(),
+            Self::Confirmed => return "confirmed".into(),
             Self::Sent => return "sent".into(),
             Self::Skipped(Skip::Busy) => ("busy", None),
             Self::Skipped(Skip::NotReady(c)) => (
@@ -180,12 +184,10 @@ impl Outcome {
     }
 }
 
-/// ADR-0147's fixed English notice for both delivery paths.
-fn text(count: usize) -> String {
-    format!(
-        "[Agora] {count} new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
-    )
-}
+/// ADR-0147's fixed English notice for both delivery paths. t-2542: it carries no count, so a notice left in a box by an earlier try
+/// is the same text as every later one, and gets its Enter ([`crate::spawn::confirm_by_rule_seen`]).
+const TEXT: &str =
+    "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 
 /// One running agent as the supervision loop saw it, for [`Notices::tick`].
 #[derive(Debug, Clone)]
@@ -354,7 +356,7 @@ impl Notices {
             out.push(Attempt {
                 agent: v.id.clone(),
                 run: v.run,
-                text: text(unread.count),
+                text: TEXT.to_string(),
                 count: unread.count,
                 newest: unread.newest,
                 route,
@@ -373,7 +375,7 @@ impl Notices {
                 .filter(|r| r.run == attempt.run)
             {
                 r.in_flight = false;
-                if matches!(outcome, Outcome::Typed | Outcome::Sent) {
+                if matches!(outcome, Outcome::Typed | Outcome::Confirmed | Outcome::Sent) {
                     r.told = Some((now, attempt.newest));
                     r.newer_since = None;
                 }
@@ -476,10 +478,22 @@ fn terminal(sup: &Mutex<Supervisor>, attempt: &Attempt) -> Outcome {
     // Ended however the rule ends, a panic included, so the agent is never left marked as having a notice typed into it.
     let (delivered, seen) = {
         let _typing = OnDrop(Some(|| lock().notice_end(&attempt.agent)));
-        crate::spawn::deliver_by_rule_seen(sup, &attempt.agent, &attempt.text, true, || {})
+        match crate::spawn::deliver_by_rule_seen(sup, &attempt.agent, &attempt.text, true, || {}) {
+            (Ok(()), seen) => (Ok(Outcome::Typed), seen),
+            // t-2542: not ready because the box already holds exactly the notice (left by an earlier try): only its Enter, by the
+            // rule's own looks. Any other text in the box gets nothing.
+            (Err(StartupRefusal::NotReady), Some(c))
+                if c.state == Some(AgentState::Idle) && c.shows =>
+            {
+                let (confirmed, seen) =
+                    crate::spawn::confirm_by_rule_seen(sup, &attempt.agent, &attempt.text);
+                (confirmed.map(|()| Outcome::Confirmed), seen)
+            }
+            (Err(refusal), seen) => (Err(refusal), seen),
+        }
     };
     match delivered {
-        Ok(()) => Outcome::Typed,
+        Ok(outcome) => outcome,
         Err(refusal) => Outcome::Skipped(Skip::from_refusal(refusal, seen)),
     }
 }
@@ -575,9 +589,10 @@ mod tests {
             };
             assert_eq!(attempt.count, 2);
             assert_eq!(attempt.route, route);
+            // t-2542: no count in the text (the audit keeps it), so an earlier notice left in a box equals this one.
             assert_eq!(
                 attempt.text,
-                "[Agora] 2 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
+                "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool."
             );
         }
     }
@@ -649,7 +664,7 @@ mod tests {
         let got = n.tick(&[seen(AgentState::Done, u.clone())], later, 21_000);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].count, 2);
-        assert_eq!(got[0].text, text(2));
+        assert_eq!(got[0].text, TEXT);
         // In flight: no second one.
         assert!(n
             .tick(
@@ -777,9 +792,10 @@ mod tests {
         let path = d.join(AUDIT_FILE);
         audit(&path, 7, &AgentId::new("agent-3"), 2, Outcome::Typed);
         audit(&path, 8, &AgentId::new("bad id\n"), 2, Outcome::Sent);
+        audit(&path, 9, &AgentId::new("agent-3"), 4, Outcome::Confirmed);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "7 mesh_notice agent-3 count=2 typed\n"
+            "7 mesh_notice agent-3 count=2 typed\n9 mesh_notice agent-3 count=4 confirmed\n"
         );
         let _ = std::fs::remove_dir_all(&d);
     }

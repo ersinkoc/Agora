@@ -210,6 +210,23 @@ impl Env {
             .unwrap();
     }
 
+    /// Writes `text` into the agent's box with no Enter, as keys typed there (or an earlier node's try) would leave it.
+    fn type_raw(&self, agent: &str, text: &str) {
+        let bytes = text.as_bytes().to_vec();
+        self.node()
+            .supervisor
+            .lock()
+            .unwrap()
+            .terminal(&AgentId::new(agent))
+            .unwrap()
+            .input_handle()
+            .unwrap()
+            .then(bytes.len(), move |c| {
+                let _ = c.write_input(&bytes);
+            })
+            .unwrap();
+    }
+
     /// The live screen with every blank taken out, so a line the terminal wrapped reads as one.
     fn screen(&self, agent: &str) -> String {
         self.node()
@@ -305,14 +322,12 @@ fn squash(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-fn notice_text(count: usize) -> String {
-    format!(
-        "[Agora] {count} new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool."
-    )
-}
+/// The node's notice: fixed, with no count (t-2542), so one an earlier try left in a box is the same text.
+const NOTICE: &str =
+    "[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox tool.";
 
-fn notice(count: usize) -> String {
-    squash(&notice_text(count))
+fn notice() -> String {
+    squash(NOTICE)
 }
 
 /// A terminal agent between turns gets the count-only notice typed and entered once. Sender IDs and message bodies stay in the inbox.
@@ -324,7 +339,7 @@ fn an_idle_terminal_agent_gets_one_notice_and_no_message_text() {
     let env = Env::new("typed", "");
     let id = env.ready_terminal("tell");
     env.send(&id, &[HOSTILE, "second note"]);
-    let entered = format!("SUBMITTED:{}", notice(2));
+    let entered = format!("SUBMITTED:{}", notice());
     env.wait("the notice entered", || env.screen(&id).contains(&entered));
     let s = env.screen(&id);
     assert!(
@@ -389,10 +404,66 @@ fn a_box_that_does_not_show_exactly_the_notice_gets_no_enter() {
     });
     let s = env.screen(&id);
     assert!(
-        s.contains(&format!(">{}", notice(1))),
+        s.contains(&format!(">{}", notice())),
         "typed into the box: {s}"
     );
     assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
+}
+
+/// t-2542: the box already holds exactly the notice (an earlier try typed it and got no Enter, the stuck Codex box): the next try
+/// types nothing and confirms it with Enter, by the rule's two looks (`confirmed`).
+#[test]
+fn a_notice_left_in_the_box_gets_its_enter_and_nothing_typed_again() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("stale", "");
+    let id = env.ready_terminal("tell");
+    env.type_raw(&id, NOTICE);
+    let in_box = format!(">{}", notice());
+    env.wait("the notice in the box", || {
+        env.screen(&id).ends_with(&in_box)
+    });
+    env.send(&id, &["hello"]);
+    env.wait("the notice confirmed", || {
+        env.audit()
+            .contains(&format!("mesh_notice {id} count=1 confirmed"))
+    });
+    let entered = format!("SUBMITTED:{}", notice());
+    env.wait("the notice entered", || env.screen(&id).contains(&entered));
+    let s = env.screen(&id);
+    assert_eq!(
+        s.matches("[Agora]").count(),
+        2,
+        "its echo and its line only, nothing typed again: {s}"
+    );
+    assert_eq!(env.audit().lines().count(), 1, "{}", env.audit());
+}
+
+/// t-2542: any other text in the box gets no Enter and nothing typed, also a notice of the older wording that carried a count (a
+/// box stuck with one needs a person's Enter): every try is `not_ready`, and the text stays as it was.
+#[test]
+fn other_text_in_the_box_gets_no_enter() {
+    if !agora_platform::PTY_SUPPORTED || !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let env = Env::new("draft", "");
+    let id = env.ready_terminal("tell");
+    let old =
+        "[Agora] 1 new message(s) are waiting in your inbox. Read them with the agora-mesh inbox tool.";
+    env.type_raw(&id, old);
+    let in_box = format!(">{}", squash(old));
+    env.wait("the text in the box", || env.screen(&id).ends_with(&in_box));
+    env.send(&id, &["hello"]);
+    let skipped = format!("mesh_notice {id} count=1 skipped reason=not_ready state=idle ready=no");
+    env.wait("two skipped tries", || {
+        env.audit().matches(&skipped).count() >= 2
+    });
+    let s = env.screen(&id);
+    assert!(s.ends_with(&in_box), "left as it was: {s}");
+    assert_eq!(s.matches("[Agora]").count(), 1, "nothing typed: {s}");
+    assert!(!s.contains("SUBMITTED:[Agora]"), "no Enter: {s}");
+    assert!(!env.audit().contains("confirmed"), "{}", env.audit());
 }
 
 /// Review F4: while the terminal's input line is held up, a try queues its text, does not see it in time and gives up; that text must
@@ -421,7 +492,7 @@ fn a_text_the_rule_gave_up_on_is_never_written_later() {
             "mesh_notice {id} count=1 skipped reason=not_ready "
         ))
     });
-    let entered = format!("SUBMITTED:{}", notice(1));
+    let entered = format!("SUBMITTED:{}", notice());
     env.wait("the notice entered by a later try", || {
         env.screen(&id).contains(&entered)
     });
@@ -558,8 +629,7 @@ fn no_notice_begins_while_a_persons_prompt_waits_on_the_line() {
     });
     // The notice went into the last box, after the person's (had it come first, the last box would hold the person's prompt).
     env.wait("the notice entered in the last box", || {
-        env.screen(&id)
-            .contains(&format!("SUBMITTED:{}", notice(1)))
+        env.screen(&id).contains(&format!("SUBMITTED:{}", notice()))
     });
     assert!(!env.screen(&id).contains("person"), "{}", env.screen(&id));
 }
@@ -624,8 +694,8 @@ fn an_idle_structured_agent_gets_the_notice_as_a_prompt() {
             && env.state(&id) == agora_core::AgentState::Idle
     });
     env.send(&id, &[HOSTILE, "second note"]);
-    let text = notice_text(2);
-    env.wait("the notice", || chat(env.node()).contains(&text));
+    let text = NOTICE;
+    env.wait("the notice", || chat(env.node()).contains(text));
     env.wait("the audit line", || {
         env.audit()
             .contains(&format!("mesh_notice {id} count=2 sent"))

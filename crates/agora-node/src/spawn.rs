@@ -411,6 +411,51 @@ pub fn deliver_by_rule_seen(
     (outcome, last.get())
 }
 
+/// t-2542: the box already holds exactly `text` (typed by the node on an earlier try that got no Enter): its Enter, by the rule's own
+/// second half ([`prompt_step`] with the text in the box): only when [`LOOKS`] fresh looks in a row show an idle screen whose box holds
+/// exactly `text` and nothing else (`[[typed]]`, `input_box`). Nothing is typed. A look that does not show it ends it at once with no
+/// key sent (`NotReady`); so does an input line too full to take the Enter. Returns the last look, as [`deliver_by_rule_seen`] does.
+pub fn confirm_by_rule_seen(
+    supervisor: &Mutex<Supervisor>,
+    agent: &AgentId,
+    text: &str,
+) -> (Result<(), StartupRefusal>, Option<ScreenCheck>) {
+    let sup = || {
+        supervisor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    let mut last = None;
+    let outcome = (|| {
+        let mut agreed = Agreed::default();
+        // As if the text had been typed long enough ago: a look that does not show it gives up at once, never waits.
+        let after = Some(ENTER_AFTER.max(TYPE_SETTLE));
+        loop {
+            last = sup().screen_check(agent, text);
+            let seen = last.map_or(Seen::Gone, Seen::Screen);
+            match prompt_step(seen, after, Duration::ZERO, &mut agreed) {
+                Step::Enter => break,
+                Step::Wait => std::thread::sleep(LOOK_EVERY),
+                Step::Drop => return Err(StartupRefusal::Gone),
+                Step::GiveUp | Step::Type => return Err(StartupRefusal::NotReady),
+            }
+        }
+        let control = sup()
+            .terminal(agent)
+            .and_then(|t| t.input_handle().ok())
+            .ok_or(StartupRefusal::Gone)?;
+        control
+            .then(1, |c| {
+                let _ = c.write_input(b"\r");
+            })
+            .map_err(|e| match e {
+                crate::terminal::LineError::Full => StartupRefusal::NotReady,
+                crate::terminal::LineError::NoThread(_) => StartupRefusal::Gone,
+            })
+    })();
+    (outcome, last)
+}
+
 #[derive(Default)]
 struct State {
     requests: HashMap<String, Request>,

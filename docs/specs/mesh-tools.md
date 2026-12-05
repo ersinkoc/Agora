@@ -100,15 +100,18 @@ Once a second the node looks at its running agents. One gets a notice when all o
 - no notice went to it in the last 5 minutes, unless messages came since the last one (and they too are 20 s old);
 - it was not tried in the last minute, and no notice to it is under way.
 
-The notice is exactly this text, in English: `[Agora] N new message(s) are waiting in your inbox. Read them with the agora-mesh
-inbox tool.` The node formats the unread count for `N`. Sender identities, bodies, subjects, references and paths stay in the inbox.
+The notice is exactly this text, in English: `[Agora] New messages are waiting in your inbox. Read them with the agora-mesh inbox
+tool.` It carries no count (t-2542), so a notice an earlier try left in the box is the same text as every later one. Sender
+identities, bodies, subjects, references and paths stay in the inbox.
 
 - A **structured agent** (ACP or adapter) gets it as an ordinary prompt, only while no turn runs and no prompt waits (it is never
   queued); its conversation shows it as a prompt, as one a person sent.
 - A **terminal agent** gets it only if its kind is given the mesh tools (`[mcp]`) and has `[[ready]]`, `[[typed]]` and `input_box`
   rules, by ADR-0145's rule: typed when two looks show the empty input box and an idle screen, entered when two more show exactly
-  the notice in the box. Otherwise nothing is typed (a dialog on screen, keys in the box) or no Enter is sent (the text stays in the
-  box for the person), and the node tries again a minute later at the earliest. A kind without those rules gets nothing typed. A kind
+  the notice in the box. When the box already holds exactly the notice (an earlier try typed it and got no Enter), nothing is
+  typed: Enter follows when two looks show it there with an idle screen (`confirmed`, t-2542). Otherwise nothing is typed (a dialog
+  on screen, other keys in the box) or no Enter is sent (the text stays in the box for the person), and the node tries again a minute
+  later at the earliest. A kind without those rules gets nothing typed. A kind
   whose `input_box` reads one line only (its capture cannot match across a line break, asked of the compiled regex; Codex's and
   WrongStack's) gets it only when the notice fits on the box's
   line: the columns from the cursor in the empty box to the right edge, less the border drawn there and one column; in a narrower pane
@@ -123,11 +126,12 @@ The owner switches it with the node policy line `mesh.tell_idle`: `true` (the de
 (`mesh.tell_idle = "codex, claude-code"`). Any other value, and a policy file the node cannot read, switch it off. `agora doctor`
 shows the setting. Each try is recorded in the node's own file `<data>/mesh-notices.log` (owner-only), one whole line per try
 (written in one write, so tries ending at once never run into each other), as `<ms> mesh_notice <agent> count=<n> <outcome>`, never
-with any text of a message or of the screen. The outcome is `typed`, `sent`, or `skipped reason=<why>` (t-2311):
+with any text of a message or of the screen. The outcome is `typed`, `confirmed` (the notice already in the box got its Enter, t-2542), `sent`, or `skipped reason=<why>`
+(t-2311):
 
 | `reason=` | Why nothing was entered |
 |---|---|
-| `not_ready state=<s> ready=<yes\|no>` | The screen was not idle with the kind's empty box; nothing typed. `state` and `ready` are what the rule's last look saw (`state=none`: no rule matched). A box still holding an earlier notice shows `state=idle ready=no`. |
+| `not_ready state=<s> ready=<yes\|no>` | The screen was not idle with the kind's empty box; nothing typed. `state` and `ready` are what the rule's last look saw (`state=none`: no rule matched). A box holding other text shows `state=idle ready=no`, also one stuck with a notice of the older wording that carried a count (it needs a person's Enter). |
 | `typed state=<s> shows=<yes\|no>` | Typed, but the box never showed exactly the notice under the `[[typed]]` rules: no Enter, the text stays in the box, so the next tries are `not_ready`. |
 | `narrow` | The box reads one line and the notice does not fit (above); nothing typed. |
 | `busy` | A person's prompt or the startup prompt was being typed into the agent; no look taken. |

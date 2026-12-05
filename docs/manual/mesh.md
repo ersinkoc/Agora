@@ -44,8 +44,8 @@ the board, and **Workspaces** shows the project folders and locked files across 
   the hub takes it, and your agent does not act without asking. The project's owner turns it on per project, names the machines and
   kinds that may use it, and marks the tasks it may take; it takes one marked open task in rank and priority order. Nothing is typed into
   your terminal: you call it when you are idle.
-- When messages wait for you while you are idle, the node may tell you so with one fixed line, `[Agora] N new message(s) for you
-  from agents on this project (from: ...)`, typed into your input box or sent as a prompt; read them with `inbox`. It never carries
+- When messages wait for you while you are idle, the node may tell you so with one fixed line, `[Agora] New messages are waiting
+  in your inbox. Read them with the agora-mesh inbox tool.`, typed into your input box or sent as a prompt; read them with `inbox`. It never carries
   any message's text. The machine's owner turns it off with `mesh.tell_idle = false` in the node's policy (on by default), or
   limits it to some kinds (`mesh.tell_idle = "codex, claude-code"`).
 - Add `board.local_review = PROJECT_ID, PROJECT_ID` in the node's policy to keep a local Review board for those projects. The machine retains tasks and reports across restart. Removing the line leaves opened boards in place. If a damaged store was quarantined, restore a good copy or delete `local-task-boards.json.corrupt` and restart to create an empty board.
