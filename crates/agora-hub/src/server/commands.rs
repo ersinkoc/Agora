@@ -60,6 +60,12 @@ fn security_action(req: &v1::CommandRequest) -> Option<&'static str> {
         Some(command_request::Command::DeviceRevoke(_)) => Some("DeviceRevoke"),
         Some(command_request::Command::NodeForget(_)) => Some("NodeForget"),
         Some(command_request::Command::StandbyGrantSet(_)) => Some("StandbyGrantSet"),
+        // ADR-0039 Amendment E: a RESET sets a board's record aside; EXPORT and STATUS only read.
+        Some(command_request::Command::BoardRecover(r))
+            if r.action == v1::BoardRecoverAction::Reset as i32 =>
+        {
+            Some("BoardRecover")
+        }
         // A plugin's grant taken back is a revocation too: lost in a takeover, the plugin would have it again.
         Some(command_request::Command::PluginGrantRemove(_)) => Some("PluginGrantRemove"),
         _ => None,
@@ -183,6 +189,10 @@ where
         conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
             .await?;
         return Ok(());
+    }
+    // ADR-0039 Amendment E: the owner recovers one damaged board; the hub answers it itself, a RESET once a standby holds it.
+    if let Some(resp) = hub.board_recover_command(who, &req, now_ms()) {
+        return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
     // ADR-0086 Amendment B (t-947): the standby grant, the owner's to draft and set; the hub answers it itself.
     if let Some(resp) = standby_command(hub, who, &req) {

@@ -1,0 +1,8 @@
+{
+  "requestId": "r-1",
+  "boardRecover": {
+    "projectId": "github.com/acme/app",
+    "action": "BOARD_RECOVER_ACTION_EXPORT",
+    "offset": "524288"
+  }
+}

@@ -25,6 +25,10 @@ pub const HUB_REPLICA_V1: &str = "hub.replica.v1";
 /// hub; only when both did. Named in the schema step; neither side offers it until the build steps.
 pub const HUB_REPLICA_HEAD_V1: &str = "hub.replica.head.v1";
 
+/// ADR-0039 Amendment E: the hub answers `BoardRecover` (EXPORT, RESET, STATUS) for the owner of the whole hub; offered to that owner's
+/// windows only, which show no recovery buttons without it. Hub only.
+pub const BOARD_RECOVER_V1: &str = "board.recover.v1";
+
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
 
@@ -88,6 +92,7 @@ pub const NAMED: &[&str] = &[
     HUB_STANDBY_V1,
     HUB_REPLICA_V1,
     HUB_REPLICA_HEAD_V1,
+    BOARD_RECOVER_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,

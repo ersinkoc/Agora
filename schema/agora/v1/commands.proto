@@ -220,6 +220,9 @@ message CommandRequest {
     // ADR-0086 Amendment C, the owner only: after one of the hub CLI's direct writes to the hub's store, wait until a standby holds
     // it. Answered by the hub itself, never sent to a node.
     StandbyFlush standby_flush = 184;
+    // ADR-0039 Amendment E, the owner of the whole hub only: the saved copy of one project's board that the hub refuses to restore,
+    // read in chunks, set aside so the board starts afresh, or asked about. Answered by the hub itself, never sent to a node.
+    BoardRecover board_recover = 185;
     // ADR-0153: reviewed input for an exact live run, and its receipt.
     AgentPromptBound agent_prompt_bound = 186;
     AgentPromptBoundStatus agent_prompt_bound_status = 187;
@@ -344,6 +347,7 @@ message CommandOk {
     StandbyGrantDraftResult standby_grant_draft = 80;
     TaskReadResult task_read = 81; // ADR-0148.
     StandbyFlushResult standby_flush_result = 82; // ADR-0086 Amendment C.
+    BoardRecoverResult board_recover = 83; // ADR-0039 Amendment E.
     AgentPromptBoundReceipt agent_prompt_bound = 84; // ADR-0153.
     AgentSessionsResult agent_sessions = 85; // ADR-0154.
     ProjectTeam team = 86; // ADR-0155 slice 1.
@@ -1487,6 +1491,41 @@ enum StandbyFlushOutcome {
 }
 message StandbyFlushResult {
   StandbyFlushOutcome outcome = 1;
+}
+
+// ADR-0039 Amendment E: what the owner does with a project's saved board that the hub refuses to restore. The hub refuses
+// `UNSPECIFIED` and any value it does not know.
+enum BoardRecoverAction {
+  BOARD_RECOVER_ACTION_UNSPECIFIED = 0;
+  // Read only: `chunk` from `offset`. The first chunk (offset 0) is audited.
+  BOARD_RECOVER_ACTION_EXPORT = 1;
+  // Set the kept record aside (the hub keeps at most 3 per project) and start the board empty; only when `expected_sha256` is the
+  // kept record's. Audited, and answered once a standby holds it.
+  BOARD_RECOVER_ACTION_RESET = 2;
+  // Read only and not audited: whether there is a refused record, with its length and SHA-256 and no `chunk` (Amendment E's note).
+  BOARD_RECOVER_ACTION_STATUS = 3;
+}
+// A board that reads, or a project with no saved board, is refused with `board.recover_not_needed`; a RESET whose `expected_sha256` is
+// not the kept record's with `board.recover_mismatch`; anyone but the owner of the whole hub with `auth.forbidden`.
+message BoardRecover {
+  string project_id = 1;
+  BoardRecoverAction action = 2;
+  // EXPORT: where the chunk starts, at most the record's length.
+  uint64 offset = 3;
+  // RESET: the SHA-256 of the kept record, lowercase hexadecimal, as EXPORT or STATUS gave it.
+  string expected_sha256 = 4;
+}
+message BoardRecoverResult {
+  // The whole kept record (EXPORT, STATUS).
+  uint64 total_bytes = 1;
+  string sha256 = 2;
+  // EXPORT: at most 512 KiB from `offset`, and where the next chunk starts (0 when this one ends the record).
+  bytes chunk = 3;
+  uint64 next_offset = 4;
+  // RESET: how many set-aside copies of this project's board the hub now keeps, and when this one was set aside. The names under
+  // which the hub keeps them are never sent.
+  uint32 kept_copies = 5;
+  uint64 set_aside_at_ms = 6;
 }
 
 message AgentLaunchResult {

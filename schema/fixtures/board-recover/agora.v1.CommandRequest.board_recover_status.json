@@ -1,0 +1,7 @@
+{
+  "requestId": "r-3",
+  "boardRecover": {
+    "projectId": "github.com/acme/app",
+    "action": "BOARD_RECOVER_ACTION_STATUS"
+  }
+}

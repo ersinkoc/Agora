@@ -1,0 +1,8 @@
+{
+  "requestId": "r-2",
+  "boardRecover": {
+    "projectId": "github.com/acme/app",
+    "action": "BOARD_RECOVER_ACTION_RESET",
+    "expectedSha256": "5c1c2d1f0e3b4a5968778695a4b3c2d1e0f1a2b3c4d5e6f708192a3b4c5d6e7f"
+  }
+}

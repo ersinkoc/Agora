@@ -1,13 +1,14 @@
 //! ADR-0039 Amendment E: the hub's side of recovering one damaged shared board. Recovery is taken only while the project's saved
 //! board is one the hub refuses to restore (85d50b2ca keeps such a record untouched and answers `board.unavailable`): the record is
 //! then probed alone, as F2420 probes an old spelling's board, and nothing is loaded or written by the probe. Who may ask (the owner
-//! of the whole hub) is decided by the command (t-2319 step E2).
-
-// Wired to `CommandRequest.board_recover` in t-2319 step E2.
-#![allow(dead_code)]
+//! of the whole hub) is decided by the command, `CommandRequest.board_recover` ([`Hub::board_recover_command`]).
 
 use super::*;
 use crate::board_recover::{self as recover, Asker, Chunk, RecoverError, SetAside};
+use agora_protocol::{Error, ErrorCode};
+
+/// Longest project id a `BoardRecover` names (a project id is at most this anywhere it is checked).
+const MAX_PROJECT_BYTES: usize = 256;
 
 impl RecoverError {
     /// The audit row's outcome for a refusal: the error code the command answers with.
@@ -17,6 +18,20 @@ impl RecoverError {
             Self::Mismatch => "board.recover_mismatch",
             Self::Offset => "protocol.invalid_message",
             Self::Store(_) => "internal",
+        }
+    }
+
+    /// The command's error, naming the project as the hub keeps it (folded).
+    fn error(&self, project: &str) -> Error {
+        match self {
+            Self::NotNeeded => {
+                Error::new(ErrorCode::BoardRecoverNotNeeded).with("project_id", project)
+            }
+            Self::Mismatch => {
+                Error::new(ErrorCode::BoardRecoverMismatch).with("project_id", project)
+            }
+            Self::Offset => Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "offset"),
+            Self::Store(_) => Error::new(ErrorCode::Internal).with("incident_id", "board-recover"),
         }
     }
 }
@@ -71,6 +86,136 @@ impl Hub {
         };
         recover::audit_export(&self.store, asker, project, bytes, outcome, now_ms)?;
         answer
+    }
+
+    /// STATUS (Amendment E's note): the refused record's length and SHA-256, read only and not audited, so the owner's window can tell
+    /// which board to offer the recovery for. `project` is folded first, as in [`Self::saved_board_refused`].
+    pub(crate) fn board_recover_status(
+        &self,
+        project: &str,
+        now_ms: u64,
+    ) -> Result<(u64, String), RecoverError> {
+        let project = agora_core::fold_project_id(project);
+        let project = project.as_ref();
+        let g = self.lock();
+        match self.refused_under(&g, project, now_ms) {
+            Ok(true) => recover::export(&self.store, project, 0).map(|c| (c.total_bytes, c.sha256)),
+            Ok(false) => Err(RecoverError::NotNeeded),
+            Err(e) => Err(RecoverError::Store(e)),
+        }
+    }
+
+    /// ADR-0039 Amendment E: `BoardRecover`, answered by the hub itself for the owner of the whole hub only; a member, a viewer and a
+    /// scoped owner get `auth.forbidden` before anything else is looked at, and a request aimed at a machine, an action this hub does
+    /// not know or a project id that is empty, too long or holds a control character is refused (`protocol.invalid_message`); a
+    /// well-formed id with no refused board is `board.recover_not_needed`. A RESET refused for any reason is audited, as
+    /// [`Self::board_recover_reset`] audits its own refusals. `None`: not a `BoardRecover`. The caller answers a RESET once a standby
+    /// holds it (`after_standby`, action `BoardRecover`).
+    pub(crate) fn board_recover_command(
+        &self,
+        who: &crate::users::Access,
+        req: &v1::CommandRequest,
+        now_ms: u64,
+    ) -> Option<v1::CommandResponse> {
+        use v1::command_response::Result as R;
+        let Some(v1::command_request::Command::BoardRecover(r)) = &req.command else {
+            return None;
+        };
+        let result = match self.board_recover_answer(who, &req.target_node, r, now_ms) {
+            Ok(ok) => R::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardRecover(ok)),
+            }),
+            Err(e) => R::Err(e.to_info()),
+        };
+        Some(v1::CommandResponse {
+            request_id: req.request_id.clone(),
+            result: Some(result),
+        })
+    }
+
+    fn board_recover_answer(
+        &self,
+        who: &crate::users::Access,
+        target_node: &str,
+        r: &v1::BoardRecover,
+        now_ms: u64,
+    ) -> Result<v1::BoardRecoverResult, Error> {
+        use v1::BoardRecoverAction as A;
+        let action = A::try_from(r.action).ok();
+        let asker = Asker {
+            who: &who.user,
+            session: &who.session,
+        };
+        let refused = |e: Error| {
+            if action == Some(A::Reset) {
+                // An id beyond the bound is not folded at all (a caller could send one the size of a frame); the row names none.
+                let project = if r.project_id.len() > MAX_PROJECT_BYTES {
+                    std::borrow::Cow::Borrowed("")
+                } else {
+                    agora_core::fold_project_id(&r.project_id)
+                };
+                if let Err(audit) = recover::audit_refused_reset(
+                    &self.store,
+                    &asker,
+                    &project,
+                    e.code.as_str(),
+                    now_ms,
+                ) {
+                    // The refusal stands either way; operational log, not UI text.
+                    crate::log_line!("board recover: refusal not audited: {}", audit.0);
+                }
+            }
+            Err(e)
+        };
+        if !(who.role == crate::users::Role::Owner && who.projects.is_none()) {
+            return refused(Error::new(ErrorCode::AuthForbidden).with("action", "BoardRecover"));
+        }
+        if !target_node.is_empty() {
+            return refused(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"),
+            );
+        }
+        if r.project_id.is_empty()
+            || r.project_id.len() > MAX_PROJECT_BYTES
+            || r.project_id.chars().any(char::is_control)
+        {
+            return refused(
+                Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "project_id"),
+            );
+        }
+        let project = agora_core::fold_project_id(&r.project_id);
+        let project = project.as_ref();
+        let answer = match action {
+            Some(A::Export) => self
+                .board_recover_export(project, r.offset, &asker, now_ms)
+                .map(|c| v1::BoardRecoverResult {
+                    total_bytes: c.total_bytes,
+                    sha256: c.sha256,
+                    chunk: c.chunk,
+                    next_offset: c.next_offset,
+                    ..Default::default()
+                }),
+            // Audited by the reset itself, its refusals included.
+            Some(A::Reset) => self
+                .board_recover_reset(project, &r.expected_sha256, &asker, now_ms)
+                .map(|s| v1::BoardRecoverResult {
+                    kept_copies: s.kept_copies,
+                    set_aside_at_ms: s.set_aside_at_ms,
+                    ..Default::default()
+                }),
+            Some(A::Status) => {
+                self.board_recover_status(project, now_ms)
+                    .map(|(total_bytes, sha256)| v1::BoardRecoverResult {
+                        total_bytes,
+                        sha256,
+                        ..Default::default()
+                    })
+            }
+            Some(A::Unspecified) | None => {
+                return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "action"))
+            }
+        };
+        answer.map_err(|e| e.error(project))
     }
 
     /// RESET: sets the refused record aside and starts the project's board afresh ([`recover::reset`], whose transaction writes the
@@ -345,6 +490,193 @@ mod tests {
             )
         );
         assert!(rows[2].0.starts_with("BoardRecoverReset[project=p,sha256="));
+        assert_eq!(rows[2].1, "ok");
+    }
+
+    fn owner() -> crate::users::Access {
+        crate::users::Access {
+            role: crate::users::Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: "s-1".into(),
+        }
+    }
+
+    fn recover_request(action: v1::BoardRecoverAction, project: &str) -> v1::CommandRequest {
+        v1::CommandRequest {
+            request_id: "r".into(),
+            command: Some(v1::command_request::Command::BoardRecover(
+                v1::BoardRecover {
+                    project_id: project.into(),
+                    action: action as i32,
+                    ..Default::default()
+                },
+            )),
+            ..Default::default()
+        }
+    }
+
+    fn ask(
+        hub: &Hub,
+        who: &crate::users::Access,
+        req: &v1::CommandRequest,
+    ) -> Result<v1::BoardRecoverResult, agora_protocol::v1::ErrorInfo> {
+        match hub.board_recover_command(who, req, 2003).unwrap().result {
+            Some(v1::command_response::Result::Ok(v1::CommandOk {
+                result: Some(v1::command_ok::Result::BoardRecover(r)),
+            })) => Ok(r),
+            Some(v1::command_response::Result::Err(e)) => Err(e),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Amendment E point 2: the owner of the whole hub alone; a member, a viewer and a scoped owner are refused before anything else,
+    /// a refused RESET is audited, and a malformed request is refused. Not a `BoardRecover`: not answered here.
+    #[test]
+    fn the_command_is_the_owners_alone() {
+        use v1::BoardRecoverAction as A;
+        let hub = connected_hub();
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        let other = v1::CommandRequest {
+            command: Some(v1::command_request::Command::TaskRead(Default::default())),
+            ..Default::default()
+        };
+        assert!(hub.board_recover_command(&owner(), &other, 2003).is_none());
+        for who in [
+            crate::users::Access {
+                role: crate::users::Role::Member,
+                ..owner()
+            },
+            crate::users::Access {
+                role: crate::users::Role::Viewer,
+                ..owner()
+            },
+            crate::users::Access {
+                projects: Some(["p".to_string()].into()),
+                ..owner()
+            },
+        ] {
+            for action in [A::Export, A::Reset, A::Status] {
+                for target in ["", "alpha"] {
+                    let req = v1::CommandRequest {
+                        target_node: target.into(),
+                        ..recover_request(action, "p")
+                    };
+                    assert_eq!(ask(&hub, &who, &req).unwrap_err().code, "auth.forbidden");
+                }
+            }
+        }
+        assert_eq!(hub.store().setting("board.p").unwrap(), Some(damaged()));
+        let rows = audit(&hub);
+        assert_eq!(rows.len(), 6, "one row per refused RESET: {rows:?}");
+        assert!(rows
+            .iter()
+            .all(|(a, o)| a == "BoardRecoverReset[project=p]" && o == "auth.forbidden"));
+        // An id beyond the bound is refused and audited without being folded or named.
+        let viewer = crate::users::Access {
+            role: crate::users::Role::Viewer,
+            ..owner()
+        };
+        let long = recover_request(A::Reset, &"p".repeat(MAX_PROJECT_BYTES + 1));
+        assert_eq!(
+            ask(&hub, &viewer, &long).unwrap_err().code,
+            "auth.forbidden"
+        );
+        assert_eq!(
+            audit(&hub).last(),
+            Some(&(
+                "BoardRecoverReset[project=]".to_string(),
+                "auth.forbidden".to_string()
+            ))
+        );
+
+        let invalid = |req: v1::CommandRequest, field: &str| {
+            let e = ask(&hub, &owner(), &req).unwrap_err();
+            assert_eq!(e.code, "protocol.invalid_message");
+            assert_eq!(
+                e.params.get("field").and_then(|v| match &v.value {
+                    Some(agora_protocol::v1::param_value::Value::Str(s)) => Some(s.as_str()),
+                    _ => None,
+                }),
+                Some(field)
+            );
+        };
+        invalid(
+            v1::CommandRequest {
+                target_node: "alpha".into(),
+                ..recover_request(A::Status, "p")
+            },
+            "target_node",
+        );
+        invalid(recover_request(A::Unspecified, "p"), "action");
+        let mut unknown = recover_request(A::Status, "p");
+        if let Some(v1::command_request::Command::BoardRecover(r)) = &mut unknown.command {
+            r.action = 9;
+        }
+        invalid(unknown, "action");
+        for project in [String::new(), "p".repeat(257), "p\n".into()] {
+            invalid(recover_request(A::Status, &project), "project_id");
+        }
+        assert_eq!(hub.store().setting("board.p").unwrap(), Some(damaged()));
+    }
+
+    /// Amendment E's note and points 3-4 through the command: STATUS names the refused record (read only, not audited), EXPORT gives it,
+    /// RESET with a stale hash is `board.recover_mismatch` and with the right one sets it aside; after that, and for a board that reads,
+    /// the answer is `board.recover_not_needed`.
+    #[test]
+    fn status_export_and_reset_through_the_command() {
+        use v1::BoardRecoverAction as A;
+        let hub = connected_hub();
+        hub.store().set_setting("board.p", &damaged()).unwrap();
+        hub.store().set_setting("board.other", &healthy()).unwrap();
+        let sha = recover::sha256_hex(&damaged());
+
+        let status = ask(&hub, &owner(), &recover_request(A::Status, "p")).unwrap();
+        assert_eq!(
+            (
+                status.total_bytes,
+                status.sha256.as_str(),
+                status.chunk.len()
+            ),
+            (damaged().len() as u64, sha.as_str(), 0)
+        );
+        assert!(audit(&hub).is_empty(), "STATUS writes no audit row");
+        let e = ask(&hub, &owner(), &recover_request(A::Status, "other")).unwrap_err();
+        assert_eq!(e.code, "board.recover_not_needed");
+
+        let export = ask(&hub, &owner(), &recover_request(A::Export, "p")).unwrap();
+        assert_eq!((export.chunk, export.next_offset), (damaged(), 0));
+        let mut beyond = recover_request(A::Export, "p");
+        if let Some(v1::command_request::Command::BoardRecover(r)) = &mut beyond.command {
+            r.offset = damaged().len() as u64 + 1;
+        }
+        assert_eq!(
+            ask(&hub, &owner(), &beyond).unwrap_err().code,
+            "protocol.invalid_message"
+        );
+
+        let reset = |expected: &str| {
+            let mut req = recover_request(A::Reset, "p");
+            if let Some(v1::command_request::Command::BoardRecover(r)) = &mut req.command {
+                r.expected_sha256 = expected.into();
+            }
+            ask(&hub, &owner(), &req)
+        };
+        let e = reset(&recover::sha256_hex(b"stale")).unwrap_err();
+        assert_eq!(e.code, "board.recover_mismatch");
+        assert_eq!(hub.store().setting("board.p").unwrap(), Some(damaged()));
+        let done = reset(&sha).unwrap();
+        assert_eq!((done.kept_copies, done.set_aside_at_ms), (1, 2003));
+        assert_eq!(hub.store().setting("board.p").unwrap(), None);
+        assert_eq!(
+            ask(&hub, &owner(), &recover_request(A::Status, "p"))
+                .unwrap_err()
+                .code,
+            "board.recover_not_needed"
+        );
+        let rows = audit(&hub);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert_eq!(rows[1].1, "board.recover_mismatch");
         assert_eq!(rows[2].1, "ok");
     }
 }

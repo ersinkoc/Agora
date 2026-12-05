@@ -44,6 +44,10 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
         welcome
             .capabilities
             .push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1.to_owned());
+        // ADR-0039 Amendment E: only the owner of the whole hub may recover a board.
+        welcome
+            .capabilities
+            .push(agora_protocol::handshake::BOARD_RECOVER_V1.to_owned());
     }
     welcome.set_person_role(role);
     welcome
@@ -2069,5 +2073,40 @@ mod scoped_board_overflow_tests {
                 ("t-2".to_string(), "alpha/a".to_string(), false)
             ]
         );
+    }
+}
+
+/// ADR-0039 Amendment E: a window offers the recovery buttons only with `board.recover.v1`, which the owner of the whole hub alone is
+/// offered.
+#[cfg(test)]
+mod board_recover_capability_tests {
+    use super::*;
+    use crate::users::{Access, Role};
+
+    #[test]
+    fn the_owner_window_alone_is_offered_board_recovery() {
+        let owner = Access {
+            role: Role::Owner,
+            user: "owner".into(),
+            projects: None,
+            session: String::new(),
+        };
+        let offered = |access: &Access| {
+            client_welcome(access, 0)
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::BOARD_RECOVER_V1)
+        };
+        assert!(offered(&owner));
+        for role in [Role::Member, Role::Viewer] {
+            assert!(!offered(&Access {
+                role,
+                ..owner.clone()
+            }));
+        }
+        assert!(!offered(&Access {
+            projects: Some(Default::default()),
+            ..owner
+        }));
     }
 }

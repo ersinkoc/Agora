@@ -66,6 +66,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::BOARD_JOIN_V2,
     agora_protocol::handshake::BOARD_EDIT_V1,
     agora_protocol::handshake::BOARD_HISTORY_V1,
+    // ADR-0039 Amendment E: the owner's `BoardRecover`, answered by the hub itself; no node offers it
+    // (`the_owner_window_alone_is_offered_board_recovery` in agora-hub).
+    agora_protocol::handshake::BOARD_RECOVER_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

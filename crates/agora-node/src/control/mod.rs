@@ -586,6 +586,7 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::StandbyGrantDraft(_) => "hub.standby_grant_draft",
         Cmd::StandbyGrantSet(_) => "hub.standby_grant_set",
         Cmd::StandbyFlush(_) => "hub.standby_flush",
+        Cmd::BoardRecover(_) => "hub.board_recover",
         Cmd::HubRecordOffer(_) => "hub.record_offer",
     }
 }

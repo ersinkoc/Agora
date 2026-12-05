@@ -1,0 +1,6 @@
+{
+  "projectId": "x",
+  "action": "BOARD_RECOVER_ACTION_EXPORT",
+  "offset": "1",
+  "expectedSha256": "x"
+}
