@@ -397,6 +397,15 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
+- **A verbatim root empties the conversation list (t-2204).** ADR-0154's session reader builds its glob as `{home}/…/projects/*/*.jsonl`.
+  In a verbatim Windows path (`\\?\C:\…`) `/` is part of a name, so when a person sets `HOME`, `USERPROFILE` or the node's data path in
+  that form, the glob matches nothing and the list is empty (it fails closed: no wrong session is listed). Agora never sets one itself
+  (the home is `HOME`/`USERPROFILE` as set, the node home `std::path::absolute`). Fix by splitting the glob on both separators or
+  building it with `Path::join` when the root is verbatim.
+- **A session's folder is compared case-sensitively on Windows (t-2204).** `session_list::same_folder` compares the folder a session
+  recorded with the folder asked for component by component as written (it never looks the session's own folder up), so on Windows a
+  session that recorded `d:\work` is not listed for `D:\Work`. de332e75b added the plain and verbatim spellings of the resolved folder;
+  case folding of the recorded text is still open.
 - **A CA before a takeover already overwritten is not repaired (t-2260).** Before the fix, a node that pinned the same takeover
   record more than once (it pins at every offer, and `reconcile` may pin from a CA read before an offer) wrote the new CA over
   `ca.pem.before-<epoch>`. The fix stops new overwrites; a link folder that already holds the new CA there keeps failing the
