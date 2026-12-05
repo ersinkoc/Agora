@@ -46,26 +46,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **An expired folder signature reads as an untrusted browser** (agent-86's audit of 96c65dee1, 2026-12-04, low, words only). The node answers
   every bad folder authorization, an expired one included (a browser clock far off), with `approval.signature_invalid`, and the start
   window shows "<machine> has to trust this browser once" for it, so a browser already trusted is told to be trusted. A refusal either way.
-- **Flaky: `server::tests::takeover_tests::the_record_is_fetched_only_with_the_groups_tag_and_once_per_nonce`** (2026-12-04, seen
-  once in a full `cargo test -p agora-hub` run at `--test-threads=4` while F2452 was tested): `assertion left == right failed` at
-  `crates/agora-hub/src/server/tests.rs:3528`, left `Some([...the record's bytes...])`, right `None` (a fetch the test expected to be
-  refused returned the record). It passed 3/3 alone and in the full rerun; unrelated to F2452. Find what a parallel test shares with it.
 - **Flaky: `standby_client::tests::a_copy_keeps_the_streamed_head_and_proves_its_last_event`** (agent-26, 2026-12-05, **observe**): seen
   once in a full `cargo test -p agora-hub --test-threads=6` on a loaded gmktec while t-2866 was gated: `assertion left == right failed`
   at `crates/agora-hub/src/standby_client/tests.rs:351`, left 5, right 4. It passed alone right after; unrelated to t-2866. Find what
   the copy's count races with under load.
-- **Flaky: the reviewed-input tests' synthetic agent once missed its 8 s composer deadline** (agent-182, 2026-12-05, t-2103 follow-up,
-  **observe**): `synthetic agent never drew its composer` in `Fixture::terminal` (`crates/agora-node/src/control/bound_prompt/tests.rs`,
-  about line 148), once in 30 runs of the agora-node lib test binary with `bound grants:: terminal::tests control::server
-  --test-threads=4` on a loaded blackview. Not seen in the 12 + 5 runs that verified f1fb0c6b2. Leave it until a second sighting with
-  the run's load; then decide between a longer deadline and finding what slows the fake agent's start. Second sighting (agent-188, 2026-12-05 22:40): `exact_terminal_payload_signatures_retries_and_restart_through_local_control` at
-  `bound_prompt/tests.rs:162`, once in a full `cargo test -p agora-adapters -p agora-node --test-threads=4` on a loaded blackview
-  (other cargo jobs on the machine); 3/3 green alone.
-- **Flaky: `git_config_cleanup::a_start_that_fails_after_the_file_was_written_leaves_none`** (agent-188, 2026-12-05, **observe**): seen
-  once in a full `cargo test -p agora-node -p agora-mesh -p agora --test-threads=4` on a loaded blackview while 847c17312 was gated. It
-  panicked at `crates/agora-node/tests/git_config_cleanup.rs:326` (an adapter running `/bin/sh -c "exit 1"` was expected to refuse
-  `start`, but the start succeeded), then passed 3/3 alone. Likely the adapter's end racing its handshake under load. Leave it until a
-  second sighting.
 - **Flaky: `control_token::a_node_home_inside_a_folder_agents_may_write_refuses_to_start_a_confined_agent`** (agent-188, 2026-12-05,
   **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
   same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not
