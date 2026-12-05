@@ -596,7 +596,9 @@
 /* ADR-0113 amendment: the machine's frame colour, a line along the bar's whole lower edge (the focus and "needs you" ring is on its
    upper edge); tokens only, the agent palette's colours. */
 .pane-bar__machine { position: absolute; z-index: 1; inset-inline: 0; bottom: 0; height: 2px; pointer-events: auto; }
-.tab-strip { container: tab-strip / inline-size; }
+/* The size container of a tab strip is its whole row, "more" button included (t-2276): measured on the strip alone, the button's coming
+   and going moved the strip across 11rem, the tabs' floors below flipped with it and the strip measured itself forever (a blank window). */
+.tab-row { container: tab-strip / inline-size; }
 @container pane-bar (max-width: 26rem) { .pane-bar [data-pane-tool='split'] { display: none; } }
 @container pane-bar (max-width: 18rem) { .pane-bar [data-pane-tool='maximize'] { display: none; } }
 @container pane-bar (max-width: 13rem) { .pane-bar [data-pane-name] { @apply sr-only; } }

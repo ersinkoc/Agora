@@ -65,7 +65,7 @@ export function TabStrip({ tabs, onPick, children, trailing }: { tabs: readonly 
   const signalWord = signal === 'needs-you' ? t('ide-more-tabs-needs') : signal === 'failed' ? t('ide-more-tabs-failed') : signal === 'working' ? t('ide-more-tabs-working') : '';
 
   return (
-    <div className="flex min-w-0 flex-1 items-stretch">
+    <div className="tab-row flex min-w-0 flex-1 items-stretch">
       <div ref={strip} role="tablist" aria-label={t('console-agents')} onScroll={measure} data-fade-start={edges.start || undefined} data-fade-end={edges.end || undefined}
         className="tab-strip flex min-w-0 flex-1 overflow-x-auto quiet-scroll">
         {children}
