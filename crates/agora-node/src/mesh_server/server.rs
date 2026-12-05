@@ -1330,6 +1330,84 @@ impl MeshServer {
         self.dispatch_claim_at(project, agent, task_id, dispatch, 0)
     }
 
+    /// ADR-0095 Amendment A (t-2315): claim open task `task_id` on this node's own durable board of `project`, written by `writer`, and
+    /// on nothing else: the dispatch was bound to that board's card. Refused (`board.unavailable`) unless this node writes that board
+    /// and it is writable now (not frozen, promoted or missing), checked again under the board lock as the claim is written; never
+    /// resolved against the hub's shared board, which may hold another card with the same ID. `mesh.recipient_unknown` as
+    /// [`Self::dispatch_claim`] for an agent not registered here in `project`.
+    pub(crate) fn dispatch_claim_bound(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        task_id: &str,
+        writer: &str,
+    ) -> Result<DispatchClaim, agora_protocol::Error> {
+        let project = agora_core::fold_project_id(project);
+        let project = project.as_ref();
+        let limits = {
+            let m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            if m.agent_info(agent).is_none_or(|a| a.project != project) {
+                return Err(agora_mesh::broker::MeshError::RecipientUnknown(
+                    agent.as_str().to_string(),
+                )
+                .to_error(&m.limits()));
+            }
+            if !m.durable_board(project) {
+                return Err(board_unavailable(project));
+            }
+            m.limits()
+        };
+        self.dispatch_claim_durable(project, agent, task_id, Some(writer), &limits)
+    }
+
+    /// A claim on this node's durable board of `project` (already folded), with its anchor; `writer`, when given, must be the board's
+    /// writer and the board writable, both read under the board lock.
+    fn dispatch_claim_durable(
+        &self,
+        project: &str,
+        agent: &AgentId,
+        task_id: &str,
+        writer: Option<&str>,
+        limits: &agora_mesh::broker::Limits,
+    ) -> Result<DispatchClaim, agora_protocol::Error> {
+        let claim = |m: &mut Mesh| {
+            m.dispatch(project, agent, task_id)
+                .map(|prompt| DispatchClaim {
+                    prompt,
+                    shared: false,
+                    anchor: None,
+                })
+                .map_err(|e| e.to_error(limits))
+        };
+        self.mesh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .check_task_claim(agent, task_id)
+            .map_err(|error| error.to_error(limits))?;
+        let anchor = self.take_next.capture_task_anchor(agent, project);
+        let mut boards = self.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(boards) = boards.as_mut() else {
+            return Err(board_unavailable(project));
+        };
+        if writer.is_some_and(|w| w != boards.writer() || !boards.project_writable(project)) {
+            return Err(board_unavailable(project));
+        }
+        let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
+        let edit = local_board::AnchorEdit::Assign {
+            task: task_id.to_owned(),
+            owner: agent.clone(),
+            anchor,
+        };
+        let (revision, previous) = boards.previous_assignment(task_id);
+        let mut result = boards.mutate_with_anchor(&self.mesh, project, Some(&edit), claim)?;
+        result.anchor = Some(crate::task_dispatch::DispatchAnchor {
+            project: project.to_owned(),
+            revision,
+            previous,
+        });
+        Ok(result)
+    }
+
     pub(crate) fn dispatch_claim_at(
         &self,
         project: &str,
@@ -1370,35 +1448,7 @@ impl MeshServer {
                 .unwrap_or_else(|e| e.into_inner())
                 .durable_board(project);
             if persistent {
-                self.mesh
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .check_task_claim(agent, task_id)
-                    .map_err(|error| error.to_error(&limits))?;
-                let anchor = self.take_next.capture_task_anchor(agent, project);
-                if let Some(boards) = self
-                    .local_boards
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .as_mut()
-                {
-                    let anchor = anchor.filter(|a| self.take_next.task_anchor_is_current(agent, a));
-                    let edit = local_board::AnchorEdit::Assign {
-                        task: task_id.to_owned(),
-                        owner: agent.clone(),
-                        anchor,
-                    };
-                    let (revision, previous) = boards.previous_assignment(task_id);
-                    let mut result =
-                        boards.mutate_with_anchor(&self.mesh, project, Some(&edit), claim)?;
-                    result.anchor = Some(crate::task_dispatch::DispatchAnchor {
-                        project: project.to_owned(),
-                        revision,
-                        previous,
-                    });
-                    return Ok(result);
-                }
-                return Err(board_unavailable(project));
+                return self.dispatch_claim_durable(project, agent, task_id, None, &limits);
             }
             claim(&mut self.mesh.lock().unwrap_or_else(|e| e.into_inner()))
         };

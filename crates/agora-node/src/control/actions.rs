@@ -92,12 +92,15 @@ pub(super) fn task_dispatch(
     d: &v1::TaskDispatch,
 ) -> Result<v1::CommandOk, Error> {
     use crate::task_dispatch::{Given, Held, Slot};
-    // ADR-0095 Amendment A: a dispatch bound to a node-local board's writer is not built here yet (t-2315), and resolving it against
-    // the project's current board could give another card with the same ID: refused before anything is reserved or claimed.
-    if !d.local_board_node_id.is_empty() {
-        return Err(capability_missing(
-            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
-        ));
+    // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer gives only that board's card: the writer must be
+    // this node, and the claim is made on its own writable board or not at all (never resolved against the project's current board,
+    // which may be the hub's after a promotion and hold another card with the same ID). Checked before anything is reserved, and again
+    // under the board lock by the claim. It replaces no claim and carries no shared-board reference.
+    let bound = (!d.local_board_node_id.is_empty()).then_some(d.local_board_node_id.as_str());
+    if bound.is_some_and(|writer| writer != ctx.node_id || d.replace_claim_revision != 0) {
+        return Err(
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", d.project_id.as_str())
+        );
     }
     let unknown = || Error::new(ErrorCode::MeshRecipientUnknown).with("to", d.agent_id.as_str());
     let gone = || Error::new(ErrorCode::AgentNotFound).with("agent_id", d.agent_id.as_str());
@@ -141,17 +144,21 @@ pub(super) fn task_dispatch(
         None
     };
     // ADR-0130 Amendment B: the hub's reference goes into the shared board's claim with the agent's run, and nowhere else.
-    let dispatch = (!d.dispatch_ref.is_empty())
+    let dispatch = (!d.dispatch_ref.is_empty() && bound.is_none())
         .then_some(run)
         .flatten()
         .map(|run| (d.dispatch_ref.as_slice(), run));
-    let claim = match mesh.dispatch_claim_at(
-        &project,
-        &id,
-        &d.task_id,
-        dispatch,
-        d.replace_claim_revision,
-    ) {
+    let claimed = match bound {
+        Some(writer) => mesh.dispatch_claim_bound(&project, &id, &d.task_id, writer),
+        None => mesh.dispatch_claim_at(
+            &project,
+            &id,
+            &d.task_id,
+            dispatch,
+            d.replace_claim_revision,
+        ),
+    };
+    let claim = match claimed {
         Ok(c) => c,
         Err(e) => {
             if let Some(t) = token {

@@ -1542,6 +1542,129 @@ async fn a_dispatch_bound_to_a_local_writer_stops_at_the_hub_while_the_machine_d
     );
 }
 
+/// ADR-0095 Amendment A (t-2315): once the machine offers `task.dispatch.local_writer.v1`, a bound dispatch reaches it as asked, with
+/// no shared-board reference; one that names another writer than its target, an agent of another machine, or a claim to replace stops
+/// at the hub, and the machine is sent nothing.
+#[tokio::test]
+async fn a_bound_dispatch_goes_only_to_its_writer_and_an_agent_there() {
+    let caps = [
+        "task.dispatch",
+        agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
+        agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+    ];
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: caps.iter().map(|c| (*c).to_string()).collect(),
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &caps).await;
+    node.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("n1", 1, online("n1")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut node).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let send = |id: &str, d: v1::TaskDispatch| {
+        f(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: id.into(),
+                idempotency_key: String::new(),
+                target_node: "n1".into(),
+                command: Some(command_request::Command::TaskDispatch(d)),
+            }
+            .encode_to_vec(),
+        )
+    };
+    let bound = v1::TaskDispatch {
+        project_id: "folder:3f9a2c".into(),
+        task_id: "t-7".into(),
+        agent_id: "agent-2".into(),
+        local_board_node_id: "n1".into(),
+        dispatch_ref: b"from the window".to_vec(),
+        ..Default::default()
+    };
+    for (id, d, code, param) in [
+        (
+            "other-writer",
+            v1::TaskDispatch {
+                local_board_node_id: "n2".into(),
+                ..bound.clone()
+            },
+            "protocol.invalid_message",
+            ("field", "local_board_node_id"),
+        ),
+        (
+            "other-agent",
+            v1::TaskDispatch {
+                agent_id: "n2/agent-2".into(),
+                ..bound.clone()
+            },
+            "mesh.recipient_unknown",
+            ("to", "n2/agent-2"),
+        ),
+        (
+            "replacing",
+            v1::TaskDispatch {
+                replace_claim_revision: 3,
+                ..bound.clone()
+            },
+            "protocol.invalid_message",
+            ("field", "replace_claim_revision"),
+        ),
+    ] {
+        client.send(&send(id, d)).await.unwrap();
+        let fr = recv(&mut client).await;
+        assert_eq!((fr.stream_id, fr.kind), (STREAM_COMMANDS, 1));
+        let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+        assert_eq!(err_code(&r), code, "{id}: {r:?}");
+        let Some(command_response::Result::Err(e)) = &r.result else {
+            panic!("{r:?}")
+        };
+        assert_eq!(
+            e.params.get(param.0).and_then(|p| p.value.as_ref()),
+            Some(&v1::param_value::Value::Str(param.1.into())),
+            "{id}: {e:?}"
+        );
+    }
+    assert!(
+        command_to_node(&mut node, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a refused dispatch reaches the machine"
+    );
+    client.send(&send("bound", bound)).await.unwrap();
+    let forwarded = command_to_node(&mut node, Duration::from_secs(5))
+        .await
+        .expect("the bound dispatch reaches its writer");
+    let Some(command_request::Command::TaskDispatch(d)) = forwarded.command else {
+        panic!("{forwarded:?}")
+    };
+    assert_eq!(
+        (
+            d.local_board_node_id.as_str(),
+            d.agent_id.as_str(),
+            d.by_user.is_empty()
+        ),
+        ("n1", "agent-2", false)
+    );
+    assert!(
+        d.dispatch_ref.is_empty(),
+        "a shared-board reference on a local card"
+    );
+}
+
 fn stop_request(id: &str, target: &str) -> Frame {
     let req = v1::CommandRequest {
         request_id: id.into(),

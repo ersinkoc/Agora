@@ -127,3 +127,12 @@ Verify that a local request can dispatch on its own writable board, including co
 that could not be sent. Retry the original request after promotion while a shared task holds the old ID.
 Verify that both boards stay as they were and no prompt is sent. Check capability downgrade and a receiving
 agent on a different node.
+
+Built (t-2315 step 1): the node offers and the hub agrees on `task.dispatch.local_writer.v1`. The hub refuses a bound dispatch
+whose writer is not its target, whose agent is named with another machine, or that replaces a claim, and writes no shared-board
+reference into one (`agora_hub::dispatch::check_bound_writer`). The node claims it only on its own writable durable board
+(`MeshServer::dispatch_claim_bound`); another writer, a project it keeps no durable board of, and a frozen or promoted board answer
+`board.unavailable`, and nothing is claimed. Tests: `a_bound_dispatch_goes_only_to_its_writer_and_an_agent_there` (agora-hub),
+`a_bound_dispatch_claims_only_on_its_own_writable_local_board` (agora-node), and in `hub_dial` a bound dispatch for an ID the shared
+board holds, refused through the hub and on the node's socket. The window's and the terminal client's Give on a local card, and the
+end-to-end checks with a prompt that cannot be sent, are the next step.

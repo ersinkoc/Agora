@@ -527,18 +527,12 @@ where
         req.idempotency_key.clear();
     }
     // ADR-0095 Amendment A: a dispatch bound to a node-local board's writer goes only to a node that offered
-    // `task.dispatch.local_writer.v1` (none does until t-2315's build steps); an older node would ignore the field and give from the
-    // project's current board, which may hold another card with the same ID. Refused before the rate counts it.
-    if matches!(&req.command, Some(command_request::Command::TaskDispatch(d)) if !d.local_board_node_id.is_empty())
-        && !hub.router().has_capability(
-            &req.target_node,
-            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
-        )
-    {
-        let error = Error::new(ErrorCode::ProtocolCapabilityMissing).with(
-            "capability",
-            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
-        );
+    // `task.dispatch.local_writer.v1`; an older node would ignore the field and give from the project's current board, which may hold
+    // another card with the same ID. It goes to that writer and to an agent there: the board is the writer's own, so a dispatch that
+    // names one writer and another target, or an agent of another machine, is refused. Refused before the rate counts it.
+    if let Some(error) = crate::dispatch::check_bound_writer(&req, |node, capability| {
+        hub.router().has_capability(node, capability)
+    }) {
         audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
         conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
             .await?;

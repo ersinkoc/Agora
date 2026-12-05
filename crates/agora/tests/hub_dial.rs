@@ -109,6 +109,8 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 // ADR-0095, ADR-0130 Amendment B: a task given through the hub, with the dispatcher's reference.
                 "task.dispatch".into(),
                 agora_protocol::handshake::TASK_DISPATCH_REF_V1.into(),
+                // ADR-0095 Amendment A (t-2315): a dispatch bound to a local board's writer.
+                agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1.into(),
             ],
             required: vec![],
         },
@@ -7365,8 +7367,10 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         json!({"title": "Given by the owner"}),
     );
     let given = given["task_id"].as_str().unwrap().to_string();
-    // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer is refused by the hub while the machine does not
-    // offer `task.dispatch.local_writer.v1`, and by the machine itself on its own socket; neither claims the task (it is given below).
+    // ADR-0095 Amendment A (t-2315): a dispatch bound to this machine's local board, for a task ID that is on the hub's shared board
+    // (as after a promotion, while the person's window still showed the local card): the hub lets it reach its writer, and the machine
+    // refuses it, through the hub and on its own socket, as its own board of the project is not there; neither claims the shared task
+    // (it is given below) or sends a prompt.
     let bound = v1::TaskDispatch {
         local_board_node_id: "laptop".into(),
         project_id: project.clone(),
@@ -7374,25 +7378,26 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
         agent_id: agent.clone(),
         ..Default::default()
     };
+    let unavailable = |e: &v1::ErrorInfo| {
+        assert_eq!(e.code, "board.unavailable", "{e:?}");
+        assert!(
+            matches!(
+                e.params.get("project_id").and_then(|p| p.value.as_ref()),
+                Some(v1::param_value::Value::Str(p)) if agora_core::same_project(p, &project)
+            ),
+            "{e:?}"
+        );
+    };
     let r = call(&mut window, "laptop", Cmd::TaskDispatch(bound.clone()));
     match &r.result {
-        Some(v1::command_response::Result::Err(e)) => {
-            assert_eq!(e.code, "protocol.capability_missing", "{e:?}");
-            assert_eq!(
-                e.params.get("capability").and_then(|p| p.value.as_ref()),
-                Some(&v1::param_value::Value::Str(
-                    "task.dispatch.local_writer.v1".into()
-                )),
-                "{e:?}"
-            );
-        }
+        Some(v1::command_response::Result::Err(e)) => unavailable(e),
         other => panic!("the hub gives a bound dispatch: {other:?}"),
     }
     let e = local
         .call(Cmd::TaskDispatch(bound))
         .unwrap()
         .expect_err("the machine gives a bound dispatch");
-    assert_eq!(e.code, "protocol.capability_missing", "{e:?}");
+    unavailable(&e);
     let r = call(
         &mut window,
         "laptop",

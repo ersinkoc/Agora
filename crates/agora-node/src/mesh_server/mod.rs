@@ -1078,4 +1078,7 @@ fn tool_error(text: &str) -> Option<agora_protocol::Error> {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod bound_dispatch_tests;
+#[cfg(test)]
 mod tests;

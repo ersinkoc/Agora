@@ -687,7 +687,10 @@ impl Hub {
         };
         d.dispatch_ref.clear();
         let node = req.target_node.as_str();
+        // ADR-0095 Amendment A: a dispatch bound to a node-local board's card claims nothing on the shared board, so it carries no
+        // reference to that board's provenance.
         if node.is_empty()
+            || !d.local_board_node_id.is_empty()
             || !self
                 .router
                 .has_capability(node, agora_protocol::handshake::TASK_DISPATCH_REF_V1)

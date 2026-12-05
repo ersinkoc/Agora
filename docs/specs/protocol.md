@@ -2036,9 +2036,13 @@ passes it (`hubcli.rs`). To an older node without the capability the hub refuses
 - **`local_board_node_id`** (6, ADR-0095 Amendment A, t-2315): the node that writes the node-local Review board the card was shown
   from; empty is the dispatch above. Set, the task is given only from that writer's own writable local board of `project_id`, checked
   again under the board lock; a frozen, promoted or missing local board refuses it, so a card ID from before a promotion never reaches
-  a shared task. Capability `task.dispatch.local_writer.v1`, offered by nobody yet: until the build steps the hub refuses a set value
-  to a node that did not offer it, before the rate counts it, with `protocol.capability_missing` (`capability`:
-  `task.dispatch.local_writer.v1`), and a node of this build refuses one on its own socket the same way.
+  a shared task: the node answers `board.unavailable` (`project_id`), as it does for a writer that is not itself, and claims and sends
+  nothing. Capability `task.dispatch.local_writer.v1`, offered by a node and agreed by the hub from t-2315's build step 1. The hub
+  refuses a set value, before the rate counts it, to a node that did not agree on it (`protocol.capability_missing`, `capability`:
+  `task.dispatch.local_writer.v1`); for a writer other than `target_node` (`protocol.invalid_message`, `field`:
+  `local_board_node_id`); for an agent named with another machine (`mesh.recipient_unknown`, `to`); and with
+  `replace_claim_revision` (`protocol.invalid_message`, `field`: `replace_claim_revision`). It writes no `dispatch_ref` into a bound
+  dispatch (that reference is the shared board's), and a node ignores one there.
 - **`TaskDispatchResult`** (`CommandOk` arm 31): `queued` (1) and `queue_len` (2) as in `AgentPromptResult`, `prompt_sha256` (3, lowercase
   hex SHA-256 of the prompt's UTF-8 bytes).
 - **`TaskDispatched`** (`Event` arm 68): `project_id` (1), `task_id` (2), `agent_id` (3), `by_user` (4), `prompt_sha256` (5), `queued` (6),

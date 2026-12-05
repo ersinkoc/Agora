@@ -346,6 +346,49 @@ impl DispatchRates {
     }
 }
 
+/// ADR-0095 Amendment A (t-2315): for a `TaskDispatch` bound to a node-local board's writer (`local_board_node_id`), why the hub
+/// refuses it, or `None` to let it on (any other command too). The target machine must have agreed on
+/// `task.dispatch.local_writer.v1` (`offers`: whether a machine agreed on a capability); the writer must be the command's target; an
+/// agent named with its machine (`machine/agent`) must be of that machine; and it replaces no claim (that is the shared board's).
+pub fn check_bound_writer(
+    req: &CommandRequest,
+    offers: impl Fn(&str, &str) -> bool,
+) -> Option<Error> {
+    let Some(C::TaskDispatch(d)) = req.command.as_ref() else {
+        return None;
+    };
+    let writer = d.local_board_node_id.as_str();
+    if writer.is_empty() {
+        return None;
+    }
+    if !offers(
+        &req.target_node,
+        agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
+    ) {
+        return Some(Error::new(ErrorCode::ProtocolCapabilityMissing).with(
+            "capability",
+            agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
+        ));
+    }
+    if writer != req.target_node {
+        return Some(
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "local_board_node_id"),
+        );
+    }
+    if d.agent_id
+        .split_once('/')
+        .is_some_and(|(machine, _)| machine != writer)
+    {
+        return Some(Error::new(ErrorCode::MeshRecipientUnknown).with("to", d.agent_id.as_str()));
+    }
+    if d.replace_claim_revision != 0 {
+        return Some(
+            Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "replace_claim_revision"),
+        );
+    }
+    None
+}
+
 /// ADR-0095, for a command that [`route`] lets through: a `TaskDispatch` gets `by_user` from the person who asks (whatever the client
 /// wrote there is replaced) and counts against that person's limit (`task.dispatch_limited`, nothing forwarded). Every try counts,
 /// also one the node then refuses. Any other command is left as it is.

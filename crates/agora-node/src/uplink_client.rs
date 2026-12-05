@@ -98,6 +98,9 @@ pub const CAPABILITIES: &[&str] = &[
     "enroll.renew",
     // ADR-0130 Amendment B: carries the hub's `TaskDispatch.dispatch_ref` into the claim it makes, and nowhere else.
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+    // ADR-0095 Amendment A (t-2315): a `TaskDispatch` bound to this node's local board (`local_board_node_id`) is claimed on that board
+    // only, and refused when it is frozen, promoted or missing.
+    agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
 ];
 
 /// #915: the longest a mesh post or board call waits for the hub's answer on one connection before its sender is told `node.timeout`.

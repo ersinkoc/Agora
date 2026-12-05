@@ -755,6 +755,11 @@ impl LocalBoards {
         row
     }
 
+    /// The node that writes this board (ADR-0095 Amendment A: a dispatch bound to a local card names it).
+    pub(super) fn writer(&self) -> &str {
+        &self.node
+    }
+
     pub(super) fn previous_assignment(&self, task: &str) -> (u64, Option<Vec<u8>>) {
         (
             self.revision.saturating_add(1),

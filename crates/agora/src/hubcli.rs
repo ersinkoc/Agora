@@ -29,12 +29,10 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
 /// writer (t-2125); the hub slice that agrees on it takes it out of here. ADR-0156 slice 1 (t-2154): `quota.share.v1` leaves with the hub
 /// step that keeps project quota settings and routes quota groups.
-/// ADR-0095 Amendment A (t-2315): `task.dispatch.local_writer.v1` leaves with the build steps that bind Give to a local board's writer.
 #[cfg(test)]
 const RESERVED_ON_BOTH_SIDES: &[&str] = &[
     agora_protocol::handshake::TEAM_V1,
     agora_protocol::handshake::QUOTA_SHARE_V1,
-    agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
 ];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
@@ -87,6 +85,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0130 Amendment B: writes a reference into a person's dispatch to a node that carries it into its claim, so the person hears when
     // the task is accepted.
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
+    // ADR-0095 Amendment A (t-2315): a dispatch bound to a node-local board's writer goes only to that writer, to an agent there, with
+    // no shared-board reference (`agora_hub::dispatch::check_bound_writer`).
+    agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1,
     "mesh.spawn",
     // ADR-0147 Amendment A: the hub keeps a node's `AgentUnreadChanged` in `AgentSnapshot.unread_messages` and `unread_since_ms` and
     // scopes it like the agent's state (`agora_hub::projection` and `scope` tests). No node offers it until its node step (t-2314).
