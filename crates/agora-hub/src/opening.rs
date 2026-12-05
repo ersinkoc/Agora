@@ -10,6 +10,8 @@
 //!   many visitors, so it must limit them itself), and an address that proved itself within [`SIGNED_IN_FOR_MS`] (any token the
 //!   hub accepts, or an enrolled machine's certificate; each proof starts the time again): a flood from elsewhere never locks the
 //!   owner out. Everyone behind the same NAT or /64 as a signed-in person is exempt too (docs/security/threat-model.md).
+//! - **Across addresses (t-2879):** at most [`OPENING_TOTAL`] counted connections are still opening at once, all addresses together,
+//!   so many addresses cannot hold every descriptor either; exempt peers are never counted, so they are never refused by it.
 //! - **Refused:** the accept loop closes the socket at once, before TLS: answering would cost the handshake the cap saves.
 //! - **Bounded:** at most [`MAX_KEYS`] addresses are kept; past that a new address is refused, not added.
 use std::collections::HashMap;
@@ -19,6 +21,10 @@ use std::sync::{Arc, Mutex};
 /// The most connections one address may have still opening. A browser opens at most about six at once to one host over HTTP/1.1
 /// (the hub answers each request with `Connection: close`), a node its link and a few one-shot questions.
 pub const OPENING_PER_ADDRESS: u16 = 32;
+/// t-2879: the most counted connections still opening at once, all addresses together. Room for every machine reconnecting after a
+/// hub restart (the sign-ins are not kept, so each counts until it proves itself again), and well below the 1024 descriptors a hub
+/// started by hand may have.
+pub const OPENING_TOTAL: u32 = 512;
 /// How long an address that proved itself stays exempt after its latest proof.
 pub const SIGNED_IN_FOR_MS: u64 = 24 * 3_600_000;
 /// The most addresses kept at once, opening or signed in.
@@ -84,6 +90,10 @@ struct Table {
     swept_ms: u64,
     full_refused: u32,
     full_logged_ms: Option<u64>,
+    /// t-2879: counted connections still opening, all addresses together, and the refusals at [`OPENING_TOTAL`] since its last line.
+    opening_total: u32,
+    busy_refused: u32,
+    busy_logged_ms: Option<u64>,
     lines_since_ms: u64,
     lines: u32,
     held_back: u32,
@@ -119,6 +129,8 @@ pub enum Refused {
     },
     /// The table holds [`MAX_KEYS`] addresses and this one is new.
     Full { log: Option<u32> },
+    /// t-2879: [`OPENING_TOTAL`] counted connections are still opening, all addresses together.
+    Busy { cap: u32, log: Option<u32> },
 }
 
 impl Refused {
@@ -143,6 +155,9 @@ impl Refused {
             Self::Full { log: Some(n) } => Some(format!(
                 "hub: refused {n} connection(s) from new addresses: {MAX_KEYS} addresses already opening or signed in"
             )),
+            Self::Busy { cap, log: Some(n) } => Some(format!(
+                "hub: refused {n} connection(s): {cap} still opening from all addresses together"
+            )),
             _ => None,
         }
     }
@@ -160,6 +175,7 @@ pub struct OpeningGate {
     cap: u16,
     max_keys: usize,
     exempt_loopback: bool,
+    total_cap: u32,
 }
 
 impl Default for OpeningGate {
@@ -177,7 +193,14 @@ impl OpeningGate {
             cap,
             max_keys,
             exempt_loopback,
+            total_cap: OPENING_TOTAL,
         }
+    }
+
+    /// The same gate with another cap across addresses (tests; the hub's is [`OPENING_TOTAL`]).
+    pub fn with_total_cap(mut self, total_cap: u32) -> Self {
+        self.total_cap = total_cap;
+        self
     }
 
     // A poisoned lock still holds a consistent table: every change under it is a single field write or map call.
@@ -254,7 +277,26 @@ impl OpeningGate {
                 held_back,
             });
         }
-        e.opening += 1;
+        // t-2879: past the cap across addresses, refused too; an entry made only for this connection does not stay behind.
+        if t.opening_total >= self.total_cap {
+            if t.entries
+                .get(&key)
+                .is_some_and(|e| e.opening == 0 && !e.signed_in(now_ms))
+            {
+                t.entries.remove(&key);
+            }
+            t.busy_refused = t.busy_refused.saturating_add(1);
+            let log = due(t.busy_logged_ms, now_ms).then(|| {
+                t.busy_logged_ms = Some(now_ms);
+                std::mem::take(&mut t.busy_refused)
+            });
+            return Err(Refused::Busy {
+                cap: self.total_cap,
+                log,
+            });
+        }
+        t.entries.entry(key).or_default().opening += 1;
+        t.opening_total += 1;
         Ok(Slot {
             gate: Some(Arc::clone(self)),
             key: Some(key),
@@ -268,6 +310,11 @@ impl OpeningGate {
             .entries
             .get(&Key::of(ip.to_canonical()))
             .map_or(0, |e| e.opening)
+    }
+
+    /// How many counted connections are still opening, all addresses together (tests).
+    pub fn opening_total(&self) -> u32 {
+        self.table().opening_total
     }
 
     /// How many addresses the table keeps.
@@ -295,6 +342,9 @@ impl OpeningGate {
     fn release(&self, key: Key, counted: bool) {
         let mut t = self.table();
         let now_ms = t.now_ms;
+        if counted {
+            t.opening_total = t.opening_total.saturating_sub(1);
+        }
         let gone = match t.entries.get_mut(&key) {
             Some(e) => {
                 if counted {
@@ -583,6 +633,61 @@ mod tests {
         // The same address untrusted is counted.
         let _b = g.try_open(Some(v4(5)), 0, false).unwrap();
         assert!(g.try_open(Some(v4(5)), 0, false).is_err());
+    }
+
+    /// t-2879: many addresses together are refused past the cap across addresses, each within its own cap; one given back lets the
+    /// next in; exempt peers (loopback, a trusted proxy, a signed-in address) are never counted or refused by it; a refused new
+    /// address leaves nothing behind; the refusals are logged once a minute with their count.
+    #[test]
+    fn many_addresses_together_are_refused_past_the_cap_across_addresses() {
+        let g = Arc::new(OpeningGate::with(2, MAX_KEYS, true).with_total_cap(4));
+        let owner = v4(100);
+        g.note_signed_in(owner, 0);
+        let mut held: Vec<_> = (1..=4)
+            .map(|i| g.try_open(Some(v4(i)), 0, false).unwrap())
+            .collect();
+        assert_eq!(g.opening_total(), 4);
+        let keys = g.keys();
+        assert!(matches!(
+            g.try_open(Some(v4(50)), 0, false),
+            Err(Refused::Busy {
+                cap: 4,
+                log: Some(1)
+            })
+        ));
+        assert_eq!(g.keys(), keys, "a refused new address leaves no entry");
+        // An address already counted is refused too, without its own cap being reached.
+        assert!(matches!(
+            g.try_open(Some(v4(1)), 10, false),
+            Err(Refused::Busy { log: None, .. })
+        ));
+        assert_eq!(g.opening(v4(1)), 1);
+        // Exempt peers go on.
+        let _lo = g
+            .try_open(Some(IpAddr::V4(Ipv4Addr::LOCALHOST)), 10, false)
+            .unwrap();
+        let _proxy = g.try_open(Some(v4(60)), 10, true).unwrap();
+        let _owner: Vec<_> = (0..5)
+            .map(|_| g.try_open(Some(owner), 10, false).unwrap())
+            .collect();
+        assert_eq!(g.opening_total(), 4);
+        // One given back lets the next in.
+        drop(held.pop());
+        assert_eq!(g.opening_total(), 3);
+        held.push(g.try_open(Some(v4(50)), 20, false).unwrap());
+        // A minute later, the next refusal says how many came since the last line.
+        assert!(g.try_open(Some(v4(51)), 30, false).is_err());
+        match g.try_open(Some(v4(52)), 30 + LOG_EVERY_MS, false) {
+            Err(r @ Refused::Busy { log: Some(3), .. }) => {
+                assert_eq!(
+                    r.log_line().unwrap(),
+                    "hub: refused 3 connection(s): 4 still opening from all addresses together"
+                )
+            }
+            other => panic!("{other:?}"),
+        }
+        drop(held);
+        assert_eq!(g.opening_total(), 0);
     }
 
     #[test]

@@ -173,10 +173,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   drop zones) and turn the handler back on.
   - A file dropped on a terminal or a chat does nothing on any OS (the handler takes it, and nothing listens). What it should do is to
     decide: the terminal may be on another machine, so a local path is not always right.
-- **The hub has no cap across addresses on connections still opening** (t-832 HTTP audit, 2026-12-03). K16 caps each address
-  (32 still opening, an IPv6 address by its /64; loopback and addresses signed in within 24 h exempt; threat model T111), but many
-  addresses together can still hold the hub's descriptors (a 1024 soft limit when started by hand) while a flood lasts, each
-  connection up to about 75 s (F880). Not decided: a global cap that spares the exempt addresses.
 - **A single approval's words are not signed** (t-832 approvals audit, 2026-12-03, **decision**): ADR-0028 Amendment A (Proposed)
   binds the action and detail of a ONCE decision in `agora-approval-v2`, behind a node policy line. Waits for the maintainer.
 - **The scripts' hub token is not listed** (t-832 session audit, 2026-12-03; K15). `agora hub token rotate` replaces it now (ending
