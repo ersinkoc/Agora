@@ -21,6 +21,10 @@ pub struct Policy {
     /// An idle agent here may ask the hub for the next task the owner marked (`mesh.take_next`, default false; ADR-0131). Only the word
     /// `true` turns it on; the hub's settings decide too.
     pub take_next: bool,
+    /// ADR-0156 decision 1: whether this machine's plan-limit readings may go into any project's view (`quota.share_to_projects = true |
+    /// false`, default false). Only `true` (or `on`) turns it on; any other value, and an unreadable file, keep it off and a value it
+    /// does not understand is a line not understood: the hub can never widen it, and a typo never does.
+    pub quota_share_to_projects: bool,
     /// ADR-0028 Amendment A: a single approval decision must be signed over `agora-approval-v2`, which binds the action and the detail
     /// the person read (`approvals.signed_detail = required`; `optional`, the default, also takes `agora-approval-v1`). Any other value,
     /// and an unreadable file, require it: a typo never widens.
@@ -135,6 +139,7 @@ impl Default for Policy {
             mesh_fleet: true,
             local_review_projects: Default::default(),
             take_next: false,
+            quota_share_to_projects: false,
             signed_detail_required: false,
             tell_idle: crate::mesh_notice::TellIdle::All,
             signed_commands: crate::grants::SignedCommands::default(),
@@ -298,6 +303,15 @@ pub fn read_policy(path: &std::path::Path) -> Policy {
                     }
                 },
                 "mesh.take_next" => p.take_next = v.trim() == "true",
+                // ADR-0156 decision 1: anything but on or off keeps it off (a typo never widens) and is a line not understood.
+                "quota.share_to_projects" => match unquote(v) {
+                    "true" | "on" => p.quota_share_to_projects = true,
+                    "false" | "off" => p.quota_share_to_projects = false,
+                    _ => {
+                        p.quota_share_to_projects = false;
+                        p.problems.push(line.chars().take(80).collect());
+                    }
+                },
                 // ADR-0028 Amendment A: `required` or `optional`; anything else requires it (a typo never widens) and is a line not
                 // understood.
                 "approvals.signed_detail" => match unquote(v) {
@@ -556,4 +570,31 @@ pub(super) fn paths(v: &str) -> Vec<PathBuf> {
         .filter(|s| !s.is_empty())
         .filter_map(crate::sandbox::expand)
         .collect()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // unwrap is allowed in tests
+mod quota_share_tests {
+    use super::read_policy;
+
+    /// ADR-0156 decision 1: `quota.share_to_projects` is off unless the line says `true` or `on`; a typo keeps it off and is a line not
+    /// understood, and a missing file keeps it off.
+    #[test]
+    fn quota_sharing_is_off_unless_the_owner_says_so() {
+        let dir = std::env::temp_dir().join(format!("agora-quota-policy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let read = |text: &str| {
+            let f = dir.join("policy");
+            std::fs::write(&f, text).unwrap();
+            read_policy(&f)
+        };
+        assert!(!read_policy(&dir.join("absent")).quota_share_to_projects);
+        assert!(read("quota.share_to_projects = true\n").quota_share_to_projects);
+        assert!(read("quota.share_to_projects = \"on\"\n").quota_share_to_projects);
+        assert!(!read("quota.share_to_projects = off\n").quota_share_to_projects);
+        let typo = read("quota.share_to_projects = ture\n");
+        assert!(!typo.quota_share_to_projects);
+        assert_eq!(typo.problems.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -94,9 +94,88 @@ pub fn is_group_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// One `quota.routes` entry: a group name ([`is_group_name`]), or a machine's own entry `<node_id>/<kind>` with exactly one `/`, the
+/// node id as a hub takes one (1 to 64 of `[A-Za-z0-9._-]`, not `hub`) and the kind as a manifest names one (1 to 64 of `[a-z0-9-]`,
+/// the first a letter or digit).
+pub fn route_ok(route: &str) -> bool {
+    match route.split_once('/') {
+        None => is_group_name(route),
+        Some((node, kind)) => {
+            let node_ok = node != "hub"
+                && !node.is_empty()
+                && node.len() <= 64
+                && node
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+            let kind_ok = kind.len() <= 64
+                && kind
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                && kind
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+            node_ok && kind_ok
+        }
+    }
+}
+
+/// At most this many routes in one project's `quota.routes`.
+pub const MAX_ROUTES: usize = 64;
+
+/// A project's whole `quota.routes`: at most [`MAX_ROUTES`] entries, each [`route_ok`], sorted by their bytes and without repeats (so
+/// the signed bytes of one list have one order).
+pub fn routes_ok(routes: &[String]) -> bool {
+    routes.len() <= MAX_ROUTES
+        && routes.iter().all(|r| route_ok(r))
+        && routes.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_route_is_a_group_or_a_machines_own_entry() {
+        for ok in [
+            "team-max",
+            "solo",
+            "laptop/claude-code",
+            "Win-PC.2/codex",
+            "a_b/x",
+        ] {
+            assert!(route_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "Team",
+            "hub/codex",
+            "/codex",
+            "laptop/",
+            "laptop/Codex",
+            "laptop/-codex",
+            "a/b/c",
+            "lap top/codex",
+            "me@example.org",
+            &format!("{}/codex", "n".repeat(65)),
+            &format!("laptop/{}", "k".repeat(65)),
+        ] {
+            assert!(!route_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_route_list_is_sorted_by_bytes_without_repeats_and_bounded() {
+        let r = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(routes_ok(&r(&[])));
+        assert!(routes_ok(&r(&["Win/codex", "solo", "team-max"])));
+        assert!(!routes_ok(&r(&["team-max", "solo"])));
+        assert!(!routes_ok(&r(&["solo", "solo"])));
+        assert!(!routes_ok(&r(&["solo", "Team"])));
+        let many: Vec<String> = (0..=MAX_ROUTES).map(|i| format!("g{i:03}")).collect();
+        assert!(!routes_ok(&many));
+        assert!(routes_ok(&many[..MAX_ROUTES]));
+    }
 
     /// Text moved between neighbouring fields, or a set sent as a clear, signs different bytes.
     #[test]
