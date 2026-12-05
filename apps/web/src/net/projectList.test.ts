@@ -37,18 +37,20 @@ describe('ADR-0157 the person\'s project list', () => {
   it('checks every entry again on read and keeps what it does not know', () => {
     const value = JSON.stringify({ 'agora-projects': 1, later: { x: 1 }, projects: {
       ok: { name: ' a‮b\u0007 ', folders: [{ node: 'n', path: '/x' }, { node: 'n', path: '/x' }, { node: '', path: '/y' }, { node: 'n', path: 'bad\nline' }, { node: 'n', path: 'x'.repeat(4097) }], pinned: 'yes', at: -5, colour: 'teal' },
-      'has space': { name: 'x', at: 1 },
+      'bad\u0007id': { name: 'x', at: 1 },
+      'folder:n:/home/a/My Docs': { name: 'docs', at: 2 },
       gone: { removed: true, at: 7, note: 1 },
       junk: 3,
     } });
     const read = readProjectList(value);
     expect(read.ok).toBe(true);
     if (!read.ok) return;
-    expect([...read.list.projects.keys()]).toEqual(['ok', 'gone']);
+    expect([...read.list.projects.keys()]).toEqual(['ok', 'folder:n:/home/a/My Docs', 'gone']);
     const ok = read.list.projects.get('ok')!;
     expect([ok.name, ok.folders, ok.pinned, ok.at, ok.extra]).toEqual(['a b', [{ node: 'n', path: '/x' }], false, 0, { colour: 'teal' }]);
     expect(projectListValue(read.list.projects, read.list.extra)).toEqual({ 'agora-projects': 1, later: { x: 1 }, projects: {
       gone: { note: 1, removed: true, at: 7 },
+      'folder:n:/home/a/My Docs': { name: 'docs', folders: [], pinned: false, at: 2 },
       ok: { colour: 'teal', name: 'a b', folders: [{ node: 'n', path: '/x' }], pinned: false, at: 0 },
     } });
     expect(readProjectList(JSON.stringify({ 'agora-projects': 2, projects: {} }))).toEqual({ ok: false, newer: true });

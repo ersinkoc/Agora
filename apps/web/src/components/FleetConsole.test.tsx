@@ -58,6 +58,7 @@ describe('the fleet console', () => {
     expect(html).toContain('laptop');
   });
   it('shows an offline machine with when it was last seen and that its agents keep running', () => {
+    saveGroupBy('machine', { setItem: () => {} }); // offline machines are drawn in the Machine grouping
     const html = console_({ fleet, machines: [machine('n1'), machine('n2', { name: 'server', online: false, lastSeenMs: NOW - 3 * 3600_000 })] });
     expect(html).toContain('Offline. Last seen 3 hours ago.');
     expect(html).toContain(t('fleet-offline-note'));
@@ -244,12 +245,12 @@ describe('a tile', () => {
 });
 
 describe('grouping is remembered per viewer, and storage that fails changes nothing', () => {
-  it('defaults to machines, reads what was saved, and ignores nonsense', () => {
-    expect(parseGroupBy(undefined)).toBe('machine');
-    expect(parseGroupBy('rows')).toBe('machine');
-    expect(loadGroupBy({ getItem: () => 'project' })).toBe('project');
+  it('defaults to projects (docs/ux/sidebar-projects.md), reads what was saved, and ignores nonsense', () => {
+    expect(parseGroupBy(undefined)).toBe('project');
+    expect(parseGroupBy('rows')).toBe('project');
+    expect(loadGroupBy({ getItem: () => 'machine' })).toBe('machine');
     resetGroupBy();
-    expect(loadGroupBy({ getItem: () => 'nonsense' })).toBe('machine');
+    expect(loadGroupBy({ getItem: () => 'nonsense' })).toBe('project');
   });
   it('writes the choice, and does not throw when storage does', () => {
     const wrote: string[] = [];
@@ -259,7 +260,7 @@ describe('grouping is remembered per viewer, and storage that fails changes noth
     expect(() => saveGroupBy('machine', { setItem: () => { throw new Error('quota'); } })).not.toThrow();
     expect(loadGroupBy({ getItem: () => { throw new Error('blocked'); } })).toBe('machine'); // held for this visit
     resetGroupBy();
-    expect(loadGroupBy({ getItem: () => { throw new Error('blocked'); } })).toBe('machine');
+    expect(loadGroupBy({ getItem: () => { throw new Error('blocked'); } })).toBe('project');
   });
 });
 

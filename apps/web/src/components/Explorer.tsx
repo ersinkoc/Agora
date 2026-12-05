@@ -17,7 +17,10 @@ import { ProjectChip, ProjectColourMenu, ProjectFolder, ProjectHint } from './Pr
 import { useProjectColourOf } from '../net/projectColour';
 import { modelWords } from './ModelChip';
 import { cleanAgentName, MAX_AGENT_NAME, setAgentName } from '../net/agentNames';
-import { groupFleet, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
+import { groupFleet, projectKeyOf, sharedAcross, sortByUrgency, type GroupBy, type ProjectSpread } from '../net/fleet';
+import { projectListSnapshot, removeProject, restoreProject, useProjectList, type ProjectEntry } from '../net/projectList';
+import { sidebarProjects, type SidebarProject } from '../net/sidebarProjects';
+import { AddProjectDialog, ProjectMenu, RemoveProjectDialog, useProjectAdding } from './SidebarProjects';
 
 const LARGE_FLEET = 120;
 const agentId = (agent: AgentTileModel) => agent.id;
@@ -114,11 +117,35 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
   }, [fleet, filter]);
   // Grouped by project, agent or state: flat groups of live agents, most urgent first; the machine moves into each row.
   const flat = useMemo(() => {
-    if (by === 'machine') return [];
+    if (by === 'machine' || by === 'project') return [];
     const q = filter.trim().toLowerCase();
     const live = fleet.filter((a) => (!a.closed || !!a.interrupted) && (!q || [a.name, a.id, a.machine, machineKey(a), a.project ?? '', a.workspace, a.branch ?? ''].some((x) => x.toLowerCase().includes(q))));
     return groupFleet(sortByUrgency(live), [], by);
   }, [fleet, filter, by]);
+  // docs/ux/sidebar-projects.md (ADR-0157): grouped by project, the list is the person's projects (added, pinned) and every project an
+  // agent runs in; a project they removed shows no row and its agents are listed under Other agents.
+  const kept = useProjectList();
+  const rows = useMemo(() => {
+    if (by !== 'project') return undefined;
+    return sidebarProjects(fleet.filter((a) => !a.closed || !!a.interrupted), kept, filter);
+  }, [fleet, kept, filter, by]);
+  const adding = useProjectAdding();
+  const [addOpen, setAddOpen] = useState(false);
+  const [removing, setRemoving] = useState<SidebarProject>();
+  const [removed, setRemoved] = useState<{ key: string; name: string; before?: ProjectEntry }>();
+  useEffect(() => {
+    if (!removed) return;
+    const timer = setTimeout(() => setRemoved(undefined), 8000);
+    return () => clearTimeout(timer);
+  }, [removed]);
+  const runningIn = (key: string) => fleet.filter((a) => !a.closed && projectKeyOf(a) === key).length;
+  const remove = (row: SidebarProject) => {
+    const before = projectListSnapshot().get(row.key);
+    removeProject(row.key);
+    setRemoving(undefined);
+    setRemoved({ key: row.key, name: row.name, before });
+  };
+  const askRemove = (row: SidebarProject) => { if (runningIn(row.key) > 0) setRemoving(row); else remove(row); };
   const now = Date.now();
   // ADR-0060: an agent its machine's restart interrupted, with Resume or Start again; shown in every grouping.
   const stoppedRow = (a: AgentTileModel) => <li key={a.id}>
@@ -179,7 +206,7 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
           </span>}
           {!asks && withMachine && <span className="min-w-0 shrink-[4] truncate" data-agent-machine>{visible(a.machine)}</span>}
           <LimitChip agent={a} compact fit />
-          {!asks && modelWords(a) && <span className="min-w-0 shrink-[4] truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
+          {!asks && modelWords(a) && <span className="relative min-w-0 shrink-[4] truncate" data-model-words><span aria-hidden>{modelWords(a)?.short}</span><span className="sr-only">{modelWords(a)?.full}</span></span>}
           {(by === 'kind' || by === 'state') && a.projectId && sharedAcross(spread.get(a.projectId)) && <span className="inline-flex flex-none"><ProjectChip spread={spread.get(a.projectId) as ProjectSpread} compact /></span>}
           {a.shared && <span role="img" className="inline-flex flex-none" title={t('workspace-shared')} aria-label={t('workspace-shared')} data-shared-mark><Icon name="shared" className="size-3.5" /></span>}
           {(a.filesChanged ?? 0) > 0 && <span className="flex-none font-mono text-xs font-normal text-muted" data-files-changed><span aria-hidden>±{a.filesChanged}</span><span className="sr-only">{t('changes-files', { count: a.filesChanged ?? 0 })}</span></span>}
@@ -214,11 +241,45 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     </span>;
   };
 
+  const projectSection = (row: SidebarProject) => {
+    const key = `~project:${row.key}`;
+    const sp = spread.get(row.key);
+    const colour = projectColour(row.key);
+    const title = visible(row.name) || t('fleet-no-project');
+    const live = row.agents.filter((a) => !a.closed);
+    const stopped = row.agents.filter((a) => a.closed);
+    return <section key={key} data-group={row.key} data-project-kept={row.kept ? 'true' : undefined} className="mb-0.5">
+      <div className="group flex items-center">
+        <button type="button" className="ide-row flex-1 font-medium" aria-expanded={!folded.has(key)} onClick={() => fold(key)}>
+          <Icon name="chevron" className={`size-3.5 text-muted transition-transform duration-150 ${folded.has(key) ? 'rtl:rotate-180' : 'rotate-90'}`} />
+          <ProjectFolder colour={colour} />
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          {sharedAcross(sp) && <ProjectChip spread={sp} compact />}
+          {groupCounts(row.agents)}
+        </button>
+        <ProjectMenu row={row} colour={colour} onRemove={() => askRemove(row)}
+          className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 aria-expanded:opacity-100 [@media(hover:none)]:opacity-100" />
+      </div>
+      {!folded.has(key) && <div className="ms-3 border-s border-line ps-1">
+        {sp && <div className="px-2 pb-0.5"><ProjectHint spread={sp} /></div>}
+        {live.length === 0 && stopped.length === 0 && <p className="m-0 px-2 py-1 text-xs text-muted" data-project-empty>{t('sidebar-no-agents')}</p>}
+        <ExplorerRows {...rowWindow} items={live} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+        {stopped.length > 0 && <div role="group" aria-label={t('interrupted-section')}>
+          <div className="px-2 pt-1.5 pb-0.5 text-xs text-muted" title={`${t('interrupted-section')}\n${t('interrupted-hint')}`}>{t('interrupted-section-short')}</div>
+          <ExplorerRows {...rowWindow} items={stopped} idOf={agentId} renderRow={stoppedRow} />
+        </div>}
+      </div>}
+    </section>;
+  };
+  const heading = (words: string, id: string) => <div className="px-2 pb-0.5 pt-2 text-xs text-muted" data-sidebar-heading={id}>{words}</div>;
+  const canAdd = !!adding && !watching && by === 'project';
+
   // Under 1024 px the list stacks above the panes (Console.tsx): there it keeps a height of its own (up to about a third of the window,
   // never less than its tools and a few rows) and its agents scroll inside it, so the panes' tab bar never slides over its rows (#1069).
   return <aside data-region="sidebar" className="flex min-h-0 flex-col border-sidebar-line bg-sidebar text-sidebar-ink max-lg:max-h-[max(35dvh,16rem)] max-lg:flex-none max-lg:border-b lg:border-e" aria-label={t('console-agents')}>
     <div className="flex h-9 flex-none items-center gap-1 border-b border-line ps-3 pe-1">
-      <h2 className="m-0 flex-1">{t('console-agents')}</h2>
+      <h2 className="m-0 flex-1">{t(by === 'project' ? 'sidebar-projects-title' : 'console-agents')}</h2>
+      {canAdd && <button type="button" className="ide-iconbtn" onClick={() => setAddOpen(true)} aria-label={t('project-add')} title={t('project-add')} data-project-add-open="header"><Icon name="folder" /></button>}
       {!watching && <button type="button" className="ide-iconbtn" disabled={!onStart} onClick={() => onStart?.()} aria-label={t('action-start-agent')} title={t('action-start-agent')}><Icon name="plus" /></button>}
       <button type="button" className="ide-iconbtn" onClick={onCollapse} aria-label={t('ide-hide-panel')} title={t('ide-hide-panel')}><Icon name="panelLeft" /></button>
     </div>
@@ -235,9 +296,22 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
     <div className="@container flex-none px-2 pb-2"><GroupByControl by={by} onChange={onBy} /></div>
     <nav ref={setViewport} data-agent-count={fleet.length} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 [--explorer-row-size:3.25rem] [@media(pointer:coarse)]:[--explorer-row-size:var(--tap)]">
       {machines.length === 0 && fleet.length === 0 && <p className="muted px-3 py-2">{t('machines-empty')}</p>}
+      {removed && <p role="status" data-project-removed className="m-0 mx-1 mb-1.5 flex items-center gap-2 rounded-s border border-line bg-surface-1 px-2 py-1 text-xs">
+        <span className="min-w-0 flex-1 truncate">{t('project-removed', { name: visible(removed.name) })}</span>
+        <button type="button" className="ide-chip flex-none text-ink" onClick={() => { restoreProject(removed.key, removed.before); setRemoved(undefined); }}>{t('project-removed-undo')}</button>
+      </p>}
       {waiting.length > 0 && <section data-needs-you className="mb-1.5 rounded-s border border-line bg-surface-1 p-1" aria-label={t('state-needs-you')}>
         <div className="flex items-center gap-1.5 px-1.5 pb-0.5 pt-0.5 text-xs font-medium"><StatusMark state="needs-you" /><span className="flex-1">{t('state-needs-you')}</span><span className="text-muted">{waiting.length}</span></div>
         <ExplorerRows {...rowWindow} items={waiting} idOf={agentId} renderRow={a => agentRow(a, 0, true, 'waiting')} />
+      </section>}
+      {rows && rows.pinned.length > 0 && heading(t('sidebar-pinned'), 'pinned')}
+      {rows?.pinned.map(projectSection)}
+      {rows && rows.pinned.length > 0 && rows.recent.length > 0 && heading(t('sidebar-recent'), 'recent')}
+      {rows?.recent.map(projectSection)}
+      {rows && rows.other.length > 0 && <section data-sidebar-other className="mb-0.5" aria-label={t('sidebar-other-agents')}>
+        {heading(t('sidebar-other-agents'), 'other')}
+        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => !a.closed)} idOf={agentId} renderRow={a => agentRow(a, 0, true)} />
+        <ExplorerRows {...rowWindow} items={rows.other.filter((a) => a.closed)} idOf={agentId} renderRow={stoppedRow} />
       </section>}
       {by !== 'machine' && flat.map((g) => {
         const key = `~${by}:${g.key}`;
@@ -316,8 +390,13 @@ export function Explorer({ doingOf, by, onBy, spread, fleet, machines, open, cur
             <button type="button" className="ide-iconbtn size-6 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100" onClick={() => onDismiss([a.id])} aria-label={t(everyone ? 'closed-forget' : 'closed-dismiss')} title={t(everyone ? 'closed-forget' : 'closed-dismiss')}><Icon name="close" className="size-3.5" /></button>
           </li>} />}
       </section>}
-      {fleet.length > 0 && (by === 'machine' ? tree.size === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
-      {fleet.length === 0 && machines.length > 0 && <p className="muted px-3 py-2">{t(watching ? 'fleet-watch-empty' : 'fleet-empty')}</p>}
+      {fleet.length > 0 && (by === 'machine' ? tree.size === 0 : rows ? rows.pinned.length + rows.recent.length + rows.other.length === 0 : flat.length === 0) && closed.length === 0 && <p className="muted px-3 py-2">{t('filter-none')}</p>}
+      {fleet.length === 0 && machines.length > 0 && !(rows && rows.pinned.length + rows.recent.length > 0) && <p className="muted px-3 py-2">{t(watching ? 'fleet-watch-empty' : 'fleet-empty')}</p>}
     </nav>
+    {canAdd && <div className="flex-none border-t border-line p-1 max-lg:hidden">
+      <button type="button" className="ide-row text-muted hover:text-ink" onClick={() => setAddOpen(true)} data-project-add-open="foot"><Icon name="plus" className="size-3.5" />{t('project-add')}</button>
+    </div>}
+    {addOpen && adding && <AddProjectDialog adding={adding} onClose={() => setAddOpen(false)} />}
+    {removing && <RemoveProjectDialog name={removing.name} agents={runningIn(removing.key)} onKeep={() => setRemoving(undefined)} onRemove={() => remove(removing)} />}
   </aside>;
 }

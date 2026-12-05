@@ -119,6 +119,7 @@ import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
 import { TeamContext, type TeamSource } from './components/ProjectTeam';
+import { ProjectAddContext, type ProjectAdding } from './components/SidebarProjects';
 import { TEAM_CAPABILITY } from './net/team';
 
 // ADR-0059: why the machine refused the chosen launch option, as a message id (its `policy` parameter, a stable value).
@@ -828,6 +829,15 @@ export function App() {
       },
     };
   }, [hub, api, live, changes, agents, device, mine, askApproval, loadKinds, loadAccounts, inspectDirectory, listDirectory, launchAgent]);
+  // Add a project to the left list (t-2306): where this window may start agents; a viewer gets none. The development page adds demo folders.
+  const projectAdding = useMemo<ProjectAdding | undefined>(() => {
+    if (hub && api && live && changes) return { machines: machines(live), known: projectChoices(live), inspect: inspectDirectory, list: listDirectory };
+    if (!hub && import.meta.env.DEV) return {
+      machines: demoMachines, known: demoProjects, list: async (_n, path) => demoList(path),
+      inspect: async (_n, path) => ({ path, projectId: `demo-${path.split(/[\\/]/).filter(Boolean).pop() ?? 'root'}`, gitRoot: path, branch: 'main', portable: false, previousProjectId: '' }),
+    };
+    return undefined;
+  }, [hub, api, live, changes, inspectDirectory, listDirectory]);
   const giving = useGiveAsk();
   // What was heard of machines that do not take tasks belongs to one connection, and to a machine until it goes offline (an update restarts it).
   useEffect(() => { if (link === 'live') forgetGiveSupport(); }, [link]);
@@ -1173,6 +1183,7 @@ export function App() {
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
     <TeamContext.Provider value={teamSource}>
+    <ProjectAddContext.Provider value={projectAdding}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
@@ -1223,6 +1234,7 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
+    </ProjectAddContext.Provider>
     </TeamContext.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>

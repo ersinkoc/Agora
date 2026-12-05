@@ -2095,6 +2095,30 @@ machine-frame-colour = { $name } için çerçeve rengi
 machine-frame-colour-label = Çerçeve rengi
 # t-571: Proje başlığındaki, projenin bu cihazdaki rengini değiştiren menü.
 project-colour = { $name } rengi
+# Proje bazında sol liste (docs/ux/sidebar-projects.md, ADR-0157).
+sidebar-projects-title = Projeler
+sidebar-pinned = Sabitlenenler
+sidebar-recent = Son kullanılanlar
+sidebar-other-agents = Diğer ajanlar
+sidebar-no-agents = Henüz ajan yok
+project-actions = { $name } için işlemler
+project-pin = En üste sabitle
+project-unpin = Sabitlemeyi kaldır
+project-colour-menu = Renk
+project-remove = Listeden çıkar
+project-remove-title = { $name } listenizden çıkarılsın mı?
+project-remove-body = { $count ->
+    [one] Klasörleri ve ajanı olduğu gibi kalır. Ajan, bitene kadar Diğer ajanlar altında görünür. Projeyi istediğiniz zaman yeniden ekleyebilirsiniz.
+   *[other] Klasörleri ve { $count } ajanı olduğu gibi kalır. Ajanlar, bitene kadar Diğer ajanlar altında görünür. Projeyi istediğiniz zaman yeniden ekleyebilirsiniz.
+}
+project-remove-keep = Kalsın
+project-removed = { $name } çıkarıldı
+project-removed-undo = Geri al
+project-add = Proje ekle
+project-add-folder = Klasör
+project-pin-on-add = En üste sabitle
+project-add-note = Listenize eklenir. Makinede hiçbir şey değişmez ve hiçbir ajan başlamaz.
+project-add-confirm = Projeyi ekle
 workspaces-not-made = Bu ajanın klasörünü bu makine oluşturmadı, bu yüzden burada kaldırılacak bir çalışma alanı yok.
 closed-remove-workspace = Çalışma alanını kaldır…
 forget-machine-explain = Makine ve biten ajanları her pencereden kalkar. Geçmişi ve kullanımı kalır. Yeniden bağlanırsa geri gelir.

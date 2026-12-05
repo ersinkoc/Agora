@@ -22,7 +22,10 @@ export const MAX_FOLDERS = 8;
 export const MAX_PATH_BYTES = 4096;
 /** The most entries kept, marks included; past it the oldest marks go first, then the oldest entries. */
 export const MAX_PROJECTS = 500;
-const MAX_ID = 256;
+/** The longest machine id kept. */
+const MAX_NODE = 256;
+/** The longest project id kept (UTF-8 bytes): a folder outside Git is named by its machine and path (`folder:<node>:<path>`). */
+const MAX_ID_BYTES = MAX_PATH_BYTES + MAX_NODE + 64;
 
 type Raw = Record<string, unknown>;
 const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -50,7 +53,10 @@ const bytes = (s: string) => new TextEncoder().encode(s).length;
 // A folder path is a machine's answer, shown as text: one line, no hidden characters, within the bound; anything else is left out.
 // eslint-disable-next-line no-control-regex
 const pathOk = (p: unknown): p is string => typeof p === 'string' && p.length > 0 && bytes(p) <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(p);
-const idOk = (id: string) => id.length > 0 && id.length <= MAX_ID && !/\s/.test(id);
+/** A project id the list keeps: the machine's id for the folder as it gave it (spaces included), one line, within the bound. */
+// eslint-disable-next-line no-control-regex
+export const projectIdOk = (id: string) => id.length > 0 && bytes(id) <= MAX_ID_BYTES && !/[\u0000-\u001f\u007f-\u009f]/.test(id);
+const idOk = projectIdOk;
 
 function entryOf(e: unknown): ProjectEntry | undefined {
   if (!isObject(e)) return undefined;
@@ -63,7 +69,7 @@ function entryOf(e: unknown): ProjectEntry | undefined {
   const name = typeof e.name === 'string' ? cleanProjectName(e.name) : '';
   const folders: ProjectFolderRef[] = [];
   for (const f of Array.isArray(e.folders) ? e.folders : []) {
-    if (!isObject(f) || typeof f.node !== 'string' || !f.node || f.node.length > MAX_ID || !pathOk(f.path)) continue;
+    if (!isObject(f) || typeof f.node !== 'string' || !f.node || f.node.length > MAX_NODE || !pathOk(f.path)) continue;
     if (folders.some((x) => x.node === f.node && x.path === f.path)) continue;
     folders.push({ node: f.node, path: f.path });
     if (folders.length >= MAX_FOLDERS) break;
@@ -197,6 +203,18 @@ export function pinProject(id: string, pinned: boolean, name = '', kv: KV | unde
   const next = new Map(load(kv).projects);
   next.delete(id);
   next.set(id, { name: kept?.name || cleanProjectName(name), folders: kept?.folders ?? [], pinned, at: now, ...(had?.extra ? { extra: had.extra } : {}) });
+  save(next, kv);
+}
+
+/** Puts back an entry as it was before a removal (Undo), as a new change. */
+export function restoreProject(id: string, entry: ProjectEntry | undefined, kv: KV | undefined = storage(), now = Date.now()) {
+  if (!idOk(id)) return;
+  const next = new Map(load(kv).projects);
+  next.delete(id);
+  if (entry && !entry.removed) next.set(id, { ...entry, at: now });
+  else next.set(id, { name: '', folders: [], pinned: false, at: now, removed: true });
+  // An Undo of a project that was only shown because an agent runs in it leaves no entry behind.
+  if (!entry) next.delete(id);
   save(next, kv);
 }
 

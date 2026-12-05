@@ -81,8 +81,8 @@ describe('agents without a project id', () => {
 });
 
 describe('the remembered grouping', () => {
-  it('knows the four choices and falls back to machine', () => {
+  it('knows the four choices and falls back to project', () => {
     for (const g of ['machine', 'project', 'kind', 'state']) expect(parseGroupBy(g)).toBe(g);
-    expect(parseGroupBy('rows')).toBe('machine');
+    expect(parseGroupBy('rows')).toBe('project');
   });
 });

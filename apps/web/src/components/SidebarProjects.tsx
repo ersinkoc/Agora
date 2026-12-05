@@ -1,0 +1,187 @@
+// The left list's projects (docs/ux/sidebar-projects.md, ADR-0157): a project row's menu (pin, colour, remove from the list), the question
+// before removing a project agents still run in, and Add a project. The list is the person's own view: adding chooses a folder on a
+// machine the ordinary way (the machine resolves it, nothing on it changes, no agent starts), removing never deletes a file, stops an
+// agent or changes a board.
+import * as Dialog from '@radix-ui/react-dialog';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { t } from '../i18n';
+import { Menu, type MenuItem } from '../layout/Menu';
+import { childPath, directoryReasonKey, type DirectoryInfo, type DirectoryListing } from '../net/directory';
+import { visible } from '../net/hidden';
+import type { MachineColour } from '../net/machineColour';
+import { addProject, pinProject, projectIdOk } from '../net/projectList';
+import type { SidebarProject } from '../net/sidebarProjects';
+import { refusalCode } from '../net/startRefusal';
+import type { MachineModel, ProjectChoice } from '../net/view';
+import { Icon } from './Icon';
+import { Button, SegmentedControl } from './kit';
+import { ProjectFolder, projectColourItems } from './ProjectMark';
+
+/** What Add a project needs: the machines, the folders the window already knows, and the machine's own answer for a folder. */
+export interface ProjectAdding {
+  machines: readonly MachineModel[];
+  known: readonly ProjectChoice[];
+  inspect: (node: string, path: string, createIdentity: boolean) => Promise<DirectoryInfo>;
+  list?: (node: string, path: string) => Promise<DirectoryListing>;
+}
+/** Present where this window may add projects (where it may start agents); absent for a viewer. */
+export const ProjectAddContext = createContext<ProjectAdding | undefined>(undefined);
+export const useProjectAdding = () => useContext(ProjectAddContext);
+
+/** Only a project id the machine gave can be kept in the list; a group of agents whose machine gave none is shown, not kept. */
+export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('local:');
+
+/** A project row's menu: pin or unpin, its colour, and Remove from list. */
+export function ProjectMenu({ row, colour, onRemove, className }: { row: SidebarProject; colour?: MachineColour; onRemove: () => void; className?: string }) {
+  const items: MenuItem[] = [
+    ...(keepable(row.key) ? [{ label: t(row.pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(row.key, !row.pinned, row.name) }] : []),
+    ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(row.key, colour) }] : []),
+    ...(keepable(row.key) ? [{ label: t('project-remove'), divider: true, run: onRemove }] : []),
+  ];
+  if (items.length === 0) return null;
+  return <Menu label={t('project-actions', { name: visible(row.name) })} items={items} className={className}><Icon name="more" className="size-3.5" /></Menu>;
+}
+
+/** The question before removing a project that agents still run in: Keep it is the answer in focus. */
+export function RemoveProjectDialog({ name, agents, onKeep, onRemove }: { name: string; agents: number; onKeep: () => void; onRemove: () => void }) {
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) onKeep(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Content data-project-remove=""
+        className="fixed left-1/2 top-1/2 z-50 grid max-h-[calc(100dvh-2rem)] w-[min(28rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-1 overflow-auto rounded-l border border-line bg-surface-raised p-5 text-ink shadow-pop">
+        <span aria-hidden className="kit-chip row-span-2"><Icon name="folder" /></span>
+        <Dialog.Title className="m-0 min-w-0 break-words text-title font-semibold normal-case tracking-normal text-ink">{t('project-remove-title', { name: visible(name) })}</Dialog.Title>
+        <Dialog.Description className="col-start-2 m-0 min-w-0 text-muted">{t('project-remove-body', { count: agents })}</Dialog.Description>
+        <div className="col-span-2 mt-3 flex flex-wrap justify-end gap-2">
+          <Button variant="primary" autoFocus onClick={onKeep}>{t('project-remove-keep')}</Button>
+          <Button onClick={onRemove}>{t('project-remove')}</Button>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}
+
+const sameFolder = (path: string) => path.replace(/^\\\\\?\\/, '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+const lastPart = (path: string) => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+const absolute = (p: string) => p.startsWith('/') || /^[A-Za-z]:[\\/]/.test(p);
+
+/**
+ * Add a project: the machine, then the folder (a known one, a typed path, or Browse folders), then the machine's answer; nothing is
+ * added before the person presses Add project, and nothing on the machine changes.
+ */
+export function AddProjectDialog({ adding, onClose, initialNode }: { adding: ProjectAdding; onClose: () => void; initialNode?: string }) {
+  const online = adding.machines.filter((m) => m.online);
+  const [node, setNode] = useState(() => online.find((m) => m.id === initialNode)?.id ?? online[0]?.id ?? '');
+  const [path, setPath] = useState('');
+  const [info, setInfo] = useState<DirectoryInfo>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [pin, setPin] = useState(false);
+  const [browse, setBrowse] = useState<{ listing?: DirectoryListing; busy: boolean; failed?: boolean }>();
+  const asked = useRef(0);
+  useEffect(() => () => { asked.current++; }, []);
+  const seen = new Set<string>();
+  const known = adding.known.flatMap((p) => (p.node === node && p.path && !seen.has(sameFolder(p.path)) && seen.add(sameFolder(p.path)) ? [{ ...p, path: p.path }] : []));
+  const changeNode = (id: string) => { asked.current++; setNode(id); setInfo(undefined); setError(undefined); setBrowse(undefined); setBusy(false); };
+  const choose = async (at = path.trim()) => {
+    if (!at || !node) return;
+    const mine = ++asked.current;
+    setBusy(true); setError(undefined);
+    try {
+      const next = await adding.inspect(node, at, false);
+      if (mine === asked.current) { setInfo(next); setPath(next.path); }
+    } catch (e) {
+      if (mine === asked.current) setError(directoryReasonKey(refusalCode(e, 'DirectoryInspect')));
+    } finally {
+      if (mine === asked.current) setBusy(false);
+    }
+  };
+  const look = async (at: string) => {
+    if (!adding.list) return;
+    const mine = ++asked.current;
+    setBrowse((b) => ({ ...b, busy: true }));
+    try {
+      const listing = await adding.list(node, at);
+      if (mine === asked.current) setBrowse({ listing, busy: false });
+    } catch {
+      if (mine === asked.current) setBrowse((b) => ({ ...b, busy: false, failed: true }));
+    }
+  };
+  const add = () => {
+    if (!info || !keepable(info.projectId)) return;
+    addProject(info.projectId, lastPart(info.gitRoot || info.path), { node, path: info.path }, pin);
+    onClose();
+  };
+  const machineName = (m: MachineModel) => visible(m.name);
+
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Content aria-describedby={undefined} data-project-add=""
+        className="fixed left-1/2 top-[8vh] z-50 flex max-h-[84vh] w-[min(32rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
+        <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
+          <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="folder" /></span>
+          <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{t('project-add')}</Dialog.Title>
+          <Dialog.Close className="ide-iconbtn" aria-label={t('start-cancel')} disabled={busy}><Icon name="close" /></Dialog.Close>
+        </div>
+        {!online.length ? <div className="px-5 py-4"><p className="m-0">{t('start-no-machines')}</p></div> : <div className="grid min-h-0 gap-5 overflow-y-auto px-5 py-4">
+          <div className="grid gap-2">
+            <h2 className="m-0 text-caption font-medium text-muted normal-case tracking-normal">{t('start-machine')}</h2>
+            <div><SegmentedControl label={t('start-machine')} value={node} disabled={busy} onChange={(id) => { if (id !== node) changeNode(id); }}
+              items={online.map((m) => ({ value: m.id, label: machineName(m), title: machineName(m) }))} /></div>
+          </div>
+          <div className="grid gap-2">
+            <h2 className="m-0 text-caption font-medium text-muted normal-case tracking-normal">{t('project-add-folder')}</h2>
+            {info ? <div className="kit-card kit-card--dense flex items-start gap-3" data-project-add-chosen="">
+              <span aria-hidden className="kit-chip kit-tone-accent"><ProjectFolder /></span>
+              <div className="min-w-0 flex-1">
+                <p className="m-0 truncate font-medium text-ink">{visible(lastPart(info.gitRoot || info.path))}</p>
+                <p className="m-0 break-all font-mono text-caption text-muted">{visible(info.path)}</p>
+                {info.branch && <p className="m-0 mt-0.5 text-caption text-muted"><Icon name="branch" className="me-1 inline size-3" />{visible(info.branch)}</p>}
+              </div>
+              <Button size="sm" onClick={() => setInfo(undefined)}>{t('ide-folder-change')}</Button>
+            </div> : <>
+              <div className="flex gap-2">
+                <input value={path} disabled={busy} autoFocus className="min-w-0 flex-1 font-mono text-body" aria-label={t('start-directory')} placeholder={t('start-directory-placeholder')}
+                  onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && path.trim() && !busy) void choose(); }} />
+                <Button variant="primary" disabled={!path.trim() || busy} onClick={() => void choose()}>{t('start-select-directory')}</Button>
+              </div>
+              {adding.list && !browse && <Button variant="ghost" size="sm" className="justify-self-start" disabled={busy} onClick={() => void look(absolute(path.trim()) ? path.trim() : '')}><Icon name="folder" className="size-4" />{t('start-browse')}</Button>}
+              {browse && <div className="grid gap-1 rounded-m border border-line bg-surface-1 p-2" aria-busy={browse.busy}>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" className="ide-iconbtn" disabled={!browse.listing?.parent || browse.busy} onClick={() => void look(browse.listing?.parent ?? '')} aria-label={t('start-browse-up')} title={t('start-browse-up')}><Icon name="chevron" className="size-4 rotate-180 rtl:rotate-0" /></button>
+                  <code dir="ltr" className="min-w-0 flex-1 truncate text-caption" title={visible(browse.listing?.path ?? '')}>{browse.listing ? visible(browse.listing.path) : '…'}</code>
+                  <Button variant="primary" size="sm" disabled={!browse.listing || busy} onClick={() => { const p = browse.listing?.path ?? ''; setBrowse(undefined); setPath(p); void choose(p); }}>{t('start-select-directory')}</Button>
+                  <button type="button" className="ide-iconbtn" onClick={() => setBrowse(undefined)} aria-label={t('start-browse-close')} title={t('start-browse-close')}><Icon name="close" className="size-4" /></button>
+                </div>
+                {browse.failed && <p role="alert" className="m-0 text-caption text-danger">{t('start-browse-failed')}</p>}
+                <ul className="m-0 grid max-h-52 list-none gap-0.5 overflow-y-auto p-0">
+                  {browse.listing?.entries.length === 0 && <li className="muted px-2 py-1 text-caption">{t('start-browse-empty')}</li>}
+                  {browse.listing?.entries.map((e) => <li key={e.name}><button type="button" className="kit-row" disabled={browse.busy} onClick={() => void look(childPath(browse.listing?.path ?? '', e.name))}>
+                    <Icon name="folder" className="size-4 text-muted" /><span className="kit-row__label">{visible(e.name)}</span>{e.isGit && <span className="kit-tag" title={t('start-browse-git')}><Icon name="branch" className="size-3" />git</span>}
+                  </button></li>)}
+                </ul>
+                {browse.listing?.truncated && <p className="muted m-0 text-caption">{t('start-browse-more')}</p>}
+              </div>}
+              {known.length > 0 && !browse && <div className="grid gap-1">
+                <span className="text-caption text-muted">{t('ide-folder-known')}</span>
+                <ul className="m-0 grid max-h-44 list-none gap-0.5 overflow-y-auto p-0">
+                  {known.map((p) => <li key={p.path}><button type="button" className="kit-row py-1.5" disabled={busy} onClick={() => { setPath(p.path); void choose(p.path); }}>
+                    <Icon name="folder" className="size-4 text-muted" /><span className="min-w-0 flex-1"><span className="block truncate">{visible(p.label)}</span><span className="block truncate font-mono text-caption text-muted">{visible(p.path)}</span></span>
+                  </button></li>)}
+                </ul>
+              </div>}
+            </>}
+          </div>
+          {error && <p role="alert" className="m-0 text-danger">{t(error)}</p>}
+          <label className="touch-row flex items-center gap-2 text-body"><input type="checkbox" checked={pin} onChange={(e) => setPin(e.target.checked)} />{t('project-pin-on-add')}</label>
+          <p className="m-0 text-caption text-muted">{t('project-add-note')}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button onClick={onClose} disabled={busy}>{t('start-cancel')}</Button>
+            <Button variant="primary" disabled={!info || busy || !keepable(info.projectId)} onClick={add} data-project-add-confirm="">{t('project-add-confirm')}</Button>
+          </div>
+        </div>}
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
+}

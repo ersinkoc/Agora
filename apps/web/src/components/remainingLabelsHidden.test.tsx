@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
-import { resetGroupBy } from '../net/fleetPrefs';
+import { resetGroupBy, saveGroupBy } from '../net/fleetPrefs';
 import type { MachineModel } from '../net/view';
 import { Turn } from './ChatEntry';
 import { FleetConsole } from './FleetConsole';
@@ -15,7 +15,8 @@ import { StartAgent } from './StartAgent';
 const NOW = 1_000_000;
 const machine = (name: string): MachineModel => ({ id: 'n1', name, os: 'linux', online: true, agentsRunning: 1, lastSeenMs: NOW });
 const fleet = (name: string) => [{ id: 'n1/a1', name: 'codex', kind: 'codex', accent: '#fff', machine: name, machineId: 'n1', workspace: '/work', state: 'working' as const, preview: '' }];
-const fleetHtml = (name: string) => renderToStaticMarkup(<FleetConsole fleet={fleet(name)} machines={[machine(name)]} approvals={[]} link="live" now={NOW} onOpen={() => {}} onStart={() => {}} />);
+// The machine headings these check are drawn in the Machine grouping.
+const fleetHtml = (name: string) => { saveGroupBy('machine', { setItem: () => {} }); return renderToStaticMarkup(<FleetConsole fleet={fleet(name)} machines={[machine(name)]} approvals={[]} link="live" now={NOW} onOpen={() => {}} onStart={() => {}} />); };
 
 let host: HTMLElement;
 let root: Root;
@@ -117,6 +118,7 @@ describe('remaining owner-visible label verifier edges', () => {
   });
 
   it('escapes other hidden characters in Fleet start-action names without changing the action', () => {
+    saveGroupBy('machine', { setItem: () => {} });
     for (const [hidden, escaped] of verifierEdges) {
       let started: string | undefined = 'not-called';
       act(() => root.render(<FleetConsole

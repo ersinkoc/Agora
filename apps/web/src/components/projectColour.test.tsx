@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // ADR-0113 amendment (t-571): a project's colour is on its folder icon wherever the project is named (the Agents list's folder rows and
 // Project headings), only with two projects or more; the frame line stays the machine's. It is changed in one place: the menu on a
-// Project heading. A choice is kept on this device.
+// Project heading (its ⋯ menu's Colour entry). A choice is kept on this device.
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -47,9 +47,13 @@ describe('a project\'s colour', () => {
 
   it('is changed from the Project heading\'s menu and kept on this device', () => {
     render('project', two);
-    const button = host.querySelector<HTMLButtonElement>('[data-group="id:alpha"] button[aria-label="Colour of alpha"]');
+    // The heading's ⋯ menu (docs/ux/sidebar-projects.md) holds the colour menu as its Colour entry.
+    const button = host.querySelector<HTMLButtonElement>('[data-group="id:alpha"] button[aria-label="Actions for alpha"]');
     expect(button).not.toBeNull();
     act(() => button?.click());
+    const colour = [...document.querySelectorAll<HTMLButtonElement>('[role=menu] [role=menuitem]')].find((b) => b.textContent?.trim().startsWith('Colour'));
+    expect(colour).toBeDefined();
+    act(() => colour?.click());
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role=menu] [role=menuitemradio]')];
     expect(items.map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())).toEqual(['Teal', 'Violet', 'Sky', 'Mint']);
     expect(items.filter((b) => b.getAttribute('aria-checked') === 'true').length).toBe(1);

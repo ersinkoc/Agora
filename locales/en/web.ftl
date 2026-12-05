@@ -2162,6 +2162,30 @@ machine-frame-colour = Frame colour of { $name }
 machine-frame-colour-label = Frame colour
 # t-571: the menu on a Project heading that changes the project's colour on this device.
 project-colour = Colour of { $name }
+# The left list by project (docs/ux/sidebar-projects.md, ADR-0157).
+sidebar-projects-title = Projects
+sidebar-pinned = Pinned
+sidebar-recent = Recent
+sidebar-other-agents = Other agents
+sidebar-no-agents = No agents yet
+project-actions = Actions for { $name }
+project-pin = Pin to the top
+project-unpin = Unpin
+project-colour-menu = Colour
+project-remove = Remove from list
+project-remove-title = Remove { $name } from your list?
+project-remove-body = { $count ->
+    [one] Its folders and its agent stay as they are. The agent stays listed under Other agents until it ends. You can add the project again at any time.
+   *[other] Its folders and its { $count } agents stay as they are. The agents stay listed under Other agents until they end. You can add the project again at any time.
+}
+project-remove-keep = Keep it
+project-removed = Removed { $name }
+project-removed-undo = Undo
+project-add = Add a project
+project-add-folder = Folder
+project-pin-on-add = Pin it to the top
+project-add-note = It is added to your list. Nothing on the machine changes, and no agent starts.
+project-add-confirm = Add project
 workspaces-not-made = This machine did not make this agent's folder, so there is no workspace to remove here.
 closed-remove-workspace = Remove workspace…
 forget-machine-explain = It and its finished agents leave every window. Its history and usage stay. If it connects again, it comes back.
