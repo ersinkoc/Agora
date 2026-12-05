@@ -25,7 +25,7 @@ the board, and **Workspaces** shows the project folders and locked files across 
 | `inbox` | `since` (a `message_id`), `limit` | messages: `message_id`, `from`, `body`, `refs`, `at`, `kind`, `reply_to`, `provenance` |
 | `inbox_wait` | `since`, `limit`, `timeout_s` (default 600, at least 5, at most 3600) | as `inbox`, as soon as a message arrives; `[]` when the time runs out. Only when the person or your task asked you to stay reachable for other agents, between tasks; then call it again with the last `message_id`. A person's prompt comes first; not inside a batch |
 | `task_list` | `status` (`open`, `claimed`, `review`, `done`), `task_id`, `before` (pass the previous page’s `next_before`) | tasks: `task_id`, `title`, `status`, `owner`, `depends_on`; a big board in part, with a second item saying what was left out |
-| `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels` | `task_id` |
+| `task_create` | `title`, `detail`, `depends_on`, `priority` (`none`, `low`, `normal`, `high`, `urgent`), `labels`, `reviews` (the task this one reviews; only where the board's writer has `team.v1`) | `task_id` |
 | `task_release` | `task_id`, `reason` | `task_id` after reopening a task you hold |
 | `task_claim` | `task_id` | `ok`; a task must be open and its dependencies done |
 | `task_complete` | `task_id`, `summary`, `refs` | `ok` |
