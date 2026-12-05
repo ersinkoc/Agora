@@ -367,7 +367,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, any(unix, windows)))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 #[path = "bound_prompt/tests.rs"]
 mod terminal_tests;

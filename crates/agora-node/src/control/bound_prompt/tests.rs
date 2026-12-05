@@ -4,11 +4,16 @@ use super::tests::DeviceKey;
 use super::*;
 use crate::approvals::NodeApprovals;
 use crate::grants::{Grants, SignedCommands};
+#[cfg(unix)]
 use crate::supervisor::fake_agent_bin;
 use agora_core::{NodeId, ProjectId};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use v1::agent_prompt_bound_receipt::State;
+
+#[cfg(windows)]
+#[path = "../../../../agora-fake-agent/support/mod.rs"]
+mod fake_agent_bin;
 
 const NODE: &str = "fixture-node";
 const TEXT: &str = "Reviewed café\n\tKeep this layout.";
@@ -144,12 +149,13 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             let terminal = sup.terminal(&id).unwrap();
-            if terminal
-                .snapshot()
-                .lines
-                .iter()
-                .any(|line| line.contains(marker))
-            {
+            // ConPTY can paint the state marker before the rest of the composer.
+            if terminal.snapshot().lines.windows(4).any(|lines| {
+                lines[0].trim_end() == marker
+                    && lines[1].trim_end() == "BEGIN"
+                    && lines[2].trim_end() == ">"
+                    && lines[3].trim_end() == "END"
+            }) {
                 assert_eq!(terminal.bracketed_paste(), mode != "unframed");
                 break;
             }
@@ -308,6 +314,7 @@ fn wait_for_notice_slot(sup: &Mutex<Supervisor>, agent: &AgentId, free: bool, de
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn exact_terminal_payload_signatures_retries_and_restart_through_local_control() {
     let fixture = Fixture::new();
@@ -458,6 +465,7 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
     assert_eq!(std::fs::read(record).unwrap(), expected.as_bytes());
 }
 
+#[cfg(unix)]
 #[test]
 fn revocation_refuses_queued_terminal_feedback_before_any_byte() {
     for revoke_trust in [false, true] {
@@ -532,6 +540,7 @@ fn revocation_refuses_queued_terminal_feedback_before_any_byte() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn unsafe_composers_refuse_input_and_a_modal_after_the_paste_prevents_enter() {
     let fixture = Fixture::new();
@@ -599,6 +608,7 @@ fn unsafe_composers_refuse_input_and_a_modal_after_the_paste_prevents_enter() {
     assert_eq!(std::fs::read(held_record).unwrap(), expected.as_bytes());
 }
 
+#[cfg(unix)]
 #[test]
 fn a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter() {
     let fixture = Fixture::new();
@@ -633,6 +643,7 @@ fn a_direct_key_during_echo_gets_through_and_prevents_the_reviewed_enter() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_replaced_terminal_releases_the_old_pastes_notice_hold() {
     let fixture = Fixture::new();
