@@ -1,0 +1,14 @@
+{
+  "pos": "44",
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-1",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_IDLE",
+      "running": true,
+      "unreadMessages": 2,
+      "unreadSinceMs": "1796479700000"
+    }
+  ]
+}

@@ -75,6 +75,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // the task is accepted.
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
     "mesh.spawn",
+    // ADR-0147 Amendment A: the hub keeps a node's `AgentUnreadChanged` in `AgentSnapshot.unread_messages` and `unread_since_ms` and
+    // scopes it like the agent's state (`agora_hub::projection` and `scope` tests). No node offers it until its node step (t-2314).
+    agora_protocol::handshake::MESH_UNREAD_V1,
     // ADR-0058
     "agent.set_mode",
     "agent.set_model",

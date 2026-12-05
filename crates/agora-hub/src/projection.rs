@@ -253,6 +253,11 @@ pub struct AgentView {
     /// ADR-0122: the shared items it was started with (`AgentStarted.shared_items`), `(name, item hash)`, at most
     /// [`MAX_SHARED_ITEMS`]. Replaced by its next `AgentStarted`; kept after it ends, since it says what that run had.
     pub shared_items: Vec<(String, String)>,
+    /// ADR-0147 Amendment A: the last `AgentUnreadChanged` of its running process, the count of Team chat items waiting unread and
+    /// when the oldest arrived (0 with a count of 0). Cleared by its `AgentStarted`, `AgentExited` and `AgentInterrupted`; kept while
+    /// its machine is offline, as its other last-known state.
+    pub unread_messages: u32,
+    pub unread_since_ms: u64,
 }
 
 /// ADR-0094: a kind id the hub keeps from `AgentRunsInside`: a manifest's id, at most 64 lowercase letters, digits, `-`, `_` or `.`.
@@ -694,6 +699,7 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         | Body::WorkspaceStatusChanged(_)
         | Body::AgentWorkspaceBound(_)
         | Body::AgentStateChanged(_)
+        | Body::AgentUnreadChanged(_)
         | Body::AgentSessionReported(_)
         | Body::AgentUsageReported(_)
         | Body::AgentExited(_)
@@ -1211,6 +1217,9 @@ impl View {
                     a.always_allowed.clear();
                     // ADR-0094: the node looks again at what runs inside a terminal it took up.
                     a.runs_inside.clear();
+                    // ADR-0147 Amendment A: as at the agent's end; the node tells the count again for an agent it takes up.
+                    a.unread_messages = 0;
+                    a.unread_since_ms = 0;
                 }
                 let prefix = format!("{producer}/");
                 self.approvals.retain(|k, _| !k.starts_with(&prefix));
@@ -1466,6 +1475,8 @@ impl View {
                             .take(MAX_SHARED_ITEMS)
                             .map(|i| (i.name.clone(), i.item_hash.clone()))
                             .collect(),
+                        unread_messages: 0,
+                        unread_since_ms: 0,
                     },
                 );
             }
@@ -1511,12 +1522,16 @@ impl View {
                         always_allowed: Vec::new(),
                         runs_inside: String::new(),
                         shared_items: Vec::new(),
+                        unread_messages: 0,
+                        unread_since_ms: 0,
                     });
                 a.running = false;
                 a.awaiting_restart_start = false;
                 a.run_since = pos;
                 a.always_allowed.clear();
                 a.runs_inside.clear();
+                a.unread_messages = 0;
+                a.unread_since_ms = 0;
                 a.session.config = None;
                 a.session.commands = None;
                 a.state = AgentState::Done;
@@ -1536,6 +1551,18 @@ impl View {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
                     a.state = AgentState::try_from(e.state).unwrap_or(AgentState::Unspecified);
                     a.reported = e.reported;
+                }
+            }
+            // ADR-0147 Amendment A: a running agent's unread count from its own node (the key is qualified by the producer). An
+            // agent that does not run keeps none: its end cleared it, and a late event changes nothing.
+            Body::AgentUnreadChanged(e) => {
+                if let Some(a) = self
+                    .agents
+                    .get_mut(&q(&e.agent_id))
+                    .filter(|a| a.running)
+                {
+                    a.unread_messages = e.count;
+                    a.unread_since_ms = if e.count == 0 { 0 } else { e.oldest_at_ms };
                 }
             }
             Body::AgentSessionReported(e) => {
@@ -1649,6 +1676,8 @@ impl View {
                     a.state = AgentState::Done;
                     a.always_allowed.clear();
                     a.runs_inside.clear();
+                    a.unread_messages = 0;
+                    a.unread_since_ms = 0;
                 }
             }
             // ADR-0094: what a running plain terminal runs inside now (the node sends it for its `shell` agents only). A kind that is
@@ -3998,6 +4027,71 @@ mod tests {
             }),
         ));
         assert_eq!(shown(&v), "");
+    }
+
+    /// ADR-0147 Amendment A: an agent's unread Team chat count, from `AgentUnreadChanged`: kept for a running agent of the producer
+    /// (with no time at a count of 0), cleared by its start, its end, its interruption and its node's start; an ended agent takes none.
+    #[test]
+    fn an_agents_unread_count_is_kept_while_it_runs_and_cleared_with_its_process() {
+        let unread = |agent: &str, count: u32, oldest: u64| {
+            Body::AgentUnreadChanged(AgentUnreadChanged {
+                agent_id: agent.into(),
+                count,
+                oldest_at_ms: oldest,
+            })
+        };
+        let shown = |v: &View| {
+            v.agents
+                .get("n1/a")
+                .map(|a| (a.unread_messages, a.unread_since_ms))
+                .unwrap_or_default()
+        };
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        assert_eq!(shown(&v), (0, 0));
+        v.apply(&ev("n1", 2, unread("a", 2, 900)));
+        assert_eq!(shown(&v), (2, 900));
+        // Another node cannot set this agent's count.
+        v.apply(&ev("n2", 3, unread("a", 7, 100)));
+        assert_eq!(shown(&v), (2, 900));
+        // A count of 0 carries no time, whatever was sent.
+        v.apply(&ev("n1", 4, unread("a", 0, 900)));
+        assert_eq!(shown(&v), (0, 0));
+        // A start clears.
+        v.apply(&ev("n1", 5, unread("a", 3, 950)));
+        v.apply(&ev("n1", 6, started("a")));
+        assert_eq!(shown(&v), (0, 0));
+        // The end clears, and an ended agent takes none.
+        v.apply(&ev("n1", 7, unread("a", 1, 990)));
+        v.apply(&ev(
+            "n1",
+            8,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+        ));
+        assert_eq!(shown(&v), (0, 0));
+        v.apply(&ev("n1", 9, unread("a", 1, 990)));
+        assert_eq!(shown(&v), (0, 0));
+        // The node's start clears.
+        v.apply(&ev("n1", 10, started("a")));
+        v.apply(&ev("n1", 11, unread("a", 4, 1_000)));
+        v.apply(&ev("n1", 12, node_online("n1")));
+        assert_eq!(shown(&v), (0, 0));
+        // An interruption clears.
+        v.apply(&ev("n1", 13, started("a")));
+        v.apply(&ev("n1", 14, unread("a", 5, 1_100)));
+        assert_eq!(shown(&v), (5, 1_100));
+        v.apply(&ev(
+            "n1",
+            15,
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "a".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(shown(&v), (0, 0));
     }
 
     /// ADR-0101: an agent's always answers, from `AgentAlwaysAllowed` (a repeat of one changes nothing, at most 16, newest kept),

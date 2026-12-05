@@ -112,8 +112,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   t-2311 added the box with a shell running in the background (`⏵⏵ <mode> on · 1 shell · ↓ to manage`, `ready_shell.screen`). In
   the default permission mode the footer may show the shell count without `⏵⏵ … on`; such a box gets no notice (a miss, nothing is
   typed). Capture that screen from Claude Code (`claude` without a mode, `!sleep 300`, Ctrl+B) and add the rule if it differs.
-- **The window's count of messages waiting for an agent** (ADR-0147 point 5, 2026-12-03): not built, as the agent's state in the
-  snapshot has no field for it; needs a schema step (the maintainer's OK). The node already counts them (`Mesh::unread`).
+- **The window's count of messages waiting for an agent** (ADR-0147 Amendment A, t-2314): the chip (c97db0713) and the schema with the
+  hub's side are in; left: the node sends `AgentUnreadChanged` on `mesh.unread.v1` links (inside a resync's restatement after its
+  `NodeOnline`, which clears the hub's counts), the window maps the snapshot and event into the chip and clamps a time in the future,
+  and the chip's click opens Team chat at the agent.
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

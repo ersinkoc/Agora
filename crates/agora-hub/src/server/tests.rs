@@ -826,6 +826,58 @@ mod snapshot_budget_tests {
         assert_eq!(shown.agent_id, "a4");
     }
 
+    /// ADR-0147 Amendment A point 3: an agent's unread count is in every snapshot that holds the agent (the owner's, a viewer's, a
+    /// member's of its project), and a member of another project gets neither the agent nor its count.
+    #[test]
+    fn an_agents_unread_count_is_in_every_snapshot_that_holds_it() {
+        let mut view = View::default();
+        record(
+            &mut view,
+            1,
+            "n1",
+            Body::AgentStarted(v1::AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "a1".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }),
+        );
+        record(
+            &mut view,
+            2,
+            "n1",
+            Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                agent_id: "a1".into(),
+                count: 3,
+                oldest_at_ms: 1_700,
+            }),
+        );
+        let unread_of = |snap: &v1::Snapshot| {
+            snap.agents
+                .iter()
+                .find(|a| a.agent_id.ends_with("a1"))
+                .map(|a| (a.unread_messages, a.unread_since_ms))
+        };
+        assert_eq!(
+            unread_of(&snapshot_of(&view, SNAPSHOT_POS)),
+            Some((3, 1_700))
+        );
+        assert_eq!(
+            unread_of(&snapshot_for_client(&view, SNAPSHOT_POS, false)),
+            Some((3, 1_700))
+        );
+        let member = Scope::from_view(["n1/p".into()].into(), &view);
+        assert_eq!(
+            unread_of(&snapshot_of(&member.filter_view(&view), SNAPSHOT_POS)),
+            Some((3, 1_700))
+        );
+        let other = Scope::from_view(["n1/q".into()].into(), &view);
+        assert_eq!(
+            unread_of(&snapshot_of(&other.filter_view(&view), SNAPSHOT_POS)),
+            None
+        );
+    }
+
     #[test]
     fn ledger_identity_stays_off_window_events() {
         let started = v1::Event {

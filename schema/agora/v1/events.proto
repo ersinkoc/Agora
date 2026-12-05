@@ -113,6 +113,9 @@ message Event {
     LegacyTaskRetired legacy_task_retired = 121; // ADR-0039 Amendment C, hub only.
     // ADR-0086 step 4 (t-947 4d-4): how a standby machine's copy follows, on a change only (producer `hub`); the owner's full windows only.
     StandbyFollowingChanged standby_following_changed = 123;
+    // ADR-0147 Amendment A, capability `mesh.unread.v1`: how many Team chat items wait unread for an agent, from its node; scoped like
+    // the agent's `AgentStateChanged`.
+    AgentUnreadChanged agent_unread_changed = 124;
     TeamChanged team_changed = 125; // ADR-0155 slice 1, from the project's board writer.
     // ADR-0156 slice 1 (quota.proto), capability `usage.quota_routes.v1`: one plan window on the owner's route, from the machine.
     QuotaRouteObserved quota_route_observed = 126;
@@ -352,6 +355,17 @@ message AgentStateChanged {
   AgentState state = 2;
   // True when the agent or an adapter reported it; false when derived from the screen.
   bool reported = 3;
+}
+
+// ADR-0147 Amendment A: an agent's unread mesh items as its node counts them (`agora_mesh::broker::Mesh::unread`: `message`, `ask`,
+// `reply`, `handoff` and `task_accepted` items above its read mark, never a `presence` or `delivery_failed` notice, never its own).
+// Content-free: no message id, sender, body, subject, reference or path. Sent on a change, at most once per agent every 5 s with the
+// newest values; a drop to 0 at once. Only on a hub link that negotiated `mesh.unread.v1`.
+message AgentUnreadChanged {
+  string agent_id = 1;
+  uint32 count = 2;
+  // When the oldest of them arrived (ms since epoch); 0 with a count of 0.
+  uint64 oldest_at_ms = 3;
 }
 
 message AgentSessionReported {

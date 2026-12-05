@@ -1,0 +1,10 @@
+{
+  "producerId": "node-fixture",
+  "seq": "42",
+  "atMs": "1796480000000",
+  "agentUnreadChanged": {
+    "agentId": "agent-1",
+    "count": 2,
+    "oldestAtMs": "1796479700000"
+  }
+}

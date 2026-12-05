@@ -160,6 +160,10 @@ message AgentSnapshot {
   // ADR-0134 decision 4 (M3.10): `AgentStarted.account_id`, in an owner window's snapshot only (empty for members, viewers and scoped
   // windows).
   string account_id = 56;
+  // ADR-0147 Amendment A: the last `AgentUnreadChanged` (count and the oldest one's time); 0 when none was reported. Cleared by the
+  // agent's `AgentStarted`, `AgentExited` and `AgentInterrupted`.
+  uint32 unread_messages = 57;
+  uint64 unread_since_ms = 58;
   // ADR-0153: the node's 16-byte run identity from AgentStarted, empty when no live run is known.
   bytes run_id = 59;
   // ADR-0155 slice 1. Unspecified when no role is assigned or this window cannot see the agent's project team.

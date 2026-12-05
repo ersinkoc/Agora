@@ -432,6 +432,9 @@ fn fitted_window_snapshot(
                 } else {
                     String::new()
                 },
+                // ADR-0147 Amendment A: scoped like the agent itself (a window that is sent this agent is sent its count).
+                unread_messages: a.unread_messages,
+                unread_since_ms: a.unread_since_ms,
                 launch_settings: a
                     .launch_settings
                     .iter()

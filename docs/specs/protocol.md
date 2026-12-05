@@ -390,7 +390,7 @@ Initial event families:
 | --- | --- |
 | node | `NodeOnline`, `NodeOffline`, `NodeResources`, `NodeLink` (hub-written presence, ADR-0070) |
 | project | `CheckoutDiscovered`, `WorktreeCreated`, `WorktreeRemoved`, `GitStatusChanged` (the node checks each running agent's workspace every 5 s and reports when the changed-file count, line counts or HEAD differ from the last report) |
-| agent | `AgentStarted`, `AgentStateChanged`, `AgentSessionReported`, `AgentUsageReported`, `AgentQuotaObserved` (ADR-0091), `AgentAlwaysAllowed` (ADR-0101), `AgentExited` |
+| agent | `AgentStarted`, `AgentStateChanged`, `AgentSessionReported`, `AgentUsageReported`, `AgentQuotaObserved` (ADR-0091), `AgentAlwaysAllowed` (ADR-0101), `AgentUnreadChanged` (ADR-0147 Amendment A), `AgentExited` |
 | terminal | `TerminalOpened`, `TerminalTitleChanged`, `TerminalClosed` |
 | approval | `ApprovalRequested`, `ApprovalResolved`, `AgentStartRefused` (ADR-0057) |
 | mesh | `MessagePosted`, `TaskChanged`, `LeaseGranted`, `LeaseReleased`, `HandoffCreated` |
@@ -2655,6 +2655,21 @@ command restrictions and checks the addressed project and run. Its `TaskAcceptan
 identifies the delivery ID and run after the durable inbox write. Identical retries return the receipt and keep
 the original inbox number. Older peers receive no fallback message. The hub database version is 23 to protect
 the stored report binding during downgrade.
+
+### An agent's unread Team chat items (ADR-0147 Amendment A)
+
+`AgentUnreadChanged` (event arm 124: `agent_id`, `count`, `oldest_at_ms`) is a node fact about one of its own running agents: how many
+mesh items wait unread for it (`agora_mesh::broker::Mesh::unread`: `message`, `ask`, `reply`, `handoff` and `task_accepted` items above
+its read mark, never a `presence` or `delivery_failed` notice, never its own) and when the oldest arrived (0 with a count of 0). It is
+content-free: no message id, sender, body, subject, reference or path. A node sends it only on a link that negotiated
+`mesh.unread.v1`, on a change, at most once per agent every 5 s with the newest values, a drop to 0 at once, and every count that is not
+0 again on a new link. The hub keeps the last one of a running agent in `AgentSnapshot.unread_messages` (57) and `unread_since_ms` (58);
+the agent's `AgentStarted`, `AgentExited`, `AgentInterrupted` and its node's `NodeOnline` clear both, and an event for an agent that
+does not run changes nothing. While the machine is offline the last value stays, as the agent's other last-known state.
+`oldest_at_ms` is the node's clock, kept as sent: a window shows a time in the future as now. The event
+reaches a window exactly where the agent's `AgentStateChanged` does (the viewer's grant for that agent): the count can include items
+from senders that window cannot see, never who sent them or what they say. The hub agrees on `mesh.unread.v1`; no node offers it until
+the node step of t-2314, so an older node and an older hub never send or receive the event.
 
 ### Project GitHub tracking (ADR-0141)
 

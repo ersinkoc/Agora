@@ -550,6 +550,9 @@ impl Scope {
                 self.projects.contains(&p)
             }
             Body::AgentStateChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
+            // ADR-0147 Amendment A point 4: exactly where the agent's state goes. The count may include items from senders this window
+            // cannot see; it never says who or what (that stays behind `MessagePosted`'s own scope).
+            Body::AgentUnreadChanged(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentUsageReported(e) => self.granted(self.agents.get(&q(&e.agent_id))),
             Body::AgentSessionOptions(e) => self.granted(self.agents.get(&q(&e.agent_id))),
@@ -1828,6 +1831,36 @@ mod tests {
         assert_eq!(live["n1/other"].1, ["from other"]);
         // The owner is sent every copy, the receivers' and the stranger's too.
         assert_eq!(bodies(&full).len(), 9);
+    }
+
+    /// ADR-0147 Amendment A point 4: an agent's unread count reaches a window exactly where its state does: the granted project's agent,
+    /// never another's.
+    #[test]
+    fn an_agents_unread_count_is_scoped_like_its_state() {
+        let mut s = scope(&["n1/mine"]);
+        for e in [agent("n1", "a1", "mine"), agent("n1", "a2", "theirs")] {
+            s.admit(&e);
+        }
+        for id in ["a1", "a2", "a3"] {
+            let unread = ev(
+                "n1",
+                Body::AgentUnreadChanged(v1::AgentUnreadChanged {
+                    agent_id: id.into(),
+                    count: 2,
+                    oldest_at_ms: 900,
+                }),
+            );
+            let state = ev(
+                "n1",
+                Body::AgentStateChanged(v1::AgentStateChanged {
+                    agent_id: id.into(),
+                    state: 0,
+                    reported: false,
+                }),
+            );
+            assert_eq!(s.admit(&unread), s.admit(&state), "{id}");
+            assert_eq!(s.admit(&unread), id == "a1", "{id}");
+        }
     }
 
     #[test]
