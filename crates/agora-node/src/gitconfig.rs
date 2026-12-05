@@ -198,8 +198,11 @@ pub fn grant_companions(profile: &mut agora_platform::Sandbox) {
     }
 }
 
-/// `path` as a quoted git config value, `None` for one that cannot be written as one (a control character, not UTF-8).
+/// `path` as a quoted git config value, `None` for one that cannot be written as one (a control character, not UTF-8). Spelled without
+/// Windows' verbatim `\\?\` prefix where the plain spelling names the same file (t-799): Git for Windows 2.56 refuses such a
+/// `core.excludesFile` ("cannot use ... as an exclude file") and stops, so every confined agent's git failed.
 fn quoted_path(path: &Path) -> Option<String> {
+    let path = agora_platform::plain_spelling(path.to_path_buf());
     let text = path.to_str()?;
     if text.chars().any(char::is_control) {
         return None;
@@ -409,6 +412,60 @@ mod tests {
         v.iter()
             .map(|(a, b)| ((*a).to_string(), (*b).to_string()))
             .collect()
+    }
+
+    /// t-799: the excludes file named as the node names it (from a canonical path, `\\?\` on Windows) is one git reads. Git for Windows
+    /// refused the verbatim spelling and stopped, so every confined agent's `git status` failed.
+    #[test]
+    fn an_excludes_file_from_a_canonical_path_is_read_by_git() {
+        let git_here = std::process::Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !git_here {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("agora-gitcfg-excl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str], config: Option<&Path>| {
+            let mut c = std::process::Command::new("git");
+            c.args(args)
+                .current_dir(&repo)
+                .env("GIT_CONFIG_NOSYSTEM", "1");
+            if let Some(f) = config {
+                c.env("GIT_CONFIG_GLOBAL", f);
+            }
+            c.output().unwrap()
+        };
+        assert!(git(&["init", "-q"], None).status.success());
+        std::fs::write(repo.join("kept.txt"), "x").unwrap();
+        std::fs::write(repo.join("hidden.txt"), "x").unwrap();
+        std::fs::write(dir.join("x.ignore"), "hidden.txt\n").unwrap();
+        let ignore = std::fs::canonicalize(dir.join("x.ignore")).unwrap();
+        let config = dir.join("config");
+        std::fs::write(
+            &config,
+            format!(
+                "[core]\n\texcludesFile = {}\n",
+                quoted_path(&ignore).unwrap()
+            ),
+        )
+        .unwrap();
+        let out = git(&["status", "--porcelain"], Some(&config));
+        let text = String::from_utf8_lossy(&out.stdout);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(text.contains("kept.txt"), "{text}");
+        assert!(
+            !text.contains("hidden.txt"),
+            "the excludes file was read: {text}"
+        );
     }
 
     #[test]

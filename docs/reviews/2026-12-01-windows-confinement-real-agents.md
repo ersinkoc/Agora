@@ -132,3 +132,47 @@ The earlier scratch `RESTRICTED` candidate (`2fa45d811`) allowed PowerShell 5.1 
 the published option (b) leaves the registry restriction in place. The version probes did not exercise the normal launcher,
 interactive agent startup, provider requests, or tool execution through an authenticated agent. The existing Codex home
 `label_failed` report was not retested because this recheck used disposable folders. External network reachability remains unmeasured.
+
+## 2026-12-05 real kinds at current main, without the profile (t-799)
+
+On WHITE, `cargo build --locked -p agora` of `d6e969f99` from a clean export. At the person's request nothing under the profile was
+changed or granted, so every place the node or a tool takes from the environment pointed into one scratch folder on `D:`:
+`AGORA_HOME`, `USERPROFILE`/`HOME`, `APPDATA`, `LOCALAPPDATA` (so the ACL ledger too), `TEMP`/`TMP`, `CODEX_HOME`,
+`CLAUDE_CONFIG_DIR`, and a `PATH` of the scratch `bin`, the Windows folders and Git's `cmd`. That `bin` held copies of the two program
+files only (Claude Code 2.1.337's `claude.exe` and Codex 0.174.0's native `codex.exe`); no settings or logins were copied, so neither
+tool was signed in. The node ran outside the tool session's job (`Win32_Process.Create`), with `sandbox = worktree` and
+`AGORA_WINDOWS_CONFINEMENT=1`, on a fresh `git init` project. Every ledger line was under the scratch folder, the Windows folders or
+the scratch folder's parents on `D:` (none under `C:\Users`), and after the stops the ledger was empty and no entry of a confined SID
+was left on `D:\`, its folders above the project, `C:\Windows` or `System32`. The live node's ledger folder stayed empty.
+
+| Kind | Result |
+| --- | --- |
+| Any kind, project or tool home with `D:`'s default ACL | Refused before start, `label_failed`: the user owns the folder but has no `WRITE_OWNER` there (`Authenticated Users` Modify only), so its Low label cannot be set. This is ADR-0050 Amendment B, decision 2 (`SELF_GRANT_WRITE_OWNER = false`). Cut to the user, SYSTEM and Administrators, the same folder works. A fresh folder below the checkout also carried another tool's explicit sandbox entries (`CodexSandboxUsers` Modify). |
+| Shell | Starts in 1–2 s at Low integrity. |
+| Codex, its home not in `sandbox.write` | Starts, then ends at once and is restarted four times: it cannot open `CODEX_HOME\state_5.sqlite` (SQLite code 14), prints "Codex couldn't start because its local database appears to be damaged", and exits. This is the confined form of "a tool's home must be opened". |
+| Codex, the scratch `CODEX_HOME` in `sandbox.write` | **Starts and draws its sign-in menu** (the 12-01 run ended in about a second). It writes its SQLite files, `config.toml` and `.sandbox`. The node reads that menu as **Idle**, which is wrong: it waits for the person (follow-up). |
+| Claude Code, the scratch `CLAUDE_CONFIG_DIR` in `sandbox.write` | **Starts and draws its first-run theme picker** (the 12-01 run drew nothing in 60 s). It stays Unknown there, as it would unconfined on a first run. `claude -p` reaches "Not logged in · Please run /login". It wrote `changelogLastFetched`, so its own network worked. |
+
+| Probe in the confined Shell | Result |
+| --- | --- |
+| `git status` | **Fails** with `fatal: cannot use \\?\D:\...\git-config\agent-<id>.ignore as an exclude file` (exit 128). Git for Windows 2.56.1 refuses the verbatim `\\?\` spelling of the node-written `core.excludesFile` (G015), confined or not. Fixed in the same change as this section: the node writes the plain spelling. |
+| Windows PowerShell 5.1 | Unchanged: "Requested registry access is not allowed.", exit -65536. |
+| Git Bash | Unchanged: `NtCreateDirectoryObject(\BaseNamedObjects\msys-2.0S5-…): 0xC0000022`. |
+| `curl.exe` (schannel), HTTPS | **Fails**: `schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS (0x8009030e)`. The same command unconfined returns 200. |
+| `curl.exe`, plain HTTP | 200. So the network is reachable; Windows' own TLS (schannel) is not usable from the confined token. Tools with their own TLS (Bun's, Rust's) are not affected; anything on schannel is (curl, git's schannel backend, PowerShell, .NET). |
+| `claude --version`, `codex --version` by bare name | Both work; their scratch folder is opened as a bare program's folder. Codex warns it cannot create its PATH aliases. |
+
+Each kind, its smallest cause and who decides:
+
+- **`label_failed` on a data volume** (any project on `D:` with the default ACL): needs a decision, not a Windows-only fix: turning
+  `SELF_GRANT_WRITE_OWNER` on needs an amendment to ADR-0050 Amendment B.
+- **A tool's home**: the owner lists it in `sandbox.write`; with that, Codex and Claude Code start confined. Opening the real `~\.codex`
+  and `~\.claude` (which hold the logins) was left out at the person's request, so `label_failed` on the real profile folders and a
+  signed-in session stay unmeasured.
+- **Codex's sign-in menu read as Idle**: a screen rule (manifest), not Windows-specific.
+- **git**: Windows-only, fixed (the node's git config names its files without `\\?\`).
+- **schannel TLS**: Windows-only, not fixed; the cause in the token (no logon SID, restricted list) is not yet narrowed down.
+- **PowerShell 5.1 and msys**: unchanged, as in 12-04.
+
+Not measured: a signed-in agent, a prompt, a tool call, the real tool homes, and Node-based tools (Node was not on the scratch `PATH`;
+ADR-0105 is unchanged).
