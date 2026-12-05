@@ -1025,6 +1025,13 @@ impl EventSink {
         Ok(())
     }
 
+    /// ADR-0155: a change of a team this node's board writes. The uplink sends it without its body to a hub that did not agree
+    /// `team.v1` (`agora_protocol::gated_events`).
+    #[allow(dead_code)] // Recorded by the team writer once the hub keeps teams (t-2125 slice 2b).
+    pub(crate) fn team_changed(&self, change: v1::TeamChanged) {
+        self.record(Body::TeamChanged(change));
+    }
+
     pub(crate) fn github_state(&self, report: v1::GitHubStateReported) {
         let mut github = self.github.lock().unwrap_or_else(|e| e.into_inner());
         let key = report.project_id.clone();

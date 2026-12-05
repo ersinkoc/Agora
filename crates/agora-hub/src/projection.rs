@@ -671,8 +671,10 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
         Body::TaskFieldsChanged(_) => return Err("task_fields_changed"),
         Body::TaskHistoryRecorded(_) => return Err("task_history_recorded"),
-        // ADR-0155: nodes cannot publish team deltas before their writer is available.
-        Body::TeamChanged(_) => return Err("team_changed"),
+        // ADR-0155: a team change names its board, not a machine. The session takes it only from that board's writer and, until
+        // this hub keeps teams, blanks every one (seq consumed), never a refusal: a refusal would end the node's session, and the
+        // unacked event would come back at every reconnect.
+        Body::TeamChanged(_) => return Ok(None),
         // ADR-0156 slice 1: a reading of the producer's own machine (it has no node field). The session stores it blank until the hub
         // keeps route rows (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its link.
         Body::QuotaRouteObserved(_) => return Ok(None),

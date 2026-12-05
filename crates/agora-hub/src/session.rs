@@ -175,10 +175,13 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading is taken as a blank row, its number used and its body
         // never stored or shown, until the hub keeps route rows. Refusing it would end the node's session, and the node would send it
         // again on every redial: the link would stall for good.
+        // ADR-0155 (t-2125 slice 2a-2): a node's team change is taken the same way until this hub keeps teams (it offers no
+        // `team.v1`).
         let ignored = ignored_board
             || matches!(
                 &ev.body,
                 Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
+                    | Some(agora_protocol::v1::event::Body::TeamChanged(_))
             );
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.
@@ -791,6 +794,58 @@ pub(crate) mod tests {
         assert_eq!(store.acked("n").unwrap(), 4);
     }
 
+    fn team_change(seq: u64, board: &str) -> Vec<u8> {
+        Event {
+            producer_id: "n".into(),
+            seq,
+            at_ms: 1,
+            body: Some(Body::TeamChanged(agora_protocol::v1::TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: board.into(),
+                team_version: 1,
+                ..Default::default()
+            })),
+        }
+        .encode_to_vec()
+    }
+
+    /// ADR-0155: a hub without `team.v1` keeps no team, so a node's team change, whichever board it names, is stored without its
+    /// body (seq consumed) and the session goes on. A refusal would end the session, and the unacked event would come back at every
+    /// reconnect.
+    #[test]
+    fn a_nodes_team_change_is_blanked_never_refused() {
+        let (store, sup) = (SqliteStore::open_in_memory().unwrap(), support());
+        let mut s = ready(&store, &sup, "n");
+        s.event(&event("n", 1)).unwrap();
+        for (seq, board) in [(2, "n"), (3, "other"), (4, "")] {
+            assert!(matches!(
+                s.event(&team_change(seq, board)).unwrap(),
+                Ingest::Applied { .. }
+            ));
+        }
+        s.event(&event("n", 5)).unwrap();
+        let rows = store.events_after(0, 10).unwrap();
+        assert_eq!(rows.len(), 5);
+        for row in &rows[1..4] {
+            let ev = Event::decode(row.payload.as_slice()).unwrap();
+            assert_eq!(ev.body, None, "seq {}", ev.seq);
+        }
+        assert_eq!(store.acked("n").unwrap(), 5);
+    }
+
+    #[test]
+    fn a_resent_team_change_the_hub_blanked_is_held() {
+        let events = [
+            event("n", 1),
+            team_change(2, "n"),
+            event("n", 3),
+            event("n", 4),
+        ];
+        let (store, got) = resend_after_a_lagging_watermark(&events, true, true);
+        assert_eq!(got, RESENT);
+        assert_eq!(store.acked("n").unwrap(), 4);
+    }
+
     const RESENT: [Ingest; 3] = [
         Ingest::Duplicate { acked: 2 },
         Ingest::Duplicate { acked: 3 },
@@ -1106,6 +1161,14 @@ pub(crate) mod tests {
                     agent_id: "n1/a".into(),
                 })),
                 true,
+            ),
+            (
+                "a team change names its board, not a machine (blanked, never refused)",
+                Some(Body::TeamChanged(v::TeamChanged {
+                    local_board_node_id: other.into(),
+                    ..Default::default()
+                })),
+                false,
             ),
             (
                 "a state change names no node",
