@@ -1181,6 +1181,30 @@ pub fn plain_spelling(canonical: std::path::PathBuf) -> std::path::PathBuf {
     }
 }
 
+/// Whether two paths, as written, name the same place as this system compares names, with no file system lookup (t-2808): on Windows
+/// a name compares without case, as NTFS and the shell do by default (`d:\work` is `D:\Work`), elsewhere byte for byte. Separators
+/// and the prefix's form compare as [`std::path::Path`]'s `==` does (a verbatim `\\?\C:\…` is not the plain `C:\…`).
+pub fn same_path_text(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    if !cfg!(windows) {
+        return false;
+    }
+    let folded = |p: &std::path::Path| -> Vec<String> {
+        p.components()
+            .map(|c| {
+                c.as_os_str()
+                    .to_string_lossy()
+                    .chars()
+                    .flat_map(char::to_lowercase)
+                    .collect()
+            })
+            .collect()
+    };
+    folded(a) == folded(b)
+}
+
 /// Filesystem identity used to compare two observations of a directory.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DirectoryIdentity(u64, u128);

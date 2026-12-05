@@ -70,9 +70,14 @@ pub fn clean_title(text: &str) -> String {
 /// Whether the folder a session names is `folder` (`canon` is `folder` resolved once, in each spelling it accepts). The session's folder
 /// is compared as written and never looked up: it comes from the file, and a lookup of an automounted or network path could block past
 /// [`MAX_TIME`].
+///
+/// t-2808: names compare as the machine compares them (`agora_platform::same_path_text`): on Windows without case, so a session that
+/// recorded `d:\work` is listed for `D:\Work`.
 fn same_folder(cwd: &str, folder: &Path, canon: &[PathBuf]) -> bool {
     let cwd = Path::new(cwd.trim_end_matches(['/', '\\']));
-    !cwd.as_os_str().is_empty() && (cwd == folder || canon.iter().any(|c| cwd == c))
+    !cwd.as_os_str().is_empty()
+        && (agora_platform::same_path_text(cwd, folder)
+            || canon.iter().any(|c| agora_platform::same_path_text(cwd, c)))
 }
 
 /// The session `file` holds when it ran in `folder`: its id, start time and, with `[sessions] title`, its title.
@@ -607,6 +612,36 @@ title_skip = ["<"]
             list(&src, work.path(), Some(c)).is_empty(),
             "another folder's session is never found"
         );
+    }
+
+    /// t-2808: a session that recorded its folder in another case is listed where the machine compares names without case (Windows),
+    /// and only there.
+    #[test]
+    fn a_folder_recorded_in_another_case_lists_where_names_fold_case() {
+        let home = tmp();
+        let work = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let recorded = w.to_uppercase();
+        assert_ne!(recorded, w, "the test folder has letters to fold");
+        let a = "55555555-5555-4555-8555-555555555555";
+        write(
+            &home.path().join(".k/projects/x"),
+            "a.jsonl",
+            &[user(&recorded, a, "other case", false)],
+        );
+        let m = manifest();
+        let spec = m.sessions.as_ref().expect("sessions");
+        let glob = spec
+            .expanded_glob(&home.path().to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let got = list(&src, work.path(), None);
+        let folds = agora_platform::same_path_text(Path::new("A"), Path::new("a"));
+        assert_eq!(got.len(), usize::from(folds), "{recorded} for {w}");
     }
 
     /// t-2808: a home spelled with the verbatim prefix (`\\?\C:\…`, as a person may set `HOME` or `USERPROFILE`) still lists its

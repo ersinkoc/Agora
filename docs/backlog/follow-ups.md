@@ -446,10 +446,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Windows (**win**)
 
-- **A session's folder is compared case-sensitively on Windows (t-2204).** `session_list::same_folder` compares the folder a session
-  recorded with the folder asked for component by component as written (it never looks the session's own folder up), so on Windows a
-  session that recorded `d:\work` is not listed for `D:\Work`. de332e75b added the plain and verbatim spellings of the resolved folder;
-  case folding of the recorded text is still open.
 - **A CA before a takeover already overwritten is not repaired (t-2260).** Before the fix, a node that pinned the same takeover
   record more than once (it pins at every offer, and `reconcile` may pin from a CA read before an offer) wrote the new CA over
   `ca.pem.before-<epoch>`. The fix stops new overwrites; a link folder that already holds the new CA there keeps failing the

@@ -1039,7 +1039,8 @@ command result the hub never stores.
   hidden and control characters removed, at most 80 characters), and `open_state` with `open_agent_id`. The authorization is signed over
   `directory-action-v1` with the operation `sessions`, the folder in the path field, the kind in the kind field, project empty and both
   flags `0`. The node applies the folder checks of a launch (ADR-0052) and the owner-device rule of `AgentAccounts` (K17). It lists only
-  files under the kind's store whose recorded folder is exactly this one, within the account's folder when `account_id` names one. Each
+  files under the kind's store whose recorded folder is this one (names compared as the machine compares them: on Windows without
+  case, t-2808), within the account's folder when `account_id` names one. Each
   read is bounded (at most 64 KiB of a file's head, 2 s a request); it follows no link out of the store, and skips an unreadable or odd
   file. Listing changes nothing: an account that is gone is refused as a start would refuse it, but without the account audit row or the
   folder move a start makes. The list is never in an event, a snapshot, the event store or an audit row. The hub forwards it only from the
