@@ -113,6 +113,10 @@ pub enum ErrorCode {
     BoardSubtasksUnavailable,
     /// ADR-0112: the hub does not answer `fleet_status` for this hub (it has people besides the owner and the owner's switch is off).
     BoardNotAllowed,
+    /// ADR-0039 Amendment E: `BoardRecover` for a board that reads, or a project with no saved board.
+    BoardRecoverNotNeeded,
+    /// ADR-0039 Amendment E: `BoardRecover` RESET named a SHA-256 that is not the kept record's.
+    BoardRecoverMismatch,
     MeshRecipientUnknown,
     MeshRecipientRemote,
     MeshRateLimited,
@@ -335,6 +339,8 @@ impl ErrorCode {
         ErrorCode::BoardFull,
         ErrorCode::BoardSubtasksUnavailable,
         ErrorCode::BoardNotAllowed,
+        ErrorCode::BoardRecoverNotNeeded,
+        ErrorCode::BoardRecoverMismatch,
         ErrorCode::MeshRecipientUnknown,
         ErrorCode::MeshRecipientRemote,
         ErrorCode::MeshRateLimited,
@@ -526,6 +532,8 @@ impl ErrorCode {
             ErrorCode::BoardUnavailable => "board.unavailable",
             ErrorCode::BoardFull => "board.full",
             ErrorCode::BoardNotAllowed => "board.not_allowed",
+            ErrorCode::BoardRecoverNotNeeded => "board.recover_not_needed",
+            ErrorCode::BoardRecoverMismatch => "board.recover_mismatch",
             ErrorCode::MeshRecipientUnknown => "mesh.recipient_unknown",
             ErrorCode::MeshRecipientRemote => "mesh.recipient_remote",
             ErrorCode::MeshRateLimited => "mesh.rate_limited",
@@ -729,7 +737,9 @@ impl ErrorCode {
             ErrorCode::LeaseHeld => &["path", "holder_agent_id", "expires_at"],
             ErrorCode::BoardUnavailable
             | ErrorCode::BoardFull
-            | ErrorCode::BoardSubtasksUnavailable => &["project_id"],
+            | ErrorCode::BoardSubtasksUnavailable
+            | ErrorCode::BoardRecoverNotNeeded
+            | ErrorCode::BoardRecoverMismatch => &["project_id"],
             ErrorCode::BoardNotAllowed => &[],
             ErrorCode::MeshRecipientUnknown => &["to"],
             ErrorCode::MeshRecipientRemote => &["to"],
