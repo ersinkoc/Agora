@@ -3550,6 +3550,29 @@ board-task-find = Görev bul
 board-task-id = Görev kimliği
 board-task-by-id = Görev { $id }
 board-task-id-invalid = Geçerli bir görev kimliği girin.
+# ADR-0039 Amendment E: the Board panel of a shared board whose saved copy the hub cannot read (only the owner of the whole hub sees it).
+board-recover-title = Bu panonun kayıtlı kopyası okunamadı
+board-recover-line = Üzerinde hiçbir şey değiştirilmedi. Saklamak için kayıtlı kopyayı indirin; ardından bu projenin panosunu boş olarak yeniden başlatabilirsiniz.
+board-recover-download = Kayıtlı kopyayı indir
+board-recover-downloading = İndiriliyor…
+board-recover-downloaded = Kayıtlı kopya bu cihazda, doğrulandı.
+board-recover-start = Yeni pano başlat…
+board-recover-starting = Başlatılıyor…
+board-recover-start-first = Önce kayıtlı kopyayı indirin.
+board-recover-changed = Kayıtlı kopya siz indirirken değişti. Yeniden indirin.
+board-recover-broken = İndirilen dosya kayıtlı kopyayla eşleşmedi, bu yüzden saklanmadı. Yeniden deneyin.
+board-recover-started = { $count ->
+    [one] Pano boş başlıyor. Agora eski kayıtlı kopyayı, sizin indirdiğinizi, saklıyor.
+   *[other] Pano boş başlıyor. Agora bu panonun { $count } kayıtlı kopyasını saklıyor; indirdiğiniz de aralarında.
+}
+board-recover-confirm-title = { $project } için yeni bir pano başlatılsın mı?
+board-recover-confirm-body = Pano boş başlar: görevleri ve alınmış dosyaları geri gelmez, makineler ona yeni bir pano olarak katılır. İndirdiğiniz kayıtlı kopya Agora'da da kalır (son üçünü saklar).
+board-recover-cancel = Panoyu olduğu gibi bırak
+board-recover-confirm = Yeni panoyu başlat
+board-recover-mismatch = Kayıtlı kopya artık indirdiğiniz kopya değil. Hiçbir şey değiştirilmedi. Yeniden indirin.
+board-recover-not-needed = Bu pano artık okunabiliyor, kurtarılacak bir şey yok.
+board-recover-forbidden = Bir panoyu yalnızca bu Agora'nın sahibi kurtarabilir.
+board-recover-failed = Olmadı. Yeniden deneyin.
 
 ## Önizlemede öğe seçimi ve geri bildirimi gözden geçirme
 preview-inspect-select = Bir öğe seç

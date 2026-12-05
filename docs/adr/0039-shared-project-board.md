@@ -224,6 +224,15 @@ audited. For the owner of the whole hub it answers `BoardRecoverResult` with `to
 `board.recover.v1`, asks once when it opens a shared project's Board panel, and shows point 6's notice and buttons only for an answer
 with a record.
 
+**Built (t-2319, 2026-12-05).** The store side is `agora_hub::board_recover` (one set-aside row per copy, so no row is bigger than the
+board record it came from; at most 3 per project; the audit params blank an id that would split them). The hub's side is
+`Hub::board_recover_command` (the folded id; the refusal checked and the record read or set aside under the hub lock; every refused
+RESET audited) and the capability in `server::client::client_welcome`. The window's side is `apps/web/src/net/boardRecover.ts` (the
+download is kept only when its length and SHA-256 are the ones the hub named) and `BoardRecoverNotice` at the top of a shared board's
+Tasks tab. "Start a new board…" stays disabled until a checked download in that panel, and RESET sends that download's hash. A
+member, a viewer or a scoped owner sees no notice: STATUS is the owner's alone, so their windows cannot tell a refused board from an
+empty one (point 6's "everyone else sees the first sentence" is not built).
+
 ## Consequences
 - Hub: a board per project in the store, atomic task and lease operations, TTL expiry, a command handler on the node connection.
 - Node: the mesh server routes shared-project tool calls through the uplink (as `MeshPost` does) and renews leases; local-only

@@ -23,6 +23,7 @@ import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
 import { PRIORITIES, priorityKey } from '../net/boardEdit';
 import { BoardEditContext, BoardTaskDialog, taskIsStale } from './BoardTaskDetails';
+import { BoardRecoverNotice, asksRecovery } from './BoardRecover';
 import { BoardTaskNavigation, canOpenTaskContext, type TaskContextAction } from './boardTaskNavigation';
 
 // Each column's mark and hue (the kit's tones): Backlog is a neutral fact, Doing is working blue, Done is finished green. The word and the
@@ -412,6 +413,8 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
           </div>
           {tabs.map(tab => <div key={tab} role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}-tab`} tabIndex={0} hidden={tab !== active}
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
+            {/* ADR-0039 Amendment E: a hub board whose saved copy the hub cannot read; only the owner's window asks. */}
+            {tab === 'tasks' && asksRecovery(board) && <BoardRecoverNotice projectId={board.projectId} project={board.project} />}
             {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }} />}
             {tab === 'team' && tab === active && <ProjectTeam board={board} machines={machines} />}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}

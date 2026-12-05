@@ -44,6 +44,8 @@ import { GALLERY_NOW, PanelGallery } from './components/PanelGallery';
 import { PageFrame } from './pages/PageFrame';
 import { DevicePage } from './pages/DevicePage';
 import { SignInCard } from './pages/SignIn';
+import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecover';
+import type { BoardRecoverApi } from './net/boardRecover';
 
 // The pages live in `pages/`; their old import path stays.
 export { AuditPage } from './pages/AuditPage';
@@ -146,6 +148,16 @@ function FinishedUnseenDemo() {
   );
 }
 
+/** The gallery's board recovery (ADR-0039 Amendment E): STATUS names a refused record, the download gives it, a reset keeps two
+ * copies. Nothing is sent anywhere. */
+const DEMO_RECORD = new TextEncoder().encode('{"next":2,"tasks":[{"id":"t-1","fields":[256]}]}');
+const DEMO_RECORD_SHA = '7d1a54127b222502f5b79b5fb0803061152a44f92b37e23c6527baf665d4da9a';
+const demoRecover: BoardRecoverApi = {
+  status: async () => ({ totalBytes: 2048, sha256: DEMO_RECORD_SHA }),
+  download: async () => ({ kind: 'done', bytes: DEMO_RECORD, sha256: DEMO_RECORD_SHA }),
+  reset: async () => ({ keptCopies: 2, setAsideAtMs: 0 }),
+};
+
 function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => void }) {
   return (
     <section className="theme-panel" data-theme={theme}>
@@ -212,6 +224,11 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       <div data-hub-record-ca className="max-w-[24rem]"><HubRecordCard inline onConfirm={async () => undefined} onLater={() => {}}
         current={{ groupId: '0123456789abcdef0123456789abcdef', epoch: 1, serial: 3, hubName: 'blackview', addresses: ['192.168.1.20:7443'], caFingerprint: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08' }}
         draft={{ groupId: '0123456789abcdef0123456789abcdef', epoch: 2, serial: 1, hubName: 'mac', addresses: ['mac.local:7443'], caFingerprint: '60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752' }} /></div>
+      {/* ADR-0039 Amendment E: a shared board whose saved copy the hub cannot read, as its owner's Board panel shows it. Download
+          saves a demo file; "Start a new board…" opens the confirmation; nothing is sent. */}
+      <div data-board-recover-gallery className="max-w-3xl rounded-m border border-line bg-surface-raised">
+        <BoardRecoverContext.Provider value={demoRecover}><BoardRecoverNotice projectId="github.com/acme/shop" project="shop" /></BoardRecoverContext.Provider>
+      </div>
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

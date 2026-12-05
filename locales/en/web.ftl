@@ -3664,6 +3664,29 @@ board-task-find = Find task
 board-task-id = Task ID
 board-task-by-id = Task { $id }
 board-task-id-invalid = Enter a valid task ID.
+# ADR-0039 Amendment E: the Board panel of a shared board whose saved copy the hub cannot read (only the owner of the whole hub sees it).
+board-recover-title = This board's saved copy could not be read
+board-recover-line = Nothing on it was changed. Download the saved copy to keep it, then you can start this project's board again, empty.
+board-recover-download = Download the saved copy
+board-recover-downloading = Downloading…
+board-recover-downloaded = The saved copy is on this device, checked.
+board-recover-start = Start a new board…
+board-recover-starting = Starting…
+board-recover-start-first = Download the saved copy first.
+board-recover-changed = The saved copy changed while you were downloading it. Download it again.
+board-recover-broken = The download did not match the saved copy, so it was not kept. Try again.
+board-recover-started = { $count ->
+    [one] The board starts empty. Agora keeps the old saved copy, the one you downloaded.
+   *[other] The board starts empty. Agora keeps { $count } saved copies of this board, the one you downloaded among them.
+}
+board-recover-confirm-title = Start a new board for { $project }?
+board-recover-confirm-body = The board starts empty: its tasks and claimed files are not brought back, and machines join it as a new board. The saved copy you downloaded stays on Agora too (it keeps the last three).
+board-recover-cancel = Keep the board as it is
+board-recover-confirm = Start the new board
+board-recover-mismatch = The saved copy is no longer the one you downloaded. Nothing was changed. Download it again.
+board-recover-not-needed = This board can be read now, so there is nothing to recover.
+board-recover-forbidden = Only the owner of this Agora can recover a board.
+board-recover-failed = That did not work. Try again.
 
 ## Preview element selection and reviewed feedback
 preview-inspect-select = Select an element

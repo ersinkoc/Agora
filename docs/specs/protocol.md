@@ -1470,13 +1470,15 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   after checking that signature against its machine's owner devices. Without it the standby stops and keeps its copy, marked "not
   allowed by the hub since …" (a hub restored from an older export, or one that lies, cannot make a standby throw its copy away).
 - **Continued or a snapshot.** The hub continues a copy only when `ReplicaHello` names its group and its epoch and positions not
-  ahead of its own (the log, the audit trail, the audit chain); otherwise `ReplicaWelcome.snapshot`. *ADR-0086 Amendment D, named in
-  the schema and offered by neither side yet (t-2320):* with the capability `hub.replica.head.v1` agreed by both, the hub also continues
+  ahead of its own (the log, the audit trail, the audit chain); otherwise `ReplicaWelcome.snapshot`. *ADR-0086 Amendment D (t-2320):*
+  with the capability `hub.replica.head.v1` agreed by both (a standby and the hub of this build offer it), the hub also continues
   a copy only when `ReplicaHello.last_event_hash` (8) equals the hash of its own event at `after_pos` (SHA-256 over
   `agora-replica-last-event-v1`, a NUL byte, `after_pos` as 8 bytes big-endian, F(producer), `seq` and `at_ms` as 8 bytes big-endian,
   F(the event encoded again with those three set from the log): `agora_hub::replica::last_event_hash`, empty for no event), and
-  `ReplicaEvents.head_pos` (2) carries the hub's last position when it read the page. An older standby sends no hash and an older hub
-  no head; neither changes what the other does. `schema_version` is the version the standby's Agora writes; another than the hub's is
+  `ReplicaEvents.head_pos` (2) carries the hub's last position when it read the page (never below the frame's last position). The
+  standby keeps that head once the frame is committed and marks it as carried on the stream (`head-stream`), so a takeover knows the
+  copy's lag at its last contact. An older standby sends no hash and an older hub no head; neither changes what the other does.
+  `schema_version` is the version the standby's Agora writes; another than the hub's is
   refused (`hub.standby_schema`).
 - **Events.** `ReplicaEvents` carries stored events after the standby's position as `PositionedEvent`s, in order, `pos`,
   `producer_id`, `seq` and `at_ms` as the hub's log holds them (a payload that does not decode is carried as those alone, so the copy
@@ -2814,6 +2816,28 @@ revision to its dispatch reference. The node builds the prompt with earlier note
 A confirmed prompt failure sends back the exact shared claim revision. The node retries failed notifications on reconnect
 while the daemon stays up. A stale release leaves a later assignment alone. The hub binds new dispatch provenance to a digest
 of its own reference. Older provenance remains as stored when a later dispatch reply arrives without a matching digest.
+
+### Recovering one damaged shared board (ADR-0039 Amendment E)
+
+A saved shared board the hub cannot read is refused when restored: the board answers `board.unavailable` and the hub keeps its
+bytes untouched. `board.recover.v1`, offered only to a window of the owner of the whole hub, advertises `BoardRecover`
+(`CommandRequest` 185, result `BoardRecoverResult`, `CommandOk` 83), answered by the hub itself and never sent to a node. A member,
+a viewer or a scoped owner gets `auth.forbidden` before anything else is looked at; a `target_node`, an unspecified or unknown
+`action`, or a `project_id` that is empty, longer than 256 bytes or holds a control character is `protocol.invalid_message`. The id is
+folded (ADR-0115) and only the folded project's saved board is recovered. The command is taken only while that board is refused;
+for a board that reads, or a project with no saved board, it is `board.recover_not_needed` (`project_id`).
+
+- `STATUS` (3): the kept record's `total_bytes` and `sha256` (lowercase hex), no `chunk`. Read only and not audited; the owner's
+  window asks it when it opens a shared project's Board panel, and offers the recovery only for an answer with a record.
+- `EXPORT` (1): at most 512 KiB of the record from `offset` as `chunk`, with the whole record's length and hash, and `next_offset`
+  (0 when the chunk ends it); an `offset` beyond the record is `protocol.invalid_message` (`field` `offset`). The bytes are read as
+  kept and never parsed. The first chunk is audited `BoardRecoverExport[project=…,bytes=…]` with its outcome, and is not given when
+  that row cannot be written.
+- `RESET` (2): only when `expected_sha256` is the kept record's, else `board.recover_mismatch` (`project_id`) and nothing changes. In
+  one store transaction the record is set aside (at most 3 kept per project; the oldest goes), `board.<project>` is removed so the
+  project's next board use starts empty, and `BoardRecoverReset[project=…,sha256=<12 hex digits>]` is written; it answers
+  `kept_copies` and `set_aside_at_ms`, once a standby holds the change (`after_standby`). A refused RESET is audited with its code.
+  The names under which the hub keeps set-aside copies are never sent.
 
 ### Project teams (ADR-0155, slice 1)
 

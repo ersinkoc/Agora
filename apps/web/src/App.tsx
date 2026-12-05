@@ -81,6 +81,8 @@ import { BoardNoticesContext, type BoardNoticesApi } from './components/BoardNot
 import { BoardPickupContext, type BoardPickupApi } from './components/BoardPickup';
 import { BoardEditContext } from './components/BoardTaskDetails';
 import { BOARD_HISTORY_CAPABILITY, boardEditApi } from './net/boardEdit';
+import { BoardRecoverContext } from './components/BoardRecover';
+import { boardRecoverApi } from './net/boardRecover';
 import { markPickup, readPickup, savePickup } from './net/pickup';
 import { ChannelNotices } from './components/TeamChat';
 import { catalogAskFor, setCatalogSource } from './themes/catalog';
@@ -816,6 +818,9 @@ export function App() {
   } : undefined), [api, readPickupFor, boardList, agents, link]);
   const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
     ? boardEditApi(api.command, hubCapabilities, role) : undefined, [api, link, role, hubCapabilities]);
+  // ADR-0039 Amendment E: the hub offers `board.recover.v1` to the owner of the whole hub alone.
+  const boardRecover = useMemo(() => api && link === 'live' && role === 'owner'
+    ? boardRecoverApi(api.command, hubCapabilities) : undefined, [api, link, role, hubCapabilities]);
   // ADR-0155: the Team tab, once the hub speaks `team.v1` (its `Welcome`): it routes a local board's team commands to that board's node
   // only when the node offers it, so the window never reads node capabilities for the team.
   const teamSource = useMemo<TeamSource | undefined>(() => {
@@ -1223,6 +1228,7 @@ export function App() {
     <BoardNoticesContext.Provider value={boardNotices}>
     <BoardPickupContext.Provider value={boardPickup}>
     <BoardEditContext.Provider value={boardEditing}>
+    <BoardRecoverContext.Provider value={boardRecover}>
     <ProjectGitHubContext.Provider value={api ? { command: api.command, live: link === 'live', device } : undefined}>
     <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
@@ -1285,6 +1291,7 @@ export function App() {
     </ChannelNotices.Provider>
     </PublicNames.Provider>
     </ProjectGitHubContext.Provider>
+    </BoardRecoverContext.Provider>
     </BoardEditContext.Provider>
     </BoardPickupContext.Provider>
     </BoardNoticesContext.Provider>
