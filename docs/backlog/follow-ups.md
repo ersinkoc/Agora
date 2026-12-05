@@ -373,6 +373,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   dispatch provenance, owed board notices) can change every 5 s round: up to about 53 KB/s to each standby on a busy hub. Sending only
   the changed keys needs a later schema item (an additive field or a new message meaning "replace only these keys"; today a
   non-append `ReplicaTable` replaces the whole table), with a digest per key prefix.
+- t-2319 E1 (replication, agent-193's review of 34691bd63): a shared board record (`board.<project>`) over about 1 MiB stops the
+  standby settings feed. `settings` is fed whole and split between rows only, so a row past `DEFAULT_MAX_PAYLOAD` makes
+  `Frame::encode_into` refuse the `ReplicaTable` frame every round; nothing bounds a stored board below the frame
+  (`MAX_BOARD_RESULT` bounds tool answers only).
 - ADR-0142 Amendment B (t-948, 49f171137): the hub reads a kept release's files (`releases::read_bounded`) only as regular files of
   their own, checked without following a link before the open and again on the opened handle, but with a plain `open`: a link
   swapped in between the two is followed. That needs write access to the hub's private releases folder, so it is accepted for now
