@@ -1917,6 +1917,53 @@ mod rollup_tests {
         );
     }
 
+    /// K14: an agent that ended (or whose node restarted) between an input's send and its answer changed state meanwhile: an
+    /// "ok" then is its own row, never a count in the minute. `AgentStateChanged` already moves the rollup position; `AgentExited`,
+    /// `AgentInterrupted` and a `NodeOnline` that moves every agent to `Done` must too.
+    #[test]
+    fn an_input_answered_after_its_agent_ended_is_its_own_row() {
+        for end in ["exit", "interrupt", "restart"] {
+            let mut f = Fixture::new(SqliteStore::open_in_memory().unwrap());
+            let sent_before_end = cand(&f, 6);
+            let moved_before = f.hub.state_moved_at("n1/a-1");
+            match end {
+                "exit" => f.feed(Body::AgentExited(v1::AgentExited {
+                    agent_id: "a-1".into(),
+                    exit_code: 0,
+                })),
+                "interrupt" => f.feed(Body::AgentInterrupted(v1::AgentInterrupted {
+                    agent_id: "a-1".into(),
+                    kind: "fixture".into(),
+                    resumable: false,
+                    ..Default::default()
+                })),
+                _ => f.feed(Body::NodeOnline(v1::NodeOnline {
+                    node_id: "n1".into(),
+                    ..Default::default()
+                })),
+            }
+            assert_ne!(
+                f.hub.state_moved_at("n1/a-1"),
+                moved_before,
+                "{end}: an end is a state change the rollup sees"
+            );
+            // (That the end moved the agent to Done is the projection's own contract, covered there.)
+            f.hub
+                .audit_rollup_answered(sent_before_end, Ok(&ok()), 6 * MIN + 6);
+            f.hub.flush_audit_rollup(8 * MIN, false);
+            let rows = Audit::new(f.hub.store()).list(0, None, 20).unwrap();
+            let seen: Vec<(&str, &str)> = rows
+                .iter()
+                .map(|r| (r.action.as_str(), r.outcome.as_str()))
+                .collect();
+            assert_eq!(
+                seen,
+                vec![("TerminalInput", "ok")],
+                "{end}: the answered input is its own row, never a count"
+            );
+        }
+    }
+
     /// K14 (hot path: terminal input): what one input costs the hub's audit before (a `sent` row, then its outcome) and after (the
     /// roll-up check and a count in memory), interleaved on one WAL file, best of 8 rounds of 2000; `threads` clients at once. Run by
     /// hand: `cargo test --release -p agora-hub --lib rollup_tests::input_cost -- --ignored --nocapture`.

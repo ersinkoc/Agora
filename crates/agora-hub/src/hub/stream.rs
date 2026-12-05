@@ -369,19 +369,34 @@ impl Hub {
             (node.to_string(), online)
         });
         // K14: an agent whose state this fact changes (or whose run it starts) has its change's position noted for the audit roll-up.
-        let state_of = match &d.event.body {
+        // Every body that moves an agent to another state is listed: an end the roll-up does not see would count an input answered
+        // after it in the minute, though the agent's state changed meanwhile. One agent per fact, without allocating on this path...
+        let one = match &d.event.body {
             Some(Body::AgentStateChanged(c)) => Some(c.agent_id.as_str()),
             Some(Body::AgentStarted(c)) => Some(c.agent_id.as_str()),
+            Some(Body::AgentInterrupted(c)) => Some(c.agent_id.as_str()),
+            Some(Body::AgentExited(c)) => Some(c.agent_id.as_str()),
             _ => None,
         }
-        .map(|a| crate::projection::qualified(&d.event.producer_id, a))
-        .map(|key| {
+        .map(|a| {
+            let key = crate::projection::qualified(&d.event.producer_id, a);
             let before = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));
             (key, before)
         });
+        // ... except a node's start, which moves every agent it still runs to Done (rare: once per connection of a node).
+        let all: Vec<_> = if matches!(&d.event.body, Some(Body::NodeOnline(_))) {
+            g.view
+                .agents
+                .iter()
+                .filter(|(_, a)| a.node_id == d.event.producer_id)
+                .map(|(key, a)| (key.clone(), Some((a.state, a.started_seq))))
+                .collect()
+        } else {
+            Vec::new()
+        };
         g.view.apply_at(d.pos, &d.event);
         g.task_history.apply(&d.event);
-        if let Some((key, before)) = state_of {
+        for (key, before) in one.into_iter().chain(all) {
             let after = g.view.agents.get(&key).map(|a| (a.state, a.started_seq));
             if after != before {
                 g.state_moved.insert(key, d.pos);
