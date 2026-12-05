@@ -1,0 +1,77 @@
+# 0158. Only an agent's own processes speak on its mesh socket
+Status: Proposed
+Date: 2026-12-05
+
+Proposed 2026-12-05 by agent-113 for card t-2445 (the lead agent-191: "two sessions must never share a mesh identity"). Not to be built
+until accepted: it changes who may speak on the mesh, adds an error code, and cuts off a session that uses another agent's socket.
+
+Builds on ADR-0118 (T80: a state report is taken only from a process inside the agent's own tree), ADR-0083 (a confined agent reaches
+only the sockets it is given) and the mesh transport in [`docs/specs/mesh-tools.md`](../specs/mesh-tools.md).
+
+## Context
+
+Each agent the node starts gets its own owner-only socket, `<node dir>/m/<agent id>.sock`. The spec says: "Whatever connects to a
+socket is that agent as far as the broker is concerned, so the socket path is only given to that agent's process." The path is not
+kept secret in practice, though. It is written in the agent's MCP configuration, and any process of the same user can open the socket.
+
+On 2026-12-05 two Claude Code sessions on blackview spoke as agent-113 for hours. The second was a background fork of agent-113's Agora
+session: `claude --fork-session --resume <agent-113's transcript> --mcp-config ~/.agora/worktrees/.sessions/resume-agent-113/.agora-mcp.json`.
+Claude Code copies the parent's launch flags into a fork. That `--mcp-config` file names `agora mesh stdio --socket
+~/.agora/m/agent-113.sock`, so the fork opened its own connection on agent-113's socket. Its process chain was `agora mesh stdio` ←
+Claude Code ← systemd. It ran no process of Agora's and had no `AGORA_*` variables. Both sessions read the same inbox, the
+lead's assignments reached whichever read first, and leases and task claims were made in one name for two different pieces of work.
+The lead had to address "both agent-113 sessions" by hand.
+
+The node already has the check that tells these two apart. Since T80, a state report on an agent's socket is taken only when the
+process that connected (its peer credentials) is the agent's terminal process or runs below it, within `ANCESTRY_DEPTH` (64)
+parents (`agora_platform::descends_from`, `Supervisor::report_root`). The rest of the mesh does not use it.
+
+## Options
+
+**(a) The node binds each connection on an agent's socket to that agent's process tree (recommended).** When a connection opens,
+the node reads its peer process: `SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS, the pipe's client process on Windows
+(`LocalStream::peer`). The node serves it only when that process is the agent's own process or below it, by the same rule and walk
+as T80. Otherwise the node answers one JSON-RPC error (-32001, data `{"code": "mesh.outside_agent"}`) and closes the connection
+before any line reaches the broker. The connection sends no message, takes no lease, claims no task and never appears in presence.
+The cost is one walk up the parents per connection (at most 64 reads of the process table), never per message: no hot path changes.
+
+**(b) Allow it, but tell.** The node counts the process trees that speak as one agent and, at the second one, sends a notice to the
+agent and the window. Nothing is cut off, so the confusion stays possible, only visible.
+
+**(c) Keep today's rule** and rely on the path being given only to the agent. A fork, a copied config file or a script can still speak
+as any agent of the same user.
+
+## Decision (proposed): option (a)
+
+1. **Who is the agent.** On every connection to `m/<agent>.sock`, before its first line is served, the node requires the peer process
+   to be `Supervisor::report_root(agent)` or below it within `ANCESTRY_DEPTH`. `HookReports::check_inside` becomes one shared check that
+   the reports and the connection both call. A refused connection gets `mesh.outside_agent` and is closed. A peer whose credentials
+   cannot be read is refused too: the node refuses what it cannot place, as T80 does.
+2. **Agents with no process root here are unchanged in this step.** That means adapter and ACP agents (`report_root` is `None`),
+   whose MCP connections come from processes below the adapter process. Rooting them at their adapter process is a follow-up
+   (`docs/backlog/follow-ups.md`), not part of this decision. An agent taken up from the holder after a node restart keeps its root:
+   the node knows the pid of the process it took up.
+3. **The bridge stops on this refusal.** `agora mesh stdio` normally reconnects with backoff when its connection ends (ADR-0075
+   decision 6). On `mesh.outside_agent` it passes the error to its client and stops reconnecting, ending with a non-zero exit, so a
+   refused session gets a clear refusal instead of retrying forever.
+4. **The code.** `ErrorCode::MeshOutsideAgent` = `mesh.outside_agent` is added (append-only), with its row in
+   [`error-codes.md`](../specs/error-codes.md) and its text in `locales/en` and `locales/tr`. It carries no parameters: the refusal
+   says nothing about the agent or its process.
+5. **The spec and the threat model.** mesh-tools.md's sentence becomes "only the agent's own process, or a process below it, speaks
+   as that agent on its socket", and the threat model gets a row: a same-user process, a copied configuration or a forked session
+   speaks as another agent → refused at connect by peer process, except agents with no process root (point 2).
+6. **Tests.** A process outside the agent's tree is refused and never shows in presence; an `agora mesh stdio` started by the fake
+   agent is served; the bridge stops on the refusal. Tests that speak on an agent's socket from the test process itself (in
+   `crates/agora/tests`, `crates/agora-node/tests` and the adapters' tests) connect through a child of the fake agent, or run the
+   agent with no terminal process, so none of them depends on an opening that real nodes do not have.
+
+## Consequences
+
+- A forked or copied Claude Code session, or any other process outside the agent's tree, can no longer speak as that agent. The fork
+  that caused this proposal loses the mesh once its node runs the change. That is the intent: a session that needs the mesh is
+  started by Agora as an agent of its own.
+- An MCP server started through a wrapper that exits before the server connects is reparented and refused, the cost T80 already
+  accepts. Before this is built, each shipped manifest's `[mcp]` launch chain is checked on Linux, macOS and Windows: the server must
+  stay a descendant of the agent's process while it connects.
+- No protocol message changes. The new error code is the only addition to `agora-protocol`.
+- The change touches the mesh and agent identity, so it is a risky change and gets an independent review before it is pushed.
