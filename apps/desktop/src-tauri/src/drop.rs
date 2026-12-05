@@ -63,6 +63,15 @@ pub fn logical_point(x: f64, y: f64, scale: f64, physical: bool) -> (f64, f64) {
     (x / s, y / s)
 }
 
+/// Whether the shell keeps Tauri's native drag-and-drop handler on for the window, on the system `platform` names
+/// (`agora_platform::platform_key`). Off on Windows (t-2849): there WebView2's native handler stops HTML5 drag and drop in the page, so
+/// a pane could not be moved by dragging it (measured on WHITE, 2026-12-05: the page got `dragstart` and `dragend` and nothing between).
+/// A file dropped on the Windows app then reaches the page as an HTML5 drop with no path, so the path paste is off there
+/// (`docs/design/file-drop.md`). On elsewhere, and when the system is not known.
+pub fn native_drop(platform: Option<&str>) -> bool {
+    !platform.is_some_and(|p| p.starts_with("windows-"))
+}
+
 impl<'a> Dropped<'a> {
     pub fn new(
         paths: &'a [PathBuf],
@@ -132,6 +141,22 @@ mod tests {
             std::fs::write(dir.join("link").join("node-id"), id).unwrap();
         }
         dir
+    }
+
+    /// t-2849: the native handler is off on Windows only, and the window's config leaves the choice to the shell (no `dragDropEnabled`
+    /// in `tauri.conf.json`, which would hide the switch in `main.rs`).
+    #[test]
+    fn the_native_drop_handler_is_off_on_windows_only() {
+        assert!(!native_drop(Some("windows-x86_64")));
+        assert!(!native_drop(Some("windows-aarch64")));
+        assert!(native_drop(Some("linux-x86_64")));
+        assert!(native_drop(Some("darwin-aarch64")));
+        assert!(native_drop(None));
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows = conf["app"]["windows"].as_array().unwrap();
+        assert!(!windows.is_empty());
+        assert!(windows.iter().all(|w| w.get("dragDropEnabled").is_none()));
     }
 
     #[test]

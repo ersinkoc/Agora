@@ -894,6 +894,8 @@ fn main() {
                 .and_then(|p| std::fs::read_to_string(p).ok())
                 .and_then(|t| place::read(&t));
             config.visible = false;
+            // t-2849: Tauri's native drop handler stops the page's own drag and drop on Windows (pane moves), so it is off there.
+            config.drag_drop_enabled = drop::native_drop(agora_platform::platform_key().as_deref());
             // t-832: the window goes only to the hub's page through the tunnel and to the shell's own screen; a link opened in a new
             // window goes to the person's browser when it is a web address, and no window is ever made (`nav`). Nothing here logs an
             // address.

@@ -174,9 +174,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
   (the app says previews open in the browser, recommended; the tunnel carries the preview ports; leave it) wait in
   [decisions](decisions.md) ("The desktop app shows no preview").
-- **Dragging in the desktop app** (t-395, 2026-12-04, **win**, then every OS). The shell leaves Tauri's native drag-and-drop handler on
-  (`dragDropEnabled` defaults to true). On Windows that handler is known to stop HTML5 drag and drop in the page, so moving a pane by
-  dragging it (`apps/web/src/layout/Workspace.tsx`) may not work in the Windows app: to be checked there.
+- **Windows file-path drops** (t-2849, 2026-12-05, **decision**). The Windows desktop app turns Tauri's native drag-and-drop handler
+  off, because it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
+  (`docs/design/file-drop.md`). If paths are wanted there, move panes by pointer events (`apps/web/src/layout/Workspace.tsx`, the same
+  drop zones) and turn the handler back on.
   - A file dropped on a terminal or a chat does nothing on any OS (the handler takes it, and nothing listens). What it should do is to
     decide: the terminal may be on another machine, so a local path is not always right.
 - **The hub has no cap across addresses on connections still opening** (t-832 HTTP audit, 2026-12-03). K16 caps each address
