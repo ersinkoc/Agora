@@ -16,7 +16,8 @@ use serde::Deserialize;
 /// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
 /// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
 /// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
-pub const ENGINE_VERSION: u32 = 19;
+/// 20: `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in its flag (ADR-0122 Amendment B, t-2316).
+pub const ENGINE_VERSION: u32 = 20;
 
 /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
 pub const MAX_KIND_BYTES: usize = 64;
@@ -888,6 +889,10 @@ pub enum SkillsLayout {
     ClaudePlugin,
     /// `skills/<name>/<the skill's files>` and nothing else (opencode's `OPENCODE_CONFIG_DIR`, `min_engine` 17).
     SkillsFolder,
+    /// ADR-0122 Amendment B: a plugin in the tool's own plugin cache, `<plugin>/<version>/` holding `.codex-plugin/plugin.json` and
+    /// `skills/<name>/<the skill's files>`, enabled only by the agent's own flag, which names it as `{plugin_id}` (Codex's
+    /// `-c plugins={"<plugin>@<marketplace>"={enabled=true}}`, checked on codex-cli 0.174.0; `min_engine` 20).
+    CodexPluginCache,
 }
 
 /// Folders an agent asks to read or write when confined; `~/` stands for the home folder.
@@ -1184,8 +1189,15 @@ impl Manifest {
             let adapter = self.adapter.is_some() || self.structured.is_some();
             match &sk.env {
                 None => {
+                    // The plugin cache layout names its plugin, never a folder; every other layout names its folder, never a plugin.
+                    let (names, never) = if sk.layout == SkillsLayout::CodexPluginCache {
+                        ("{plugin_id}", "{skills_dir}")
+                    } else {
+                        ("{skills_dir}", "{plugin_id}")
+                    };
                     if adapter
-                        || !sk.flag.iter().any(|a| a.contains("{skills_dir}"))
+                        || !sk.flag.iter().any(|a| a.contains(names))
+                        || sk.flag.iter().any(|a| a.contains(never))
                         || sk.flag.iter().any(|a| a.contains('\0'))
                     {
                         return Err(invalid("skills.flag"));
@@ -1204,6 +1216,9 @@ impl Manifest {
             if (sk.env.is_some() || sk.layout == SkillsLayout::SkillsFolder) && self.min_engine < 17
             {
                 return Err(invalid("skills.env"));
+            }
+            if sk.layout == SkillsLayout::CodexPluginCache && self.min_engine < 20 {
+                return Err(invalid("skills.layout"));
             }
         }
         if self.provider.len() > 32
@@ -2055,6 +2070,62 @@ mod launch_tests {
         ] {
             assert!(Manifest::parse(&with(bad)).is_err(), "{bad}");
         }
+    }
+
+    /// ADR-0122 Amendment B: Codex's plugin cache layout names its plugin (`{plugin_id}`), never a folder, needs engine 20, and its
+    /// flag keeps the braces of an inline TOML table; only the node's own plugin id is put in it.
+    #[test]
+    fn the_codex_plugin_cache_layout_names_its_plugin_from_engine_20() {
+        let at = |engine: u32, tail: &str| {
+            Manifest::parse(
+                &with(tail).replace("min_engine = 2\n", &format!("min_engine = {engine}\n")),
+            )
+        };
+        let codex = "[skills]\nlayout = \"codex_plugin_cache\"\nflag = [\"-c\", \"plugins={\\\"{plugin_id}\\\"={enabled=true}}\"]\n";
+        let sk = at(20, codex).unwrap().skills.unwrap();
+        assert_eq!(sk.layout, SkillsLayout::CodexPluginCache);
+        assert_eq!(
+            crate::inject::plugin_args(&sk, "shared-with-agents-agent-1@agora-shared").unwrap(),
+            [
+                "-c",
+                "plugins={\"shared-with-agents-agent-1@agora-shared\"={enabled=true}}"
+            ]
+        );
+        for id in [
+            "",
+            "no-marketplace",
+            "a@b@c",
+            "x\"=1}@y",
+            "A@b",
+            "a b@c",
+            "@agora-shared",
+            "x@",
+        ] {
+            assert!(crate::inject::plugin_args(&sk, id).is_err(), "{id}");
+        }
+        assert!(
+            at(19, codex).is_err(),
+            "engine 19 does not know the layout's rules"
+        );
+        assert!(
+            at(20, &codex.replace("{plugin_id}", "{skills_dir}")).is_err(),
+            "it names no folder"
+        );
+        assert!(
+            at(20, &codex.replace("codex_plugin_cache", "claude_plugin")).is_err(),
+            "another layout names its folder"
+        );
+        assert!(
+            at(20, &codex.replace("]\n", ", \"{skills_dir}\"]\n")).is_err(),
+            "nor a folder beside its plugin"
+        );
+        let claude =
+            "[skills]\nlayout = \"claude_plugin\"\nflag = [\"--plugin-dir\", \"{skills_dir}\"]\n";
+        assert!(at(20, claude).is_ok());
+        assert!(
+            at(20, &claude.replace("]\n", ", \"{plugin_id}\"]\n")).is_err(),
+            "a folder layout names no plugin"
+        );
     }
 
     /// M8.4: a kind started through an adapter takes its skills through a variable from the closed list, with that variable's layout,

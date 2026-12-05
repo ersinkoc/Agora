@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
 display_name = "Example Agent"  # brand name, not translated
 provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
 version = "2026.11.06.1"        # manifest version
-min_engine = 2                  # 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+min_engine = 2                  # 20 with `[skills] layout = "codex_plugin_cache"` (t-2316), 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
 install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
 
 [process]
@@ -135,6 +135,14 @@ format = "json"                         # only json for now
 # every restart the folder is written again with only the skills still given, so it holds nothing else.
 # layout = "skills_folder"                   # `skills/<name>/<files>` and nothing else
 # env = "OPENCODE_CONFIG_DIR"                # opencode: read as one more configuration folder (probed with opencode-ai 1.19.6)
+# ADR-0122 Amendment B (min_engine 20): a kind whose only loader is its own plugin cache. The folder is `<plugin>/<version>/` there,
+# `<version>` a hash of the skills
+# (`.codex-plugin/plugin.json` with only the plugin's `name`, `version` and `"skills": "./skills/"`, written by the node, then
+# `skills/<name>/<files>`), and `flag` names the plugin as {plugin_id} (`<plugin>@<marketplace>`), never a folder; only that
+# placeholder is replaced, so the flag may hold a TOML table's braces. A skill holding a file the tool reads as metadata or policy
+# (`agents/...`, `SKILL.json`, a dot-file; compared without case) is not given (`share.refused`, `skill_policy_file`).
+# layout = "codex_plugin_cache"
+# flag = ["-c", "plugins={\"{plugin_id}\"={enabled=true}}"]
 
 [hooks]
 # ADR-0118 (optional; older engines ignore it): the agent's hooks report its state through `agora agent report`. A kind with it is

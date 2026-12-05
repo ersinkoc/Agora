@@ -267,6 +267,31 @@ pub fn skills_args(
     spec.flag.iter().map(|a| expand(a, &vars)).collect()
 }
 
+/// ADR-0122 Amendment B: the arguments that enable an agent's own plugin in the tool's plugin cache (`[skills] flag` with
+/// `{plugin_id}`, `layout = "codex_plugin_cache"`). Only that placeholder is replaced, so the flag may hold the braces of an inline TOML
+/// table. The id is the node's own (`<plugin>@<marketplace>`, of `a-z0-9`, `-`, `_`, `.` and one `@`), so it can never close the table.
+pub fn plugin_args(
+    spec: &crate::manifest::SkillsSpec,
+    plugin_id: &str,
+) -> Result<Vec<String>, InjectError> {
+    let ok = !plugin_id.is_empty()
+        && plugin_id.len() <= 128
+        && plugin_id.split_once('@').is_some_and(|(plugin, market)| {
+            !plugin.is_empty() && !market.is_empty() && !market.contains('@')
+        })
+        && plugin_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.@".contains(&b));
+    if !ok {
+        return Err(InjectError::Incomplete);
+    }
+    Ok(spec
+        .flag
+        .iter()
+        .map(|a| a.replace("{plugin_id}", plugin_id))
+        .collect())
+}
+
 /// ADR-0122 (M8.4): the variable that gives an adapter agent the folder of its shared skills (`[skills] env`), when its kind names one.
 /// `None` for a kind on the flag route, and for a folder whose path is not text (a variable set to a mangled path would name another).
 pub fn skills_env(spec: &crate::manifest::SkillsSpec, dir: &Path) -> Option<(String, String)> {

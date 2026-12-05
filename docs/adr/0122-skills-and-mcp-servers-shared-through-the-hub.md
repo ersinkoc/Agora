@@ -272,6 +272,20 @@ Tests: `agora-fake-agent` only, never a real account. A fake Codex that loads a 
 or ignores it (the probe fails). Node tests for the layout, the generated `plugin.json`, the refusal of a policy file, the started-with
 list with and without a reason, removal at each end, cleanup at start and pruning at restart.
 
+**Build status.**
+- Checked on macOS (2026-12-05, codex-cli 0.174.0, a scratch `CODEX_HOME` and `HOME`, no login), as on blackview: with the flag,
+  app-server `skills/list` names `shared-with-agents-agent-1:hello` (`pluginId` `shared-with-agents-agent-1@agora-shared`, scope
+  `user`); without it, nothing; the dotted `-c` form does nothing. Four app-server starts left the cache entry alone and wrote no
+  `config.toml`. `plugin.json` needs only `name` (`version` and `skills` are written anyway); the skills take the namespace of its
+  `name`, so the node writes the folder's own name there. The binary reads a skill's `agents/openai.yaml` (no `SKILL.json` is named).
+- Slice 1 (t-2316, inert): engine 20 `[skills] layout = "codex_plugin_cache"` with `{plugin_id}` in `flag`
+  (`agora_adapters::inject::plugin_args`, which replaces only that placeholder and takes only an id of `a-z0-9-_.` with one `@`);
+  `shared_items::write_skills` writes the plugin's folder with one `<version>/` below it (the first 16 hex digits of a SHA-256 over
+  the skills' names, paths and contents), whose `.codex-plugin/plugin.json` holds the folder's name and that hash alone;
+  `shared_items::skill_policy_ok` refuses a skill with `agents/…`, `SKILL.json` or a dot-file for this layout (`skill_policy_file`,
+  compared without case). No shipped manifest uses it yet. Next: the folder in `CODEX_HOME` with removal, cleanup and pruning; the probe
+  per version; `codex.toml`; then decision 7 (schema).
+
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's
 rule that `-c` means embedded, is a separate change to its manifest, not part of this amendment.)
