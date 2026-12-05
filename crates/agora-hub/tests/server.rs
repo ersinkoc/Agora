@@ -1764,6 +1764,94 @@ async fn a_team_command_goes_to_its_agents_machine_only_once_it_agreed_on_teams(
     );
 }
 
+/// ADR-0155 (t-2125 slice 2b-2b): on a link that agreed on `team.v1` the hub keeps the writer's team: a window gets the writer's
+/// delta as it comes but never its full statement, and a window that subscribes later finds the whole team in its snapshot.
+#[tokio::test]
+async fn a_writers_team_reaches_windows_as_deltas_and_in_the_snapshot_never_as_a_full_statement() {
+    let teams = agora_protocol::handshake::TEAM_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![teams.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[teams]).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let member = |agent: &str, first: u8, role: v1::TeamRole| v1::TeamMember {
+        agent: Some(v1::TeamAgentIdentity {
+            node_id: "n1".into(),
+            agent_id: agent.into(),
+            first_run_id: vec![first; 16],
+        }),
+        role: role as i32,
+        bound_run_id: Vec::new(),
+    };
+    let change = |version: u64, full: bool, upserted: Vec<v1::TeamMember>| {
+        Body::TeamChanged(v1::TeamChanged {
+            project_id: "folder:3f9a2c".into(),
+            local_board_node_id: "n1".into(),
+            team_version: version,
+            upserted,
+            full,
+            ..Default::default()
+        })
+    };
+    for (seq, body) in [
+        (1, online("n1")),
+        (
+            2,
+            change(1, true, vec![member("a", 1, v1::TeamRole::Leader)]),
+        ),
+        (
+            3,
+            change(2, false, vec![member("b", 2, v1::TeamRole::Reviewer)]),
+        ),
+    ] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut delta = None;
+    for _ in 0..8 {
+        let fr = recv(&mut client).await;
+        if fr.kind != kinds::POSITIONED_EVENT {
+            continue;
+        }
+        let ev = v1::PositionedEvent::decode(fr.payload.as_slice())
+            .unwrap()
+            .event
+            .unwrap();
+        if let Some(Body::TeamChanged(c)) = ev.body {
+            assert!(!c.full, "a node's full statement reached a window");
+            delta = Some(c);
+            break;
+        }
+    }
+    let delta = delta.expect("the writer's delta reaches the window");
+    assert_eq!((delta.team_version, delta.upserted.len()), (2, 1));
+    let mut later = dial(addr, Some("good-token")).await;
+    subscribe(&mut later, v1::Subscribe::default().encode_to_vec()).await;
+    let snap = recv(&mut later).await;
+    assert_eq!(snap.kind, kinds::SNAPSHOT);
+    let snap = v1::Snapshot::decode(snap.payload.as_slice()).unwrap();
+    assert_eq!(snap.team.len(), 1);
+    assert_eq!(
+        (
+            snap.team[0].local_board_node_id.as_str(),
+            snap.team[0].team_version,
+            snap.team[0].members.len()
+        ),
+        ("n1", 2, 2)
+    );
+}
+
 /// ADR-0156 slice 1 (t-2809): a quota group reaches a machine that agreed on `usage.quota_routes.v1` and stops at the hub for one that
 /// did not; a project's quota settings are answered by the hub itself (`share` off when none were set), and unsigned ones are refused.
 #[tokio::test]

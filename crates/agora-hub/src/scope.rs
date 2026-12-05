@@ -463,6 +463,13 @@ impl Scope {
                 .filter(|((writer, project), _)| self.projects.contains(&pq(writer, project)))
                 .map(|(key, board)| (key.clone(), board.clone())),
         );
+        // ADR-0155 (t-2125 slice 2b-2b): so does its team.
+        std::sync::Arc::make_mut(&mut out.teams).extend(
+            view.teams
+                .iter()
+                .filter(|((writer, project), _)| self.projects.contains(&pq(writer, project)))
+                .map(|(key, team)| (key.clone(), team.clone())),
+        );
         // ADR-0103: the messages a member would have got live (`admit`): placed by their sender, in a granted project. A recipient's
         // copy and the messages placed in no project stay the owner's.
         out.messages = std::sync::Arc::new(view.messages.cut(|p| self.projects.contains(p)));
@@ -479,6 +486,8 @@ impl Scope {
         let Some(body) = &ev.body else { return false };
         match body {
             Body::LocalTaskBoardChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
+            // ADR-0155 (t-2125 slice 2b-2b): a node-local board's team goes where its board goes.
+            Body::TeamChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
@@ -623,8 +632,6 @@ impl Scope {
             // ADR-0131: the board's pickup facts name a node, an agent and a run; the owner's, as the rest of the board.
             | Body::TaskPickupEligible(_)
             | Body::TaskPickedUp(_) => false,
-            // ADR-0155: the schema ships before the team writer and scoped projection.
-            Body::TeamChanged(_) => false,
             // ADR-0156 slice 1: a machine's plan on its owner's routes; the owner's unscoped windows only until slice 2's project view.
             Body::QuotaRouteObserved(_) => false,
             // ADR-0130 Amendment B: never through the log; the hub hands it to the recipient's own connections only.

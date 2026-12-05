@@ -1010,6 +1010,11 @@ where
     if !owner_window && owner_window_only(&d.event) {
         return Ok(());
     }
+    // ADR-0155 (t-2125 slice 2b-2b): a node's full statement of its team is the hub's to take, never a window's (protocol.md
+    // "Project teams", rule 6): a window holds the team from its snapshot and the writer's deltas.
+    if matches!(&d.event.body, Some(v1::event::Body::TeamChanged(c)) if c.full) {
+        return Ok(());
+    }
     // ADR-0115: a window gets an older node's project id folded, as the snapshot has it.
     let shown = crate::scope::redact_startup(&d.event, owner)
         .or_else(|| crate::projection::fold_event(&d.event));

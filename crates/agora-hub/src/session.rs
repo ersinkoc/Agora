@@ -78,6 +78,9 @@ pub struct NodeSession<S> {
     last_ignored_board_log: Option<std::time::Instant>,
     /// ADR-0156 slice 1 (t-2809): this link agreed on `usage.quota_routes.v1`, so a route reading is kept with its body.
     quota_routes: bool,
+    /// ADR-0155 (t-2125 slice 2b-2b): this link agreed on `team.v1`, so a team change naming this node as its board's writer is kept
+    /// with its body.
+    teams: bool,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -91,6 +94,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             resync_at_ms: None,
             last_ignored_board_log: None,
             quota_routes: false,
+            teams: false,
         }
     }
 
@@ -110,6 +114,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             .capabilities
             .iter()
             .any(|c| c == agora_protocol::handshake::QUOTA_ROUTES_V1);
+        self.teams = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::TEAM_V1);
         self.phase = Phase::Negotiated;
         Ok(welcome)
     }
@@ -182,14 +190,17 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
         // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading on a link that did not agree on `usage.quota_routes.v1`
         // is taken as a blank row, its number used and its body never stored or shown (t-2809: kept whole on a link that agreed).
         // Refusing it would end the node's session, and the node would send it again on every redial: the link would stall for good.
-        // ADR-0155 (t-2125 slice 2a-2): a node's team change is taken the same way until this hub keeps teams (it offers no
-        // `team.v1`).
+        // ADR-0155 (t-2125 slices 2a-2, 2b-2b): so is a node's team change on a link that did not agree on `team.v1`, or one that
+        // does not name this node as its board's writer (a node states only the teams its own board writes) or breaks a rule of the
+        // team (`valid_team_change`), so a statement the hub would refuse never reaches a window.
         // F2452 (t-2866): an agent the hub could not key or read back (an id that is empty, too long, or holds a `/` or a control
         // character; never one a node mints) is taken the same way: its number used, its body never stored or shown.
         let ignored = ignored_board
             || matches!(
                 &ev.body,
-                Some(agora_protocol::v1::event::Body::TeamChanged(_))
+                Some(agora_protocol::v1::event::Body::TeamChanged(change))
+                    if !self.teams
+                        || !crate::projection::teams::valid_team_change(&self.producer, change)
             )
             || matches!(
                 &ev.body,
@@ -1025,6 +1036,65 @@ pub(crate) mod tests {
             assert_eq!(ev.body, None, "seq {}", ev.seq);
         }
         assert_eq!(store.acked("n").unwrap(), 5);
+    }
+
+    /// ADR-0155 (t-2125 slice 2b-2b): on a link that agreed on `team.v1` a team change naming this node as its board's writer is kept
+    /// whole; one naming another writer, or none, is still kept without its body.
+    #[test]
+    fn a_team_change_is_kept_whole_on_a_link_that_agreed_on_teams() {
+        let teams = agora_protocol::handshake::TEAM_V1;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sup = Support {
+            capabilities: vec![teams.into()],
+            ..support()
+        };
+        let mut s = NodeSession::new(&store, "n", &sup);
+        let w = s
+            .hello(
+                &Hello {
+                    capabilities: vec![teams.into()],
+                    ..node_hello()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(w.capabilities, [teams]);
+        s.resume(&Resume::default()).unwrap();
+        s.event(&event("n", 1)).unwrap();
+        for (seq, board) in [(2, "n"), (3, "other"), (4, "")] {
+            assert!(matches!(
+                s.event(&team_change(seq, board)).unwrap(),
+                Ingest::Applied { .. }
+            ));
+        }
+        // A statement that breaks a rule of the team (a member of another machine) is kept without its body too.
+        let mut foreign = Event::decode(team_change(5, "n").as_slice()).unwrap();
+        if let Some(Body::TeamChanged(c)) = foreign.body.as_mut() {
+            c.upserted.push(agora_protocol::v1::TeamMember {
+                agent: Some(agora_protocol::v1::TeamAgentIdentity {
+                    node_id: "other".into(),
+                    agent_id: "a".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                role: agora_protocol::v1::TeamRole::Developer as i32,
+                bound_run_id: Vec::new(),
+            });
+        }
+        assert!(matches!(
+            s.event(&foreign.encode_to_vec()).unwrap(),
+            Ingest::Applied { .. }
+        ));
+        let rows = store.events_after(0, 10).unwrap();
+        let bodies: Vec<bool> = rows[1..5]
+            .iter()
+            .map(|row| {
+                Event::decode(row.payload.as_slice())
+                    .unwrap()
+                    .body
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(bodies, [true, false, false, false]);
     }
 
     #[test]

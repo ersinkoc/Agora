@@ -934,6 +934,96 @@ mod snapshot_budget_tests {
         assert_eq!(first_of(&member, "a1"), Vec::<u8>::new());
     }
 
+    /// ADR-0155 (t-2125 slice 2b-2b): a node-local board's team is in the snapshot of every window that may see that board, and each
+    /// agent's role in it: matched on its first run in the owner's snapshot, on the live run bound to the role in a scoped one (which
+    /// holds no first run); a member of another project gets neither.
+    #[test]
+    fn a_boards_team_and_each_agents_role_are_in_the_snapshots_that_see_the_board() {
+        let mut view = View::default();
+        for (pos, agent, first, run) in [(1, "a", 1u8, 7u8), (2, "b", 2, 8)] {
+            record(
+                &mut view,
+                pos,
+                "n1",
+                Body::AgentStarted(v1::AgentStarted {
+                    node_id: "n1".into(),
+                    agent_id: agent.into(),
+                    project_id: "p".into(),
+                    first_run_id: vec![first; 16],
+                    run_id: vec![run; 16],
+                    ..Default::default()
+                }),
+            );
+        }
+        let member = |agent: &str, first: u8, role: v1::TeamRole, bound: &[u8]| v1::TeamMember {
+            agent: Some(v1::TeamAgentIdentity {
+                node_id: "n1".into(),
+                agent_id: agent.into(),
+                first_run_id: vec![first; 16],
+            }),
+            role: role as i32,
+            bound_run_id: bound.to_vec(),
+        };
+        record(
+            &mut view,
+            3,
+            "n1",
+            Body::TeamChanged(v1::TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: "n1".into(),
+                team_version: 4,
+                upserted: vec![
+                    member("a", 1, v1::TeamRole::Leader, &[7; 16]),
+                    member("b", 2, v1::TeamRole::Reviewer, &[]),
+                ],
+                full: true,
+                ..Default::default()
+            }),
+        );
+        let roles = |snap: &v1::Snapshot| {
+            let mut r: Vec<(String, i32)> = snap
+                .agents
+                .iter()
+                .map(|a| (a.agent_id.clone(), a.team_role))
+                .collect();
+            r.sort();
+            r
+        };
+        let owner = snapshot_of(&view, SNAPSHOT_POS);
+        assert_eq!(owner.team.len(), 1);
+        assert_eq!(
+            (
+                owner.team[0].project_id.as_str(),
+                owner.team[0].local_board_node_id.as_str(),
+                owner.team[0].team_version
+            ),
+            ("p", "n1", 4)
+        );
+        assert_eq!(owner.team[0].members.len(), 2);
+        assert_eq!(
+            roles(&owner),
+            [
+                ("n1/a".to_string(), v1::TeamRole::Leader as i32),
+                ("n1/b".to_string(), v1::TeamRole::Reviewer as i32)
+            ]
+        );
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let scoped = snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS);
+        assert_eq!(scoped.team.len(), 1);
+        assert_eq!(
+            roles(&scoped),
+            [
+                ("n1/a".to_string(), v1::TeamRole::Leader as i32),
+                ("n1/b".to_string(), v1::TeamRole::Unspecified as i32)
+            ],
+            "without a first run only a bound live run names a member"
+        );
+        let other = Scope::from_view(["n1/q".into()].into(), &view);
+        assert!(snapshot_of(&other.filter_view(&view), SNAPSHOT_POS)
+            .team
+            .is_empty());
+    }
+
     #[test]
     fn ledger_identity_stays_off_window_events() {
         let started = v1::Event {

@@ -261,7 +261,13 @@ fn fitted_window_snapshot(
     let view: &View = &shown;
     let mut snapshot = v1::Snapshot {
         local_review_boards: Vec::new(),
-        team: Vec::new(),
+        // ADR-0155 (t-2125 slice 2b-2b): each node-local board's team the window may see (a scoped window's view holds only its
+        // projects' teams: `Scope::filter_view`).
+        team: view
+            .teams
+            .iter()
+            .map(|((writer, project), team)| team.wire(writer, project))
+            .collect(),
         // ADR-0086 step 2: the owner's only (a member's or scoped window's cut never holds it: `Scope::filter_view`).
         hub_record: if owner { view.hub_record.clone() } else { None },
         // t-606: the pending sign-ins, the owner's only (signing an agent in acts for the machine's account).
@@ -391,7 +397,23 @@ fn fitted_window_snapshot(
                 reported: a.reported,
                 session_id: a.session_id.clone(),
                 running: a.running,
-                team_role: v1::TeamRole::Unspecified as i32,
+                // ADR-0155 (field 60): its role in its project's team, matched on its first run (the owner's view) or else the
+                // live run bound to the role; unspecified without one, or where the window does not see that team.
+                team_role: view
+                    .teams
+                    .get(&(
+                        a.node_id.clone(),
+                        agora_core::fold_project_id(&a.project_id).into_owned(),
+                    ))
+                    .and_then(|team| {
+                        team.member_of(
+                            &a.node_id,
+                            id.split_once('/').map_or(id.as_str(), |(_, agent)| agent),
+                            a.first_run,
+                            a.run_id.filter(|_| a.running),
+                        )
+                    })
+                    .unwrap_or(v1::TeamRole::Unspecified as i32),
                 // ADR-0155 (field 61): the identity a team names, the owner's only (a scoped window's view never holds it:
                 // `Scope::filter_view`).
                 first_run_id: if owner {

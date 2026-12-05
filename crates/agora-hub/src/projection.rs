@@ -24,6 +24,7 @@ use crate::store::{EventStore, StoreError};
 
 mod local_boards;
 mod process_runs;
+pub(crate) mod teams;
 pub(crate) use local_boards::valid_local_board_change;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,6 +351,9 @@ pub struct View {
     pub(crate) legacy_shadowed: Arc<BTreeMap<String, Vec<TaskView>>>,
     /// Node-local rows keyed by (authenticated writer, project), then by task ID.
     pub(crate) local_boards: Arc<BTreeMap<(String, String), Arc<local_boards::LocalBoardView>>>,
+    /// ADR-0155 (t-2125 slice 2b-2b): each node-local board's team keyed by (authenticated writer, folded project), as its writer
+    /// stated it (`teams::apply`).
+    pub(crate) teams: Arc<BTreeMap<(String, String), Arc<teams::TeamView>>>,
     pub(crate) github: Arc<BTreeMap<(String, String), agora_protocol::v1::GitHubStateReported>>,
     pub(crate) github_deliveries:
         Arc<BTreeMap<(String, String), Arc<crate::github::DeliveryHistory>>>,
@@ -1856,6 +1860,8 @@ impl View {
             }
             Body::TaskFieldsChanged(_) => {}
             Body::LocalTaskBoardChanged(change) => local_boards::apply(self, producer, change, pos),
+            // ADR-0155 (t-2125 slice 2b-2b): the session keeps a node's statement whole only from a link that agreed `team.v1`.
+            Body::TeamChanged(change) => teams::apply(self, producer, change),
             // ADR-0142: the outcome of an install; the view keeps nothing of it yet (t-397 step 2).
             Body::AgentInstallFinished(_) => {}
             // t-606: the view keeps the pending sign-ins from the hub step on; nothing yet.
@@ -1990,8 +1996,6 @@ impl View {
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
             | Body::PreviewChanged(_)
-            // ADR-0155: schema only until the team writer is available.
-            | Body::TeamChanged(_)
             // ADR-0156 slice 1: the session stores a node's route reading blank until the hub keeps route rows.
             | Body::QuotaRouteObserved(_)
             | Body::AgentStartRefused(_) => {}

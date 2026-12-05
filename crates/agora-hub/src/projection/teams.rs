@@ -1,0 +1,332 @@
+//! ADR-0155 (t-2125 slice 2b-2b): the hub's copy of each node-local board's team, from its writer's `TeamChanged` statements.
+//!
+//! The session keeps a node's `TeamChanged` with its body only on a link that agreed `team.v1` and only when it names that node as the
+//! board's writer; this projection then takes it by the rules of `docs/specs/protocol.md` "Project teams": a full statement replaces
+//! the copy at its version (the version held too; a lower one is dropped), a delta applies only at the held version + 1 (any other is
+//! dropped, and the writer's next full statement repairs the copy). A statement that breaks a rule of the team (a member of another
+//! machine, a malformed identity, two leaders, more members than a team holds) is dropped whole.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use agora_protocol::v1::{ProjectTeam, TeamAgentIdentity, TeamChanged, TeamMember, TeamRole};
+
+use super::View;
+
+/// The most members one team holds (the writer's own cap, `agora_mesh::broker::team::MAX_MEMBERS`).
+pub(crate) const MAX_MEMBERS: usize = 256;
+
+/// One member's identity as the hub keys it: (node, agent, first run).
+type Identity = (String, String, [u8; 16]);
+
+/// One member's role (a `TeamRole` other than unspecified) and the run bound to it, if any.
+type Row = (i32, Option<[u8; 16]>);
+
+/// A node-local board's team as its writer last stated it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct TeamView {
+    pub version: u64,
+    /// Each member's role (a `TeamRole` other than unspecified) and the run bound to it, if any.
+    pub members: BTreeMap<Identity, Row>,
+}
+
+impl TeamView {
+    /// The member `agent` of `node` is: matched on its first run when known, else on the live run bound to it.
+    pub(crate) fn member_of(
+        &self,
+        node: &str,
+        agent: &str,
+        first_run: Option<[u8; 16]>,
+        run: Option<[u8; 16]>,
+    ) -> Option<i32> {
+        match first_run {
+            Some(first) => self
+                .members
+                .get(&(node.to_string(), agent.to_string(), first))
+                .map(|(role, _)| *role),
+            None => {
+                let run = run?;
+                self.members
+                    .iter()
+                    .find(|((n, a, _), (_, bound))| n == node && a == agent && *bound == Some(run))
+                    .map(|(_, (role, _))| *role)
+            }
+        }
+    }
+
+    /// The team as the protocol carries it (`Snapshot.team`).
+    pub(crate) fn wire(&self, writer: &str, project: &str) -> ProjectTeam {
+        ProjectTeam {
+            project_id: project.to_string(),
+            local_board_node_id: writer.to_string(),
+            team_version: self.version,
+            members: self
+                .members
+                .iter()
+                .map(|((node, agent, first), (role, bound))| TeamMember {
+                    agent: Some(TeamAgentIdentity {
+                        node_id: node.clone(),
+                        agent_id: agent.clone(),
+                        first_run_id: first.to_vec(),
+                    }),
+                    role: *role,
+                    bound_run_id: bound.map(|r| r.to_vec()).unwrap_or_default(),
+                })
+                .collect(),
+        }
+    }
+}
+
+fn identity(writer: &str, wire: Option<&TeamAgentIdentity>) -> Option<Identity> {
+    let wire = wire?;
+    let first: [u8; 16] = wire.first_run_id.as_slice().try_into().ok()?;
+    (wire.node_id == writer && super::plain_agent_id(&wire.agent_id))
+        .then(|| (wire.node_id.clone(), wire.agent_id.clone(), first))
+}
+
+fn member(writer: &str, wire: &TeamMember) -> Option<(Identity, Row)> {
+    let identity = identity(writer, wire.agent.as_ref())?;
+    let role = TeamRole::try_from(wire.role).ok()?;
+    if role == TeamRole::Unspecified {
+        return None;
+    }
+    let bound = match wire.bound_run_id.len() {
+        0 => None,
+        _ => Some(wire.bound_run_id.as_slice().try_into().ok()?),
+    };
+    Some((identity, (wire.role, bound)))
+}
+
+/// The rules a statement keeps whatever team the hub holds (agora-ac's F1 on 2b-2b): the session keeps a statement whole only when it
+/// keeps them, so one that breaks them never reaches a window or a standby. Two leaders after a delta depends on the held team and is
+/// [`next`]'s to refuse.
+pub(crate) fn valid_team_change(writer: &str, change: &TeamChanged) -> bool {
+    change.local_board_node_id == writer
+        && !change.project_id.is_empty()
+        && change.team_version > 0
+        && change.upserted.len() <= MAX_MEMBERS
+        && change.removed.len() <= MAX_MEMBERS
+        && (!change.full || change.removed.is_empty())
+        && change.upserted.iter().all(|m| member(writer, m).is_some())
+        && change
+            .removed
+            .iter()
+            .all(|i| identity(writer, Some(i)).is_some())
+        && change
+            .upserted
+            .iter()
+            .filter(|m| m.role == TeamRole::Leader as i32)
+            .count()
+            <= 1
+}
+
+/// `change` applied to `held` by the rules above, or `None` when it is dropped.
+fn next(writer: &str, held: Option<&TeamView>, change: &TeamChanged) -> Option<TeamView> {
+    let held_version = held.map_or(0, |t| t.version);
+    if change.team_version == 0 || change.upserted.len() > MAX_MEMBERS {
+        return None;
+    }
+    let mut team = if change.full {
+        if change.team_version < held_version || !change.removed.is_empty() {
+            return None;
+        }
+        TeamView::default()
+    } else {
+        if change.team_version != held_version.checked_add(1)? {
+            return None;
+        }
+        held.cloned().unwrap_or_default()
+    };
+    for removed in &change.removed {
+        team.members.remove(&identity(writer, Some(removed))?);
+    }
+    for upserted in &change.upserted {
+        let (identity, row) = member(writer, upserted)?;
+        team.members.insert(identity, row);
+    }
+    let leaders = team
+        .members
+        .values()
+        .filter(|(role, _)| *role == TeamRole::Leader as i32)
+        .count();
+    if leaders > 1 || team.members.len() > MAX_MEMBERS {
+        return None;
+    }
+    team.version = change.team_version;
+    Some(team)
+}
+
+/// Takes `change` from `writer` (the session checked that it names its producer as the writer) into the view's teams.
+pub(super) fn apply(view: &mut View, writer: &str, change: &TeamChanged) {
+    if change.local_board_node_id != writer || change.project_id.is_empty() {
+        return;
+    }
+    let project = agora_core::fold_project_id(&change.project_id).into_owned();
+    let key = (writer.to_string(), project);
+    let held = view.teams.get(&key).map(Arc::as_ref);
+    if let Some(team) = next(writer, held, change) {
+        Arc::make_mut(&mut view.teams).insert(key, Arc::new(team));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    fn who(node: &str, agent: &str, first: u8) -> TeamAgentIdentity {
+        TeamAgentIdentity {
+            node_id: node.into(),
+            agent_id: agent.into(),
+            first_run_id: vec![first; 16],
+        }
+    }
+
+    fn row(node: &str, agent: &str, first: u8, role: TeamRole, bound: &[u8]) -> TeamMember {
+        TeamMember {
+            agent: Some(who(node, agent, first)),
+            role: role as i32,
+            bound_run_id: bound.to_vec(),
+        }
+    }
+
+    fn change(
+        version: u64,
+        full: bool,
+        upserted: Vec<TeamMember>,
+        removed: Vec<TeamAgentIdentity>,
+    ) -> TeamChanged {
+        TeamChanged {
+            project_id: "p".into(),
+            local_board_node_id: "n1".into(),
+            team_version: version,
+            upserted,
+            removed,
+            full,
+            ..Default::default()
+        }
+    }
+
+    fn team(view: &View) -> Option<(u64, Vec<String>)> {
+        view.teams
+            .get(&("n1".to_string(), "p".to_string()))
+            .map(|t| {
+                (
+                    t.version,
+                    t.members
+                        .keys()
+                        .map(|(_, agent, _)| agent.clone())
+                        .collect(),
+                )
+            })
+    }
+
+    /// Deltas apply only at the next version; a full statement replaces the copy at its version or a later one, never an earlier.
+    #[test]
+    fn deltas_apply_at_the_next_version_and_a_full_statement_replaces() {
+        let mut v = View::default();
+        let lead = row("n1", "a", 1, TeamRole::Leader, &[7; 16]);
+        let dev = row("n1", "b", 2, TeamRole::Developer, &[]);
+        apply(&mut v, "n1", &change(2, false, vec![lead.clone()], vec![]));
+        assert_eq!(team(&v), None, "a first delta must be version 1");
+        apply(&mut v, "n1", &change(1, false, vec![lead.clone()], vec![]));
+        apply(&mut v, "n1", &change(2, false, vec![dev.clone()], vec![]));
+        assert_eq!(team(&v), Some((2, vec!["a".into(), "b".into()])));
+        apply(
+            &mut v,
+            "n1",
+            &change(4, false, vec![], vec![who("n1", "a", 1)]),
+        );
+        assert_eq!(
+            team(&v),
+            Some((2, vec!["a".into(), "b".into()])),
+            "a skipped version"
+        );
+        // The writer's full statement repairs it, at a later version or the same one (another history after a takeover).
+        apply(&mut v, "n1", &change(4, true, vec![dev.clone()], vec![]));
+        assert_eq!(team(&v), Some((4, vec!["b".into()])));
+        apply(
+            &mut v,
+            "n1",
+            &change(4, true, vec![lead.clone(), dev.clone()], vec![]),
+        );
+        assert_eq!(team(&v), Some((4, vec!["a".into(), "b".into()])));
+        apply(&mut v, "n1", &change(3, true, vec![dev.clone()], vec![]));
+        assert_eq!(team(&v).unwrap().0, 4, "an older full statement");
+        apply(
+            &mut v,
+            "n1",
+            &change(5, false, vec![], vec![who("n1", "a", 1)]),
+        );
+        assert_eq!(team(&v), Some((5, vec!["b".into()])));
+        let t = v.teams.get(&("n1".to_string(), "p".to_string())).unwrap();
+        assert_eq!(
+            t.member_of("n1", "b", Some([2; 16]), None),
+            Some(TeamRole::Developer as i32)
+        );
+        assert_eq!(
+            t.member_of("n1", "b", Some([3; 16]), None),
+            None,
+            "another agent under the id"
+        );
+        assert_eq!(t.wire("n1", "p").members.len(), 1);
+    }
+
+    /// A statement that breaks a rule of the team is dropped whole (and the session does not keep it: `valid_team_change`); one naming
+    /// another writer is not taken.
+    #[test]
+    fn a_statement_that_breaks_the_teams_rules_is_dropped_whole() {
+        let mut v = View::default();
+        let lead = |agent: &str, first: u8| row("n1", agent, first, TeamRole::Leader, &[]);
+        for bad in [
+            change(
+                1,
+                false,
+                vec![row("n2", "a", 1, TeamRole::Developer, &[])],
+                vec![],
+            ),
+            change(
+                1,
+                false,
+                vec![row("n1", "a", 1, TeamRole::Unspecified, &[])],
+                vec![],
+            ),
+            change(
+                1,
+                false,
+                vec![row("n1", "a", 1, TeamRole::Developer, &[1; 15])],
+                vec![],
+            ),
+            change(
+                1,
+                false,
+                vec![row("n1", "a/b", 1, TeamRole::Developer, &[])],
+                vec![],
+            ),
+            change(1, false, vec![lead("a", 1), lead("b", 2)], vec![]),
+            change(1, true, vec![lead("a", 1)], vec![who("n1", "b", 2)]),
+            change(0, true, vec![lead("a", 1)], vec![]),
+            TeamChanged {
+                local_board_node_id: "n2".into(),
+                ..change(1, true, vec![lead("a", 1)], vec![])
+            },
+        ] {
+            assert!(!valid_team_change("n1", &bad), "{bad:?}");
+            apply(&mut v, "n1", &bad);
+            assert_eq!(team(&v), None, "{bad:?}");
+        }
+        let many = (0..=MAX_MEMBERS)
+            .map(|i| row("n1", &format!("a{i}"), 1, TeamRole::Developer, &[]))
+            .collect();
+        let many = change(1, true, many, vec![]);
+        assert!(!valid_team_change("n1", &many));
+        apply(&mut v, "n1", &many);
+        assert_eq!(team(&v), None, "more members than a team holds");
+        // Two leaders after a delta depend on the held team: a statement the session keeps, the projection drops.
+        apply(&mut v, "n1", &change(1, false, vec![lead("a", 1)], vec![]));
+        let second = change(2, false, vec![lead("b", 2)], vec![]);
+        assert!(valid_team_change("n1", &second));
+        apply(&mut v, "n1", &second);
+        assert_eq!(team(&v), Some((1, vec!["a".into()])));
+    }
+}

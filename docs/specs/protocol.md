@@ -2937,7 +2937,16 @@ team at `team_version` and `removed` is empty. A `TeamChanged` without it stays 
    version gap waits for `Snapshot.team`.
 7. A full statement holds at most the team member cap (256 members), about 142 KiB at the worst, under the 1 MiB frame payload.
 
-Until the hub keeps teams (slice 2b) it keeps every node `TeamChanged` without its body (rule 3), and nodes record none.
+The hub keeps each node-local board's team from its writer's statements on a link that agreed `team.v1` (t-2125 slice 2b-2b):
+the copy fills `Snapshot.team` for every window that may see that board (a scoped window: its projects' boards) and
+`AgentSnapshot.team_role`, matched on the agent's first run in the owner's snapshot and otherwise on the live run bound to the role.
+A window gets the writer's deltas as they come; a node's full statement is the hub's alone (rule 6), so a window that saw a version
+gap keeps the team stale until its next snapshot. The hub keeps a statement only when it keeps the rules that need no held team
+(an identity of the writer's machine, a 16-byte first run, a known role, a bound run of 0 or 16 bytes, at most 256 members, no
+removals in a full statement, at most one leader among the members it names); one that breaks them is kept without its body and
+reaches no window. A delta that would leave two leaders depends on the team held: the hub drops it, and a window drops it too and
+marks that team stale. The hub offers `team.v1` from slice 2b-3; until then every node `TeamChanged` is
+kept without its body.
 `AgentSnapshot.team_role` (60) is unspecified for an agent without a role or when the window lacks access to that agent's project team.
 
 `AgentStarted.first_run_id` (40) is the node ledger's proven immutable 16-byte first run. It is empty when unproven, including
