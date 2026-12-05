@@ -190,6 +190,7 @@ mod panelcmd;
 mod plugincmd;
 mod pluginkit;
 mod pricefeed;
+mod quotacmd;
 mod releasescmd;
 mod remotecmd;
 mod reportcmd;
