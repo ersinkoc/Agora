@@ -267,16 +267,32 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
 }
 
 /// F2418: whether `row`, the event the hub holds at this producer's number, is the node's resent event `raw` as the hub stored it.
-/// Asked only when the number is held already. The hub rewrites three kinds before storing: a local board row it refuses is kept with
-/// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends), a
-/// route reading (ADR-0156 slice 1) is always kept blank, and a
-/// plan-limit reading is cut to the hub's clock then (`bound_quota_time`): the row's own cut is applied, never the clock's now, and
-/// only a cut, which moves the time back. Everything else must be byte-exact. A blanked row matches any board change at the same
+/// Asked only when the number is held already. The hub rewrites some events before storing: a local board row it refuses is kept with
+/// its body blanked (a pure function of the event; only whether it applies depends on the view, which can change between sends); an arm
+/// gated by a capability (`gated_events::GATED`) is kept blank on a link that did not agree on it (t-2872); and a plan-limit or route
+/// reading is cut to the hub's clock then (`bound_quota_time`): the row's own cut is applied, never the clock's now, and only a cut,
+/// which moves the time back. Everything else must be byte-exact. A blanked row matches any board change at the same
 /// producer, number and time, since its body is gone. That is accepted: the stored row shows nothing either way, and a refused change
 /// was never to be shown.
 fn same_resend(row: &[u8], raw: &[u8]) -> bool {
     use agora_protocol::v1::event::Body;
     if row == raw {
+        return true;
+    }
+    // t-2872 (t-2547 hardening): an arm gated by a capability (`agora_protocol::gated_events::GATED`) is kept blank on a link that did
+    // not agree on it, and a node of t-2547 strips it on such a link itself. A held blank row and a resend of that arm, or a held arm and
+    // a blank resend, at the same producer, number and time, are the same event; decided from the table, so an arm added to it later is
+    // covered too.
+    let blank = |bytes: &[u8]| {
+        Event::decode(bytes).ok().map(|mut e| {
+            e.body = None;
+            e.encode_to_vec()
+        })
+    };
+    let gated = |bytes: &[u8]| agora_protocol::gated_events::needed_capability(bytes).is_some();
+    if (gated(raw) && blank(raw).as_deref() == Some(row))
+        || (gated(row) && blank(row).as_deref() == Some(raw))
+    {
         return true;
     }
     let Ok(mut ev) = Event::decode(raw) else {
@@ -287,23 +303,21 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
             ev.body = None;
             ev.encode_to_vec() == row
         }
-        // A route reading the hub kept blank (a link that did not agree), or kept with its time bounded (t-2809).
-        Some(Body::QuotaRouteObserved(sent)) => match Event::decode(row) {
-            Ok(Event {
+        // A route reading the hub kept with its time bounded (t-2809); one it kept blank is decided above.
+        Some(Body::QuotaRouteObserved(sent)) => {
+            let Ok(Event {
                 body: Some(Body::QuotaRouteObserved(held)),
                 ..
-            }) => {
-                if held.observed_at_ms >= sent.observed_at_ms {
-                    return false;
-                }
-                sent.observed_at_ms = held.observed_at_ms;
-                ev.encode_to_vec() == row
+            }) = Event::decode(row)
+            else {
+                return false;
+            };
+            if held.observed_at_ms >= sent.observed_at_ms {
+                return false;
             }
-            _ => {
-                ev.body = None;
-                ev.encode_to_vec() == row
-            }
-        },
+            sent.observed_at_ms = held.observed_at_ms;
+            ev.encode_to_vec() == row
+        }
         Some(Body::AgentQuotaObserved(sent)) => {
             let Ok(Event {
                 body: Some(Body::AgentQuotaObserved(held)),
@@ -882,6 +896,74 @@ pub(crate) mod tests {
         plain.event(&route_row(2)).unwrap();
         let blank = Event::decode(other.events_after(1, 1).unwrap()[0].payload.as_slice()).unwrap();
         assert!(blank.body.is_none());
+    }
+
+    /// t-2872: for every arm in `gated_events::GATED`, a held blank row and a resend with the body (and the reverse) at the same
+    /// producer, number and time are one event; another number or time is not, and an ungated arm stays byte-exact.
+    #[test]
+    fn a_blanked_gated_arm_and_its_resend_are_one_event_for_every_gated_arm() {
+        use agora_protocol::v1::{
+            AgentUnreadChanged, NodeResources, QuotaRouteObserved, TeamChanged,
+        };
+        let at = |seq: u64, at_ms: u64, body: Option<Body>| {
+            Event {
+                producer_id: "n".into(),
+                seq,
+                at_ms,
+                body,
+            }
+            .encode_to_vec()
+        };
+        let arms = [
+            Body::AgentUnreadChanged(AgentUnreadChanged {
+                agent_id: "agent-3".into(),
+                count: 2,
+                oldest_at_ms: 5,
+            }),
+            Body::TeamChanged(TeamChanged {
+                project_id: "p".into(),
+                team_version: 1,
+                ..Default::default()
+            }),
+            Body::QuotaRouteObserved(QuotaRouteObserved {
+                route: "team-max".into(),
+                kind: "claude-code".into(),
+                ..Default::default()
+            }),
+        ];
+        assert_eq!(arms.len(), agora_protocol::gated_events::GATED.len());
+        for body in arms {
+            let whole = at(7, 100, Some(body.clone()));
+            let blank = at(7, 100, None);
+            assert!(
+                same_resend(&blank, &whole),
+                "held blank, resent whole: {body:?}"
+            );
+            assert!(
+                same_resend(&whole, &blank),
+                "held whole, resent blank: {body:?}"
+            );
+            assert!(
+                !same_resend(&at(8, 100, None), &whole),
+                "another number: {body:?}"
+            );
+            assert!(
+                !same_resend(&at(7, 101, None), &whole),
+                "another time: {body:?}"
+            );
+        }
+        // An ungated arm is never matched with a blank row.
+        let resources = at(
+            7,
+            100,
+            Some(Body::NodeResources(NodeResources {
+                node_id: "n".into(),
+                agents_running: 1,
+                ..Default::default()
+            })),
+        );
+        assert!(!same_resend(&at(7, 100, None), &resources));
+        assert!(!same_resend(&resources, &at(7, 100, None)));
     }
 
     #[test]

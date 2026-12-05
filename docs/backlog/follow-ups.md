@@ -33,10 +33,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   side (a lost head with a newer committed position would understate the lag), but on a busy stream it may cap the standby's
   throughput. Measure frames/s with and without it in the takeover drill; if it costs, keep the head in the copy's database, in the
   same transaction as the events.
-- **t-2547 hardening: `same_resend` keyed off the gated arms** (agent-192, 2026-12-05): the hub's `same_resend` (session.rs) treats a
-  held bodyless row and a resend of the same producer/seq/at_ms whose body is an arm in `agora_protocol::gated_events::GATED` (and the
-  reverse) as the same event, keyed off GATED rather than a hand list. Today no resend crosses links (each link resumes from the
-  hub's own acked + 1), so this is insurance, with a test per gated arm.
 - **The node's fork-path spawns hold its descriptors for milliseconds** (agent-86, 2026-12-04, measured on blackview at the live node's
   size: 120 MB resident, 35 threads). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
   locks and files open for writing included, until it execs: about 6.5 ms median, 13 to 14 ms p99, up to about 20 ms, against 0.3 ms
