@@ -268,7 +268,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
   machine; ADR-0118 step 6). On Windows no hooks are given, for any agent, confined or not, until a check of how each tool runs a hook
   command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Not checked for Codex: a run with a login on
-  macOS, `PostToolUse` with a login, and Windows.
+  macOS, `PostToolUse` with a login, and Windows. Codex ignores an unknown hook event name without an error, so recheck the six names
+  in `codex.toml` against a login run when Codex changes its hooks.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
