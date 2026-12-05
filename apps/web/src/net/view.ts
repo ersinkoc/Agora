@@ -149,6 +149,16 @@ export interface AgentV {
   // ADR-0155: the run of its first start in its node's ledger (hex; the owner's window only), and the role the hub's snapshot named.
   firstRunId?: string;
   teamRole?: TeamRoleName;
+  // ADR-0147 Amendment A: how many Team chat items wait unread for it and since when (the node's clock, never later than this
+  // window's), while it runs; a count only, never who sent them or what they say.
+  unread?: { count: number; sinceMs: number };
+}
+
+/** ADR-0147 Amendment A: an unread count as the node said it, its time never later than this window's clock (a node's clock that
+ *  runs ahead shows a time in the future as now); none at 0. */
+export function unreadOf(count: number | null | undefined, sinceMs: Num, now: number): AgentV['unread'] {
+  const c = Math.max(0, Math.floor(count ?? 0));
+  return c > 0 ? { count: c, sinceMs: Math.min(num(sinceMs), now) } : undefined;
 }
 
 // ADR-0123: the model an agent runs on and its reasoning effort, one way for every kind (as the hub's snapshot works them out): the
@@ -432,6 +442,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.sharedItems?.length ? { sharedItems: sharedItemsOfStart(a.sharedItems) } : {}),
       ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
       ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
+      ...(a.running && unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) ? { unread: unreadOf(a.unreadMessages, a.unreadSinceMs, Date.now()) } : {}),
     });
     const modes = optionsOf(a.modes, true), models = optionsOf(a.models, false);
     const reported = a.costMicros !== undefined && a.costMicros !== null && !!a.currency;
@@ -603,7 +614,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       const b = e.nodeOnline;
       // The node's process started: what it ran before is gone, and its waiting approvals are lost.
       // F1421: an ended agent can be asked nothing; its settings and commands go, as after `agentExited` (a later snapshot has none).
-      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
+      for (const a of v.agents.values()) if (a.nodeId === b.nodeId && a.running) { a.running = false; a.runId = undefined; a.state = 4 /* done */; a.alwaysAllowed = undefined; a.runsInside = undefined; a.unread = undefined; if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; }
       for (const k of [...v.approvals.keys()]) if (k.startsWith(`${b.nodeId}/`)) v.approvals.delete(k);
       // t-606: its pending sign-ins lived in that process only.
       for (const k of [...(v.signIns?.keys() ?? [])]) if (k.startsWith(`${b.nodeId}/`)) v.signIns?.delete(k);
@@ -768,6 +779,14 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       break;
     }
     case 'teamChanged': applyTeamChanged(v.teams ??= new Map(), producer, e.teamChanged); break;
+    // ADR-0147 Amendment A: kept only for a running agent of the machine that says it, as the hub keeps it; a start, an end and
+    // the machine's own start clear it (the machine says the counts again after its start).
+    case 'agentUnreadChanged': {
+      const b = e.agentUnreadChanged;
+      const a = v.agents.get(q(b.agentId));
+      if (a && a.running && a.nodeId === producer) a.unread = unreadOf(b.count, b.oldestAtMs, Date.now());
+      break;
+    }
     case 'agentStateChanged': {
       const a = v.agents.get(q(e.agentStateChanged.agentId));
       if (a) {
@@ -879,6 +898,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       a.state = 4 /* done */;
       a.alwaysAllowed = undefined; // ADR-0101: the hub clears it too
       a.runsInside = undefined; // ADR-0094: the same
+      a.unread = undefined; // ADR-0147 Amendment A: the hub clears it too
       a.sinceMs = num(b.interruptedAtMs) || at;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };
       if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; // F1421: ended, as the hub drops them
@@ -894,6 +914,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         // ADR-0101: an always answer lives in the agent's process.
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
+        a.unread = undefined; // ADR-0147 Amendment A: an ended agent is told nothing more
         // ADR-0090: an ended agent can be asked nothing; its settings and commands are gone (the hub drops them too).
         if (a.session) a.session = { ...a.session, config: undefined, commands: undefined };
       }
@@ -1177,6 +1198,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       ...(a.running && a.alwaysAllowed?.length ? { alwaysAllowed: a.alwaysAllowed.map((h) => h.action) } : {}),
       ...(a.sharedItems?.length ? { sharedItems: a.sharedItems.map((i) => i.name) } : {}),
       ...(a.running && a.runsInside ? { runsInside: { kind: a.runsInside, name: kindName?.(a.nodeId, a.runsInside) || kindWords(a.runsInside) } } : {}),
+      ...(a.running && a.unread ? { unreadMessages: a.unread.count, unreadSinceMs: a.unread.sinceMs } : {}),
     } as AgentTileModel;
   });
   const names = new Map(list.map((t) => [t.id, t.name]));

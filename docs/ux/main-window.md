@@ -292,8 +292,9 @@ The window is laid out like an editor, with the terminal as the content. At most
 - **Unread chip (ADR-0147 Amendment A):** an agent that has Team chat messages waiting unread shows a quiet **2 unread** chip (neutral
   chrome, never the needs-you colour: it waits on the agent, not on you) on its tile and in its pane header; its tooltip and accessible
   name say "2 Team chat messages it has not read yet", and the tile's own name says it too. A count only, never who sent them or what
-  they say. Hidden at 0 and for an agent that is not running. Built against the window's model; the machine and hub report the counts
-  (`mesh.unread.v1`), the window does not read them into its model yet, and a click that opens Team chat at the agent's messages follows. Screens:
+  they say. Hidden at 0 and for an agent that is not running. Live: the window reads the count from the hub's snapshot and the
+  machine's changes (`mesh.unread.v1`), only while the agent runs, and shows a time the machine's clock puts in the future as now. A
+  click that opens Team chat at the agent's messages follows. Screens:
   `screens/unread-chip-{card,pane}-{dark,light}.png` (`scripts/screenshots-unread-chip.mjs`).
 - **"Claude Code in Shell" (ADR-0094):** while a person runs an agent by hand in a Shell, and its machine found that program in front of the
   terminal (never from the screen), the Shell's tile, pane header and phone row (and header) show a quiet chip, "<agent> in Shell" (neutral

@@ -122,8 +122,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the default permission mode the footer may show the shell count without `⏵⏵ … on`; such a box gets no notice (a miss, nothing is
   typed). Capture that screen from Claude Code (`claude` without a mode, `!sleep 300`, Ctrl+B) and add the rule if it differs.
 - **The window's count of messages waiting for an agent** (ADR-0147 Amendment A, t-2314): the chip (c97db0713) and the schema with the
-  hub's side and the node's are in; left: the window maps the snapshot and event into the chip and clamps a time in the future, and
-  the chip's click opens Team chat at the agent.
+  hub's side, the node's and the window's live count are in; left: the chip's click opens Team chat at the agent.
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a
@@ -572,6 +571,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
+- **`apps/web`: a full `vitest run` ends with 2 unhandled `ReferenceError: window is not defined`** (gmktec/agent-22, 2026-12-05,
+  **observe**), attributed to `src/components/filesView.test.tsx`: React's scheduler (`performWorkUntilDeadline`) runs after that file's
+  jsdom was torn down. All 3236 tests pass, but vitest exits 1. The file alone passes 2/2. Likely a render left pending when a test ends
+  (a root not unmounted, or an update outside `act`).
 - WHITE only, in a full parallel run (t-2154, 2026-12-05): in `cargo test -p agora-hub` (also with `-p agora-node -p agora`), the four
   `standby_copy` tests failed in two of two runs: `a_copy_never_holds_a_producers_number_past_its_own_events`,
   `the_true_hubs_chain_follows_and_a_gap_does_not` and `a_hub_restored_from_an_older_export_is_refused_once_its_chain_diverges` with

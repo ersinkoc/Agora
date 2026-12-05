@@ -1,0 +1,1 @@
+- An agent's card and pane header now show how many Team chat messages wait unread for it, live: the count comes from the agent's machine (both the machine and the hub need this version), drops when the agent reads them, and is hidden for an agent that is not running. A count only, never who sent them or what they say (ADR-0147 Amendment A, t-2314).
