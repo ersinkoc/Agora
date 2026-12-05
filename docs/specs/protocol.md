@@ -1976,9 +1976,13 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
     when none were set). Residual: an owner word dated up to 15 minutes ahead holds back any newer word until then.
   - **`QuotaGroupSet` / `QuotaGroupClear`** go to `target_node` only when that machine agreed on `usage.quota_routes.v1`; otherwise
     `protocol.capability_missing` (`capability`: `usage.quota_routes.v1`) and nothing is sent. The machine checks the signature.
-  - **Route rows:** until the next step the hub does not agree on `usage.quota_routes.v1`, and stores a node's `QuotaRouteObserved`
-    blank (its number used, its body never stored, shown or replicated; a resend of it is held, not divergent), so a node that sends
-    one never ends its session (ADR-0156 note 11), and no project-scoped window is ever given one.
+  - **Route rows:** the hub agrees on `usage.quota_routes.v1` with a node that offers it. On such a link a `QuotaRouteObserved` is
+    stored whole, its `observed_at_ms` bounded by the hub's clock as for `AgentQuotaObserved` (a resend of it, the node's time unbounded,
+    is held, not divergent); on any other link it is stored blank (its number used, its body never stored, shown or replicated), so
+    a node that sends one never ends its session (ADR-0156 note 11). It reaches only the owner's unscoped windows (`scope`); no
+    project-scoped window is ever given one. Residual, slice 1: there is no snapshot field, so a window that opens later sees a route
+    only from its next reading (the node sends the last row of each route again at every agreeing `Welcome`); slice 2's project view
+    is the reader.
 - **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
   length of the UTF-8 text, `:`, then the text):
   - group set: `F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce)`;

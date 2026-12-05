@@ -76,6 +76,8 @@ pub struct NodeSession<S> {
     /// When the node said it cannot replay (ADR-0054) and no event above the hub's ack has come since.
     resync_at_ms: Option<u64>,
     last_ignored_board_log: Option<std::time::Instant>,
+    /// ADR-0156 slice 1 (t-2809): this link agreed on `usage.quota_routes.v1`, so a route reading is kept with its body.
+    quota_routes: bool,
 }
 
 impl<S: Deref<Target: EventStore>> NodeSession<S> {
@@ -88,6 +90,7 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             phase: Phase::New,
             resync_at_ms: None,
             last_ignored_board_log: None,
+            quota_routes: false,
         }
     }
 
@@ -103,6 +106,10 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
             return Err(invalid("role"));
         }
         let welcome = negotiate(hello, &self.support, &self.producer, now_ms)?;
+        self.quota_routes = welcome
+            .capabilities
+            .iter()
+            .any(|c| c == agora_protocol::handshake::QUOTA_ROUTES_V1);
         self.phase = Phase::Negotiated;
         Ok(welcome)
     }
@@ -172,17 +179,21 @@ impl<S: Deref<Target: EventStore>> NodeSession<S> {
                 if !crate::projection::valid_local_board_change(&self.producer, change)
                     || !accepts_local_board(&self.producer, change)
         );
-        // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading is taken as a blank row, its number used and its body
-        // never stored or shown, until the hub keeps route rows. Refusing it would end the node's session, and the node would send it
-        // again on every redial: the link would stall for good.
+        // ADR-0156 slice 1 (t-2154, agent-113's Q-A): a node's route reading on a link that did not agree on `usage.quota_routes.v1`
+        // is taken as a blank row, its number used and its body never stored or shown (t-2809: kept whole on a link that agreed).
+        // Refusing it would end the node's session, and the node would send it again on every redial: the link would stall for good.
         // ADR-0155 (t-2125 slice 2a-2): a node's team change is taken the same way until this hub keeps teams (it offers no
         // `team.v1`).
         let ignored = ignored_board
             || matches!(
                 &ev.body,
-                Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
-                    | Some(agora_protocol::v1::event::Body::TeamChanged(_))
-            );
+                Some(agora_protocol::v1::event::Body::TeamChanged(_))
+            )
+            || (!self.quota_routes
+                && matches!(
+                    &ev.body,
+                    Some(agora_protocol::v1::event::Body::QuotaRouteObserved(_))
+                ));
         // ADR-0091: a plan-limit reading is never newer than this hub's own clock (plus a little skew), whatever the node's clock says;
         // the stored event carries the bounded time, so a restart reads the same.
         let rewritten = if ignored {
@@ -272,10 +283,27 @@ fn same_resend(row: &[u8], raw: &[u8]) -> bool {
         return false;
     };
     match ev.body.as_mut() {
-        Some(Body::LocalTaskBoardChanged(_)) | Some(Body::QuotaRouteObserved(_)) => {
+        Some(Body::LocalTaskBoardChanged(_)) => {
             ev.body = None;
             ev.encode_to_vec() == row
         }
+        // A route reading the hub kept blank (a link that did not agree), or kept with its time bounded (t-2809).
+        Some(Body::QuotaRouteObserved(sent)) => match Event::decode(row) {
+            Ok(Event {
+                body: Some(Body::QuotaRouteObserved(held)),
+                ..
+            }) => {
+                if held.observed_at_ms >= sent.observed_at_ms {
+                    return false;
+                }
+                sent.observed_at_ms = held.observed_at_ms;
+                ev.encode_to_vec() == row
+            }
+            _ => {
+                ev.body = None;
+                ev.encode_to_vec() == row
+            }
+        },
         Some(Body::AgentQuotaObserved(sent)) => {
             let Ok(Event {
                 body: Some(Body::AgentQuotaObserved(held)),
@@ -307,16 +335,22 @@ fn now_ms() -> u64 {
 /// within bounds. A node whose clock is ahead cannot win a window forever by dating its readings in the future.
 pub(crate) fn bound_quota_time(ev: &Event, now_ms: u64) -> Option<Vec<u8>> {
     use agora_protocol::v1::event::Body;
-    let Some(Body::AgentQuotaObserved(q)) = &ev.body else {
-        return None;
+    let observed = match &ev.body {
+        Some(Body::AgentQuotaObserved(q)) => q.observed_at_ms,
+        // ADR-0156 slice 1 (t-2809): a route reading's age decides whether a route is ready (note 6): never younger than the hub's
+        // clock says.
+        Some(Body::QuotaRouteObserved(q)) => q.observed_at_ms,
+        _ => return None,
     };
     let limit = now_ms.saturating_add(QUOTA_SKEW_MS);
-    if q.observed_at_ms <= limit {
+    if observed <= limit {
         return None;
     }
     let mut cut = ev.clone();
-    if let Some(Body::AgentQuotaObserved(c)) = cut.body.as_mut() {
-        c.observed_at_ms = limit;
+    match cut.body.as_mut() {
+        Some(Body::AgentQuotaObserved(c)) => c.observed_at_ms = limit,
+        Some(Body::QuotaRouteObserved(c)) => c.observed_at_ms = limit,
+        _ => {}
     }
     Some(cut.encode_to_vec())
 }
@@ -784,6 +818,70 @@ pub(crate) mod tests {
         let ev = Event::decode(held[0].payload.as_slice()).unwrap();
         assert_eq!((ev.producer_id.as_str(), ev.seq), ("n", 2));
         assert!(ev.body.is_none(), "a route reading's body is never stored");
+    }
+
+    /// ADR-0156 slice 1 (t-2809): on a link that agreed on `usage.quota_routes.v1` a route reading is kept whole, its observation time
+    /// bounded by the hub's clock; the same link's resend of it is held.
+    #[test]
+    fn a_route_reading_is_kept_whole_on_a_link_that_agreed() {
+        let routes = agora_protocol::handshake::QUOTA_ROUTES_V1;
+        let store = SqliteStore::open_in_memory().unwrap();
+        let sup = Support {
+            capabilities: vec![routes.into()],
+            ..support()
+        };
+        let mut s = NodeSession::new(&store, "n", &sup);
+        let w = s
+            .hello(
+                &Hello {
+                    capabilities: vec![routes.into()],
+                    ..node_hello()
+                },
+                0,
+            )
+            .unwrap();
+        assert_eq!(w.capabilities, [routes]);
+        s.resume(&Resume::default()).unwrap();
+        s.event(&event("n", 1)).unwrap();
+        // A reading from a clock far ahead.
+        let ahead = |seq: u64| {
+            let mut ev = Event::decode(route_row(seq).as_slice()).unwrap();
+            if let Some(Body::QuotaRouteObserved(q)) = ev.body.as_mut() {
+                q.observed_at_ms = u64::MAX / 2;
+            }
+            ev.encode_to_vec()
+        };
+        assert_eq!(
+            s.event(&ahead(2)).unwrap(),
+            Ingest::Applied { acked: 2, pos: 2 }
+        );
+        let held = store.events_after(1, 1).unwrap();
+        let ev = Event::decode(held[0].payload.as_slice()).unwrap();
+        let Some(Body::QuotaRouteObserved(q)) = ev.body else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(
+            (q.route.as_str(), q.level.as_str()),
+            ("team-max", "critical")
+        );
+        assert!(
+            q.observed_at_ms <= now_ms() + QUOTA_SKEW_MS,
+            "bounded by the hub's clock"
+        );
+        // The same reading resent (its time as the node sent it) is the event the hub holds.
+        assert!(same_resend(&held[0].payload, &ahead(2)));
+        assert!(
+            !same_resend(&held[0].payload, &route_row(2)),
+            "an older time is another reading"
+        );
+        // A link that did not agree still takes it blank.
+        let other = SqliteStore::open_in_memory().unwrap();
+        let plain_support = support();
+        let mut plain = ready(&other, &plain_support, "n");
+        plain.event(&event("n", 1)).unwrap();
+        plain.event(&route_row(2)).unwrap();
+        let blank = Event::decode(other.events_after(1, 1).unwrap()[0].payload.as_slice()).unwrap();
+        assert!(blank.body.is_none());
     }
 
     #[test]

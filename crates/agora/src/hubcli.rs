@@ -29,17 +29,12 @@ const NOT_YET_ON_THE_HUB: &[&str] = &[];
 /// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0155 slice 1: `team.v1` waits for the project team
 /// writer (t-2125); the hub slice that agrees on it takes it out of here.
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    agora_protocol::handshake::TEAM_V1,
-];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_V1];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
-/// yet. ADR-0156 slice 1 (t-2154): a node offers `usage.quota_routes.v1` only while its `quota.share_to_projects` is on, and records
-/// route readings only for a hub that agreed; the step that keeps route rows on the hub (step 3) adds it to `HUB_CAPABILITIES` and
-/// takes it out of here.
+/// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
 #[cfg(test)]
-const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] =
-    &[agora_protocol::handshake::QUOTA_ROUTES_V1];
+const OFFERED_UNDER_POLICY_NOT_YET_ON_THE_HUB: &[&str] = &[];
 
 /// What this hub agrees on with a node that offers it. Every capability a node offers
 /// (`agora_node::uplink_client::CAPABILITIES`) must be here, or the hub refuses each command that needs it (ADR-0053's
@@ -78,6 +73,10 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0156 slice 1 (t-2809): the owner's quota settings of a project and quota groups routed to a machine, offered to the unscoped
     // owner's window (`agora_hub::server::client::client_welcome`); no node offers it.
     agora_protocol::handshake::QUOTA_SHARE_V1,
+    // ADR-0156 slice 1 (t-2809): a node's route readings, offered only while its `quota.share_to_projects` is on (so not in
+    // `agora_node::uplink_client::CAPABILITIES`), are kept whole on a link that agreed (`agora_hub::session`) and shown only to the
+    // owner's unscoped windows (`agora_hub::scope`).
+    agora_protocol::handshake::QUOTA_ROUTES_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,
@@ -4599,6 +4598,14 @@ mod tests {
                 "a node offers {c}: take it out of RESERVED_ON_BOTH_SIDES"
             );
         }
+    }
+
+    /// ADR-0156 slice 1 (t-2809): the hub agrees on a node's route readings, which a node offers only under its policy.
+    #[test]
+    fn the_hub_agrees_on_quota_routes_a_node_offers_under_its_policy() {
+        let c = agora_protocol::handshake::QUOTA_ROUTES_V1;
+        assert!(HUB_CAPABILITIES.contains(&c));
+        assert!(!agora_node::uplink_client::CAPABILITIES.contains(&c));
     }
 
     /// A capability a node offers only under its policy is named, kept out of the node's fixed list (so a node whose policy is off
