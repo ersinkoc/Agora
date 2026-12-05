@@ -97,8 +97,8 @@ impl Leaf {
         let (cert, key) = ca.issue_server(&names).map_err(|e| e.to_string())?;
         let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
-        let acceptor =
-            acceptor_with(&cert, &key, ca.cert_pem(), true).map_err(|e| e.to_string())?;
+        let acceptor = acceptor_with(&served(&cert, ca.cert_pem()), &key, ca.cert_pem(), true)
+            .map_err(|e| e.to_string())?;
         if let Some(save) = &persist {
             save(&cert).map_err(|e| format!("server-cert.pem: {e}"))?;
         }
@@ -148,8 +148,13 @@ impl Leaf {
             .map_err(|e| e.to_string())?;
         let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
-        let acceptor =
-            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|e| e.to_string())?;
+        let acceptor = acceptor_with(
+            &served(&cert, self.ca.cert_pem()),
+            &key,
+            &self.client_roots(),
+            true,
+        )
+        .map_err(|e| e.to_string())?;
         self.slot.set(acceptor, hash);
         cur.hash = hash;
         cur.not_after_secs = not_after_secs;
@@ -189,8 +194,13 @@ impl Leaf {
             .map_err(|e| e.to_string())?;
         let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
-        let acceptor =
-            acceptor_with(&cert, &key, self.ca.cert_pem(), true).map_err(|e| e.to_string())?;
+        let acceptor = acceptor_with(
+            &served(&cert, self.ca.cert_pem()),
+            &key,
+            self.ca.cert_pem(),
+            true,
+        )
+        .map_err(|e| e.to_string())?;
         self.slot.set(acceptor, hash);
         cur.hash = hash;
         cur.not_after_secs = not_after_secs;
@@ -256,8 +266,13 @@ impl Leaf {
             .map_err(|e| e.to_string())?;
         let hash = leaf_hash(&cert).map_err(|e| e.to_string())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|e| e.to_string())?;
-        let acceptor =
-            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|e| e.to_string())?;
+        let acceptor = acceptor_with(
+            &served(&cert, self.ca.cert_pem()),
+            &key,
+            &self.client_roots(),
+            true,
+        )
+        .map_err(|e| e.to_string())?;
         self.slot.set(acceptor, hash);
         cur.hash = hash;
         cur.not_after_secs = not_after_secs;
@@ -349,8 +364,13 @@ impl Provision for Leaf {
         let (cert, key) = self.ca.issue_server(&names).map_err(|_| failed())?;
         let hash = leaf_hash(&cert).map_err(|_| failed())?;
         let not_after_secs = cert_not_after_secs(&cert).map_err(|_| failed())?;
-        let acceptor =
-            acceptor_with(&cert, &key, &self.client_roots(), true).map_err(|_| failed())?;
+        let acceptor = acceptor_with(
+            &served(&cert, self.ca.cert_pem()),
+            &key,
+            &self.client_roots(),
+            true,
+        )
+        .map_err(|_| failed())?;
         // Saved before it is switched on: when the file cannot be written nothing changes and the owner is told.
         if let Some(save) = &self.persist {
             save(&cert).map_err(|_| NamesFailure {
@@ -366,6 +386,14 @@ impl Provision for Leaf {
         };
         Ok(hash)
     }
+}
+
+/// t-2810: the chain the hub serves, its leaf and then the CA that issued it (this hub's own; never the CA before a takeover, which
+/// issues no leaf here). A browser's certificate viewer then shows the CA, whose fingerprint `agora hub fingerprint` prints, as the
+/// leaf's issuer, so a person can compare it before accepting the warning. It adds no trust: a browser still trusts neither, every
+/// node and pairing check pins this CA or reads only the leaf, and the leaf hash (`leaf_hash`) is still of the first certificate.
+fn served(cert: &str, ca: &str) -> String {
+    format!("{}\n{}", cert.trim_end(), ca.trim_start())
 }
 
 #[cfg(test)]
@@ -636,6 +664,72 @@ mod tests {
         let (s, c) = tokio::join!(server, client);
         c?;
         s.map_err(|e| e.to_string())?
+    }
+
+    /// t-2810: the hub serves its leaf and then the CA that issued it, at the start and after every new certificate (renewal, the
+    /// end of a takeover's window), so a browser's viewer shows the CA as the issuer; the leaf hash stays the first certificate's, and
+    /// a client that pins the CA still connects.
+    #[tokio::test]
+    async fn the_hub_serves_its_ca_as_the_issuer_of_its_leaf() {
+        use rustls::pki_types::pem::PemObject;
+        use rustls::pki_types::CertificateDer;
+        use sha2::{Digest, Sha256};
+        let ca = Ca::generate("t2810").unwrap();
+        let ca_pem = ca.cert_pem().to_string();
+        let ca_der = CertificateDer::from_pem_slice(ca_pem.as_bytes()).unwrap();
+        let leaf = quiet_leaf(ca, None);
+        let chain = |leaf: &Leaf| {
+            let (acceptor, hash) = leaf.slot().current();
+            let ca_pem = ca_pem.clone();
+            async move {
+                let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let addr = l.local_addr().unwrap();
+                let server = tokio::spawn(async move {
+                    let (s, _) = l.accept().await.unwrap();
+                    let _ = acceptor.accept(s).await;
+                });
+                let mut roots = rustls::RootCertStore::empty();
+                roots
+                    .add(CertificateDer::from_pem_slice(ca_pem.as_bytes()).unwrap())
+                    .unwrap();
+                let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+                let s = tokio::net::TcpStream::connect(addr).await.unwrap();
+                let name = rustls::pki_types::ServerName::try_from("10.1.2.3").unwrap();
+                let tls = tokio_rustls::TlsConnector::from(Arc::new(cfg))
+                    .connect(name, s)
+                    .await
+                    .expect("a client pinning the CA connects");
+                let certs: Vec<Vec<u8>> = tls
+                    .get_ref()
+                    .1
+                    .peer_certificates()
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.as_ref().to_vec())
+                    .collect();
+                drop(tls);
+                let _ = server.await;
+                (certs, hash)
+            }
+        };
+        let check = |(certs, hash): (Vec<Vec<u8>>, [u8; 32])| {
+            assert_eq!(certs.len(), 2, "the leaf and its issuer");
+            assert_eq!(
+                <[u8; 32]>::from(Sha256::digest(&certs[0])),
+                hash,
+                "the leaf first, its hash unchanged"
+            );
+            assert_eq!(certs[1], ca_der.as_ref(), "then the CA");
+        };
+        check(chain(&leaf).await);
+        assert!(leaf.renew_if_ending(0, i64::MAX).unwrap());
+        check(chain(&leaf).await);
     }
 
     /// White/agent-73's review of 6c7bdd0ab, defence in depth: the root of the CA before a takeover stays in the TLS layer only for
