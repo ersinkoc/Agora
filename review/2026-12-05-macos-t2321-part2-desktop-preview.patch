@@ -1,0 +1,600 @@
+diff --git a/apps/desktop/README.md b/apps/desktop/README.md
+index e026f2dde..911bf33dc 100644
+--- a/apps/desktop/README.md
++++ b/apps/desktop/README.md
+@@ -58,9 +58,14 @@ when the app restarts.
+ shell's own screen; any other navigation is refused (on macOS and Linux a frame's navigation is asked about too). A link the page
+ opens in a new window (`target="_blank"`, `window.open`) never makes a window: an `http` or `https` address that
+ `agora_platform::is_openable_url` takes goes to the system's opener (`open_url`: `open`, `rundll32`, `xdg-open`, exec'd with no
+-shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. The preview's "Open in a new tab"
+-opens `about:blank` first and puts the entry address, with its one-time ticket, in it only afterwards, so in the app it opens
+-nothing: the ticket is never put on another program's command line. Nothing here logs an address.
++shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. Nothing here logs an address.
++
++**Previews open in the browser** (ADR-0048 Amendment B, t-2321). The app reaches the hub through its own loopback tunnel, and the hub
++lets a preview in only on its own address and port, so the app's Preview pane shows no preview. It says previews open in the person's
++browser instead, with a button that asks the shell (`open_hub_in_browser`, the page's second command in `capabilities/hub-page.json`)
++to open the remembered hub's own address, `https://<hub>/` from `hub.json`, in that browser. The page passes nothing, so it cannot
++send the browser anywhere else. The person signs in there as that browser's device and opens the preview from its pane, as the
++preview's opener. No entry ticket ever leaves the page.
+ 
+ Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's, with
+ <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd>, the page's own key for it; on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
+@@ -86,7 +91,7 @@ for a development run):
+ - **Approvals waiting:** when the number in the page's title (`(N) Agora`) grows while the window is hidden, minimized or not focused,
+   one notification gives the count only. This is always on, as before, and now on macOS too.
+ - **An agent finished or needs you:** off until the person turns on **App notifications** in the page's Settings (shown only inside the
+-  app). The page asks the shell through its one command, `notify_agents` (`capabilities/hub-page.json`). It sends only the kind, the
++  app). The page asks the shell through its command `notify_agents` (`capabilities/hub-page.json`). It sends only the kind, the
+   agent's id and its name. The shell writes the words itself from fixed phrases (`locales/<lang>/desktop.ftl`) and shows the name
+   only when it is plain (at most 24 letters, digits, spaces and `. _ @ · -`). It keeps the id to open that agent when the notification
+   is clicked. It never shows a notification the page asked for in safe mode.
+diff --git a/apps/desktop/src-tauri/build.rs b/apps/desktop/src-tauri/build.rs
+index 24dcfa644..68f19af07 100644
+--- a/apps/desktop/src-tauri/build.rs
++++ b/apps/desktop/src-tauri/build.rs
+@@ -1,5 +1,5 @@
+ // The shell's commands, each with its own permission (`allow-<command>`), so a capability names exactly the ones a page may call:
+-// the shell's own screen all of them but the page's notification, the hub's page that one only (`capabilities/`, ADR-0048 Amendment A).
++// the shell's own screen all of them but the hub page's two, the hub's page those two only (`capabilities/`, ADR-0048 Amendments A and B).
+ const COMMANDS: &[&str] = &[
+     "ca_fingerprint",
+     "saved",
+@@ -7,6 +7,7 @@ const COMMANDS: &[&str] = &[
+     "forget",
+     "use_locale",
+     "notify_agents",
++    "open_hub_in_browser",
+ ];
+ 
+ fn main() {
+diff --git a/apps/desktop/src-tauri/capabilities/hub-page.json b/apps/desktop/src-tauri/capabilities/hub-page.json
+index 687dc9d9d..c3437f32d 100644
+--- a/apps/desktop/src-tauri/capabilities/hub-page.json
++++ b/apps/desktop/src-tauri/capabilities/hub-page.json
+@@ -1,9 +1,9 @@
+ {
+   "$schema": "../gen/schemas/desktop-schema.json",
+   "identifier": "hub-page",
+-  "description": "The hub's page, loaded through the loopback tunnel (http://127.0.0.1:<port>/), may ask for one thing: a notification that an agent finished or needs you (ADR-0048 Amendment A). The shell builds the words itself from a fixed phrase and a checked name, keeps the agent's id, limits the rate and refuses in safe mode; the command also checks that the page is the current tunnel's. No file system, no shell, no other command, no plugin's command. A plugin's frame is an opaque origin and cannot reach it.",
++  "description": "The hub's page, loaded through the loopback tunnel (http://127.0.0.1:<port>/), may ask for two things. A notification that an agent finished or needs you (ADR-0048 Amendment A): the shell builds the words itself from a fixed phrase and a checked name, keeps the agent's id, limits the rate and refuses in safe mode. And opening the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B): the page passes nothing, the shell opens only https://<hub>/ from hub.json. Both commands check that the page is the current tunnel's. No file system, no shell, no other command, no plugin's command. A plugin's frame is an opaque origin and cannot reach it.",
+   "windows": ["main"],
+   "local": false,
+   "remote": { "urls": ["http://127.0.0.1:*"] },
+-  "permissions": ["allow-notify-agents"]
++  "permissions": ["allow-notify-agents", "allow-open-hub-in-browser"]
+ }
+diff --git a/apps/desktop/src-tauri/src/main.rs b/apps/desktop/src-tauri/src/main.rs
+index fb65c1c1b..42da85779 100644
+--- a/apps/desktop/src-tauri/src/main.rs
++++ b/apps/desktop/src-tauri/src/main.rs
+@@ -1,7 +1,8 @@
+ //! The desktop shell (ADR-0048): a window that remembers one hub, carries its connections through a loopback tunnel that trusts only
+ //! the CA the user confirmed, and shows the hub's own page. The shell's commands are for its own local screen (`capabilities/default.json`);
+-//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call one only, `notify_agents`, which asks for a
+-//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
++//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call two only: `notify_agents`, which asks for a
++//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), and `open_hub_in_browser`,
++//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B).
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+ 
+ mod drop;
+@@ -575,6 +576,76 @@ fn notify_agents<R: Runtime>(
+     }
+ }
+ 
++/// The hub's own address for the person's browser: `https://<hub>/` from the remembered `host:port` (or `[v6]:port`), nothing else
++/// (no user, path, query or fragment can come from it). `None` for anything that does not read back as exactly that.
++fn browser_address(hub: &str) -> Option<Url> {
++    let url = Url::parse(&format!("https://{hub}/")).ok()?;
++    let exact = url.scheme() == "https"
++        && url.username().is_empty()
++        && url.password().is_none()
++        && url.host_str().is_some_and(|h| !h.is_empty())
++        && url.port().is_some()
++        && url.path() == "/"
++        && url.query().is_none()
++        && url.fragment().is_none()
++        && agora_platform::is_openable_url(url.as_str());
++    exact.then_some(url)
++}
++
++/// How often the page may have the browser opened: once every [`BROWSER_GAP`].
++const BROWSER_GAP: std::time::Duration = std::time::Duration::from_secs(2);
++
++/// When the browser was last opened for the page.
++struct Spaced(Mutex<Option<Instant>>);
++
++impl Spaced {
++    /// Whether an open at `now` comes at least [`BROWSER_GAP`] after the last one taken; taken if so.
++    fn allow(&self, now: Instant) -> bool {
++        let Ok(mut last) = self.0.lock() else {
++            return false;
++        };
++        if last.is_some_and(|t| now.saturating_duration_since(t) < BROWSER_GAP) {
++            return false;
++        }
++        *last = Some(now);
++        true
++    }
++}
++
++static BROWSER_OPENS: Spaced = Spaced(Mutex::new(None));
++
++/// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
++/// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
++/// cannot send the browser anywhere else. Taken only from the main window's page while it is the current tunnel's; it works in safe
++/// mode too (it opens Agora, no plugin). At most one every 2 s. The answer is nothing, or a stable code: `refused` when there is nothing
++/// to open, `busy` within 2 s of the last one.
++#[tauri::command]
++fn open_hub_in_browser<R: Runtime>(
++    app: tauri::AppHandle<R>,
++    webview: tauri::Webview<R>,
++) -> Result<(), String> {
++    let refused = || "refused".to_string();
++    let url = webview.url().map_err(|_| refused())?;
++    if webview.label() != "main" || !on_hub_page(&app, &url) {
++        return Err(refused());
++    }
++    let dir = app.path().app_config_dir().map_err(|_| refused())?;
++    let saved: Saved = std::fs::read_to_string(dir.join("hub.json"))
++        .ok()
++        .and_then(|t| serde_json::from_str(&t).ok())
++        .ok_or_else(refused)?;
++    let address = browser_address(&saved.hub).ok_or_else(refused)?;
++    // At most one every 2 s, so a page cannot fill the screen with browser windows.
++    if !BROWSER_OPENS.allow(Instant::now()) {
++        return Err("busy".to_string());
++    }
++    // The opener may take a few seconds to answer; the page never waits for it.
++    std::thread::spawn(move || {
++        let _ = agora_platform::open_url(address.as_str());
++    });
++    Ok(())
++}
++
+ /// The shell's own screen reports the system language once (`navigator.language`). A menu in another language is built again rather
+ /// than renamed item by item: the system copies some items' words when the bar is set (the full-screen item's alternate), and a
+ /// renamed item would leave that copy in the first language. An app started from the Dock has no `LANG`, so its bar starts in English.
+@@ -901,7 +972,8 @@ fn main() {
+             connect,
+             forget,
+             use_locale,
+-            notify_agents
++            notify_agents,
++            open_hub_in_browser
+         ])
+         .build(tauri::generate_context!())
+         .expect("the desktop shell could not start")
+@@ -919,6 +991,48 @@ fn main() {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn the_browser_is_opened_at_most_once_every_two_seconds() {
++        use std::time::{Duration, Instant};
++        let spaced = super::Spaced(std::sync::Mutex::new(None));
++        let t0 = Instant::now();
++        assert!(spaced.allow(t0));
++        assert!(!spaced.allow(t0 + Duration::from_millis(1999)));
++        assert!(spaced.allow(t0 + Duration::from_secs(2)));
++        assert!(!spaced.allow(t0 + Duration::from_secs(3)));
++        assert!(spaced.allow(t0 + Duration::from_secs(4)));
++    }
++
++    #[test]
++    fn the_browser_gets_only_the_remembered_hubs_own_address() {
++        let ok = |hub: &str| super::browser_address(hub).map(|u| u.to_string());
++        assert_eq!(
++            ok("blackview:7443").as_deref(),
++            Some("https://blackview:7443/")
++        );
++        assert_eq!(
++            ok("192.168.1.20:7443").as_deref(),
++            Some("https://192.168.1.20:7443/")
++        );
++        assert_eq!(
++            ok("[fd00::1]:7443").as_deref(),
++            Some("https://[fd00::1]:7443/")
++        );
++        // Nothing but host and port: a user, a path, a query, a fragment or a missing port is not a hub address.
++        for hub in [
++            "",
++            "blackview",
++            "user@blackview:7443",
++            "blackview:7443/x",
++            "blackview:7443?x",
++            "blackview:7443#x",
++            "evil.example/@blackview:7443",
++            "blackview:7443 x",
++        ] {
++            assert_eq!(ok(hub), None, "{hub}");
++        }
++    }
++
+     #[test]
+     fn a_reopen_is_told_by_its_name_alone() {
+         // The same derive as tauri's `RunEvent`.
+@@ -1157,13 +1271,13 @@ mod tests {
+     /// The page's one grant, read from the capability file the build embeds: one command, the main window, the loopback tunnel's
+     /// address only (the command checks the tunnel's own port too, `on_hub_page`), never local.
+     #[test]
+-    fn the_hub_page_may_call_one_command_from_the_loopback_tunnel_only() {
++    fn the_hub_page_may_call_its_two_commands_from_the_loopback_tunnel_only() {
+         use std::str::FromStr;
+         let cap: serde_json::Value =
+             serde_json::from_str(include_str!("../capabilities/hub-page.json")).unwrap();
+         assert_eq!(
+             cap["permissions"],
+-            serde_json::json!(["allow-notify-agents"])
++            serde_json::json!(["allow-notify-agents", "allow-open-hub-in-browser"])
+         );
+         assert_eq!(cap["windows"], serde_json::json!(["main"]));
+         assert_eq!(cap["local"], serde_json::json!(false));
+@@ -1198,13 +1312,14 @@ mod tests {
+             .as_array()
+             .unwrap()
+             .iter()
+-            .any(|p| p == "allow-notify-agents"));
++            .any(|p| p == "allow-notify-agents" || p == "allow-open-hub-in-browser"));
+     }
+ 
+     /// The grants as Tauri applies them, from the capability files this build embeds: a page at the tunnel's address reaches
+-    /// `notify_agents` and none of the shell's other commands; the shell's own screen reaches its commands; no other origin reaches any.
++    /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
++    /// other origin reaches any.
+     #[test]
+-    fn only_the_notification_command_is_open_to_the_hub_page() {
++    fn only_the_notification_and_browser_commands_are_open_to_the_hub_page() {
+         use std::sync::atomic::AtomicBool;
+         use tauri::ipc::{CallbackFn, InvokeBody};
+         use tauri::webview::InvokeRequest;
+@@ -1214,7 +1329,8 @@ mod tests {
+             .manage(super::SafeStart(AtomicBool::new(false)))
+             .invoke_handler(tauri::generate_handler![
+                 super::ca_fingerprint,
+-                super::notify_agents
++                super::notify_agents,
++                super::open_hub_in_browser
+             ])
+             .build(tauri::generate_context!(test = true))
+             .unwrap();
+@@ -1263,6 +1379,17 @@ mod tests {
+             events.clone()
+         )
+         .is_ok());
++        // Reached, and answered by the command itself: with no tunnel open and no hub remembered there is nothing to open.
++        assert_eq!(
++            call(
++                &main,
++                "open_hub_in_browser",
++                "http://127.0.0.1:4100/",
++                serde_json::json!({})
++            )
++            .err(),
++            Some(serde_json::json!("refused"))
++        );
+         for cmd in [
+             "ca_fingerprint",
+             "saved",
+@@ -1288,6 +1415,15 @@ mod tests {
+                     refused(call(&main, "notify_agents", u.as_str(), events.clone())),
+                     "{from} reached the command"
+                 );
++                assert!(
++                    refused(call(
++                        &main,
++                        "open_hub_in_browser",
++                        u.as_str(),
++                        serde_json::json!({})
++                    )),
++                    "{from} reached the browser command"
++                );
+             }
+         }
+         assert!(refused(call(
+@@ -1296,6 +1432,12 @@ mod tests {
+             "http://127.0.0.1:4100/",
+             events.clone()
+         )));
++        assert!(refused(call(
++            &other,
++            "open_hub_in_browser",
++            "http://127.0.0.1:4100/",
++            serde_json::json!({})
++        )));
+         // The shell's own screen keeps its commands (the answer is the command's own error, not a refusal) and cannot ask for a
+         // notification as the page does.
+         // The shell's own screen is at the platform's app address (`tauri://localhost` on Linux and macOS, `http://tauri.localhost`
+@@ -1309,6 +1451,12 @@ mod tests {
+             local.as_str(),
+             events
+         )));
++        assert!(refused(call(
++            &main,
++            "open_hub_in_browser",
++            local.as_str(),
++            serde_json::json!({})
++        )));
+     }
+ 
+     /// The window's places as the app keeps them (`place`): before the window reported its origin, only Tauri's own forms of the
+diff --git a/apps/web/src/components/PreviewPane.tsx b/apps/web/src/components/PreviewPane.tsx
+index 9790ebcae..c701af24e 100644
+--- a/apps/web/src/components/PreviewPane.tsx
++++ b/apps/web/src/components/PreviewPane.tsx
+@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
+ import { t } from '../i18n';
+ import type { PreviewActions, PreviewState } from '../layout/panels';
+ import type { AgentTileModel } from '../model';
++import { openHubInBrowser } from '../net/desktopBrowser';
++import { inDesktopApp } from '../net/desktopNotify';
+ import { entryUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
+ import type { MachineModel } from '../net/view';
+ import { visible } from '../net/view';
+@@ -137,6 +139,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }:
+     return () => { live = false; };
+   }, [currentKey, src?.key, hasActions, hostname, closing, entryAttempt]);
+ 
++  // ADR-0048 Amendment B (t-2321): the desktop app cannot show a preview in this pane (its tunnel is not the hub's own address), so
++  // previews open in the person's browser, signed in there as that browser's device.
++  const desktop = useMemo(() => inDesktopApp(), []);
++  const [browserFailed, setBrowserFailed] = useState(false);
+   if (!state || !actions) return <div className="preview-pane preview-pane--empty"><p className="muted m-0">{t('preview-unavailable')}</p></div>;
+ 
+   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
+@@ -300,6 +306,21 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }:
+     {elsewhere}
+   </>);
+ 
++  if (desktop) return (
++    <div className="preview-pane">
++      <div className="preview-pane--empty preview-chooser">
++        <p className="m-0">{t('preview-desktop-browser')}</p>
++        <div>
++          <Button variant="primary" onClick={() => void openHubInBrowser().then((ok) => { if (mounted.current) setBrowserFailed(!ok); })}>
++            {t('preview-desktop-open')}
++          </Button>
++        </div>
++        {browserFailed && <p role="alert" className="preview-error m-0 text-danger">{t('preview-desktop-open-failed')}</p>}
++        {elsewhere}
++      </div>
++    </div>
++  );
++
+   return (
+     <div className="preview-pane">
+       {current && <div className="preview-bar" role="toolbar" aria-label={t('preview-panel')}>
+diff --git a/apps/web/src/components/previewPane.test.tsx b/apps/web/src/components/previewPane.test.tsx
+index ac6f6d7e8..b8777adf4 100644
+--- a/apps/web/src/components/previewPane.test.tsx
++++ b/apps/web/src/components/previewPane.test.tsx
+@@ -165,6 +165,33 @@ describe('the Preview pane', () => {
+     expect(button('View')).toBeDefined();
+   });
+ 
++  it('in the desktop app sends previews to the browser and enters none (ADR-0048 Amendment B)', async () => {
++    const shell = window as unknown as { isTauri?: unknown; __TAURI_INTERNALS__?: unknown };
++    const invoke = vi.fn(async () => undefined);
++    shell.isTauri = true;
++    shell.__TAURI_INTERNALS__ = { invoke };
++    try {
++      const a = actions();
++      await render(state({ forwards: [fwd()], suggestions: [{ node: 'mac', port: 5173, agentId: '', note: '', atMs: 1 }] }), a);
++      expect(host.textContent).toContain('previews open in your browser');
++      expect(host.querySelector('form')).toBeNull();
++      expect(host.querySelector('iframe')).toBeNull();
++      expect(button('View')).toBeUndefined();
++      await act(async () => { button('Open Agora in the browser')?.click(); });
++      expect(invoke).toHaveBeenCalledWith('open_hub_in_browser', {});
++      expect(host.querySelector('[role="alert"]')).toBeNull();
++      expect(a.enter).not.toHaveBeenCalled();
++      expect(a.open).not.toHaveBeenCalled();
++      // An app that cannot open the browser (older than the command, or no hub remembered) says so.
++      invoke.mockRejectedValueOnce('refused');
++      await act(async () => { button('Open Agora in the browser')?.click(); });
++      expect(host.querySelector('[role="alert"]')?.textContent).toContain('could not open your browser');
++    } finally {
++      delete shell.isTauri;
++      delete shell.__TAURI_INTERNALS__;
++    }
++  });
++
+   it('prefers the focused machine and asks when there is no machine context', async () => {
+     const available = [...machines, { ...machines[0]!, id: 'linux', name: 'linux' }];
+     const a = actions();
+diff --git a/apps/web/src/net/desktopNotify.ts b/apps/web/src/net/desktopNotify.ts
+index 2a589bdb4..aecba1144 100644
+--- a/apps/web/src/net/desktopNotify.ts
++++ b/apps/web/src/net/desktopNotify.ts
+@@ -90,7 +90,7 @@ export function shellEvents(evs: readonly SoundEvent[], nameOf: (agent: string)
+ // in a frame of a plugin, which is opaque and has none).
+ type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
+ interface ShellWindow { isTauri?: unknown; __TAURI_INTERNALS__?: { invoke?: unknown } }
+-const shellInvoke = (w: unknown): Invoke | undefined => {
++export const shellInvoke = (w: unknown): Invoke | undefined => {
+   if (!w || typeof w !== 'object') return undefined;
+   const s = w as ShellWindow;
+   const invoke = s.__TAURI_INTERNALS__?.invoke;
+diff --git a/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md b/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
+index 05a54dab1..e2ddcd744 100644
+--- a/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
++++ b/docs/adr/0048-desktop-app-is-a-thin-tauri-shell.md
+@@ -2,6 +2,8 @@
+ Status: Accepted
+ Date: 2026-11-10
+ Amended: 2026-11-26 (Amendment A below, accepted by the maintainer 2026-11-26: the hub's page may ask the app for a notification).
++Amended: 2026-12-05 (Amendment B below, accepted by the maintainer 2026-12-05: the hub's page may ask the app to open the hub in the
++person's browser, where previews open).
+ 
+ ## Context
+ ADR-0005 chose a web-first client with a Tauri desktop package; `apps/desktop` holds only a README. The web client already does
+@@ -68,6 +70,7 @@ reports a click.
+ 
+ 1. **One command for the hub's page, `notify_agents`.** Decision 2 stays for everything else: no file system, no shell, no other
+    command of the shell's, no plugin command.
++   (Amendment B adds a second, `open_hub_in_browser`; the hub's page may call these two and nothing else.)
+    - `capabilities/hub-page.json` grants only `allow-notify-agents`, to the main window, for `http://127.0.0.1:*` (the loopback tunnel).
+      The command also checks that the page is at the current tunnel's own port.
+    - Every shell command now has its own permission (`build.rs`), and the shell's local screen is granted its five by name
+@@ -122,3 +125,35 @@ reports a click.
+ - An app built before this one has no such command. A page from a newer hub asks it once, with no event, and keeps to the browser's
+   notifications when it is refused.
+ 
++## Amendment B (Accepted 2026-12-05, t-2321): the hub's page may ask the app to open the hub in the person's browser
++
++**Why.** A preview cannot show in the app (t-395, 2026-12-04). The app's page is `http://127.0.0.1:<tunnel>/`, and the tunnel passes
++that `Host` on unchanged. The hub lets a preview in only on its own address and port (ADR-0088), so every entry is refused
++(`preview.unavailable`, `no_origin`), and the pane told the person to open Agora at its own address, which the app cannot do. The page
++knows only the tunnel's address, never the hub's.
++
++**Accepted** (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", recorded in
++`docs/backlog/decisions.md`, ae84844fa: "the desktop app says previews open in the browser (option (a))"; that option names "one shell
++call to open the address").
++
++1. **A second command for the hub's page, `open_hub_in_browser`.** It takes no arguments and returns nothing but a stable code
++   (`refused` when there is nothing to open). The shell opens only `https://<hub>/`, built from the remembered hub's `host:port` (or
++   `[v6]:port`) in `hub.json`, through `agora_platform::open_url`. An address that does not read back as exactly that (a user, a path,
++   a query, a fragment, no port) opens nothing. The page cannot name an address.
++   - The same checks as `notify_agents`: the main window only, the page at the current tunnel's own port. It is allowed in safe mode
++     (it opens Agora itself, no plugin).
++   - At most one open every 2 s (`busy` otherwise).
++   - `capabilities/hub-page.json` grants `allow-notify-agents` and `allow-open-hub-in-browser`, nothing else. The shell's local screen
++     is not granted the new command.
++2. **The Preview pane in the app** says previews open in the person's browser and offers **Open Agora in the browser**. It enters and
++   opens no preview in the app. The person signs in in the browser as that browser's device and opens the preview from its pane, as the
++   preview's opener. No entry ticket leaves the page, as before.
++3. **Previews inside the app** (the tunnel carrying the preview ports, option (b) of the decision) wait until people ask for them.
++
++**What it costs.**
++
++- A remote page can call a second shell command. The worst a compromised hub could do with it (T55 already gives such a hub the page)
++  is open the person's own hub address in their browser, at most once every 2 s. The opener runs on its own thread, and the window
++  never waits for it.
++- An app built before this one has no such command. Its button says the app could not open the browser, and the person opens Agora in
++  the browser by hand.
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index 0dc886786..6415af56c 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -101,7 +101,7 @@ phase exit.
+ | T66 | A theme pack (ADR-0113 decision 5, `docs/ux/themes.md` "Theme packs", `apps/web/src/themes/pack.ts`): a shared pack runs code, installs or enables a plugin, binds the safe-mode key or a key that answers a request, replaces the person's own layouts or keys without their knowing, names someone's agent, or puts text of its own into the window | **Data only, read strictly:** JSON.parse and closed field sets at every level, ≤ 256 KiB (refused before a file is read), each part read by its own reader with all its rules (themes: no code, CSS, `url()`, the floor and readability; layouts: the closed set of layout version 1, panels named only by an id of the panel shape, no `bind.agent`; keybindings: fixed keys and commands, no `request.*`/`approval.*`), one problem refusing the whole pack. **Nothing is installed or enabled:** a plugin's panel stays an id and shows the "unknown panel" placeholder until the person installs and allows that plugin themselves (a test checks no `agora.plugins.*` key changes). **Nothing without a choice:** the preview applies nothing; themes are added (none chosen), layouts are added under a free name (never replacing one, all or none under the cap), keybindings are merged only after a confirmation listing which of the person's keys they replace and which keys would clash, and a merge that could not be stored is refused. Names and panel ids are shown as text. **Residual:** a pack's theme can be ugly or misleading within its own colours (the floor keeps what needs the person); the terminal client checks a pack's layouts and keys only for their form, since it does not use them |
+ | T67 | Each person's settings value on the hub (ADR-0113 decision 6 step 4, `UserSettingsGet`/`UserSettingsSet`, `crates/agora-hub/src/user_settings.rs`): one person reads or overwrites another's themes, also through one browser two people use in turn; a window fills the hub's database or the audit trail with writes; the hub (or whoever controls it) puts code or a hidden change into the person's windows through a synced theme; two windows overwrite each other unseen; the audit trail leaks what was kept | **Keyed by the session, never by the request:** the hub stores the value under the signed-in session's person (`owner` on a hub with one person) and the key; no message names a person, so a member or viewer reaches only their own row (`crates/agora-hub/tests/user_settings.rs` runs it over real sockets with three people and two windows). **What the hub stores per person is opaque, capped and never read:** bytes it does not parse, check or show, at most 256 KiB per person and key (refused whole over that, before anything is touched), a closed set of keys (`themes`, `agent_names` from ADR-0140), one row per person and key; removing a person removes their rows. **Every client checks on load:** the window reads each synced theme with the theme file's reader and each pack with the pack reader (the same rules as a file from anyone: no code, no CSS, no `url()`, no unknown field, the floor and the readability pairs), never applies one it refuses (it is shown with its problems), and never reads a value of a newer format; a synced value can therefore carry nothing a theme or pack file could not, and a pack is never applied on another device until the person picks its parts in the Import pack preview. **Tagged:** the hub sends each person's random tag with their value; a browser keeps the tag it last synced with and, for a value with another tag (or none), replaces what it holds with that value and merges nothing of its own into it, so one person's themes, removals, choice and packs never reach another's value through a shared browser; with two tabs signed in as different people at once, the last to sign in owns the browser's store and the other tab stops (it checks the stored tag before every read, write and local apply, and hears another tab's claim), reading, writing and applying nothing until it is signed in again. **Times believed only up to the hub's now plus 5 minutes** (from its `Welcome`): a later edit, removal or choice time is cut back and written back cut back, so a clock far ahead cannot keep an edit or a choice the newer one. **Limited:** at most 60 writes per person a minute (plugin grant changes 30), with one audit row for any number refused. **Versioned writes:** a write names the version it was based on and is refused as stale otherwise, in one transaction under the write lock. **Audit:** a write is a row with the key and the outcome only (a stale write, which changed nothing, none). **Safe mode** never syncs. **Residual:** the hub's owner can read every person's value in the database, as they can read the rest of the hub's data; a synced theme is still only a theme, checked like any file. Device clocks decide which edit is newer, so a device with a wrong clock can make an older edit win. A browser's first sync (no tag kept yet, for example the first sign-in after updating, or a browser two people used before this version) merges what it held into the value of whoever signs in; from then on it never merges into another person's. Other settings kept only in the browser (sounds, keys, layouts) are not synced and stay with the browser, not the person |
+ | T68 | The community plugin catalog (ADR-0114 decision 7, `agora hub plugins`, `crates/agora-hub/src/plugin_catalog.rs` and `sshsig.rs`): a hijacked repository, mirror or network path serves a plugin the review never saw, an old index naming a withdrawn version, or an archive other than the reviewed one; the catalog's signing key leaks or is lost; a hostile index makes the hub fetch from elsewhere, hold its command open or drive the owner's terminal; a window installs or upgrades a plugin; an upgrade widens what a plugin sees without the owner noticing | **The catalog's key is a new key to protect:** an Ed25519 key the maintainer makes with `ssh-keygen -t ed25519` and keeps offline with a passphrase, never in a repository, CI or on a hub; its public half is published with its fingerprint, and each hub's owner pins it (`agora hub plugins key set FILE`, an audit row with the fingerprint; `status` shows it in `ssh-keygen -l`'s form, to compare with the published one). A private key given by mistake is refused and nothing of it is kept; without a pinned key the catalog cannot be used at all. **Signature first:** `index.json.sig` (`ssh-keygen -Y sign -n agora-plugin-catalog`, the SSHSIG format of the release files) is checked in the hub with `ring` (no program is run) over the index's exact bytes, under the pinned key, before any byte is read as JSON: another key, another namespace (a release signature cannot stand in), one changed byte or a malformed signature (a reserved field that is not empty included: OpenSSH always signs it empty) refuses the whole index and changes nothing. The index lists each archive's SHA-256 and size, so the one signature covers every archive. **No going back:** the index's `serial` must not be lower than the last accepted under the same key, and the same serial is taken again only with the same bytes (the floor keeps the serial and the index's SHA-256), so an old signed index cannot bring a withdrawn version back; the floor is kept per key (by fingerprint) and checked again in the transaction that keeps a new index, so two updates at once cannot lower it and pinning a key again restores its floor; a key never pinned on the hub starts with none (trust on first use, so a rotation can start the serial anywhere); `upgrade` refuses a version not newer than the installed one. **The archive is the signed entry:** `install` and `upgrade` refuse an archive unless its size and SHA-256 are the signed entry's, check it with the window's package rules, and refuse it unless its manifest's id, version, name, author, licence and capabilities are the entry's (so it cannot replace another plugin by id, or ask to see more than the reviewed entry says). **Owner only, never automatic:** only on the hub's machine (its folder is closed to other users), only while the owner has the catalog on, and only once the owner was shown what it asks to see (for an upgrade what it adds and removes, before its version) and said yes (or gave `--yes`; with no terminal and no `--yes` nothing is installed); the yes is checked again in the transaction that keeps the package (the catalog still on, still verified under the key pinned now, the entry still the archive shown, the installed version still the one shown), so a key pinned, the catalog turned off, an update or another install while the owner was asked keeps nothing and cannot turn the yes into a downgrade. `update` fetches only the index and installs nothing; it names newer versions of installed plugins. No message installs, upgrades or fetches an archive: windows only read the list (`PluginCatalogList`, while on) and show the owner's command as text. **Fetching** as for themes (T65): `https` (plain `http` only to this machine), no redirect, archive paths relative under the index's folder on the same host, index ≤ 256 KiB, signature ≤ 8 KiB, archive ≤ 2 MiB, each step ≤ 10 s and each command ≤ 120 s; everything the command line prints from the catalog has its control, invisible and direction-changing characters written as visible escapes. **Audit:** the switch, the key, every update, install and upgrade (refused, declined or done) are owner rows with their outcome. **If the key leaks:** whoever holds it can sign an index every hub that pinned it accepts, so a plugin the review never saw can be offered; it is still only a sandboxed plugin (T63: read-only, granted capabilities, no network), still installed only by an owner who is shown what it asks to see, and still shown to each person only once they allow it. The maintainer announces the leak, makes a new key and publishes its public half and fingerprint; each owner pins it with `key set`, which forgets the catalog fetched under the old key, so nothing verified under the old key is offered again (the old key's floor stays, should it ever be pinned again); plugins already installed stay installed and are removed with `agora hub plugin remove ID`. **Rotation** without a leak is the same procedure; a hub that has not pinned the new key refuses the new index (another key) and keeps what it had. **If the key is lost:** no new index can be signed; owners keep the last one and pin a new key when it is published. **Residuals:** a hub whose owner never pins the new key after a leak keeps trusting the old one; the serial stops an index going back, not standing still: there is no expiry, so a mirror can keep serving the last index it has and hold back newer releases (the owner sees the serial and the date in `status`); review and CI, not the signature, decide what the key signs; a compromised hub can already serve any code to the window (ADR-0097) Screenshots (ADR-0120) are listed in the signed index with their SHA-256 and size; the hub reads only their first bytes (type and pixel size, capped at 2560 × 1600, 512 KiB each, 32 MiB per catalog) and never decodes them; a window shows one only as an image through a `data:` address with a fixed `image/png` or `image/webp` type, so the page policy is unchanged. |
+-| T69 | The desktop app's notification command (ADR-0048 Amendment A, Accepted), the one shell command the hub's page may call. A compromised hub, or code in its page, uses it to show convincing system notifications ("Allow?", a fake sign-in prompt, a link), to flood the person with notifications, to smuggle control or bidirectional characters into them, to reach another shell command, or to open something on click. Or a community plugin's frame (T63) reaches it | **The page names an event; the shell writes the words.** `notify_agents` takes a list of `{kind, agent, name?}`. The shell reads at most 32 events and drops an unknown kind and an id that is empty, over 512 bytes or has a control character. The text is a fixed phrase in the system's language (`locales/<lang>/desktop.ftl`) under the product's name, and includes the agent's name only when it is plain: letters, digits, spaces and `. _ @ · -`, at most 24 UTF-16 units, the page's own `plainName`. Otherwise the text says "An agent". The id is never shown. The shell keeps it for its 16 newest notifications, and a click only brings the window forward and sets the page's own `#/agent/<id>` route, written the way `encodeURIComponent` writes it and quoted as JSON. Nothing is returned to the page. **Rate:** at most one notification every 2 s, a burst becoming one, each kind keeping at most 32 agents while they wait; the page's approval count shares the limit. **When:** only while the window is hidden, minimized or not focused (checked when it is shown), never in safe mode (`--safe`, the menu, or `?safe` in the page's address), and only from the main window's page at the current tunnel's port. **Reach:** `capabilities/hub-page.json` grants only `allow-notify-agents`, to the main window, for `http://127.0.0.1:*`. Every other shell command has its own permission, granted to the local screen only (`capabilities/default.json`). The page has no permission for the notification plugin's own commands, so its plugin-replaced `window.Notification` does nothing. A plugin's frame is opaque (`sandbox allow-scripts`, `connect-src 'none'`). Its custom-protocol request is stopped by `connect-src 'none'`, and would anyway carry a `null` Origin, which Tauri refuses. Tauri drops a message without its invoke key. On Linux and macOS the key is only in the top frame. On Windows wry adds Tauri's scripts, the key included, to every frame, but listens only for the top document's messages (`CoreWebView2.WebMessageReceived`). Tests: `apps/desktop/src-tauri/src/notify.rs`, `main.rs` (the words, the capability files, and the grants as Tauri applies them, in its mock runtime), `apps/web/src/net/desktopNotify.test.ts`, `components/appNotify.test.tsx`. **Residuals:** a compromised hub can still show the fixed phrases with any plain name of up to 24 characters ("Bank-Support needs you") once every 2 s. That a frame cannot reach the command rests on reading Tauri 2.12 and wry 0.57: on Linux and macOS the invoke key; on Windows, where a frame has the key, that the frame's CSP blocks the custom protocol and wry hears only the top document. It has not been tried in a running app on any system. GNOME on Wayland may refuse to raise the window on click. |
++| T69 | The desktop app's notification command (ADR-0048 Amendment A, Accepted), one of the two shell commands the hub's page may call (the other is T114). A compromised hub, or code in its page, uses it to show convincing system notifications ("Allow?", a fake sign-in prompt, a link), to flood the person with notifications, to smuggle control or bidirectional characters into them, to reach another shell command, or to open something on click. Or a community plugin's frame (T63) reaches it | **The page names an event; the shell writes the words.** `notify_agents` takes a list of `{kind, agent, name?}`. The shell reads at most 32 events and drops an unknown kind and an id that is empty, over 512 bytes or has a control character. The text is a fixed phrase in the system's language (`locales/<lang>/desktop.ftl`) under the product's name, and includes the agent's name only when it is plain: letters, digits, spaces and `. _ @ · -`, at most 24 UTF-16 units, the page's own `plainName`. Otherwise the text says "An agent". The id is never shown. The shell keeps it for its 16 newest notifications, and a click only brings the window forward and sets the page's own `#/agent/<id>` route, written the way `encodeURIComponent` writes it and quoted as JSON. Nothing is returned to the page. **Rate:** at most one notification every 2 s, a burst becoming one, each kind keeping at most 32 agents while they wait; the page's approval count shares the limit. **When:** only while the window is hidden, minimized or not focused (checked when it is shown), never in safe mode (`--safe`, the menu, or `?safe` in the page's address), and only from the main window's page at the current tunnel's port. **Reach:** `capabilities/hub-page.json` grants only `allow-notify-agents` and `allow-open-hub-in-browser` (T114), to the main window, for `http://127.0.0.1:*`. Every other shell command has its own permission, granted to the local screen only (`capabilities/default.json`). The page has no permission for the notification plugin's own commands, so its plugin-replaced `window.Notification` does nothing. A plugin's frame is opaque (`sandbox allow-scripts`, `connect-src 'none'`). Its custom-protocol request is stopped by `connect-src 'none'`, and would anyway carry a `null` Origin, which Tauri refuses. Tauri drops a message without its invoke key. On Linux and macOS the key is only in the top frame. On Windows wry adds Tauri's scripts, the key included, to every frame, but listens only for the top document's messages (`CoreWebView2.WebMessageReceived`). Tests: `apps/desktop/src-tauri/src/notify.rs`, `main.rs` (the words, the capability files, and the grants as Tauri applies them, in its mock runtime), `apps/web/src/net/desktopNotify.test.ts`, `components/appNotify.test.tsx`. **Residuals:** a compromised hub can still show the fixed phrases with any plain name of up to 24 characters ("Bank-Support needs you") once every 2 s. That a frame cannot reach the command rests on reading Tauri 2.12 and wry 0.57: on Linux and macOS the invoke key; on Windows, where a frame has the key, that the frame's CSP blocks the custom protocol and wry hears only the top document. It has not been tried in a running app on any system. GNOME on Wayland may refuse to raise the window on click. |
+ | T70 | A plain terminal's foreground program read as an agent kind (ADR-0094) | Only the node's own process lookup sets the mark: the foreground process group's leader on the terminal the node holds (on Windows the shell's newest direct child, followed down through shells, Amendment A), by the executable's file name compared exactly (ignoring ASCII case on Windows, whose file names do) with installed manifests' `[process] names` (validated: no path, space, control or hidden character). Nothing an agent prints can set it, the screen is never read for it, arguments and paths are never read, and the mark grants nothing: the shell keeps its kind, id and policy, and skip-permissions classification applies only to agents started as a kind. A program can still pick a name a manifest lists, which only changes which screen rules read that terminal. |
+ | T71 | A preview forward (ADR-0088, `crates/agora-node/src/preview.rs`): the hub, or whoever controls it, opens a forward nobody asked for, moves one to another port or lengthens it; an agent opens one for its own page; a forward reaches the hub on the same machine (which trusts loopback peers), the panel, or a database on the loopback; a signed open is replayed | **The node decides, never the hub:** through the hub an open needs a trusted device's `preview-action-v1` signature over this node, the port and the lifetime, unexpired, at most 5 minutes ahead, its nonce spent once and kept on disk until it expires (a restart does not forget it); a node without grants opens nothing for the hub and a grant never stands in for the signature; a device limited to some projects opens none. An agent can only suggest a port (an event, no authority). **Ports:** 1024 and up only; never the node's own ports (this machine's hub, the hub the node dials when it may be this machine, the panel), read again at every open; the port must answer on `127.0.0.1` or `::1` and only those two literal addresses are ever used. At most 8 open, each ends at its expiry (8 hours by default, at most 24), when closed, or when the node stops; none is restored. Every open and end is recorded with the port and the creator, never the content. **Left:** a database or admin tool the owner runs on an unprivileged loopback port can still be forwarded when a person signs for that port (the approval card names the port); the owner's per-port deny list is not built. The desktop app's tunnel (a random `127.0.0.1` port that forwards to the hub, which trusts loopback peers, T22) records its port in `<home>/desktop/tunnels/` while it runs and is refused: inside the app a page's requests are addressed to the tunnel itself, so its own address check would not stop them. A port that answers a TLS handshake with a certificate signed by a hub CA the node knows, or issued under a hub CA's name, is refused too, which covers a hub under another home or with no `listen` file. **Residual:** a TLS-terminating reverse proxy on the loopback in front of a hub shows its own certificate and is not recognised (a plain TCP forward such as `ssh -L` passes the hub's certificate through and is); the owner's per-port deny list (not built) would cover it. **Relay:** the node carries the bytes unchanged, `Host` and `Origin` as the browser sent them, never a loopback value; the hub relay (step 3) must too. A connection reaches only its forward's port; forward ids are 128 random bits, so none is found by counting, and until the hub step decides who may connect a routed connection is authorised by the hub alone (it can send anything to the program, a `POST` included); at most 32 per forward and 64 per node; a frame over the chunk or data beyond the credit ends it, and once a connection is over nothing of it is sent, also not onto a stream used again |
+ | T72 | The node's workspace clean-up (ADR-0064) deletes files: an agent (or someone who can write beside its worktree) makes it delete a person's folder or work that exists nowhere else, by swapping a link in for the worktree, rewriting its `.git`, `commondir` or `gitdir` so git answers from another repository, or starting an agent there while it is removed; or `agora workspaces clean` and the node remove the same workspace at once | Only worktrees the node recorded when git made them (`<data>/workspaces/`, owner-only, in the node's private home) and that sit directly in its worktree folder are candidates. Before any check the worktree must still be a real folder (not a link or junction) at its recorded canonical place, and its `.git`, `commondir` and `gitdir` must hold exactly what git wrote (read once without following a link); otherwise it is left behind (`moved`, `links-moved`) and never asked of git. The checks are the node's pinned ones (`git::keeps_work`, T8b): any uncommitted change or untracked file, a checked-out submodule, or a commit no other branch or remote has (an answer git cannot give counts as work) keeps it; so does any file git ignores that is not regenerable build output or a cache (`DISPOSABLE_DIRS`, `DISPOSABLE_FILES` in `workspaces.rs`: `.env*`, databases, keys, notes are kept, reason `ignored`, the paths listed by `agora workspaces`); folders are compared without case when deciding whether an agent is in one; removal is `git worktree remove` without force and never deletes the branch. A clean-up claims a workspace by renaming its record (`rename_no_replace`), asks who is in it after the claim, and the supervisor refuses starts and resumes into a claimed workspace under its lock; a claim is stamped with when and by which process (pid and start time) it was made, and is given back only when over an hour old and that process no longer runs (a crash), never by the file's time. Build output goes only from a left-behind worktree, only `target/` beside `Cargo.toml` and `node_modules/` beside `package.json`, only when a real folder that git ignores and tracks nothing in (`remove_dir_all` never follows a link inside it), with the worktree held open and checked to still be the folder at its path right before. **Residual:** between that check and the removal a process of the same user could swap the worktree for a link, and the removal would follow it for that one component; it needs the person's own account, which can delete the files anyway. Every removal is logged in `workspaces.log`. Proven by `crates/agora-node/tests/workspace_cleanup.rs`. |
+@@ -147,6 +147,7 @@ phase exit.
+ | T111 | A flood of connections that never finish opening holds the hub's port (t-832 HTTP audit): each may take up to about 75 s (25 s each for the TLS handshake, the request head and the WebSocket upgrade, F880) without proving anything, so many of them, or a hub under a low descriptor limit, keep everyone else out while the flood lasts | K16 (`crates/agora-hub/src/opening.rs`): one address may have at most 32 connections still opening (an IPv4 address; an IPv6 address by its /64, since one host holds a whole /64). A connection counts from its accept until a machine's certificate is admitted or a window's token proves it on its subscribe, or until it ends; HTTP answers, enrolment and pairing count until they end. One more from that address is closed at once, before TLS and before a task is spawned, and the log gets one line per address a minute (at most 60 such lines a minute in all, the next one saying how many were held back). The owner's own machine (loopback, also as an IPv4-mapped IPv6 address) is never counted, nor is a proxy the owner trusts (ADR-0067 rung 4: it speaks for every visitor behind it), nor an address that proved itself within the last 24 h: any token the hub accepts (an owner's, a member's or a viewer's) or an enrolled machine's certificate, each proof starting the 24 h again. So a flood from elsewhere does not lock the owner out. The table keeps at most 65 536 addresses; past that a new address is refused, not added, and logged. Remaining risk, accepted with K16: everyone behind the same NAT or IPv6 /64 as a signed-in person is exempt for those 24 h; behind a reverse proxy on the hub's machine (T36) or any proxy the owner named, every visitor arrives as the proxy, so the cap does nothing there and the proxy must limit connections itself; when the table is full (about 65 536 distinct addresses or /64s each holding a connection), the owner arriving from a new address (not loopback, not signed in within 24 h) is refused too; there is no cap across addresses, so many addresses (or many IPv6 /64s) together can still exhaust the descriptors (`docs/backlog/follow-ups.md`) |
+ | T112 | A member or viewer who holds a project on one machine learns, through the shared board, who works on it elsewhere, on which machine, in which branch, workspace or conversation, why a task was given back, or which agent reported it; or a node or an older window gets the board's hidden fields (ADR-0049 Amendment B addendum, t-945) | Only a window that opts in (`Subscribe.scoped_shared_boards`) gets the shared board of a project the person holds on some machine (the folded grant list); an older window, or one without such a grant, gets none. The hub projects the board at that window's boundary only (`Scope::cut_shared_boards`, `Scope::project_board_event`), in the fresh snapshot every scoped window gets (never a replay), the overflow after it and live events: a task held by an agent on a machine where the person does not hold the project comes with no owner and `owner_redacted` set, so the person learns its title, status and that it is held, not who, where or how; the task's anchor (agent and context), the agent that gave it back with its reason, and a report's reporter are each left out by their own agent; pickup facts, history, handoff deliveries, notices and GitHub stay the owner's. The projection is total: a shared-board body it does not know is dropped for such a window, never passed as stored. Stored events, replication and the owner's stream keep their shape; a node cannot set the flag; it grants no command (dispatch, review and edits keep their own checks). Tests: `scope.rs` (`a_window_that_opted_in_gets_its_projects_shared_board_with_hidden_agents_left_out`, `shared_board_events_are_projected_for_a_window_that_opted_in_and_any_other_body_is_dropped`), `crates/agora-hub/tests/scoped_shared_board.rs`. **Residual:** titles, labels, priorities and the creator (a person's hub id) of every task of the project are shown to everyone holding it on any machine, as decided (decision K3); a person learns that some agent outside their machines holds a task, and when it changes. A task's title and detail are shown as written; free text an agent on a hidden machine wrote may itself name that machine's paths or branches (`TaskRead` returns the detail; the history clears a hidden agent's entries' text). A grant taken away mid-stream is applied at the hub's once-a-second recheck (protocol.md section 1): until then, for up to about a second, the window still gets board events projected by the grants it held, which name an agent on a machine whose grant was just removed (873cc5efc). |
+ | T113 | A kind's earlier conversations (ADR-0154): the list shows conversation titles (the person's first message) and a picked id launches the agent's program with it. A hub, a member, a viewer or another device lists someone's conversations, starts one in another folder or account, swaps or adds the id in a signed start, smuggles an option onto the command line through the id, or starts a second agent on a conversation one already holds; a crafted session file links out of the tool's store, blocks the reader, or hides characters in a title. | The list (`AgentSessions`) and a start that picked one (`AgentLaunch.resume_session_id`) are the owner's alone: the hub refuses them to members, viewers and devices limited to projects, and the node verifies the owner's own unlimited device in its command handler, on its own socket too (`directory-action-v1` `sessions`; `directory-action-v6` with the id signed, so no hub can add, swap or drop it; an id or account with NUL or too long is refused before the message is built). The hub forwards both only to a node with `agent.sessions.v1` and never stores the list. The node lists only files under the kind's store (the account's folder when one is used) whose recorded folder is exactly the one asked, reads at most 64 KiB of each and 2 s a request, follows no link out of the store and opens no FIFO, and makes titles plain text of at most 80 characters (no hidden or control characters). At launch it accepts only an `argv_safe` id that is in its own list for that kind, folder and account at that moment, refuses one any agent of the node holds (running, interrupted or still running), runs only the manifest's `[resume] argv` with it (never `[session] id_args`), and never falls back to a new conversation, after a restart of the node either (the session ledger marks the agent); the start uses the account the conversation was found in. A separate worktree never takes one. The audit row names the id, never the title. Residual: a conversation open in a terminal outside Agora cannot be detected; one written to in the last 2 minutes is marked and the window warns. |
++| T114 | The desktop app's browser command (ADR-0048 Amendment B, Accepted), the hub page's second shell command. A compromised hub, or code in its page, uses it to send the person's browser to an address of its choosing, to open many browser windows, or to reach another shell command; or a plugin's frame reaches it | **The page names nothing.** `open_hub_in_browser` takes no arguments. The shell opens only `https://<hub>/`, built from `hub.json`'s remembered `host:port` (or `[v6]:port`), and only when it reads back as exactly that: no user, path, query or fragment, and a port (`browser_address`). It goes through `agora_platform::open_url` (`is_openable_url`, exec'd with no shell) on its own thread. **Rate:** at most one every 2 s (`busy`). **When:** only from the main window's page at the current tunnel's port; also in safe mode (it opens Agora itself). **Reach:** the same as T69: `capabilities/hub-page.json` grants it to the main window for `http://127.0.0.1:*`, the local screen is not granted it, and a plugin's frame cannot reach the IPC (T69). Tests: `apps/desktop/src-tauri/src/main.rs` (the address, the spacing, the capability files and the grants in Tauri's mock runtime), `apps/web/src/net/desktopBrowser.test.ts`, `components/previewPane.test.tsx`. **Residuals:** a compromised hub can open the person's own hub address in their browser every 2 s. |
+ 
+ ### Screen-password work (T17)
+ 
+diff --git a/docs/ux/main-window.md b/docs/ux/main-window.md
+index 648347269..f9c377f58 100644
+--- a/docs/ux/main-window.md
++++ b/docs/ux/main-window.md
+@@ -500,8 +500,9 @@ sign: everything it says is on screen too.
+ The desktop app shows no address, so its window stays on the hub's page and its own connect screen. A link that opens elsewhere (a
+ conversation's link, a terminal's link, a GitHub or licence link in Settings) opens in the person's own browser when it is an
+ `http` or `https` address the system's opener takes (`agora_platform::is_openable_url`); anything else does nothing. The app never
+-opens a second window. A preview's "Open in a new tab" opens nothing in the app: its address carries a one-time entry ticket, which
+-is not handed to another program; the preview stays in its pane (`apps/desktop/README.md`).
++opens a second window. A preview cannot show in the app, so its Preview pane says previews open in the browser and offers **Open
++Agora in the browser**: the app opens the hub's own address there, and the person opens the preview from that browser's Preview pane
++(ADR-0048 Amendment B, `apps/desktop/README.md`). No entry ticket is handed to another program.
+ 
+ ## Principles
+ See `experience.md`. Command palette, attention flow, and fleet view are part of this window.
+diff --git a/locales/en/web.ftl b/locales/en/web.ftl
+index f5ccc06c2..a7edab8d3 100644
+--- a/locales/en/web.ftl
++++ b/locales/en/web.ftl
+@@ -1246,6 +1246,9 @@ preview-suggested-machine = Port { $port } was reported on { $machine }
+ preview-others = Opened elsewhere
+ preview-other-device = opened on another device
+ preview-error-no-origin = This window reached your Agora through a proxy or another port, so it cannot reach the preview's own port. Open your Agora at its own address and port.
++preview-desktop-browser = In the desktop app, previews open in your browser. Open Agora there, sign in, and open the preview from its Preview pane.
++preview-desktop-open = Open Agora in the browser
++preview-desktop-open-failed = The app could not open your browser. Open Agora at its own address in your browser.
+ preview-error-node-port = That port is one Agora itself uses on that machine; it is never previewed.
+ preview-error-privileged = Ports below 1024 are previewed only when the machine's owner allows them.
+ preview-error-denied = The machine's owner does not allow previews of that port.
+diff --git a/locales/tr/web.ftl b/locales/tr/web.ftl
+index 8b9926b06..c743fda34 100644
+--- a/locales/tr/web.ftl
++++ b/locales/tr/web.ftl
+@@ -1209,6 +1209,10 @@ preview-others = Başka yerden açılanlar
+ preview-other-device = başka bir cihazdan açıldı
+ # t-935: changed with the English text; needs a native read.
+ preview-error-no-origin = Bu pencere Agora'nıza bir vekil sunucu ya da başka bir port üzerinden ulaştı; bu yüzden önizlemenin kendi portuna ulaşamıyor. Agora'nızı kendi adresi ve portuyla açın.
++# t-2321: needs a native read.
++preview-desktop-browser = Masaüstü uygulamasında önizlemeler tarayıcınızda açılır. Agora'yı orada açın, oturum açın ve önizlemeyi oradaki Önizleme bölmesinden açın.
++preview-desktop-open = Agora'yı tarayıcıda aç
++preview-desktop-open-failed = Uygulama tarayıcınızı açamadı. Agora'yı tarayıcınızda kendi adresiyle açın.
+ # t-935: changed with the English text; needs a native read.
+ preview-error-node-port = O port, Agora'nın o makinede kendisi kullandığı bir port; asla önizlenmez.
+ preview-error-privileged = 1024'ün altındaki portlar yalnızca makinenin sahibi izin verirse önizlenir.
+diff --git a/apps/web/src/net/desktopBrowser.ts b/apps/web/src/net/desktopBrowser.ts
+new file mode 100644
+index 000000000..11673d007
+--- /dev/null
++++ b/apps/web/src/net/desktopBrowser.ts
+@@ -0,0 +1,17 @@
++// ADR-0048 Amendment B (t-2321): in the desktop app a preview cannot open in its pane. The app reaches the hub through its own loopback
++// tunnel, and the hub enters a preview only on its own address and port. So the pane says previews open in the person's browser, and its
++// button asks the app to open the hub's own address there. The page passes nothing: the app opens only the hub it remembers.
++import { shellInvoke } from './desktopNotify';
++
++/** Asks the desktop app to open the hub's own address in the person's browser. `false` outside the app, or from an app that is
++ * older than the command or found nothing to open. */
++export async function openHubInBrowser(w: unknown = typeof window !== 'undefined' ? window : undefined): Promise<boolean> {
++  const invoke = shellInvoke(w);
++  if (!invoke) return false;
++  try {
++    await invoke('open_hub_in_browser', {});
++    return true;
++  } catch {
++    return false;
++  }
++}
+diff --git a/apps/web/src/net/desktopBrowser.test.ts b/apps/web/src/net/desktopBrowser.test.ts
+new file mode 100644
+index 000000000..a0871a0e0
+--- /dev/null
++++ b/apps/web/src/net/desktopBrowser.test.ts
+@@ -0,0 +1,21 @@
++// The desktop app's "open in the browser" bridge (net/desktopBrowser.ts): it names the one command and passes nothing.
++import { describe, expect, it, vi } from 'vitest';
++import { openHubInBrowser } from './desktopBrowser';
++
++const app = (invoke: (cmd: string, args: Record<string, unknown>) => Promise<unknown>) => ({ isTauri: true, __TAURI_INTERNALS__: { invoke } });
++
++describe('opening the hub in the browser', () => {
++  it('asks the app for its one command with no address of the page', async () => {
++    const invoke = vi.fn(async () => undefined);
++    expect(await openHubInBrowser(app(invoke))).toBe(true);
++    expect(invoke).toHaveBeenCalledTimes(1);
++    expect(invoke).toHaveBeenCalledWith('open_hub_in_browser', {});
++  });
++
++  it('says no outside the app, and when the app refuses or does not have the command', async () => {
++    expect(await openHubInBrowser(undefined)).toBe(false);
++    expect(await openHubInBrowser({})).toBe(false);
++    expect(await openHubInBrowser({ isTauri: false, __TAURI_INTERNALS__: { invoke: async () => undefined } })).toBe(false);
++    expect(await openHubInBrowser(app(async () => { throw 'refused'; }))).toBe(false);
++  });
++});
+diff --git a/changelog.d/desktop-preview-browser.md b/changelog.d/desktop-preview-browser.md
+new file mode 100644
+index 000000000..0e37f1e61
+--- /dev/null
++++ b/changelog.d/desktop-preview-browser.md
+@@ -0,0 +1,3 @@
++- The desktop app's Preview pane now says that previews open in your browser, with **Open Agora in the browser**, instead of an error
++  that named a proxy: the app opens your hub's own address there, and you open the preview from that browser's Preview pane
++  (ADR-0048 Amendment B, t-2321).
