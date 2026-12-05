@@ -654,8 +654,12 @@ impl Node {
         if let Some(g) = &quota_groups {
             ctx = ctx.with_quota_groups(Arc::clone(g));
         }
-        // ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`; nothing sets it yet, so no route row goes out.
+        // ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`. The hub link offers the capability and records
+        // the hub's answer only on a machine that shares its plan limits; elsewhere it stays 0 and no route row goes out.
         let quota_routes_hub = Arc::new(crate::quota_routes::HubAgreement::default());
+        if quota_groups.is_some() {
+            events.set_quota_routes(Arc::clone(&quota_routes_hub));
+        }
         let ctx = ctx.shared();
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();

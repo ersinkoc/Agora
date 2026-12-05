@@ -105,6 +105,7 @@ impl EventSink {
             set_aside,
             ledger: std::sync::OnceLock::new(),
             shared: std::sync::OnceLock::new(),
+            quota_routes: std::sync::OnceLock::new(),
             hooks_dir: std::sync::OnceLock::new(),
             usage: Mutex::new(crate::usage_merge::UsageMerge::default()),
             secrets: std::sync::OnceLock::new(),
@@ -253,6 +254,17 @@ impl EventSink {
     /// ADR-0118 step 4: where the agents' hooks files are (the supervisor's `set_hooks_root`).
     pub fn set_hooks_dir(&self, dir: PathBuf) {
         let _ = self.hooks_dir.set(dir);
+    }
+
+    /// ADR-0156 slice 1: the hub agreement route rows wait for, set once by a node whose `quota.share_to_projects` is on. The hub link
+    /// offers `usage.quota_routes.v1` only then, and records each Welcome's answer in it. A second call is ignored.
+    pub fn set_quota_routes(&self, agreement: Arc<crate::quota_routes::HubAgreement>) {
+        let _ = self.quota_routes.set(agreement);
+    }
+
+    /// See [`Self::set_quota_routes`]; `None` while the machine does not share its plan limits.
+    pub fn quota_routes(&self) -> Option<&Arc<crate::quota_routes::HubAgreement>> {
+        self.quota_routes.get()
     }
 
     pub fn set_shared(&self, shared: Arc<crate::shared_items::SharedItems>) {

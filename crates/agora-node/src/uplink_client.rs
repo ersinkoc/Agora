@@ -1254,6 +1254,12 @@ where
     if has_notices {
         capabilities.push(notice_capability);
     }
+    // ADR-0156 slice 1: offered only while the machine's `quota.share_to_projects` is on (the sink then holds the agreement), so a
+    // hub never agrees on route rows from a machine that keeps its plan limits to itself.
+    let quota_routes = sink.quota_routes().cloned();
+    if quota_routes.is_some() {
+        capabilities.push(agora_protocol::handshake::QUOTA_ROUTES_V1);
+    }
     // ADR-0086 step 2: a node that can check a hub record (it has its trusted devices and a place to keep one) takes the hub's.
     let record = record.filter(|_| devices.is_some());
     if record.is_some() {
@@ -1340,6 +1346,16 @@ where
     if let Some(c) = certs {
         c.welcomed(&welcome.capabilities);
     }
+    // ADR-0156 slice 1 (agent-113's review of step 1): route rows are recorded only while this hub agreed; a hub that did not would
+    // refuse them. The word ends with this connection.
+    let _quota_routes = quota_routes.as_ref().map(|a| {
+        a.welcome(
+            welcome
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::QUOTA_ROUTES_V1),
+        )
+    });
     if let Some(out) = mesh_out {
         out.shared_task_release.store(
             welcome
@@ -3689,6 +3705,81 @@ mod tests {
         // On epoch 1 a hub without its record (restored) is still served.
         let ((_, (_, next)), _) = run("restored", 1, 0);
         assert_eq!(next, Some(kinds::RESUME));
+    }
+
+    /// ADR-0156 slice 1 (t-2154, agent-113's review of step 1): a machine offers `usage.quota_routes.v1` only while it shares its plan
+    /// limits (the sink holds the agreement), and its route rows are agreed only while the connected hub listed the capability in its
+    /// Welcome; the word ends with the connection, so a reconnect to a hub without it sends none.
+    #[test]
+    fn route_rows_are_offered_by_a_sharing_machine_and_agreed_only_while_the_hub_says_so() {
+        let run = |name: &str, shares: bool, hub_agrees: bool| {
+            let dir =
+                std::env::temp_dir().join(format!("agora-routes-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let sink = Arc::new(EventSink::open(&dir, "n1").unwrap());
+            let agreement = Arc::new(crate::quota_routes::HubAgreement::default());
+            if shares {
+                sink.set_quota_routes(Arc::clone(&agreement));
+            }
+            let seen = Arc::clone(&agreement);
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let (hello, during) = rt.block_on(async {
+                let (node_io, hub_io) = tokio::io::duplex(64 * 1024);
+                let hub = tokio::spawn(async move {
+                    let mut c = ws::accept(hub_io).await.unwrap();
+                    let hello = c.recv().await.unwrap().unwrap();
+                    let hello =
+                        agora_protocol::v1::Hello::decode(hello.payload.as_slice()).unwrap();
+                    let capabilities = if hub_agrees {
+                        vec![agora_protocol::handshake::QUOTA_ROUTES_V1.to_string()]
+                    } else {
+                        Vec::new()
+                    };
+                    let welcome = Welcome {
+                        chosen_generation: 1,
+                        capabilities,
+                        ..Default::default()
+                    };
+                    let w = frame(STREAM_CONTROL, kinds::WELCOME, welcome.encode_to_vec());
+                    c.send(&w).await.unwrap();
+                    // The node asks to resume once the Welcome is taken: what it holds then is the connection's word.
+                    let next = c.recv().await.ok().flatten().map(|f| f.kind);
+                    assert_eq!(next, Some(kinds::RESUME));
+                    (hello, seen.current())
+                });
+                let conn = ws::connect(node_io, "ws://hub/").await.unwrap();
+                let stop = AtomicBool::new(false);
+                let none = AtomicBool::new(false);
+                let talk = converse(
+                    conn, &sink, &stop, None, None, None, None, None, None, FAST, None, &none,
+                    None, false, None, None,
+                );
+                let _ = tokio::time::timeout(Duration::from_secs(5), talk)
+                    .await
+                    .unwrap();
+                hub.await.unwrap()
+            });
+            let after = agreement.current();
+            let _ = std::fs::remove_dir_all(&dir);
+            let offered = hello
+                .capabilities
+                .iter()
+                .any(|c| c == agora_protocol::handshake::QUOTA_ROUTES_V1);
+            (offered, during, after)
+        };
+        // A machine that keeps its plan limits to itself never offers it, and nothing is agreed, even with a hub that would.
+        assert_eq!(run("private", false, true), (false, 0, 0));
+        // A sharing machine offers it; a hub that agrees opens the word for this connection only.
+        let (offered, during, after) = run("agreed", true, true);
+        assert!(offered);
+        assert_ne!(during, 0);
+        assert_eq!(after, 0, "the word ends with the connection");
+        // A hub that does not list it (an older hub) gets no route row.
+        assert_eq!(run("older", true, false), (true, 0, 0));
     }
 
     /// ADR-0086 step 3: the serving dial never trusts the CA set aside at a takeover. With the new CA pinned, the old hub (its server

@@ -222,6 +222,8 @@ pub struct EventSink {
     ledger: std::sync::OnceLock<Arc<crate::ledger::Ledger>>,
     /// ADR-0122: the shared items each agent was given at its launch (`AgentStarted.shared_items`). Set once.
     shared: std::sync::OnceLock<Arc<crate::shared_items::SharedItems>>,
+    /// ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`; set only while `quota.share_to_projects` is on.
+    quota_routes: std::sync::OnceLock<Arc<crate::quota_routes::HubAgreement>>,
     /// ADR-0118 step 4: the folder of the agents' hooks files, each removed when its agent ends.
     hooks_dir: std::sync::OnceLock<PathBuf>,
     /// Usage reports gathered before they are logged ([`crate::usage_merge`]). Never held with `log`.

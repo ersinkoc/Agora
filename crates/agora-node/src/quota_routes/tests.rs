@@ -552,3 +552,27 @@ fn in_slice_1_every_file_reading_is_mixed() {
         vec![(KIND, "mixed", "file"), ("codex", "mixed", "file")]
     );
 }
+
+#[test]
+fn a_connections_word_ends_with_it_and_never_ends_a_later_one() {
+    let h = std::sync::Arc::new(HubAgreement::default());
+    let first = h.welcome(true);
+    assert_ne!(h.current(), 0);
+    drop(first);
+    assert_eq!(h.current(), 0);
+    let old = h.welcome(true);
+    let new = h.welcome(true);
+    let now = h.current();
+    drop(old);
+    assert_eq!(
+        h.current(),
+        now,
+        "an older connection's end leaves the newer word"
+    );
+    drop(new);
+    assert_eq!(h.current(), 0);
+    let refused = h.welcome(false);
+    assert_eq!(h.current(), 0);
+    drop(refused);
+    assert_eq!(h.current(), 0);
+}

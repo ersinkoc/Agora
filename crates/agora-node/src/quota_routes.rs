@@ -109,8 +109,8 @@ pub struct HubAgreement {
 }
 
 impl HubAgreement {
-    /// The hub's Welcome: `agreed` when its capabilities list `usage.quota_routes.v1`.
-    pub fn welcomed(&self, agreed: bool) {
+    /// The hub's Welcome: `agreed` when its capabilities list `usage.quota_routes.v1`. Returns the word it stored (0 when not agreed).
+    pub fn welcomed(&self, agreed: bool) -> u64 {
         let now = if agreed {
             self.next
                 .fetch_add(1, Ordering::AcqRel)
@@ -120,6 +120,7 @@ impl HubAgreement {
             0
         };
         self.current.store(now, Ordering::Release);
+        now
     }
 
     /// The connection ended: nothing goes out until the next agreeing Welcome.
@@ -129,6 +130,38 @@ impl HubAgreement {
 
     pub fn current(&self) -> u64 {
         self.current.load(Ordering::Acquire)
+    }
+}
+
+/// One connection's word: made from the hub's Welcome ([`HubAgreement::welcome`]), it ends that agreement when the connection ends
+/// (dropped with it), and only that one: a later Welcome's agreement is left as it is.
+#[derive(Debug)]
+#[must_use = "the agreement ends when this is dropped"]
+pub struct Welcomed {
+    agreement: std::sync::Arc<HubAgreement>,
+    generation: u64,
+}
+
+impl HubAgreement {
+    /// [`Self::welcomed`] for one connection, ended when the returned value is dropped.
+    pub fn welcome(self: &std::sync::Arc<Self>, agreed: bool) -> Welcomed {
+        // The word this Welcome stored, not a second read of `current` (agora-ac's review: exact by construction).
+        let generation = self.welcomed(agreed);
+        Welcomed {
+            agreement: std::sync::Arc::clone(self),
+            generation,
+        }
+    }
+}
+
+impl Drop for Welcomed {
+    fn drop(&mut self) {
+        let _ = self.agreement.current.compare_exchange(
+            self.generation,
+            0,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 
