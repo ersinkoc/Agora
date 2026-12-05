@@ -1,7 +1,8 @@
 # Preview inspection: independent macOS verification
 
 Date: 2026-12-04–05  
-Reviewer: mac/agent-59, with independent readers  
+Reviewers: mac/agent-59, with independent readers, and mac/agent-66 for the follow-up
+
 Task: t-1710
 
 ## Scope and current result
@@ -13,8 +14,9 @@ The web inspector, reviewed feedback, client delivery state and hub routing guar
 
 The original client findings below are fixed and independently verified. No concrete defect was found in the hub guard at
 `24a67ad9f`. Those checks preceded node activation. Later native, wire, terminal and actual browser Send results are recorded in
-[activation evidence](#verification-scope-and-activation-evidence). Three subsequent adverse-case findings remain open, so the
-passing normal paths do not constitute final runtime signoff.
+[activation evidence](#verification-scope-and-activation-evidence). The [fixed-candidate recheck](#fixed-candidate-recheck)
+verified the original expiry, queue and responsive-state failures. Final runtime signoff remains withheld for the bounded
+pre-write retention case tracked as t-2427.
 
 Feature code and fixes were written on blackview and reviewed there before pushing. The reviewer used the shared macOS checkout
 for checks and task-owned proof artifacts, preserving other sessions' edits. Frozen SDK/component exports were test inputs, not
@@ -117,7 +119,7 @@ The published test-agent terminal helper at `c905106c3` also passed five owned-P
 The earlier client, SDK, hub and adapter-prerequisite checks in this report cover their listed candidates before node activation.
 The capability was disabled for those checks, and their Copy-only results do not establish node delivery. The report now also
 includes independent macOS execution of activation `dd90fcebe` at `abc0bc32b` (intervening changes were documentation only).
-**Final runtime signoff remains withheld: t-2104, t-2108 and the responsive-state defect in t-1726 are open.**
+At activation, t-2104, t-2108 and the responsive-state defect in t-1726 were open.
 
 All integrated delivery and browser proofs used private synthetic projects, sessions, keys and the public test agent. No installed coding agent, account
 or live service was used. Browser clipboard checks replaced the API; they did not access the system clipboard. Chrome was
@@ -155,7 +157,7 @@ The shared public fake binary was rebuilt by the parallel native suite. Browser/
 `845e8003d9676246eb8882f1fa76a696d324d48ec1de4568552d7408c4b5e80f`. The earlier adapter-wire run recorded a different
 public-fake build (`db737abcc4977df0113eaf3d0eee0d0ee47b968ffdcfb6c91f8b92cd58757b97`); these were not one identical binary pair.
 
-## Open blockers and proof limits
+## Findings from the activation candidate
 
 | Finding | Independent evidence and required verification |
 | --- | --- |
@@ -174,5 +176,28 @@ below LINE_JOBS=16; a fixed terminal set is still bounded per line, so this is n
 callbacks wrote nothing; releasing the blockers dropped every payload/hold and joined all workers. Exact production/extract hashes
 and results are in `retention-source.json` and `retention-proof-receipt.json`.
 
-Green normal-path runs do not close these adverse-case findings. Final signoff requires the published fixes, independent red/green
-regressions, relevant native/web checks and repeated actual adapter, PTY and browser Send/status flows on the fixed candidate.
+## Fixed-candidate recheck
+
+On macOS, the synthetic checks were repeated at `fd6a5f34b`, including `aac23fef2` (expiry), `51daad25f` (terminal queue)
+and `3509f8535` (responsive state). The runs used a fresh production web build and a pinned copy of the freshly built
+`agora` and public fake-agent binaries. The binaries and browser fixture hashes matched before and after the runs.
+The browser used a private profile and only loopback fixtures.
+
+| Check | Result |
+| --- | --- |
+| Native | 26 node and 11 hub library tests matched by the `bound_` filter passed. This includes the real local-control PTY test that checks an expired queued note releases its typing hold before the earlier job unblocks and writes zero bytes. |
+| Web | Typecheck, production build and all 3,194 tests passed. Five gesture cases passed in Chrome 158.0.8127.89. |
+| Signed adapter and PTY | Eight adapter wire cases and five terminal wire cases passed, including explicit Status after adapter acknowledgement, run changes, and exact terminal framing. |
+| Browser delivery | Select, review, Copy, scoped Grant and explicit Send passed. The note and its receipt survived desktop → 390 px → desktop. The page selection and target choice cleared, and the transcript showed one submitted note and one fake echo. The receipt screenshots were checked in both themes at both widths. |
+| Trust expiry | The independent exact-method proof renewed trust for expired Submit and Status on the parent of `aac23fef2`. On the fix, authentic expired actions returned `approval.expired` without renewal, corrupt actions failed verification, and fresh signed controls still renewed trust. |
+
+One bounded t-2108 case remains (t-2427). A direct PTY write can hold the input writer mutex while a dequeued Preview callback
+blocks at `InputHandle::write_generation`, before `Receipts::begin`. At expiry, Status returns Cancelled, but the callback
+retains the note and the delivery worker past the ordinary ten-minute receipt window until the lock clears. The existing
+per-run and per-node budgets continue to count that worker. Releasing the writer drops the payload, and the expired callback
+writes zero bytes. The deterministic proof uses verbatim `InputLine`, `Receipts` and `wait_for_line` extracts, with a synthetic
+clock and an in-process writer that holds the actual input writer lock. The integrated PTY tests cover the original queued case.
+
+Receipts, exact source extracts, logs and screenshots are in
+`.temp_files/preview-implementation/t1710-recheck-runs/`. The remaining case is recorded by `claimed-expiry.rs` and
+`claimed-expiry.log`.

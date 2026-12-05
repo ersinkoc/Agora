@@ -392,6 +392,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   device's trust is renewed) and only then refuse a limited device (`auth.forbidden`). The bound-input path no longer does
   (`grants/bound_input.rs`, t-2104): it authenticates the refusal with `vouches` and renews nothing. Low: the device is trusted and
   signed the request; the same order would only stop a limited device's refused requests from keeping it trusted longer.
+- **Cancelled Preview feedback can retain its text while the terminal writer is blocked** (t-2427, macOS recheck of t-2108).
+  Hold the input writer with a direct write, let the queued Preview callback claim its job, and advance past the feedback deadline
+  while the callback waits at `InputHandle::write_generation`. Status reads Cancelled, but the job retains its text and worker
+  past normal receipt retention. The active budgets still count it. Releasing the writer drops the text and the callback writes
+  zero bytes. The deterministic proof is `.temp_files/preview-implementation/t1710-recheck-runs/claimed-expiry.rs`, with the
+  scope documented in the [macOS recheck](../reviews/2026-12-04-preview-inspection-macos.md#fixed-candidate-recheck).
+  One possible fix is a deadline-aware writer wait before the first byte. Any earlier receipt transition must still distinguish
+  a lock wait from a write that may already have reached the terminal.
 - A download install needs `/bin/cp` or `/usr/bin/cp` (`agora-platform` `unix.rs` `copy_in_child`, F2451). A system with neither
   (NixOS) fails with NotFound. Fallback: `posix_spawn` of the node's own copier. Low; no fix now (agent-113, 2026-12-04).
 - **A divergent event ends the node's link with no code** ([the event resend audit](../reviews/2026-12-04-event-resend-audit.md), S5,
