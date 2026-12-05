@@ -536,6 +536,17 @@ where
     if let Some(resp) = resp {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
     }
+    // ADR-0155 (t-2125 slice 2b-1): a team command goes to the machine of the agent it names, only one that agreed on `team.v1`.
+    if let Some(error) = crate::dispatch::team_target(
+        &mut req,
+        |node, capability| hub.router().has_capability(node, capability),
+        |project| hub.view().0.local_board_writers(project),
+    ) {
+        audit_command(hub, who, &req, &audit_action(&req), error.code.as_str());
+        conn.send(&frame(STREAM_COMMANDS, 1, refuse(error).encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     let bound = match super::bound_feedback::check(hub, who, &req, now_ms()) {
         Ok(bound) => bound,
         Err(error) => {

@@ -392,7 +392,13 @@ fn fitted_window_snapshot(
                 session_id: a.session_id.clone(),
                 running: a.running,
                 team_role: v1::TeamRole::Unspecified as i32,
-                first_run_id: Vec::new(),
+                // ADR-0155 (field 61): the identity a team names, the owner's only (a scoped window's view never holds it:
+                // `Scope::filter_view`).
+                first_run_id: if owner {
+                    a.first_run.map(Vec::from).unwrap_or_default()
+                } else {
+                    Vec::new()
+                },
                 run_id: if a.running {
                     a.run_id.map_or_else(Vec::new, |run| run.to_vec())
                 } else {

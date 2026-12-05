@@ -878,6 +878,62 @@ mod snapshot_budget_tests {
         );
     }
 
+    /// ADR-0155 (slice 1 supplement, fields 40 and 61): an agent's first run, as its node's ledger proves it, is in the unscoped owner's
+    /// snapshot only (the identity the owner names in a team command); a viewer's and a member's or scoped window's get it empty, a
+    /// value that is not 16 bytes is not kept, and a restart's `AgentStarted` carrying the same first run keeps it.
+    #[test]
+    fn an_agents_first_run_is_in_the_owners_snapshot_only() {
+        let mut view = View::default();
+        for (pos, agent, first) in [
+            (1, "a1", vec![3; 16]),
+            (2, "a2", vec![3; 15]),
+            (3, "a3", Vec::new()),
+        ] {
+            record(
+                &mut view,
+                pos,
+                "n1",
+                Body::AgentStarted(v1::AgentStarted {
+                    node_id: "n1".into(),
+                    agent_id: agent.into(),
+                    project_id: "p".into(),
+                    first_run_id: first,
+                    run_id: vec![pos as u8; 16],
+                    ..Default::default()
+                }),
+            );
+        }
+        record(
+            &mut view,
+            4,
+            "n1",
+            Body::AgentStarted(v1::AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "a1".into(),
+                project_id: "p".into(),
+                first_run_id: vec![3; 16],
+                run_id: vec![9; 16],
+                ..Default::default()
+            }),
+        );
+        let first_of = |snap: &v1::Snapshot, agent: &str| {
+            snap.agents
+                .iter()
+                .find(|a| a.agent_id.ends_with(agent))
+                .map(|a| a.first_run_id.clone())
+                .unwrap_or_else(|| panic!("{agent} is not in the snapshot"))
+        };
+        let owner = snapshot_of(&view, SNAPSHOT_POS);
+        assert_eq!(first_of(&owner, "a1"), vec![3; 16]);
+        assert_eq!(first_of(&owner, "a2"), Vec::<u8>::new(), "not a run id");
+        assert_eq!(first_of(&owner, "a3"), Vec::<u8>::new());
+        let viewer = snapshot_for_client(&view, SNAPSHOT_POS, false);
+        assert_eq!(first_of(&viewer, "a1"), Vec::<u8>::new());
+        let scope = Scope::from_view(["n1/p".into()].into(), &view);
+        let member = snapshot_of(&scope.filter_view(&view), SNAPSHOT_POS);
+        assert_eq!(first_of(&member, "a1"), Vec::<u8>::new());
+    }
+
     #[test]
     fn ledger_identity_stays_off_window_events() {
         let started = v1::Event {

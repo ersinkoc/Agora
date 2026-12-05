@@ -258,6 +258,11 @@ pub struct AgentView {
     /// its machine is offline, as its other last-known state.
     pub unread_messages: u32,
     pub unread_since_ms: u64,
+    /// ADR-0155 (slice 1 supplement, field 40): the first run of the agent as its node's ledger keeps it, as the agent's last
+    /// `AgentStarted.first_run_id` states it (a start from an older node, which states none, sets it back to `None`: never kept from
+    /// before), the identity a team names. Shown only in the unscoped owner's snapshot (`AgentSnapshot.first_run_id`, 61), never in an
+    /// event.
+    pub(crate) first_run: Option<[u8; 16]>,
 }
 
 /// ADR-0094: a kind id the hub keeps from `AgentRunsInside`: a manifest's id, at most 64 lowercase letters, digits, `-`, `_` or `.`.
@@ -764,6 +769,16 @@ impl View {
             || crate::board::project_memberships(self).any(|(node, registered)| {
                 node == writer && agora_core::same_project(registered, &project)
             })
+    }
+
+    /// ADR-0155 (t-2125 slice 2b-1): the machines whose node-local board of `project` this hub has seen.
+    pub(crate) fn local_board_writers(&self, project: &str) -> Vec<String> {
+        let project = agora_core::fold_project_id(project);
+        self.local_boards
+            .keys()
+            .filter(|(_, p)| p.as_str() == project.as_ref())
+            .map(|(writer, _)| writer.clone())
+            .collect()
     }
 
     /// ADR-0115: keeps the spelling `ev`'s producer gave its project, when it is not the folded one (see [`View::spellings`]).
@@ -1482,6 +1497,7 @@ impl View {
                             .collect(),
                         unread_messages: 0,
                         unread_since_ms: 0,
+                        first_run: e.first_run_id.as_slice().try_into().ok(),
                     },
                 );
             }
@@ -1529,6 +1545,7 @@ impl View {
                         shared_items: Vec::new(),
                         unread_messages: 0,
                         unread_since_ms: 0,
+                        first_run: None,
                     });
                 a.running = false;
                 a.awaiting_restart_start = false;

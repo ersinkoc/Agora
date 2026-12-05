@@ -165,10 +165,9 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
     }
     let names_a_node = !req.target_node.is_empty();
     match &req.command {
-        // The schema ships before the board writer. Never route a team change to a node in this version.
-        Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
-        }
+        // ADR-0155 (t-2125 slice 2b-1): a team command goes to the machine of the agent it names, which writes that project's
+        // node-local board; [`team_target`] names it and refuses a machine that did not agree on `team.v1`.
+        Some(C::TeamRoleSet(_) | C::TeamUnbind(_)) => Route::Forward,
         // ADR-0156 slice 1 (t-2809): a project's quota settings are the hub's own; a quota group goes to the machine it names (which
         // checks the signature), and only to one that agreed on `usage.quota_routes.v1` (checked where it is forwarded).
         Some(C::ProjectQuotaSettingsSet(_) | C::ProjectQuotaSettingsGet(_)) if names_a_node => {
@@ -349,6 +348,40 @@ impl DispatchRates {
     }
 }
 
+/// ADR-0155 (t-2125 slice 2b-1): for a team command (`TeamRoleSet`, `TeamUnbind`), the machine it goes to: the one of the agent it
+/// names, which writes that project's node-local board (it refuses a project the hub's board writes, `project_id`). An empty
+/// `target_node` is filled with it; another one is refused (`agent`, as an identity of another machine), and so is a machine that is
+/// not the writer of the project's node-local board when the hub has seen one (`writers`: an agent that moved to another machine). A
+/// machine that did not agree on `team.v1` (`offers`) gets nothing (`protocol.capability_missing`). `None`: any other command, or a
+/// team command now bound to its machine.
+pub fn team_target(
+    req: &mut CommandRequest,
+    offers: impl Fn(&str, &str) -> bool,
+    writers: impl Fn(&str) -> Vec<String>,
+) -> Option<Error> {
+    let (agent, project) = match req.command.as_ref() {
+        Some(C::TeamRoleSet(c)) => (c.agent.as_ref(), c.project_id.as_str()),
+        Some(C::TeamUnbind(c)) => (c.agent.as_ref(), c.project_id.as_str()),
+        _ => return None,
+    };
+    let node = agent.map(|a| a.node_id.clone()).unwrap_or_default();
+    let writers = writers(project);
+    if node.is_empty()
+        || (!req.target_node.is_empty() && req.target_node != node)
+        || (!writers.is_empty() && !writers.contains(&node))
+    {
+        return Some(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "agent"));
+    }
+    if !offers(&node, agora_protocol::handshake::TEAM_V1) {
+        return Some(
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TEAM_V1),
+        );
+    }
+    req.target_node = node;
+    None
+}
+
 /// ADR-0095 Amendment A (t-2315): for a `TaskDispatch` bound to a node-local board's writer (`local_board_node_id`), why the hub
 /// refuses it, or `None` to let it on (any other command too). The target machine must have agreed on
 /// `task.dispatch.local_writer.v1` (`offers`: whether a machine agreed on a capability); the writer must be the command's target; an
@@ -426,8 +459,9 @@ mod tests {
         }
     }
 
+    /// ADR-0155 (t-2125 slice 2b-1): team commands are the unscoped owner's and go to a machine; [`team_target`] says which.
     #[test]
-    fn team_commands_are_unavailable_until_the_writer_is_enabled() {
+    fn team_commands_are_the_owners_and_go_to_a_machine() {
         let owner = who(Role::Owner);
         for command in [
             C::TeamRoleSet(v1::TeamRoleSet::default()),
@@ -437,15 +471,114 @@ mod tests {
                 command: Some(command),
                 ..Default::default()
             };
-            assert_eq!(
-                route(&owner, None, &req),
-                Route::CapabilityMissing(agora_protocol::handshake::TEAM_V1)
-            );
-            assert!(matches!(
-                route(&who(Role::Member), None, &req),
-                Route::Forbidden { .. }
-            ));
+            assert_eq!(route(&owner, None, &req), Route::Forward);
+            for role in [Role::Member, Role::Viewer] {
+                assert!(matches!(
+                    route(&who(role), None, &req),
+                    Route::Forbidden { .. }
+                ));
+            }
         }
+    }
+
+    /// A team command goes to the machine of the agent it names, and only to one that agreed on `team.v1` and, when the hub has seen
+    /// the project's node-local board, writes it; any other command is left as it is.
+    #[test]
+    fn a_team_command_goes_to_its_agents_machine_when_that_machine_agreed_on_teams() {
+        fn identity(node: &str) -> v1::TeamAgentIdentity {
+            v1::TeamAgentIdentity {
+                node_id: node.into(),
+                agent_id: "a".into(),
+                first_run_id: vec![1; 16],
+            }
+        }
+        fn set(node: &str, target: &str) -> CommandRequest {
+            CommandRequest {
+                target_node: target.into(),
+                command: Some(C::TeamRoleSet(v1::TeamRoleSet {
+                    agent: Some(identity(node)),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }
+        }
+        fn unbind(node: &str, target: &str) -> CommandRequest {
+            CommandRequest {
+                target_node: target.into(),
+                command: Some(C::TeamUnbind(v1::TeamUnbind {
+                    agent: Some(identity(node)),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }
+        }
+        let none = |_: &str| Vec::new();
+        let teams = |node: &str, capability: &str| {
+            node == "n1" && capability == agora_protocol::handshake::TEAM_V1
+        };
+        let code = |e: Option<Error>| {
+            e.map(|e| {
+                let detail = ["field", "capability"]
+                    .iter()
+                    .find_map(|k| match e.params.get(*k) {
+                        Some(agora_protocol::ParamValue::Str(v)) => Some(v.clone()),
+                        _ => None,
+                    });
+                (e.code.as_str().to_string(), detail.unwrap_or_default())
+            })
+        };
+        for make in [set as fn(&str, &str) -> CommandRequest, unbind] {
+            for target in ["", "n1"] {
+                let mut req = make("n1", target);
+                assert_eq!(code(team_target(&mut req, teams, none)), None);
+                assert_eq!(req.target_node, "n1");
+            }
+            let mut other = make("n1", "n2");
+            assert_eq!(
+                code(team_target(&mut other, teams, none)),
+                Some(("protocol.invalid_message".into(), "agent".into()))
+            );
+            assert_eq!(other.target_node, "n2");
+            let mut nameless = make("", "");
+            assert_eq!(
+                code(team_target(&mut nameless, teams, none)),
+                Some(("protocol.invalid_message".into(), "agent".into()))
+            );
+            let mut older = make("n2", "");
+            assert_eq!(
+                code(team_target(&mut older, teams, none)),
+                Some((
+                    "protocol.capability_missing".into(),
+                    agora_protocol::handshake::TEAM_V1.into()
+                ))
+            );
+            assert_eq!(older.target_node, "");
+        }
+        // The project's node-local board is another machine's: an agent that moved there is not this machine's to name.
+        let moved = |_: &str| vec!["n3".to_string()];
+        let mut req = set("n1", "");
+        assert_eq!(
+            code(team_target(&mut req, teams, moved)),
+            Some(("protocol.invalid_message".into(), "agent".into()))
+        );
+        let here = |_: &str| vec!["n3".to_string(), "n1".to_string()];
+        let mut req = set("n1", "");
+        assert_eq!(code(team_target(&mut req, teams, here)), None);
+        let mut no_agent = CommandRequest {
+            command: Some(C::TeamUnbind(v1::TeamUnbind::default())),
+            ..Default::default()
+        };
+        assert!(team_target(&mut no_agent, teams, none).is_some());
+        let mut other_command = CommandRequest {
+            target_node: "n9".into(),
+            command: Some(C::AgentStop(v1::AgentStop::default())),
+            ..Default::default()
+        };
+        assert_eq!(
+            code(team_target(&mut other_command, |_, _| false, none)),
+            None
+        );
+        assert_eq!(other_command.target_node, "n9");
     }
 
     /// ADR-0156 slice 1 (t-2809): the quota commands are the unscoped owner's. A project's settings are the hub's own (refused with a

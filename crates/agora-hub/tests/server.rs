@@ -1665,6 +1665,105 @@ async fn a_bound_dispatch_goes_only_to_its_writer_and_an_agent_there() {
     );
 }
 
+/// ADR-0155 (t-2125 slice 2b-1): a team command with no target goes to the machine of the agent it names, once that machine agreed on
+/// `team.v1`; an identity of a machine that did not, or a target other than the agent's machine, stops at the hub and nothing is sent.
+#[tokio::test]
+async fn a_team_command_goes_to_its_agents_machine_only_once_it_agreed_on_teams() {
+    let teams = agora_protocol::handshake::TEAM_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![teams.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[teams]).await;
+    node.send(&f(
+        STREAM_EVENTS,
+        kinds::EVENT,
+        event("n1", 1, online("n1")),
+    ))
+    .await
+    .unwrap();
+    next_ack(&mut node).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(&mut client, v1::Subscribe::default().encode_to_vec()).await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let send = |id: &str, target: &str, machine: &str| {
+        f(
+            STREAM_COMMANDS,
+            0,
+            v1::CommandRequest {
+                request_id: id.into(),
+                idempotency_key: String::new(),
+                target_node: target.into(),
+                command: Some(command_request::Command::TeamRoleSet(v1::TeamRoleSet {
+                    project_id: "folder:3f9a2c".into(),
+                    agent: Some(v1::TeamAgentIdentity {
+                        node_id: machine.into(),
+                        agent_id: "agent-1".into(),
+                        first_run_id: vec![1; 16],
+                    }),
+                    expected_run_id: vec![2; 16],
+                    change: Some(v1::team_role_set::Change::Role(v1::TeamRole::Leader as i32)),
+                    ..Default::default()
+                })),
+            }
+            .encode_to_vec(),
+        )
+    };
+    for (id, target, machine, code, param) in [
+        (
+            "older",
+            "",
+            "n2",
+            "protocol.capability_missing",
+            ("capability", teams),
+        ),
+        (
+            "elsewhere",
+            "n2",
+            "n1",
+            "protocol.invalid_message",
+            ("field", "agent"),
+        ),
+    ] {
+        client.send(&send(id, target, machine)).await.unwrap();
+        let fr = recv(&mut client).await;
+        assert_eq!((fr.stream_id, fr.kind), (STREAM_COMMANDS, 1));
+        let r = v1::CommandResponse::decode(fr.payload.as_slice()).unwrap();
+        assert_eq!(err_code(&r), code, "{id}: {r:?}");
+        let Some(command_response::Result::Err(e)) = &r.result else {
+            panic!("{r:?}")
+        };
+        assert_eq!(
+            e.params.get(param.0).and_then(|p| p.value.as_ref()),
+            Some(&v1::param_value::Value::Str(param.1.into())),
+            "{id}: {e:?}"
+        );
+    }
+    assert!(
+        command_to_node(&mut node, Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a refused team command reaches the machine"
+    );
+    client.send(&send("leader", "", "n1")).await.unwrap();
+    let forwarded = command_to_node(&mut node, Duration::from_secs(5))
+        .await
+        .expect("the team command reaches its agent's machine");
+    let Some(command_request::Command::TeamRoleSet(set)) = forwarded.command else {
+        panic!("{forwarded:?}")
+    };
+    assert_eq!(
+        set.agent.map(|a| (a.node_id, a.agent_id)),
+        Some(("n1".to_string(), "agent-1".to_string()))
+    );
+}
+
 /// ADR-0156 slice 1 (t-2809): a quota group reaches a machine that agreed on `usage.quota_routes.v1` and stops at the hub for one that
 /// did not; a project's quota settings are answered by the hub itself (`share` off when none were set), and unsigned ones are refused.
 #[tokio::test]

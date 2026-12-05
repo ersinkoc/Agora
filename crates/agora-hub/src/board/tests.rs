@@ -499,6 +499,7 @@ mod board_tests {
                     shared_items: Vec::new(),
                     unread_messages: 0,
                     unread_since_ms: 0,
+                    first_run: None,
                 },
             );
         }

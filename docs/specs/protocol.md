@@ -2903,6 +2903,13 @@ current team version and the exact 16-byte bound run ID. Version zero is the com
 A different version gives `protocol.invalid_message` with `field = team_version` and leaves team state alone. The client reads a
 fresh team snapshot and lets the owner decide again.
 
+Routing (t-2125 slice 2b-1): the hub sends `TeamRoleSet` and `TeamUnbind` to the machine of the identity they name
+(`agent.node_id`), which writes that project's node-local board: a node-local team's members are its writer's own agents. An empty
+`target_node` is filled with that machine; another `target_node` is refused with `protocol.invalid_message` (`field = agent`), and so
+is an identity whose machine is not the writer of a node-local board of that project the hub has seen (an agent that moved). A
+machine that has not agreed `team.v1` gets nothing: `protocol.capability_missing` for `team.v1`. The node refuses a project the
+hub's shared board writes (`field = project_id`) until the hub writes that team itself.
+
 `CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the
 acting person's and device's identifiers. Project members who can see that board receive its team changes and actor identity.

@@ -437,6 +437,8 @@ impl Scope {
                 let mut a = a.clone();
                 // ADR-0134 decision 4 (M3.10): which of the owner's accounts an agent runs under is the owner's to see.
                 a.account_id.clear();
+                // ADR-0155 (field 61): so is the identity a team names (the unscoped owner sets roles).
+                a.first_run = None;
                 out.agents.insert(k.clone(), a);
             }
         }
