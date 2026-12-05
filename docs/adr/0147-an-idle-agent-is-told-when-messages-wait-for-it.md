@@ -1,5 +1,5 @@
 # 0147. An idle agent is told when messages wait for it
-Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5)
+Status: Accepted (the maintainer, 2026-12-03: "K1-K23 arsındaki her şeyi tek tek onaylıyorum", decision K5); Amendment A Accepted 2026-12-05
 Date: 2026-12-02
 Decided with it (K5): default on; the 20 s grace and the 5-minute repeat as proposed; point 5 only if it fits without a schema change.
 
@@ -120,9 +120,9 @@ All of it uses `agora-fake-agent`:
 - The read mark survives a node restart and a resume.
 - A message body holding control characters or an approval-like text never reaches the agent's input.
 
-## Amendment A (Proposed 2026-12-04): the window shows an agent's unread messages
+## Amendment A (Accepted 2026-12-05, proposed 2026-12-04): the window shows an agent's unread messages
 
-Status: **Proposed**. Written on blackview (Claude Code) at agent-113's request, after the maintainer reported the gap through
+Status: **Accepted** (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a)). Written on blackview (Claude Code) at agent-113's request, after the maintainer reported the gap through
 agent-169. It needs the maintainer's decision: it is a schema change, and K5 accepted point 5 "only if it fits without a schema change".
 
 **Why.** When the notice of point 2 is typed into a terminal nobody is looking at and its guarded Enter is refused (point 3: the box did

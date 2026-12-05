@@ -113,7 +113,9 @@ listed above. Only the hub may produce it. The maintainer approved the schema on
 Test the two-node join with three remapped tasks, completion of one shared task, and replay. Cover a colliding ID on a different
 writer or on the shared board, a local Done card and an event from the source arriving late.
 
-## Amendment D (Proposed, 2026-12-04) — Keep legacy retirements through same-process resync
+## Amendment D (Accepted 2026-12-05, proposed 2026-12-04) — Keep legacy retirements through same-process resync
+
+Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a): keep fences when the run is unknown).
 
 A full resync can repeat `NodeOnline` for the process that is already running ([ADR-0055](0055-resync-keeps-running-agents-board-work.md)).
 The hub currently clears the writer's legacy retirements on every `NodeOnline`. On the next local update from that process the
@@ -143,9 +145,9 @@ replay. A proven new process can reuse the local ID. An absent, invalid or first
 startup keeps its new retirement when that startup is applied. Test a mixed-version node and confirm the field stays out
 of window events.
 
-## Amendment E (Proposed, 2026-12-04) — The owner recovers one damaged shared board
+## Amendment E (Accepted 2026-12-05, proposed 2026-12-04) — The owner recovers one damaged shared board
 
-Not to be built until accepted. Origin: follow-up "Recover one damaged shared board" (t-942); field numbers given by agent-113.
+Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a)). Origin: follow-up "Recover one damaged shared board" (t-942); field numbers given by agent-113.
 
 **Context.** Since 85d50b2ca a saved shared board the hub cannot read is refused when it is restored: the board shows as unavailable
 (`board.unavailable`) and the hub keeps its bytes (`board.<project>` in its settings) untouched. Today the only way out is to restore

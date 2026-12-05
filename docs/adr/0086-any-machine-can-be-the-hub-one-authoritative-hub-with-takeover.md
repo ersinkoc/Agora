@@ -379,7 +379,7 @@ messages, `docs/design/hub-replication.md` section 5) is additive and follows th
 
 ## Amendment C. The hub CLI's direct writers wait for the standby (step 4)
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a))
 Date: 2026-12-04
 
 Proposed by mac/agent-40 with agent-113's technical agreement (t-947 4d-3 follow-up, threat model T109 "Not covered"). The maintainer
@@ -432,7 +432,7 @@ about 2 s and its audit row, no running hub gives the note and exit 0, and a wro
 
 ## Amendment D. The standby proves the hub continues its copy, and learns the hub's head on the stream (step 4)
 
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a))
 Date: 2026-12-04
 
 Proposed by linux/agent-86 with agent-113's technical agreement, after agent-182's replication audit (F2401 (ii), F2403 (a)). The

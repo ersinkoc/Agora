@@ -109,7 +109,7 @@ Origin: the maintainer, 2026-11-20: a kanban board per project, with tasks on it
 
 ## Amendment A. Bind Give to the node-local board writer
 
-Status: Proposed.
+Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a)).
 
 A card on a node-local Review board is identified by its project, writer and task ID. A person can leave
 that card open while the board moves to the hub. A `TaskDispatch` containing only the project and task ID

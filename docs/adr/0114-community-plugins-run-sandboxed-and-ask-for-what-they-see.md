@@ -535,10 +535,10 @@ T63 changes with it: "there are no write messages at all" becomes the three acti
 - Where the host lacks usable activation evidence, only its explicit command path can authorize a plugin action.
 - Host clipboard actions require a future amendment.
 
-## Amendment C (Proposed, 2026-12-04): P3, a status-line segment and notices the host draws
+## Amendment C (Accepted 2026-12-05, proposed 2026-12-04): P3, a status-line segment and notices the host draws
 
-Proposed by gmktec/agent-2 for agent-113 (decision K20, 2026-12-03: "plugins: P3 next, its amendment written first"). Not to be built
-until the maintainer accepts it. Roadmap M5.4, step P3.
+Proposed by gmktec/agent-2 for agent-113 (decision K20, 2026-12-03: "plugins: P3 next, its amendment written first"). Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a), with both open questions as proposed: a notice names no agent, a mute per plugin;
+built after the current M8 work). Roadmap M5.4, step P3.
 
 ### Context
 

@@ -1,5 +1,5 @@
 # 0069. A missing agent kind says why, and a trust hint names the real binary
-Status: Accepted (Amendment B: Proposed)
+Status: Accepted (Amendment B: Accepted 2026-12-05)
 Date: 2026-11-14
 Accepted: 2026-11-14 (maintainer's explicit answer to a question listing each Proposed ADR with its summary and "approve as proposed": they ticked 0064, 0065, 0066, 0069, 0071, 0072 and 0074). The open questions' proposed answers stand.
 
@@ -20,8 +20,8 @@ Two proto fields and fixtures, `protocol.md`, the node filling them from data it
 - `NodeSnapshot.binary = 11`: the snapshot's copy of `NodeOnline.binary` from the node's latest start, so a window that connects later learns it too. Additive, like the two fields above.
 - Only the hub's owner receives the full path. The hub sends everyone else (members, viewers) the file name alone (`agora`, `agora.exe`), in the snapshot and in live and replayed `NodeOnline` events: any folder may hold the machine's user name, the one the program is in too when it is kept straight in the user's home (`/home/alice/agora`), and the hub cannot tell which folder is a home on another machine (#598 cross-review). This replaces, for them, the "last two path components" of decision 2; the owner's client still shows the last two unless asked for the whole path.
 
-## Amendment B (Proposed 2026-12-04, #1262 part 2): a kind found in a common folder the node does not look in says where
-Status: Proposed. Not built until the maintainer accepts it.
+## Amendment B (Accepted 2026-12-05, proposed 2026-12-04, #1262 part 2): a kind found in a common folder the node does not look in says where
+Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a)).
 
 ### Context
 #1262: a person installs an agent with its own installer (or `npm i -g`, `cargo install`, `pipx`), which puts the program in a
