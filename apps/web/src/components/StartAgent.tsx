@@ -353,7 +353,7 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-surface-0/70 backdrop-blur-sm" />
       <Dialog.Content aria-describedby={undefined} aria-label={title} data-start-ready={ready ? ready.id : undefined}
-        className="fixed left-1/2 top-[8vh] z-50 flex max-h-[84vh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
+        className="fixed left-1/2 top-[8dvh] z-50 flex max-h-[84dvh] w-[min(36rem,calc(100vw-1.5rem))] -translate-x-1/2 flex-col overflow-hidden rounded-l border border-line bg-surface-raised shadow-pop">
         <div className="flex items-center gap-2.5 px-5 pb-1 pt-4">
           <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="terminal" /></span>
           <Dialog.Title className="m-0 flex-1 text-title font-semibold tracking-normal text-ink normal-case">{title}</Dialog.Title>
