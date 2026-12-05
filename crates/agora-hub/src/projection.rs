@@ -23,6 +23,7 @@ use crate::ca::RESERVED_HUB_ID;
 use crate::store::{EventStore, StoreError};
 
 mod local_boards;
+mod process_runs;
 pub(crate) use local_boards::valid_local_board_change;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
