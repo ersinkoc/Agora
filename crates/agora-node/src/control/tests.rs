@@ -268,6 +268,34 @@ mod idempotency_tests {
         })
     }
 
+    /// ADR-0156 decision 1 (t-2154): a node whose policy does not share its plan limits takes no quota group: both commands are the
+    /// missing capability `usage.quota_routes.v1`, before any signature is looked at.
+    #[test]
+    fn quota_groups_are_a_missing_capability_while_the_machine_does_not_share() {
+        let dir = forget_dir("quota-groups-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new(
+            "quota-groups-off",
+            bare_supervisor(),
+            Vec::new(),
+            ledger,
+            dir,
+        );
+        for cmd in [
+            Cmd::QuotaGroupSet(v1::QuotaGroupSet::default()),
+            Cmd::QuotaGroupClear(v1::QuotaGroupClear::default()),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::QUOTA_ROUTES_V1.into()
+                ))
+            );
+        }
+    }
+
     /// ADR-0108: forgetting an interrupted agent removes both of its files, empties its ring and drops its Resume offer; a batch the
     /// writer had not written yet never brings the file back.
     /// ADR-0119 schema step: the cross-machine helper requests are named but not offered, so each is refused as `mesh.spawn.remote`.

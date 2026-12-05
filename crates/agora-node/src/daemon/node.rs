@@ -644,6 +644,13 @@ impl Node {
         if let Some((token, file)) = control_token {
             ctx = ctx.with_control_token(token, file);
         }
+        // ADR-0156 decision 1 (t-2154): the owner's quota groups only on a machine whose own policy shares its plan limits.
+        if policy.quota_share_to_projects {
+            ctx = ctx.with_quota_groups(Arc::new(crate::quota_groups::QuotaGroups::open(
+                &cfg.data_dir,
+                Arc::clone(&grants),
+            )));
+        }
         let ctx = ctx.shared();
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();

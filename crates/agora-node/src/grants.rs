@@ -26,6 +26,8 @@ use nonce::NonceStore;
 
 /// A grant lasts at most this long after it is issued (8 hours).
 pub const MAX_TTL_MS: u64 = 8 * 60 * 60 * 1000;
+/// ADR-0156 slice 1 (t-2154): a quota group is taken only within this long of when the owner's device signed it, either way.
+pub const QUOTA_GROUP_WINDOW_MS: u64 = 15 * 60 * 1000;
 /// Slack for the clock difference between the signing device and this node.
 const SKEW_MS: u64 = 60 * 1000;
 const MAX_LIVE: usize = 64;
@@ -903,6 +905,92 @@ impl Grants {
             return Err(Error::new(ErrorCode::AuthForbidden).with("action", "node_update"));
         }
         self.spend_nonce(&u.signer_device_id, &u.nonce, u.expires_at_ms, now)
+            .map_err(|_| bad())
+    }
+
+    /// ADR-0156 slice 1 (t-2154): checks a quota group the hub routed here (`group` is `Some` for a `QuotaGroupSet`, `None` for a
+    /// `QuotaGroupClear`): one of this node's owner devices (`trusted-devices.owners`, as for the default login) signed exactly it under
+    /// `agora-quota-share-v1` (this node, the kind, the account, the group or the clear, the time, the nonce), signed at most 15 minutes
+    /// before or after now, with a nonce never used before (kept for those 15 minutes, across a restart). A group concerns the whole
+    /// machine, so a device the owner limited to some projects is refused (`auth.forbidden`, `action: quota_group`). The shapes:
+    /// the kind as a manifest names one, the account at most 128 bytes without control characters (empty: the default login), the group
+    /// a group name. Whether it is newer than the word in force is the store's own check (`quota_groups`).
+    #[allow(clippy::too_many_arguments)] // the fields the signature binds, each on its own
+    pub fn quota_group_action(
+        &self,
+        kind: &str,
+        account: &str,
+        group: Option<&str>,
+        signed_at_ms: u64,
+        nonce: &str,
+        device: &str,
+        signature: &[u8],
+        now: u64,
+    ) -> Result<(), Error> {
+        const WINDOW_MS: u64 = QUOTA_GROUP_WINDOW_MS;
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("what", "quota_group");
+        let kind_ok = kind.len() <= 64
+            && kind
+                .bytes()
+                .next()
+                .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && kind
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !kind_ok {
+            return Err(invalid("kind"));
+        }
+        if account.len() > 128 || account.chars().any(char::is_control) {
+            return Err(invalid("account"));
+        }
+        if group.is_some_and(|g| !agora_protocol::quota_share::is_group_name(g)) {
+            return Err(invalid("group"));
+        }
+        if device.is_empty()
+            || device.len() > 4096
+            || device.contains('\0')
+            || nonce.len() != 32
+            || !nonce.bytes().all(|b| b.is_ascii_hexdigit())
+            || signature.len() != 64
+            || signed_at_ms.abs_diff(now) > WINDOW_MS
+        {
+            return Err(bad());
+        }
+        let message = match group {
+            Some(g) => agora_protocol::quota_share::group_set_message(
+                &self.node_id,
+                kind,
+                account,
+                g,
+                signed_at_ms,
+                nonce,
+            ),
+            None => agora_protocol::quota_share::group_clear_message(
+                &self.node_id,
+                kind,
+                account,
+                signed_at_ms,
+                nonce,
+            ),
+        };
+        let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "quota_group");
+        let file = self.owner_file.as_deref().ok_or_else(bad)?;
+        crate::device_trust::DeviceTrust::new(&self.node_id, file)
+            .verify_owner_action(device, &message, signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    forbidden()
+                } else {
+                    bad()
+                }
+            })?;
+        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
+        if self.limits.is_limited(device) {
+            return Err(forbidden());
+        }
+        self.spend_nonce(device, nonce, signed_at_ms.saturating_add(WINDOW_MS), now)
             .map_err(|_| bad())
     }
 

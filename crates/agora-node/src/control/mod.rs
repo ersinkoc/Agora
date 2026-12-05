@@ -136,6 +136,9 @@ pub struct ControlContext {
     pub(crate) sign_ins: Option<Arc<crate::sign_ins::SignIns>>,
     /// ADR-0019 Amendment A (t-601): this node's updates from its hub. `None`: `NodeUpdate` is a missing capability.
     pub(crate) updates: Option<Arc<crate::updates::Updates>>,
+    /// ADR-0156 slice 1 (t-2154): the owner's quota groups for this machine. `None` (the policy's `quota.share_to_projects` is off):
+    /// `QuotaGroupSet` and `QuotaGroupClear` are a missing capability.
+    pub(crate) quota_groups: Option<Arc<crate::quota_groups::QuotaGroups>>,
     /// The context itself, once shared ([`Self::shared`]): a sign-in runs on a thread of its own and starts the agent again with it.
     me: std::sync::OnceLock<std::sync::Weak<ControlContext>>,
 }
@@ -216,6 +219,7 @@ impl ControlContext {
             settled: Condvar::new(),
             sign_ins: None,
             updates: None,
+            quota_groups: None,
             me: std::sync::OnceLock::new(),
         }
     }
@@ -253,6 +257,12 @@ impl ControlContext {
     /// ADR-0019 Amendment A (t-601): this node takes `NodeUpdate`, from the hub and the local socket alike, at a person's signature.
     pub fn with_updates(mut self, updates: Arc<crate::updates::Updates>) -> Self {
         self.updates = Some(updates);
+        self
+    }
+
+    /// ADR-0156 slice 1 (t-2154): this node takes the owner's signed quota groups (only while its `quota.share_to_projects` is on).
+    pub fn with_quota_groups(mut self, groups: Arc<crate::quota_groups::QuotaGroups>) -> Self {
+        self.quota_groups = Some(groups);
         self
     }
 
