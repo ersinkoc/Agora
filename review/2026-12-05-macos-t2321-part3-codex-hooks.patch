@@ -1,0 +1,641 @@
+diff --git a/crates/agora-adapters/src/inject.rs b/crates/agora-adapters/src/inject.rs
+index 389102827..af9865afe 100644
+--- a/crates/agora-adapters/src/inject.rs
++++ b/crates/agora-adapters/src/inject.rs
+@@ -457,46 +457,100 @@ pub fn claude_settings(
+     serde_json::to_string_pretty(&serde_json::Value::Object(top)).unwrap_or_default()
+ }
+ 
+-fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
+-    let quote = |w: &str| sh_quote(w);
+-    let mut events: Vec<(String, Vec<serde_json::Value>)> = Vec::new();
++/// ADR-0118 decision 9: the report command one `[[hooks.event]]` runs, every word quoted for a POSIX shell. It holds no socket, token or
++/// agent id (those come from the environment), so it is the same for every agent of a kind.
++fn hook_command(
++    spec: &crate::manifest::HooksSpec,
++    e: &crate::manifest::HookEvent,
++    agora: &Path,
++) -> String {
++    let state = match e.state {
++        crate::manifest::HookState::Working => "working",
++        crate::manifest::HookState::Blocked => "blocked",
++        crate::manifest::HookState::Idle => "idle",
++        crate::manifest::HookState::Done => "done",
++    };
++    let mut words = vec![
++        sh_quote(&agora.to_string_lossy()),
++        "agent".into(),
++        "report".into(),
++        "--state".into(),
++        state.into(),
++        "--event".into(),
++        sh_quote(&e.name),
++    ];
++    if let Some(path) = &spec.session {
++        words.extend(["--session-from".to_string(), sh_quote(path)]);
++    }
++    words.join(" ")
++}
++
++/// The manifest's events grouped by name, in the order each name first appears; events of one name keep the manifest's order.
++fn events_by_name(
++    spec: &crate::manifest::HooksSpec,
++) -> Vec<(&str, Vec<&crate::manifest::HookEvent>)> {
++    let mut events: Vec<(&str, Vec<&crate::manifest::HookEvent>)> = Vec::new();
+     for e in &spec.event {
+-        let state = match e.state {
+-            crate::manifest::HookState::Working => "working",
+-            crate::manifest::HookState::Blocked => "blocked",
+-            crate::manifest::HookState::Idle => "idle",
+-            crate::manifest::HookState::Done => "done",
+-        };
+-        let mut words = vec![
+-            quote(&agora.to_string_lossy()),
+-            "agent".into(),
+-            "report".into(),
+-            "--state".into(),
+-            state.into(),
+-            "--event".into(),
+-            quote(&e.name),
+-        ];
+-        if let Some(path) = &spec.session {
+-            words.extend(["--session-from".to_string(), quote(path)]);
+-        }
+-        let hook = json!({"type": "command", "command": words.join(" "), "timeout": 5});
+-        let mut entry = serde_json::Map::new();
+-        if let Some(m) = &e.matcher {
+-            entry.insert("matcher".into(), json!(m));
+-        }
+-        entry.insert("hooks".into(), json!([hook]));
+         match events.iter_mut().find(|(n, _)| *n == e.name) {
+-            Some((_, list)) => list.push(serde_json::Value::Object(entry)),
+-            None => events.push((e.name.clone(), vec![serde_json::Value::Object(entry)])),
++            Some((_, list)) => list.push(e),
++            None => events.push((e.name.as_str(), vec![e])),
+         }
+     }
+-    let hooks: serde_json::Map<String, serde_json::Value> = events
++    events
++}
++
++fn hooks_value(spec: &crate::manifest::HooksSpec, agora: &Path) -> serde_json::Value {
++    let hooks: serde_json::Map<String, serde_json::Value> = events_by_name(spec)
+         .into_iter()
+-        .map(|(n, list)| (n, serde_json::Value::Array(list)))
++        .map(|(name, list)| {
++            let list = list
++                .into_iter()
++                .map(|e| {
++                    let hook = json!({"type": "command", "command": hook_command(spec, e, agora), "timeout": 5});
++                    let mut entry = serde_json::Map::new();
++                    if let Some(m) = &e.matcher {
++                        entry.insert("matcher".into(), json!(m));
++                    }
++                    entry.insert("hooks".into(), json!([hook]));
++                    serde_json::Value::Object(entry)
++                })
++                .collect();
++            (name.to_string(), serde_json::Value::Array(list))
++        })
+         .collect();
+     serde_json::Value::Object(hooks)
+ }
+ 
++/// ADR-0118 step 4 (t-2321): the hooks of `format = "codex_config_flags"`, given as `-c hooks.<Event>=[…]` arguments and no file
++/// (checked on codex-cli 0.172.0 and 0.174.0: `matcher` and `command` are strings, `timeout` is whole seconds). Each runs the same
++/// report command as [`claude_settings_json`]'s, so the arguments are the same for every agent: Codex asks the person to review them
++/// once per machine, and again only when the node's program path changes.
++pub fn codex_config_flags(spec: &crate::manifest::HooksSpec, agora: &Path) -> Vec<String> {
++    events_by_name(spec)
++        .into_iter()
++        .flat_map(|(name, list)| {
++            let groups: Vec<String> = list
++                .into_iter()
++                .map(|e| {
++                    let matcher = e
++                        .matcher
++                        .as_deref()
++                        .map(|m| format!("matcher={},", toml_string(m)))
++                        .unwrap_or_default();
++                    format!(
++                        "{{{matcher}hooks=[{{type=\"command\",command={},timeout=5}}]}}",
++                        toml_string(&hook_command(spec, e, agora))
++                    )
++                })
++                .collect();
++            [
++                "-c".to_string(),
++                format!("hooks.{name}=[{}]", groups.join(",")),
++            ]
++        })
++        .collect()
++}
++
+ /// `s` as a TOML basic string, quotes included.
+ fn toml_string(s: &str) -> String {
+     let mut out = String::from("\"");
+diff --git a/crates/agora-adapters/src/manifest.rs b/crates/agora-adapters/src/manifest.rs
+index 3f13bff84..9055bc954 100644
+--- a/crates/agora-adapters/src/manifest.rs
++++ b/crates/agora-adapters/src/manifest.rs
+@@ -15,7 +15,8 @@ use serde::Deserialize;
+ /// 16: `[reply] person_origin` and `person_skip_flags`, for tools that write their own notices as the person's (ADR-0150).
+ /// 17: `[skills] env` and `layout = "skills_folder"`, shared skills for a kind started through an adapter (ADR-0122, M8.4).
+ /// 18: `[status_line] windows_bash_env`, the status line on Windows (ADR-0091 step 4, t-823).
+-pub const ENGINE_VERSION: u32 = 18;
++/// 19: `[hooks] format = "codex_config_flags"`, hooks given as `-c` arguments with no file (ADR-0118 step 4, t-2321).
++pub const ENGINE_VERSION: u32 = 19;
+ 
+ /// Longest stable agent-kind id. Kinds are ASCII, so this is both bytes and characters.
+ pub const MAX_KIND_BYTES: usize = 64;
+@@ -755,6 +756,8 @@ pub struct StatusWindow {
+ 
+ /// ADR-0118 decision 8: the writers of a hooks file, one per configuration shape.
+ pub const HOOK_FORMATS: &[&str] = &["claude_settings_json"];
++/// ADR-0118 step 4 (t-2321): the hook formats given as launch arguments, with no file and no `flag` (`min_engine` 19).
++pub const HOOK_FLAG_FORMATS: &[&str] = &["codex_config_flags"];
+ /// The most `[[hooks.event]]` entries, and the longest event name, matcher or session path.
+ pub const MAX_HOOK_EVENTS: usize = 16;
+ pub const MAX_HOOK_TEXT: usize = 64;
+@@ -763,9 +766,10 @@ pub const MAX_HOOK_TEXT: usize = 64;
+ #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct HooksSpec {
+-    /// The writer of the per-run hooks file ([`HOOK_FORMATS`]).
++    /// The writer of the per-run hooks file ([`HOOK_FORMATS`]), or the arguments that carry the hooks ([`HOOK_FLAG_FORMATS`]).
+     pub format: String,
+-    /// Added to the launch command; holds `{hooks_file}`.
++    /// Added to the launch command; holds `{hooks_file}`. Empty for a format of [`HOOK_FLAG_FORMATS`].
++    #[serde(default)]
+     pub flag: Vec<String>,
+     /// A dotted path in the hook's standard input JSON that holds the session id.
+     pub session: Option<String>,
+@@ -1596,7 +1600,8 @@ impl Manifest {
+         Ok(())
+     }
+ 
+-    /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}`, `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
++    /// ADR-0118 decision 8: a known format, a flag that holds `{hooks_file}` (none for a format of [`HOOK_FLAG_FORMATS`], which needs
++    /// engine 19), `trust_ms` in 1000..=60000, at most [`MAX_HOOK_EVENTS`]
+     /// events; event names of `A-Za-z0-9_` and a session path of `A-Za-z0-9_.` (they go into a shell command, quoted, and stay plain
+     /// words on any shell), and matchers of printable characters (they go into JSON only), each at most [`MAX_HOOK_TEXT`].
+     fn validate_hooks(&self) -> Result<(), ManifestError> {
+@@ -1615,10 +1620,16 @@ impl Manifest {
+                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || extra.contains(&b))
+         };
+         let at = |f: &str| invalid(format!("hooks.{f}"));
+-        if !HOOK_FORMATS.contains(&h.format.as_str()) {
++        if HOOK_FLAG_FORMATS.contains(&h.format.as_str()) {
++            if self.min_engine < 19 {
++                return Err(at("min_engine"));
++            }
++            if !h.flag.is_empty() {
++                return Err(at("flag"));
++            }
++        } else if !HOOK_FORMATS.contains(&h.format.as_str()) {
+             return Err(at("format"));
+-        }
+-        if !h.flag.iter().any(|a| a.contains("{hooks_file}"))
++        } else if !h.flag.iter().any(|a| a.contains("{hooks_file}"))
+             || h.flag.iter().any(|a| a.contains('\0'))
+         {
+             return Err(at("flag"));
+@@ -3851,6 +3862,41 @@ mod hooks_tests {
+         assert!(parse(&HOOKS.replace("session = \"session_id\"\n", "trust_ms = 60000\n")).is_ok());
+     }
+ 
++    /// t-2321: a format given as arguments needs engine 19 and has no flag; a file format still needs `{hooks_file}`.
++    #[test]
++    fn hooks_given_as_arguments_need_engine_19_and_no_flag() {
++        let codex = "[hooks]\nformat = \"codex_config_flags\"\nsession = \"session_id\"\n[[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n";
++        let at = |engine: u32, tail: &str| {
++            Manifest::parse(&format!(
++                "{}{tail}",
++                BASE.replace("min_engine = 1", &format!("min_engine = {engine}"))
++            ))
++        };
++        let h = at(19, codex).unwrap().hooks.unwrap();
++        assert!(h.flag.is_empty());
++        assert!(
++            at(18, codex).is_err(),
++            "an engine-18 manifest cannot ask for it"
++        );
++        let with_flag = codex.replace(
++            "[hooks]\n",
++            "[hooks]\nflag = [\"--settings\", \"{hooks_file}\"]\n",
++        );
++        assert!(
++            at(19, &with_flag).is_err(),
++            "no flag for an argument format"
++        );
++        // A file format without a flag is still refused, now that `flag` may be left out.
++        assert!(at(
++            19,
++            &codex.replace("codex_config_flags", "claude_settings_json")
++        )
++        .is_err());
++        // A status line shares the hooks' one file, so it never goes with an argument format.
++        let status = "[status_line]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{settings_file}\"]\n[[status_line.window]]\npercent = \"a\"\nresets = \"b\"\nminutes = 300\n";
++        assert!(at(19, &format!("{codex}{status}")).is_err());
++    }
++
+     #[test]
+     fn f396_manifest_rejects_nul_in_skills_and_mcp_shared_flag() {
+         let bad_skills = "[agent]\nid = \"t\"\nname = \"T\"\ncommand = \"t\"\n[skills]\nflag = [\"--skills\", \"{skills_dir}\\u0000bad\"]\n";
+diff --git a/crates/agora-adapters/tests/hooks.rs b/crates/agora-adapters/tests/hooks.rs
+index 4a3197a6f..c5536db5b 100644
+--- a/crates/agora-adapters/tests/hooks.rs
++++ b/crates/agora-adapters/tests/hooks.rs
+@@ -3,7 +3,7 @@
+ 
+ use std::path::Path;
+ 
+-use agora_adapters::inject::{claude_settings_json, hooks_args};
++use agora_adapters::inject::{claude_settings_json, codex_config_flags, hooks_args};
+ use agora_adapters::Manifest;
+ 
+ /// The events ADR-0118 decision 9 first named for Claude Code (the shipped manifest adds `PermissionRequest`, its 2026-11-30 amendment).
+@@ -102,3 +102,80 @@ fn the_shipped_claude_code_manifest_reports_these_events() {
+         ["--settings", "/run/a.json"]
+     );
+ }
++
++/// t-2321: Codex's hooks as `-c hooks.<Event>=[…]` arguments, against a golden file (only added, never edited): one argument per event
++/// name in the manifest's order, a matcher only where one is given, every command the same report command as Claude Code's, quoted
++/// for a POSIX shell and then as a TOML string (a path with a quote and a backslash stays one word and one string).
++#[test]
++fn the_codex_arguments_match_their_golden_copy_and_quote_every_word() {
++    let text = MANIFEST
++        .replace("min_engine = 1", "min_engine = 19")
++        .replace(
++            "format = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]",
++            "format = \"codex_config_flags\"",
++        );
++    let m = Manifest::parse(&text).unwrap();
++    let h = m.hooks.as_ref().unwrap();
++    let args = codex_config_flags(h, Path::new("/opt/it's \"here\"\\/agora"));
++    let golden = include_str!("fixtures/hooks/codex_config_flags.txt").replace("\r\n", "\n");
++    assert_eq!(args.join("\n"), golden.trim_end());
++    assert_eq!(args.len(), 12);
++    assert!(args.iter().step_by(2).all(|a| a == "-c"));
++    // Each value is TOML that gives back the very command Claude Code's file holds.
++    let settings: serde_json::Value = serde_json::from_str(&claude_settings_json(
++        &Manifest::parse(MANIFEST).unwrap().hooks.unwrap(),
++        Path::new("/opt/it's \"here\"\\/agora"),
++    ))
++    .unwrap();
++    for pair in args.chunks(2) {
++        let (key, value) = pair[1].split_once('=').unwrap();
++        let event = key.strip_prefix("hooks.").unwrap();
++        let parsed: toml::Value = toml::from_str(&format!("v = {value}")).unwrap();
++        let list = parsed["v"].as_array().unwrap();
++        let want = settings["hooks"][event].as_array().unwrap();
++        assert_eq!(list.len(), want.len(), "{event}");
++        for (got, want) in list.iter().zip(want) {
++            assert_eq!(
++                got.get("matcher").and_then(|m| m.as_str()),
++                want.get("matcher").and_then(|m| m.as_str())
++            );
++            let hook = &got["hooks"][0];
++            assert_eq!(hook["type"].as_str(), Some("command"));
++            assert_eq!(
++                hook["command"].as_str(),
++                want["hooks"][0]["command"].as_str()
++            );
++            assert_eq!(hook["timeout"].as_integer(), Some(5));
++        }
++    }
++}
++
++/// The shipped Codex manifest (t-2321, ADR-0118 step 4) asks for each of these events, once, with the state it reports, no matcher,
++/// and no `SessionStart` (which Codex runs only beside the first prompt); its arguments are the same for any agent of the node.
++#[test]
++fn the_shipped_codex_manifest_reports_these_events() {
++    let m = Manifest::parse(include_str!("../../../manifests/agents/codex.toml")).unwrap();
++    let h = m.hooks.as_ref().expect("codex has [hooks]");
++    assert!(h.flag.is_empty());
++    let agora = Path::new("/usr/local/bin/agora");
++    let args = codex_config_flags(h, agora);
++    let want = [
++        ("UserPromptSubmit", "working"),
++        ("PreToolUse", "working"),
++        ("PermissionRequest", "blocked"),
++        ("PostToolUse", "working"),
++        ("Stop", "idle"),
++        ("Interrupt", "idle"),
++    ];
++    assert_eq!(args.len(), want.len() * 2, "{args:?}");
++    for (pair, (event, state)) in args.chunks(2).zip(want) {
++        assert_eq!(pair[0], "-c");
++        assert_eq!(
++            pair[1],
++            format!(
++                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'/usr/local/bin/agora' agent report --state {state} --event '{event}' --session-from 'session_id'\",timeout=5}}]}}]"
++            )
++        );
++    }
++    assert_eq!(codex_config_flags(h, agora), args, "the same every time");
++}
+diff --git a/crates/agora-node/src/supervisor/config.rs b/crates/agora-node/src/supervisor/config.rs
+index 7695f9c4d..0e7882191 100644
+--- a/crates/agora-node/src/supervisor/config.rs
++++ b/crates/agora-node/src/supervisor/config.rs
+@@ -55,6 +55,18 @@ impl Supervisor {
+         ) else {
+             return Ok((Vec::new(), Vec::new()));
+         };
++        // t-2321: hooks given as arguments (Codex's `-c hooks.<Event>=[…]`) need no file; a confined agent runs the node's program.
++        if let Some(h) = hooks
++            .filter(|h| agora_adapters::manifest::HOOK_FLAG_FORMATS.contains(&h.format.as_str()))
++        {
++            let args = match h.format.as_str() {
++                "codex_config_flags" => {
++                    agora_adapters::inject::codex_config_flags(h, &endpoint.command)
++                }
++                _ => return Ok((Vec::new(), Vec::new())),
++            };
++            return Ok((args, vec![endpoint.command.clone()]));
++        }
+         let format = hooks.map_or_else(
+             || status.as_ref().map(|(s, _)| s.format.as_str()),
+             |h| Some(h.format.as_str()),
+diff --git a/crates/agora-node/tests/self_report.rs b/crates/agora-node/tests/self_report.rs
+index 5f6dd666e..2e320528f 100644
+--- a/crates/agora-node/tests/self_report.rs
++++ b/crates/agora-node/tests/self_report.rs
+@@ -392,3 +392,73 @@ fn a_status_line_report_needs_its_runs_token_and_its_own_rate_and_names_the_kind
+     );
+     sup.stop(&id).unwrap();
+ }
++
++/// t-2321 (ADR-0118 step 4): a kind whose hooks are arguments (`codex_config_flags`) is started with one `-c hooks.<Event>=[…]` per
++/// event, each running the node's program with the same words for every agent, and no hooks file is written for it. A kind with a
++/// file format still gets its file (the control).
++#[test]
++fn hooks_given_as_arguments_reach_the_launch_and_write_no_file() {
++    if !sh_on_path() || !agora_platform::HOOK_COMMANDS_POSIX {
++        return;
++    }
++    let e = env("argshooks");
++    let mut sup = supervisor(&e);
++    let root = e.dir.join("hooks");
++    sup.set_hooks_root(root.clone());
++    let out = e.dir.join("args");
++    sup.register(
++        Manifest::parse(&format!(
++            "kind = \"codexy\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 19\n[process]\n\
++             launch = [\"sh\", \"-c\", \"printf '%s\\\\n' \\\"$@\\\" > \\\"$0.$$.tmp\\\" && mv \\\"$0.$$.tmp\\\" \\\"$0\\\"; sleep 60\", \"{}\"]\n\
++             [hooks]\nformat = \"codex_config_flags\"\nsession = \"session_id\"\n\
++             [[hooks.event]]\nname = \"UserPromptSubmit\"\nstate = \"working\"\n\
++             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n",
++            out.display()
++        ))
++        .unwrap(),
++    );
++    sup.register(manifest("hooky", "true", true));
++    let a = sup
++        .start(&request(&e, "codexy", "a"), Instant::now())
++        .unwrap();
++    let until = Instant::now() + Duration::from_secs(20);
++    while !out.is_file() && Instant::now() < until {
++        std::thread::sleep(Duration::from_millis(50));
++    }
++    let args = std::fs::read_to_string(&out).expect("the agent wrote its arguments");
++    let lines: Vec<&str> = args.lines().collect();
++    assert_eq!(lines.len(), 4, "{lines:?}");
++    assert_eq!((lines[0], lines[2]), ("-c", "-c"));
++    // The node's program, as the launch hook names it (the agent's worktree, then `agora`), and the same words otherwise.
++    let worktree = sup
++        .list()
++        .into_iter()
++        .find(|v| v.id == a)
++        .map(|v| v.worktree)
++        .unwrap();
++    let program = worktree.join("agora");
++    for (line, event, state) in [
++        (lines[1], "UserPromptSubmit", "working"),
++        (lines[3], "Stop", "idle"),
++    ] {
++        assert_eq!(
++            line,
++            format!(
++                "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"'{}' agent report --state {state} --event '{event}' --session-from 'session_id'\",timeout=5}}]}}]",
++                program.display()
++            )
++        );
++    }
++    assert!(sup.report_token(&a).is_some(), "its reports have a token");
++    assert!(
++        !root.join(format!("{}.json", a.as_str())).exists(),
++        "no hooks file for an argument format"
++    );
++    // The control: a file format still writes its file.
++    let b = sup
++        .start(&request(&e, "hooky", "b"), Instant::now())
++        .unwrap();
++    assert!(root.join(format!("{}.json", b.as_str())).is_file());
++    sup.stop(&a).unwrap();
++    sup.stop(&b).unwrap();
++}
+diff --git a/docs/adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md b/docs/adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md
+index 9dd6a14c3..0dc91db5e 100644
+--- a/docs/adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md
++++ b/docs/adr/0118-a-terminal-agent-can-report-its-own-state-through-its-mesh-socket.md
+@@ -185,8 +185,8 @@ Constraints:
+      meets "Hooks need review" at its first start only. The trust is kept in the person's config, by event, position and content, so
+      a command line that is the same for every agent is reviewed once per machine. The events run with `session_id` on standard
+      input. `PermissionRequest` comes as the question appears; a refused question runs `Interrupt` instead of `Stop`; `SessionStart`
+-     waits for the first prompt. `notify` also runs for Codex's own title request, under another thread id. Shipping still waits
+-     on the open question below.
++     waits for the first prompt. `notify` also runs for Codex's own title request, under another thread id. The maintainer decided
++     on 2026-12-05 (`docs/backlog/decisions.md`, ae84844fa) that Codex's hooks ship with one review per machine; built as step 6 below.
+    - WrongStack ships no hooks (none known); it has an ACP kind.
+ 
+ 10. **Schema and protocol: no change to `schema/`.** `AgentStateChanged.reported = true` already means the agent reported the state;
+@@ -250,7 +250,8 @@ The maintainer resolved these questions on 2026-11-27.
+ - Use `idle` for the ordinary Claude Code end of turn and five seconds as the initial trust window.
+ - Enable reporting for verified, configured hooks with the node policy opt-out in decision 2.
+ - Keep the existing client source label. Test same-state events at the node and hub before considering a second notifier filter.
+-- Keep Codex hooks disabled while their startup waits at the review dialog.
++- Keep Codex hooks disabled while their startup waits at the review dialog. (Resolved 2026-12-05: the review is asked once per
++  machine, so they ship; see step 6.)
+ - Keep the session mismatch check through `/clear` and the holder reattachment checks in decision 2.
+ 
+ ## Status of the build
+@@ -316,3 +317,16 @@ The maintainer resolved these questions on 2026-11-27.
+    (the real `agora agent report`), `crates/agora/tests/hold_node.rs` `a_held_agents_own_reporter_is_taken_and_one_outside_its_tree_is_not`,
+    and `agora-platform`'s `ancestry_tests`. macOS and Windows: `agora-platform` and `agora-fake-agent` pass clippy for both targets
+    here (the node crate needs a C cross compiler for `ring`); the tests run in the pre-release CI.
++6. Step 5, Codex (t-2321, 2026-12-05, after the maintainer's decision "Codex hooks ship with one review per machine"). Manifest engine
++   19: `[hooks] format = "codex_config_flags"` has no `flag` and writes no file; `agora_adapters::inject::codex_config_flags` gives one
++   `-c` `hooks.<Event>=[{matcher=…, hooks=[{type="command", command=…, timeout=5}]}]` per event name, each command the same report
++   command as Claude Code's (golden file `crates/agora-adapters/tests/fixtures/hooks/codex_config_flags.txt`). The keys were read on
++   codex-cli 0.174.0 on macOS with a scratch `CODEX_HOME` (`timeout` is whole seconds; a string there fails to load). `codex.toml`
++   reports `UserPromptSubmit`, `PreToolUse` and `PostToolUse` as working, `PermissionRequest` as blocked, `Stop` and `Interrupt` as idle,
++   with `session = "session_id"`; it leaves out `SessionStart` (it comes only beside the first prompt) and `notify` (it also runs for
++   Codex's own title request). The arguments hold no socket, token or agent id, so Codex asks "Hooks need review" once per machine, and
++   again only when the node's program path changes; its review screens read blocked, and "Continue without trusting" runs no hook and
++   leaves the agent on its screen rules. A confined agent gets the node's program (no file to grant). Windows gives no hooks
++   (`HOOK_COMMANDS_POSIX`). Test: `crates/agora-node/tests/self_report.rs`
++   `hooks_given_as_arguments_reach_the_launch_and_write_no_file`, `crates/agora-adapters/tests/hooks.rs`. Not checked: Codex on
++   macOS with a login, `PostToolUse` with a login, Windows.
+diff --git a/docs/backlog/follow-ups.md b/docs/backlog/follow-ups.md
+index 3344f1311..1fd88311d 100644
+--- a/docs/backlog/follow-ups.md
++++ b/docs/backlog/follow-ups.md
+@@ -264,16 +264,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+   copies already did (ADR-0103's both-ends rule, applied to the hub's keys the way leases were). The maintainer may still narrow it:
+   `HandoffCreated.summary` is shared-board task text, and a member otherwise sees no board (`TaskChanged` stays hidden).
+ 
+-- **ADR-0118 step 4/5: Codex's hooks, and hooks on Windows.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
+-  (checked on 2.1.332 on macOS, [the note](../reviews/2026-11-30-claude-code-hooks-macos.md), with decision 9's amendment:
+-  `PermissionRequest` says blocked too). On Windows no hooks file is written, for any agent, confined or not, until a check of how the
+-  tool runs a hook command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`); Linux and macOS give a confined
+-  agent its hooks file read only (decision 8). Codex was checked with a login on Linux (2026-12-04,
+-  [the note](../reviews/2026-12-04-codex-hooks-real-login.md)): `-c 'hooks.<Event>=[…]'` hooks run once the person trusts them in
+-  Codex's "Hooks need review" dialog, which is asked once per machine while the command line is the same for every agent;
+-  `PermissionRequest` says blocked, `Stop` and `Interrupt` idle, `SessionStart` comes only with the first prompt. What remains is a
+-  `codex.toml` `[hooks]` section in that format, and the decision in [decisions.md](decisions.md) ("Codex's hooks: one review per
+-  machine"). Not checked: macOS, Windows, `PostToolUse`.
++- **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
++  ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
++  machine; ADR-0118 step 6). On Windows no hooks are given, for any agent, confined or not, until a check of how each tool runs a hook
++  command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Not checked for Codex: a run with a login on
++  macOS, `PostToolUse` with a login, and Windows.
+ - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
+   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
+   hub to keep names as data it reads, which ADR-0140 left out.
+diff --git a/docs/guides/add-an-agent.md b/docs/guides/add-an-agent.md
+index 8e66d403c..f42ede401 100644
+--- a/docs/guides/add-an-agent.md
++++ b/docs/guides/add-an-agent.md
+@@ -82,5 +82,6 @@ the machine, folder and branch, and the agent's terminal or chat. On the left, t
+ | `Every device registered on the hub is already trusted on this machine.` | This browser is trusted; choose the folder again. If the window still asks, reload it |
+ | `Nothing was trusted: this is not an interactive terminal.` | Run it in a terminal you type in, not from a script or a pipe |
+ | "Your role does not let you choose this folder. Ask the owner." | You are signed in as a team member; the owner gives you projects ([Work as a team](team.md)) |
++| A new Codex agent shows **Needs you** at once, with "Hooks need review" in its terminal | Agora gives Codex hooks that tell it the agent's state; each runs Agora's own program as `agent report`. Codex asks once on each machine (and again after Agora moved to another folder). Choose **Review hooks** to see them, then trust them. **Trust all and continue** also trusts any other new hook of yours. If you choose **Continue without trusting**, the agent works as before and Agora reads its state from the screen |
+ | The agent starts and says it is not logged in | Sign in to the agent itself on that machine (its own login command), then start it again |
+ | Anything else | `agora doctor` on the machine the agent runs on |
+diff --git a/docs/specs/agent-manifest.md b/docs/specs/agent-manifest.md
+index 7698693e3..393bf4997 100644
+--- a/docs/specs/agent-manifest.md
++++ b/docs/specs/agent-manifest.md
+@@ -45,7 +45,7 @@ kind = "example-agent"          # stable id, lowercase, used in protocol and UI
+ display_name = "Example Agent"  # brand name, not translated
+ provider = "example-provider"   # ADR-0123: who serves its models, [a-z0-9-] at most 32; omit when it can use many
+ version = "2026.11.06.1"        # manifest version
+-min_engine = 2                  # 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
++min_engine = 2                  # 19 with `[hooks] format = "codex_config_flags"` (t-2321), 18 with `[status_line] windows_bash_env` (t-823), 17 with `[skills] env` or `layout = "skills_folder"` (M8.4), 13 with `install_dirs` (#1262), 12 with `[accounts] default_login` (ADR-0149), 11 with `[mcp] server_flag` (ADR-0122), 10 with [status_line] (ADR-0091), 9 with [[anchor]] (ADR-0117), 8 with `state = "hold"` rules (ADR-0117), 7 with `[mcp] shared_flag` (ADR-0122), 6 with `[structured] allow_always` (ADR-0101), 5 with `[quota]` (ADR-0091), 4 with `[accounts] credential_env` (ADR-0084), 3 with [[launch.setting]] (ADR-0066), 2 with [[launch.option]] (ADR-0059); 1 otherwise
+ install_dirs = ["~/.example/bin"]  # where the tool's own installer puts its program (see "Install folders" below)
+ 
+ [process]
+@@ -142,7 +142,7 @@ format = "json"                         # only json for now
+ # ({hooks_file}, `<data>/hooks/<agent>.json`, owner-only, removed when the agent ends) and appends `flag`; not for a confined agent
+ # and not on Windows yet.
+ format = "claude_settings_json"         # the writer of the hooks file
+-flag = ["--settings", "{hooks_file}"]   # added to the launch command
++flag = ["--settings", "{hooks_file}"]   # added to the launch command (none for "codex_config_flags")
+ session = "session_id"                  # optional: dotted path in the hook's input JSON that holds the session id
+ trust_ms = 5000                         # 1000..=60000: how long the screen must read another state before it replaces a report
+ 
+@@ -663,7 +663,13 @@ from the environment the node inherited, for every agent whose kind is not liste
+ (`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`) and Codex (`OPENAI_API_KEY`) only: names not checked on a real version are not declared.
+ A fault in the field (too many or malformed names, a reserved name) refuses the manifest (`accounts.credential_env`).
+ 
+-`[hooks]` (ADR-0118 decision 8): `format` is one of the known writers (`claude_settings_json`); `flag` must hold `{hooks_file}`;
++`[hooks]` (ADR-0118 decision 8): `format` is one of the known writers (`claude_settings_json`); `flag` must hold `{hooks_file}`.
++With `format = "codex_config_flags"` (`min_engine = 19`, t-2321) the node writes no file and `flag` is left out: it adds one
++`-c` `hooks.<Event>=[{matcher=…, hooks=[{type="command", command=…, timeout=5}]}]` per event name, in the manifest's order, with
++the same report command as the file format's (Codex's `-c` overrides, checked on codex-cli 0.172.0 and 0.174.0). The command holds no
++socket, token or agent id, so the arguments are the same for every agent of the node: Codex asks the person to review new hooks
++("Hooks need review") once per machine, and again only when the node's program path changes (an install moved to another folder).
++"Continue without trusting" runs no hook, and the agent keeps to its screen rules. Then:
+ each event's `name` is at most 64 of `A-Za-z0-9_`, `session` at most 64 of `A-Za-z0-9_.` (both go into a shell command), and a
+ `matcher` at most 64 printable characters (JSON only); `trust_ms` is 1000..=60000 (default 5000); at
+ most 16 `[[hooks.event]]`, each with `state` one of `working`, `blocked`, `idle`, `done` (never `unknown`); unknown keys refuse the
+diff --git a/manifests/agents/codex.toml b/manifests/agents/codex.toml
+index 2e6a08ed0..b2928a3fb 100644
+--- a/manifests/agents/codex.toml
++++ b/manifests/agents/codex.toml
+@@ -2,8 +2,8 @@ kind = "codex"
+ display_name = "Codex"
+ # ADR-0123: who serves its models.
+ provider = "openai"
+-version = "2026.12.04.5"
+-min_engine = 15
++version = "2026.12.05.1"
++min_engine = 19
+ # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
+ # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
+ input_box = '^›[^\S\n]+([^\n]*?)[^\S\n]*$'
+@@ -147,6 +147,43 @@ percent = "payload.rate_limits.secondary.used_percent"
+ minutes = "payload.rate_limits.secondary.window_minutes"
+ resets = "payload.rate_limits.secondary.resets_at"
+ 
++[hooks]
++# ADR-0118 step 4 (t-2321, decided 2026-12-05: "Codex hooks ship with one review per machine"). The node gives each hook as a
++# `-c hooks.<Event>=[…]` argument (no file). Checked with a login on codex-cli 0.172.0 and 0.174.0 on Linux
++# (docs/reviews/2026-12-04-codex-hooks-real-login.md), and the keys (`matcher`, `command`, `timeout` in seconds) on 0.174.0 on macOS:
++# every hook's standard input names `session_id`. A permission question runs `PermissionRequest` at once; a refused one ends the turn
++# with `Interrupt`, not `Stop`. `SessionStart` runs only when the first prompt is sent, beside `UserPromptSubmit`, so it is left out;
++# so is `notify`, which also fires for Codex's own title request. Codex asks "Hooks need review" before the first agent's hooks run:
++# the arguments are the same for every agent, so the person answers once per machine, and again only when the node's program path
++# changes. The review screens read blocked (the rules below); "Continue without trusting" runs no hook, and the screen rules go on.
++format = "codex_config_flags"
++session = "session_id"
++trust_ms = 5000
++
++[[hooks.event]]
++name = "UserPromptSubmit"
++state = "working"
++
++[[hooks.event]]
++name = "PreToolUse"
++state = "working"
++
++[[hooks.event]]
++name = "PermissionRequest"
++state = "blocked"
++
++[[hooks.event]]
++name = "PostToolUse"
++state = "working"
++
++[[hooks.event]]
++name = "Stop"
++state = "idle"
++
++[[hooks.event]]
++name = "Interrupt"
++state = "idle"
++
+ # Screen rules, from screens captured on codex-cli 0.167.0 (manifests/agents/fixtures/codex/).
+ # The prompt box can be on screen while Codex works, so the working rule outranks it.
+ [[rules]]
+diff --git a/changelog.d/codex-hooks.md b/changelog.d/codex-hooks.md
+new file mode 100644
+index 000000000..2f507265a
+--- /dev/null
++++ b/changelog.d/codex-hooks.md
+@@ -0,0 +1,3 @@
++- Codex agents report their state through Codex's own hooks (working, needs you, idle), so the agent list follows them at once.
++  Codex asks you to review Agora's hooks once on each machine; if you skip it, Agora reads Codex's screen as before. Not on Windows
++  yet (ADR-0118, t-2321).
+diff --git a/crates/agora-adapters/tests/fixtures/hooks/codex_config_flags.txt b/crates/agora-adapters/tests/fixtures/hooks/codex_config_flags.txt
+new file mode 100644
+index 000000000..fe8be5d3f
+--- /dev/null
++++ b/crates/agora-adapters/tests/fixtures/hooks/codex_config_flags.txt
+@@ -0,0 +1,12 @@
++-c
++hooks.SessionStart=[{hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state idle --event 'SessionStart' --session-from 'session_id'",timeout=5}]}]
++-c
++hooks.UserPromptSubmit=[{hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state working --event 'UserPromptSubmit' --session-from 'session_id'",timeout=5}]}]
++-c
++hooks.PreToolUse=[{hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state working --event 'PreToolUse' --session-from 'session_id'",timeout=5}]}]
++-c
++hooks.PostToolUse=[{hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state working --event 'PostToolUse' --session-from 'session_id'",timeout=5}]}]
++-c
++hooks.Notification=[{matcher="permission_prompt",hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state blocked --event 'Notification' --session-from 'session_id'",timeout=5}]}]
++-c
++hooks.Stop=[{hooks=[{type="command",command="'/opt/it'\\''s \"here\"\\/agora' agent report --state idle --event 'Stop' --session-from 'session_id'",timeout=5}]}]
