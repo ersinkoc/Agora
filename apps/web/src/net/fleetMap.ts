@@ -44,9 +44,8 @@ export function fleetMap(machines: readonly MachineModel[], agents: readonly Age
     // Top-level agents (no parent here) on an arc centred on the machine; helpers follow their parent outwards.
     const tops = mine.filter((a) => !a.parentId || !ids.has(a.parentId)).sort(byName);
     const shown = tops.slice(0, AGENTS_PER_MACHINE);
-    const hiddenTops = tops.length - shown.length;
     const point = polar(angle, MACHINE_RING);
-    const machine: MapMachine = { id: m.id, name: m.name, online: m.online, angle, hidden: hiddenTops, ...point };
+    const machine: MapMachine = { id: m.id, name: m.name, online: m.online, angle, hidden: 0, ...point };
     out.machines.push(machine);
     out.edges.push({ from: hub, to: point, kind: 'link', dim: !m.online });
     const arc = Math.min(slice * 0.8, Math.PI * 0.9);
@@ -60,7 +59,10 @@ export function fleetMap(machines: readonly MachineModel[], agents: readonly Age
       const spread = Math.min(step || arc / 3, 0.3);
       kids.forEach((c, k) => place(c, ang + (k - (kids.length - 1) / 2) * (spread / Math.max(1, kids.length)), r + HELPER_STEP, p, a.id, depth + 1));
     };
+    const before = out.agents.length;
     shown.forEach((a, k) => place(a, angle - (shown.length > 1 ? arc / 2 : 0) + k * step, AGENT_RING, point, undefined, 1));
+    // Every live agent this machine has but did not draw is counted, including helpers of a hidden top and helpers past the depth cap.
+    machine.hidden = Math.max(0, mine.length - (out.agents.length - before));
   });
   return out;
 }

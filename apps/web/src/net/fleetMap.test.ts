@@ -39,6 +39,20 @@ describe('the fleet map', () => {
     expect(m.agents.some((a) => a.id === 'mac/old')).toBe(false);
   });
 
+  it('counts helpers the drawing caps leave out as well as extra top-level agents', () => {
+    const tops = Array.from({ length: AGENTS_PER_MACHINE + 1 }, (_, i) => agent(`mac/a${String(i).padStart(2, '0')}`));
+    tops.push(agent('mac/child', { parentId: 'mac/a24' }));
+    const crowded = fleetMap([machine('mac')], tops);
+    expect(crowded.agents).toHaveLength(AGENTS_PER_MACHINE);
+    expect(crowded.agents.some((a) => a.id === 'mac/child')).toBe(false);
+    expect(crowded.machines[0]?.hidden).toBe(2);
+
+    const chain = [agent('mac/d0'), agent('mac/d1', { parentId: 'mac/d0' }), agent('mac/d2', { parentId: 'mac/d1' }), agent('mac/d3', { parentId: 'mac/d2' })];
+    const deep = fleetMap([machine('mac')], chain);
+    expect(deep.agents.map((a) => a.id)).toEqual(['mac/d0', 'mac/d1', 'mac/d2']);
+    expect(deep.machines[0]?.hidden).toBe(1);
+  });
+
   it('routes a message straight on one machine and through the hub between two', () => {
     const m = fleetMap([machine('a'), machine('b')], [agent('a/1'), agent('a/2'), agent('b/1')]);
     expect(route(m, 'a/1', 'a/2')).toHaveLength(2);

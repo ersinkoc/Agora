@@ -1,0 +1,1 @@
+- Fleet map: a machine's `+N` count includes helpers left out by the drawing caps, not only extra top-level agents (ADR-0129)

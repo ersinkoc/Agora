@@ -78,8 +78,8 @@ export function quotePath(path: string, windows: boolean): string | undefined {
   if (windows) {
     if (WINDOWS_REFUSED.test(path)) return undefined;
     if (WINDOWS_PLAIN.test(path)) return path;
-    // A backslash just before the closing quote would escape it for a program that splits its own command line: doubled.
-    return `"${path.endsWith('\\') ? `${path}\\` : path}"`;
+    // Backslashes just before the closing quote would escape it for a program that splits its own command line: double the whole run.
+    return `"${path.replace(/\\+$/, (tail) => tail + tail)}"`;
   }
   if (POSIX_REFUSED.test(path)) return undefined;
   if (POSIX_PLAIN.test(path)) return path;

@@ -69,6 +69,9 @@ describe('quoting on Windows', () => {
   it('puts a path with spaces, & and the like in double quotes, which cmd and PowerShell both read as one word', () => {
     expect(quotePath('C:\\Users\\p\\My Files & More (1)\\a;b^c\'d.txt', true)).toBe(`"C:\\Users\\p\\My Files & More (1)\\a;b^c'd.txt"`);
     expect(quotePath('D:\\New folder\\', true)).toBe(`"D:\\New folder\\\\"`);
+    // Every backslash before the closing quote must be doubled, not just the last one: an odd run escapes the quote.
+    expect(quotePath('D:\\New folder\\\\', true)).toBe(`"D:\\New folder\\\\\\\\"`);
+    expect(quotePath('D:\\New folder\\\\\\', true)).toBe(`"D:\\New folder\\\\\\\\\\\\"`);
   });
   it('refuses the typographic quotes PowerShell honours, which would close the double quotes (F2424)', () => {
     expect(quotePath('C:\\a” ; echo PWNED ; “b', true)).toBeUndefined();
