@@ -1392,14 +1392,15 @@ fn a_confined_agent_reads_no_key_of_the_users_registry() {
     let root = scratch("hkcu");
     let work = root.join("work");
     std::fs::create_dir_all(&work).unwrap();
-    let script = work.join("reg.cmd");
+    // t-1110: not `reg.cmd`, which a bare `reg` in the script would find first in its own folder.
+    let script = work.join("hkcu-probe.cmd");
     std::fs::write(
         &script,
         "@echo off\r\n\
-         reg query \"HKCU\\Software\" >nul 2>&1 && echo HKCU-SOFTWARE-READ|| echo HKCU-SOFTWARE-REFUSED\r\n\
-         reg query \"HKCU\\Environment\" >nul 2>&1 && echo HKCU-ENVIRONMENT-READ|| echo HKCU-ENVIRONMENT-REFUSED\r\n\
-         reg query \"HKCU\\Control Panel\\International\" /v sShortDate >nul 2>&1 && echo HKCU-CONTROLPANEL-READ|| echo HKCU-CONTROLPANEL-REFUSED\r\n\
-         reg query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v ProductName >nul 2>&1 && echo HKLM-READ|| echo HKLM-REFUSED\r\n",
+         \"%SystemRoot%\\System32\\reg.exe\" query \"HKCU\\Software\" >nul 2>&1 && echo HKCU-SOFTWARE-READ|| echo HKCU-SOFTWARE-REFUSED\r\n\
+         \"%SystemRoot%\\System32\\reg.exe\" query \"HKCU\\Environment\" >nul 2>&1 && echo HKCU-ENVIRONMENT-READ|| echo HKCU-ENVIRONMENT-REFUSED\r\n\
+         \"%SystemRoot%\\System32\\reg.exe\" query \"HKCU\\Control Panel\\International\" /v sShortDate >nul 2>&1 && echo HKCU-CONTROLPANEL-READ|| echo HKCU-CONTROLPANEL-REFUSED\r\n\
+         \"%SystemRoot%\\System32\\reg.exe\" query \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\" /v ProductName >nul 2>&1 && echo HKLM-READ|| echo HKLM-REFUSED\r\n",
     )
     .unwrap();
     let argv = || {
