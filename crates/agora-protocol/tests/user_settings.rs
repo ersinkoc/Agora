@@ -50,7 +50,7 @@ fn each_fixture_round_trips_in_both_encodings() {
         let decoded = DynamicMessage::decode(desc, bin.as_slice()).expect("decode bin");
         assert_eq!(decoded.encode_to_vec(), bin, "{file}: re-encode differs");
     }
-    assert_eq!(seen, 7);
+    assert_eq!(seen, 8);
 }
 
 fn bin(name: &str) -> Vec<u8> {
