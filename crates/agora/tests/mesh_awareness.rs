@@ -134,8 +134,18 @@ struct Mcp {
 }
 
 impl Mcp {
+    /// Connects to `path`, waiting up to 20 s for it (a relay opens once its agent has started).
     fn connect(path: &Path) -> Self {
-        let w = agora_platform::local_connect(path).expect("connect mesh socket");
+        let end = Instant::now() + Duration::from_secs(20);
+        let w = loop {
+            match agora_platform::local_connect(path) {
+                Ok(w) => break w,
+                Err(e) => {
+                    assert!(Instant::now() < end, "{}: {e}", path.display());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        };
         let r = w.try_clone().unwrap();
         r.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut c = Self {
@@ -202,11 +212,13 @@ fn agents_see_who_else_is_here_on_this_machine_and_on_others() {
         fake_agent().to_string_lossy().into_owned(),
         "--probe-directory".into(),
         dir.join("probe-{pid}.json").to_string_lossy().into_owned(),
+        // ADR-0158: the test speaks for these agents through the fake agent's relay, from inside each agent's own process tree.
+        "--relay".into(),
     ])
     .unwrap();
     std::fs::write(
         manifests.join("probe.toml"),
-        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n"),
+        format!("kind = \"probe\"\ndisplay_name = \"Probe\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
     )
     .unwrap();
     let cfg = NodeConfig {
@@ -235,7 +247,18 @@ fn agents_see_who_else_is_here_on_this_machine_and_on_others() {
         s.agent_id
     };
     let (a1, a2) = (start(), start());
-    let sock = |id: &str| node.mesh.socket_path(&AgentId::new(id));
+    // ADR-0158: each agent's relay socket (`<home>/r/<id>.sock`, crates/agora-fake-agent/src/relay.rs).
+    let sock = |id: &str| {
+        let socket = node.mesh.socket_path(&AgentId::new(id));
+        let name = socket.file_name().unwrap().to_owned();
+        socket
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("r")
+            .join(name)
+    };
     let (mut m1, mut m2) = (Mcp::connect(&sock(&a1)), Mcp::connect(&sock(&a2)));
     m2.tool(
         "send_message",

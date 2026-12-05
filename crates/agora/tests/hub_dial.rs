@@ -2364,9 +2364,22 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
     for d in ["manifests", "data", "work"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
+    // ADR-0158: the fake agent says `up` and holds, and its relay carries the test's mesh connections from inside its own tree.
+    std::fs::write(
+        root.join("up.toml"),
+        "[[frame]]\ntext = \"up\\n\"\ndelay_ms = 600000\n",
+    )
+    .unwrap();
+    let k_launch = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--script".into(),
+        root.join("up.toml").to_string_lossy().into_owned(),
+        "--relay".into(),
+    ])
+    .unwrap();
     std::fs::write(
         root.join("manifests/k.toml"),
-        "kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"/bin/sh\", \"-c\", \"echo up; exec sleep 600\"]\n",
+        format!("kind = \"k\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = {k_launch}\n[mcp]\nmethod = \"cli_flag\"\npath = \".agora-mcp.json\"\nformat = \"json\"\nflag = [\"--mcp-config\", \"{{config_file}}\"]\n"),
     )
     .unwrap();
     std::fs::write(
@@ -2474,7 +2487,7 @@ fn a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence() {
         .checkout_discovered("beta", &project, Path::new("/work/p"));
 
     let connect = |node: &agora_node::daemon::Node| {
-        let mut conn = agora_platform::local_connect(&node.mesh.socket_path(&id)).unwrap();
+        let mut conn = relay_connect(&node.mesh.socket_path(&id));
         mcp(
             &mut conn,
             1,
@@ -4787,6 +4800,15 @@ fn launch_settings_are_signed_through_the_hub_and_an_agents_start_shows_them_on_
     let manifests = dir.join("manifests");
     std::fs::create_dir_all(&manifests).unwrap();
     // Reports its own arguments to a file named by its pid, then waits. It has an `[mcp]` section, so it is in the mesh and may ask.
+    // ADR-0158: the fake agent writes its arguments (`probe-<pid>.json` in its folder) and holds, and its relay carries the test's
+    // mesh connections from inside its own tree.
+    let probe_launch = serde_json::to_string(&[
+        fake_agent_bin::path(),
+        "--probe-directory".into(),
+        "probe-{pid}.json".into(),
+        "--relay".into(),
+    ])
+    .unwrap();
     std::fs::write(
         manifests.join("probe.toml"),
         r#"kind = "probe"
@@ -4794,7 +4816,7 @@ display_name = "Probe"
 version = "1"
 min_engine = 3
 [process]
-launch = ["sh", "-c", "printf '%s\\n' \"$@\" > args-$$.txt; sleep 60", "sh"]
+launch = PROBE_LAUNCH
 [[launch.setting]]
 id = "model"
 label = "setting-model"
@@ -4808,7 +4830,8 @@ values = ["low", "high"]
 method = "cli_flag"
 path = ".mcp.json"
 flag = ["--mcp-config", "{config_file}"]
-"#,
+"#
+        .replace("PROBE_LAUNCH", &probe_launch),
     )
     .unwrap();
     let pick = tmp("launch-settings-pick");
@@ -4958,11 +4981,17 @@ flag = ["--mcp-config", "{config_file}"]
     let reported = |needle: &str| -> Option<Vec<String>> {
         std::fs::read_dir(&info.path).ok()?.flatten().find_map(|e| {
             let text = std::fs::read_to_string(e.path()).ok()?;
-            (e.file_name().to_string_lossy().starts_with("args-") && text.contains(needle))
-                .then(|| text.lines().map(str::to_string).collect())
+            let args: Vec<String> = (e.file_name().to_string_lossy().starts_with("probe-"))
+                .then(|| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .flatten()?["args"]
+                .as_array()?
+                .iter()
+                .filter_map(|a| a.as_str().map(str::to_string))
+                .collect();
+            args.iter().any(|a| a.contains(needle)).then_some(args)
         })
     };
-    // The fake agent writes its arguments file line by line: wait for the last one, not the first.
+    // The fake agent writes its arguments whole once it runs.
     wait("the agent to report its arguments", || {
         reported("--model").is_some_and(|args| args.iter().any(|a| a == "high"))
     });
@@ -4976,7 +5005,7 @@ flag = ["--mcp-config", "{config_file}"]
     // The agent asks for a helper with a model: the window gets a card that lists it.
     let local_id = parent.strip_prefix("laptop/").unwrap().to_string();
     let socket = node.mesh.socket_path(&AgentId::new(&local_id));
-    let mut conn = agora_platform::local_connect(&socket).unwrap();
+    let mut conn = relay_connect(&socket);
     conn.set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     let mut reader = BufReader::new(conn.try_clone().unwrap());
@@ -6141,6 +6170,8 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
             fake.to_string_lossy().into_owned(),
             "--probe-directory".into(),
             dir.join("probe-{pid}.json").to_string_lossy().into_owned(),
+            // ADR-0158: the test speaks for the asker through its relay, from inside the agent's own tree.
+            "--relay".into(),
         ])
         .unwrap();
         std::fs::write(
@@ -6242,7 +6273,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         let sock = sock.clone();
         let target_folder = target_folder.clone();
         move || {
-            let mut conn = agora_platform::local_connect(&sock).unwrap();
+            let mut conn = relay_connect(&sock);
             mcp(
                 &mut conn,
                 1,
@@ -6327,7 +6358,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         ("alpha", asker.as_str(), "")
     );
     // Following it from alpha (ADR-0119 decision 7): its screen through the hub, and a wait for a state it reaches.
-    let mut conn = agora_platform::local_connect(&sock).unwrap();
+    let mut conn = relay_connect(&sock);
     mcp(
         &mut conn,
         1,
@@ -6381,7 +6412,7 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
             .contains(&project)
     });
     let helper_socket = beta.mesh.socket_path(&AgentId::new(&local));
-    let mut worker = agora_platform::local_connect(&helper_socket).unwrap();
+    let mut worker = relay_connect(&helper_socket);
     mcp(
         &mut worker,
         1,
@@ -6669,10 +6700,31 @@ fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
     for d in [&data, &manifests] {
         std::fs::create_dir_all(d).unwrap();
     }
+    // ADR-0158: the shared server's launcher speaks on the agent's mesh socket, so it must run inside the agent's own tree: the fake
+    // agent's relay starts this wrapper for each test connection, and it runs `agora mcp-launch` with the arguments the test wrote.
+    let launcher_args = root.join("launcher-args");
+    let wrapper = root.join("launcher.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexec '{}' $(cat '{}')\n",
+            env!("CARGO_BIN_EXE_agora"),
+            launcher_args.display()
+        ),
+    )
+    .unwrap();
+    // The test runs where the holder is built and not on Windows (above), so the wrapper is a shell script.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let launch = serde_json::to_string(&vec![
         fake.to_string_lossy().into_owned(),
         "--probe-directory".into(),
         root.join("probe-{pid}.json").to_string_lossy().into_owned(),
+        "--relay-bridge".into(),
+        wrapper.to_string_lossy().into_owned(),
     ])
     .unwrap();
     std::fs::write(
@@ -6778,16 +6830,12 @@ fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
         .map(|v| v.as_str().unwrap().to_string())
         .collect();
     assert_eq!(args[0], "mcp-launch", "{args:?}");
+    std::fs::write(&launcher_args, args.join("\n")).unwrap();
+    let socket = node.mesh.socket_path(&id);
+    // The launcher, started by the agent's relay; it has ended once its output does (the connection reads to its end).
     let run_launcher = || {
-        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_agora"))
-            .args(&args)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        pids.lock().unwrap().push(child.id());
-        let out = child.stdout.take().unwrap();
+        let conn = relay_connect(&socket);
+        let out = conn.try_clone().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::BufReader::new(out).lines().map_while(Result::ok) {
@@ -6806,13 +6854,19 @@ fn a_held_agents_shared_server_comes_back_after_its_node_restarts() {
                 Err(_) => panic!("the server never said its secret; it said {seen:?}"),
             }
         }
-        child
+        (conn, rx)
     };
-    let exited = |child: &mut std::process::Child, what: &str| {
+    let exited = |launcher: &mut (
+        agora_platform::LocalStream,
+        std::sync::mpsc::Receiver<String>,
+    ),
+                  what: &str| {
         let end = Instant::now() + Duration::from_secs(15);
-        while child.try_wait().unwrap().is_none() {
-            assert!(Instant::now() < end, "{what}");
-            std::thread::sleep(Duration::from_millis(50));
+        loop {
+            match launcher.1.recv_timeout(Duration::from_millis(50)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                _ => assert!(Instant::now() < end, "{what}"),
+            }
         }
     };
     let mut first = run_launcher();
@@ -8158,4 +8212,33 @@ fn a_member_sees_its_projects_worktrees_and_nothing_of_another_projects() {
     drop(node);
     let _ = std::fs::remove_dir_all(&pick);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// ADR-0158: the fake agent's relay socket for the agent socket `socket` (`--relay`, crates/agora-fake-agent/src/relay.rs): the same
+/// file name in `r` beside the socket's folder.
+fn relay_of(socket: &Path) -> PathBuf {
+    let name = socket.file_name().unwrap().to_owned();
+    socket
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("r")
+        .join(name)
+}
+
+/// A connection to the agent socket `socket` from inside its agent's process tree (ADR-0158: the node serves the socket to the
+/// agent's own processes only), through the fake agent's relay, waiting up to 20 s for the relay to open.
+fn relay_connect(socket: &Path) -> agora_platform::LocalStream {
+    let relay = relay_of(socket);
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        match agora_platform::local_connect(&relay) {
+            Ok(c) => return c,
+            Err(e) => {
+                assert!(Instant::now() < end, "{}: {e}", relay.display());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
 }
