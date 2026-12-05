@@ -6,6 +6,38 @@ Each release lists what a person using Agora can now do. The reasons are in `doc
 
 _Nothing yet._
 
+## 0.3.56
+
+- A card moved from a machine's own board to the shared board no longer shows up a second time beside its shared copy after that
+  machine reconnects and states its work again: machines now say which run of their program they are, so the hub tells a reconnect
+  from a real restart (ADR-0039 Amendment D, t-962).
+- Codex agents report their state through Codex's own hooks (working, needs you, idle), so the agent list follows them at once.
+  Codex asks you to review Agora's hooks once on each machine; if you skip it, Agora reads Codex's screen as before. Not on Windows
+  yet (ADR-0118, t-2321).
+- Idle Codex 0.174 agents and Claude Code agents with a shell running in the background are told about waiting mesh messages again: the node now recognises their input box as it really looks (before, the notice was left typed in Codex's box, or never typed into Claude Code's). Each skipped notice in `mesh-notices.log` now says why, and lines written at the same moment no longer run into each other (t-2311).
+- A project's dialog has a **Team** tab next to Tasks (ADR-0155): its leader, each agent's role, machine and whether it is running, and
+  what each role does. The owner chooses or changes the leader, gives, changes and removes roles, and gives a role to its agent's new run.
+  A role describes an agent; it grants nothing.
+  On the project's Board each card shows its holder's role, and the Board filters by role.
+- The desktop app's Preview pane now says that previews open in your browser, with **Open Agora in the browser**, instead of an error
+  that named a proxy: the app opens your hub's own address there, and you open the preview from that browser's Preview pane
+  (ADR-0048 Amendment B, t-2321).
+- Each agent's number ("#123") now shows after its name in the agent list, on Home's tiles and request cards, in its tab and in its
+  pane bar, with the full id ("mac/agent-40") in its tooltip. Where two agents on different machines share a number, each says its
+  machine ("mac #40"). Search the list for "#123", "123" or "agent-123" (t-2346).
+- Plugins now draw in the Linux desktop app and other WebKitGTK windows: the hub writes the plugin frame page's own policy with the
+  page's origin, as its header already did, so WebKitGTK no longer refuses the frame's script (t-2295).
+- `agora team show|lead|role|unbind` reads and changes a project's agent roles from the hub's machine, the same team as the window's
+  Team view; `agora manual team` explains it. A change made on top of an older team version is refused, never retried (ADR-0155, t-2158).
+- The left list now opens grouped by project: Needs you on top, then Pinned projects, then Recent ones. A project with no agents stays
+  in the list ("No agents yet"). Add a project picks a machine and a folder and only adds it to your list; Remove from list never
+  deletes files or stops agents, asks first while agents run (they stay under Other agents), and can be undone for a few seconds.
+  The list is kept on your hub, so your other devices show the same projects (t-2306, t-2305, ADR-0157).
+- Terminal input answered after its agent ended or its machine restarted is now its own audit row, instead of a count in that minute's
+  summary, so the audit shows who sent it to which agent, when, and how it ended (K14, t-2282).
+- A window with a tab group beside another pane no longer goes blank at some widths (React error #185 on every load). The tab row
+  measured itself forever when its "more" button decided whether its tabs fit (t-2276).
+
 ## 0.3.55
 
 - After a hub takeover, a machine that reconnects to the new hub keeps the old hub's certificate authority, so it can still tell the old
