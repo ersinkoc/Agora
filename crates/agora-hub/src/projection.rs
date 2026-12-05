@@ -334,6 +334,8 @@ pub struct View {
     pub(crate) archived_tasks: Arc<BTreeMap<String, TaskView>>,
     /// Retired legacy keys by writer for the current source run.
     pub(crate) legacy_retirements: Arc<LegacyRetirements>,
+    /// ADR-0039 Amendment D: the last process run each writer's `NodeOnline` named, for writers whose run is known.
+    pub(crate) process_runs: Arc<process_runs::ProcessRuns>,
     /// Cards sharing a legacy presentation key, oldest replacement first. Most keys need no alternate row.
     pub(crate) legacy_shadowed: Arc<BTreeMap<String, Vec<TaskView>>>,
     /// Node-local rows keyed by (authenticated writer, project), then by task ID.
@@ -1164,7 +1166,14 @@ impl View {
             // the session refused such events is read the same way.
             Body::NodeOnline(e) => {
                 self.node_starts.insert(producer.to_string(), pos);
-                if self.legacy_retirements.contains_key(producer) {
+                // ADR-0039 Amendment D: a resync repeats `NodeOnline` for the process already running (ADR-0055), so only a proven new
+                // process (a valid run ID after a different known one) ends the writer's retirements; an unknown run keeps them.
+                let new_process = process_runs::note_start(
+                    Arc::make_mut(&mut self.process_runs),
+                    producer,
+                    &e.process_run_id,
+                );
+                if new_process && self.legacy_retirements.contains_key(producer) {
                     // This authenticated startup comes after the old run's events in the producer's stream.
                     Arc::make_mut(&mut self.legacy_retirements).remove(producer);
                 }
@@ -2112,19 +2121,141 @@ mod tests {
         assert!(!view.tasks.contains_key("p/t-43"));
         assert!(view.tasks["p/t-42"].done);
 
-        view.apply(&Event {
+        // ADR-0039 Amendment D: a startup that does not prove a new process (no run ID, as from an older node, then a first-seen
+        // one) keeps the fences; only a different run after a known one ends them.
+        let online = |seq, run: &str| Event {
             producer_id: "alpha".into(),
-            seq: 6,
-            body: Some(Body::NodeOnline(NodeOnline::default())),
+            seq,
+            body: Some(Body::NodeOnline(NodeOnline {
+                process_run_id: run.into(),
+                ..Default::default()
+            })),
             ..Default::default()
-        });
+        };
+        view.apply(&online(6, ""));
+        view.apply(&online(7, RUN_A));
+        view.apply(&online(8, RUN_A));
+        assert!(view.legacy_retirements.contains_key("alpha"));
+        view.apply(&row("alpha", 9, "t-43", "same run again", false));
+        assert!(
+            !view.tasks.contains_key("p/t-43"),
+            "a resync of the same process"
+        );
+        view.apply(&online(10, RUN_B));
         assert!(view.legacy_retirements.is_empty());
         assert_eq!(
             view.local_board_adopted_at, 24,
             "replay takes a snapshot past a suppressed event"
         );
-        view.apply(&row("alpha", 7, "t-43", "new run", false));
+        view.apply(&row("alpha", 11, "t-43", "new run", false));
         assert_eq!(view.tasks["p/t-43"].title, "new run");
+    }
+
+    const RUN_A: &str = "0123456789abcdef0123456789abcdef";
+    const RUN_B: &str = "fedcba9876543210fedcba9876543210";
+
+    /// ADR-0039 Amendment D (t-962): a resync that repeats `NodeOnline` for the running process keeps the imported card retired
+    /// beside its shared copy, live and on replay; a proven new process may use the local ID again; an absent, malformed or first-seen
+    /// run keeps the retirement, and so does a join whose retirement came before the startup the hub applied after it.
+    #[test]
+    fn legacy_retirements_survive_a_same_process_resync_live_and_on_replay() {
+        let store = crate::store::SqliteStore::open_in_memory().unwrap();
+        let mut live = View::default();
+        let mut pos = 0;
+        let mut seqs: BTreeMap<String, u64> = BTreeMap::new();
+        let mut put = |live: &mut View, producer: &str, body: Body| {
+            let seq = seqs.entry(producer.to_string()).or_default();
+            *seq += 1;
+            let e = Event {
+                producer_id: producer.into(),
+                seq: *seq,
+                at_ms: 1,
+                body: Some(body),
+            };
+            store
+                .append(producer, e.seq, e.at_ms, &e.encode_to_vec())
+                .unwrap();
+            pos += 1;
+            live.apply_at(pos, &e);
+        };
+        let online = |run: &str| {
+            Body::NodeOnline(NodeOnline {
+                node_id: "alpha".into(),
+                process_run_id: run.into(),
+                ..Default::default()
+            })
+        };
+        let card = |id: &str, title: &str| {
+            Body::TaskChanged(TaskChanged {
+                project_id: "p".into(),
+                task_id: id.into(),
+                title: title.into(),
+                ..Default::default()
+            })
+        };
+        let retire = |id: &str| {
+            Body::LegacyTaskRetired(LegacyTaskRetired {
+                project_id: "p".into(),
+                source_node_id: "alpha".into(),
+                source_task_id: id.into(),
+                shared_task_id: format!("t-9{id}"),
+            })
+        };
+        put(&mut live, "alpha", online(RUN_A));
+        put(&mut live, "alpha", card("1", "imported"));
+        put(&mut live, RESERVED_HUB_ID, retire("1"));
+        assert!(!live.tasks.contains_key("p/1"));
+        // The same process announces itself again (a full resync), then updates the card it still holds locally.
+        put(&mut live, "alpha", online(RUN_A));
+        put(&mut live, "alpha", card("1", "after resync"));
+        assert!(!live.tasks.contains_key("p/1"), "kept retired live");
+
+        // A malformed run makes the run unknown; the next valid one is only a baseline.
+        put(&mut live, "alpha", online("NOT-A-RUN"));
+        put(&mut live, "alpha", online(RUN_B));
+        put(&mut live, "alpha", card("1", "unknown then baseline"));
+        assert!(!live.tasks.contains_key("p/1"));
+
+        // A join that raced the startup: its retirement is stored first, then a first-seen startup is applied.
+        put(&mut live, "beta", card("2", "beta's card"));
+        put(
+            &mut live,
+            RESERVED_HUB_ID,
+            Body::LegacyTaskRetired(LegacyTaskRetired {
+                project_id: "p".into(),
+                source_node_id: "beta".into(),
+                source_task_id: "2".into(),
+                shared_task_id: "t-92".into(),
+            }),
+        );
+        put(
+            &mut live,
+            "beta",
+            Body::NodeOnline(NodeOnline {
+                node_id: "beta".into(),
+                process_run_id: RUN_A.into(),
+                ..Default::default()
+            }),
+        );
+        put(&mut live, "beta", card("2", "beta again"));
+        assert!(
+            !live.tasks.contains_key("p/2"),
+            "a first-seen startup is no proof"
+        );
+
+        let (rebuilt, _) = View::rebuild(&store).unwrap();
+        assert_eq!(rebuilt, live, "replay applies the same rule");
+
+        // A proven new process of alpha may use the local ID again.
+        put(&mut live, "alpha", online(RUN_A));
+        put(&mut live, "alpha", card("1", "new process"));
+        assert_eq!(live.tasks["p/1"].title, "new process");
+        assert!(
+            !live.tasks.contains_key("p/2"),
+            "another writer keeps its fence"
+        );
+        let (rebuilt, _) = View::rebuild(&store).unwrap();
+        assert_eq!(rebuilt, live);
     }
 
     /// ADR-0091: a node's plan-limit observation names its own machine, or it is forged; the view keeps nothing of it yet.
@@ -2495,6 +2626,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2569,6 +2701,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: id.into(),
                 hostname: id.into(),
                 os: "linux".into(),
@@ -2670,6 +2803,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "windows".into(),
@@ -2766,6 +2900,7 @@ mod tests {
             update_channel: String::new(),
             update_auto: String::new(),
             update_auto_off: String::new(),
+            process_run_id: String::new(),
             node_id: "n1".into(),
             hostname: "laptop".into(),
             os: "linux".into(),
@@ -3070,6 +3205,7 @@ mod tests {
             update_channel: String::new(),
             update_auto: String::new(),
             update_auto_off: String::new(),
+            process_run_id: String::new(),
             node_id: node.into(),
             hostname: "h".into(),
             os: "linux".into(),
@@ -3222,6 +3358,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -3262,6 +3399,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -3302,6 +3440,7 @@ mod tests {
                 update_channel: String::new(),
                 update_auto: String::new(),
                 update_auto_off: String::new(),
+                process_run_id: String::new(),
                 node_id: "n1".into(),
                 hostname: "laptop".into(),
                 os: "linux".into(),
@@ -3658,6 +3797,7 @@ mod tests {
             update_channel: String::new(),
             update_auto: String::new(),
             update_auto_off: String::new(),
+            process_run_id: String::new(),
             node_id: "n1".into(),
             hostname: "n1".into(),
             os: "linux".into(),

@@ -207,6 +207,10 @@ pub struct EventSink {
     reported: Mutex<Reported>,
     /// The `seq` of the last `NodeOnline` recorded, 0 for none (ADR-0055: a resync says `NodeOnline` only when the hub lost it).
     last_online: AtomicU64,
+    /// ADR-0039 Amendment D: this process's run, 128 random bits as 32 lowercase hexadecimal characters, made once when the sink
+    /// opens (the node opens one per process) and sent in every `NodeOnline` it records, resync announcements included. Empty when
+    /// the system gave no random bits: the hub then takes the run as unknown and keeps its fences.
+    process_run_id: String,
     /// See [`EventSink::set_aside`].
     set_aside: Option<SetAside>,
     /// ADR-0060: learns from every event recorded (see [`crate::ledger::Ledger::observe`]). Never held with another lock.

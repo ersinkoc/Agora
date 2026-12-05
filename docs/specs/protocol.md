@@ -128,6 +128,13 @@ handoff claim, and every other claim that run made (Amendment A), while the same
 calls after `AgentStarted`. Empty evidence,
 a replacement or a later end follows ordinary claim cleanup. Windows never receive the evidence.
 
+Under ADR-0039 Amendment D, every `NodeOnline` also names the node process's run, `process_run_id`: 128 random bits made once
+when the process starts, as 32 lowercase hexadecimal characters, the same in each resync announcement of that process. The hub
+ends a node's legacy retirements (`LegacyTaskRetired`) only when a valid run follows a different known one; a repeated run, a
+missing or malformed one (an older node) and the first one seen keep them, live and on replay. A legacy `BoardJoin` is answered
+only once the hub has acknowledged the process's last `NodeOnline`, so an import's retirement always follows that start. Windows
+never receive the run, and snapshots do not hold it.
+
 SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
 tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control
 socket, so whoever speaks them has the owner's own authority there (the routed-command checks, grants included, apply to the

@@ -41,6 +41,16 @@ impl EventSink {
             .collect()
     }
 
+    /// ADR-0039 Amendment D: 128 random bits as 32 lowercase hexadecimal characters; nothing of the host, process or time. Empty when the
+    /// system gives no random bits (the hub then keeps the fences an unknown run keeps).
+    fn new_process_run_id() -> String {
+        let mut bits = [0u8; 16];
+        match getrandom::getrandom(&mut bits) {
+            Ok(()) => bits.iter().map(|b| format!("{b:02x}")).collect(),
+            Err(_) => String::new(),
+        }
+    }
+
     pub fn open(dir: &Path, producer: &str) -> io::Result<Self> {
         Self::open_with_cap(dir, producer, EVENT_BUFFER_BYTES)
     }
@@ -90,6 +100,7 @@ impl EventSink {
             announcer: Mutex::new(None),
             reported: Mutex::new(Reported::default()),
             last_online: AtomicU64::new(0),
+            process_run_id: Self::new_process_run_id(),
             set_aside,
             ledger: std::sync::OnceLock::new(),
             shared: std::sync::OnceLock::new(),
@@ -1117,7 +1128,13 @@ impl EventSink {
                 .clone(),
             update_auto: auto.0,
             update_auto_off: auto.1,
+            process_run_id: self.process_run_id.clone(),
         }));
+    }
+
+    /// ADR-0039 Amendment D: this process's run ID, as every `NodeOnline` it records carries it.
+    pub fn process_run_id(&self) -> &str {
+        &self.process_run_id
     }
 
     /// ADR-0019 Amendment A (t-645): the update channel this node says it follows from its next `NodeOnline` on (empty: it takes no

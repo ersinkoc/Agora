@@ -5,9 +5,6 @@
 //! ID makes the writer's run unknown, and the first valid ID after that only sets a baseline: when the evidence is unknown the fences
 //! stay. Live ingest and log replay take the same rule, in the writer's own ordered stream.
 
-// Wired into `View::apply` with the `NodeOnline.process_run_id` field (t-2319 step D3).
-#![allow(dead_code)]
-
 use std::collections::BTreeMap;
 
 /// The last valid run ID seen for each writer whose run is known. A writer missing here has an unknown run.

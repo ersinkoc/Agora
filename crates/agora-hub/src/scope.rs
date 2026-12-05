@@ -34,12 +34,17 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
     let Some(Body::NodeOnline(start)) = &ev.body else {
         return None;
     };
-    if start.retained_agent_runs.is_empty() && (owner || start.binary.is_empty()) {
+    if start.retained_agent_runs.is_empty()
+        && start.process_run_id.is_empty()
+        && (owner || start.binary.is_empty())
+    {
         return None;
     }
     let mut shown = ev.clone();
     if let Some(Body::NodeOnline(start)) = &mut shown.body {
         start.retained_agent_runs.clear();
+        // ADR-0039 Amendment D: the run ID is the hub's evidence only.
+        start.process_run_id.clear();
         if !owner {
             start.binary = short_binary(&start.binary);
         }
@@ -820,6 +825,24 @@ mod tests {
             let shown = redact_startup(&event, owner).unwrap();
             assert!(matches!(shown.body, Some(Body::NodeOnline(n))
                 if n.retained_agent_runs.is_empty() && n.binary == expected_binary));
+        }
+    }
+
+    /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
+    #[test]
+    fn the_process_run_is_hidden_from_every_window() {
+        let event = ev(
+            "n1",
+            Body::NodeOnline(v1::NodeOnline {
+                node_id: "n1".into(),
+                process_run_id: "0123456789abcdef0123456789abcdef".into(),
+                ..Default::default()
+            }),
+        );
+        for owner in [true, false] {
+            let shown = redact_startup(&event, owner).unwrap();
+            assert!(matches!(shown.body, Some(Body::NodeOnline(n))
+                if n.process_run_id.is_empty() && n.node_id == "n1"));
         }
     }
 
@@ -1887,6 +1910,7 @@ mod tests {
                     update_channel: String::new(),
                     update_auto: String::new(),
                     update_auto_off: String::new(),
+                    process_run_id: String::new(),
                     node_id: "n2".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1902,6 +1926,7 @@ mod tests {
                     update_channel: String::new(),
                     update_auto: String::new(),
                     update_auto_off: String::new(),
+                    process_run_id: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),
@@ -1952,6 +1977,7 @@ mod tests {
                     update_channel: String::new(),
                     update_auto: String::new(),
                     update_auto_off: String::new(),
+                    process_run_id: String::new(),
                     node_id: "n1".into(),
                     hostname: "h".into(),
                     os: "o".into(),

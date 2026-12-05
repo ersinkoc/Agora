@@ -1,0 +1,8 @@
+{
+  "producerId": "receiver",
+  "seq": "7",
+  "nodeOnline": {
+    "nodeId": "receiver",
+    "processRunId": "0123456789abcdef0123456789abcdef"
+  }
+}

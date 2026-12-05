@@ -145,6 +145,11 @@ replay. A proven new process can reuse the local ID. An absent, invalid or first
 startup keeps its new retirement when that startup is applied. Test a mixed-version node and confirm the field stays out
 of window events.
 
+**Built (t-2319, 2026-12-05).** The node's legacy `BoardJoin` answer waits for the hub's acknowledgement of its last
+`NodeOnline` (`uplink_client::start_held_by_hub`); the run rule is `agora_hub::projection::process_runs`, applied in `View::apply`
+live and on rebuild; the node makes the ID once per event sink (`EventSink::process_run_id`); `scope::redact_startup` clears it for
+every window. The protocol is in `docs/specs/protocol.md` and the fixture in `schema/fixtures/process-run/`.
+
 ## Amendment E (Accepted 2026-12-05, proposed 2026-12-04) — The owner recovers one damaged shared board
 
 Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a)). Origin: follow-up "Recover one damaged shared board" (t-942); field numbers given by agent-113.

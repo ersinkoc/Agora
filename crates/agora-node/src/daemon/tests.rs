@@ -299,6 +299,41 @@ mod announce_tests {
         }
     }
 
+    /// ADR-0039 Amendment D: every `NodeOnline` of one process carries the same run ID, 32 lowercase hexadecimal characters; another
+    /// process (another sink) has its own.
+    #[test]
+    fn node_online_carries_one_run_id_per_process() {
+        let dir = std::env::temp_dir().join(format!("agora-online-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let s = EventSink::open(&dir, "n1").unwrap();
+        let ids = |s: &EventSink, mark: u64| -> Vec<String> {
+            said(s, mark)
+                .into_iter()
+                .filter_map(|b| match b {
+                    Body::NodeOnline(o) => Some(o.process_run_id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mark = s.next_seq() - 1;
+        s.node_online("n1");
+        s.node_online("n1");
+        let said_ids = ids(&s, mark);
+        assert_eq!(said_ids.len(), 2);
+        let id = &said_ids[0];
+        assert_eq!(id.len(), 32);
+        assert!(
+            id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{id}"
+        );
+        assert_eq!(&said_ids[1], id, "the same process says the same run");
+        assert_eq!(s.process_run_id(), id);
+        drop(s);
+        let again = EventSink::open(&dir, "n1").unwrap();
+        assert_ne!(again.process_run_id(), id, "a new process has a new run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// ADR-0019 Amendment A (t-645): `NodeOnline` names the release target this build runs and, once the node takes updates from its
     /// hub, the channel it follows; before that, no channel.
     #[test]

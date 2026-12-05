@@ -151,6 +151,11 @@ message NodeOnline {
   // or is off. Empty both from an older node.
   string update_auto = 9;
   string update_auto_off = 10;
+  // ADR-0039 Amendment D: the node process's run, 128 random bits made once when the process starts, as 32 lowercase hexadecimal
+  // characters, the same in every resync announcement of that process; a new process makes a new one. It carries no host, process
+  // id, time or agent. Evidence for the hub only (whether a repeated `NodeOnline` is a resync or a restart): never sent to a window,
+  // never in a snapshot. Empty from an older node.
+  string process_run_id = 11;
 }
 
 message RetainedAgentRun {
