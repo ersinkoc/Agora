@@ -263,15 +263,23 @@ pub(crate) fn project_team(project: &str, node: &str, team: &TeamState) -> v1::P
         team_version: team.version(),
         members: team
             .members()
-            .map(|(identity, member)| v1::TeamMember {
-                agent: Some(wire_identity(identity)),
-                role: wire_role(member.role) as i32,
-                bound_run_id: member
-                    .binding
-                    .map(|run| run.as_bytes().to_vec())
-                    .unwrap_or_default(),
-            })
+            .map(|(identity, member)| wire_member(identity, member))
             .collect(),
+    }
+}
+
+/// One member as the protocol carries it.
+pub(crate) fn wire_member(
+    identity: &AgentIdentity,
+    member: &agora_core::team::TeamMember,
+) -> v1::TeamMember {
+    v1::TeamMember {
+        agent: Some(wire_identity(identity)),
+        role: wire_role(member.role) as i32,
+        bound_run_id: member
+            .binding
+            .map(|run| run.as_bytes().to_vec())
+            .unwrap_or_default(),
     }
 }
 

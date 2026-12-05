@@ -701,4 +701,74 @@ mod tests {
             "{said:?}"
         );
     }
+
+    impl Node {
+        /// The team changes the board would tell the hub now (`full`: every team whole).
+        fn told(&self, full: bool) -> Vec<v1::TeamChanged> {
+            let mut said = Vec::new();
+            self.mesh.record_local_board_events(full, |bodies| {
+                said = bodies;
+                Ok(())
+            });
+            said.into_iter()
+                .filter_map(|b| match b {
+                    agora_protocol::v1::event::Body::TeamChanged(c) => Some(c),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    /// ADR-0155 (t-2125 slice 2b-3a): each team change the writer makes is told to the hub as the delta at its version (only what
+    /// changed), and a full take states every team whole with nothing removed; a delta once told is not told again.
+    #[test]
+    fn each_team_change_is_told_as_its_delta_and_a_full_take_states_the_team() {
+        let n = node("told");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.run(set(1, who("b", 2), &RUN_B, v1::TeamRole::Developer))
+            .unwrap();
+        let deltas = n.told(false);
+        assert_eq!(
+            deltas
+                .iter()
+                .map(|c| (c.team_version, c.full, c.upserted.len(), c.removed.len()))
+                .collect::<Vec<_>>(),
+            vec![(1, false, 1, 0), (2, false, 1, 0)]
+        );
+        assert!(deltas
+            .iter()
+            .all(|c| c.project_id == P && c.local_board_node_id == "n"));
+        assert_eq!(deltas[1].upserted[0].agent, Some(who("b", 2)));
+        assert!(n.told(false).is_empty(), "a told delta is told again");
+        n.run(clear(2, who("a", 1))).unwrap();
+        let cleared = n.told(false);
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(
+            (
+                cleared[0].team_version,
+                cleared[0].upserted.len(),
+                cleared[0].removed.clone()
+            ),
+            (3, 0, vec![who("a", 1)])
+        );
+        let whole = n.told(true);
+        assert_eq!(whole.len(), 1);
+        assert!(whole[0].full && whole[0].removed.is_empty());
+        assert_eq!(whole[0].team_version, 3);
+        assert_eq!(
+            whole[0]
+                .upserted
+                .iter()
+                .map(|m| m.agent.clone())
+                .collect::<Vec<_>>(),
+            vec![Some(who("b", 2))]
+        );
+        // A sweep's unbinding is a change like any other: the agent's member again, with no run.
+        n.sweep(|_| None);
+        let swept = n.told(false);
+        assert_eq!(swept.len(), 1);
+        assert_eq!(swept[0].team_version, 4);
+        assert!(swept[0].upserted[0].bound_run_id.is_empty());
+    }
 }

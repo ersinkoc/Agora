@@ -210,6 +210,15 @@ impl LocalBoards {
                 },
             );
         }
+        // ADR-0155 (t-2125 slice 2b-3a): the hub is told the change as a delta at its version (the next take states it).
+        if self.team_events.len() < MAX_TEAM_EVENTS {
+            let before = previous.unwrap_or_default();
+            self.team_events
+                .push(team_event(project, &self.node, Some(&before), &team));
+        } else {
+            self.team_events.clear();
+            self.team_restate = true;
+        }
         mesh.lock()
             .unwrap_or_else(|e| e.into_inner())
             .install_team(project, team);
@@ -236,6 +245,43 @@ fn member(m: StoredMember) -> Option<(AgentIdentity, TeamMember)> {
             binding,
         },
     ))
+}
+
+/// ADR-0155 (t-2125 slice 2b-3a): at most this many team changes wait for the hub; past it each team is stated in full instead.
+pub(super) const MAX_TEAM_EVENTS: usize = 1024;
+
+/// ADR-0155 (t-2125 slice 2b-3a): `project`'s team as this node states it to its hub (`local_board_node_id` = this node): the delta
+/// from `before` to `after` at `after`'s version (members added or changed, identities gone), or with no `before` the whole team
+/// (`full`).
+pub(super) fn team_event(
+    project: &str,
+    node: &str,
+    before: Option<&TeamState>,
+    after: &TeamState,
+) -> agora_protocol::v1::event::Body {
+    use crate::mesh_server::team_writer::{wire_identity, wire_member};
+    // Every member of `after` for a full statement, else those new or changed since `before`.
+    let upserted = after
+        .members()
+        .filter(|(identity, member)| before.is_none_or(|b| b.member(identity) != Some(*member)))
+        .map(|(identity, member)| wire_member(identity, member))
+        .collect();
+    let removed = before.map_or_else(Vec::new, |before| {
+        before
+            .members()
+            .filter(|(identity, _)| after.member(identity).is_none())
+            .map(|(identity, _)| wire_identity(identity))
+            .collect()
+    });
+    agora_protocol::v1::event::Body::TeamChanged(agora_protocol::v1::TeamChanged {
+        project_id: project.to_string(),
+        local_board_node_id: node.to_string(),
+        team_version: after.version(),
+        upserted,
+        removed,
+        full: before.is_none(),
+        ..Default::default()
+    })
 }
 
 pub(in crate::mesh_server) fn id_ok(id: &str) -> bool {

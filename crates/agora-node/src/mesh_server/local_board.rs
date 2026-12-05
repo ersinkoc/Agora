@@ -60,6 +60,10 @@ pub(super) struct LocalBoards {
     teams: BTreeMap<String, agora_core::team::TeamState>,
     /// ADR-0155: [`TEAM_WRITER`] as this board was opened with it.
     team_writer: bool,
+    /// ADR-0155 (t-2125 slice 2b-3a): each team change written since the hub was last told, as the delta it states (in order, one
+    /// version each), at most [`teams::MAX_TEAM_EVENTS`]; past that they are dropped and `team_restate` says each team in full instead.
+    team_events: Vec<Body>,
+    team_restate: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -408,6 +412,8 @@ impl LocalBoards {
             review_off: BTreeSet::new(),
             teams: BTreeMap::new(),
             team_writer: TEAM_WRITER,
+            team_events: Vec::new(),
+            team_restate: false,
         }
     }
 
@@ -801,7 +807,12 @@ impl LocalBoards {
     }
 
     pub(super) fn take_public_events(&mut self, full: bool) -> Vec<Body> {
-        if !full && self.dirty_rows.is_empty() && self.dirty_projects.is_empty() {
+        if !full
+            && self.dirty_rows.is_empty()
+            && self.dirty_projects.is_empty()
+            && self.team_events.is_empty()
+            && !self.team_restate
+        {
             return Vec::new();
         }
         let mut events = Vec::new();
@@ -861,6 +872,21 @@ impl LocalBoards {
         );
         self.dirty_rows.clear();
         self.dirty_projects.clear();
+        // ADR-0155 (t-2125 slice 2b-3a): each team as a delta per change, or in full when the hub is told everything again (a new
+        // link's announcement, a failed write's retry) or deltas were dropped. A hub that did not agree `team.v1` gets them without
+        // their body (`agora_protocol::gated_events`).
+        if full || self.team_restate {
+            self.team_events.clear();
+            self.team_restate = false;
+            events.extend(
+                self.teams
+                    .iter()
+                    .filter(|(_, team)| team.version() > 0)
+                    .map(|(project, team)| teams::team_event(project, &self.node, None, team)),
+            );
+        } else {
+            events.append(&mut self.team_events);
+        }
         events
     }
 
