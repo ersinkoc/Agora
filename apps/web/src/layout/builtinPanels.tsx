@@ -8,6 +8,7 @@ import { asksUnderHeader } from '../net/chatView';
 import { AgentAddress } from '../components/AgentAddress';
 import { AsksLessChip } from '../components/AllowAlways';
 import { ConfinedChip } from '../components/Confined';
+import { UnreadChip } from '../components/UnreadChip';
 import { AccountChip } from '../components/AccountChip';
 import { FirstMessageLeft } from '../components/FirstMessageLeft';
 import { RunsInsideChip } from '../components/RunsInside';
@@ -102,6 +103,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           <NoAskBadge agent={a} />
           <AsksLessChip agent={a} />
           <ConfinedChip agent={a} />
+          <UnreadChip agent={a} />
           <AccountChip agent={a} />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">

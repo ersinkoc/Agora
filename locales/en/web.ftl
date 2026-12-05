@@ -3683,3 +3683,9 @@ preview-send-conflict = This feedback ID already belongs to a different submissi
 preview-send-refused = The machine refused the feedback. You can still copy it.
 preview-send-text-limit = This feedback exceeds the size or text limits for sending. You can still copy it.
 preview-send-earlier-note = This receipt is for the earlier note.
+# ADR-0147 Amendment A: the agent's unread Team chat messages, a neutral chip on its card and pane header.
+agent-unread = { $count } unread
+agent-unread-explain = { $count ->
+    [one] One Team chat message it has not read yet
+   *[other] { $count } Team chat messages it has not read yet
+}

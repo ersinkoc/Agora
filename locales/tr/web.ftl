@@ -3569,3 +3569,6 @@ preview-send-conflict = Bu geri bildirim kimliği başka bir gönderime ait.
 preview-send-refused = Makine geri bildirimi reddetti. Yine de kopyalayabilirsin.
 preview-send-text-limit = Bu geri bildirim gönderim için boyut veya metin sınırlarını aşıyor. Yine de kopyalayabilirsin.
 preview-send-earlier-note = Bu teslimat durumu önceki nota ait.
+# ADR-0147 Amendment A: ajanın okunmamış Ekip sohbeti mesajları, kartında ve bölme başlığında nötr bir etiket.
+agent-unread = { $count } okunmamış
+agent-unread-explain = Henüz okumadığı { $count } Ekip sohbeti mesajı

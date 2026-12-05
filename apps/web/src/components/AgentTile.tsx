@@ -13,6 +13,7 @@ import { ConfinedChip } from './Confined';
 import { RunsInsideChip } from './RunsInside';
 import { LimitChip } from './Quota';
 import { ModelChip } from './ModelChip';
+import { UnreadChip, showsUnread } from './UnreadChip';
 import { FinishedMark, useFinishedUnseen } from './FinishedMark';
 import { AgentNumber } from './AgentNumber';
 import type { AgentNumberLabel } from '../net/agentNumber';
@@ -68,13 +69,14 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         type="button"
         className={`tile tile--${failed ? 'failed' : agent.state}`}
         onClick={() => onOpen?.(agent.id)}
-        aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}`}
+        aria-label={`${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}`}
       >
         <Head agent={agent} failed={failed} />
         <RunsInsideChip agent={agent} nested />
         <NoAskBadge agent={agent} nested />
         <AsksLessChip agent={agent} nested />
         <ConfinedChip agent={agent} nested />
+        <UnreadChip agent={agent} nested />
         <span className="muted">
           {t('agent-on-machine', { machine: visible(agent.machine) })} · {t('agent-workspace', { name: visible(agent.workspace) })}
         </span>
@@ -98,7 +100,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
       type="button"
       className={`tile tile--compact tile--${failed ? 'failed' : agent.state}${agent.closed ? ' tile--closed' : ''}`}
       onClick={() => onOpen?.(agent.id)}
-      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}` })}
+      aria-label={t('fleet-open-for', { name: `${visible(agent.name)}, ${said}${agent.skipsPermissions ? `, ${t('agent-does-not-ask')}` : ''}${showsUnread(agent) ? `, ${t('agent-unread', { count: agent.unreadMessages ?? 0 })}` : ''}` })}
     >
       <Head agent={agent} failed={failed} number={context.number} />
       {line ? <span className="tile__activity" dir="auto">{visible(line)}</span> : null}
@@ -107,6 +109,7 @@ function Tile({ agent, onOpen, context }: { agent: AgentTileModel; onOpen?: (id:
         <NoAskBadge agent={agent} nested />
         <AsksLessChip agent={agent} nested />
         <ConfinedChip agent={agent} nested />
+        <UnreadChip agent={agent} nested />
         <LimitChip agent={agent} />
         <ModelChip agent={agent} nested />
         {context.same && <ProjectChip spread={context.same} />}

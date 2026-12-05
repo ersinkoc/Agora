@@ -289,6 +289,12 @@ The window is laid out like an editor, with the terminal as the content. At most
   if it has not seen that one; until then it says **An account of this machine**). Members and viewers never get which account an agent
   uses. Screens: `screens/agent-account-chip-{dark,light}.png`.
 - **Asks less chip (ADR-0101):** an agent that holds at least one "always" answer shows a quiet **Asks less** chip (neutral chrome) on its tile, pane header and chat controls; the tooltip and accessible name list what it remembers. It never shows beside Acts freely. See `docs/ux/approvals.md`.
+- **Unread chip (ADR-0147 Amendment A):** an agent that has Team chat messages waiting unread shows a quiet **2 unread** chip (neutral
+  chrome, never the needs-you colour: it waits on the agent, not on you) on its tile and in its pane header; its tooltip and accessible
+  name say "2 Team chat messages it has not read yet", and the tile's own name says it too. A count only, never who sent them or what
+  they say. Hidden at 0 and for an agent that is not running. Built against the window's model; it shows live counts once the machine
+  and hub report them (`mesh.unread.v1`, not yet), and a click that opens Team chat at the agent's messages follows. Screens:
+  `screens/unread-chip-{card,pane}-{dark,light}.png` (`scripts/screenshots-unread-chip.mjs`).
 - **"Claude Code in Shell" (ADR-0094):** while a person runs an agent by hand in a Shell, and its machine found that program in front of the
   terminal (never from the screen), the Shell's tile, pane header and phone row (and header) show a quiet chip, "<agent> in Shell" (neutral
   chrome, a terminal icon), and its state comes from that agent's screen rules. The agent is named as its machine names that kind (the list
