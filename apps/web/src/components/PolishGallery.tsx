@@ -137,8 +137,8 @@ function PluginDraftDemo({ risky }: { risky?: boolean }) {
   return <PromptBox agent={chatAgent({ id, ...(risky ? { session: session('bypassPermissions') } : {}) })} source={idle} send={async () => true} choose={async () => true} />;
 }
 
-// ADR-0155: a project's Team tab: the leader running, a reviewer whose run ended, a developer on a machine that is offline, and a role
-// held by an agent this window does not show.
+// ADR-0155: a project's Team tab as its owner sees it: the leader running, a reviewer whose run ended, a developer on a machine that is
+// offline, a role held by an agent this window does not show, and one more running agent with no role yet (it can be chosen).
 const teamRun = (byte: number) => new Uint8Array(16).fill(byte);
 const teamHex = (byte: number) => runHex(teamRun(byte)) ?? '';
 const teamSample: TeamV = { projectId: 'auth', writer: '', version: '7', members: [
@@ -150,12 +150,14 @@ const teamSample: TeamV = { projectId: 'auth', writer: '', version: '7', members
 const teamSource: TeamSource = {
   teams: new Map([[teamKey('auth', ''), teamSample]]),
   agents: [
-    chatAgent({ id: 'laptop/a1', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
-    chatAgent({ id: 'laptop/a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(2), runId: teamRun(12) }),
-    chatAgent({ id: 'build/a3', name: 'claude · violet', accent: 'var(--agent-violet)', machine: 'build', machineId: 'build', firstRunId: teamHex(3), runId: teamRun(13) }),
+    chatAgent({ id: 'laptop/a1', projectId: 'auth', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
+    chatAgent({ id: 'laptop/a2', projectId: 'auth', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(2), runId: teamRun(12) }),
+    chatAgent({ id: 'build/a3', projectId: 'auth', name: 'claude · violet', accent: 'var(--agent-violet)', machine: 'build', machineId: 'build', firstRunId: teamHex(3), runId: teamRun(13) }),
+    chatAgent({ id: 'laptop/a4', projectId: 'auth', name: 'codex · rose', kind: 'codex', accent: 'var(--agent-rose)', firstRunId: teamHex(4), runId: teamRun(14) }),
   ],
   online: new Set(['laptop']),
   speaks: () => true,
+  send: async () => {},
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
 

@@ -1,7 +1,8 @@
-// A project's Team tab (ADR-0155 slice 1) in both themes of the gallery (`#/gallery`), at a desktop and a phone width: the leader on top,
-// every role with its machine and whether its run is live, and the five roles' descriptions. It also checks that the panel does not
-// scroll sideways on the phone and that its text uses no internal words.
-// Screenshots: docs/ux/screens/team-{dark,light}.png and team-{dark,light}-narrow.png.
+// A project's Team tab (ADR-0155 slice 1) as its owner sees it, in both themes of the gallery (`#/gallery`), at a desktop and a phone
+// width: the leader on top, every role with its machine and whether its run is live, the owner's buttons, and the five roles'
+// descriptions; then Change leader with an agent chosen, before anything is sent. It also checks that nothing scrolls sideways on the
+// phone and that the text uses no internal words.
+// Screenshots: docs/ux/screens/team-{dark,light}{,-narrow}.png and team-leader-{dark,light}{,-narrow}.png.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-team.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -48,6 +49,23 @@ try {
       const shot = join(out, `team-${theme}${suffix}.png`);
       await box.screenshot({ path: shot });
       console.log(shot);
+
+      // The dialog opens over the whole page, in the page's own theme: the page follows the system's.
+      await page.emulateMedia({ colorScheme: theme });
+      await box.locator('button', { hasText: 'Change leader' }).click();
+      const dialog = page.locator('[data-team-dialog="leader"]');
+      await dialog.waitFor({ timeout: 5000 });
+      check(await dialog.locator('[data-team-candidate="laptop/a1"]').count() === 0, `${theme}${suffix}: the current leader is not offered`);
+      await dialog.locator('[data-team-candidate="laptop/a4"]').click();
+      const confirm = (await dialog.locator('[data-team-confirm]').textContent()) ?? '';
+      check(confirm.includes('keeps no role'), `${theme}${suffix}: the confirmation says the old leader keeps no role`);
+      check(!/\b(grant|binding|mesh|node|hub|run id)\b/i.test((await dialog.textContent()) ?? ''), `${theme}${suffix}: no internal words in the dialog`);
+      check(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: the dialog does not scroll sideways`);
+      const dialogShot = join(out, `team-leader-${theme}${suffix}.png`);
+      await dialog.screenshot({ path: dialogShot });
+      console.log(dialogShot);
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({ state: 'detached', timeout: 5000 });
     }
     await ctx.close();
   }

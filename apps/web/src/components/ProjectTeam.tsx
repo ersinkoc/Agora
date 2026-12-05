@@ -1,11 +1,14 @@
-import { createContext, useContext } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import { createContext, useContext, useId, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
+import type { CommandBody } from '../net/live';
 import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
+import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { Icon } from './Icon';
-import { AgentAvatar, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
+import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
 
 // ADR-0155 slice 1: the project's team, next to its board. What the window holds of each board's team, the agents it shows, and which
 // boards' writers speak the team protocol (`team.v1`); without a provider the Team tab is not offered.
@@ -13,8 +16,10 @@ export interface TeamSource {
   teams?: ReadonlyMap<string, TeamV>;
   agents: readonly AgentTileModel[];
   online: ReadonlySet<string>;
-  /** Whether this board's writer (the hub, or the node of a local board) speaks `team.v1`. */
+  /** Whether the team protocol (`team.v1`) is offered for this board; the hub's `Welcome` says it for every board. */
   speaks: (board: Pick<BoardModel, 'writer'>) => boolean;
+  /** The owner's window on a live link: sends one team change to the board's writer (rejects with the writer's refusal). */
+  send?: (request: { node: string; body: CommandBody }) => Promise<unknown>;
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
@@ -32,8 +37,10 @@ function stateWords(row: TeamRow<AgentTileModel>): string {
   return t(`team-state-${row.state}`);
 }
 
-function Member({ row, machines }: { row: TeamRow<AgentTileModel>; machines: ReadonlyMap<string, string> }) {
+function Member({ row, machines, act }: { row: TeamRow<AgentTileModel>; machines: ReadonlyMap<string, string>; act?: (change: TeamChange) => void }) {
   const { member, agent } = row;
+  const [open, setOpen] = useState(false);
+  const actionsId = useId();
   const machine = agent?.machine ?? visible(machines.get(member.identity.node) ?? member.identity.node);
   return <li className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 first:border-t-0 first:pt-0"
     data-team-member={`${member.identity.node}/${member.identity.agent}`} data-team-state={row.state}>
@@ -49,7 +56,79 @@ function Member({ row, machines }: { row: TeamRow<AgentTileModel>; machines: Rea
       {/* A live run shows the agent's own state; the rest is a neutral fact (amber and blue stay with their states, ADR-0102). */}
       {row.state === 'live' && agent ? <StatusPill state={agent.state} /> : <Pill>{stateWords(row)}</Pill>}
     </span>
+    {/* Inline, not a pop-up menu: the Team tab is inside the project dialog, which keeps the pointer and focus within itself. */}
+    {act && <button type="button" className="ide-iconbtn pointer-coarse:size-11" aria-expanded={open} aria-controls={actionsId} data-team-actions=""
+      aria-label={t('team-member-actions', { agent: agent ? visible(agent.name) : visible(member.identity.agent) })}
+      title={t('team-member-actions', { agent: agent ? visible(agent.name) : visible(member.identity.agent) })} onClick={() => setOpen(!open)}>
+      <Icon name="more" />
+    </button>}
+    {act && open && <div id={actionsId} className="flex basis-full flex-wrap items-center gap-1 ps-7">{memberActions(row, (change) => { setOpen(false); act(change); })}</div>}
   </li>;
+}
+
+/** What the owner can do with a member: give the role to the agent's new run, change a role other than leader, take the role away. */
+function memberActions(row: TeamRow<AgentTileModel>, act: (change: TeamChange) => void) {
+  const { member, agent } = row;
+  const identity = member.identity;
+  const now = agent && candidateOf(agent);
+  const run = row.state === 'live' ? member.boundRun : undefined;
+  return <>
+    {row.state === 'not-running' && now && now.run !== member.boundRun &&
+      <Button size="sm" data-team-action="current-run" onClick={() => act({ kind: 'role', role: member.role, identity, run: now.run })}>{t('team-use-current-run')}</Button>}
+    {member.role !== 'leader' && TEAM_ROLES.filter((r) => r !== 'leader' && r !== member.role).map((role) =>
+      <Button key={role} size="sm" variant="ghost" data-team-action={`role-${role}`} onClick={() => act({ kind: 'role', role, identity, ...(run ? { run } : {}) })}>
+        {t('team-make-role', { role: t(`team-role-${role}`) })}
+      </Button>)}
+    <Button size="sm" variant="ghost" data-team-action="clear" onClick={() => act({ kind: 'clear', identity })}>{t(member.role === 'leader' ? 'team-remove-leader' : 'team-remove-role')}</Button>
+  </>;
+}
+
+/** Choose an agent (and, for Give a role, the role), then confirm. Only the confirm button sends. */
+function ChooseDialog({ leader, candidates, current, busy, error, onPick, onClose }: {
+  leader: boolean; candidates: readonly TeamCandidate[]; current?: string; busy: boolean; error?: string;
+  onPick: (candidate: TeamCandidate, role: TeamRoleName) => void; onClose: () => void;
+}) {
+  const [chosen, setChosen] = useState<string>();
+  const [role, setRole] = useState<TeamRoleName>('developer');
+  const pick = candidates.find((c) => c.agent.id === chosen);
+  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+    <Dialog.Portal>
+      <Dialog.Overlay className="fixed inset-0 z-50 bg-surface-0/70 backdrop-blur-sm" />
+      <Dialog.Content aria-describedby={undefined} data-team-dialog={leader ? 'leader' : 'role'} aria-busy={busy || undefined}
+        onEscapeKeyDown={(e) => { if (busy) e.preventDefault(); }} onPointerDownOutside={(e) => { if (busy) e.preventDefault(); }}
+        className="kit-dialog z-[60] w-[min(30rem,calc(100vw-1rem))] max-h-[calc(100dvh-2rem)]">
+        <div className="col-span-2 grid min-w-0 gap-3">
+          <div className="flex items-start gap-3">
+            <span aria-hidden className="kit-chip kit-tone-accent"><Icon name="shared" /></span>
+            <Dialog.Title className="kit-dialog__title">{t(leader ? (current ? 'team-change-leader' : 'team-choose-leader') : 'team-give-role')}</Dialog.Title>
+          </div>
+          {!leader && <div role="radiogroup" aria-label={t('team-role-label')} className="flex flex-wrap gap-1">
+            {TEAM_ROLES.filter((r) => r !== 'leader').map((r) => <button key={r} type="button" role="radio" aria-checked={r === role} data-team-role={r}
+              className={`kit-tag cursor-pointer pointer-coarse:min-h-11 ${r === role ? 'ring-2 ring-accent text-ink' : ''}`} onClick={() => setRole(r)}>{t(`team-role-${r}`)}</button>)}
+          </div>}
+          {candidates.length === 0 ? <p className="m-0 text-sm text-muted">{t('team-no-candidates')}</p>
+            : <div role="radiogroup" aria-label={t('team-agent-label')} className="grid max-h-72 gap-1 overflow-auto">
+              {candidates.map((c) => <button key={c.agent.id} type="button" role="radio" aria-checked={c.agent.id === chosen} data-team-candidate={c.agent.id}
+                className={`kit-row min-h-11 w-full text-start ${c.agent.id === chosen ? 'ring-2 ring-inset ring-accent' : ''}`} onClick={() => setChosen(c.agent.id)}>
+                <AgentAvatar accent={c.agent.accent} kind={c.agent.kind ?? ''} size="s" />
+                <span className="kit-row__label" dir="auto">{visible(c.agent.name)}</span>
+                <span className="kit-row__meta" dir="auto">{c.agent.machine}</span>
+              </button>)}
+            </div>}
+          {leader && pick && <p className="m-0 text-sm" data-team-confirm="">{current
+            ? t('team-leader-confirm-change', { agent: visible(pick.agent.name), old: current })
+            : t('team-leader-confirm', { agent: visible(pick.agent.name) })}</p>}
+          {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={busy} onClick={onClose}>{t('team-cancel')}</Button>
+            <Button variant="primary" disabled={busy || !pick} onClick={() => { if (pick) onPick(pick, leader ? 'leader' : role); }}>
+              {t(leader ? 'team-make-leader' : 'team-give-role-confirm')}
+            </Button>
+          </div>
+        </div>
+      </Dialog.Content>
+    </Dialog.Portal>
+  </Dialog.Root>;
 }
 
 function RoleAbout({ role }: { role: TeamRoleName }) {
@@ -70,22 +149,49 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const leader = rows.find((r) => r.member.role === 'leader');
   const others = rows.filter((r) => r !== leader);
   const names = new Map(machines.map((m) => [m.id, m.name]));
+  const [ask, setAsk] = useState<'leader' | 'role'>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const send = source?.send;
+  // A stale team's members are not known here: no change is offered until the window has the whole team again.
+  const act = send && !team?.stale ? async (change: TeamChange) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      await send(teamRequest(board, team, change));
+      setAsk(undefined);
+    } catch (e) {
+      setError(teamRefusal(e));
+    } finally {
+      setBusy(false);
+    }
+  } : undefined;
+  const held = new Set(rows.map((r) => JSON.stringify(r.member.identity)));
+  const candidates = act ? teamCandidates(source?.agents ?? [], board, source?.online ?? new Set())
+    .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
+  const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
+    {error && !ask && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-leader-${board.projectId}`}>
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>
-      {leader ? <ul className="m-0 grid list-none gap-2 p-0"><Member row={leader} machines={names} /></ul>
+      {leader ? <ul className="m-0 grid list-none gap-2 p-0"><Member row={leader} machines={names} act={act && ((c) => { void act(c); })} /></ul>
         : <EmptyState icon="shared" title={t('team-no-leader-title')} line={t('team-no-leader-line')} />}
+      {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button></div>}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>
       <h3 id={`team-roles-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-roles-heading')}</h3>
       {others.length === 0 ? <p className="m-0 text-xs text-muted">{t('team-no-roles')}</p>
-        : <ul className="m-0 grid list-none gap-2 p-0">{others.map((row) => <Member key={JSON.stringify(row.member.identity)} row={row} machines={names} />)}</ul>}
+        : <ul className="m-0 grid list-none gap-2 p-0">{others.map((row) => <Member key={JSON.stringify(row.member.identity)} row={row} machines={names} act={act && ((c) => { void act(c); })} />)}</ul>}
+      {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('role'); }}>{t('team-give-role')}</Button></div>}
     </section>
     <section className="grid min-w-0 gap-2 px-1">
       <h3 className="m-0 text-xs font-medium normal-case tracking-normal text-muted">{t('team-role-about')}</h3>
       {TEAM_ROLES.map((role) => <RoleAbout key={role} role={role} />)}
     </section>
+    {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
+      onClose={() => { setAsk(undefined); setError(undefined); }}
+      onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
   </div>;
 }

@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { agora } from '../gen/agora.js';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { CommandBody } from '../net/live';
+import { runHex, teamKey, type TeamV } from '../net/team';
+import type { BoardModel } from '../net/view';
+import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const run = (byte: number) => new Uint8Array(16).fill(byte);
+const hex = (byte: number) => runHex(run(byte))!;
+const board: BoardModel = { projectId: 'p', project: 'proj', folders: [], tasks: [], leases: [] };
+const agent = (id: string, first: number, live: number): AgentTileModel => ({ id: `m1/${id}`, name: `${id} name`, accent: '#888', kind: 'claude', machine: 'm1', machineId: 'm1',
+  workspace: '', state: 'idle', preview: '', projectId: 'p', firstRunId: hex(first), runId: run(live) });
+const team: TeamV = { projectId: 'p', writer: '', version: '9007199254740993', members: [
+  { identity: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, role: 'leader', boundRun: hex(11) },
+  { identity: { node: 'm1', agent: 'agent-2', firstRun: hex(2) }, role: 'reviewer', boundRun: hex(12) },
+] };
+const agents = [agent('agent-1', 1, 11), agent('agent-2', 2, 12), agent('agent-5', 5, 15)];
+
+let host: HTMLElement;
+let root: Root;
+let sent: { node: string; body: CommandBody }[];
+beforeEach(() => {
+  setLanguage('en');
+  sent = [];
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+function show(extra: Partial<TeamSource> = {}, held: TeamV = team) {
+  const source: TeamSource = { teams: new Map([[teamKey('p', ''), held]]), agents, online: new Set(['m1']), speaks: () => true,
+    send: async (r) => { sent.push(r); }, ...extra };
+  act(() => root.render(<TeamContext.Provider value={source}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>));
+}
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text);
+const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
+
+describe('ADR-0155 the owner changes the team', () => {
+  it('changes the leader only after choosing an agent and confirming, at the version held', async () => {
+    show();
+    await click(button('Change leader'));
+    const make = button('Make leader');
+    expect(make?.disabled).toBe(true);
+    // The current leader is not offered again.
+    expect(document.querySelector('[data-team-candidate="m1/agent-1"]')).toBeNull();
+    await click(document.querySelector('[data-team-candidate="m1/agent-5"]'));
+    expect(document.querySelector('[data-team-confirm]')?.textContent).toBe("agent-5 name becomes this project's leader. agent-1 name keeps no role.");
+    expect(sent).toEqual([]);
+    await click(button('Make leader'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.node).toBe('');
+    const set = agora.v1.CommandRequest.decode(agora.v1.CommandRequest.encode(sent[0]!.body).finish()).teamRoleSet!;
+    expect([set.projectId, String(set.expectedTeamVersion), set.agent?.agentId, runHex(set.agent?.firstRunId), runHex(set.expectedRunId), set.role])
+      .toEqual(['p', '9007199254740993', 'agent-5', hex(5), hex(15), agora.v1.TeamRole.TEAM_ROLE_LEADER]);
+    expect(document.querySelector('[data-team-dialog]')).toBeNull();
+  });
+
+  it('keeps the dialog open with the writer\'s refusal in words', async () => {
+    show({ send: async () => { throw Object.assign(new Error(), { code: 'protocol.invalid_message', params: { field: 'team_version' } }); } });
+    await click(button('Change leader'));
+    await click(document.querySelector('[data-team-candidate="m1/agent-5"]'));
+    await click(button('Make leader'));
+    expect(document.querySelector('[data-team-dialog] [role=alert]')?.textContent).toBe('Someone changed the team first. Look at it again, then choose again.');
+  });
+
+  it('gives a role to an agent without one, tied to its current run', async () => {
+    show();
+    await click(button('Give a role'));
+    expect(document.querySelector('[data-team-candidate="m1/agent-2"]')).toBeNull();
+    await click(document.querySelector('[data-team-role="board_keeper"]'));
+    await click(document.querySelector('[data-team-candidate="m1/agent-5"]'));
+    await click(button('Give the role'));
+    const set = sent[0]?.body.teamRoleSet;
+    expect([set?.role, set?.agent?.agentId, runHex(set?.expectedRunId ?? undefined)]).toEqual([agora.v1.TeamRole.TEAM_ROLE_BOARD_KEEPER, 'agent-5', hex(15)]);
+  });
+
+  it('changes and removes a member\'s role from its row', async () => {
+    show();
+    const row = document.querySelector('[data-team-member="m1/agent-2"]');
+    await click(row?.querySelector('[data-team-actions]'));
+    await click(row?.querySelector('[data-team-action="role-developer"]'));
+    expect([sent[0]?.body.teamRoleSet?.role, runHex(sent[0]?.body.teamRoleSet?.expectedRunId ?? undefined)]).toEqual([agora.v1.TeamRole.TEAM_ROLE_DEVELOPER, hex(12)]);
+    await click(row?.querySelector('[data-team-actions]'));
+    await click(row?.querySelector('[data-team-action="clear"]'));
+    expect(sent[1]?.body.teamRoleSet?.clear).toBe(true);
+  });
+
+  it('offers a member whose agent runs again to give the role to that run', async () => {
+    show({ agents: [agent('agent-1', 1, 21), agent('agent-2', 2, 12)] });
+    const row = document.querySelector('[data-team-member="m1/agent-1"]');
+    expect(row?.getAttribute('data-team-state')).toBe('not-running');
+    await click(row?.querySelector('[data-team-actions]'));
+    await click(row?.querySelector('[data-team-action="current-run"]'));
+    expect([sent[0]?.body.teamRoleSet?.role, runHex(sent[0]?.body.teamRoleSet?.expectedRunId ?? undefined)]).toEqual([agora.v1.TeamRole.TEAM_ROLE_LEADER, hex(21)]);
+  });
+
+  it('offers no change to a window that is not the owner\'s, or while the team is stale', () => {
+    show({ send: undefined });
+    expect(document.querySelector('[data-team-actions]')).toBeNull();
+    expect(button('Change leader')).toBeUndefined();
+    show({}, { ...team, members: [], stale: true });
+    expect(button('Choose leader')).toBeUndefined();
+    expect(button('Give a role')).toBeUndefined();
+  });
+});

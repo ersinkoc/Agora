@@ -16,7 +16,7 @@ import { visible } from './hidden';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
-import { applyTeamChanged, keepTeam, roleOf, runHex, TEAM_CAPABILITY, teamOf, type TeamRoleName, type TeamV } from './team';
+import { applyTeamChanged, keepTeam, roleOf, runHex, teamOf, type TeamRoleName, type TeamV } from './team';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -25,7 +25,7 @@ type Num = number | bigint | { toString(): string } | null | undefined;
 // Keep these negotiated opt-ins even on a machine that advertises many features.
 function nodeCapabilities(names: readonly string[]): string[] {
   const first = names.slice(0, 16);
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, TEAM_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.

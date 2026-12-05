@@ -1,0 +1,80 @@
+// ADR-0155 slice 1, the owner's changes to a project's team from the window: choose the leader, give or change a role, take a role away,
+// and give a role to the agent's current run. Each is one command to the board's writer (the hub for a shared board, the node of a local
+// board) at the exact team version the window holds; the writer checks it and answers with the team or a refusal. Pure.
+import { agora } from '../gen/agora.js';
+import type { AgentTileModel } from '../model';
+import type { CommandBody } from './live';
+import { refusalKey } from './refusal';
+import { runBytes, runHex, WIRE_ROLE, type TeamIdentity, type TeamRoleName, type TeamV } from './team';
+
+/** An agent the owner can give a role to now: running, on a connected machine, in the project, and its first run known. */
+export interface TeamCandidate { agent: AgentTileModel; identity: TeamIdentity; run: string }
+
+export function candidateOf(agent: AgentTileModel): TeamCandidate | undefined {
+  const node = agent.machineId;
+  const run = agent.closed ? undefined : runHex(agent.runId);
+  const slash = agent.id.indexOf('/');
+  if (!node || !run || !agent.firstRunId || slash <= 0 || agent.id.slice(0, slash) !== node) return undefined;
+  return { agent, identity: { node, agent: agent.id.slice(slash + 1), firstRun: agent.firstRunId }, run };
+}
+
+/**
+ * The agents the owner may choose from for this board: running agents of the project on a connected machine, with a known first run
+ * (only the owner's window has it); for a local board only the agents on that board's machine. Plain terminals are left out.
+ */
+export function teamCandidates(agents: readonly AgentTileModel[], board: { projectId: string; writer?: { id: string } }, online: ReadonlySet<string>): TeamCandidate[] {
+  return agents.flatMap((a) => {
+    if (a.projectId !== board.projectId || !a.kind || a.kind === 'shell' || (board.writer && a.machineId !== board.writer.id)) return [];
+    const c = candidateOf(a);
+    return c && online.has(c.identity.node) ? [c] : [];
+  });
+}
+
+export type TeamChange =
+  /**
+   * Give `role` to the agent, tied to its current run `run` when it has one (`leader` needs it, and moves the single leader role to it);
+   * a role given without a run is kept with no live run.
+   */
+  | { kind: 'role'; role: TeamRoleName; identity: TeamIdentity; run?: string }
+  /** Take the member's role away. */
+  | { kind: 'clear'; identity: TeamIdentity }
+  /** Keep the member's role but no longer tie it to the run it is tied to. */
+  | { kind: 'unbind'; identity: TeamIdentity; boundRun: string };
+
+type Uint64 = NonNullable<agora.v1.TeamRoleSet.$Properties['expectedTeamVersion']>;
+
+/** A uint64 for the encoder as its low and high words, exact above 2^53 whether or not the page has a Long class (`LongBits.from`). */
+export function uint64(decimal: string): Uint64 {
+  const v = BigInt(decimal);
+  return { low: Number(v & 0xffffffffn) | 0, high: Number((v >> 32n) & 0xffffffffn) | 0, unsigned: true } as unknown as Uint64;
+}
+
+const wireIdentity = (i: TeamIdentity): agora.v1.TeamAgentIdentity.$Properties => ({ nodeId: i.node, agentId: i.agent, firstRunId: runBytes(i.firstRun) });
+
+/**
+ * The command for a change, addressed to the board's writer (`''` is the hub). The version is the team's as the window holds it, as
+ * decimal text, so a version above 2^53 reaches the writer exactly; zero before the first change.
+ */
+export function teamRequest(board: { projectId: string; writer?: { id: string } }, team: TeamV | undefined, change: TeamChange): { node: string; body: CommandBody } {
+  const node = board.writer?.id ?? '';
+  const common = { projectId: board.projectId, expectedTeamVersion: uint64(team?.version ?? '0'), agent: wireIdentity(change.identity) };
+  if (change.kind === 'unbind') return { node, body: { teamUnbind: { ...common, expectedBoundRunId: runBytes(change.boundRun) } } };
+  if (change.kind === 'clear') return { node, body: { teamRoleSet: { ...common, clear: true } } };
+  return { node, body: { teamRoleSet: { ...common, ...(change.run ? { expectedRunId: runBytes(change.run) } : {}), role: WIRE_ROLE[change.role] } } };
+}
+
+/** The locale key for a refused team change. A stale version means someone changed the team first: the owner looks again. */
+export function teamRefusal(error: unknown): string {
+  const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
+  // The spec words it `team_version`; the message's own field is `expected_team_version` (team.proto): either is a changed team.
+  if (code === 'protocol.invalid_message' && (params?.field === 'team_version' || params?.field === 'expected_team_version')) return 'team-refused-changed';
+  if (code === 'protocol.invalid_message' && (params?.field === 'expected_run_id' || params?.field === 'expected_bound_run_id')) return 'team-refused-run';
+  // `agent`: the writer does not know the agent, or it is in another project; `first_run_id`: its node never vouched for that identity.
+  if (code === 'protocol.invalid_message' && ['agent', 'node_id', 'agent_id', 'first_run_id'].includes(params?.field ?? '')) return 'team-refused-agent';
+  if (code === 'protocol.invalid_message' && params?.field === 'change') return 'team-refused-unchanged';
+  if (code === 'team.joining') return 'team-refused-joining';
+  if (code === 'auth.forbidden') return 'team-refused-forbidden';
+  if (code === 'node.offline') return 'team-refused-offline';
+  if (code === 'board.full') return 'board-task-board-full';
+  return (code && refusalKey(code)) || 'team-refused';
+}

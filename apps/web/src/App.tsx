@@ -803,18 +803,19 @@ export function App() {
   } : undefined), [api, readPickupFor, boardList, agents, link]);
   const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
     ? boardEditApi(api.command, hubCapabilities, role) : undefined, [api, link, role, hubCapabilities]);
-  // ADR-0155: the Team tab, once the board's writer speaks `team.v1` (the hub for the shared board, its node for a local one).
+  // ADR-0155: the Team tab, once the hub speaks `team.v1` (its `Welcome`): it routes a local board's team commands to that board's node
+  // only when the node offers it, so the window never reads node capabilities for the team.
   const teamSource = useMemo<TeamSource | undefined>(() => {
     if (!hub || !live || link !== 'live') return undefined;
     const list = machines(live);
     const online = new Set(list.filter((m) => m.online).map((m) => m.id));
     return {
       teams: live.teams, agents, online,
-      speaks: (board) => board.writer
-        ? !!list.find((m) => m.id === board.writer?.id && m.online)?.capabilities?.includes(TEAM_CAPABILITY)
-        : hubCapabilities.includes(TEAM_CAPABILITY),
+      // Only the owner changes a team (the writer checks it too).
+      ...(api && role === 'owner' ? { send: (request: { node: string; body: CommandBody }) => api.command(request.node, request.body) } : {}),
+      speaks: () => hubCapabilities.includes(TEAM_CAPABILITY),
     };
-  }, [hub, live, link, agents, hubCapabilities]);
+  }, [hub, live, link, agents, hubCapabilities, api, role]);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);
