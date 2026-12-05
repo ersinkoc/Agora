@@ -54,6 +54,7 @@ message TeamUnbind {
 }
 
 // Apply all updates and removals together at this version. Choosing another leader upserts the new member and removes the old one.
+// With `full`, `upserted` is the whole team at this version instead (a node's statement to its hub; never sent to a window).
 message TeamChanged {
   string project_id = 1;
   string local_board_node_id = 2; // Empty for a shared board.
@@ -62,4 +63,7 @@ message TeamChanged {
   repeated TeamAgentIdentity removed = 5;
   string actor_person_id = 6;
   string actor_device_id = 7;
+  // ADR-0155 slice 2a-2 supplement: `upserted` is the whole team of this local board's project at `team_version` and `removed` is
+  // empty. Only the board's writer node sends it, at each Welcome that agreed `team.v1`; it replaces the hub's copy.
+  bool full = 8;
 }

@@ -1,0 +1,30 @@
+{
+  "producerId": "node-a",
+  "seq": "41",
+  "atMs": "2000",
+  "teamChanged": {
+    "projectId": "project-fixture",
+    "localBoardNodeId": "node-a",
+    "teamVersion": "7",
+    "upserted": [
+      {
+        "agent": {
+          "nodeId": "node-a",
+          "agentId": "agent-1",
+          "firstRunId": "AgICAgICAgICAgICAgICAg=="
+        },
+        "role": "TEAM_ROLE_LEADER",
+        "boundRunId": "AwMDAwMDAwMDAwMDAwMDAw=="
+      },
+      {
+        "agent": {
+          "nodeId": "node-a",
+          "agentId": "agent-2",
+          "firstRunId": "BAQEBAQEBAQEBAQEBAQEBA=="
+        },
+        "role": "TEAM_ROLE_REVIEWER"
+      }
+    ],
+    "full": true
+  }
+}

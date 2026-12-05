@@ -188,6 +188,14 @@ shape is agent-187's proposal (2026-12-05).
     - `BoardJoinTaskV2` `reviews` = 15, mapped like `parent_task_id`; an unmapped id refuses the join.
     - Former holders are not transferred (option (a)): a joined review task whose holder history is not proven complete refuses review
       by every agent, and the board makes no independence claim for it. Carrying holder lists is a separate, unapproved proposal.
+  - **Slice 2a-2 supplement** (t-2125, approved by the maintainer on 2026-12-05, "evet onaylıyorum", to agent-191; text
+    `.temp_files/t2125/schema-supplement-2a2.md`, written by agent-188 on agora-ac's choice): `TeamChanged` `full` = 8. With it,
+    `upserted` is the whole team of a local board's project at `team_version` and `removed` is empty; only the board's writer
+    node sends it, at each Welcome that agreed `team.v1`, and it replaces the hub's copy even at the version held. A delta stays a
+    delta and applies only at the next version. Why a marker: a delta the hub never got (blanked for a hub without `team.v1`, or
+    dropped by a resync) cannot be told from an ordinary next delta by a statement that lists every member, so a removed member
+    would stay. The two schema-free alternatives were refused: an empty actor as the marker (changes the actor fields' meaning) and
+    "replace when the version skips" (wrong when the skipped delta was a removal). The hub never forwards `full` to a window.
   All in `docs/specs/protocol.md` and `docs/specs/mesh-tools.md` when built.
 - Threat model: a new row. Risks and answers: a hub that invents or widens a leader (the node's own signature check); a leader that
   floods agents (rate limits, same-project scope, no skip-permissions targets by default); a leader that marks its own work reviewed

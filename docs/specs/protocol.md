@@ -2900,6 +2900,25 @@ fresh team snapshot and lets the owner decide again.
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the
 acting person's and device's identifiers. Project members who can see that board receive its team changes and actor identity.
 `Snapshot.team` (18) contains assigned roles for boards visible to the requesting window.
+
+`TeamChanged.full` (8, the slice 2a-2 supplement) marks a node's full statement of a local board's team: `upserted` is the whole
+team at `team_version` and `removed` is empty. A `TeamChanged` without it stays a delta. The rules:
+
+1. A node sends `TeamChanged` only for a project its own local board writes, with `local_board_node_id` its node ID: a delta at
+   each change, and one full statement per such project at each Welcome that lists `team.v1`.
+2. A node's `TeamChanged` going to a hub that did not agree `team.v1` is sent without its body: its sequence number is consumed and
+   nothing fails (`agora_protocol::gated_events`).
+3. The hub takes a node's `TeamChanged` only when `local_board_node_id` is the producer (the link's certificate) and that node's
+   board writes the project. Anything else is kept without its body (sequence consumed), never refused: a refusal would end the
+   node's session and the unacknowledged event would come back at every reconnect. A standby replaying the hub's log does the same.
+4. A full statement replaces the hub's copy of that team at its version, also at the version the hub holds (after a takeover the
+   copy may come from another history). A lower version is ignored and logged once.
+5. A delta applies only at the held version + 1; another is dropped, and the next Welcome's full statement repairs the copy.
+6. The hub sends windows its own copy (a delta, or the whole team in `Snapshot.team`) and never forwards `full`. A window that sees a
+   version gap waits for `Snapshot.team`.
+7. A full statement holds at most the team member cap (256 members), about 142 KiB at the worst, under the 1 MiB frame payload.
+
+Until the hub keeps teams (slice 2b) it keeps every node `TeamChanged` without its body (rule 3), and nodes record none.
 `AgentSnapshot.team_role` (60) is unspecified for an agent without a role or when the window lacks access to that agent's project team.
 
 `AgentStarted.first_run_id` (40) is the node ledger's proven immutable 16-byte first run. It is empty when unproven, including
