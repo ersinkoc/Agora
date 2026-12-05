@@ -107,7 +107,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [labelMode, setLabelMode] = useState<LabelMode>(() => {
-    try { const saved = localStorage.getItem('agora.office.labels'); return saved === 'needs' || saved === 'none' ? saved : 'all'; } catch { return 'all'; }
+    try { const saved = localStorage.getItem('agora.office.labels'); return saved === 'needs-you' || saved === 'none' ? saved : 'all'; } catch { return 'all'; }
   });
   const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
@@ -420,7 +420,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 <span>{t('board-task-field-labels')}</span>
                 <select aria-label={t('board-task-field-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
                   <option value="all">{t('board-task-filter-label')}</option>
-                  <option value="needs">{t('state-needs-you')}</option>
+                  <option value="needs-you">{t('state-needs-you')}</option>
                   <option value="none">{t('theme-chrome-shadow-none')}</option>
                 </select>
               </label>}

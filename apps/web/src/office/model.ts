@@ -200,12 +200,12 @@ export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
 
 /** Which desk labels a floor shows: needs you first, then working, then the rest; a cap keeps a full floor readable and says how many
  *  labels it left out. The Labels control picks all of them, only the agents that need you, or none (the rail still lists everyone). */
-export type LabelMode = 'all' | 'needs' | 'none';
+export type LabelMode = 'all' | 'needs-you' | 'none';
 export const LABEL_LIMIT = 4;
 
 export function officeLabels(agents: readonly OfficeAgent[], mode: LabelMode, limit = LABEL_LIMIT): { shown: OfficeAgent[]; more: number } {
   if (mode === 'none') return { shown: [], more: 0 };
-  const eligible = mode === 'needs' ? agents.filter((agent) => agent.state === 'needs-you') : agents;
+  const eligible = mode === 'needs-you' ? agents.filter((agent) => agent.state === 'needs-you') : agents;
   const rank = (agent: OfficeAgent) => agent.state === 'needs-you' ? 0 : agent.state === 'working' ? 1 : agent.state === 'idle' ? 2 : 3;
   const sorted = [...eligible].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const cap = Math.max(0, limit);

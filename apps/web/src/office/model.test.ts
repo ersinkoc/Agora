@@ -118,8 +118,8 @@ describe('what a place and a desk say', () => {
     expect(all.shown.map((entry) => entry.id)).toEqual(['c', 'b', 'e', 'a']);
     expect(all.more).toBe(2);
     expect(officeLabels(agents, 'all', 6)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
-    expect(officeLabels(agents, 'needs', 4).shown.map((entry) => entry.id)).toEqual(['c']);
-    expect(officeLabels(agents, 'needs', 4).more).toBe(0);
+    expect(officeLabels(agents, 'needs-you', 4).shown.map((entry) => entry.id)).toEqual(['c']);
+    expect(officeLabels(agents, 'needs-you', 4).more).toBe(0);
     expect(officeLabels(agents, 'none')).toEqual({ shown: [], more: 0 });
     expect(officeLabels(agents, 'all', 0)).toEqual({ shown: [], more: 6 });
   });
