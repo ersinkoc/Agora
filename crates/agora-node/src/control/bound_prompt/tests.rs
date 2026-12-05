@@ -146,7 +146,10 @@ all = [{{ contains = "TYPED-FIXTURE" }}]
         } else {
             "READY-FIXTURE"
         };
-        let deadline = Instant::now() + Duration::from_secs(8);
+        // A loaded machine can take several seconds to schedule the synthetic PTY process and paint its first screen. Eight seconds
+        // was too tight (twice observed, and the `slow` fixture proves it): a longer bound keeps a valid first message instead of
+        // losing it, while still refusing an agent that never draws a composer at all.
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let terminal = sup.terminal(&id).unwrap();
             // ConPTY can paint the state marker before the rest of the composer.
@@ -312,6 +315,16 @@ fn wait_for_notice_slot(sup: &Mutex<Supervisor>, agent: &AgentId, free: bool, de
         );
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_synthetic_agent_keeps_its_composer_after_a_loaded_start() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    // `slow` draws the composer after the old 8 s deadline: a loaded machine must not lose a valid start's first message.
+    let (agent, _) = fixture.terminal(&mut sup, "preview-slow", "slow");
+    assert!(sup.live_run_id(&agent).is_some());
 }
 
 #[cfg(unix)]

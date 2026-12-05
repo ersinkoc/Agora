@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
+use std::time::Duration;
 
 const START: &[u8] = b"\x1b[200~";
 const END: &[u8] = b"\x1b[201~";
@@ -15,6 +16,11 @@ pub fn run(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
     let mut out = io::stdout().lock();
     if mode != "unframed" {
         out.write_all(b"\x1b[?2004h")?;
+    }
+    // A loaded machine can take seconds to schedule a newly started process. `slow` draws the composer after the reviewed-input
+    // fixture's old 8 s deadline but within its current bound, so a deterministic test can prove a valid start is not lost to it.
+    if mode == "slow" {
+        std::thread::sleep(Duration::from_secs(9));
     }
     let state = if mode == "busy" { "BUSY" } else { "READY" };
     write!(out, "\x1b[2J\x1b[H{state}-FIXTURE\r\nBEGIN\r\n> \r\nEND")?;
