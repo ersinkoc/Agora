@@ -2716,6 +2716,10 @@ shared-refused-older = daha yeni bir sürüm önce ulaştı
 shared-refused-invalid = bu makine onu okuyamadı
 shared-refused-skill-header = SKILL.md dosyası bir ad ve ne zaman kullanılacağından fazlasını istiyor (sormadan izin verilen araçlar gibi); bu makine bunu vermez
 shared-refused-skill-not-written = bu makine onu ajanları için yazamadı; ajanlar onsuz başladı
+# t-2316: needs a native read.
+shared-refused-skill-policy-file = Codex'in becerinin ayarı olarak okuduğu bir dosya içeriyor (agents/openai.yaml ya da SKILL.json gibi); Codex ajanları onu almaz
+# t-2316: needs a native read.
+shared-refused-skills-not-loaded = ajanın bu makinedeki sürümü, paylaşılan becerileri yüklediğine dair Agora denetiminden geçmedi; ajanları onlarsız başladı
 shared-refused-other = reddedildi
 shared-change = Değiştir
 shared-remove-named = { $name } kaldır
@@ -2759,7 +2763,8 @@ shared-skill-files-kept = { $count ->
    *[other] Bu becerinin { $count } dosyası daha olduğu gibi kalır.
 }
 # M8.4: changed with the English text; needs a native read.
-shared-skill-title = Claude Code ve opencode ajanları becerileri yükler
+# t-2316: changed with the English text; needs a native read.
+shared-skill-title = Claude Code, Codex ve opencode ajanları becerileri yükler
 shared-skill-note = Başka türden bir ajan henüz paylaşılan becerileri almıyor. Bir beceri, onu yükleyen her ajanı yönlendirir: yalnızca her birine söyleyeceğiniz şeyi paylaşın.
 shared-check-description = Bir ajanın onu ne zaman kullanacağını tek satırda, en fazla 512 baytla yazın.
 shared-check-instructions = Bir ajanın bu beceriyi kullanırken ne yapacağını yazın.

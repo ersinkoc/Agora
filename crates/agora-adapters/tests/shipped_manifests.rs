@@ -449,3 +449,25 @@ fn every_codex_launch_runs_without_the_shared_background_server() {
         assert_eq!(argv.first().map(String::as_str), Some("codex"), "{what}");
     }
 }
+
+/// ADR-0122 Amendment B: Codex takes the owner's shared skills as its own plugin in its plugin cache, enabled by exactly the inline
+/// table checked on codex-cli 0.174.0 (`-c plugins={"<plugin>@agora-shared"={enabled=true}}`), never by a path.
+#[test]
+fn codex_loads_shared_skills_as_its_own_plugin_enabled_by_its_flag() {
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root().join("codex.toml")).unwrap()).unwrap();
+    let skills = manifest.skills.as_ref().expect("codex takes shared skills");
+    assert_eq!(
+        skills.layout,
+        agora_adapters::manifest::SkillsLayout::CodexPluginCache
+    );
+    assert!(manifest.min_engine >= 20, "the layout needs engine 20");
+    assert_eq!(
+        agora_adapters::inject::plugin_args(skills, "shared-with-agents-agent-7@agora-shared")
+            .unwrap(),
+        [
+            "-c",
+            r#"plugins={"shared-with-agents-agent-7@agora-shared"={enabled=true}}"#
+        ]
+    );
+}

@@ -310,8 +310,13 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   and writes nothing in the Codex home, said once per item as `share.refused` with reason `skills_not_loaded`. Checked on macOS
   against codex-cli 0.174.0 with the probe's own environment (listed with the flag, nothing without it). Tests:
   `crates/agora-node/tests/codex_probe.rs` against `agora-fake-agent`'s `--version` and `app-server` (also one that lists every
-  cached plugin, and one that lists none), `shared_items.rs` for a version whose probe failed. Next: `codex.toml` and the words for
-  `skill_policy_file` and `skills_not_loaded`; then decision 7 (schema).
+  cached plugin, and one that lists none), `shared_items.rs` for a version whose probe failed.
+- Slice 4 (t-2316): `manifests/agents/codex.toml` has `[skills] layout = "codex_plugin_cache"` with
+  `flag = ["-c", 'plugins={"{plugin_id}"={enabled=true}}']` (its `min_engine` was 21 already), so Codex agents get the owner's
+  skills; the window names both new refusals (`skill_policy_file`, `skills_not_loaded`) in words, and its skill form names Codex
+  among the kinds that load skills. Test: `crates/agora-adapters/tests/shipped_manifests.rs`
+  `codex_loads_shared_skills_as_its_own_plugin_enabled_by_its_flag`. A real Codex session invoking a shared skill stays a person's
+  check. Next: decision 7 (schema).
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's

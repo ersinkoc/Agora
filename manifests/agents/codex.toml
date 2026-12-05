@@ -2,7 +2,7 @@ kind = "codex"
 display_name = "Codex"
 # ADR-0123: who serves its models.
 provider = "openai"
-version = "2026.12.05.2"
+version = "2026.12.05.3"
 min_engine = 21
 # ADR-0057: before Enter, the last `› ` row (the input box) must hold the typed prompt (and only it), above the shortcuts footer and
 # with no dialog. A prompt long enough to wrap does not match, so it is left for the user rather than sent half-checked.
@@ -70,6 +70,15 @@ server_url_flag = [
   "-c", "mcp_servers.{server_name}.url={server_url_toml}",
   "-c", "mcp_servers.{server_name}.http_headers={server_headers_toml}",
 ]
+
+[skills]
+# ADR-0122 Amendment B: the owner's shared skills, as a plugin of this agent's own that the node writes in Codex's plugin cache
+# (`$CODEX_HOME/plugins/cache/agora-shared/shared-with-agents-<agent>/<version>/`) and removes when the agent ends. This flag alone
+# enables it, for this agent only: no `config.toml` entry and no marketplace (checked on codex-cli 0.174.0 with `codex app-server`
+# `skills/list`: listed as `shared-with-agents-<agent>:<name>` with the flag, not without it; the dotted `-c plugins."x".enabled=true`
+# form does nothing). The node probes each Codex version once the same way before it gives any skill (`skills_not_loaded` otherwise).
+layout = "codex_plugin_cache"
+flag = ["-c", 'plugins={"{plugin_id}"={enabled=true}}']
 
 [resume]
 argv = ["codex", "resume", "--no-daemon", "{session_id}"]

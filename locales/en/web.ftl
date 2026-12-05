@@ -2825,6 +2825,8 @@ shared-refused-older = a newer version reached it first
 shared-refused-invalid = this machine could not read it
 shared-refused-skill-header = its SKILL.md asks for more than a name and when to use it (such as tools allowed without asking), which this machine does not give
 shared-refused-skill-not-written = this machine could not write it for its agents, so they started without it
+shared-refused-skill-policy-file = it holds a file Codex reads as the skill's settings (such as agents/openai.yaml or SKILL.json), so Codex agents do not get it
+shared-refused-skills-not-loaded = this machine's version of the agent did not pass Agora's check that it loads shared skills, so its agents started without them
 shared-refused-other = refused
 shared-change = Change
 shared-remove-named = Remove { $name }
@@ -2867,7 +2869,7 @@ shared-skill-files-kept = { $count ->
     [one] 1 more file of this skill is kept as it is.
    *[other] { $count } more files of this skill are kept as they are.
 }
-shared-skill-title = Claude Code and opencode agents load skills
+shared-skill-title = Claude Code, Codex and opencode agents load skills
 shared-skill-note = An agent of another kind does not take shared skills yet. A skill steers every agent that loads it: share only what you would tell each of them.
 shared-check-description = Say in one line, up to 512 bytes, when an agent should use it.
 shared-check-instructions = Write what an agent should do when it uses this skill.
