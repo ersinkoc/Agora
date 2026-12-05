@@ -30,7 +30,7 @@ export function firstMessageFor(kind: string, level: number | undefined, capabil
 /** After a `not_ready` answer, a terminal agent's first message is sent again no sooner than this. */
 export const NOT_READY_AGAIN_MS = 3_000;
 
-interface Pending { text: string; untilMs: number; terminal: boolean; notBeforeMs?: number; sending?: boolean }
+interface Pending { text: string; untilMs: number; terminal: boolean; timer?: ReturnType<typeof setTimeout>; notBeforeMs?: number; sending?: boolean }
 const pending = new Map<string, Pending>();
 /** The agents whose first message was typed into their input box but not entered (`reason = typed`): left for the person there. */
 const leftInBox = new Set<string>();
@@ -42,12 +42,15 @@ const changed = () => { version++; listeners.forEach((l) => l()); };
  *  ready-screen rule. An empty instruction waits for nothing. */
 export function queueInstruction(agentKey: string, text: string, now = Date.now(), terminal = false): void {
   if (!agentKey || !text) return;
-  pending.set(agentKey, { text, untilMs: now + READY_WAIT_MS, terminal });
+  const previous = pending.get(agentKey);
+  if (previous?.timer !== undefined) clearTimeout(previous.timer);
+  const entry: Pending = { text, untilMs: now + READY_WAIT_MS, terminal };
+  pending.set(agentKey, entry);
   changed();
   // The wait ends even when nothing in the view changes (a quiet fleet), so a picker waiting for it moves on.
-  setTimeout(() => {
+  entry.timer = setTimeout(() => {
     const p = pending.get(agentKey);
-    if (p && !p.sending && Date.now() >= p.untilMs) { pending.delete(agentKey); changed(); }
+    if (p === entry && !p.sending && Date.now() >= p.untilMs) { pending.delete(agentKey); changed(); }
   }, READY_WAIT_MS + 100);
 }
 
@@ -69,7 +72,10 @@ export function takeDue(agents: readonly AgentTileModel[], now = Date.now()): { 
     if (p.sending) continue;
     const agent = agents.find((a) => a.id === key);
     const other = agent && (p.terminal ? agent.terminal === false : agent.terminal !== false);
-    if (now > p.untilMs || (agent && (other || agent.closed || agent.interrupted))) { pending.delete(key); touched = true; continue; }
+    if (now > p.untilMs || (agent && (other || agent.closed || agent.interrupted))) {
+      if (p.timer !== undefined) clearTimeout(p.timer);
+      pending.delete(key); touched = true; continue;
+    }
     if (!agent || (p.terminal && agent.terminal !== true) || (p.notBeforeMs !== undefined && now < p.notBeforeMs)) continue;
     if (agent.state === 'idle' || agent.state === 'finished') { p.sending = true; out.push({ agent, text: p.text }); }
   }
@@ -84,7 +90,10 @@ export function settleInstruction(agentKey: string, reached: boolean, now = Date
   const p = pending.get(agentKey);
   if (!p) return;
   if (reached && typed) leftInBox.add(agentKey);
-  if (reached) pending.delete(agentKey);
+  if (reached) {
+    if (p.timer !== undefined) clearTimeout(p.timer);
+    pending.delete(agentKey);
+  }
   else {
     p.sending = false;
     if (p.terminal) p.notBeforeMs = now + NOT_READY_AGAIN_MS;
@@ -101,7 +110,10 @@ export const notSent = (code: string | undefined, params?: Readonly<Record<strin
   !code || (RETRY.has(code) && !leftTyped(code, params));
 
 /** For tests. */
-export function clearInstructions(): void { pending.clear(); leftInBox.clear(); changed(); }
+export function clearInstructions(): void {
+  for (const p of pending.values()) if (p.timer !== undefined) clearTimeout(p.timer);
+  pending.clear(); leftInBox.clear(); changed();
+}
 
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 /** Re-renders when an instruction is queued or sent (the task picker waits for it before its confirmation). */

@@ -163,6 +163,20 @@ describe('the first message', () => {
       expect(instructionWaiting('n1/quiet')).toBe(false);
     } finally { vi.useRealTimers(); }
   });
+  it('a re-queued first message keeps its own wait', () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(0);
+      queueInstruction('n1/requeued', 'first', 0);
+      vi.advanceTimersByTime(50);
+      queueInstruction('n1/requeued', 'second', 50);
+      // The first wait's timer fires here; the replacement is not due until its own 100 ms grace has passed.
+      vi.advanceTimersByTime(READY_WAIT_MS + 50);
+      expect(instructionWaiting('n1/requeued')).toBe(true);
+      vi.advanceTimersByTime(100);
+      expect(instructionWaiting('n1/requeued')).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
   it('is dropped for an agent with a terminal, a closed or interrupted one, and after the wait', () => {
     queueInstruction('n1/t', 'x', 0);
     queueInstruction('n1/c', 'x', 0);

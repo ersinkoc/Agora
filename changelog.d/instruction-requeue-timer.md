@@ -1,0 +1,1 @@
+- Ready agents: a first message queued again just before its wait ends is no longer dropped by the earlier wait's timer (ADR-0096)
