@@ -55,7 +55,15 @@ try {
   if (proveSend) assert.ok(agentId, 'the synthetic adapter starts');
   const port = server.address().port;
   await page.goto(`${origin}/#/`);
-  await page.evaluate((value) => localStorage.setItem('agora.workspace.v1', value), layout);
+  // Written once as the reloaded page starts, before the window reads it (as e2e-pane-composer, 191fa2455): the page open now may save
+  // its own layout after a write made from here on a slow runner. Top frame only; later loads keep what the page saved.
+  await page.addInitScript((value) => {
+    try {
+      if (window !== window.top || sessionStorage.getItem('e2e.layout-seeded')) return;
+      localStorage.setItem('agora.workspace.v1', value);
+      sessionStorage.setItem('e2e.layout-seeded', '1');
+    } catch { /* an opaque frame has no storage */ }
+  }, layout);
   await page.reload();
   const pane = page.locator('.preview-pane');
   await pane.getByText('Open a port manually', { exact: true }).click();

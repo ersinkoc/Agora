@@ -41,7 +41,15 @@ try {
 
   // A layout with the Preview panel alone, as a person who added it to a pane would have.
   await page.goto(`${origin}/#/`);
-  await page.evaluate((l) => localStorage.setItem('agora.workspace.v1', l), layout);
+  // Written once as the reloaded page starts, before the window reads it (as e2e-pane-composer, 191fa2455): the page open now may save
+  // its own layout after a write made from here on a slow runner. Top frame only; later loads keep what the page saved.
+  await page.addInitScript((value) => {
+    try {
+      if (window !== window.top || sessionStorage.getItem('e2e.layout-seeded')) return;
+      localStorage.setItem('agora.workspace.v1', value);
+      sessionStorage.setItem('e2e.layout-seeded', '1');
+    } catch { /* an opaque frame has no storage */ }
+  }, layout);
   await page.reload();
   await page.waitForSelector('[data-layout-root]');
   const pane = page.locator('[data-layout-root]');

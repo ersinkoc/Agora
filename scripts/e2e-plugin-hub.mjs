@@ -54,7 +54,15 @@ try {
   // A save landing after the seed below put the window back to Fleet and that agent, with no pane for the plugin (CI run 47354971803;
   // forced on the Mac, 3 of 3). So the layout is seeded once the window has saved the agent it opened.
   await page.waitForFunction(() => /"panel":"agent"/.test(localStorage.getItem('agora.workspace.v1') ?? ''), null, { timeout: 15000 });
-  await page.evaluate((l) => localStorage.setItem('agora.workspace.v1', l), layout);
+  // Written once as the reloaded page starts, before the window reads it (as e2e-pane-composer, 191fa2455): the page open now may save
+  // its own layout after a write made from here on a slow runner. Top frame only; later loads keep what the page saved.
+  await page.addInitScript((value) => {
+    try {
+      if (window !== window.top || sessionStorage.getItem('e2e.layout-seeded')) return;
+      localStorage.setItem('agora.workspace.v1', value);
+      sessionStorage.setItem('e2e.layout-seeded', '1');
+    } catch { /* an opaque frame has no storage */ }
+  }, layout);
   await page.reload();
   await page.waitForSelector('[data-layout-root]');
   await plugins();
