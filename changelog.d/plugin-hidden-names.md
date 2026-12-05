@@ -1,0 +1,1 @@
+- Plugins: package manifests with hidden Unicode characters in the window-visible names are refused (ADR-0114)

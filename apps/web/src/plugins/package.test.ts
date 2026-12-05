@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { setLanguage } from '../i18n';
 import { CAPABILITIES } from './capabilities';
-import { MAX_PACKAGE_BYTES, checkPackage, compareVersions, isPlainName, typeOf } from './package';
+import { MAX_PACKAGE_BYTES, checkPackage, compareVersions, isPlainName, readManifest, typeOf } from './package';
 import { packageErrorText } from './PluginsDialog';
 import { ENTRY, b64, baseManifest, bundle } from './testPackage';
 // @ts-expect-error: a plain script of the repository, without types
@@ -94,6 +94,21 @@ describe('a plugin package', () => {
     }
     expect(await code(with_({ capabilities: ['commands.add'], commands: Array.from({ length: 17 }, (_, i) => ({ id: `c${i}`, name: 'x' })) }))).toBe('manifest');
     expect(await code(with_({ capabilities: ['commands.add'], commands: [{ id: 'go', name: 'x' }, { id: 'go', name: 'y' }] }))).toBe('manifest');
+  });
+
+  it('refuses canonical hidden characters in the names the window shows', () => {
+    const files = { 'panel.js': ENTRY };
+    const manifest = (extra: Record<string, unknown>) => readManifest(baseManifest(files, extra));
+    expect(manifest({ name: 'Plain name' }).ok).toBe(true);
+    // Code points the older local regex misses: marks, format characters, private use, planes above the BMP.
+    for (const hidden of ['\u{034f}', '\u{0600}', '\u{115f}', '\u{17b4}', '\u{fe0f}', '\u{e000}', '\u{110bd}', '\u{13430}', '\u{1d173}']) {
+      const name = `De${hidden}mo`;
+      for (const field of ['name', 'author', 'licence']) {
+        expect(manifest({ [field]: name }), `${field} U+${hidden.codePointAt(0)?.toString(16)}`).toEqual({ ok: false, code: 'manifest', detail: field });
+      }
+      expect(manifest({ panels: [{ id: 'main', kind: 'global', name }] }), `panel U+${hidden.codePointAt(0)?.toString(16)}`).toEqual({ ok: false, code: 'manifest', detail: 'panels' });
+      expect(manifest({ capabilities: ['commands.add'], commands: [{ id: 'go', name }] }), `command U+${hidden.codePointAt(0)?.toString(16)}`).toEqual({ ok: false, code: 'manifest', detail: 'commands' });
+    }
   });
 
   it('refuses a plugin that needs a newer window', async () => {

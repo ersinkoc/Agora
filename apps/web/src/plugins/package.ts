@@ -7,6 +7,7 @@
 // lists every other file with its SHA-256. The package is unpacked in memory and checked against that list: a name with a path in it, an
 // entry that is not a file, a file not listed, a listed file missing or a wrong hash refuses the whole package. Nothing of a refused
 // package is kept or run. Reading never throws: every outcome is a result with a stable code (the window words it, `plugin-error-*`).
+import { hasHidden } from '../net/hidden';
 import { type Capability, isCapability } from './capabilities';
 
 export const MAX_PACKAGE_BYTES = 2 * 1024 * 1024;
@@ -65,13 +66,14 @@ const PANEL_ID = /^[a-z0-9][a-z0-9-]{0,19}$/;
 const VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const HASH = /^[0-9a-f]{64}$/;
 // Text the window shows as it is (a name, an author): one line, no control or invisible characters (bidi marks included), so it cannot
-// pose as two words of the window's own or reorder what stands beside it.
+// pose as two words of the window's own or reorder what stands beside it. The invisible characters are the web's one canonical list.
 // eslint-disable-next-line no-control-regex
 const UNSAFE_TEXT = /[\u0000-\u001f\u007f-\u009f­؜᠎​-‏‪-‮⁠-⁯﻿￹-￻]/;
 // A lone surrogate (half of a pair, from a `\ud800` escape) is no character at all; the hub refuses it as well (plugin_package.rs).
 const LONE_SURROGATE = /\p{Cs}/u;
 const plainText = (v: unknown, max: number): v is string =>
-  typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max && !UNSAFE_TEXT.test(v) && !LONE_SURROGATE.test(v);
+  typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max
+  && !UNSAFE_TEXT.test(v) && !hasHidden(v) && !LONE_SURROGATE.test(v);
 
 const MANIFEST_KEYS = ['id', 'name', 'version', 'author', 'licence', 'min_agora', 'panels', 'capabilities', 'commands', 'entry', 'files'];
 const COMMAND_KEYS = ['id', 'name', 'panel'];
