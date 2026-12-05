@@ -53,14 +53,55 @@ fn wait(what: &str, within: Duration, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// What one cut relay did with each connection (t-2205), kept only to be printed beside its test's notify timeout. The first
+/// [`TRACE_KEPT`] entries are kept (the cut, the heal and the first connections after it tell the most) and the rest only counted.
+#[derive(Clone)]
+struct RelayTrace {
+    start: Instant,
+    entries: Arc<std::sync::Mutex<(Vec<String>, usize)>>,
+}
+
+const TRACE_KEPT: usize = 300;
+
+impl RelayTrace {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            entries: Arc::default(),
+        }
+    }
+
+    fn add(&self, line: String) {
+        let at = self.start.elapsed();
+        if let Ok(mut t) = self.entries.lock() {
+            if t.0.len() < TRACE_KEPT {
+                t.0.push(format!("+{at:?} {line}"));
+            } else {
+                t.1 += 1;
+            }
+        }
+    }
+
+    fn print(&self) {
+        if let Ok(t) = self.entries.lock() {
+            for line in &t.0 {
+                eprintln!("cut relay {line}");
+            }
+            eprintln!("cut relay: {} later entries not kept", t.1);
+        }
+    }
+}
+
 /// Runs the proof-only notify's passes until it has told the old hub (epoch `epoch`), as the node's own loop would, each pass a fresh
 /// hour (its once-an-hour memory cleared). One pass can miss under load (a dial that times out), so a single pass is not the test.
+/// `relay`: the cut relay the notify goes through, whose trace is printed on a timeout.
 fn notify_until_done(
     rt: &tokio::runtime::Runtime,
     link: &HubLink,
     data: &std::path::Path,
     epoch: u64,
     within: Duration,
+    relay: Option<&Cut>,
 ) {
     let started = Instant::now();
     let mut passes = Vec::new();
@@ -91,6 +132,9 @@ fn notify_until_done(
                     begin.duration_since(started),
                     end.duration_since(begin),
                 );
+            }
+            if let Some(relay) = relay {
+                relay.trace.print();
             }
             panic!("timed out waiting for the proof-only notify to tell the old hub");
         }
@@ -469,7 +513,7 @@ fn a_takeover_with_real_hubs_moves_every_machine_and_no_agent_stops() {
     // N tells A over its proof-only connection (before it renews: A knows its certificate).
     let link = n.link(&url_a, &ca_b_pem, &n_cert, &n_key);
     let rt = tokio::runtime::Runtime::new().unwrap();
-    notify_until_done(&rt, &link, &n.data, 2, within);
+    notify_until_done(&rt, &link, &n.data, 2, within, None);
     assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
     // A handed N2 the record: N2 follows to B, with its certificate of A's CA.
     wait("N2 to follow the takeover", within, || n2.epoch() == 2);
@@ -556,6 +600,7 @@ struct Cut {
     addr: SocketAddr,
     down: Arc<std::sync::atomic::AtomicBool>,
     generation: Arc<std::sync::atomic::AtomicU64>,
+    trace: RelayTrace,
 }
 
 impl Cut {
@@ -566,23 +611,52 @@ impl Cut {
         let down = Arc::new(AtomicBool::new(false));
         let generation = Arc::new(AtomicU64::new(0));
         let (d, g) = (Arc::clone(&down), Arc::clone(&generation));
+        let port = addr.port();
+        let trace = RelayTrace::new();
+        let t = trace.clone();
         std::thread::spawn(move || {
             for inbound in l.incoming() {
-                let Ok(inbound) = inbound else { continue };
+                let inbound = match inbound {
+                    Ok(i) => i,
+                    Err(e) => {
+                        t.add(format!("{port}: accept failed: {e:?}"));
+                        continue;
+                    }
+                };
+                let peer = inbound.peer_addr().ok();
                 if d.load(SeqCst) {
+                    t.add(format!("{port}: {peer:?} dropped (cut)"));
                     drop(inbound);
                     continue;
                 }
-                let Ok(outbound) = std::net::TcpStream::connect(to) else {
-                    continue;
+                let dialled = Instant::now();
+                let outbound = match std::net::TcpStream::connect(to) {
+                    Ok(o) => o,
+                    Err(e) => {
+                        t.add(format!(
+                            "{port}: {peer:?} dropped, {to} not reached in {:?}: {e:?}",
+                            dialled.elapsed()
+                        ));
+                        continue;
+                    }
                 };
                 let at = g.load(SeqCst);
+                t.add(format!(
+                    "{port}: {peer:?} relayed to {to} (generation {at}, connected in {:?})",
+                    dialled.elapsed()
+                ));
                 for (from, into) in [
                     (inbound.try_clone().unwrap(), outbound.try_clone().unwrap()),
                     (outbound, inbound),
                 ] {
                     let g = Arc::clone(&g);
-                    std::thread::spawn(move || Self::pump(from, into, &g, at));
+                    let t = t.clone();
+                    std::thread::spawn(move || {
+                        let way =
+                            format!("{:?} -> {:?}", from.peer_addr().ok(), into.peer_addr().ok());
+                        let (bytes, end) = Self::pump(from, into, &g, at);
+                        t.add(format!("{port}: {way}: {bytes} bytes, then {end}"));
+                    });
                 }
             }
         });
@@ -590,6 +664,7 @@ impl Cut {
             addr,
             down,
             generation,
+            trace,
         }
     }
 
@@ -598,32 +673,48 @@ impl Cut {
         mut into: std::net::TcpStream,
         generation: &std::sync::atomic::AtomicU64,
         at: u64,
-    ) {
+    ) -> (usize, String) {
         use std::io::{ErrorKind, Read, Write};
         use std::sync::atomic::Ordering::SeqCst;
         from.set_read_timeout(Some(Duration::from_millis(20)))
             .unwrap();
         let mut buf = [0u8; 16 * 1024];
+        let mut bytes = 0;
+        let mut end = String::from("cut");
         while generation.load(SeqCst) == at {
             match from.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) if into.write_all(&buf[..n]).is_ok() => {}
-                Ok(_) => break,
+                Ok(0) => {
+                    end = "end of stream".into();
+                    break;
+                }
+                Ok(n) => match into.write_all(&buf[..n]) {
+                    Ok(()) => bytes += n,
+                    Err(e) => {
+                        end = format!("write failed: {e:?}");
+                        break;
+                    }
+                },
                 Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => break,
+                Err(e) => {
+                    end = format!("read failed: {e:?}");
+                    break;
+                }
             }
         }
         let _ = from.shutdown(std::net::Shutdown::Both);
         let _ = into.shutdown(std::net::Shutdown::Both);
+        (bytes, end)
     }
 
     fn cut(&self) {
         use std::sync::atomic::Ordering::SeqCst;
+        self.trace.add(format!("{}: cut", self.addr.port()));
         self.down.store(true, SeqCst);
         self.generation.fetch_add(1, SeqCst);
     }
 
     fn heal(&self) {
+        self.trace.add(format!("{}: healed", self.addr.port()));
         self.down.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -763,7 +854,7 @@ fn over_a_cut_with_the_old_hub_running_both_serve_until_the_link_heals() {
 
     // The link heals. The notify tries each address at most once an hour, so the next pass is the one an hour later.
     to_n.heal();
-    notify_until_done(&rt, &link, &n.data, 2, within);
+    notify_until_done(&rt, &link, &n.data, 2, within, Some(&to_n));
     assert_eq!(a.state.hub.superseded(), Some(takeover.clone()));
     wait("N2 to follow the takeover", within, || n2.epoch() == 2);
     wait("N2 on B", Duration::from_secs(120), || b.online("desk"));
