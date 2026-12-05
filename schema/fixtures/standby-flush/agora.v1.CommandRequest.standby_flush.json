@@ -1,0 +1,6 @@
+{
+  "requestId": "r-1",
+  "standbyFlush": {
+    "action": "STANDBY_FLUSH_ACTION_USER_REMOVE"
+  }
+}

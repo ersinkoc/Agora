@@ -895,6 +895,196 @@ async fn a_security_answer_goes_after_two_seconds_without_the_standby_audited_on
     .await;
 }
 
+fn person(role: crate::users::Role, projects: Option<&[&str]>) -> crate::users::Access {
+    crate::users::Access {
+        role,
+        user: "p".into(),
+        projects: projects.map(|p| p.iter().map(|s| s.to_string()).collect()),
+        session: String::new(),
+    }
+}
+
+fn flush(id: &str, action: v1::StandbyFlushAction, target_node: &str) -> v1::CommandRequest {
+    v1::CommandRequest {
+        request_id: id.into(),
+        target_node: target_node.into(),
+        command: Some(v1::command_request::Command::StandbyFlush(
+            v1::StandbyFlush {
+                action: action as i32,
+            },
+        )),
+        ..Default::default()
+    }
+}
+
+fn flush_outcome(r: &v1::CommandResponse) -> Result<v1::StandbyFlushOutcome, String> {
+    match &r.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::StandbyFlushResult(f)),
+        })) => Ok(f.outcome()),
+        Some(v1::command_response::Result::Err(e)) => Err(e.code.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn flushed(answer: Option<Answer>) -> v1::CommandResponse {
+    match answer.expect("a flush") {
+        Answer::Now(r) => *r,
+        Answer::Later(rx) => tokio::time::timeout(Duration::from_secs(4), rx)
+            .await
+            .unwrap()
+            .unwrap(),
+    }
+}
+
+/// ADR-0086 Amendment C: the hub CLI's flush is the owner of the whole hub's, for one of the six writers by enum only, aimed at no
+/// machine; it says whether a standby holds the write, none is attached, or none held it in time (audited once an hour per action).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cli_writers_flush_says_whether_a_standby_holds_the_write() {
+    use crate::server::commands::standby_flush;
+    use crate::users::Role;
+    use v1::{StandbyFlushAction as A, StandbyFlushOutcome as O};
+    let dir = Scratch::new("cli-flush");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let owner = person(Role::Owner, None);
+    // Not a flush: not this handler's.
+    let other = v1::CommandRequest {
+        command: Some(v1::command_request::Command::StandbyGrantDraft(
+            v1::StandbyGrantDraft::default(),
+        )),
+        ..Default::default()
+    };
+    assert!(standby_flush(&hub, &owner, &other).is_none());
+    // Refused: a member, a viewer, a scoped owner; a machine named; an action that is not one of the six.
+    for who in [
+        person(Role::Member, None),
+        person(Role::Viewer, None),
+        person(Role::Owner, Some(&["laptop/p"])),
+    ] {
+        for target in ["", "laptop"] {
+            let r = flushed(standby_flush(&hub, &who, &flush("x", A::UserAdd, target))).await;
+            assert_eq!(
+                flush_outcome(&r),
+                Err("auth.forbidden".into()),
+                "{who:?} {target}"
+            );
+        }
+    }
+    let r = flushed(standby_flush(
+        &hub,
+        &owner,
+        &flush("x", A::UserAdd, "laptop"),
+    ))
+    .await;
+    assert_eq!(flush_outcome(&r), Err("protocol.invalid_message".into()));
+    let mut unknown = flush("x", A::Unspecified, "");
+    for action in [0, 7, -1] {
+        if let Some(v1::command_request::Command::StandbyFlush(f)) = &mut unknown.command {
+            f.action = action;
+        }
+        let r = flushed(standby_flush(&hub, &owner, &unknown)).await;
+        assert_eq!(
+            flush_outcome(&r),
+            Err("protocol.invalid_message".into()),
+            "{action}"
+        );
+    }
+    // No standby attached: nothing to wait for, answered at once.
+    let r = flushed(standby_flush(&hub, &owner, &flush("a", A::UserAdd, ""))).await;
+    assert_eq!(
+        (r.request_id.as_str(), flush_outcome(&r)),
+        ("a", Ok(O::NoStandby))
+    );
+    // One that holds it.
+    hub.replication()
+        .hold_for_test("laptop", Some(Held { pos: 0, flushed: 0 }));
+    let Some(Answer::Later(mut rx)) = standby_flush(&hub, &owner, &flush("b", A::UserRole, ""))
+    else {
+        panic!("a standby is attached")
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(rx.try_recv().is_err(), "not before the standby holds it");
+    hub.replication().hold_for_test(
+        "laptop",
+        Some(Held {
+            pos: u64::MAX >> 1,
+            flushed: u64::MAX,
+        }),
+    );
+    let r = flushed(Some(Answer::Later(rx))).await;
+    assert_eq!(
+        (r.request_id.as_str(), flush_outcome(&r)),
+        ("b", Ok(O::Replicated))
+    );
+    // One that never does: after the 2 s, audited once for two flushes of the same action.
+    hub.replication()
+        .hold_for_test("laptop", Some(Held { pos: 0, flushed: 0 }));
+    let at = std::time::Instant::now();
+    let (c, d) = tokio::join!(
+        flushed(standby_flush(
+            &hub,
+            &owner,
+            &flush("c", A::DeviceForget, "")
+        )),
+        flushed(standby_flush(
+            &hub,
+            &owner,
+            &flush("d", A::DeviceForget, "")
+        )),
+    );
+    assert_eq!(flush_outcome(&c), Ok(O::NotReplicated));
+    assert_eq!(flush_outcome(&d), Ok(O::NotReplicated));
+    assert!(
+        at.elapsed() >= Duration::from_millis(1900),
+        "{:?}",
+        at.elapsed()
+    );
+    eventually("the audit row", || {
+        not_replicated(&hub, "cli.device_forget") == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        not_replicated(&hub, "cli.device_forget"),
+        1,
+        "once, for two flushes"
+    );
+    assert_eq!(not_replicated(&hub, "cli.user_role"), 0);
+    assert_eq!(not_replicated(&hub, "cli.user_add"), 0);
+}
+
+/// Every action names its own audit row, and none is text from the client.
+#[test]
+fn each_flush_action_has_its_own_audit_name() {
+    use crate::server::commands::flush_action;
+    use v1::StandbyFlushAction as A;
+    let names: Vec<_> = [
+        A::UserAdd,
+        A::UserRole,
+        A::UserRemove,
+        A::UserGrant,
+        A::UserRevoke,
+        A::DeviceForget,
+    ]
+    .into_iter()
+    .map(|a| flush_action(a as i32).expect("a writer"))
+    .collect();
+    assert_eq!(
+        names,
+        [
+            "cli.user_add",
+            "cli.user_role",
+            "cli.user_remove",
+            "cli.user_grant",
+            "cli.user_revoke",
+            "cli.device_forget"
+        ]
+    );
+    assert_eq!(flush_action(A::Unspecified as i32), None);
+    assert_eq!(flush_action(99), None);
+}
+
 /// With a real standby conversation: the answer to a change that stored an event waits for the standby's acknowledgement of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_security_answer_waits_for_the_live_standbys_acknowledgement() {

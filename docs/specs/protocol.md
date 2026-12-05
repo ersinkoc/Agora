@@ -1426,6 +1426,15 @@ says, and the new fields are absent or ignored.
   serving one whose grant is no longer in force. The standby deletes its copy only on the owner-signed withdrawal (which it checks
   against its machine's owner devices, and not older than the grants it has seen); any other refusal, its own machine's revocation
   included, only stops it, and it keeps its copy, marked (section "Replication").
+- **The hub CLI's direct writers wait for a standby (ADR-0086 Amendment C).** `StandbyFlush { action }` (CommandRequest 184), answered by
+  the hub itself for the owner of the whole hub only (`auth.forbidden` for a member, a viewer or a scoped owner; `target_node` empty,
+  else `protocol.invalid_message` `field` `target_node`), as `StandbyFlushResult { outcome }` (CommandOk 82). `action` is one of the six
+  writers that change `hub.db` themselves (`USER_ADD`, `USER_ROLE`, `USER_REMOVE`, `USER_GRANT`, `USER_REVOKE`, `DEVICE_FORGET`); an
+  unspecified or unknown one is refused (`protocol.invalid_message` `field` `action`). The hub asks every attached standby for a feed
+  round, reads its log's position after that, and waits at most 2 s for a standby holding both: `REPLICATED`, `NO_STANDBY` (none
+  attached, answered at once) or `NOT_REPLICATED`, the last audited `standby.not_replicated[action=cli.<action>]` (`cli.user_add` …
+  `cli.device_forget`) at most once an hour per action. It changes nothing. Built on the hub (t-2320); the six commands ask it in a
+  later step.
 - **`agora hub standby allow|withdraw MACHINE | list`.** On the hub's machine: asks the running hub as its owner (the hub folder's
   token), signs with this machine's terminal key (`tui-device.p8`, which must be one of the owner's devices); `list` reads the kept
   grants and says whether each is in force.
@@ -1458,7 +1467,13 @@ and the standby's (slice 4c1, `agora hub standby run`: `crates/agora-hub/src/sta
   after checking that signature against its machine's owner devices. Without it the standby stops and keeps its copy, marked "not
   allowed by the hub since …" (a hub restored from an older export, or one that lies, cannot make a standby throw its copy away).
 - **Continued or a snapshot.** The hub continues a copy only when `ReplicaHello` names its group and its epoch and positions not
-  ahead of its own (the log, the audit trail, the audit chain); otherwise `ReplicaWelcome.snapshot`. `schema_version` is the version the standby's Agora writes; another than the hub's is
+  ahead of its own (the log, the audit trail, the audit chain); otherwise `ReplicaWelcome.snapshot`. *ADR-0086 Amendment D, named in
+  the schema and offered by neither side yet (t-2320):* with the capability `hub.replica.head.v1` agreed by both, the hub also continues
+  a copy only when `ReplicaHello.last_event_hash` (8) equals the hash of its own event at `after_pos` (SHA-256 over
+  `agora-replica-last-event-v1`, a NUL byte, `after_pos` as 8 bytes big-endian, F(producer), `seq` and `at_ms` as 8 bytes big-endian,
+  F(the event encoded again with those three set from the log): `agora_hub::replica::last_event_hash`, empty for no event), and
+  `ReplicaEvents.head_pos` (2) carries the hub's last position when it read the page. An older standby sends no hash and an older hub
+  no head; neither changes what the other does. `schema_version` is the version the standby's Agora writes; another than the hub's is
   refused (`hub.standby_schema`).
 - **Events.** `ReplicaEvents` carries stored events after the standby's position as `PositionedEvent`s, in order, `pos`,
   `producer_id`, `seq` and `at_ms` as the hub's log holds them (a payload that does not decode is carried as those alone, so the copy

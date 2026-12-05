@@ -29,6 +29,13 @@ message ReplicaHello {
   // The last `audit` row id and `audit_chain` link its copy holds (0: none): those tables come by their tail.
   uint64 audit_after_id = 6;
   uint64 chain_after_seq = 7;
+  // ADR-0086 Amendment D: SHA-256 of the event its copy holds at `after_pos` (empty when it holds none), in the form the stream carries
+  // it: the domain `agora-replica-last-event-v1` and a zero byte, then `after_pos`, `producer_id` (length-prefixed), `seq`, `at_ms` and
+  // the event encoded again with those three set from the log (length-prefixed); integers and lengths as 8-byte big-endian
+  // (`agora_hub::replica::last_event_hash`). Only when both sides agreed on `hub.replica.head.v1` does the hub compare it with the hash
+  // of its own event at that position and continue the copy only when they are equal; otherwise the copy gets a snapshot. Empty from
+  // an older standby.
+  bytes last_event_hash = 8;
 }
 
 // hub -> standby, the answer to `ReplicaHello` when the hub serves it.
@@ -57,6 +64,9 @@ message ReplicaRefused {
 // exactly as the hub stored them. The standby appends each at that position and refuses a gap.
 message ReplicaEvents {
   repeated PositionedEvent events = 1;
+  // ADR-0086 Amendment D: the hub's last event position when it read this page, at least the page's last position. Sent, and read,
+  // only when both sides agreed on `hub.replica.head.v1` (proto3 cannot tell an absent 0 from position 0); 0 from an older hub.
+  uint64 head_pos = 2;
 }
 
 // hub -> standby: one part of a snapshot, an export of the hub (only the exported tables, ADR-0086 section 2) made for it, in order.

@@ -312,7 +312,10 @@ fn copy_in(dir: &Path) -> Copy {
 fn what_the_copy_must_not_take_is_refused() {
     let dir = Scratch::new("refuse");
     let mut copy = copy_in(&dir.0.join("c"));
-    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents { events: e };
+    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents {
+        events: e,
+        head_pos: 0,
+    };
     assert_eq!(
         copy.events(&events(vec![event(1, "n1", 1), event(2, "n1", 2)]))
             .unwrap(),
@@ -887,7 +890,10 @@ fn a_producers_numbering_follows_its_events_and_no_feed_round_lowers_it() {
             )
             .ok()
     };
-    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents { events: e };
+    let events = |e: Vec<v1::PositionedEvent>| v1::ReplicaEvents {
+        events: e,
+        head_pos: 0,
+    };
     assert_eq!(
         copy.events(&events(vec![
             event(1, "n1", 1),
@@ -1252,6 +1258,7 @@ fn the_grant_floor_survives_a_snapshot_without_the_grants() {
     };
     let events = v1::ReplicaEvents {
         events: vec![grant_event(1, "laptop", 5), grant_event(2, "build", 9)],
+        head_pos: 0,
     };
     assert_eq!(copy.events(&events).unwrap(), Ok(()));
     assert_eq!(grant_floor(&c, &g), 5, "this machine's grants only");

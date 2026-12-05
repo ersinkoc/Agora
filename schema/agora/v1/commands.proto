@@ -217,6 +217,9 @@ message CommandRequest {
     StandbyGrantSet standby_grant_set = 181;
     TaskRead task_read = 182; // ADR-0148, hub only.
     TaskTakeBack task_take_back = 183; // ADR-0148, hub only.
+    // ADR-0086 Amendment C, the owner only: after one of the hub CLI's direct writes to the hub's store, wait until a standby holds
+    // it. Answered by the hub itself, never sent to a node.
+    StandbyFlush standby_flush = 184;
     // ADR-0153: reviewed input for an exact live run, and its receipt.
     AgentPromptBound agent_prompt_bound = 186;
     AgentPromptBoundStatus agent_prompt_bound_status = 187;
@@ -340,6 +343,7 @@ message CommandOk {
     // ADR-0086 Amendment B (t-947): the answer to StandbyGrantDraft.
     StandbyGrantDraftResult standby_grant_draft = 80;
     TaskReadResult task_read = 81; // ADR-0148.
+    StandbyFlushResult standby_flush_result = 82; // ADR-0086 Amendment C.
     AgentPromptBoundReceipt agent_prompt_bound = 84; // ADR-0153.
     AgentSessionsResult agent_sessions = 85; // ADR-0154.
     ProjectTeam team = 86; // ADR-0155 slice 1.
@@ -1454,6 +1458,35 @@ message StandbyGrantDraftResult {
 // one of the owner's own devices that is not revoked), records it as a hub event and an audit row, and answers ok.
 message StandbyGrantSet {
   StandbyGrant grant = 1;
+}
+
+// ADR-0086 Amendment C: which of the hub CLI's direct writers asks, never text from the client (it names the audit row
+// `standby.not_replicated[action=cli.<action>]`). The hub refuses `UNSPECIFIED` and any value it does not know.
+enum StandbyFlushAction {
+  STANDBY_FLUSH_ACTION_UNSPECIFIED = 0;
+  STANDBY_FLUSH_ACTION_USER_ADD = 1;
+  STANDBY_FLUSH_ACTION_USER_ROLE = 2;
+  STANDBY_FLUSH_ACTION_USER_REMOVE = 3;
+  STANDBY_FLUSH_ACTION_USER_GRANT = 4;
+  STANDBY_FLUSH_ACTION_USER_REVOKE = 5;
+  STANDBY_FLUSH_ACTION_DEVICE_FORGET = 6;
+}
+// After the request came, the hub asks every attached standby for a feed round and waits at most 2 s for one to hold it and the log's
+// position.
+message StandbyFlush {
+  StandbyFlushAction action = 1;
+}
+enum StandbyFlushOutcome {
+  STANDBY_FLUSH_OUTCOME_UNSPECIFIED = 0;
+  // A standby holds the write.
+  STANDBY_FLUSH_OUTCOME_REPLICATED = 1;
+  // No standby is attached: nothing to wait for.
+  STANDBY_FLUSH_OUTCOME_NO_STANDBY = 2;
+  // None held it within 2 s (audited once an hour per action).
+  STANDBY_FLUSH_OUTCOME_NOT_REPLICATED = 3;
+}
+message StandbyFlushResult {
+  StandbyFlushOutcome outcome = 1;
 }
 
 message AgentLaunchResult {

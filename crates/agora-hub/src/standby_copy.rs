@@ -375,6 +375,8 @@ impl Copy {
             schema_version: schema(),
             audit_after_id: m.audit_id,
             chain_after_seq: m.chain_seq,
+            // ADR-0086 Amendment D: sent once this standby offers `hub.replica.head.v1` (t-2320, the step after the schema).
+            last_event_hash: Vec::new(),
         })
     }
 

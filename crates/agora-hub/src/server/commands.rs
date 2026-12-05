@@ -165,6 +165,25 @@ where
             .await?;
         return Ok(());
     }
+    // ADR-0086 Amendment C: the hub CLI's direct writers wait for a standby; the hub answers it itself, once a standby holds the write.
+    if let Some(answer) = standby_flush(hub, who, &req) {
+        let resp = match answer {
+            super::replica::Answer::Now(resp) => *resp,
+            super::replica::Answer::Later(reply)
+                if inflight.len() < super::client::MAX_INFLIGHT =>
+            {
+                inflight.push(held_answer(client_request_id, reply));
+                return Ok(());
+            }
+            // A full list of commands on their way: this one waits here (at most `COMPLETION_WAIT`).
+            super::replica::Answer::Later(reply) => reply.await.unwrap_or_else(|_| {
+                refuse(Error::new(ErrorCode::Internal).with("incident_id", "standby-flush"))
+            }),
+        };
+        conn.send(&frame(STREAM_COMMANDS, 1, resp.encode_to_vec()))
+            .await?;
+        return Ok(());
+    }
     // ADR-0086 Amendment B (t-947): the standby grant, the owner's to draft and set; the hub answers it itself.
     if let Some(resp) = standby_command(hub, who, &req) {
         return answer_hub(conn, hub, inflight, security_action(&req), resp).await;
@@ -989,6 +1008,81 @@ pub(super) fn owner_window_only(event: &v1::Event) -> bool {
                 | v1::event::Body::StandbyFollowingChanged(_)
         )
     )
+}
+
+/// ADR-0086 Amendment C: the audit action of a hub CLI writer's flush, from the enum only (never text from the client); `None` for
+/// `UNSPECIFIED` or a value this hub does not know.
+pub(crate) fn flush_action(action: i32) -> Option<&'static str> {
+    use v1::StandbyFlushAction as A;
+    match A::try_from(action).ok()? {
+        A::Unspecified => None,
+        A::UserAdd => Some("cli.user_add"),
+        A::UserRole => Some("cli.user_role"),
+        A::UserRemove => Some("cli.user_remove"),
+        A::UserGrant => Some("cli.user_grant"),
+        A::UserRevoke => Some("cli.user_revoke"),
+        A::DeviceForget => Some("cli.device_forget"),
+    }
+}
+
+/// ADR-0086 Amendment C: `StandbyFlush`, from the owner of the whole hub only (a member, a viewer and a scoped owner are refused, and
+/// so is a request aimed at a machine). After the hub CLI committed a direct write to the store, the hub asks every attached standby for
+/// a round and waits at most `COMPLETION_WAIT` for one to hold it, as its own security changes do ([`super::replica::after_standby`]),
+/// and says which way it went; a round no standby held in time is audited `standby.not_replicated[action=cli.<action>]`, at most once
+/// an hour per action. It changes nothing.
+pub(crate) fn standby_flush(
+    hub: &Hub,
+    who: &crate::users::Access,
+    req: &v1::CommandRequest,
+) -> Option<super::replica::Answer> {
+    use super::replica::{Answer, Waited};
+    use v1::StandbyFlushOutcome as O;
+    let Some(command_request::Command::StandbyFlush(flush)) = &req.command else {
+        return None;
+    };
+    let refuse = |e: Error| Some(Answer::Now(Box::new(error_response(&req.request_id, &e))));
+    // Anyone but the owner of the whole hub is refused first, whatever else the request says.
+    if !(who.role == crate::users::Role::Owner && who.projects.is_none()) {
+        return refuse(Error::new(ErrorCode::AuthForbidden).with("action", "StandbyFlush"));
+    }
+    if !req.target_node.is_empty() {
+        return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "target_node"));
+    }
+    let Some(action) = flush_action(flush.action) else {
+        return refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "action"));
+    };
+    let answer = |request_id: String, outcome: O| v1::CommandResponse {
+        request_id,
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(command_ok::Result::StandbyFlushResult(
+                v1::StandbyFlushResult {
+                    outcome: outcome as i32,
+                },
+            )),
+        })),
+    };
+    let Some(wait) = super::replica::flush_and_wait(hub) else {
+        return Some(Answer::Now(Box::new(answer(
+            req.request_id.clone(),
+            O::NoStandby,
+        ))));
+    };
+    let store = hub.shared_store();
+    let request_id = req.request_id.clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let outcome = match wait.await {
+            Waited::Replicated => O::Replicated,
+            Waited::NoStandby => O::NoStandby,
+            Waited::TimedOut => O::NotReplicated,
+        };
+        // The answer first, then the audit row, off the runtime and not waited for (as `after_standby`).
+        let _ = tx.send(answer(request_id, outcome));
+        if outcome == O::NotReplicated {
+            super::replica::not_replicated(store, action);
+        }
+    });
+    Some(Answer::Later(rx))
 }
 
 /// ADR-0086 Amendment B (t-947): `StandbyGrantDraft` and `StandbyGrantSet`, answered by the hub for the owner of the whole hub only (a

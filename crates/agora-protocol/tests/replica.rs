@@ -85,7 +85,7 @@ fn the_replication_messages_round_trip_and_decode_in_the_typed_message() {
             "{path:?}: typed re-encode differs"
         );
     }
-    assert_eq!(seen, 11, "one fixture per case");
+    assert_eq!(seen, 13, "one fixture per case");
 }
 
 fn bin(name: &str) -> Vec<u8> {
@@ -217,4 +217,22 @@ fn the_replication_kinds_are_their_own_on_stream_two() {
     for k in others {
         assert!(!kinds::is_replica(k), "stream 2's kind {k}");
     }
+}
+
+/// ADR-0086 Amendment D (t-2320): the copy's last-event hash in its hello and the hub's head with its events.
+#[test]
+fn the_typed_messages_read_the_head_fields() {
+    let hello = v1::ReplicaHello::decode(bin("agora.v1.ReplicaHello.with_hash.bin").as_slice())
+        .expect("hello");
+    assert_eq!(hello.after_pos, 146_350);
+    assert_eq!(hello.last_event_hash.len(), 32);
+    let old = v1::ReplicaHello::decode(bin("agora.v1.ReplicaHello.continuing.bin").as_slice())
+        .expect("an older standby's hello");
+    assert!(old.last_event_hash.is_empty());
+    let events = v1::ReplicaEvents::decode(bin("agora.v1.ReplicaEvents.with_head.bin").as_slice())
+        .expect("events");
+    assert_eq!((events.events.len(), events.head_pos), (1, 146_360));
+    let old = v1::ReplicaEvents::decode(bin("agora.v1.ReplicaEvents.two.bin").as_slice())
+        .expect("an older hub's events");
+    assert_eq!(old.head_pos, 0);
 }

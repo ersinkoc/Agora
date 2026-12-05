@@ -1,0 +1,5 @@
+{
+  "standbyFlushResult": {
+    "outcome": "STANDBY_FLUSH_OUTCOME_NOT_REPLICATED"
+  }
+}

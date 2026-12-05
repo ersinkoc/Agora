@@ -1,0 +1,6 @@
+{
+  "requestId": "r-2",
+  "standbyFlush": {
+    "action": "STANDBY_FLUSH_ACTION_DEVICE_FORGET"
+  }
+}

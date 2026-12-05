@@ -20,6 +20,10 @@ pub const BOUND_PREVIEW_FEEDBACK_V1: &str = "agent.prompt.bound.v1";
 pub const HUB_STANDBY_V1: &str = "hub.standby.v1";
 /// ADR-0086 step 4 (t-947): the hub serves a standby's replication connection (`ROLE_STANDBY`, `replica.proto`). Hub only.
 pub const HUB_REPLICA_V1: &str = "hub.replica.v1";
+/// ADR-0086 Amendment D (t-2320): on a replication connection, the hub checks the copy's `ReplicaHello.last_event_hash` and sends its
+/// head in `ReplicaEvents.head_pos`; the standby records that its run's head came on the stream. Offered by a standby and agreed by the
+/// hub; only when both did. Named in the schema step; neither side offers it until the build steps.
+pub const HUB_REPLICA_HEAD_V1: &str = "hub.replica.head.v1";
 
 /// ADR-0109: durable cross-node task handoff delivery on the hub/node link.
 pub const TASK_HANDOFF_V1: &str = "mesh.task_handoff.v1";
@@ -80,6 +84,7 @@ pub const NAMED: &[&str] = &[
     BOUND_PREVIEW_FEEDBACK_V1,
     HUB_STANDBY_V1,
     HUB_REPLICA_V1,
+    HUB_REPLICA_HEAD_V1,
     TASK_HANDOFF_V1,
     FLEET_STATUS_V1,
     BOARD_SUBTASKS_V1,

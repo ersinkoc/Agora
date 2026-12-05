@@ -1,0 +1,18 @@
+{
+  "events": [
+    {
+      "pos": "146351",
+      "event": {
+        "producerId": "laptop",
+        "seq": "9001",
+        "atMs": "1764800000100",
+        "agentStateChanged": {
+          "agentId": "a-1",
+          "state": "AGENT_STATE_WORKING",
+          "reported": true
+        }
+      }
+    }
+  ],
+  "headPos": "146360"
+}
