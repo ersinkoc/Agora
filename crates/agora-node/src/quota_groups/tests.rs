@@ -187,7 +187,7 @@ fn an_owner_device_sets_and_clears_a_group_and_the_newest_word_wins_across_a_res
 fn a_word_signed_for_another_machine_or_by_a_device_that_is_not_the_owners_is_refused() {
     let o = Owner::new("refused", true);
     let s = o.store();
-    let bad = Error::new(ErrorCode::ApprovalSignatureInvalid).with("what", "quota_group");
+    let bad = Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "quota_group");
     // Signed for machine B, sent to this one (node-a): the hub cannot replay it here.
     assert_eq!(
         s.set(&o.set("node-b", "", "team-max", NOW), NOW),

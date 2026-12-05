@@ -930,7 +930,8 @@ impl Grants {
         const WINDOW_MS: u64 = QUOTA_GROUP_WINDOW_MS;
         let invalid =
             |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
-        let bad = || Error::new(ErrorCode::ApprovalSignatureInvalid).with("what", "quota_group");
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "quota_group");
         let kind_ok = kind.len() <= 64
             && kind
                 .bytes()
