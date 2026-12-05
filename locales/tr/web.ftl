@@ -1209,6 +1209,10 @@ preview-others = Başka yerden açılanlar
 preview-other-device = başka bir cihazdan açıldı
 # t-935: changed with the English text; needs a native read.
 preview-error-no-origin = Bu pencere Agora'nıza bir vekil sunucu ya da başka bir port üzerinden ulaştı; bu yüzden önizlemenin kendi portuna ulaşamıyor. Agora'nızı kendi adresi ve portuyla açın.
+# t-2321: needs a native read.
+preview-desktop-browser = Masaüstü uygulamasında önizlemeler tarayıcınızda açılır. Agora'yı orada açın, oturum açın ve önizlemeyi oradaki Önizleme bölmesinden açın.
+preview-desktop-open = Agora'yı tarayıcıda aç
+preview-desktop-open-failed = Uygulama tarayıcınızı açamadı. Agora'yı tarayıcınızda kendi adresiyle açın.
 # t-935: changed with the English text; needs a native read.
 preview-error-node-port = O port, Agora'nın o makinede kendisi kullandığı bir port; asla önizlenmez.
 preview-error-privileged = 1024'ün altındaki portlar yalnızca makinenin sahibi izin verirse önizlenir.

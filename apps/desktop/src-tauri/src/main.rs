@@ -1,7 +1,8 @@
 //! The desktop shell (ADR-0048): a window that remembers one hub, carries its connections through a loopback tunnel that trusts only
 //! the CA the user confirmed, and shows the hub's own page. The shell's commands are for its own local screen (`capabilities/default.json`);
-//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call one only, `notify_agents`, which asks for a
-//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`).
+//! the hub's page, loaded from `http://127.0.0.1:<port>/`, is a remote origin and may call two only: `notify_agents`, which asks for a
+//! notification the shell words itself (`capabilities/hub-page.json`, ADR-0048 Amendment A, `notify.rs`), and `open_hub_in_browser`,
+//! which opens the remembered hub's own address in the person's browser, where previews open (ADR-0048 Amendment B).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod drop;
@@ -575,6 +576,76 @@ fn notify_agents<R: Runtime>(
     }
 }
 
+/// The hub's own address for the person's browser: `https://<hub>/` from the remembered `host:port` (or `[v6]:port`), nothing else
+/// (no user, path, query or fragment can come from it). `None` for anything that does not read back as exactly that.
+fn browser_address(hub: &str) -> Option<Url> {
+    let url = Url::parse(&format!("https://{hub}/")).ok()?;
+    let exact = url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.port().is_some()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && agora_platform::is_openable_url(url.as_str());
+    exact.then_some(url)
+}
+
+/// How often the page may have the browser opened: once every [`BROWSER_GAP`].
+const BROWSER_GAP: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// When the browser was last opened for the page.
+struct Spaced(Mutex<Option<Instant>>);
+
+impl Spaced {
+    /// Whether an open at `now` comes at least [`BROWSER_GAP`] after the last one taken; taken if so.
+    fn allow(&self, now: Instant) -> bool {
+        let Ok(mut last) = self.0.lock() else {
+            return false;
+        };
+        if last.is_some_and(|t| now.saturating_duration_since(t) < BROWSER_GAP) {
+            return false;
+        }
+        *last = Some(now);
+        true
+    }
+}
+
+static BROWSER_OPENS: Spaced = Spaced(Mutex::new(None));
+
+/// ADR-0048 Amendment B (t-2321): the hub's page asks the shell to open the hub's own address in the person's browser, where a preview
+/// can open (the app's tunnel cannot carry one). The page passes nothing: the address is the remembered hub's (`hub.json`), so the page
+/// cannot send the browser anywhere else. Taken only from the main window's page while it is the current tunnel's; it works in safe
+/// mode too (it opens Agora, no plugin). At most one every 2 s. The answer is nothing, or a stable code: `refused` when there is nothing
+/// to open, `busy` within 2 s of the last one.
+#[tauri::command]
+fn open_hub_in_browser<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    webview: tauri::Webview<R>,
+) -> Result<(), String> {
+    let refused = || "refused".to_string();
+    let url = webview.url().map_err(|_| refused())?;
+    if webview.label() != "main" || !on_hub_page(&app, &url) {
+        return Err(refused());
+    }
+    let dir = app.path().app_config_dir().map_err(|_| refused())?;
+    let saved: Saved = std::fs::read_to_string(dir.join("hub.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .ok_or_else(refused)?;
+    let address = browser_address(&saved.hub).ok_or_else(refused)?;
+    // At most one every 2 s, so a page cannot fill the screen with browser windows.
+    if !BROWSER_OPENS.allow(Instant::now()) {
+        return Err("busy".to_string());
+    }
+    // The opener may take a few seconds to answer; the page never waits for it.
+    std::thread::spawn(move || {
+        let _ = agora_platform::open_url(address.as_str());
+    });
+    Ok(())
+}
+
 /// The shell's own screen reports the system language once (`navigator.language`). A menu in another language is built again rather
 /// than renamed item by item: the system copies some items' words when the bar is set (the full-screen item's alternate), and a
 /// renamed item would leave that copy in the first language. An app started from the Dock has no `LANG`, so its bar starts in English.
@@ -901,7 +972,8 @@ fn main() {
             connect,
             forget,
             use_locale,
-            notify_agents
+            notify_agents,
+            open_hub_in_browser
         ])
         .build(tauri::generate_context!())
         .expect("the desktop shell could not start")
@@ -919,6 +991,48 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_browser_is_opened_at_most_once_every_two_seconds() {
+        use std::time::{Duration, Instant};
+        let spaced = super::Spaced(std::sync::Mutex::new(None));
+        let t0 = Instant::now();
+        assert!(spaced.allow(t0));
+        assert!(!spaced.allow(t0 + Duration::from_millis(1999)));
+        assert!(spaced.allow(t0 + Duration::from_secs(2)));
+        assert!(!spaced.allow(t0 + Duration::from_secs(3)));
+        assert!(spaced.allow(t0 + Duration::from_secs(4)));
+    }
+
+    #[test]
+    fn the_browser_gets_only_the_remembered_hubs_own_address() {
+        let ok = |hub: &str| super::browser_address(hub).map(|u| u.to_string());
+        assert_eq!(
+            ok("blackview:7443").as_deref(),
+            Some("https://blackview:7443/")
+        );
+        assert_eq!(
+            ok("192.168.1.20:7443").as_deref(),
+            Some("https://192.168.1.20:7443/")
+        );
+        assert_eq!(
+            ok("[fd00::1]:7443").as_deref(),
+            Some("https://[fd00::1]:7443/")
+        );
+        // Nothing but host and port: a user, a path, a query, a fragment or a missing port is not a hub address.
+        for hub in [
+            "",
+            "blackview",
+            "user@blackview:7443",
+            "blackview:7443/x",
+            "blackview:7443?x",
+            "blackview:7443#x",
+            "evil.example/@blackview:7443",
+            "blackview:7443 x",
+        ] {
+            assert_eq!(ok(hub), None, "{hub}");
+        }
+    }
+
     #[test]
     fn a_reopen_is_told_by_its_name_alone() {
         // The same derive as tauri's `RunEvent`.
@@ -1157,13 +1271,13 @@ mod tests {
     /// The page's one grant, read from the capability file the build embeds: one command, the main window, the loopback tunnel's
     /// address only (the command checks the tunnel's own port too, `on_hub_page`), never local.
     #[test]
-    fn the_hub_page_may_call_one_command_from_the_loopback_tunnel_only() {
+    fn the_hub_page_may_call_its_two_commands_from_the_loopback_tunnel_only() {
         use std::str::FromStr;
         let cap: serde_json::Value =
             serde_json::from_str(include_str!("../capabilities/hub-page.json")).unwrap();
         assert_eq!(
             cap["permissions"],
-            serde_json::json!(["allow-notify-agents"])
+            serde_json::json!(["allow-notify-agents", "allow-open-hub-in-browser"])
         );
         assert_eq!(cap["windows"], serde_json::json!(["main"]));
         assert_eq!(cap["local"], serde_json::json!(false));
@@ -1198,13 +1312,14 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|p| p == "allow-notify-agents"));
+            .any(|p| p == "allow-notify-agents" || p == "allow-open-hub-in-browser"));
     }
 
     /// The grants as Tauri applies them, from the capability files this build embeds: a page at the tunnel's address reaches
-    /// `notify_agents` and none of the shell's other commands; the shell's own screen reaches its commands; no other origin reaches any.
+    /// `notify_agents` and `open_hub_in_browser` and none of the shell's other commands; the shell's own screen reaches its commands; no
+    /// other origin reaches any.
     #[test]
-    fn only_the_notification_command_is_open_to_the_hub_page() {
+    fn only_the_notification_and_browser_commands_are_open_to_the_hub_page() {
         use std::sync::atomic::AtomicBool;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -1214,7 +1329,8 @@ mod tests {
             .manage(super::SafeStart(AtomicBool::new(false)))
             .invoke_handler(tauri::generate_handler![
                 super::ca_fingerprint,
-                super::notify_agents
+                super::notify_agents,
+                super::open_hub_in_browser
             ])
             .build(tauri::generate_context!(test = true))
             .unwrap();
@@ -1263,6 +1379,17 @@ mod tests {
             events.clone()
         )
         .is_ok());
+        // Reached, and answered by the command itself: with no tunnel open and no hub remembered there is nothing to open.
+        assert_eq!(
+            call(
+                &main,
+                "open_hub_in_browser",
+                "http://127.0.0.1:4100/",
+                serde_json::json!({})
+            )
+            .err(),
+            Some(serde_json::json!("refused"))
+        );
         for cmd in [
             "ca_fingerprint",
             "saved",
@@ -1288,6 +1415,15 @@ mod tests {
                     refused(call(&main, "notify_agents", u.as_str(), events.clone())),
                     "{from} reached the command"
                 );
+                assert!(
+                    refused(call(
+                        &main,
+                        "open_hub_in_browser",
+                        u.as_str(),
+                        serde_json::json!({})
+                    )),
+                    "{from} reached the browser command"
+                );
             }
         }
         assert!(refused(call(
@@ -1295,6 +1431,12 @@ mod tests {
             "notify_agents",
             "http://127.0.0.1:4100/",
             events.clone()
+        )));
+        assert!(refused(call(
+            &other,
+            "open_hub_in_browser",
+            "http://127.0.0.1:4100/",
+            serde_json::json!({})
         )));
         // The shell's own screen keeps its commands (the answer is the command's own error, not a refusal) and cannot ask for a
         // notification as the page does.
@@ -1308,6 +1450,12 @@ mod tests {
             "notify_agents",
             local.as_str(),
             events
+        )));
+        assert!(refused(call(
+            &main,
+            "open_hub_in_browser",
+            local.as_str(),
+            serde_json::json!({})
         )));
     }
 

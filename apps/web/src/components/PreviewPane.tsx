@@ -2,6 +2,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { t } from '../i18n';
 import type { PreviewActions, PreviewState } from '../layout/panels';
 import type { AgentTileModel } from '../model';
+import { openHubInBrowser } from '../net/desktopBrowser';
+import { inDesktopApp } from '../net/desktopNotify';
 import { entryUrl, originUrl, previewErrorKey, type Forward } from '../net/preview';
 import type { MachineModel } from '../net/view';
 import { visible } from '../net/view';
@@ -137,6 +139,10 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     return () => { live = false; };
   }, [currentKey, src?.key, hasActions, hostname, closing, entryAttempt]);
 
+  // ADR-0048 Amendment B (t-2321): the desktop app cannot show a preview in this pane (its tunnel is not the hub's own address), so
+  // previews open in the person's browser, signed in there as that browser's device.
+  const desktop = useMemo(() => inDesktopApp(), []);
+  const [browserFailed, setBrowserFailed] = useState(false);
   if (!state || !actions) return <div className="preview-pane preview-pane--empty"><p className="muted m-0">{t('preview-unavailable')}</p></div>;
 
   const machineName = (n: string) => visible(machines.find((m) => m.id === n)?.name ?? n);
@@ -299,6 +305,21 @@ export function PreviewPane({ state, actions, machines, fleet, preferredNode }: 
     </details> : <p className="muted m-0">{t(chosenOffline ? 'preview-error-offline' : 'machines-empty')}</p>}
     {elsewhere}
   </>);
+
+  if (desktop) return (
+    <div className="preview-pane">
+      <div className="preview-pane--empty preview-chooser">
+        <p className="m-0">{t('preview-desktop-browser')}</p>
+        <div>
+          <Button variant="primary" onClick={() => void openHubInBrowser().then((ok) => { if (mounted.current) setBrowserFailed(!ok); })}>
+            {t('preview-desktop-open')}
+          </Button>
+        </div>
+        {browserFailed && <p role="alert" className="preview-error m-0 text-danger">{t('preview-desktop-open-failed')}</p>}
+        {elsewhere}
+      </div>
+    </div>
+  );
 
   return (
     <div className="preview-pane">

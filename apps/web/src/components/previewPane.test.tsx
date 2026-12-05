@@ -165,6 +165,33 @@ describe('the Preview pane', () => {
     expect(button('View')).toBeDefined();
   });
 
+  it('in the desktop app sends previews to the browser and enters none (ADR-0048 Amendment B)', async () => {
+    const shell = window as unknown as { isTauri?: unknown; __TAURI_INTERNALS__?: unknown };
+    const invoke = vi.fn(async () => undefined);
+    shell.isTauri = true;
+    shell.__TAURI_INTERNALS__ = { invoke };
+    try {
+      const a = actions();
+      await render(state({ forwards: [fwd()], suggestions: [{ node: 'mac', port: 5173, agentId: '', note: '', atMs: 1 }] }), a);
+      expect(host.textContent).toContain('previews open in your browser');
+      expect(host.querySelector('form')).toBeNull();
+      expect(host.querySelector('iframe')).toBeNull();
+      expect(button('View')).toBeUndefined();
+      await act(async () => { button('Open Agora in the browser')?.click(); });
+      expect(invoke).toHaveBeenCalledWith('open_hub_in_browser', {});
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(a.enter).not.toHaveBeenCalled();
+      expect(a.open).not.toHaveBeenCalled();
+      // An app that cannot open the browser (older than the command, or no hub remembered) says so.
+      invoke.mockRejectedValueOnce('refused');
+      await act(async () => { button('Open Agora in the browser')?.click(); });
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('could not open your browser');
+    } finally {
+      delete shell.isTauri;
+      delete shell.__TAURI_INTERNALS__;
+    }
+  });
+
   it('prefers the focused machine and asks when there is no machine context', async () => {
     const available = [...machines, { ...machines[0]!, id: 'linux', name: 'linux' }];
     const a = actions();

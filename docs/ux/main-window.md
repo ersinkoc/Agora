@@ -500,8 +500,10 @@ sign: everything it says is on screen too.
 The desktop app shows no address, so its window stays on the hub's page and its own connect screen. A link that opens elsewhere (a
 conversation's link, a terminal's link, a GitHub or licence link in Settings) opens in the person's own browser when it is an
 `http` or `https` address the system's opener takes (`agora_platform::is_openable_url`); anything else does nothing. The app never
-opens a second window. A preview's "Open in a new tab" opens nothing in the app: its address carries a one-time entry ticket, which
-is not handed to another program; the preview stays in its pane (`apps/desktop/README.md`).
+opens a second window. A preview cannot show in the app, so its Preview pane says previews open in the browser and offers **Open
+Agora in the browser**: the app opens the hub's own address there, and the person opens the preview from that browser's Preview pane
+(ADR-0048 Amendment B, `apps/desktop/README.md`). No entry ticket is handed to another program. A browser that does not trust the
+hub's certificate shows its own certificate warning first, as on any first visit to the hub's address (`docs/guides/remote-hub.md`).
 
 ## Principles
 See `experience.md`. Command palette, attention flow, and fleet view are part of this window.

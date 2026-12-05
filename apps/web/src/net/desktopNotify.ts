@@ -90,7 +90,7 @@ export function shellEvents(evs: readonly SoundEvent[], nameOf: (agent: string) 
 // in a frame of a plugin, which is opaque and has none).
 type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 interface ShellWindow { isTauri?: unknown; __TAURI_INTERNALS__?: { invoke?: unknown } }
-const shellInvoke = (w: unknown): Invoke | undefined => {
+export const shellInvoke = (w: unknown): Invoke | undefined => {
   if (!w || typeof w !== 'object') return undefined;
   const s = w as ShellWindow;
   const invoke = s.__TAURI_INTERNALS__?.invoke;

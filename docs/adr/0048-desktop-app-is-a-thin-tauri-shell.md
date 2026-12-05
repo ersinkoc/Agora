@@ -2,6 +2,8 @@
 Status: Accepted
 Date: 2026-11-10
 Amended: 2026-11-26 (Amendment A below, accepted by the maintainer 2026-11-26: the hub's page may ask the app for a notification).
+Amended: 2026-12-05 (Amendment B below, accepted by the maintainer 2026-12-05: the hub's page may ask the app to open the hub in the
+person's browser, where previews open).
 
 ## Context
 ADR-0005 chose a web-first client with a Tauri desktop package; `apps/desktop` holds only a README. The web client already does
@@ -68,6 +70,7 @@ reports a click.
 
 1. **One command for the hub's page, `notify_agents`.** Decision 2 stays for everything else: no file system, no shell, no other
    command of the shell's, no plugin command.
+   (Amendment B adds a second, `open_hub_in_browser`; the hub's page may call these two and nothing else.)
    - `capabilities/hub-page.json` grants only `allow-notify-agents`, to the main window, for `http://127.0.0.1:*` (the loopback tunnel).
      The command also checks that the page is at the current tunnel's own port.
    - Every shell command now has its own permission (`build.rs`), and the shell's local screen is granted its five by name
@@ -122,3 +125,35 @@ reports a click.
 - An app built before this one has no such command. A page from a newer hub asks it once, with no event, and keeps to the browser's
   notifications when it is refused.
 
+## Amendment B (Accepted 2026-12-05, t-2321): the hub's page may ask the app to open the hub in the person's browser
+
+**Why.** A preview cannot show in the app (t-395, 2026-12-04). The app's page is `http://127.0.0.1:<tunnel>/`, and the tunnel passes
+that `Host` on unchanged. The hub lets a preview in only on its own address and port (ADR-0088), so every entry is refused
+(`preview.unavailable`, `no_origin`), and the pane told the person to open Agora at its own address, which the app cannot do. The page
+knows only the tunnel's address, never the hub's.
+
+**Accepted** (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", recorded in
+`docs/backlog/decisions.md`, ae84844fa: "the desktop app says previews open in the browser (option (a))"; that option names "one shell
+call to open the address").
+
+1. **A second command for the hub's page, `open_hub_in_browser`.** It takes no arguments and returns nothing but a stable code
+   (`refused` when there is nothing to open). The shell opens only `https://<hub>/`, built from the remembered hub's `host:port` (or
+   `[v6]:port`) in `hub.json`, through `agora_platform::open_url`. An address that does not read back as exactly that (a user, a path,
+   a query, a fragment, no port) opens nothing. The page cannot name an address.
+   - The same checks as `notify_agents`: the main window only, the page at the current tunnel's own port. It is allowed in safe mode
+     (it opens Agora itself, no plugin).
+   - At most one open every 2 s (`busy` otherwise).
+   - `capabilities/hub-page.json` grants `allow-notify-agents` and `allow-open-hub-in-browser`, nothing else. The shell's local screen
+     is not granted the new command.
+2. **The Preview pane in the app** says previews open in the person's browser and offers **Open Agora in the browser**. It enters and
+   opens no preview in the app. The person signs in in the browser as that browser's device and opens the preview from its pane, as the
+   preview's opener. No entry ticket leaves the page, as before.
+3. **Previews inside the app** (the tunnel carrying the preview ports, option (b) of the decision) wait until people ask for them.
+
+**What it costs.**
+
+- A remote page can call a second shell command. The worst a compromised hub could do with it (T55 already gives such a hub the page)
+  is open the person's own hub address in their browser, at most once every 2 s. The opener runs on its own thread, and the window
+  never waits for it.
+- An app built before this one has no such command. Its button says the app could not open the browser, and the person opens Agora in
+  the browser by hand.

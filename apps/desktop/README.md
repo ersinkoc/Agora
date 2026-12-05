@@ -58,9 +58,14 @@ when the app restarts.
 shell's own screen; any other navigation is refused (on macOS and Linux a frame's navigation is asked about too). A link the page
 opens in a new window (`target="_blank"`, `window.open`) never makes a window: an `http` or `https` address that
 `agora_platform::is_openable_url` takes goes to the system's opener (`open_url`: `open`, `rundll32`, `xdg-open`, exec'd with no
-shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. The preview's "Open in a new tab"
-opens `about:blank` first and puts the entry address, with its one-time ticket, in it only afterwards, so in the app it opens
-nothing: the ticket is never put on another program's command line. Nothing here logs an address.
+shell), anything else (`javascript:`, `data:`, `file:`, `blob:`, `about:blank`) is dropped. Nothing here logs an address.
+
+**Previews open in the browser** (ADR-0048 Amendment B, t-2321). The app reaches the hub through its own loopback tunnel, and the hub
+lets a preview in only on its own address and port, so the app's Preview pane shows no preview. It says previews open in the person's
+browser instead, with a button that asks the shell (`open_hub_in_browser`, the page's second command in `capabilities/hub-page.json`)
+to open the remembered hub's own address, `https://<hub>/` from `hub.json`, in that browser. The page passes nothing, so it cannot
+send the browser anywhere else. The person signs in there as that browser's device and opens the preview from its pane, as the
+preview's opener. No entry ticket ever leaves the page.
 
 Safe mode (no plugins, the built-in theme; `docs/ux/plugins.md`): **Open in Safe Mode** in the app's Help menu (the Mac menu bar's, with
 <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>S</kbd>, the page's own key for it; on Windows and Linux a menu bar of the window's own with View and Help), and `--safe` at start (`cargo run -- --safe`;
@@ -86,7 +91,7 @@ for a development run):
 - **Approvals waiting:** when the number in the page's title (`(N) Agora`) grows while the window is hidden, minimized or not focused,
   one notification gives the count only. This is always on, as before, and now on macOS too.
 - **An agent finished or needs you:** off until the person turns on **App notifications** in the page's Settings (shown only inside the
-  app). The page asks the shell through its one command, `notify_agents` (`capabilities/hub-page.json`). It sends only the kind, the
+  app). The page asks the shell through its command `notify_agents` (`capabilities/hub-page.json`). It sends only the kind, the
   agent's id and its name. The shell writes the words itself from fixed phrases (`locales/<lang>/desktop.ftl`) and shows the name
   only when it is plain (at most 24 letters, digits, spaces and `. _ @ · -`). It keeps the id to open that agent when the notification
   is clicked. It never shows a notification the page asked for in safe mode.
