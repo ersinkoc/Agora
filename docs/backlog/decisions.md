@@ -23,7 +23,7 @@ recommended. Accepted: ADR-0147 Amendment A (unread chip), ADR-0095 Amendment A 
 (Codex shared skills) and C (WrongStack shared MCP through one file), ADR-0039 Amendments D (keep fences when the run is unknown) and E
 (owner recovers one damaged board), ADR-0086 Amendments C (CLI writers wait for the standby) and D (replica head), ADR-0069 Amendment B
 (found outside PATH), ADR-0114 Amendment C (plugins P3, built after the current M8 work; a notice names no agent, a mute per plugin).
-Also decided: ask WrongStack upstream for a `--skills-dir` flag (a person sends it, below); the desktop app says previews open in the
+Also decided: ask WrongStack upstream for a `--skills-dir` flag (sent; upstream built it on their main for the next release, 2026-12-05, card t-2398); the desktop app says previews open in the
 browser (option (a)); a dropped file's name keeps today's quoting (option (b)); Codex hooks ship with one review per machine.
 
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
@@ -52,8 +52,6 @@ Recorded here until each is built or closed in its own line:
 
 ## Needs a person, a real account or a real device (human)
 
-- **Ask WrongStack for a `--skills-dir <path>` flag** (decided 2026-12-05): a folder of skills added for one run, as the node gives
-  Claude Code its skills. The maintainer sends the request upstream. Unblocks WrongStack in M8.4 "skills for other kinds".
 - **Two clicks on a macOS notification** (t-395 F6, fixed in 1569472e4): in the desktop app rebuilt at main, with the app hidden, let
   an agent finish a turn, then click its notification once on the banner while it shows and once later in Notification Center. Both
   should bring the window forward on that agent. An ad hoc rebuild asks for the keychain once; allow it. Unblocks: the follow-up
