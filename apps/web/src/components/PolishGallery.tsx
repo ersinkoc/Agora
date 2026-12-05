@@ -19,6 +19,8 @@ import { SharedBoards } from './SharedBoards';
 import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
+import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { runHex, teamKey, type TeamV } from '../net/team';
 
 // Redesign PR 12 in the gallery: a chat agent idle, needing you and acting freely; the board view's columns; the Usage panel with a plan
 // limit at 82 %. Fixed times and a fixed clock, so a capture is the same every time (the visual comparison and docs/ux/screens/polish-redesign-*).
@@ -135,6 +137,28 @@ function PluginDraftDemo({ risky }: { risky?: boolean }) {
   return <PromptBox agent={chatAgent({ id, ...(risky ? { session: session('bypassPermissions') } : {}) })} source={idle} send={async () => true} choose={async () => true} />;
 }
 
+// ADR-0155: a project's Team tab: the leader running, a reviewer whose run ended, a developer on a machine that is offline, and a role
+// held by an agent this window does not show.
+const teamRun = (byte: number) => new Uint8Array(16).fill(byte);
+const teamHex = (byte: number) => runHex(teamRun(byte)) ?? '';
+const teamSample: TeamV = { projectId: 'auth', writer: '', version: '7', members: [
+  { identity: { node: 'laptop', agent: 'a1', firstRun: teamHex(1) }, role: 'leader', boundRun: teamHex(11) },
+  { identity: { node: 'laptop', agent: 'a2', firstRun: teamHex(2) }, role: 'reviewer' },
+  { identity: { node: 'build', agent: 'a3', firstRun: teamHex(3) }, role: 'developer', boundRun: teamHex(13) },
+  { identity: { node: 'build', agent: 'a9', firstRun: teamHex(9) }, role: 'communications' },
+] };
+const teamSource: TeamSource = {
+  teams: new Map([[teamKey('auth', ''), teamSample]]),
+  agents: [
+    chatAgent({ id: 'laptop/a1', firstRunId: teamHex(1), runId: teamRun(11), state: 'working' }),
+    chatAgent({ id: 'laptop/a2', name: 'codex · teal', kind: 'codex', accent: 'var(--agent-teal)', firstRunId: teamHex(2), runId: teamRun(12) }),
+    chatAgent({ id: 'build/a3', name: 'claude · violet', accent: 'var(--agent-violet)', machine: 'build', machineId: 'build', firstRunId: teamHex(3), runId: teamRun(13) }),
+  ],
+  online: new Set(['laptop']),
+  speaks: () => true,
+};
+const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
+
 export function PolishGallery() {
   return (
     <div data-polish className="grid grid-cols-1 gap-4">
@@ -160,6 +184,9 @@ export function PolishGallery() {
       </div>
       <div data-polish-pickup className="flex h-[26rem] max-w-4xl flex-col overflow-hidden rounded-l border border-line">
         <BoardPickupContext.Provider value={pickupApi}><BoardColumns board={pickupBoard} /></BoardPickupContext.Provider>
+      </div>
+      <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
+        <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
       </div>
       <div data-polish-usage className="max-w-sm rounded-l border border-line bg-surface-1 p-4">
         <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>

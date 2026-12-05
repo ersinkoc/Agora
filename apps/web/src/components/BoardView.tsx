@@ -16,6 +16,7 @@ import { BoardReview } from './BoardReview';
 import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
+import { ProjectTeam, useTeamTab } from './ProjectTeam';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
@@ -325,7 +326,7 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   );
 }
 
-const PROJECT_TABS = { tasks: 'projects-tab-tasks', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
+const PROJECT_TABS = { tasks: 'projects-tab-tasks', team: 'projects-tab-team', workspaces: 'projects-tab-workspaces', github: 'projects-tab-github', settings: 'projects-tab-settings' } as const;
 type ProjectTab = keyof typeof PROJECT_TABS;
 
 export function BoardView({ board, machines = board.folders.map(f => ({ id: f.nodeId, name: f.machine })), onClose, returnFocus, onNavigate }: {
@@ -341,7 +342,8 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
   const notices = useContext(BoardNoticesContext);
   const pickup = useContext(BoardPickupContext);
   const github = useContext(ProjectGitHubContext);
-  const tabs: ProjectTab[] = ['tasks', 'workspaces'];
+  const team = useTeamTab(board);
+  const tabs: ProjectTab[] = team ? ['tasks', 'team', 'workspaces'] : ['tasks', 'workspaces'];
   if (!board.writer && github) tabs.push('github');
   if (!board.writer && board.reviewEnabled && (notices || pickup)) tabs.push('settings');
   const [selected, setSelected] = useState<ProjectTab>('tasks');
@@ -397,6 +399,7 @@ export function BoardView({ board, machines = board.folders.map(f => ({ id: f.no
           {tabs.map(tab => <div key={tab} role="tabpanel" id={`${id}-${tab}-panel`} aria-labelledby={`${id}-${tab}-tab`} tabIndex={0} hidden={tab !== active}
             className={tab === active ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
             {tab === 'tasks' && <BoardColumns board={board} onNavigate={() => { navigated.current = true; onClose(); onNavigate?.(); }} />}
+            {tab === 'team' && tab === active && <ProjectTeam board={board} machines={machines} />}
             {tab === 'workspaces' && tab === active && <ProjectWorkspaces board={board} machines={machines} />}
             {tab === 'github' && tab === active && <ProjectGitHub projectId={board.projectId} showDrafts onInvestigated={() => {
               setSelected('tasks');

@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { AgentTileModel } from '../model';
+import type { BoardModel } from '../net/view';
+import { runHex, teamKey, teamRows, type TeamV } from '../net/team';
+import { ProjectTeam, TeamContext, useTeamTab, type TeamSource } from './ProjectTeam';
+
+const run = (byte: number) => new Uint8Array(16).fill(byte);
+const hex = (byte: number) => runHex(run(byte))!;
+const board: BoardModel = { projectId: 'p', project: 'proj', folders: [], tasks: [], leases: [] };
+const agent = (node: string, id: string, extra: Partial<AgentTileModel> = {}): AgentTileModel =>
+  ({ id: `${node}/${id}`, name: `${id} name`, accent: '#888', machine: `${node} host`, machineId: node, workspace: '', state: 'idle', preview: '', ...extra });
+const team: TeamV = { projectId: 'p', writer: '', version: '3', members: [
+  { identity: { node: 'm2', agent: 'agent-2', firstRun: hex(2) }, role: 'reviewer' },
+  { identity: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, role: 'leader', boundRun: hex(11) },
+  { identity: { node: 'm3', agent: 'agent-3', firstRun: hex(3) }, role: 'developer', boundRun: hex(13) },
+  { identity: { node: 'm1', agent: 'agent-4', firstRun: hex(4) }, role: 'communications' },
+] };
+
+describe('ADR-0155 Team rows', () => {
+  it('puts the leader first and says which role runs live, which does not, and which machine is offline', () => {
+    const agents = [
+      agent('m1', 'agent-1', { firstRunId: hex(1), runId: run(11) }),
+      agent('m2', 'agent-2', { firstRunId: hex(2), runId: run(12) }),
+      agent('m3', 'agent-3', { firstRunId: hex(3), runId: run(13) }),
+    ];
+    const rows = teamRows(team, agents, new Set(['m1', 'm2']));
+    expect(rows.map(r => [r.member.identity.agent, r.member.role, r.state, r.agent?.id])).toEqual([
+      ['agent-1', 'leader', 'live', 'm1/agent-1'],
+      ['agent-3', 'developer', 'offline', 'm3/agent-3'],
+      ['agent-2', 'reviewer', 'not-running', 'm2/agent-2'],
+      ['agent-4', 'communications', 'unseen', undefined],
+    ]);
+  });
+
+  it('never takes an agent of the same id with another first run for the member, and an ended run is not live', () => {
+    const rows = teamRows(team, [agent('m1', 'agent-1', { firstRunId: hex(9), runId: run(11) })], new Set(['m1']));
+    expect(rows[0]).toMatchObject({ state: 'unseen' });
+    const ended = teamRows(team, [agent('m1', 'agent-1', { firstRunId: hex(1), runId: run(11), closed: true })], new Set(['m1']));
+    expect(ended[0]).toMatchObject({ state: 'not-running' });
+    // A window without first runs knows a member only by the run the writer bound.
+    const member = teamRows(team, [agent('m1', 'agent-1', { runId: run(11) })], new Set(['m1']));
+    expect(member[0]).toMatchObject({ state: 'live' });
+  });
+});
+
+describe('ADR-0155 Team tab', () => {
+  const source = (extra: Partial<TeamSource> = {}): TeamSource => ({ teams: new Map([[teamKey('p', ''), team]]), agents: [agent('m1', 'agent-1', { firstRunId: hex(1) })], online: new Set(['m1']), speaks: (b) => !b.writer, ...extra });
+  function Probe({ b }: { b: Pick<BoardModel, 'writer'> }) { return <>{String(useTeamTab(b))}</>; }
+
+  it('is offered only where the board writer speaks team.v1', () => {
+    expect(renderToStaticMarkup(<Probe b={{}} />)).toBe('false');
+    expect(renderToStaticMarkup(<TeamContext.Provider value={source()}><Probe b={{}} /></TeamContext.Provider>)).toBe('true');
+    expect(renderToStaticMarkup(<TeamContext.Provider value={source()}><Probe b={{ writer: { id: 'm1', name: 'm1' } }} /></TeamContext.Provider>)).toBe('false');
+  });
+
+  it('shows the leader not running, the roles, and no words for the internals', () => {
+    const html = renderToStaticMarkup(<TeamContext.Provider value={source()}><ProjectTeam board={board} machines={[{ id: 'm2', name: 'beta' }]} /></TeamContext.Provider>);
+    expect(html).toContain('data-team-member="m1/agent-1" data-team-state="not-running"');
+    expect(html).toContain('Leader not running');
+    expect(html).toContain('agent-2 on beta');
+    expect(html).not.toMatch(/grant|binding|mesh/i);
+    const empty = renderToStaticMarkup(<TeamContext.Provider value={source({ teams: new Map() })}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>);
+    expect(empty).toContain('No leader yet');
+    const stale = renderToStaticMarkup(<TeamContext.Provider value={source({ teams: new Map([[teamKey('p', ''), { ...team, members: [], stale: true }]]) })}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>);
+    expect(stale).toContain('Reload the page');
+  });
+});

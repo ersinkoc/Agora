@@ -145,3 +145,20 @@ takes it.
 ![Task assignment details in the dark theme](screens/board-task-anchor-card-dark.png)
 ![The saved task conversation in the light theme](screens/board-task-anchor-chat-light.png)
 ![The saved task conversation in the dark theme](screens/board-task-anchor-chat-dark.png)
+
+### Team
+
+A project's dialog has a **Team** tab next to **Tasks** once the board's writer keeps a team (ADR-0155; the hub for a shared board,
+the machine of a local board). The leader is on top; below it, every agent with a role (Developer, Reviewer, Communications, Board
+keeper) with its machine. An agent whose role's run is live shows its own state; otherwise the row says **Not running** (**Leader
+not running** for the leader), **Offline** when its machine is not connected, or names the agent and machine when this window does
+not show it. A role is matched on the agent's first run, never on its name alone. **What this role does** lists each role's
+description. A role grants nothing. If the window misses a change to the team, the tab says so and asks for a reload rather than
+showing a guess. Choosing the leader and setting roles come next (t-2126).
+
+![The Team tab in the dark theme](screens/team-dark.png)
+![The Team tab in the light theme](screens/team-light.png)
+![The Team tab on a narrow screen, dark](screens/team-dark-narrow.png)
+![The Team tab on a narrow screen, light](screens/team-light-narrow.png)
+
+Captured from the gallery with `scripts/screenshots-team.mjs`.

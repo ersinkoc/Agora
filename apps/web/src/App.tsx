@@ -118,6 +118,8 @@ import { PluginsDialog, SafeModeNote } from './plugins/PluginsDialog';
 import { CatalogGallery } from './gallery/CatalogGallery';
 import { SAFE, safeAddress } from './plugins/safe';
 import { pluginStore } from './plugins/store';
+import { TeamContext, type TeamSource } from './components/ProjectTeam';
+import { TEAM_CAPABILITY } from './net/team';
 
 // ADR-0059: why the machine refused the chosen launch option, as a message id (its `policy` parameter, a stable value).
 function optionForbidden(e: unknown): string {
@@ -800,6 +802,18 @@ export function App() {
   } : undefined), [api, readPickupFor, boardList, agents, link]);
   const boardEditing = useMemo(() => api && link === 'live' && (role === 'owner' || role === 'member')
     ? boardEditApi(api.command, hubCapabilities, role) : undefined, [api, link, role, hubCapabilities]);
+  // ADR-0155: the Team tab, once the board's writer speaks `team.v1` (the hub for the shared board, its node for a local one).
+  const teamSource = useMemo<TeamSource | undefined>(() => {
+    if (!hub || !live || link !== 'live') return undefined;
+    const list = machines(live);
+    const online = new Set(list.filter((m) => m.online).map((m) => m.id));
+    return {
+      teams: live.teams, agents, online,
+      speaks: (board) => board.writer
+        ? !!list.find((m) => m.id === board.writer?.id && m.online)?.capabilities?.includes(TEAM_CAPABILITY)
+        : hubCapabilities.includes(TEAM_CAPABILITY),
+    };
+  }, [hub, live, link, agents, hubCapabilities]);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);
@@ -1158,6 +1172,7 @@ export function App() {
     <PublicNames.Provider value={publicNames}>
     <ChannelNotices.Provider value={noticeRowList}>
     <GiveContext.Provider value={giveApi}>
+    <TeamContext.Provider value={teamSource}>
       {/* The Start window is drawn by Home only: My machines goes to the window first, as the palette does, so it opens at once. */}
       {hash === '#/gallery' ? <Gallery /> : catalogTab ? <CatalogGallery tab={catalogTab} onTab={(k) => go(k === 'plugins' ? '#/catalog/plugins' : '#/catalog')} onBack={() => go('#/')} /> : settingsDemo ? <SettingsDemo section={hash.split('/')[3] || undefined} onBack={() => go('#/gallery')} /> : isMachinesHash(hash) ? <MachinesPage focus={machineOfHash(hash)} machines={live ? machines(live) : hub ? [] : demoUpdate() ? withDemoUpdates(demoMachines) : demoMachines} agents={agents} onBack={() => go('#/')} onForget={hub && ownsMachines(role) ? forgetMachines : undefined} workspaces={hub && changes && ownsMachines(role) ? workspaceActions : undefined} updates={(hub && changes && ownsMachines(role)) || (!hub && demoUpdate()) ? updateActions : undefined} heldGrants={hub && api ? heldGrants : undefined} revokeHeld={hub && changes ? revokeHeld : undefined}
         pairing={pairing.ui} onStart={hub && api && live && changes ? (node) => { toWindow(); openStart(node); } : undefined} onNewTerminal={hub && api && live && changes ? (node) => { toWindow(); openStart(node, true); } : undefined} /> : hash === '#/audit' && hub ? <AuditPage load={(who) => loadAudit(hub.token, who)} onBack={() => go('#/')} /> : isSettingsHash(hash) ? <DevicePage section={settingsSectionOf(hash)} device={device} onBack={() => go('#/')} onTheme={editTheme} onAddPasskey={hub && passkeysSupported() ? (password) => addPasskey(hub.token, undefined, password) : undefined} passkeyNeedsPassword={info.passwordRequired}
@@ -1208,6 +1223,7 @@ export function App() {
         agentName={knownKinds.get(shownSignIn.node)?.kinds.find((k) => k.kind === shownSignIn.kind)?.name}
         onSignIn={(m) => sendSignIn(shownSignIn, m)} terminal={api ? (id) => api.terminal(shownSignIn.node, id) : undefined}
         onLater={() => { if (signing) setSigning(undefined); else setSignInLater((l) => new Set(l).add(`${shownSignIn.node}/${shownSignIn.agentId}`)); }} />}
+    </TeamContext.Provider>
     </GiveContext.Provider>
     </ChannelNotices.Provider>
     </PublicNames.Provider>
