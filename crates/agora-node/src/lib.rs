@@ -18,6 +18,7 @@ pub mod approvals;
 pub mod cert_renew;
 pub mod chat;
 pub mod coalesce;
+pub mod codex_probe;
 pub mod control;
 pub mod control_token;
 pub mod credentials;

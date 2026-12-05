@@ -40,6 +40,10 @@ const LAUNCHES_FILE: &str = "launches.json";
 /// ADR-0122 Amendment B decision 6: the Codex plugin folders this node wrote, so its start removes only its own (another node of the
 /// same user may share the Codex home). A JSON list of paths, written whole each time.
 const CODEX_PLUGINS_FILE: &str = "codex-plugins.json";
+/// ADR-0122 Amendment B decision 5: what the probe found per Codex version (`codex --version`), so each is checked once.
+const CODEX_PROBES_FILE: &str = "codex-probes.json";
+/// The most Codex versions whose probe is kept (the oldest goes first).
+const CODEX_PROBES_MAX: usize = 32;
 
 /// This node's word on shared items (`policy`): `share.items = off` gives none; `share.mcp_commands`, when set, are the only
 /// programs a shared MCP server may run here.
@@ -289,6 +293,8 @@ pub struct SharedItems {
     codex_cache: Mutex<Option<PathBuf>>,
     /// Held while [`CODEX_PLUGINS_FILE`] is read and written again.
     codex_lock: Mutex<()>,
+    /// What the probe found per Codex version, in the order they were probed ([`CODEX_PROBES_FILE`], read at the first launch).
+    codex_probes: Mutex<Option<Vec<(String, bool)>>>,
 }
 
 /// What one launch id was given for: the agent, the item and its version, and the project and kind the agent runs in.
@@ -824,6 +830,7 @@ impl SharedItems {
             sandboxes: Mutex::new(crate::sandbox::Sandboxes::default()),
             codex_cache: Mutex::new(None),
             codex_lock: Mutex::new(()),
+            codex_probes: Mutex::new(None),
         };
         let kept: Vec<ShareItemSigned> = std::fs::read_dir(&me.dir)
             .into_iter()
@@ -1043,6 +1050,7 @@ impl SharedItems {
         project: &str,
         kind: &str,
         layout: agora_adapters::manifest::SkillsLayout,
+        loads: bool,
     ) -> Vec<(String, v1::SkillDef)> {
         self.rejudge();
         // F2422: what the launch gave is known even when it is nothing (a launch that asks for no server records no list before
@@ -1073,6 +1081,14 @@ impl SharedItems {
         if skills.is_empty() {
             self.remove_skills(agent);
             return skills;
+        }
+        // ADR-0122 Amendment B decision 5: a tool version whose probe failed gets none, and nothing is written for it.
+        if !loads {
+            self.remove_skills(agent);
+            for w in &words {
+                self.say_refused(w, "share.refused", "skills_not_loaded");
+            }
+            return Vec::new();
         }
         let written = match &dir {
             Some(dir) => self.write_own_skills(dir, layout, &skills),
@@ -1245,6 +1261,42 @@ impl SharedItems {
         if written.len() != before {
             let _ = self.set_codex_written(&written);
         }
+    }
+
+    /// ADR-0122 Amendment B decision 5: whether the Codex that `program` starts loads an agent's plugin through `flag` (the kind's
+    /// `[skills] flag`), probed once per version ([`crate::codex_probe`]) and kept. A program that says no version gives no skill.
+    pub fn codex_skills_load(&self, program: &str, flag: &[String]) -> bool {
+        let Some(version) = crate::codex_probe::version(program) else {
+            crate::log_line!(
+                "shared skills: Codex said no version; its agents get no shared skill"
+            );
+            return false;
+        };
+        let mut probes = self.codex_probes.lock().unwrap_or_else(|e| e.into_inner());
+        let known = probes.get_or_insert_with(|| {
+            std::fs::read_to_string(self.dir.join(CODEX_PROBES_FILE))
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or_default()
+        });
+        if let Some((_, ok)) = known.iter().find(|(v, _)| *v == version) {
+            return *ok;
+        }
+        let ok = crate::codex_probe::loads(program, flag, &self.dir.join("codex-probe"));
+        crate::log_line!(
+            "shared skills: {version} {} a plugin of the node's through its flag",
+            if ok { "loads" } else { "does not load only" }
+        );
+        known.push((version, ok));
+        if known.len() > CODEX_PROBES_MAX {
+            known.remove(0);
+        }
+        if let Ok(text) = serde_json::to_string(known) {
+            let _ = std::fs::create_dir_all(&self.dir);
+            let _ =
+                agora_platform::write_private(&self.dir.join(CODEX_PROBES_FILE), text.as_bytes());
+        }
+        ok
     }
 
     /// What `agent` was given at its launch (`AgentStarted.shared_items`); nothing for an agent started without shared items.
@@ -2797,7 +2849,9 @@ mod tests {
         s.take(word("review", Some(skill), 1, ShareScope::default()));
         // No Codex home known: no skill, said once, and nothing written anywhere.
         assert!(s.skills_dir_for("agent-1", codex).is_none());
-        assert!(s.skills_for("agent-1", "p", "codex", codex).is_empty());
+        assert!(s
+            .skills_for("agent-1", "p", "codex", codex, true)
+            .is_empty());
         assert!(s.take_events().iter().any(|e| matches!(
             e,
             Body::ShareItemRefused(r) if r.reason == "skill_not_written"
@@ -2817,7 +2871,17 @@ mod tests {
             ),
             Some(s.skills_dir("agent-1"))
         );
-        let given = s.skills_for("agent-1", "p", "codex", codex);
+        // A Codex version whose probe failed: no skill, said, and nothing written in its home.
+        assert!(s
+            .skills_for("agent-1", "p", "codex", codex, false)
+            .is_empty());
+        assert!(s.take_events().iter().any(|e| matches!(
+            e,
+            Body::ShareItemRefused(r) if r.reason == "skills_not_loaded"
+        )));
+        assert!(!plugin.exists());
+        assert!(s.codex_written().is_empty());
+        let given = s.skills_for("agent-1", "p", "codex", codex, true);
         assert_eq!(given.len(), 1);
         let version = skills_root_on_disk(&plugin, codex).expect("one version");
         assert!(version
@@ -2855,7 +2919,7 @@ mod tests {
 
         // The start's sweep: agent-2 is gone, agent-3 is still this node's, agent-4's folder is another node's.
         for a in ["agent-2", "agent-3"] {
-            assert_eq!(s.skills_for(a, "p", "codex", codex).len(), 1);
+            assert_eq!(s.skills_for(a, "p", "codex", codex, true).len(), 1);
         }
         let foreign = cache.join("shared-with-agents-agent-4");
         std::fs::create_dir_all(foreign.join("0123456789abcdef")).unwrap();
@@ -2906,7 +2970,7 @@ mod tests {
             1,
             ShareScope::default(),
         ));
-        assert_eq!(s.skills_for("agent-1", "p", "codex", codex).len(), 1);
+        assert_eq!(s.skills_for("agent-1", "p", "codex", codex, true).len(), 1);
         let plugin = s.skills_dir_for("agent-1", codex).unwrap();
         let version = skills_root_on_disk(&plugin, codex).unwrap();
         let lock = |mode| {
@@ -2951,7 +3015,7 @@ mod tests {
         for n in ["a", "b"] {
             s.take(word(n, Some(skill(n)), 1, ShareScope::default()));
         }
-        assert_eq!(s.skills_for("agent-1", "p", "codex", codex).len(), 2);
+        assert_eq!(s.skills_for("agent-1", "p", "codex", codex, true).len(), 2);
         let plugin = s.skills_dir_for("agent-1", codex).unwrap();
         let names = |p: &Path| -> Vec<String> {
             let root = skills_root_on_disk(p, codex).expect("one version");
@@ -3043,7 +3107,7 @@ mod tests {
         let servers = s.servers_for("agent-1", "p", "claude-code", Path::new("/run/m/a.sock"));
         let dir = s.skills_dir("agent-1");
         std::fs::create_dir_all(dir.join("stale")).unwrap();
-        let skills = s.skills_for("agent-1", "p", "claude-code", layout);
+        let skills = s.skills_for("agent-1", "p", "claude-code", layout, true);
         assert_eq!(servers.len(), 1);
         assert_eq!(
             skills.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
@@ -3065,7 +3129,7 @@ mod tests {
             .collect();
         said.sort();
         assert_eq!(said, ["bare:skill_header", "tools:skill_header"]);
-        s.skills_for("agent-1", "p", "claude-code", layout);
+        s.skills_for("agent-1", "p", "claude-code", layout, true);
         assert!(s.take_events().is_empty(), "said once");
 
         assert!(!dir.join("stale").exists(), "what was there is replaced");
@@ -3104,7 +3168,7 @@ mod tests {
         let s = open(&d, SharePolicy::default());
         let layout = agora_adapters::manifest::SkillsLayout::SkillsFolder;
         assert!(s
-            .skills_for("agent-1", "p", "opencode-acp", layout)
+            .skills_for("agent-1", "p", "opencode-acp", layout, true)
             .is_empty());
         let recorded = s.given.lock().unwrap().get("agent-1").cloned();
         let review = ShareItem {
@@ -3143,7 +3207,7 @@ mod tests {
         assert_eq!(recorded, Some(Vec::new()));
         assert!(s.given("agent-1").is_empty());
         // Control: a launch now gives it.
-        let given = s.skills_for("agent-1", "p", "opencode-acp", layout);
+        let given = s.skills_for("agent-1", "p", "opencode-acp", layout, true);
         assert_eq!(given.len(), 1);
         assert!(dir.join("skills/review/SKILL.md").is_file());
         let _ = std::fs::remove_dir_all(&d);
@@ -3206,7 +3270,7 @@ mod tests {
                 ShareScope::default(),
             ));
         }
-        let skills = s.skills_for("agent-1", "p", "opencode-acp", layout);
+        let skills = s.skills_for("agent-1", "p", "opencode-acp", layout, true);
         let mut got: Vec<&str> = skills.iter().map(|(n, _)| n.as_str()).collect();
         got.sort();
         assert_eq!(got, ["review", "style"]);
@@ -3343,6 +3407,7 @@ mod tests {
             "p",
             "claude-code",
             agora_adapters::manifest::SkillsLayout::ClaudePlugin,
+            true,
         );
         assert!(got.is_empty());
         assert!(s.given("agent-1").is_empty());
@@ -3973,7 +4038,11 @@ mod tests {
             agora_adapters::inject::shared_json(&servers),
         )
         .unwrap();
-        assert_eq!(s.skills_for("agent-1", "p", "claude-code", layout).len(), 2);
+        assert_eq!(
+            s.skills_for("agent-1", "p", "claude-code", layout, true)
+                .len(),
+            2
+        );
         let names = |s: &SharedItems| {
             let mut n: Vec<String> = s.given("agent-1").into_iter().map(|i| i.name).collect();
             n.sort();
@@ -4011,7 +4080,11 @@ mod tests {
         s.take(word("lint", Some(skill("lint")), 2, ShareScope::default()));
         s.take(word("tidy", Some(skill("tidy")), 2, ShareScope::default()));
         s.restore_given("agent-2", Vec::new());
-        assert_eq!(s.skills_for("agent-2", "p", "claude-code", layout).len(), 3);
+        assert_eq!(
+            s.skills_for("agent-2", "p", "claude-code", layout, true)
+                .len(),
+            3
+        );
         let p2 = s.skills_dir("agent-2");
         std::fs::remove_dir_all(p2.join("skills/lint")).unwrap();
         std::fs::write(p2.join("skills/lint"), "x").unwrap();
@@ -4083,7 +4156,11 @@ mod tests {
             agora_adapters::inject::shared_json(&servers),
         )
         .unwrap();
-        assert_eq!(s.skills_for("agent-1", "p", "claude-code", layout).len(), 2);
+        assert_eq!(
+            s.skills_for("agent-1", "p", "claude-code", layout, true)
+                .len(),
+            2
+        );
         // As after a node restart that took the run up with no ledger entry: nothing is known of its start.
         s.forget_given("agent-1");
 

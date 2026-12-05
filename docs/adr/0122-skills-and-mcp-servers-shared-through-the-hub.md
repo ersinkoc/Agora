@@ -299,7 +299,19 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   whose own environment points Codex elsewhere would not see it; `codex.toml` sets no `CODEX_HOME` and names no `[accounts]
   config_dir_env`, and whoever adds either must make `SharedItems::skills_dir_for` use that agent's home. Tests: `shared_items.rs`
   `a_codex_agents_skills_live_in_its_own_plugin_in_the_codex_home_until_it_ends`, `a_codex_plugin_is_pruned_before_a_restart`,
-  `the_codex_home_is_codex_home_or_the_users_dot_codex`. Next: the probe per version; `codex.toml`; then decision 7 (schema).
+  `the_codex_home_is_codex_home_or_the_users_dot_codex`.
+- Slice 3 (t-2316, inert): the probe per version (`agora_node::codex_probe`). At a fresh launch of a kind with this layout, the node
+  asks its program `--version` and, the first time it sees that version, starts it as `<program> <flag> app-server` and again without
+  the flag, each in a scratch Codex home under its data folder holding only a test plugin (`shared-with-agents-probe`), with nothing of
+  its environment but `PATH` (and what Windows needs to start a program): `initialize`, `initialized`, then `skills/list`. The version
+  loads skills only when the plugin's skill is listed with the flag, under the plugin's name and id, and not without it (a Codex that
+  loaded every cached plugin would give an agent's skills to the person's other sessions). The result is kept per version
+  (`shared-items/codex-probes.json`, the last 32). A version that fails, or a program that says no version in 10 s, gives no skill
+  and writes nothing in the Codex home, said once per item as `share.refused` with reason `skills_not_loaded`. Checked on macOS
+  against codex-cli 0.174.0 with the probe's own environment (listed with the flag, nothing without it). Tests:
+  `crates/agora-node/tests/codex_probe.rs` against `agora-fake-agent`'s `--version` and `app-server` (also one that lists every
+  cached plugin, and one that lists none), `shared_items.rs` for a version whose probe failed. Next: `codex.toml` and the words for
+  `skill_policy_file` and `skills_not_loaded`; then decision 7 (schema).
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's

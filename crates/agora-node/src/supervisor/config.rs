@@ -1428,6 +1428,34 @@ impl Supervisor {
         self.shared_hook = Some(hook);
     }
 
+    /// ADR-0122 Amendment B decision 5: how a Codex version is probed before its agents get skills from its plugin cache.
+    pub fn set_skills_probe(&mut self, probe: SkillsProbe) {
+        self.skills_probe = Some(probe);
+    }
+
+    /// ADR-0122 step 5: what a fresh launch of `kind` asks for its skills: how its kind takes them, and whether its tool's version loads
+    /// them so. Only Codex's plugin cache is probed (its version, once); every other layout was checked when its manifest was written.
+    pub(super) fn skills_ask(&self, kind: &str) -> Option<SkillsAsk> {
+        let manifest = &self.kinds.get(kind)?.manifest;
+        let sk = manifest.skills.as_ref()?;
+        let loads = match sk.layout {
+            agora_adapters::manifest::SkillsLayout::CodexPluginCache => {
+                let program = manifest.process.launch.first();
+                let flag =
+                    agora_adapters::inject::plugin_args(sk, &crate::codex_probe::plugin_id());
+                match (program, flag, &self.skills_probe) {
+                    (Some(program), Ok(flag), Some(probe)) => probe(program, &flag),
+                    _ => false,
+                }
+            }
+            _ => true,
+        };
+        Some(SkillsAsk {
+            layout: sk.layout,
+            loads,
+        })
+    }
+
     /// ADR-0133 decision 2: where an agent's kept shared servers and skills are, for a restart after a take-up (`KeptSharedHook`).
     pub fn set_kept_shared_hook(&mut self, hook: KeptSharedHook) {
         self.kept_shared_hook = Some(hook);
@@ -1491,7 +1519,8 @@ impl Supervisor {
         sk.env.as_ref()?;
         let dir = match launch {
             SharedLaunch::Fresh => {
-                let given = self.shared_hook.as_ref()?(id, project, kind, false, Some(sk.layout))?;
+                let given =
+                    self.shared_hook.as_ref()?(id, project, kind, false, self.skills_ask(kind))?;
                 if given.skills.is_empty() {
                     return None;
                 }

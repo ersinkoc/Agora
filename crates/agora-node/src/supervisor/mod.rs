@@ -140,16 +140,20 @@ pub type RestartSharedHook =
     Box<dyn Fn(&AgentId, &str, &str, Option<agora_adapters::manifest::SkillsLayout>) + Send>;
 
 /// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
-pub type SharedHook = Box<
-    dyn Fn(
-            &AgentId,
-            &str,
-            &str,
-            bool,
-            Option<agora_adapters::manifest::SkillsLayout>,
-        ) -> Option<SharedGiven>
-        + Send,
->;
+pub type SharedHook =
+    Box<dyn Fn(&AgentId, &str, &str, bool, Option<SkillsAsk>) -> Option<SharedGiven> + Send>;
+
+/// ADR-0122 step 5: how a launching agent's kind takes skills, and whether its tool's version loads them that way (ADR-0122 Amendment
+/// B decision 5: a Codex version whose probe failed gets none, said `skills_not_loaded`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SkillsAsk {
+    pub layout: agora_adapters::manifest::SkillsLayout,
+    pub loads: bool,
+}
+
+/// ADR-0122 Amendment B decision 5: whether the program a kind starts (`[process] launch[0]`) loads a plugin through `flag` (its
+/// `[skills] flag` for the probe's plugin id), probed once per version (`SharedItems::codex_skills_load`).
+pub type SkillsProbe = Box<dyn Fn(&str, &[String]) -> bool + Send>;
 
 /// Undoes the launch hook for an agent whose start then failed (its mesh endpoint would otherwise stay registered).
 pub type AbortHook = Box<dyn Fn(&AgentId) + Send>;
@@ -1566,6 +1570,8 @@ pub struct Supervisor {
     sign_in_terminals: BTreeMap<AgentId, TerminalHandle>,
     hook: Option<LaunchHook>,
     shared_hook: Option<SharedHook>,
+    /// ADR-0122 Amendment B decision 5: the probe of a Codex version; without it no such kind gets a skill.
+    skills_probe: Option<SkillsProbe>,
     abort_hook: Option<AbortHook>,
     run_hook: Option<RunHook>,
     /// ADR-0047: reached only per agent ([`crate::sandbox::Sandboxes::for_agent`]): an agent's level depends on its project and kind.
@@ -1642,6 +1648,7 @@ impl Supervisor {
         agora_platform::prepare_own_scopes();
         Self {
             shared_hook: None,
+            skills_probe: None,
             cfg,
             kinds: BTreeMap::new(),
             agents: BTreeMap::new(),

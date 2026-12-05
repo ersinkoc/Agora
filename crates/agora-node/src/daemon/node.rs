@@ -513,9 +513,9 @@ impl Node {
                     } else {
                         Vec::new()
                     };
-                    let layout = skills;
-                    let given_skills = match layout {
-                        Some(layout) => for_hook.skills_for(agent, project, kind, layout),
+                    let layout = skills.map(|s| s.layout);
+                    let given_skills = match skills {
+                        Some(s) => for_hook.skills_for(agent, project, kind, s.layout, s.loads),
                         None => Vec::new(),
                     };
                     Some(crate::supervisor::SharedGiven {
@@ -526,6 +526,14 @@ impl Node {
                             .unwrap_or_else(|| for_hook.skills_dir(agent)),
                         skills: given_skills,
                     })
+                }));
+            // ADR-0122 Amendment B decision 5: a Codex version is probed once before its agents get skills from its plugin cache.
+            let for_probe = Arc::clone(&shared);
+            supervisor
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_skills_probe(Box::new(move |program, flag| {
+                    for_probe.codex_skills_load(program, flag)
                 }));
             // ADR-0133 decision 2: a restart of an agent taken up from the holder is pointed at the servers' file and skills kept for
             // it, whose launch ids `recover` brought back, instead of being given new ones.

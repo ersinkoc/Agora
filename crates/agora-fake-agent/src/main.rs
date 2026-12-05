@@ -10,6 +10,15 @@ mod preview_input;
 fn main() -> ExitCode {
     // ADR-0158: `--relay` / `--relay-config` carry a test's connections to this agent's mesh socket from inside its tree.
     agora_fake_agent::relay::start(&std::env::args().collect::<Vec<_>>());
+    // ADR-0122 Amendment B decision 5: `--version` and `... app-server`, as the node's Codex probe asks them.
+    let rest: Vec<String> = std::env::args().skip(1).collect();
+    if agora_fake_agent::codex_app_server::asked(&rest) {
+        let program = std::env::args().next().unwrap_or_default();
+        return match agora_fake_agent::codex_app_server::run(&program, &rest) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::from(1),
+        };
+    }
     if std::env::args().nth(1).as_deref() == Some("--preview-input") {
         return match preview_input::run(std::env::args_os().skip(2)) {
             Ok(()) => ExitCode::SUCCESS,

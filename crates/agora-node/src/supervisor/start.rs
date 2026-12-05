@@ -713,7 +713,7 @@ impl Supervisor {
                     if let Some(given) = self
                         .shared_hook
                         .as_ref()
-                        .and_then(|h| h(id, project, kind, false, Some(sk.layout)))
+                        .and_then(|h| h(id, project, kind, false, self.skills_ask(kind)))
                     {
                         if !given.skills.is_empty() {
                             argv.extend(
@@ -785,15 +785,11 @@ impl Supervisor {
         let takes_servers = !spec.shared_flag.is_empty() || !spec.server_flag.is_empty();
         let mut servers = Vec::new();
         if fresh_shared && (takes_servers || skills_spec.is_some()) {
-            if let Some(given) = self.shared_hook.as_ref().and_then(|h| {
-                h(
-                    id,
-                    project,
-                    kind,
-                    takes_servers,
-                    skills_spec.as_ref().map(|sk| sk.layout),
-                )
-            }) {
+            if let Some(given) = self
+                .shared_hook
+                .as_ref()
+                .and_then(|h| h(id, project, kind, takes_servers, self.skills_ask(kind)))
+            {
                 if !given.servers.is_empty() {
                     let file = given.servers_file;
                     if let Some(dir) = file.parent() {

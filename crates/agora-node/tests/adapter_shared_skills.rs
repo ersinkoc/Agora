@@ -153,7 +153,11 @@ impl Rig {
         let (data, for_given) = (self.data(), Arc::clone(calls));
         sup.set_shared_hook(Box::new(move |id, _, _, servers, layout| {
             assert!(!servers, "an adapter kind takes no shared server");
-            assert_eq!(layout, Some(SkillsLayout::SkillsFolder));
+            assert_eq!(layout.map(|s| s.layout), Some(SkillsLayout::SkillsFolder));
+            assert!(
+                layout.is_some_and(|s| s.loads),
+                "only Codex's plugin cache is probed"
+            );
             let n = for_given.given.fetch_add(1, Ordering::SeqCst) + 1;
             let dir = Self::skills_dir(&data, id);
             let skills = if give {
