@@ -1307,6 +1307,8 @@ cli-workspaces-clean-dry-summary = { $removed } would be removed, { $kept } woul
 
 cli-hub-task-parent-notices-enabled = Parent agents will receive task acceptance notices for the shared board of { $project }.
 cli-hub-task-review-enabled = Review will be used for the shared board of { $project }.
+# t-2417: a folder identity names a board kept on one machine, whose Review is set in that machine's node policy, not on the hub.
+cli-hub-task-review-local-board = { $project } is a board kept on one machine, so the hub's Review setting does not apply to it. Turn Review on for it in that machine's node policy: board.local_review = { $project }
 
 cli-alternates-node-required = Could not list agents on the local node. Start the node and try again.
 cli-alternates-invalid = This checkout does not have supported direct local Git alternates.

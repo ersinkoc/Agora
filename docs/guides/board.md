@@ -49,6 +49,7 @@ window: **Projects** > the project > **Workspaces** > **Project identity**. Copy
 If you cannot read it there, ask an agent working in that project to call `workspace_status` and give you its `project` value.
 The start window shows **Project identity** only for folders with a shared project identity, so it is not the general lookup.
 The command says `Review will be used for the shared board of ...`, and that board gains the **Review** column.
+A value that starts with `folder:` names a board kept on one machine: the command refuses it and gives the policy line to use instead.
 
 A board kept on one machine can use Review too. With local Review enabled, its reports already wait in **Review**; its header
 names the machine that keeps it. The machine's owner enables this in its node policy ([local Review setup](../manual/mesh.md)),

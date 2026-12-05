@@ -2068,3 +2068,50 @@ fn hub_audit_verify_checks_the_chain_and_a_head_seen_before() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// t-2417: `agora hub task-review enable` refuses a folder identity: that board is kept on one machine and its Review is set in that
+/// machine's node policy, so the hub's setting would say "enabled" and change nothing. It points to the policy line and leaves the hub's
+/// folder alone; a project id that can be shared is still accepted.
+#[test]
+fn hub_task_review_enable_refuses_a_board_kept_on_one_machine() {
+    let root = std::env::temp_dir().join(format!("agora-taskreview-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let hub = root.join("hub");
+    std::fs::create_dir_all(&hub).unwrap();
+    let run = |project: &str| {
+        let out = Command::new(AGORA)
+            .args(["hub", "task-review", "enable", project, "--hub-dir"])
+            .arg(&hub)
+            .env("AGORA_HOME", root.join("home"))
+            .env("AGORA_LANG", "en")
+            .output()
+            .unwrap();
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let folder = "folder:white:C:\\work\\proj";
+    let (code, out, err) = run(folder);
+    assert_eq!(code, Some(1), "{out}{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains("is a board kept on one machine")
+            && err.contains(&format!("board.local_review = {folder}")),
+        "{err}"
+    );
+    assert!(
+        !hub.join("hub.db").exists(),
+        "nothing written for a refusal"
+    );
+    let (code, out, err) = run("id:0123abcd-0123-4567-89ab-0123456789ab");
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(
+        out.contains(
+            "Review will be used for the shared board of id:0123abcd-0123-4567-89ab-0123456789ab"
+        ),
+        "{out}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

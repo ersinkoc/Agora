@@ -1079,6 +1079,15 @@ pub fn hub_task_review(say: &Say, o: &Opts) -> ExitCode {
         return ExitCode::from(2);
     }
     let project = agora_core::fold_project_id(project);
+    // t-2417: a folder identity names a board kept on one machine, whose Review is that machine's node policy
+    // (`board.local_review`); the hub's setting would say "enabled" and change nothing.
+    if op == "enable" && project.starts_with("folder:") {
+        say.err(
+            key!("cli-hub-task-review-local-board"),
+            &[("project", project.as_ref().into())],
+        );
+        return ExitCode::from(1);
+    }
     let dir = hub_dir(o);
     let result = private_hub_dir(&dir)
         .map_err(|e| e.to_string())

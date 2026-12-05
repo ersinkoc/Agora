@@ -1285,6 +1285,8 @@ cli-workspaces-clean-dry-summary = { $removed } silinecekti, { $kept } bırakıl
 
 cli-hub-task-parent-notices-enabled = { $project } ortak panosunda üst ajanlara görev kabul bildirimi gönderilecek.
 cli-hub-task-review-enabled = { $project } projesinin ortak panosunda İnceleme kullanılacak.
+# t-2417: tek makinede tutulan bir pano; İnceleme o makinenin düğüm ilkesinde açılır.
+cli-hub-task-review-local-board = { $project } tek makinede tutulan bir pano, bu yüzden hub'ın İnceleme ayarı ona uygulanmaz. İncelemeyi o makinenin düğüm ilkesinde açın: board.local_review = { $project }
 
 cli-alternates-node-required = Yerel düğümdeki ajanlar listelenemedi. Düğümü başlatıp yeniden deneyin.
 cli-alternates-invalid = Bu çalışma kopyasında desteklenen doğrudan yerel Git nesne depoları yok.
