@@ -85,7 +85,12 @@ impl Rig {
         std::fs::create_dir_all(root.join("data")).expect("data");
         let folder = root.join("work");
         std::fs::create_dir_all(&folder).expect("work");
-        let mut command = vec![fake_agent(), "--adapter".to_string()];
+        // ADR-0158 step 2: `--relay-session` carries the test's mesh connections from inside the adapter's tree (`mesh_call`).
+        let mut command = vec![
+            fake_agent(),
+            "--adapter".to_string(),
+            "--relay-session".to_string(),
+        ];
         command.extend(args.iter().map(|a| (*a).to_string()));
         let command = serde_json::to_string(&command).expect("cmd");
         std::fs::write(
@@ -449,11 +454,25 @@ fn stopping_a_held_adapter_ends_its_process_and_the_holder() {
     }
 }
 
+/// ADR-0158 step 2: the fake adapter's relay socket for the agent's mesh socket `socket` (`--relay-session`, the same file name in `r`
+/// beside the socket's folder). Only the adapter's own tree speaks on the agent's socket, so the test speaks through it; the relay
+/// lives as long as the adapter's process and opens a new connection to `socket` for each of the test's, so a connection through it
+/// is closed with nothing served when nothing serves `socket`.
+fn relay(socket: &Path) -> PathBuf {
+    let name = socket.file_name().expect("socket name");
+    socket
+        .parent()
+        .and_then(Path::parent)
+        .expect("socket folder")
+        .join("r")
+        .join(name)
+}
+
 /// One MCP conversation on an agent's mesh socket: `initialize`, then `tools/call` of `tool` with `arguments`; the tool's answer, or
 /// `None` when nothing serves the socket.
 fn mesh_call(socket: &Path, tool: &str, arguments: serde_json::Value) -> Option<serde_json::Value> {
     use std::io::{BufRead, Write};
-    let stream = agora_platform::local_connect(socket).ok()?;
+    let stream = agora_platform::local_connect(&relay(socket)).ok()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .ok()?;
@@ -643,7 +662,7 @@ fn a_node_starts_without_the_inboxes_of_runs_it_does_not_take_up() {
 /// serves the socket.
 fn mesh_status(socket: &Path) -> Option<serde_json::Value> {
     use std::io::{BufRead, Write};
-    let stream = agora_platform::local_connect(socket).ok()?;
+    let stream = agora_platform::local_connect(&relay(socket)).ok()?;
     stream
         .set_read_timeout(Some(Duration::from_secs(10)))
         .ok()?;

@@ -567,10 +567,11 @@ pub trait StateReports: Send + Sync {
     }
 
     /// ADR-0158: whether the process `peer` (the one that connected, `None` when it cannot be read) may speak as `agent` on its
-    /// socket: the agent's own process or one below it, by the rule of the reports (T80). An agent with no process root here (an
-    /// adapter or ACP agent, or an endpoint the supervisor does not hold) admits any. `None` while the supervisor is busy, and for a terminal agent with no terminal just
-    /// now (between runs, before a take-up attaches it): the connection asks again until it can be judged or its endpoint stops. `None` while the supervisor is busy: the connection asks again, never waits on it
-    /// (a launch holds it while the agent's bridge connects). A taker that knows no processes admits every peer.
+    /// socket: the agent's own process (a terminal agent's terminal process, an adapter or ACP agent's adapter process) or one below
+    /// it, by the rule of the reports (T80). An endpoint for an agent the supervisor does not hold admits any. `None` for an agent
+    /// whose process is not there just now (a terminal between runs, an adapter waiting for a restart, a kept agent before its
+    /// take-up), and while the supervisor is busy (a launch holds it while the agent's bridge connects): the connection asks again,
+    /// never waits on it, until it can be judged or its endpoint stops. A taker that knows no processes admits every peer.
     fn admits(&self, _agent: &AgentId, _peer: Option<u32>) -> Option<bool> {
         Some(true)
     }

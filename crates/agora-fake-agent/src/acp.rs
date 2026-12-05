@@ -31,6 +31,9 @@
 //! `extended`), and sends `available_commands_update` after the session opened. `session/set_config_option` takes a configId and
 //! a value from those and answers with the full list.
 //!
+//! With `--relay-session` it carries a test's connections to the mesh socket among the `mcpServers` of its session
+//! (`relay::start_for_session`; ADR-0158 step 2).
+//!
 //! With `--load-session` the agent says `loadSession: true`, remembers what it said in `acp-history.txt` in its folder (one line per
 //! echoed answer), and answers `session/load` by first replaying each of those lines as an `agent_message_chunk` of the loaded session,
 //! as ACP agents replay a conversation they load (ADR-0104 C1, review of #1103).
@@ -379,6 +382,10 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
             }
             "session/new" => {
                 servers = params.get("mcpServers").cloned().unwrap_or(Value::Null);
+                // ADR-0158 step 2: a test's connections to the agent's mesh socket, carried from inside the bridge's tree.
+                if std::env::args().any(|a| a == "--relay-session") {
+                    crate::relay::start_for_session(&servers);
+                }
                 let mut modes = vec![
                     json!({"id": "build", "name": "Build"}),
                     json!({"id": "plan", "name": "Plan", "description": "No edits"}),
@@ -438,6 +445,10 @@ pub fn run<R: BufRead, W: Write>(input: R, out: &mut W) -> io::Result<()> {
                     .unwrap_or("acp-s1")
                     .to_string();
                 servers = params.get("mcpServers").cloned().unwrap_or(Value::Null);
+                // ADR-0158 step 2: a test's connections to the agent's mesh socket, carried from inside the bridge's tree.
+                if std::env::args().any(|a| a == "--relay-session") {
+                    crate::relay::start_for_session(&servers);
+                }
                 let history = std::fs::read_to_string("acp-history.txt").unwrap_or_default();
                 for line in history.lines() {
                     update(

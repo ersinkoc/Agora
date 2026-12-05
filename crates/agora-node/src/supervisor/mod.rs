@@ -35,6 +35,7 @@ mod helpers;
 mod launch;
 mod lifecycle;
 mod report;
+pub use report::MeshRoot;
 mod sign_in;
 pub use sign_in::{sign_in_terminal_id, SignInRun};
 mod start;

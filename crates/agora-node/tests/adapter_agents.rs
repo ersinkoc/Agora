@@ -445,6 +445,32 @@ fn a_crashing_adapter_ends_its_agent_as_unknown_without_taking_the_node_down() {
     assert!(s.adapter_prompt(&id, "again", false).is_err());
 }
 
+/// ADR-0158 step 2: an adapter agent's mesh connections are judged by its adapter process while it runs (the same process the session
+/// ledger names), are not judged while it has none (after a crash, before any restart; after a stop), and an id the supervisor does
+/// not hold admits any.
+#[test]
+fn an_adapter_agent_is_rooted_at_its_adapter_process_while_it_runs() {
+    use agora_node::supervisor::MeshRoot;
+    let e = env("mesh-root");
+    let mut s = supervisor();
+    let id = start(&mut s, &e, "adp-root");
+    until(&mut s, state_is(AgentState::Idle));
+    let pid = s
+        .agent_pids()
+        .into_iter()
+        .find_map(|(a, p)| (a == id).then_some(p))
+        .expect("the adapter's process");
+    assert_eq!(s.mesh_root(&id), MeshRoot::Process(pid));
+    assert_eq!(s.mesh_root(&AgentId::new("agent-none")), MeshRoot::Any);
+    let _ = s.adapter_prompt(&id, "crash", false);
+    until(&mut s, |e| {
+        matches!(e, SupervisorEvent::AdapterCrashed { .. })
+    });
+    assert_eq!(s.mesh_root(&id), MeshRoot::NotNow, "ended: not judged");
+    s.stop(&id).unwrap();
+    assert_eq!(s.mesh_root(&id), MeshRoot::NotNow, "stopped: not judged");
+}
+
 #[test]
 fn stopping_an_adapter_agent_ends_its_session() {
     let e = env("stop");

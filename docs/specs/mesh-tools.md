@@ -280,11 +280,12 @@ conversation above, backed by a node-local broker, so agents on one machine coor
 Whatever connects to a socket is that agent as far as the broker is concerned, so the socket path is only given to that
 agent's process, and only the agent's own process, or a process below it, speaks as that agent on its socket (ADR-0158): before
 a connection's first line is served the node reads the connecting process from the socket and requires it to be the agent's
-terminal process or below it within 64 parents, as for its state reports (T80). Any other process, and one whose credentials
-cannot be read, gets one JSON-RPC error `-32001` with no `id` whose `data` is `{ "code": "mesh.outside_agent" }`, and the
-connection is closed with nothing it sent served. An adapter or ACP agent has no process root here and is not checked yet; a
-connection to a terminal agent whose terminal is not there just now (between runs, or a kept agent before the node takes it up)
-waits unserved and is judged once the agent runs again, or ends with its endpoint. One agent's socket holds at most 32 connections at
+own process or below it within 64 parents, as for its state reports (T80): a terminal agent's terminal process, or an adapter or
+ACP agent's adapter process (the adapter program or `agora acp-bridge` the node started, whose agent starts the agent's MCP servers
+below it). Any other process, and one whose credentials cannot be read, gets one JSON-RPC error `-32001` with no `id` whose `data`
+is `{ "code": "mesh.outside_agent" }`, and the connection is closed with nothing it sent served. A connection to an agent whose
+process is not there just now (a terminal between runs, an adapter that ended and waits for a restart, or a kept agent before the
+node takes it up) waits unserved and is judged once the agent runs again, or ends with its endpoint. One agent's socket holds at most 32 connections at
 once (served, idle or waiting); one more is closed at once with nothing sent, and a bridge retries it as after any drop. `agora mesh stdio --socket PATH` is what an agent's MCP client runs as its server: it carries stdin/stdout to
 that socket. The bridge survives its connection ending (ADR-0075 decision 6; the node re-executing or restarting leaves the
 socket path the same): it answers each request in flight (except one the client cancelled with `notifications/cancelled`, which gets no answer), and each request that arrives while it has no connection, at once with a

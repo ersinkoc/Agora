@@ -755,11 +755,6 @@ pub(super) fn session_report(agent: &Agent) -> Option<SupervisorEvent> {
 }
 
 impl Supervisor {
-    /// ADR-0158: whether this supervisor holds an agent of this id (running or not); a mesh endpoint registered by itself has none.
-    pub fn holds_agent(&self, id: &AgentId) -> bool {
-        self.agents.contains_key(id)
-    }
-
     /// t-2555: whether the agent's input box, as its kind's `input_box` rule reads it from the live bottom of its terminal (never the
     /// viewport), passes `test`; `None` for an agent with no terminal or a kind without that rule, or a box the rule does not find. One
     /// look under the terminal's lock, the rule matched after it is let go; called once per skipped notice, never on each look of a rule.

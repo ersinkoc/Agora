@@ -880,7 +880,6 @@ fn a_person_typing_into_an_agent_ends_its_inbox_wait() {
 #[test]
 fn only_the_agents_own_processes_speak_on_its_mesh_socket() {
     use agora_core::AgentId;
-    use std::io::{BufRead, Write};
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
@@ -892,7 +891,16 @@ fn only_the_agents_own_processes_speak_on_its_mesh_socket() {
     // Served from inside the agent's tree first, so the agent is surely running and registered.
     let mut own = Mcp::connect(&relay(&socket));
     assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
-    let mut outsider = agora_platform::local_connect(&socket).unwrap();
+    refused_outside(&socket);
+    // The agent's own connection is untouched.
+    assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
+}
+
+/// ADR-0158: a connection this test process (outside every agent's tree) makes to `socket` gets one `mesh.outside_agent` error with
+/// no id and is closed, with nothing it sent served.
+fn refused_outside(socket: &Path) {
+    use std::io::{BufRead, Write};
+    let mut outsider = agora_platform::local_connect(socket).unwrap();
     let reader = outsider.try_clone().unwrap();
     reader
         .set_read_timeout(Some(Duration::from_secs(10)))
@@ -917,7 +925,30 @@ fn only_the_agents_own_processes_speak_on_its_mesh_socket() {
         0,
         "closed: {line}"
     );
-    // The agent's own connection is untouched.
+}
+
+/// ADR-0158 step 2: an adapter agent is rooted at its adapter process. On a real node this test process is refused on the agent's
+/// mesh socket, while the adapter's own connection (its `--relay-session`, carried from inside its tree) is served on the same socket.
+#[test]
+fn only_an_adapter_agents_own_processes_speak_on_its_mesh_socket() {
+    use agora_core::AgentId;
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let e = env("outside-adapter");
+    add_manifest(
+        &e,
+        "ad.toml",
+        &format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--relay-session\"]\n", fake_adapter_path()),
+    );
+    let n = node(&e, NodeLimits::default());
+    let mut c = Client::connect(n.socket().unwrap()).unwrap();
+    let a = started(ok(c.call(start_cmd("adapted")))).agent_id;
+    let socket = n.mesh.socket_path(&AgentId::new(&a));
+    // Served from inside the adapter's tree first, so the agent is surely running and registered.
+    let mut own = Mcp::connect(&relay(&socket));
+    assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
+    refused_outside(&socket);
     assert!(own.rpc("ping", serde_json::json!({}))["result"].is_object());
 }
 

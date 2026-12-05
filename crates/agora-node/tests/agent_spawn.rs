@@ -90,7 +90,7 @@ impl Env {
         // A structured agent: the fake L3 adapter (ACP agents go through the same adapter path, `agora acp-bridge`).
         std::fs::write(
             root.join("manifests/adapter.toml"),
-            format!("kind = \"adapter\"\ndisplay_name = \"Adapter\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake()),
+            format!("kind = \"adapter\"\ndisplay_name = \"Adapter\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--relay-session\"]\n", fake()),
         )
         .unwrap();
         let rng = SystemRandom::new();
@@ -1210,8 +1210,9 @@ fn an_adapter_agent_is_in_the_mesh_and_its_start_waits_for_the_user() {
         "{list}"
     );
 
-    // Its own endpoint is its identity in the mesh: a start it asks for waits for the user's decision.
-    let mut mine = Mcp::connect(&own);
+    // Its own endpoint is its identity in the mesh: a start it asks for waits for the user's decision. ADR-0158 step 2: only the
+    // adapter's own tree speaks on it, so the test speaks through the fake adapter's relay (`--relay-session`).
+    let mut mine = Mcp::connect(&relay(&own));
     let _call = mine.call("agent_start", json!({"kind": "screen", "prompt": "hello"}));
     let p = e.request_of(&structured);
     assert_eq!(p.action, START_ACTION);

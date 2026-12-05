@@ -8,10 +8,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
-- **Root adapter and ACP agents at their adapter process** (ADR-0158 point 2, t-2445). The node checks that only an agent's own
-  process tree speaks on its mesh socket, but an adapter or ACP agent has no process root (`report_root` is `None`), so any process
-  of the user still connects as one. Root them at the adapter process the node started, as terminal agents are rooted at their
-  terminal's process, and check every shipped adapter's MCP chain on the three systems first.
+- **Measure antigravity-acp's MCP chain once a signed-in agy is available** (ADR-0158 step 2, t-2797). Adapter and ACP agents are
+  rooted at their adapter process, so an agent's MCP server must start below it. wrongstack-acp (Linux) and opencode-acp (macOS) were
+  measured; `agy acp` answers `session/new` with "Authentication required" without a login, so its chain is not. Check it from
+  `agora mesh stdio` up to `agora acp-bridge` on Linux, macOS and Windows, and wrongstack-acp and opencode-acp on the systems not yet
+  measured.
 
 - **Show the hub CA fingerprint in the browser's certificate viewer** ([Windows guides review, finding 1](../reviews/2026-12-04-guides-windows.md#findings)).
   The TLS handshake sends the hub certificate alone. Evaluate sending the CA as its issuer so the viewer can show the same fingerprint

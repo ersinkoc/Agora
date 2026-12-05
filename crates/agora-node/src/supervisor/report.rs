@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// ADR-0158: what a connection on an agent's mesh socket is judged by ([`Supervisor::mesh_root`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeshRoot {
+    /// No agent of this supervisor's has the endpoint: any process is served (ADR-0158 point 2).
+    Any,
+    /// The agent's own process: only it, or a process below it, is served.
+    Process(u32),
+    /// An agent held here whose process is not there just now: not judged until it is.
+    NotNow,
+}
+
 impl Supervisor {
     /// A state the agent itself reported (hook, ACP, adapter). Outranks screen detection.
     pub fn report_state(
@@ -36,6 +47,27 @@ impl Supervisor {
             return None;
         }
         Some(self.agents.get(id)?.terminal.as_ref()?.pid())
+    }
+
+    /// ADR-0158: whose processes may speak as this agent on its mesh socket. A terminal agent's terminal process, as for its reports
+    /// ([`report_root`](Self::report_root)); an adapter or ACP agent's adapter process (step 2: the agent and its MCP servers run below
+    /// it), kept by its pid when the agent was taken up from the holder. An agent this supervisor holds with no such process just now
+    /// (a terminal between runs, an adapter that ended or was stopped and waits for a restart or a resume, a kept agent before its
+    /// take-up) is [`MeshRoot::NotNow`]; an endpoint for an agent it does not hold is [`MeshRoot::Any`] (ADR-0158 point 2).
+    pub fn mesh_root(&self, id: &AgentId) -> MeshRoot {
+        if let Some(e) = self.adapters.get(id) {
+            return match &e.adapter {
+                Some(adapter) if e.running => MeshRoot::Process(adapter.pid()),
+                _ => MeshRoot::NotNow,
+            };
+        }
+        match self.agents.get(id) {
+            None => MeshRoot::Any,
+            Some(e) => e
+                .terminal
+                .as_ref()
+                .map_or(MeshRoot::NotNow, |t| MeshRoot::Process(t.pid())),
+        }
     }
 
     /// ADR-0118: a terminal agent's own report of its state through its mesh socket (`agora/report_state`). `Err` is the stable reason

@@ -1694,6 +1694,30 @@ fn a_clients_terminal_is_relayed_through_the_hub_with_input_and_close() {
     drop(node);
 }
 
+/// ADR-0158 step 2: a connection to an adapter or ACP agent's mesh socket `socket`, carried from inside the agent's process tree by
+/// the fake agent's `--relay-session` (its relay socket has the same file name in `r` beside the socket's folder), waiting up to
+/// 20 s for the relay to open.
+fn adapter_relay(socket: &Path) -> agora_platform::LocalStream {
+    let name = socket.file_name().unwrap();
+    let path = socket
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("r")
+        .join(name);
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        match agora_platform::local_connect(&path) {
+            Ok(c) => return c,
+            Err(e) => {
+                assert!(std::time::Instant::now() < end, "{}: {e}", path.display());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
+
 /// One JSON-RPC call on an agent's mesh socket; returns the `result` object.
 fn mcp(
     conn: &mut agora_platform::LocalStream,
@@ -3154,7 +3178,7 @@ display_name = "A"
 version = "1"
 min_engine = 1
 [adapter]
-command = [{:?}, "--adapter"]
+command = [{:?}, "--adapter", "--relay-session"]
 "#,
                 fake.to_string_lossy(),
             ),
@@ -3193,7 +3217,8 @@ command = [{:?}, "--adapter"]
             panic!("agent launch must return its ID");
         };
         let id = AgentId::new(launched.agent_id);
-        let mut conn = agora_platform::local_connect(&node.mesh.socket_path(&id)).unwrap();
+        // ADR-0158 step 2: the adapter's own `--relay-session` carries the connection from inside its tree.
+        let mut conn = adapter_relay(&node.mesh.socket_path(&id));
         mcp(
             &mut conn,
             1,
@@ -3306,7 +3331,8 @@ command = [{:?}, "--adapter"]
         receiver_link = connect(&receiver_node, &cfg, &cert);
         let socket = receiver_node.mesh.socket_path(&receiver_id);
         wait("the recovered agent's mesh endpoint", || socket.exists());
-        to = agora_platform::local_connect(&socket).unwrap();
+        // The adapter the holder kept still runs its relay; the node now roots it at the pid it took up.
+        to = adapter_relay(&socket);
         mcp(
             &mut to,
             1,
@@ -7152,7 +7178,7 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
     std::fs::create_dir_all(&manifests).unwrap();
     std::fs::write(
         manifests.join("ad.toml"),
-        format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\"]\n", fake.to_string_lossy()),
+        format!("kind = \"adapted\"\ndisplay_name = \"A\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"--adapter\", \"--relay-session\"]\n", fake.to_string_lossy()),
     )
     .unwrap();
     let cfg = agora_node::daemon::NodeConfig {
@@ -7230,8 +7256,8 @@ fn a_task_the_owner_gives_through_the_hub_comes_back_to_them_as_their_notice_whe
             .review_enabled_project_ids
             .contains(&project)
     });
-    let mut worker =
-        agora_platform::local_connect(&node.mesh.socket_path(&AgentId::new(&agent))).unwrap();
+    // ADR-0158 step 2: only the agent's own tree speaks on its socket; the fake agent's `--relay-session` carries this connection.
+    let mut worker = adapter_relay(&node.mesh.socket_path(&AgentId::new(&agent)));
     mcp(
         &mut worker,
         1,
@@ -7507,7 +7533,7 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
         manifests.join("acp-fake.toml"),
         // Through the bridge in the `agora` binary, as a kind with `[structured] acp` runs (this node runs inside the test's process).
         format!(
-            "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\"]\n",
+            "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\", \"--relay-session\"]\n",
             env!("CARGO_BIN_EXE_agora"),
             fake.to_string_lossy()
         ),
@@ -7587,8 +7613,8 @@ fn a_dispatch_whose_prompt_is_dropped_gives_the_shared_task_back_with_the_claims
         agora_hub::board::nodes_with(&hub.state.hub.view().0, &project)
             == ["desk".to_string(), "laptop".to_string()]
     });
-    let mut worker =
-        agora_platform::local_connect(&node.mesh.socket_path(&AgentId::new(&agent))).unwrap();
+    // ADR-0158 step 2: only the agent's own tree speaks on its socket; the fake agent's `--relay-session` carries this connection.
+    let mut worker = adapter_relay(&node.mesh.socket_path(&AgentId::new(&agent)));
     mcp(
         &mut worker,
         1,

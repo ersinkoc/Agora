@@ -5,6 +5,9 @@
 //! connection as an agent's MCP client starts it (the real `agora mesh stdio` bridge). `--relay-bridge PROGRAM` is `--relay-config`
 //! with PROGRAM in place of the configuration's command, for a node run inside a test, whose configuration names the test's binary.
 //!
+//! The fake adapter's `--relay-session` does the same, raw, for the socket its `session/start` names (ADR-0158 step 2: an adapter
+//! agent's MCP servers run below the adapter process).
+//!
 //! The agent's socket is read from its MCP configuration: the file after `--mcp-config`, else `.mcp.json` or `.agora-mcp.json` in
 //! the working folder (the worktree), as the node wrote it. The relay socket has the same file name in the folder `r` beside the
 //! socket's folder (`<home>/m/agent-1.sock` gives `<home>/r/agent-1.sock`), so its path is no longer than the agent's own.
@@ -85,6 +88,36 @@ pub fn start(args: &[String]) {
     if let Some(program) = program {
         server.0 = program;
     }
+    listen(socket, server, mode);
+}
+
+/// ADR-0158 step 2: the fake adapter's `--relay-session`. Carries each connection a test makes to the relay socket, as raw bytes, to
+/// the mesh socket of the `agora-mesh` server among the `mcpServers` its `session/start` was given (`{name, command, args}`), from
+/// inside the adapter's process tree. Once per process: a later start (a resumed session) keeps the relay it has.
+pub fn start_for_session(servers: &serde_json::Value) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    let Some(socket) = socket_in_servers(servers) else {
+        eprintln!(
+            "agora-fake-agent: --relay-session: no agora-mesh socket in the session's mcpServers"
+        );
+        return;
+    };
+    STARTED.call_once(|| listen(socket, (String::new(), Vec::new()), Mode::Raw));
+}
+
+/// The agent's mesh socket in the `mcpServers` of an adapter's `session/start`: the `agora-mesh` entry's value after `--socket`.
+fn socket_in_servers(servers: &serde_json::Value) -> Option<PathBuf> {
+    let entry = servers
+        .as_array()?
+        .iter()
+        .find(|s| s["name"] == "agora-mesh")?;
+    let args = entry["args"].as_array()?;
+    let at = args.iter().position(|a| a == "--socket")?;
+    args.get(at + 1)?.as_str().map(PathBuf::from)
+}
+
+/// Listens on the relay socket for `socket` and carries each connection by `mode`, on a thread of its own.
+fn listen(socket: PathBuf, server: (String, Vec<String>), mode: Mode) {
     let Some(path) = relay_path(&socket) else {
         return;
     };
@@ -188,5 +221,19 @@ mod tests {
         );
         assert!(socket_in_config(r#"{"mcpServers":{}}"#).is_none());
         assert!(socket_in_config("not json").is_none());
+    }
+
+    #[test]
+    fn an_adapters_socket_is_read_from_the_mesh_server_of_its_session() {
+        let servers = serde_json::json!([
+            {"name": "db", "command": "x", "args": ["--socket", "/no"]},
+            {"name": "agora-mesh", "command": "/bin/agora", "args": ["mesh", "stdio", "--socket", "/h/m/agent-2.sock"]}
+        ]);
+        assert_eq!(
+            socket_in_servers(&servers).unwrap(),
+            Path::new("/h/m/agent-2.sock")
+        );
+        assert!(socket_in_servers(&serde_json::json!([])).is_none());
+        assert!(socket_in_servers(&serde_json::Value::Null).is_none());
     }
 }

@@ -90,3 +90,19 @@ as any agent of the same user.
 - **Tests behind a fake-agent child:** the fake agent's `--relay`, `--relay-config` and `--relay-bridge PROGRAM`
   (`crates/agora-fake-agent/src/relay.rs`) carry a test's connections from inside the agent's tree, raw or through a real
   `agora mesh stdio`.
+
+## Implementation notes (t-2797, step 2)
+
+- **Adapter and ACP agents are rooted at their adapter process** (point 2's follow-up). `Supervisor::mesh_root` gives every
+  connection one of three answers: the agent's process (a terminal agent's terminal process; an adapter or ACP agent's adapter
+  process, the adapter program or `agora acp-bridge` the node started, by the pid the take-up holds after a node restart), not now,
+  or any. An adapter agent whose process is not running just now (it ended and waits for a restart, it was stopped, or it was kept
+  before its take-up) is "not now": the connection waits unserved, as a terminal agent's does between runs. Only an endpoint for an
+  agent the supervisor does not hold admits any process.
+- **The adapter chains, checked:** Linux (gmktec, wstack 2026.12): `wstack acp serve` starts its MCP servers as direct children on
+  its first prompt (not at `session/new`: until then no connection exists to judge), so the bridge is two levels below the
+  adapter process (`agora acp-bridge` → `wstack` → `agora mesh stdio`). macOS (agent-40, Homebrew opencode): `opencode acp` starts
+  its MCP servers as direct children at `session/new`, depth 2 under the bridge; such a connection comes while the node's start or
+  restart holds the supervisor, so it waits and is judged against the adapter's new pid.
+- **Tests:** the fake adapter's and the fake ACP agent's `--relay-session` carry a test's connections to the socket their session's
+  `mcpServers` names, from inside the adapter's tree (`crates/agora-fake-agent/src/relay.rs`).

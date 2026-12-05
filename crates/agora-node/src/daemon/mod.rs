@@ -618,16 +618,15 @@ impl crate::mesh_server::StateReports for HookReports {
     /// ADR-0158: the rule of the reports, asked without waiting on the supervisor (a launch holds it while the agent's bridge
     /// connects): busy, `None`, and the connection asks again.
     fn admits(&self, agent: &AgentId, peer: Option<u32>) -> Option<bool> {
-        let judge = |sup: &crate::supervisor::Supervisor| match sup.report_root(agent) {
-            Some(root) => Some(inside(Some(root), peer)),
-            // ADR-0158 point 2: an agent with no process root here (an adapter or ACP agent, or an endpoint the supervisor does not
-            // hold) is unchanged and admits any.
-            None if !sup.holds_agent(agent) || sup.is_adapter_agent(agent) => Some(true),
-            // A terminal agent the supervisor holds whose terminal is not there just now (between runs, or a kept agent before its
-            // take-up attaches it): not judged yet. The connection waits unserved and is judged once the agent has its root again,
-            // or ends with the endpoint; so nothing gets in between runs and stays in, and the agent's own bridge (which would stop
-            // for good on a refusal) is not refused for a moment's gap (agent-192's review).
-            None => None,
+        let judge = |sup: &crate::supervisor::Supervisor| match sup.mesh_root(agent) {
+            crate::supervisor::MeshRoot::Process(root) => Some(inside(Some(root), peer)),
+            // ADR-0158 point 2: an endpoint for an agent the supervisor does not hold is unchanged and admits any.
+            crate::supervisor::MeshRoot::Any => Some(true),
+            // An agent the supervisor holds whose process is not there just now (a terminal between runs, an adapter that waits for a
+            // restart or a resume, a kept agent before its take-up attaches it): not judged yet. The connection waits unserved and is
+            // judged once the agent has its root again, or ends with the endpoint; so nothing gets in between runs and stays in, and
+            // the agent's own bridge (which would stop for good on a refusal) is not refused for a moment's gap (agent-192's review).
+            crate::supervisor::MeshRoot::NotNow => None,
         };
         match self.supervisor.try_lock() {
             Ok(sup) => judge(&sup),
