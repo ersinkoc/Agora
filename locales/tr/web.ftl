@@ -3623,3 +3623,8 @@ preview-send-earlier-note = Bu teslimat durumu önceki nota ait.
 # ADR-0147 Amendment A: ajanın okunmamış Ekip sohbeti mesajları, kartında ve bölme başlığında nötr bir etiket.
 agent-unread = { $count } okunmamış
 agent-unread-explain = Henüz okumadığı { $count } Ekip sohbeti mesajı
+# t-2314: bölme başlığındaki etiket, Ekip sohbetini o ajana yazılan mesajlarda açar.
+agent-unread-open = Ekip sohbetinde göster
+team-chat-for = { $name } ajanına yazılanlar
+team-chat-for-all = Tüm mesajlar
+team-chat-for-none = Bu pencerenin tuttuğu mesajlarda { $name } ajanına yazılan yok.

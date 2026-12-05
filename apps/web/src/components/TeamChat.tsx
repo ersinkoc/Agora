@@ -5,7 +5,8 @@ import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { ago } from '../net/time';
 import type { NoticeRowModel } from '../net/notices';
-import type { MessageModel } from '../net/view';
+import { messageFor, type MessageModel } from '../net/view';
+import { setChatFocus, useChatFocus } from './chatFocus';
 import { OWNER_MAX, plain, TITLE_MAX } from './boardColumns';
 import { Icon } from './Icon';
 import { AgentAvatar, Tag } from './kit';
@@ -17,14 +18,25 @@ import { AgentAvatar, Tag } from './kit';
 // ADR-0130: `notices` are the hub's own rows in a project's channel, one per accepted task (the task's title from the board, the project,
 // the time; never who gave or accepted it). They sit among the messages by time and open nothing; they wake nobody (nothing that watches
 // new messages sees them).
-export function TeamChat({ messages, notices = [], fleet = [], now }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number }) {
+// ADR-0147 Amendment A point 5 (t-2314): after a click on an agent's unread chip it shows only the messages written to that agent (to it
+// alone, or a channel post that reached it; no notices), under a line that names the agent and shows all again.
+export function TeamChat({ messages: all, notices: allNotices = [], fleet = [], now }: { messages: readonly MessageModel[]; notices?: readonly NoticeRowModel[]; fleet?: readonly AgentTileModel[]; now: number }) {
+  const focus = useChatFocus();
+  const messages = focus === undefined ? all : all.filter((m) => messageFor(m, focus));
+  const notices = focus === undefined ? allNotices : [];
+  const focusName = focus === undefined ? undefined : visible(fleet.find((a) => a.id === focus)?.name ?? focus);
   const [reading, setReading] = useState<MessageModel>();
   // The row the view was opened from gets focus back when it closes (a dialog with no Radix trigger would otherwise drop it on the page);
   // if newer messages replaced that row meanwhile, the newest row does.
   const opener = useRef<HTMLElement | null>(null);
   const sender = (m: MessageModel) => (m.fromId === undefined ? undefined : fleet.find((a) => a.id === m.fromId));
   return <>
-    <ul className="m-0 grid list-none gap-0.5 p-0" aria-label={t('ide-tab-messages')}>
+    {focusName !== undefined && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted" data-chat-focus={focus}>
+      <span className="min-w-0 flex-1 truncate font-medium text-ink" role="status">{t('team-chat-for', { name: focusName })}</span>
+      <button type="button" className="kit-btn kit-btn--sm" onClick={() => setChatFocus(undefined)}>{t('team-chat-for-all')}</button>
+    </div>}
+    {focusName !== undefined && messages.length === 0 && <p className="m-0 text-xs text-muted">{t('team-chat-for-none', { name: focusName })}</p>}
+    <ul className="m-0 grid list-none gap-0.5 p-0" aria-label={focusName === undefined ? t('ide-tab-messages') : t('team-chat-for', { name: focusName })}>
       {merged(messages, notices).map((r) => r.notice
         ? <li key={`notice-${r.notice.id}`}><NoticeRow n={r.notice} now={now} /></li>
         : <li key={`${r.m.atMs}-${r.at}`}><MessageRow m={r.m} agent={sender(r.m)} now={now} onOpen={(row) => { opener.current = row; setReading(r.m); }} /></li>)}

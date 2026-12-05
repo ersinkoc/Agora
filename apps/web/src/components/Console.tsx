@@ -62,6 +62,7 @@ import { GLOBAL_PANEL_COMMANDS, TOOL_PANELS, panelAvailable, type PanelSources, 
 import { CloseAgentContext } from './CloseAgent';
 import { LastReplyContext } from './LastReply';
 import { ChatActionsContext } from './chatActions';
+import { setChatFocus } from './chatFocus';
 import { GiveContext } from './GiveTask';
 
 const MAX_AUTO_PINNED = 4;
@@ -402,6 +403,7 @@ export function Console({ agents, machines, usage, projects = [], approvals, mes
   const panelActions: HostActions = Object.freeze({
     openAgent: onOpen, openFromHome: openFromFleet, openTool, review: setReviewing, history: setHistory, browse: setBrowsing,
     showNeeds: () => { setRailTab('needs'); setShowDetails(true); }, showChanges: () => { setRailTab('changes'); setShowDetails(true); },
+    showMessages: (id: string) => { setChatFocus(id); setRailTab('messages'); setShowDetails(true); },
     dismiss, forget: onForget ? removeClosed : undefined, resume, start: onStart, newTerminal: onNewTerminal ? () => onNewTerminal() : undefined, retry: onRetry,
     resolve: onResolve, sendPrompt, chooseOption, revokeGrant, answers: banners, pairing, closeAgent, lastReply, chat: chatActions, give,
     previews: previews?.actions, removeWorkspaceOf,

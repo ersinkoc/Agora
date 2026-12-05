@@ -2,7 +2,8 @@
 // the needs-you colour: it waits on the agent, not on the person. Hidden at 0 and for an agent that is not running. The count only, never
 // who sent them or what they say.
 // `nested`: it sits inside a button (the agent's tile), which must stay the one stop, so it is not focusable there and says its meaning
-// in its title; elsewhere it is a stop of its own with a tooltip.
+// in its title; elsewhere it is a stop of its own with a tooltip, and with `onOpen` a button that opens Team chat at the agent's messages
+// (t-2314).
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 
@@ -12,10 +13,19 @@ export function showsUnread(agent: Pick<AgentTileModel, 'unreadMessages' | 'clos
 }
 
 /** "N unread", its full meaning as its name and tooltip. */
-export function UnreadChip({ agent, nested }: { agent: Pick<AgentTileModel, 'unreadMessages' | 'closed'>; nested?: boolean }) {
+export function UnreadChip({ agent, nested, onOpen }: { agent: Pick<AgentTileModel, 'unreadMessages' | 'closed'>; nested?: boolean; onOpen?: () => void }) {
   if (!showsUnread(agent)) return null;
   const count = agent.unreadMessages ?? 0;
   const full = t('agent-unread-explain', { count });
+  if (onOpen && !nested) {
+    const tip = `${full}. ${t('agent-unread-open')}`;
+    return (
+      <button type="button" aria-label={tip} data-tip={tip} data-unread={count} onClick={onOpen}
+        className="tip ide-chip w-fit flex-none self-center justify-self-start hover:text-ink">
+        <span aria-hidden>{t('agent-unread', { count })}</span>
+      </button>
+    );
+  }
   const props = nested ? { title: full } : { tabIndex: 0, 'data-tip': full };
   return (
     <span role="img" aria-label={full} data-unread={count} className="tip ide-chip w-fit flex-none self-center justify-self-start" {...props}>

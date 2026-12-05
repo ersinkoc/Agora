@@ -158,6 +158,8 @@ export interface PanelActions {
   /** Bring the side panel's Needs you, or its Changes, into view. */
   readonly showNeeds: () => void;
   readonly showChanges: () => void;
+  /** Bring Team chat into view at the messages written to an agent (its unread chip, t-2314). */
+  readonly showMessages?: (agentId: string) => void;
   readonly dismiss: (agentIds: string[]) => void;
   readonly forget?: (agentIds: string[]) => void;
   /** ADR-0064 decision 3: for a closed agent whose workspace the machine may remove, what opens Remove workspace; undefined otherwise. */

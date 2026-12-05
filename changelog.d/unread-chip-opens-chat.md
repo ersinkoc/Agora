@@ -1,0 +1,1 @@
+- A click on the unread chip in an agent's pane header opens Team chat at the messages written to that agent, with **All messages** to show every row again (ADR-0147 Amendment A, t-2314). The demo window now shows a few Team chat messages.

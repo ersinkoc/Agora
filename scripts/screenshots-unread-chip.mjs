@@ -1,5 +1,6 @@
 // Screenshots of an agent's unread chip (ADR-0147 Amendment A point 5; docs/ux/main-window.md) in both themes, from the demo window:
-// the idle "wrongstack · rose" with two unread Team chat messages, its card in the fleet and its pane header. Needs the dev server or a
+// the idle "wrongstack · rose" with two unread Team chat messages, its card in the fleet, its pane header, and Team chat as a click on
+// the header's chip opens it, at the messages written to that agent (t-2314). Needs the dev server or a
 // built app, and playwright-core with a Chromium:
 //   cd apps/web && npx vite --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-unread-chip.mjs http://localhost:5199/ [outdir]
@@ -29,6 +30,13 @@ for (const scheme of ['dark', 'light']) {
   await head.waitFor({ timeout: 15000 });
   await page.waitForTimeout(400);
   await head.screenshot({ path: join(out, `unread-chip-pane-${scheme}.png`) });
+  // The header's chip opens Team chat at that agent's messages.
+  await head.locator('button[data-unread]').click();
+  const chat = page.locator('#inspector-panel', { has: page.locator('[data-chat-focus]') });
+  await chat.waitFor({ timeout: 15000 });
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(400);
+  await chat.screenshot({ path: join(out, `unread-chip-chat-${scheme}.png`) });
   await ctx.close();
 }
 await browser.close();

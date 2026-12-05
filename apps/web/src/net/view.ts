@@ -1398,7 +1398,13 @@ export function projectChoices(v: View): ProjectChoice[] {
 // machine's id, which the hub checked against its certificate, never the host name the machine reports for itself: a node could
 // call itself after the sender's machine.
 // `fromId` is the sender's key, so the team chat can draw its avatar; `toMachine` names the recipient's machine on a message between machines.
-export interface MessageModel { from: string; to: string; body: string; atMs: number; crossMachine: boolean; via?: string; fromId?: string; toId?: string; toMachine?: string }
+// `toIds`: on a row that folds a channel post's copies, the agents it reached (`toId` names the one agent of any other row).
+export interface MessageModel { from: string; to: string; body: string; atMs: number; crossMachine: boolean; via?: string; fromId?: string; toId?: string; toMachine?: string; toIds?: readonly string[] }
+
+/** Whether `m` was written to agent `id`: to it alone, or a channel post that reached it (t-2314). */
+export function messageFor(m: MessageModel, id: string): boolean {
+  return m.toId === id || (m.toIds?.includes(id) ?? false);
+}
 
 // t-979 F4: in a shared project the hub hands a `#channel` post to each receiving agent as a copy of its own, its body `[#name] text`
 // (ADR-0039); such copies from one sender with the same body within this span are one post.
@@ -1425,7 +1431,7 @@ export function recentMessages(v: View, limit = 5): MessageModel[] {
       if (head) {
         const [row, h] = head;
         h.to.add(m.to);
-        Object.assign(row, { to: h.channel, body: m.body.slice(copy[0].length), crossMachine: row.crossMachine || crossMachine });
+        Object.assign(row, { to: h.channel, body: m.body.slice(copy[0].length), crossMachine: row.crossMachine || crossMachine, toIds: [...h.to] });
         delete row.toId;
         delete row.toMachine;
         continue;

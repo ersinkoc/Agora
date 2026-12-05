@@ -121,8 +121,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   t-2311 added the box with a shell running in the background (`⏵⏵ <mode> on · 1 shell · ↓ to manage`, `ready_shell.screen`). In
   the default permission mode the footer may show the shell count without `⏵⏵ … on`; such a box gets no notice (a miss, nothing is
   typed). Capture that screen from Claude Code (`claude` without a mode, `!sleep 300`, Ctrl+B) and add the rule if it differs.
-- **The window's count of messages waiting for an agent** (ADR-0147 Amendment A, t-2314): the chip (c97db0713) and the schema with the
-  hub's side, the node's and the window's live count are in; left: the chip's click opens Team chat at the agent.
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
   by hand. B, still signed in with that key, starts agents from the window and answers approvals on that machine, and it survives a

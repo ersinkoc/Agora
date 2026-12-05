@@ -74,7 +74,7 @@ function CrumbFolder({ fleet, projectId }: { fleet: readonly AgentTileModel[]; p
 function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
   const { fleet, approvals, now, forgetError, resumeError, resuming } = ctx.state;
   const { loadDiff, loadHistory, filesOf, chatOf, helperGrants } = ctx.sources;
-  const { answers: banners, resolve: onResolve, openTool, openAgent: onOpen, history, review, browse, showChanges, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
+  const { answers: banners, resolve: onResolve, openTool, openAgent: onOpen, history, review, browse, showChanges, showMessages, dismiss, forget, resume, start: onStart, sendPrompt, chooseOption, revokeGrant, removeWorkspaceOf } = ctx.actions;
   const { terminal } = ctx;
 
   // What a chat agent waits on, pinned above its composer (a terminal agent's requests are a bar under its header).
@@ -103,7 +103,7 @@ function agentView(ctx: PanelContext, a: AgentTileModel): ReactNode {
           <NoAskBadge agent={a} />
           <AsksLessChip agent={a} />
           <ConfinedChip agent={a} />
-          <UnreadChip agent={a} />
+          <UnreadChip agent={a} onOpen={showMessages ? () => showMessages(a.id) : undefined} />
           <AccountChip agent={a} />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-1">

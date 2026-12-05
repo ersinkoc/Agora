@@ -3740,3 +3740,8 @@ agent-unread-explain = { $count ->
     [one] One Team chat message it has not read yet
    *[other] { $count } Team chat messages it has not read yet
 }
+# t-2314: the pane header's chip opens Team chat at the messages written to that agent.
+agent-unread-open = Show them in Team chat
+team-chat-for = Messages to { $name }
+team-chat-for-all = All messages
+team-chat-for-none = No message to { $name } among the ones this window holds.

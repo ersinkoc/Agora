@@ -3,7 +3,7 @@ import type { AccountRow } from './net/accounts';
 import type { SessionRow } from './net/sessions';
 import type { Workspace } from './net/workspaces';
 import type { AgentTileModel } from './model';
-import type { MachineModel } from './net/view';
+import type { MachineModel, MessageModel } from './net/view';
 import type { QuotaObs } from './net/quota';
 
 // Demo data for the gallery and the first Home screen until the hub connection feeds the store.
@@ -34,6 +34,13 @@ export const demoAgents: AgentTileModel[] = [
   // ADR-0060: running when their machine stopped; one can continue its own conversation, the other only start again.
   { id: 'a20', name: 'claude · sky', accent: 'var(--agent-sky)', machine: 'Build server', machineId: 'build', workspace: '/srv/api', project: 'api', state: 'finished', preview: '', closed: true, interrupted: { resumable: true }, startedMs: Date.now() - 3_600_000, endedMs: Date.now() - 120_000, tokens: 21000 },
   { id: 'a21', name: 'codex · slate', accent: 'var(--agent-slate)', machine: 'Build server', machineId: 'build', workspace: '/srv/web', project: 'web', state: 'finished', preview: '', closed: true, interrupted: { resumable: false }, startedMs: Date.now() - 2_000_000, endedMs: Date.now() - 120_000 },
+];
+
+// t-2314: the demo window's Team chat, newest first: two messages written to "wrongstack · rose" (its 2 unread), one to another agent.
+export const demoMessages: MessageModel[] = [
+  { from: 'claude · amber', fromId: 'a1', to: 'wrongstack · rose', toId: 'a4', atMs: Date.now() - 4 * 60_000, crossMachine: true, toMachine: 'Windows PC', body: 'The login form is merged. Can you check the focus ring on the new button in both themes?' },
+  { from: 'codex · teal', fromId: 'a2', to: 'claude · amber', toId: 'a1', atMs: Date.now() - 5 * 60_000, crossMachine: true, toMachine: 'Laptop', body: 'The API tests pass on the build server. The token expiry case is in.' },
+  { from: 'claude · amber', fromId: 'a1', to: 'wrongstack · rose', toId: 'a4', atMs: Date.now() - 6 * 60_000, crossMachine: true, toMachine: 'Windows PC', body: 'I am taking src/auth.rs. Please stay out of it until I am done.' },
 ];
 
 /** `?demo-standby-behind` (screenshots only, as `?demo-lan`): the demo's standby machine is behind. */
