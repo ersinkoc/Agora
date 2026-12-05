@@ -52,13 +52,14 @@ pub fn level(used_percent: u32) -> &'static str {
 }
 
 /// The route and attribution of a reading of `kind` observed at `observed_ms`, from its origin and the owner's group lookup
-/// (`group_of(kind, account)`: the group in force and when the owner signed it). `default_groups`: whether an owner group named for the
-/// default login is honoured (see the review of t-2154 step 2c, Q-B); when not, the default login keeps the machine's own entry.
+/// (`group_of(kind, account)`: the group in force and when the owner signed it). `default_login`: whether a reading of the default login
+/// is tied to it at all ([`DEFAULT_LOGIN`]); when not, every default-login reading is `mixed`.
 ///
 /// - A run launched with a named account counts for that account's group; with no group it is `mixed` (note 8: never the default
 ///   login's route).
-/// - A run on the default login counts for the default login's group, else the machine's own entry (route empty).
-/// - A file reading counts for the default login only when the machine has no named account of that kind; otherwise `mixed`.
+/// - With `default_login`, a run on the default login counts for the default login's group, else the machine's own entry (route
+///   empty), and a file reading counts for the default login only when the machine has no named account of that kind; otherwise
+///   `mixed`. Without it (slice 1), both are `mixed`.
 /// - A run the machine did not launch is `mixed`.
 /// - A group signed after the reading was observed does not apply to it (Q3: a mapping covers readings from its signature on).
 ///
@@ -67,7 +68,7 @@ pub fn resolve(
     kind: &str,
     origin: &Origin,
     observed_ms: u64,
-    default_groups: bool,
+    default_login: bool,
     group_of: GroupOf,
 ) -> (String, &'static str) {
     let group = |account: &str| {
@@ -75,20 +76,23 @@ pub fn resolve(
             .filter(|(_, signed_at_ms)| observed_ms >= *signed_at_ms)
             .map(|(g, _)| g)
     };
-    let default_login = |attribution: &'static str| {
-        let g = if default_groups { group("") } else { None };
-        (g.unwrap_or_default(), attribution)
+    let on_default_login = |attribution: &'static str| {
+        if default_login {
+            (group("").unwrap_or_default(), attribution)
+        } else {
+            (String::new(), ATTRIBUTION_MIXED)
+        }
     };
     match origin {
         Origin::Run { account: None } => (String::new(), ATTRIBUTION_MIXED),
-        Origin::Run { account: Some(a) } if a.is_empty() => default_login(ATTRIBUTION_RUN),
+        Origin::Run { account: Some(a) } if a.is_empty() => on_default_login(ATTRIBUTION_RUN),
         Origin::Run { account: Some(a) } => match group(a) {
             Some(g) => (g, ATTRIBUTION_RUN),
             None => (String::new(), ATTRIBUTION_MIXED),
         },
         Origin::File {
             named_accounts: false,
-        } => default_login(ATTRIBUTION_DEFAULT_LOGIN),
+        } => on_default_login(ATTRIBUTION_DEFAULT_LOGIN),
         Origin::File {
             named_accounts: true,
         } => (String::new(), ATTRIBUTION_MIXED),
@@ -165,12 +169,12 @@ impl RouteGate {
         raw: &QuotaRaw,
         source: &'static str,
         origin: &Origin,
-        default_groups: bool,
+        default_login: bool,
         group_of: GroupOf,
     ) -> Option<QuotaRouteObserved> {
         let sample = raw.bound(now_ms)?;
         let observed_ms = raw.line_ms.map_or(now_ms, |t| t.min(now_ms));
-        let (route, attribution) = resolve(kind, origin, observed_ms, default_groups, group_of);
+        let (route, attribution) = resolve(kind, origin, observed_ms, default_login, group_of);
         let row = event(&route, attribution, kind, &sample, observed_ms, source);
         let key: Key = (route, attribution, kind.to_string(), sample.window);
         if !self.rows.contains_key(&key) {
@@ -286,10 +290,10 @@ fn event(
     }
 }
 
-/// Whether an owner group named for the default login is honoured (Q-B of t-2154 step 2c, agent-113's decision pending). Off: the
-/// default login keeps the machine's own entry (route empty), the fail-closed reading of implementation note 9 while the node has no
-/// default-login identity to see a changed login with.
-pub const DEFAULT_GROUPS: bool = false;
+/// Whether a default-login reading is tied to the default login at all. Off in slice 1 (Q-B of t-2154 step 2c, decided by agent-113
+/// and agent-191, fail-closed): the node has no identity of its default login to see a changed login with (implementation note 9), so
+/// every default-login reading, a run's or a file's, is `mixed`, and only named accounts (ADR-0134) map to owner groups.
+pub const DEFAULT_LOGIN: bool = false;
 
 /// One tick of the node's supervision: the file readings (`usage_files`, with their tool) and the status-line reports (with the account
 /// each run was launched with) are resolved and paced; what is due goes out only while the connected hub agreed (`agreed`, from
@@ -358,7 +362,7 @@ pub fn tick_with(
             raw,
             SOURCE_FILE,
             &origin,
-            DEFAULT_GROUPS,
+            DEFAULT_LOGIN,
             group_of,
         ));
     }
@@ -373,7 +377,7 @@ pub fn tick_with(
             &r.raw,
             SOURCE_STATUS_LINE,
             &origin,
-            DEFAULT_GROUPS,
+            DEFAULT_LOGIN,
             group_of,
         ));
     }

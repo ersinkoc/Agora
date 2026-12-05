@@ -117,11 +117,24 @@ fn a_group_signed_after_the_reading_does_not_apply_to_it() {
     );
 }
 
+/// Q-B (slice 1, fail-closed): without a default-login identity, every default-login reading is `mixed`; named accounts still map.
 #[test]
-fn with_default_groups_off_the_default_login_keeps_the_machines_own_entry() {
+fn without_the_default_login_every_default_login_reading_is_mixed() {
     assert_eq!(
         resolve(KIND, &run(""), NOW_MS, false, &groups),
-        (String::new(), ATTRIBUTION_RUN)
+        (String::new(), ATTRIBUTION_MIXED)
+    );
+    assert_eq!(
+        resolve(
+            "codex",
+            &Origin::File {
+                named_accounts: false
+            },
+            NOW_MS,
+            false,
+            &groups
+        ),
+        (String::new(), ATTRIBUTION_MIXED)
     );
     assert_eq!(
         resolve(KIND, &run("acct-2"), NOW_MS, false, &groups),
@@ -455,7 +468,7 @@ fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
         0,
         (t, NOW_MS),
         &[],
-        &[report(Some(""), 50.0)],
+        &[report(Some("acct-2"), 50.0)],
         &no,
         &groups,
     );
@@ -473,7 +486,7 @@ fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
         7,
         (later, NOW_MS + 5_000),
         &[],
-        &[report(Some(""), 99.0)],
+        &[report(Some("acct-2"), 99.0)],
         &no,
         &groups,
     );
@@ -481,9 +494,9 @@ fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
     assert_eq!(out[0].level, "critical");
 }
 
-/// Q-B pending: the default login's group is not honoured, so its readings keep the machine's own entry; a named account's group is.
+/// Q-B (slice 1): a default-login run is `mixed`, as is a run the node did not launch; a named account's group maps.
 #[test]
-fn the_default_logins_group_waits_for_the_decision_and_named_accounts_map() {
+fn in_slice_1_only_named_accounts_map_and_default_login_runs_are_mixed() {
     let mut g = RouteGate::new();
     let mut told = 1;
     let t = Instant::now();
@@ -506,11 +519,12 @@ fn the_default_logins_group_waits_for_the_decision_and_named_accounts_map() {
         .iter()
         .map(|r| (r.route.as_str(), r.attribution.as_str()))
         .collect();
-    assert_eq!(got, vec![("", "run"), ("solo-b", "run"), ("", "mixed")]);
+    // The two `mixed` readings of one kind are the machine's one `mixed` row: the second says nothing new.
+    assert_eq!(got, vec![("", "mixed"), ("solo-b", "run")]);
 }
 
 #[test]
-fn a_file_reading_is_mixed_on_a_machine_with_named_accounts_of_that_kind() {
+fn in_slice_1_every_file_reading_is_mixed() {
     let mut g = RouteGate::new();
     let mut told = 1;
     let t = Instant::now();
@@ -535,6 +549,6 @@ fn a_file_reading_is_mixed_on_a_machine_with_named_accounts_of_that_kind() {
         .collect();
     assert_eq!(
         got,
-        vec![(KIND, "mixed", "file"), ("codex", "default_login", "file")]
+        vec![(KIND, "mixed", "file"), ("codex", "mixed", "file")]
     );
 }
