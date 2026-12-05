@@ -134,7 +134,18 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (2026-12-04, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-the-preview-2026-12-04-fifth-run)), with the
   page's own clicks behind a locked screen. Done on Windows (2026-12-04 and 2026-12-05, in both themes,
   [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-the-preview-2026-12-05-second-run)), with real clicks
-  on the links. Left: every row of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md) on Linux.
+  on the links. Done on Linux (2026-12-05, in both themes, [review](../reviews/2026-12-05-desktop-linux.md)), with the page's own
+  clicks carrying a user gesture: every row ok but the plugin frame (next item). Left: L1 to L4 and V2 of the
+  [checklist](../reviews/2026-12-04-desktop-links-checklist.md) with real clicks by a person at a Linux desktop, and P1 and P2 on
+  Linux again once the frame is fixed.
+- **The plugin frame stays empty in WebKitGTK** (medium, 2026-12-05, t-2272, found in the Linux desktop app on WebKitGTK 2.52.6,
+  [review](../reviews/2026-12-05-desktop-linux.md#findings)). The frame page's own `<meta>` policy
+  (`apps/web/public/plugin-frame.html`, kept for the development server) has `script-src 'self' blob:`. In an opaque
+  (`sandbox allow-scripts`) frame WebKitGTK matches nothing with `'self'` there, so it refuses the loader `plugin-frame.js`, although
+  the hub's header policy names the page's origin and allows it (`plugin_frame_csp`, `crates/agora-hub/src/web.rs`). No plugin draws
+  in the Linux app, and likely not in a WebKitGTK browser either. With the `<meta>` taken out of the served copy, the frame drew. A fix
+  touches the plugin sandbox's policy (threat model, review): for example, the hub writes the origin into the `<meta>` as it does into
+  the header, or serves the page without it. An e2e check in a WebKitGTK webview would keep it fixed.
 - **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
   `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click

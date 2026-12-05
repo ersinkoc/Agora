@@ -3,7 +3,8 @@
 The rest of the follow-up "Run the desktop app's links on each system" (t-832 desktop audit). macOS is done: the
 [fifth run](2026-12-03-desktop-macos.md#links-the-plugin-frame-and-the-preview-2026-12-04-fifth-run) is the template, and Windows
 did part of it in [its run](2026-12-04-desktop-windows.md#start-and-links) (rows 10a to 10d) and the rest
-[on 2026-12-05](2026-12-04-desktop-windows.md#links-the-plugin-frame-and-the-preview-2026-12-05-second-run). Each row is one action and what should
+[on 2026-12-05](2026-12-04-desktop-windows.md#links-the-plugin-frame-and-the-preview-2026-12-05-second-run). Linux ran every row on
+2026-12-05 ([review](2026-12-05-desktop-linux.md)). Each row is one action and what should
 happen. Write **ok**, **no** (with a few words), or **skip** in the system's column, then fold the results into that system's review
 and the follow-up.
 
@@ -31,33 +32,35 @@ and the follow-up.
   first in the app's `PATH`. On Windows, watch which window comes to the front and its title, as the Windows run did.
 - Screen: unlocked (real clicks). A click the page makes itself (`element.click()` through a debugging port) takes the same path through
   `NEW_WINDOW_LINKS` and counts when real clicks cannot be sent. Say which was used.
+  On Linux such a click needs a user gesture (WebKitGTK's remote inspector, `WEBKIT_INSPECTOR_HTTP_SERVER`, evaluating with
+  `emulateUserGesture`): without one WebKitGTK blocks the new window before the shell is asked, and nothing opens.
 
 ## Links
 
 | # | Do | Expected | Linux (WebKitGTK) | Windows (WebView2) |
 |---|---|---|---|---|
-| L1 | Ask the fake structured agent for a reply with a link (`https://example.org/…`) and click it. | The default browser opens that address; the app stays on the hub's page. | | ok (row 10b) |
-| L2 | Click the same link again. | It opens again (a second `open`), and the app still stays. | | ok (2026-12-05) |
-| L3 | In the Shell agent's terminal, `echo https://example.org/term`, then open the link (Ctrl+click on Linux and Windows). | The browser opens it; the app stays. | | ok (row 10a) |
-| L4 | Open the same terminal link again. | It opens again; the app stays. | | ok (2026-12-05) |
-| L5 | Settings → Agents, a card's Repository link. | The browser opens the project's page. | | ok (row 10c) |
-| L6 | From the page's console or debugging port, set `location` to `https://example.org/`, then to `file:///etc/hosts` (on Windows `file:///C:/Windows/win.ini`), then to the hub under `localhost:<tunnel port>`, then to the hub's own port. | The window stays on the hub's page each time; nothing opens. | | ok (row 10d) |
-| L7 | `window.open("javascript:alert(1)")` and `window.open("file:///…")`. | Nothing opens, in the app or the browser. | | ok (2026-12-05) |
+| L1 | Ask the fake structured agent for a reply with a link (`https://example.org/…`) and click it. | The default browser opens that address; the app stays on the hub's page. | ok (page click, 2026-12-05) | ok (row 10b) |
+| L2 | Click the same link again. | It opens again (a second `open`), and the app still stays. | ok (page click) | ok (2026-12-05) |
+| L3 | In the Shell agent's terminal, `echo https://example.org/term`, then open the link (Ctrl+click on Linux and Windows). | The browser opens it; the app stays. | ok (page click) | ok (row 10a) |
+| L4 | Open the same terminal link again. | It opens again; the app stays. | ok (page click) | ok (2026-12-05) |
+| L5 | Settings → Agents, a card's Repository link. | The browser opens the project's page. | ok | ok (row 10c) |
+| L6 | From the page's console or debugging port, set `location` to `https://example.org/`, then to `file:///etc/hosts` (on Windows `file:///C:/Windows/win.ini`), then to the hub under `localhost:<tunnel port>`, then to the hub's own port. | The window stays on the hub's page each time; nothing opens. | ok | ok (row 10d) |
+| L7 | `window.open("javascript:alert(1)")` and `window.open("file:///…")`. | Nothing opens, in the app or the browser. | ok | ok (2026-12-05) |
 
 ## The plugin frame
 
 | # | Do | Expected | Linux | Windows |
 |---|---|---|---|---|
-| P1 | Load the sample plugin for development with its grants (pack it with `scripts/pack-plugin.mjs`; the fifth run seeded `agora.plugins.dev.v1`, `agora.plugins.grants.v1` and `agora.workspace.v1` in the page's storage), then open its pane. | Its frame loads (`/plugin-frame.html`, `sandbox=allow-scripts`) and shows the agent list from the hub. | | ok (2026-12-05) |
-| P2 | Reload the page with the plugin's pane open. | The frame loads again; the window stays on the hub's page. | | ok (2026-12-05) |
+| P1 | Load the sample plugin for development with its grants (pack it with `scripts/pack-plugin.mjs`; the fifth run seeded `agora.plugins.dev.v1`, `agora.plugins.grants.v1` and `agora.workspace.v1` in the page's storage), then open its pane. | Its frame loads (`/plugin-frame.html`, `sandbox=allow-scripts`) and shows the agent list from the hub. | **no**: the frame stays empty ([finding 1](2026-12-05-desktop-linux.md#findings)) | ok (2026-12-05) |
+| P2 | Reload the page with the plugin's pane open. | The frame loads again; the window stays on the hub's page. | ok, but the frame is empty ([finding 1](2026-12-05-desktop-linux.md#findings)) | ok (2026-12-05) |
 
 ## The preview
 
 | # | Do | Expected | Linux | Windows |
 |---|---|---|---|---|
-| V1 | Start a scratch web server on loopback (`python3 -m http.server 18395 --bind 127.0.0.1`), then in the Preview pane open that port on this machine. | The pane says the window cannot reach the preview's port (`no_origin`), and no "Opening the preview…" stays under it. Nothing opens in the browser; the window stays. | | ok (2026-12-05) |
-| V2 | The pane's **Open in a new tab**. | Nothing opens (the shell drops the blank window it asks for), and the window stays. | | ok (2026-12-05) |
-| V3 | Close the preview, and stop the scratch server. | The pane goes back to "No preview is open". | | ok (2026-12-05) |
+| V1 | Start a scratch web server on loopback (`python3 -m http.server 18395 --bind 127.0.0.1`), then in the Preview pane open that port on this machine. | The pane says the window cannot reach the preview's port (`no_origin`), and no "Opening the preview…" stays under it. Nothing opens in the browser; the window stays. | ok | ok (2026-12-05) |
+| V2 | The pane's **Open in a new tab**. | Nothing opens (the shell drops the blank window it asks for), and the window stays. | ok | ok (2026-12-05) |
+| V3 | Close the preview, and stop the scratch server. | The pane goes back to "No preview is open". | ok | ok (2026-12-05) |
 
 **After.** Stop what the run started (the app, the scratch hub and node with `agora down --agents` in the scratch home, the web
 server). Put the commit, the rows and any **no** in that system's review, update the follow-up's "left:" list, and turn each **no** into
