@@ -579,7 +579,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   with "the snapshot is the copy's file". In the same run, `start_attach_stop_from_the_command_line` (`crates/agora/tests/cli.rs`) lost
   the first letter of its typed `stty size` (the shell ran `tty size`). Each passes alone, 3 of 3. Both look like timing under load (the
   copy's snapshot arriving after the test's quiet wait; a key sent before the shell reads input), not a code change; fix with a proof if
-  it shows on another machine or in CI.
+  it shows on another machine or in CI. The WHITE workspace run for t-2570 (`ad3802971001`, `cargo test --locked --workspace
+  --no-fail-fast`) saw the same four `standby_copy` failures. Each passed all three exact-test reruns from that build.
 - `crates/agora-node/tests/agent_spawn.rs:1538` `a_helper_acts_without_asking_only_when_the_signed_decision_names_it`: the signed
   decision's resolve answered `protocol.invalid_message {field: approval_id}` (the request had left the queue) once in a full local
   `cargo test -p agora-node` on blackview (2026-12-04, 2a27afea4's tree, 4 test threads); 3 of 3 alone, the file 21/21, the next full
