@@ -14,6 +14,8 @@ and ADR-0151 option (a) accepted.
 Decided 2026-12-04 (to agent-113): a file dropped on a terminal or a chat, option (a) ([the note](../design/file-drop.md)).
 Decided 2026-12-05 (to agent-189): [ADR-0155](../adr/0155-project-leaders-roles-and-presets.md), option (a). The maintainer accepted
 both implementation slices and their additive schema. Receiving machines opt in to assignments from other machines.
+Decided 2026-12-05 (to agent-189): [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)
+accepted with all three slices and their additive schema, and the recommended answers to its open questions.
 
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
@@ -123,19 +125,6 @@ both implementation slices and their additive schema. Receiving machines opt in 
   without saying how.
   (a) now, (b) only if people ask for previews inside the app (as K21 said of the browser ticket). Unblocks: the follow-up "The
   desktop app shows no preview".
-
-- **[ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md) (Proposed 2026-12-05, t-2130, white/agent-73
-  for agent-189; schema).** A project's agents see the plan limits of the machines it runs on, only where the owner turns `quota.share` on
-  for that project and each machine's own policy allows it (both off by default). Readings are mapped on the machine to opaque,
-  owner-approved routes, and the published `AgentQuotaObserved` with its no-account-id rule stays unchanged. Every reading carries a
-  state (`fresh` with a level, a verified `exhausted` at 100 %, `reset`, or `unknown` with a reason); only fresh readings are ranked.
-  Read-only advice on where a task could go, and a change-only notice to affected holders and the leader. A leader's transfer at a
-  verifiable checkpoint is a later slice with its own grant. Options: (a) accept the ADR as written, with the recommended answers to its
-  four open questions (level, not percent; every agent of the project; member windows too; 80 % and 95 %) (recommended); (b) accept only
-  slices 1 and 2 (view, advice, notice) and leave the transfer for a later decision; (c) not now. Schema slices, each additive and each
-  approved apart: 1. `QuotaGroupSet` / `QuotaGroupClear` (owner-signed), the node-to-hub `QuotaRouteObserved`, and the project settings
-  `quota.share` and `quota.routes`; 2. `ProjectQuotaView`, `TaskRouteAdvice`, the mesh tools `quota_status` and `task_route_advice`, and
-  the `quota_changed` notice; 3. (later, with the `move_on_quota` grant) `TaskCheckpoint` and `TaskTransfer`. Unblocks t-2130's build.
 
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was

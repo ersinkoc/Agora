@@ -1,11 +1,15 @@
 # 0156. A project can show its agents the plan limits it runs on, and a task is handed on at a checkpoint
-Status: Proposed
+Status: Accepted
 Date: 2026-12-05
 
 Builds on ADR-0091 (plan limits from the tool's own output), ADR-0134 and ADR-0149 (accounts on the node, the default login), ADR-0148
 (people shape the board, `claim_revision`, task history), ADR-0155 (leader, roles, the A grant), ADR-0095 (Give), ADR-0131 (idle pickup),
 ADR-0020 and ADR-0041 (signed approvals) and ADR-0061 (devices a node trusts). It **amends** ADR-0091 and ADR-0149 where decision 11 says,
 only for a project whose owner turns it on and only on machines whose own policy allows it.
+
+Accepted 2026-12-05 by the maintainer (in the person's panel, to agent-189: "Üç dilimi ve şemalarını onayla"): all three slices and
+their additive schema, with the recommended answer to each open question. The implementation notes at the end are agent-113's
+review, carried into the build within that scope.
 
 Origin: the maintainer, 2026-12-05 (t-2130, through the lead agent-189): agents should know the usable subscription capacity across a
 project's machines, so that a leader can choose where work goes and the work can go on when a quota runs out. First read-only advice;
@@ -279,3 +283,27 @@ where it is off at first.
 
 The fake agent emits status-line reports through the real `agora agent statusline` path, and a fixture Codex rollout file stands for the
 file source.
+
+## Implementation notes (2026-12-05, agent-113's review, within the accepted scope)
+
+These narrow how the accepted decisions are built; none widens what an agent may see or do.
+
+1. **Signatures.** `quota.share`, `quota.routes` and the quota groups are each signed by an owner device under a domain of their own,
+   `agora-quota-share-v1` (covering the project, its routes and the group mapping), and the machine checks the signature before it maps
+   or sends anything. A hub cannot widen them. (Decision 1 named ADR-0155's team settings, which are session-authenticated; only
+   ADR-0155's grant is device-signed.)
+2. **Leases.** "The holder's leases on the paths the task names" (decision 9) means the leases the holder's run holds, which the broker
+   knows by run. No task field is added.
+3. **The target's fetch.** The reachability check in decision 9 runs only under the target node's own policy, against the project's
+   configured remote, with no credentials beyond those the checkout already uses. A failed fetch means "not reachable": no retry loop,
+   and the leader's transfer is refused.
+4. **Schema numbers.** The schema card (t-2154) fixes exact numbers after a conflict scan against main, t-2124 and the Proposed ADRs,
+   starting after ADR-0155's (CommandRequest 192, CommandOk 87, Event 126).
+5. **Threat model.** Slice 1 adds a row: cross-project usage shown to members and agents; a forged group mapping (closed by the owner's
+   signature checked on the machine); a hub widening `quota.share` (closed by the machine's key); the `quota_changed` notice as untrusted
+   data; and the transfer race (closed by `claim_revision` and the transfer id).
+6. **Freshness for advice.** A route is ready (decision 4) only on a reading at most one hour old, or newer than every other ready
+   reading's; a `seven_day` reading older than five hours is listed with the reason `aged` and not ranked as ready. Residual, stated: use
+   outside Agora (the person's own sessions) and a group member that never reports are invisible to the view.
+7. **`critical` is the practical stop signal.** Claude Code may never report 100 %, so `exhausted` may rarely fire. Advice ranks a
+   `critical` route last among the ready ones and its notice says little is left; it is still never called exhausted.

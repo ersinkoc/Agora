@@ -115,6 +115,11 @@ resume after a restart, Codex plan limits, the model in the agent snapshot, Shel
   option (a), both schema slices approved). First land the team schema and fixtures (t-2124), then project roles, owner-selected
   leadership, review independence, the guide and role presets in the window, CLI and mesh. The second slice adds the owner-signed
   grants and the receiving machine's opt-in for assignments across machines. Verify both slices with the ADR's two-machine fake-agent flow.
+- [ ] **M8.11 Plan limits for a project, and a task handed on at a checkpoint** ([ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md),
+  Accepted 2026-12-05, all three slices and their schema approved). Slice 1 (t-2154): the owner-signed quota settings and groups, the
+  machine's mapping to opaque routes and `QuotaRouteObserved`, after t-2124 frees the shared schema paths. Slice 2 (t-2155, t-2156): the
+  project view, the read-only advice and the `quota_changed` notice. Slice 3, the checkpoint transfer and its `move_on_quota` grant,
+  waits for ADR-0155's `task_give` (t-2128). Verify with the ADR's fake-agent acceptance flow.
 
 ---
 
