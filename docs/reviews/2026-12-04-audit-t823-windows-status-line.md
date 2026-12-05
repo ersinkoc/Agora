@@ -47,3 +47,17 @@ session's permissions and not worked around, so the PowerShell finding is proved
   the wrong one (it fails; nothing leaks).
 - Which shell Claude Code itself runs the status line in on Windows is assumed, not checked (as the commit says: it needs the
   maintainer's login).
+
+## Live check (2026-12-05, white/agent-73, with the maintainer's OK to use their login once)
+
+One real Claude Code reply on WHITE, with the installed 0.3.55 release and Claude Code 2.1.337:
+- A scratch node with its own `AGORA_HOME` (no hub; stopped by process id afterwards, the live node untouched) started one
+  `claude-code` agent in a scratch folder, using the person's own login.
+- The node wrote the settings file with a **Git Bash** status line: Git Bash found, `--window 300:…` and `--window 10080:…`, and the
+  person's own status line from their `settings.json` chained after it (`--chain-hex`, `--chain-shell bash`).
+- After one short prompt and reply, the node recorded `AgentQuotaObserved` for `five_hour` and `seven_day` with source `statusline` in
+  its event log. The values are not recorded here.
+- This closes the second residual above: the reading could only arrive if Claude Code ran the command in Git Bash, because PowerShell
+  would only print the quoted path, not run it.
+- Cleanup: the scratch agent, node and folder were removed. The session file Claude Code keeps in the person's `~/.claude/projects` stays
+  theirs.
