@@ -1,0 +1,114 @@
+# Proposal: the left list as projects you add and remove (t-2298)
+
+Status: **proposal, waiting for the maintainer's decision**. Nothing here is built yet. [`main-window.md`](main-window.md) describes the
+window as it is. The part that needs the hub is [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) (Proposed).
+
+The request (the maintainer, 2026-12-05): add and remove projects, start an agent inside a project straight from the left list, and make
+the list quicker to use, like the project list on the left of a desktop coding tool.
+
+## What is there today
+
+- The left list (`Explorer.tsx`) groups the live agents by machine, project, kind or state. It has a **Needs you** section on top, a
+  search field, a project filter, a colour menu on project headings and a **+** on a machine row that opens the start window there.
+- A project shows only while an agent of it runs. The Projects screen shows projects that a machine reports a folder of. Choosing a
+  folder in the start window leaves no trace on the machine, so a project with no agent cannot stay in view and there is nothing to
+  remove.
+- Starting an agent takes the start window: machine, folder, kind, options and Start. That is four steps even when the person starts
+  the same kind in the same folder every time.
+
+## The proposal: a change to the existing list, not a new one
+
+![The list, dark](screens/sidebar-projects-list-dark.png)
+![The list, light](screens/sidebar-projects-list-light.png)
+
+1. **Projects first.** The list opens grouped by project (the other groupings stay under Group by). On top is **Needs you**, as today.
+   Below it come **Pinned** projects, then **Recent** ones, ordered by the last time something happened in them. A project row shows
+   its colour, its name, `×2` when it lives on several machines, and the counts of what needs you, what works and how many agents it
+   has. It expands to its agents, drawn as the same two-line cards as today.
+2. **A project with no agent stays.** It says "No agents yet" with a button that starts its usual agent.
+3. **Search** finds projects and agents by name, machine or branch, as the filter does today.
+4. **Add a project** sits at the foot of the list and in the header (a folder icon).
+
+## Start an agent in a project with one click
+
+![The project's menu, light](screens/sidebar-projects-menu-light.png)
+![Starting, and a machine that is offline, dark](screens/sidebar-projects-starting-dark.png)
+
+- **+ on the project row** (shown on hover or focus, always on a touch screen) starts the project's usual agent at once: the kind the
+  person last started there, on the machine they last used for it, in the project's folder. Its tooltip names all three ("Start
+  claude-code in web-shop on laptop"). It is the ordinary signed start (ADR-0052), with every default of the start window:
+  - **How it acts** is always **Ask before acting**. "Don't ask" is never remembered or reused (ADR-0059).
+  - The account is the machine's own choice.
+  - No isolated working copy is made.
+- **The first time** in a project, and whenever something is unclear, + opens the start window filled in with that project's machine
+  and folder instead of starting. "Unclear" means: no kind started there yet, a device the machine does not trust, a folder the machine
+  no longer finds, or a kind no longer installed.
+- **While it starts**, a dashed card under the project says "Starting… · laptop" until the agent appears; a refusal replaces it with
+  the reason in words.
+- **A machine that is offline:** + uses another online machine the project is on, and the row's tooltip says which. With none, + is
+  off and the project says "build is offline", with a one-click "Use laptop" when the project has another machine.
+- **⋯ on the project row** opens its menu:
+  - **Start an agent in web-shop**, one entry per installed kind, the usual one ticked. A kind the machine lacks is shown dimmed
+    with "not on laptop".
+  - **On**: the project's machines.
+  - **More options…**: the start window, filled in.
+  - **Pin** or **Unpin**, **Colour** (today's colour menu) and **Remove from list**.
+- **Keyboard:** on a focused project row, Enter opens or folds it, `a` starts the usual agent (as +), and the context-menu key or
+  Shift+F10 opens ⋯.
+  - `a` is a new list-context command `project.start-here`. No list-context key uses `a` today (`docs/ux/keybindings.md`), and the
+    person can change it in Settings → Keyboard.
+  - The command palette gains "Start an agent in <project>" for each project in the list.
+
+## Add and remove
+
+![Add a project, light](screens/sidebar-projects-add-light.png)
+![Remove from the list, dark](screens/sidebar-projects-remove-dark.png)
+
+- **Add a project:** choose the machine, then the folder. The folder is a known folder in one click, a typed path, or **Browse
+  folders**, exactly as in the start window, with the same signed folder check. The machine's answer (folder, branch, Git or not)
+  shows before anything is added. **Pin it to the top** is optional. **Add project** puts it in the list on every device of the
+  person. Nothing on the machine changes, and no agent starts. A project the person starts an agent in from this window is added the
+  same way.
+- **Remove from list** takes the project out of the person's list. It never deletes files, never stops an agent, never changes the
+  board.
+  - With no agent running in it, it goes at once, and a short "Removed web-shop · Undo" line stays for a few seconds.
+  - With agents running, it asks first, with **Keep it** as the focused answer. The project's agents stay listed under **Other
+    agents** until they end.
+  - An agent that needs you always shows in Needs you, whatever the list says.
+
+## Narrow windows
+
+![Under 1024 px, light](screens/sidebar-projects-narrow-light.png)
+
+Under 1024 px the list stacks above the panes, as today (up to about a third of the window). + and ⋯ are always shown on a touch
+screen. The footer's **Add a project** moves into the header's folder button to keep rows for projects.
+
+## What is kept where
+
+| What | Where | Why |
+| --- | --- | --- |
+| The projects in the list, their folders, pinned or not, removal marks | the hub, per person (`UserSettings` key `projects`, [ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md)); the browser when the hub is older | the same list on the person's laptop, phone and second browser |
+| The kind and machine last used per project, folded projects, the list's height on a narrow window | this browser only (as launch settings are today) | they are habits of a device |
+| The projects themselves: folders, boards, teams, agents | unchanged: the machines and the hub | the list is a view and changes none of them |
+
+Nothing here needs a node change or a new protocol message. The hub change is one more key in its closed set of `UserSettings` keys,
+the same shape of change as `agent_names`. Because it changes what a published message accepts, it waits for the maintainer's OK on
+ADR-0157. Without it, the list still works per browser.
+
+## Who sees what
+
+- **A viewer** (ADR-0106) has the list of the projects they were given, with no +, no "Start an agent" entries and no Add.
+- **A member** has + only on projects whose machines let them start agents (the start window's rule today).
+- **The owner** has everything above.
+
+## Words
+
+Project, Add a project, Remove from list, Pin to the top, Pinned, Recent, Other agents, No agents yet, Start an agent in <project>,
+Starting…, More options…, "<machine> is offline", Use <machine>. The text never says workspace, checkout, node or hub. The strings go
+to `locales/en` and `locales/tr` when it is built.
+
+## Screens
+
+All twelve, desktop and narrow, dark and light:
+`docs/ux/screens/sidebar-projects-{list,menu,starting,add,remove,narrow}-{dark,light}.png`. They are drawn from a mockup made of the
+real widget kit and design tokens. The checks in it (UI words only, nothing scrolls sideways) passed for every frame.

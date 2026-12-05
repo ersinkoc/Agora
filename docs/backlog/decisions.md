@@ -17,6 +17,13 @@ both implementation slices and their additive schema. Receiving machines opt in 
 Decided 2026-12-05 (to agent-189): [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)
 accepted with all three slices and their additive schema, and the recommended answers to its open questions.
 
+- **[ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) (Proposed 2026-12-05, t-2298, agent-182).** The left list as
+  projects the person adds and removes, with a one-click start in each project ([the proposal and its screens](../ux/sidebar-projects.md)).
+  The list is kept per person on the hub as a third `UserSettings` key, `projects`, with no new message, the same shape of change as
+  `agent_names` (ADR-0140). Options: (a) the hub key, with the browser as a fallback (recommended: the same list on every device);
+  (b) browser only (no hub change, but the list differs per device); (c) the node keeps projects (a new command, bigger, not needed for
+  a personal list). Approval of (a) and of the proposal's flow unblocks the build cards.
+
 - **[ADR-0039 Amendment D](../adr/0039-shared-project-board.md#amendment-d-proposed-2026-12-04--keep-legacy-retirements-through-same-process-resync) (Proposed 2026-12-04, t-962).**
   Add `NodeOnline.process_run_id` (string, field 11) so resync preserves retirements from the same process and a proven new run
   can reuse local IDs. Keep fences when the run is unknown (recommended), or keep the legacy reset rule and its same-process

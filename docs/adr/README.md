@@ -172,3 +172,4 @@ Date: YYYY-MM-DD
 | 0154 | Pick an agent's earlier session when starting it | Accepted |
 | 0155 | A project has a leader, agents have roles, and roles start from presets | Accepted |
 | 0156 | A project can show its agents the plan limits it runs on, and a task is handed on at a checkpoint | Accepted |
+| 0157 | A person's project list is kept on the hub, the same on each of their devices | Proposed |
