@@ -430,6 +430,14 @@ about 2 s and its audit row, no running hub gives the note and exit 0, and a wro
 
 **Threat model.** T109's "Not covered" sentence becomes covered, with the window above as what remains.
 
+**Built** (t-2320): the schema and the hub's handler (821e212e6, `server/commands.rs` `standby_flush`), and the six writers
+(`crates/agora/src/hubcli/standbyflush.rs`, called by `hub_user` after an add, role, remove, grant or revoke that went through and by
+`hub devices forget`). Besides the outcomes above it tells apart a folder with no token or certificate, a hub whose certificate does not
+match `ca.pem`, a refused token and an older hub that does not know the command (it refuses a request without a command), each in its
+own words; the exit code stays the write's. Tests: `hubcli/standbyflush.rs`, `crates/agora/tests/hub_standby.rs`
+`the_direct_writers_say_whether_a_standby_holds_the_change` (no standby, a refused token, a stopped hub), and
+`hub_takeover_standby.rs` (an attached standby: `hub user add` and `hub user role` return with the copy already holding the change).
+
 ## Amendment D. The standby proves the hub continues its copy, and learns the hub's head on the stream (step 4)
 
 Status: Accepted (the maintainer, 2026-12-05, to agent-191: "adr lere önerdiğin her şeye katılıyorum", option (a))

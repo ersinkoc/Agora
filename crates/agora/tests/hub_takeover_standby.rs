@@ -298,6 +298,46 @@ fn a_standby_copy_takes_over_only_when_it_should() {
         max(&copy, "SELECT MAX(pos) FROM events") == max(&hub_db, "SELECT MAX(pos) FROM events")
             && max(&copy, "SELECT MAX(id) FROM audit") == max(&hub_db, "SELECT MAX(id) FROM audit")
     });
+    // ADR-0086 Amendment C: with the standby attached, a direct writer returns with the copy already holding its change (no feed round
+    // waited for), and says so.
+    let hub_dir_arg = hub_dir.to_str().unwrap();
+    let added = run(
+        &hub_home,
+        &["hub", "user", "add", "dana", "--hub-dir", hub_dir_arg],
+    );
+    assert!(
+        added.contains("The standby copy already holds this change."),
+        "{added}"
+    );
+    assert_eq!(
+        max(&copy, "SELECT COUNT(*) FROM users WHERE id = 'dana'"),
+        1,
+        "{added}"
+    );
+    let changed = run(
+        &hub_home,
+        &[
+            "hub",
+            "user",
+            "role",
+            "dana",
+            "viewer",
+            "--hub-dir",
+            hub_dir_arg,
+        ],
+    );
+    assert!(
+        changed.contains("The standby copy already holds this change."),
+        "{changed}"
+    );
+    assert_eq!(
+        max(
+            &copy,
+            "SELECT COUNT(*) FROM users WHERE id = 'dana' AND role = 'viewer'"
+        ),
+        1,
+        "{changed}"
+    );
     let takeover = |extra: &[&str]| {
         let new_port = free_port().to_string();
         let mut args = vec!["hub", "takeover", "--from-standby", "--listen"];

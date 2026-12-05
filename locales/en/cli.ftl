@@ -430,6 +430,17 @@ cli-untrusted = Device { $id } is no longer trusted on this machine.
 cli-untrust-unknown = Device { $id } was not trusted on this machine. It stays refused if the hub carries an earlier approval of it.
 cli-hub-device-forgotten = Device { $id } is no longer listed. Machines keep refusing it.
 cli-hub-device-not-forgotten = Device { $id } is not a removed device on this hub; only removed devices can be forgotten.
+# ADR-0086 Amendment C: after `agora hub user add|role|remove|grant|revoke` and `agora hub devices forget`, the running hub carries the
+# change to a standby and waits at most 2 seconds. The change is saved in every case.
+cli-standby-flush-replicated = The standby copy already holds this change.
+cli-standby-flush-no-standby = No standby copy is connected to the hub, so nothing had to wait.
+cli-standby-flush-not-replicated = The change is saved, but no standby copy confirmed it within 2 seconds; it reaches the standby with the hub's next update (within a few seconds).
+cli-standby-flush-no-hub = The hub is not running here; the standby copy gets this change once the hub runs again.
+cli-standby-flush-no-credentials = The change is saved, but the hub could not be asked to pass it to the standby copy: the hub folder holds no token or certificate to sign in with.
+cli-standby-flush-not-this-hub = The change is saved, but what answers at the hub's address is not this hub (its certificate does not match this hub folder), so it was not asked to pass the change to the standby copy.
+cli-standby-flush-token-refused = The change is saved, but the running hub refused this hub folder's token, so it was not asked to pass the change to the standby copy.
+cli-standby-flush-older-hub = The change is saved. The running hub is older and cannot wait for the standby copy; the standby gets the change with the hub's next update. Update the hub to wait.
+cli-standby-flush-failed = The change is saved, but the hub could not pass it to the standby copy at once ({ $reason }); the standby gets it with the hub's next update.
 cli-hub-devices-none = No device is registered yet. A browser or the terminal client registers itself when it signs in.
 cli-hub-device-line = { $name } · { $fingerprint } · { $id } · { $user } · registered { $created } · last used { $used }{ $state }
 cli-device-state-revoked = {" "}· removed

@@ -1436,8 +1436,10 @@ says, and the new fields are absent or ignored.
   unspecified or unknown one is refused (`protocol.invalid_message` `field` `action`). The hub asks every attached standby for a feed
   round, reads its log's position after that, and waits at most 2 s for a standby holding both: `REPLICATED`, `NO_STANDBY` (none
   attached, answered at once) or `NOT_REPLICATED`, the last audited `standby.not_replicated[action=cli.<action>]` (`cli.user_add` …
-  `cli.device_forget`) at most once an hour per action. It changes nothing. Built on the hub (t-2320); the six commands ask it in a
-  later step.
+  `cli.device_forget`) at most once an hour per action. It changes nothing. Each of the six commands asks it once its write is
+  committed (t-2320), signed in as `agora pair` is (`<hub dir>/listen`, `ca.pem` as the pin, the folder's token), and says the outcome;
+  an older hub that does not know the command refuses it as a request without a command, and the command says the standby gets the
+  change at the next feed round.
 - **`agora hub standby allow|withdraw MACHINE | list`.** On the hub's machine: asks the running hub as its owner (the hub folder's
   token), signs with this machine's terminal key (`tui-device.p8`, which must be one of the owner's devices); `list` reads the kept
   grants and says whether each is in force.

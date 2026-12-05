@@ -27,14 +27,19 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   the same oversized set again, so the node never resyncs. Shown under a 16 KiB test cap with about 30 agents. Unreachable at the
   production cap (`EVENT_BUFFER_BYTES` = 64 MiB, about 120,000 running agents), so no fix now. If smaller caps are ever used, send
   the announcement before it can be evicted, or keep it out of the cap's eviction.
-- **F2401 (medium): a hub restored from an older export continues a standby's diverged copy** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md), 2026-12-04).
-  (i) is built (057f6a487): the standby checks each `audit_chain` link against its last one, as T109 says, so a diverged hub is
-  refused at its first new link. Left: a diverged hub that wrote events but no audit link; (ii) the last-event hash in `ReplicaHello`,
-  a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f).
-- **F2403 (medium): the takeover's lag check says 0 behind for a connected standby that is behind** ([the replication audit](../reviews/2026-12-04-evidence-audit-replication.md),
-  2026-12-04): the standby learns the hub's head only at a welcome. The interim is built (495c64263): the lag is always "at least N,
-  head as of <time>", `--max-behind-positions` only refuses, and an unattended takeover needs `--accept-unknown-lag` (an audit row says
-  so). Left: (a) the hub's head on the stream, a schema change, **waiting for ADR-0086 Amendment D** (Proposed, 7c8fa8e0f); the flag then goes.
+- **`agora hub takeover --accept-unknown-lag` goes once every supported hub sends its head** (ADR-0086 Amendment D item 5, t-2320,
+  2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
+  kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
+  supported hub offers `hub.replica.head.v1`.
+- **Measure the standby's second fsync per events frame** (agora-ac's review of t-2320 step D, 92d64ca26, 2026-12-05): `stream_head`
+  writes the `head` file durably after each committed frame, next to the frame's own SQLite commit. Keeping it durable is the safe
+  side (a lost head with a newer committed position would understate the lag), but on a busy stream it may cap the standby's
+  throughput. Measure frames/s with and without it in the takeover drill; if it costs, keep the head in the copy's database, in the
+  same transaction as the events.
+- **t-2547 hardening: `same_resend` keyed off the gated arms** (agent-192, 2026-12-05): the hub's `same_resend` (session.rs) treats a
+  held bodyless row and a resend of the same producer/seq/at_ms whose body is an arm in `agora_protocol::gated_events::GATED` (and the
+  reverse) as the same event, keyed off GATED rather than a hand list. Today no resend crosses links (each link resumes from the
+  hub's own acked + 1), so this is insurance, with a test per gated arm.
 - **The node's fork-path spawns hold its descriptors for milliseconds** (agent-86, 2026-12-04, measured on blackview at the live node's
   size: 120 MB resident, 35 threads). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
   locks and files open for writing included, until it execs: about 6.5 ms median, 13 to 14 ms p99, up to about 20 ms, against 0.3 ms
@@ -74,10 +79,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   come), then passed alone. Check whether a /tmp write failure turns the refusal into another error.
 - **The hub ingests `AgentStarted` with any agent id** (F2452, 2026-12-04): a machine may announce an agent whose id is empty, over
   256 bytes, or holds a `/` or a control character; the board refuses such callers (and such a handoff receiver or joined owner), but the view still shows them.
-- **The hub CLI's direct writers are not semi-synchronous** (t-947 4d-3, 2026-12-04): `agora hub user add|role|remove`, `agora hub user
-  grant|revoke` and `agora hub devices forget` write hub.db directly, so a standby gets the change at the next feed round (at most 4 s)
-  and the command does not wait for it (threat model T109). Make the CLI ask the running hub to flush and wait (as
-  `server::replica::after_standby` does), or route these through the hub's own commands.
 - **Preview-list rows in Activity** (t-969, 2026-12-04, **observe**). On a disposable hub, a second machine coming online while a
   first listing reply was pending made the same browser send the first machine another `PreviewList`. Both requests had their own
   audit row. The window now keeps pending requests across machine-list changes. Pane reopens and socket reconnects after a

@@ -106,3 +106,73 @@ fn the_owners_terminal_allows_and_withdraws_a_standby_and_the_hub_keeps_it() {
     let _ = hub.wait();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ADR-0086 Amendment C (t-2320): a direct writer asks the running hub to carry its change to a standby and says what happened; the
+/// change is saved and the exit code is 0 in every case. With no standby connected nothing waits; a token the hub refuses is said as
+/// such (never "not running"); with the hub stopped it says the standby gets the change once the hub runs.
+#[test]
+fn the_direct_writers_say_whether_a_standby_holds_the_change() {
+    let root = std::env::temp_dir().join(format!("agora-flush-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let (home, hub_dir) = (root.join("home"), root.join("hub"));
+    std::fs::create_dir_all(&home).unwrap();
+    let mut hub = agora(
+        &root.join("run"),
+        &["hub", "run", "--listen", "127.0.0.1:0", "--hub-dir"],
+    )
+    .arg(&hub_dir)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .unwrap();
+    let mut out = BufReader::new(hub.stdout.take().unwrap());
+    let mut line = String::new();
+    out.read_line(&mut line).unwrap();
+    assert!(line.contains("running on"), "{line}");
+    std::thread::spawn(move || std::io::copy(&mut out, &mut std::io::sink()));
+
+    let (code, text) = run(&home, &hub_dir, &["hub", "user", "add", "alice"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("No standby copy is connected to the hub, so nothing had to wait."),
+        "{text}"
+    );
+    assert!(text.contains("Added alice as member"), "{text}");
+    let id = "alice";
+
+    // A folder whose token the running hub refuses (a copy of this hub folder pointing at the same hub, with another token; the hub
+    // reads its own token file, so the original is left alone): warned, never "not running", and the role is changed all the same.
+    let other = root.join("other-hub");
+    std::fs::create_dir_all(&other).unwrap();
+    rusqlite::Connection::open(hub_dir.join("hub.db"))
+        .unwrap()
+        .execute("VACUUM INTO ?1", [other.join("hub.db").to_str().unwrap()])
+        .unwrap();
+    for f in ["listen", "ca.pem"] {
+        std::fs::copy(hub_dir.join(f), other.join(f)).unwrap();
+    }
+    std::fs::write(other.join("token"), "not-the-token\n").unwrap();
+    let (code, text) = run(&home, &other, &["hub", "user", "role", id, "viewer"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("refused this hub folder's token"), "{text}");
+    assert!(!text.contains("not running"), "{text}");
+    let (_, list) = run(&home, &other, &["hub", "user", "list"]);
+    assert!(list.contains("viewer"), "{list}");
+    // The same change on the hub's own folder: its token is taken, and no standby is connected.
+    let (code, text) = run(&home, &hub_dir, &["hub", "user", "role", id, "viewer"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("No standby copy is connected"), "{text}");
+
+    // The hub stopped (its `listen` file stays): nothing waited, the change saved.
+    let _ = hub.kill();
+    let _ = hub.wait();
+    let (code, text) = run(&home, &hub_dir, &["hub", "user", "remove", id]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("The hub is not running here; the standby copy gets this change once the hub runs again."),
+        "{text}"
+    );
+    let (_, list) = run(&home, &hub_dir, &["hub", "user", "list"]);
+    assert!(!list.contains("viewer"), "{list}");
+    let _ = std::fs::remove_dir_all(&root);
+}

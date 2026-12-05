@@ -406,6 +406,17 @@ cli-untrusted = { $id } cihazına artık bu makinede güvenilmiyor.
 cli-untrust-unknown = { $id } cihazına bu makinede zaten güvenilmiyordu. Hub onun daha önceki bir onayını getirse de reddedilir.
 cli-hub-device-forgotten = { $id } cihazı artık listelenmiyor. Makineler onu reddetmeye devam eder.
 cli-hub-device-not-forgotten = { $id } bu hub'da kaldırılmış bir cihaz değil; yalnızca kaldırılmış cihazlar unutulabilir.
+# ADR-0086 Amendment C: `agora hub user add|role|remove|grant|revoke` ve `agora hub devices forget` sonrasında çalışan hub değişikliği
+# yedeğe taşır ve en çok 2 saniye bekler. Değişiklik her durumda kaydedilir.
+cli-standby-flush-replicated = Yedek kopya bu değişikliği zaten tutuyor.
+cli-standby-flush-no-standby = Hub'a bağlı bir yedek kopya yok, bu yüzden beklenecek bir şey yoktu.
+cli-standby-flush-not-replicated = Değişiklik kaydedildi, ancak hiçbir yedek kopya 2 saniye içinde onaylamadı; yedeğe hub'ın bir sonraki güncellemesiyle (birkaç saniye içinde) ulaşır.
+cli-standby-flush-no-hub = Hub burada çalışmıyor; yedek kopya bu değişikliği hub yeniden çalışınca alır.
+cli-standby-flush-no-credentials = Değişiklik kaydedildi, ancak hub'dan bunu yedek kopyaya iletmesi istenemedi: hub klasöründe oturum açmak için bir belirteç ya da sertifika yok.
+cli-standby-flush-not-this-hub = Değişiklik kaydedildi, ancak hub'ın adresinde yanıt veren bu hub değil (sertifikası bu hub klasörüyle eşleşmiyor), bu yüzden değişikliği yedek kopyaya iletmesi istenmedi.
+cli-standby-flush-token-refused = Değişiklik kaydedildi, ancak çalışan hub bu hub klasörünün belirtecini reddetti, bu yüzden değişikliği yedek kopyaya iletmesi istenmedi.
+cli-standby-flush-older-hub = Değişiklik kaydedildi. Çalışan hub daha eski ve yedek kopyayı bekleyemiyor; yedek değişikliği hub'ın bir sonraki güncellemesiyle alır. Beklemesi için hub'ı güncelleyin.
+cli-standby-flush-failed = Değişiklik kaydedildi, ancak hub bunu yedek kopyaya hemen iletemedi ({ $reason }); yedek değişikliği hub'ın bir sonraki güncellemesiyle alır.
 cli-hub-devices-none = Henüz kayıtlı cihaz yok. Bir tarayıcı ya da terminal istemcisi oturum açtığında kendini kaydeder.
 cli-hub-device-line = { $name } · { $fingerprint } · { $id } · { $user } · kayıt { $created } · son kullanım { $used }{ $state }
 cli-device-state-revoked = {" "}· kaldırıldı

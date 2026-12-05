@@ -161,6 +161,9 @@ const HUB_CAPABILITIES: &[&str] = &[
 /// `<hub dir>/listen`: the address the running hub bound, written at every start.
 pub(crate) const LISTEN_FILE: &str = "listen";
 
+/// ADR-0086 Amendment C: after a direct write, the running hub carries it to a standby and waits (`StandbyFlush`).
+mod standbyflush;
+
 /// The address a client on the hub's own machine dials, from `<hub dir>/listen`. A hub listening on every address
 /// (`0.0.0.0` or `::`) is reached on loopback. `None` when the file is missing or unreadable.
 pub(crate) fn own_hub_addr(dir: &Path) -> Option<String> {
@@ -1323,8 +1326,26 @@ pub fn hub_plugin(say: &Say, o: &Opts) -> ExitCode {
     }
 }
 
-/// `agora hub user add|list|role|remove|login` (ADR-0049): the people of a team hub and what each may do.
+/// `agora hub user add|list|role|remove|login` (ADR-0049): the people of a team hub and what each may do. A write that went through is
+/// then carried to a standby by the running hub, which waits for it (ADR-0086 Amendment C); the exit code stays the write's.
 pub fn hub_user(say: &Say, o: &Opts) -> ExitCode {
+    use agora_protocol::v1::StandbyFlushAction as A;
+    let code = hub_user_write(say, o);
+    let action = match o.positional.first().map(String::as_str) {
+        Some("add") => Some(A::UserAdd),
+        Some("role") => Some(A::UserRole),
+        Some("remove") => Some(A::UserRemove),
+        Some("grant") => Some(A::UserGrant),
+        Some("revoke") => Some(A::UserRevoke),
+        _ => None,
+    };
+    if let (Some(action), true) = (action, code == ExitCode::SUCCESS) {
+        standbyflush::after_write(say, &hub_dir(o), action);
+    }
+    code
+}
+
+fn hub_user_write(say: &Say, o: &Opts) -> ExitCode {
     use agora_hub::users::{Role, Users};
     let fail = |e: String| {
         say.err(key!("cli-hub-failed"), &[("reason", e.into())]);
@@ -1853,6 +1874,12 @@ pub fn hub_devices(say: &Say, o: &Opts) -> ExitCode {
                 say.out(
                     key!("cli-hub-device-forgotten"),
                     &[("id", id.clone().into())],
+                );
+                // ADR-0086 Amendment C: the running hub carries the forgetting to a standby and waits for it.
+                standbyflush::after_write(
+                    say,
+                    &dir,
+                    agora_protocol::v1::StandbyFlushAction::DeviceForget,
                 );
                 ExitCode::SUCCESS
             }

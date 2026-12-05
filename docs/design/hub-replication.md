@@ -187,10 +187,11 @@ decision as done only after a standby acknowledged what carries it.
 - **A standby that leaves during the wait.** The wait ends and the answer goes at once without a `standby.not_replicated` row; the
   detach is audited itself (`standby.detached`).
 - **A full list of commands on their way** (256 per window): the answer goes at once, as without a standby.
-- **Not covered: the CLI writers.** `agora hub user add|role|remove`, project grants (`agora hub user grant|revoke`) and
-  `agora hub devices forget` write `hub.db` directly, not through the running hub. They reach a standby at the next feed round (at most
-  4 s) and are not semi-synchronous (a follow-up: the CLI asks the running hub to flush). `hub machines forget` goes through the hub and is
-  covered.
+- **The CLI writers** (ADR-0086 Amendment C, built in t-2320). `agora hub user add|role|remove`, project grants (`agora hub user
+  grant|revoke`) and `agora hub devices forget` write `hub.db` directly, then ask the running hub to flush and wait (`StandbyFlush`, the
+  same round and 2 s wait) and say whether a standby holds the change; with no hub running it reaches a standby once the hub runs and
+  feeds it. Left: the moment between the command's commit and its request reaching the hub. `hub machines forget` goes through the hub
+  and is covered.
 
 **Acknowledgements to machines follow replication** (built, t-947 4d-2: `server/node.rs`; each connection keeps one entry per stored
 batch, at most 64, the newest merged past that; an idle link looks again every 50 ms; a resend already held waits for where it is held;
