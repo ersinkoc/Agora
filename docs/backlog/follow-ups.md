@@ -166,8 +166,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
   when it comes soon after: on the Mac (Chrome 158, headless), 6 of 36 clicks 150 ms after the first were lost and never arrived, and
   0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
-  a quick second click on a plugin's button can do nothing. The window may need to swallow or replay it (for example, keep the frame
-  in use from the pointer's press, or tell the plugin of the click it missed). No fix now.
+  a quick second click on a plugin's button can do nothing. The t-2754 recheck on Chrome 158 lost 18 of 60 second clicks at 150 ms
+  with no retries or DOM query between the clicks. The missed pointer sequence reached the iframe element in the parent document
+  while the frame was already active. The plugin's button never received it. Moving focus synchronously or adding a separate
+  compositor layer still lost clicks.
 - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
@@ -357,6 +359,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   in the page first and gave Chrome's window activation before the click; since 2026-12-04 it clicks with the mouse only, which may
   have been the cause there too), and in WebKitGTK (2026-12-01, under the hub's frame policy once it
   named the page's own origin). Left: the actions script in all three, and a WebView2 run with the operating system's own input.
+- **Plugin notices in the foreground macOS desktop window** (t-2322, 2026-12-05). Chromium confirmed that the notice appears without
+  taking focus. The native WKWebView fixture drew three of four status segments and hid notices while the window reported itself
+  hidden and unfocused. The foreground fixture timed out before it could verify the notice. Repeat the check in an active macOS
+  desktop window using a synthetic plugin with `notice.show` granted.
 
 - Holder link v1/v2 on Unix (ADR-0137 decision 3): a v3 node still takes an older holder, until the release that drops the fallback.
   Holders can live for a long time: mac's holder from the 0.3.40 era is still running (agora-ac, 2026-11-28). After the drop, the node
