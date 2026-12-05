@@ -325,6 +325,10 @@ fn exact_terminal_payload_signatures_retries_and_restart_through_local_control()
 
     drop(client);
     drop(server);
+    // t-2103: the restarted server takes a socket path of its own. A child that another test thread has forked but not yet exec'd
+    // holds a copy of the old listener's lock descriptor (flock), so the same path can be refused for a moment (AddrInUse). A node
+    // restart in production is a new process and never meets this.
+    let socket = fixture.directory.0.join("control-restarted");
     let _server = ControlServer::start(&socket, fixture.ctx(sup)).unwrap();
     let mut client = Client::connect(&socket).unwrap();
     assert_eq!(
