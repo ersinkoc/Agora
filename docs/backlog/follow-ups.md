@@ -434,6 +434,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
   board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
   en and tr, so the Turkish texts come with the slice that lists `team_role`.
+- **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
+  window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
+  not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
+  tab says when the shared guide is another release's. Build it together with owner-made presets (ADR-0122 share items), which ADR-0155
+  defers.
 - **`agora team`: the end-to-end test against the real writer** (t-2158, d29032ff8, 2026-12-05). The CLI sends TeamRoleSet and
   TeamUnbind with an empty target node (`writer_target()` in `crates/agora/src/teamcmd.rs`), so the hub has to route them to the
   writer itself (agent-188's hub slice of t-2125). Its tests stop at the `team.v1` fence. When that hub slice is on main: update the
