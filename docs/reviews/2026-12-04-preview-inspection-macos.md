@@ -15,8 +15,8 @@ The web inspector, reviewed feedback, client delivery state and hub routing guar
 The original client findings below are fixed and independently verified. No concrete defect was found in the hub guard at
 `24a67ad9f`. Those checks preceded node activation. Later native, wire, terminal and actual browser Send results are recorded in
 [activation evidence](#verification-scope-and-activation-evidence). The [fixed-candidate recheck](#fixed-candidate-recheck)
-verified the original expiry, queue and responsive-state failures. Final runtime signoff remains withheld for the bounded
-pre-write retention case tracked as t-2427.
+verified the original expiry, queue and responsive-state failures. A later signed local-control regression verifies the fix
+for the remaining bounded pre-write retention case in [t-2427](#claimed-writer-regression).
 
 Feature code and fixes were written on blackview and reviewed there before pushing. The reviewer used the shared macOS checkout
 for checks and task-owned proof artifacts, preserving other sessions' edits. Frozen SDK/component exports were test inputs, not
@@ -191,7 +191,7 @@ The browser used a private profile and only loopback fixtures.
 | Browser delivery | Select, review, Copy, scoped Grant and explicit Send passed. The note and its receipt survived desktop → 390 px → desktop. The page selection and target choice cleared, and the transcript showed one submitted note and one fake echo. The receipt screenshots were checked in both themes at both widths. |
 | Trust expiry | The independent exact-method proof renewed trust for expired Submit and Status on the parent of `aac23fef2`. On the fix, authentic expired actions returned `approval.expired` without renewal, corrupt actions failed verification, and fresh signed controls still renewed trust. |
 
-One bounded t-2108 case remains (t-2427). A direct PTY write can hold the input writer mutex while a dequeued Preview callback
+The recheck found one bounded t-2108 case (t-2427). A direct PTY write can hold the input writer mutex while a dequeued Preview callback
 blocks at `InputHandle::write_generation`, before `Receipts::begin`. At expiry, Status returns Cancelled, but the callback
 retains the note and the delivery worker past the ordinary ten-minute receipt window until the lock clears. The existing
 per-run and per-node budgets continue to count that worker. Releasing the writer drops the payload, and the expired callback
@@ -201,3 +201,14 @@ clock and an in-process writer that holds the actual input writer lock. The inte
 Receipts, exact source extracts, logs and screenshots are in
 `.temp_files/preview-implementation/t1710-recheck-runs/`. The remaining case is recorded by `claimed-expiry.rs` and
 `claimed-expiry.log`.
+
+## Claimed writer regression
+
+The t-2427 regression submits signed feedback through the local control socket to a real PTY running the public fake agent.
+A test thread holds the same writer mutex as direct input. The test observes the line claiming the queued input and checks
+that expiry releases the typing hold while the writer is still blocked. Status is Cancelled, and the terminal receives no
+expired bytes. Once the writer unblocks, a fresh note reaches the fake agent in exactly one bracketed paste and one Enter.
+The test failed at the typing-hold assertion on `1931d1d7e` and passed with the fix.
+
+The node checks for expiry, shutdown and run replacement while waiting to read the writer's generation. It starts the receipt
+only once it can acquire the writer and the generation still matches. A new write attempt during review still prevents Enter.

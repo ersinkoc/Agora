@@ -9,6 +9,7 @@ use std::sync::mpsc::Receiver;
 
 const PASTE_SETTLE: Duration = Duration::from_millis(150);
 const ECHO_WAIT: Duration = Duration::from_millis(500);
+const WRITER_RECHECK_MS: u64 = 25;
 
 struct Typing {
     ctx: Arc<ControlContext>,
@@ -80,7 +81,7 @@ pub(super) fn deliver(
     let callback_ticket = ticket.clone();
     let framed = crate::task_dispatch::paste_bytes(&request.text);
     match input.then_cancellable(framed.len() + 1, move |input| {
-        let outcome = write(&typing, &callback_ticket, request, input, &framed);
+        let outcome = write(&typing, &callback_ticket, request, input, &framed, deadline);
         drop(framed);
         drop(typing);
         drop(callback_ticket);
@@ -111,13 +112,7 @@ fn wait_for_line(
             Err(RecvTimeoutError::Disconnected) => return uncertain(),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        let cancellation = if deadline <= crate::grants::now_ms() {
-            expired()
-        } else if ctx.admit().is_none() {
-            offline(ctx)
-        } else if ctx.sup().live_run_id(agent) != Some(run) {
-            Error::new(ErrorCode::AgentRunChanged)
-        } else {
+        let Some(cancellation) = cancellation(ctx, agent, run, deadline) else {
             continue;
         };
         return if pending.cancel() {
@@ -129,14 +124,42 @@ fn wait_for_line(
     }
 }
 
+fn cancellation(
+    ctx: &ControlContext,
+    agent: &AgentId,
+    run: [u8; 16],
+    deadline: u64,
+) -> Option<Error> {
+    if deadline <= crate::grants::now_ms() {
+        Some(expired())
+    } else if ctx.admit().is_none() {
+        Some(offline(ctx))
+    } else if ctx.sup().live_run_id(agent) != Some(run) {
+        Some(Error::new(ErrorCode::AgentRunChanged))
+    } else {
+        None
+    }
+}
+
 fn write(
     typing: &Typing,
     ticket: &Ticket,
     request: v1::AgentPromptBound,
     input: &InputHandle,
     framed: &[u8],
+    deadline: u64,
 ) -> Outcome {
     let Typing { ctx, agent, run } = typing;
+    let before = loop {
+        if let Some(generation) = input.try_write_generation() {
+            break generation;
+        }
+        if let Some(error) = cancellation(ctx, agent, *run, deadline) {
+            return Outcome::Cancelled(error);
+        }
+        let remaining = deadline.saturating_sub(crate::grants::now_ms());
+        std::thread::sleep(Duration::from_millis(remaining.min(WRITER_RECHECK_MS)));
+    };
     let cmd = Cmd::AgentPromptBound(request);
     let Cmd::AgentPromptBound(request) = &cmd else {
         return Outcome::Cancelled(invalid("command"));
@@ -155,7 +178,6 @@ fn write(
     if let Err(error) = permitted() {
         return Outcome::Cancelled(error);
     }
-    let before = input.write_generation();
     match ctx.sup().bound_terminal_ready(agent, *run) {
         BoundTerminalState::Ready => {}
         BoundTerminalState::Changed => {
@@ -166,11 +188,13 @@ fn write(
             return Outcome::Cancelled(Error::new(ErrorCode::AgentPromptUnsupported));
         }
     }
-    if !ctx.bound_receipts.begin(ticket, crate::grants::now_ms()) {
-        return Outcome::Cancelled(expired());
-    }
-    let paste = match input.write_if_unchanged(before, framed) {
+    // Keep the receipt cancellable while waiting for the writer. Once it owns the writer, reserve
+    // the first write only at the point where bytes can actually reach the terminal.
+    let paste = match input.write_if_unchanged(before, framed, || {
+        ctx.bound_receipts.begin(ticket, crate::grants::now_ms())
+    }) {
         Ok(Some(generation)) => generation,
+        Ok(None) if deadline <= crate::grants::now_ms() => return Outcome::Cancelled(expired()),
         Ok(None) => return Outcome::Cancelled(not_ready(agent)),
         Err(_) => return uncertain(),
     };
@@ -200,7 +224,7 @@ fn write(
     {
         return uncertain();
     }
-    match input.write_if_unchanged(paste, b"\r") {
+    match input.write_if_unchanged(paste, b"\r", || crate::grants::now_ms() < deadline) {
         Ok(Some(_)) => Outcome::Delivered,
         _ => uncertain(),
     }

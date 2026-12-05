@@ -465,6 +465,71 @@ fn expired_input_releases_the_typing_hold_before_the_line_unblocks() {
     assert_eq!(std::fs::read(record).unwrap(), expected.as_bytes());
 }
 
+#[test]
+fn expired_input_releases_a_claimed_job_while_the_writer_is_blocked() {
+    let fixture = Fixture::new();
+    let mut sup = supervisor();
+    let (agent, record) = fixture.terminal(&mut sup, "preview-writer", "ready");
+    let run = sup.live_run_id(&agent).unwrap();
+    let input = sup.terminal(&agent).unwrap().input_handle().unwrap();
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let (locked, lock_observed) = std::sync::mpsc::sync_channel(0);
+    let direct = input.clone();
+    let writer = std::thread::spawn(move || {
+        direct.hold_writer_for_test(|| {
+            locked.send(()).unwrap();
+            let _ = blocked.recv();
+        });
+    });
+    lock_observed.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    let sup = Arc::new(Mutex::new(sup));
+    let socket = fixture.directory.0.join("control");
+    let _server = ControlServer::start(&socket, fixture.ctx(Arc::clone(&sup))).unwrap();
+    let mut client = Client::connect(&socket).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let expired = fixture.signed_input_until(
+        &agent,
+        run,
+        1,
+        "Expired note must never reach the terminal.",
+        crate::grants::now_ms() + 1000,
+    );
+    assert_eq!(
+        answer(&mut client, Cmd::AgentPromptBound(expired.clone()))
+            .unwrap()
+            .state(),
+        State::Queued
+    );
+    while !input.has_claimed_job_for_test() {
+        assert!(
+            Instant::now() < deadline,
+            "the input line did not claim the job"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    wait_for_notice_slot(&sup, &agent, true, deadline);
+    let cancelled = answer(&mut client, fixture.status(&expired, 0x80)).unwrap();
+    assert_eq!(cancelled.state(), State::Cancelled);
+    assert_eq!(
+        cancelled.error.unwrap().code,
+        ErrorCode::ApprovalExpired.as_str()
+    );
+    assert!(std::fs::read(&record).unwrap().is_empty());
+
+    drop(release);
+    writer.join().unwrap();
+    let fresh = fixture.submit(&agent, run, 2);
+    answer(&mut client, Cmd::AgentPromptBound(fresh.clone())).unwrap();
+    assert_eq!(
+        fixture.wait(&mut client, &fresh, 0xa0).state(),
+        State::Delivered
+    );
+    let expected = format!("\x1b[200~{TEXT}\x1b[201~\r");
+    wait_for_record(&record, expected.len());
+    assert_eq!(std::fs::read(record).unwrap(), expected.as_bytes());
+}
+
 #[cfg(unix)]
 #[test]
 fn revocation_refuses_queued_terminal_feedback_before_any_byte() {

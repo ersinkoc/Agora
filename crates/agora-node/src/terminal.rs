@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -503,6 +503,14 @@ impl InputLine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn try_writer(&self) -> Option<MutexGuard<'_, u64>> {
+        match self.writer.try_lock() {
+            Ok(generation) => Some(generation),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
     // Hold the writer for one actual PTY write. Reads of the composer and delays between writes leave it free for keys.
     fn write<R>(&self, action: impl FnOnce() -> R) -> R {
         let mut generation = self.write_generation();
@@ -510,9 +518,14 @@ impl InputLine {
         action()
     }
 
-    fn write_if_unchanged<R>(&self, expected: u64, action: impl FnOnce() -> R) -> Option<(u64, R)> {
-        let mut generation = self.write_generation();
-        if *generation != expected {
+    fn write_if_unchanged<R>(
+        &self,
+        expected: u64,
+        ready: impl FnOnce() -> bool,
+        action: impl FnOnce() -> R,
+    ) -> Option<(u64, R)> {
+        let mut generation = self.try_writer()?;
+        if *generation != expected || !ready() {
             return None;
         }
         // A write that fails may have changed what the terminal received, so count attempts before writing.
@@ -658,26 +671,38 @@ impl InputLine {
 }
 
 impl InputHandle {
+    #[cfg(test)]
+    pub(crate) fn hold_writer_for_test(&self, action: impl FnOnce()) {
+        self.line.write(action);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_claimed_job_for_test(&self) -> bool {
+        let state = self.line.state();
+        state.held > state.jobs.len()
+    }
+
     /// Send input to the process (see [`PtyControl::write_input`]), counted once it was written.
     pub fn write_input(&self, bytes: &[u8]) -> io::Result<()> {
         self.line.write(|| self.write_counted(bytes))
     }
 
-    /// Marks the last write attempt before a look at the live composer.
-    pub(crate) fn write_generation(&self) -> u64 {
-        *self.line.write_generation()
+    /// Marks the last write attempt before a look at the live composer, if the writer is available.
+    pub(crate) fn try_write_generation(&self) -> Option<u64> {
+        Some(*self.line.try_writer()?)
     }
 
-    /// Send only if no input was attempted since `generation`. The returned generation can guard a following write.
-    /// The writer mutex covers at most one PTY write, so normal keys can proceed while reviewed input verifies its echo.
+    /// Try to send without waiting behind another writer. Run the final readiness check after acquiring the writer and
+    /// matching `generation`, before attempting any bytes. The returned generation can guard a following write.
     pub(crate) fn write_if_unchanged(
         &self,
         generation: u64,
         bytes: &[u8],
+        ready: impl FnOnce() -> bool,
     ) -> io::Result<Option<u64>> {
         match self
             .line
-            .write_if_unchanged(generation, || self.write_counted(bytes))
+            .write_if_unchanged(generation, ready, || self.write_counted(bytes))
         {
             Some((next, result)) => result.map(|()| Some(next)),
             None => Ok(None),
@@ -1151,7 +1176,7 @@ mod tests {
     fn a_persons_key_can_interrupt_reviewed_submission_without_waiting_for_its_echo() {
         let line = Arc::new(InputLine::default());
         let before = *line.write_generation();
-        let (paste, ()) = line.write_if_unchanged(before, || {}).unwrap();
+        let (paste, ()) = line.write_if_unchanged(before, || true, || {}).unwrap();
         let other = InputLine::default();
         other.write(|| {});
         assert_eq!(*line.write_generation(), paste);
@@ -1163,10 +1188,10 @@ mod tests {
         person.join().unwrap().unwrap();
 
         assert!(line
-            .write_if_unchanged(paste, || panic!("interleaved Enter"))
+            .write_if_unchanged(paste, || true, || panic!("interleaved Enter"))
             .is_none());
         let current = *line.write_generation();
-        assert!(line.write_if_unchanged(current, || {}).is_some());
+        assert!(line.write_if_unchanged(current, || true, || {}).is_some());
     }
 
     #[test]
