@@ -24,7 +24,9 @@ try {
   const pane = (agent, n) => ({ type: 'pane', id: `p${n}`, panel: 'agent', bind: { agent } });
   const row = (agents, from) => ({ type: 'split', direction: 'row', ratios: [1 / 3, 1 / 3, 1 / 3], children: agents.map((a, i) => pane(a, from + i)) });
   const layout = { type: 'split', direction: 'column', ratios: [0.5, 0.5], children: [row(chats, 0), row(shells, 3)] };
-  await page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), JSON.stringify({ version: 1, layout: { version: 1, root: layout }, focus: 'p0', touched: true }));
+  // Written as the reloaded page starts, before the window reads it: the page open now fills its empty pane with the first shell it
+  // sees and saves that, which on a slow runner comes after a write made from here (CI 47543239883: one pane, laptop/agent-4).
+  await page.context().addInitScript((v) => localStorage.setItem('agora.workspace.v1', v), JSON.stringify({ version: 1, layout: { version: 1, root: layout }, focus: 'p0', touched: true }));
   await page.reload();
   await page.waitForFunction((n) => document.querySelectorAll('[data-pane] form textarea').length >= n, chats.length, { timeout: 30000 })
     .catch(async (e) => { throw new Error(`the chat panes did not open: ${await page.locator('main').innerText().catch(() => '(none)')}; ${e.message.split('\n')[0]}`); });
