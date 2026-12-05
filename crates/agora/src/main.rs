@@ -904,6 +904,7 @@ fn doctor_sentence(c: &agora_node::doctor::Check) -> Option<&'static str> {
         ("manifests", _) => key!("doctor-manifests"),
         ("agent-installed", _) => key!("doctor-agent-installed"),
         ("agent-missing", _) => key!("doctor-agent-missing"),
+        ("agent-outside-path", _) => key!("doctor-agent-outside-path"),
         ("agent-broken", _) => key!("doctor-agent-broken"),
         ("agent-unsafe", _) => key!("doctor-agent-unsafe"),
         ("registry-kinds", _) => key!("doctor-registry-kinds"),

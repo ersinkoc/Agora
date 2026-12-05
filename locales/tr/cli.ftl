@@ -237,6 +237,14 @@ doctor-agent-missing = { $detail } ({ $from ->
         [registry] ACP kayıt defterinden, denenmedi
        *[folder] tanımlar klasöründen
     }): bu makine `{ $program }` programını PATH içinde bulamıyor. Programı oraya kurun ya da düğümü `{ $program }` komutunun çalıştığı bir terminalden başlatın.
+doctor-agent-outside-path = { $detail } ({ $from ->
+        [built-in] yerleşik
+        [registry] ACP kayıt defterinden, denenmedi
+       *[folder] tanımlar klasöründen
+    }): `{ $program }` programı Agora'nın PATH dışında kalan `{ $folder }` klasöründe. { $os ->
+        [windows] Windows oturumunu kapatıp tekrar açın veya Agora'yı `{ $program }` programının çalıştığı bir terminalden yeniden başlatın.
+       *[other] `{ $program }` programının çalıştığı bir terminalden `agora service install` komutunu tekrar çalıştırın ve Agora'yı yeniden başlatın.
+    }
 doctor-agent-install-dir-refused = { $detail }: kurulum klasörü { $dir } aranmıyor: { $why ->
     [node] Agora'nın kendi klasörlerinden biri, onlardan birini içeriyor ya da onlara gidiyor
    *[secret] gizli bir klasör, gizli bir klasörü içeriyor ya da ona gidiyor

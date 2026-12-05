@@ -931,7 +931,11 @@ fn manifests(
         // find out, so a program that starts and then fails its own checks is not caught here.
         let broken = found.as_ref().is_some_and(|f| !runnable(f.path()));
         let installed = found.is_some() && !broken;
-        // A registry kind is counted, not listed, unless its program is there and cannot run, or is Agora's and not safe.
+        let outside = found
+            .is_none()
+            .then(|| find_program_outside_path(&program))
+            .flatten();
+        // A registry kind is counted, not listed, unless its program is broken, outside PATH, or an unsafe Agora installation.
         let from_registry = l.source == crate::manifests::Source::Registry;
         if from_registry {
             registry += 1;
@@ -942,6 +946,8 @@ fn manifests(
                 "agent-installed"
             } else if broken {
                 "agent-broken"
+            } else if outside.is_some() {
+                "agent-outside-path"
             } else {
                 "agent-missing"
             },
@@ -952,6 +958,10 @@ fn manifests(
             ("program", program.clone()),
             ("from", l.source.name().to_string()),
         ];
+        if let Some(folder) = outside {
+            c.args.push(("folder", folder.to_string()));
+            c.args.push(("os", std::env::consts::OS.to_string()));
+        }
         // Where it was found: `agora` (installed by Agora, with the version folder) or `you` (found on the PATH or named by a path).
         if let Some(f) = &found {
             let (by, version) = match f {
@@ -961,7 +971,7 @@ fn manifests(
             c.args.push(("by", by.to_string()));
             c.args.push(("version", version));
         }
-        if !from_registry || broken {
+        if !from_registry || broken || outside.is_some() {
             out.push(c);
         }
         // An install folder the node does not search says so, and why: the kind may read "not installed" because of it.

@@ -241,6 +241,14 @@ doctor-agent-missing = { $detail } ({ $from ->
         [registry] from the ACP registry, untested
        *[folder] from the manifests folder
     }): this machine cannot find `{ $program }` in its PATH. Install it there, or start the node from a terminal where `{ $program }` runs.
+doctor-agent-outside-path = { $detail } ({ $from ->
+        [built-in] built in
+        [registry] from the ACP registry, untested
+       *[folder] from the manifests folder
+    }): `{ $program }` is in `{ $folder }`, outside Agora's PATH. { $os ->
+        [windows] Sign out of Windows and sign back in, or restart Agora from a terminal where `{ $program }` runs.
+       *[other] Run `agora service install` again from a terminal where `{ $program }` runs, then restart Agora.
+    }
 doctor-agent-install-dir-refused = { $detail }: its install folder { $dir } is not searched: it is, holds or leads into { $why ->
     [node] Agora's own folders
    *[secret] a folder of secrets

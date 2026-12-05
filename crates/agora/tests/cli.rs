@@ -1013,6 +1013,38 @@ fn doctor_reports_agents_and_exits_zero_on_a_healthy_machine() {
 }
 
 #[test]
+fn doctor_names_a_program_in_a_fixed_folder_outside_path() {
+    if !agora_platform::common_program_folders().contains(&"~/.local/bin") {
+        return;
+    }
+    let s = setup("doctor-outside-path");
+    let folder = s.home.join(".local/bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = "agora-outside-path-fixture.exe";
+    let file = folder.join(program);
+    std::fs::write(&file, []).unwrap();
+    agora_platform::set_executable(&file, true).unwrap();
+    std::fs::write(
+        s.home.join("manifests/outside-path.toml"),
+        format!("kind = \"outside-path\"\ndisplay_name = \"Outside PATH\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{program:?}]\n"),
+    )
+    .unwrap();
+    let report = Command::new(AGORA)
+        .arg("doctor")
+        .env("AGORA_HOME", &s.home)
+        .env("HOME", &s.home)
+        .env("AGORA_LANG", "en")
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&report.stdout);
+    assert!(
+        text.contains(&format!("`{program}` is in `~/.local/bin`")),
+        "{text}"
+    );
+    assert!(!text.contains(folder.to_string_lossy().as_ref()), "{text}");
+}
+
+#[test]
 fn node_stdio_carries_the_framed_protocol_over_pipes() {
     use agora_protocol::frame::DEFAULT_MAX_PAYLOAD;
     use agora_protocol::v1::{command_request::Command as Cmd, command_response::Result as Res};
