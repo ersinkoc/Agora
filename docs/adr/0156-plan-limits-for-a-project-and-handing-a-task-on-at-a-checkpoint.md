@@ -308,3 +308,12 @@ These narrow how the accepted decisions are built; none widens what an agent may
    sessions) and a group member that never reports are invisible to the view.
 7. **`critical` is the practical stop signal.** Claude Code may never report 100 %, so `exhausted` may rarely fire. Advice ranks a
    `critical` route last among the ready ones and its notice says little is left; it is still never called exhausted.
+8. **A named account without a route is `mixed`.** The machine-and-kind fallback in decision 5 is for the default login only. A
+   reading from a run launched with a named account that the owner has not mapped to a route is `mixed` (`coupling unknown`), never
+   merged with the default login's route on the same machine.
+9. **Provenance is pinned when a reading is observed.** The node fixes, at that moment, the run the reading came from, its verified
+   source and the account it was launched with (or the default login as the node knows it then), and resolves the route from those.
+   What waits in the node's queue is already a route; nothing is resolved again when it is sent, so a restart, a new run or a changed
+   default login never moves a queued reading to another route. When the node sees a different default login, its readings are `mixed`
+   until the owner confirms the default login's route again. The run, the account and the default login's identity stay on the node;
+   only the opaque route leaves it.
