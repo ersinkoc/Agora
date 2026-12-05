@@ -1,6 +1,7 @@
 //! ADR-0113 decision 6 (build step 4): golden fixtures for a person's own settings value, as a window and the hub exchange them: a read
-//! and a write (also under ADR-0140's `agent_names`), the answer for a value never written and for one kept, and the two refusals (a
-//! stale write, a value over the cap). They live in `schema/fixtures/user-settings/` as `agora.v1.<Message>.<case>.json` plus `.bin`.
+//! and a write (also under ADR-0140's `agent_names` and ADR-0157's `projects`), the answer for a value never written and for one
+//! kept, and the two refusals (a stale write, a value over the cap). They live in `schema/fixtures/user-settings/` as
+//! `agora.v1.<Message>.<case>.json` plus `.bin`.
 //! A fixture is never edited, only added.
 //! To create the `.bin` of a new JSON fixture: `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test user_settings`.
 #![allow(clippy::expect_used, clippy::panic)] // expect and panic are allowed in tests
@@ -94,6 +95,17 @@ fn the_typed_messages_read_each_case() {
     };
     assert_eq!((n.key.as_str(), n.base_version), ("agent_names", 1));
     assert!(n.value.starts_with(b"{\"agora-agent-names\":1"));
+
+    // ADR-0157: the same write under the third key, the person's project list (a project with its folder, and a removal mark).
+    let projects = v1::CommandRequest::decode(
+        bin("agora.v1.CommandRequest.user_settings_set_projects").as_slice(),
+    )
+    .expect("decode");
+    let Some(command_request::Command::UserSettingsSet(p)) = projects.command else {
+        panic!("{projects:?}");
+    };
+    assert_eq!((p.key.as_str(), p.base_version), ("projects", 2));
+    assert!(p.value.starts_with(b"{\"agora-projects\":1"));
 
     let command_ok::Result::UserSettings(none) =
         ok_result("agora.v1.CommandResponse.user_settings_none")

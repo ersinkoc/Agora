@@ -22,8 +22,8 @@ use crate::store::{write_tx, SqliteStore};
 /// The largest value kept per person and key: 256 KiB (ADR-0113 decision 6).
 pub const MAX_VALUE_BYTES: usize = 256 * 1024;
 /// The keys a person may keep. `themes`: their themes, theme packs and theme choice, as the window writes them. `agent_names`
-/// (ADR-0140): the names they gave agents in the agent list.
-pub const KEYS: &[&str] = &["themes", "agent_names"];
+/// (ADR-0140): the names they gave agents in the agent list. `projects` (ADR-0157): the projects they added to the window's left list.
+pub const KEYS: &[&str] = &["themes", "agent_names", "projects"];
 
 fn to_i64(v: u64) -> i64 {
     i64::try_from(v).unwrap_or(i64::MAX)
@@ -277,6 +277,8 @@ mod tests {
             "../themes",
             "agent-names",
             "agentNames",
+            "project",
+            "Projects",
         ] {
             assert_eq!(u.get("eda", key).unwrap_err(), bad, "{key:?}");
             assert_eq!(
@@ -311,6 +313,31 @@ mod tests {
         );
         assert!(users.remove(&eda.id).unwrap());
         assert_eq!(u.get(&eda.id, "agent_names").unwrap().version, 0);
+    }
+
+    /// ADR-0157: the project list is a third key, a value of its own beside the others, for any person, a viewer too: its own
+    /// version, the same person's tag, refused at a stale version, and forgotten with the person.
+    #[test]
+    fn the_project_list_is_a_third_value_of_its_own() {
+        use crate::users::{Role, Users};
+        let s = store();
+        let users = Users::new(&s);
+        let eda = users.add("Eda", Role::Viewer, 1).unwrap();
+        let u = UserSettings::new(&s);
+        u.set(&eda.id, &set("agent_names", b"n", 0), 2).unwrap();
+        let list = u.set(&eda.id, &set("projects", b"p", 0), 3).unwrap();
+        assert_eq!((list.key.as_str(), list.version), ("projects", 1));
+        assert_eq!(list.tag, u.get(&eda.id, "agent_names").unwrap().tag);
+        assert_eq!(u.get(&eda.id, "agent_names").unwrap().value, b"n");
+        assert_eq!(u.get(&eda.id, "projects").unwrap().value, b"p");
+        assert_eq!(
+            u.set(&eda.id, &set("projects", b"lost", 0), 4)
+                .unwrap_err()
+                .code,
+            ErrorCode::SettingsStale
+        );
+        assert!(users.remove(&eda.id).unwrap());
+        assert_eq!(u.get(&eda.id, "projects").unwrap().version, 0);
     }
 
     /// Removing a person forgets their settings, and nobody else's.

@@ -2118,7 +2118,7 @@ never receives them (refused as unsupported).
   changes; only the first refusal in a minute is an audit row.
 - **Opaque and per person.** `value` is bytes the hub never parses, checks or shows; every client checks what it reads. The value is
   keyed by the session's person (`owner` on a hub with one person) and the key, never by anything the request names, so nobody reads or
-  writes another person's. `key` is a closed set (`themes`, and `agent_names` from ADR-0140); any other is `protocol.invalid_message` (`key`). Removing a person forgets
+  writes another person's. `key` is a closed set (`themes`, `agent_names` from ADR-0140, and `projects` from ADR-0157); any other is `protocol.invalid_message` (`key`). Removing a person forgets
   their values. The hub keeps them in its database (schema 17, table `user_settings`).
 - **Audit.** A write is a row of the person (`settings.set`, its `node` the key, `themes`) with the outcome (`ok`, `settings.stale`,
   `settings.too_large`, ...) and nothing of the value; a read writes no row, nor does a stale write (it changed nothing, and the client

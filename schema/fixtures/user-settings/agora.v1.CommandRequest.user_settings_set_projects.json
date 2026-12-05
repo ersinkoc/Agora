@@ -1,0 +1,8 @@
+{
+  "requestId": "s4",
+  "userSettingsSet": {
+    "key": "projects",
+    "value": "eyJhZ29yYS1wcm9qZWN0cyI6MSwicHJvamVjdHMiOnsiZ2l0aHViLmNvbS9leGFtcGxlL3Nob3AjM2YyYSI6eyJuYW1lIjoiU2hvcCIsImZvbGRlcnMiOlt7Im5vZGUiOiJsYXB0b3AiLCJwYXRoIjoiL2hvbWUvZWRhL3NyYy9zaG9wIn1dLCJwaW5uZWQiOnRydWUsImF0IjoxNzY0NTAwMDAwMDAwfSwiZm9sZGVyOmxhcHRvcDovaG9tZS9lZGEvb2xkIjp7InJlbW92ZWQiOnRydWUsImF0IjoxNzY0NDAwMDAwMDAwfX19",
+    "baseVersion": "2"
+  }
+}
