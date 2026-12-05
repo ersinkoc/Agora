@@ -23,17 +23,29 @@ impl Grants {
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
             || a.expires_at_ms > now.saturating_add(5 * 60 * 1000)
-            || !self
-                .approvals
-                .verify_device(&a.device_id, message, &a.signature)
         {
             return Err(invalid());
         }
-        if self.limits.is_limited(&a.device_id) {
-            return Err(Error::new(ErrorCode::AuthForbidden).with("action", CAPABILITY));
+        let refusal = if self.limits.is_limited(&a.device_id) {
+            Some(Error::new(ErrorCode::AuthForbidden).with("action", CAPABILITY))
+        } else if a.expires_at_ms <= now {
+            Some(Error::new(ErrorCode::ApprovalExpired).with("approval_id", CAPABILITY))
+        } else {
+            None
+        };
+        if let Some(refusal) = refusal {
+            // Authenticate before disclosing the refusal without treating it as device use.
+            self.approvals.trust_generation();
+            return Err(self
+                .approvals
+                .vouches(&a.device_id, message, &a.signature)
+                .map_or_else(invalid, |_| refusal));
         }
-        if a.expires_at_ms <= now {
-            return Err(Error::new(ErrorCode::ApprovalExpired).with("approval_id", CAPABILITY));
+        if !self
+            .approvals
+            .verify_device(&a.device_id, message, &a.signature)
+        {
+            return Err(invalid());
         }
         Ok(())
     }
@@ -122,6 +134,92 @@ mod tests {
             expires_at_ms: 60_000,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn expiry_refusal_leaves_device_trust_unchanged() {
+        use crate::approvals::{P256Verifier, TRUSTED_DEVICES_FILE};
+        use crate::device_trust::{confirm, endorse_message, read_entries, DeviceTrust};
+        use ring::rand::{SecureRandom, SystemRandom};
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+
+        let rng = SystemRandom::new();
+        let algorithm = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let key = || {
+            let material = EcdsaKeyPair::generate_pkcs8(algorithm, &rng).unwrap();
+            EcdsaKeyPair::from_pkcs8(algorithm, material.as_ref(), &rng).unwrap()
+        };
+        let owner = key();
+        let device = key();
+        let sign =
+            |key: &EcdsaKeyPair, bytes: &[u8]| key.sign(&rng, bytes).unwrap().as_ref().to_vec();
+        let mut random = [0; 8];
+        rng.fill(&mut random).unwrap();
+        let root = std::env::temp_dir().join(format!(
+            "agora-bound-trust-{}",
+            crate::device_trust::hex(&random)
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join(TRUSTED_DEVICES_FILE);
+        confirm(&file, "fixture-owner", owner.public_key().as_ref(), true).unwrap();
+
+        let node = "fixture-node";
+        let now = now_ms();
+        let id = "fixture-browser";
+        let trust = Arc::new(DeviceTrust::new(node, &file));
+        let original_expiry = now + 24 * 60 * 60 * 1000;
+        let mut endorsement = v1::DeviceEndorsement {
+            device_id: id.into(),
+            name: "Fixture browser".into(),
+            public_key: device.public_key().as_ref().to_vec(),
+            endorser_device_id: "fixture-owner".into(),
+            issued_at_ms: now,
+            expires_at_ms: original_expiry,
+            ..Default::default()
+        };
+        endorsement.signature = sign(&owner, &endorse_message(&endorsement));
+        trust.endorse(&endorsement, now).unwrap();
+        let approvals = Arc::new(NodeApprovals::new(
+            node,
+            Box::new(P256Verifier::load(&file).0),
+        ));
+        approvals.follow_trust_file(&file);
+        approvals.set_device_trust(trust);
+        let grants = Grants::new(node, approvals, SignedCommands(Vec::new()));
+        let expires = || {
+            read_entries(&file)
+                .0
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .unwrap()
+                .expires_ms
+                .unwrap()
+        };
+        let verify = |expires_at_ms, signed: bool| {
+            let message = format!("fixture bound authorization {expires_at_ms}");
+            let mut action = authorization(id, 1);
+            action.expires_at_ms = expires_at_ms;
+            action.signature = if signed {
+                sign(&device, message.as_bytes())
+            } else {
+                vec![0; 64]
+            };
+            grants.verify_bound_action(&action, message.as_bytes(), now)
+        };
+
+        assert_eq!(
+            verify(now, true).unwrap_err().code,
+            ErrorCode::ApprovalExpired
+        );
+        assert_eq!(expires(), original_expiry);
+        assert_eq!(
+            verify(now, false).unwrap_err().code,
+            ErrorCode::ApprovalSignatureInvalid
+        );
+        assert_eq!(expires(), original_expiry);
+        verify(now + 60_000, true).unwrap();
+        assert!(expires() > original_expiry);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
