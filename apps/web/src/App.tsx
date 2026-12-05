@@ -91,6 +91,7 @@ import { BOUND_PREVIEW_FEEDBACK } from './net/previewFeedback';
 import { floatingPairsOf } from './app/overlayOrder';
 import { themeSync } from './themes/sync';
 import { agentNamesSync } from './net/agentNamesSync';
+import { projectsSync } from './net/projectsSync';
 import { usableId } from './components/launchChoice';
 import { launchSettingsField } from './components/launchSettingsModel';
 import { rememberStarted } from './components/launchMemory';
@@ -633,8 +634,10 @@ export function App() {
   useEffect(() => { themeSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   // ADR-0140: the names the person gave agents, kept the same on their devices the same way.
   useEffect(() => { agentNamesSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
+  // ADR-0157: the person's project list, the third settings key, on the same terms.
+  useEffect(() => { projectsSync.attach(api && viewed ? (body) => api.command('', body) : undefined, !!hub); }, [api, viewed, hub]);
   useEffect(() => {
-    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); } };
+    const back = () => { if (document.visibilityState === 'visible') { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); } };
     // (A link that drops and comes back reads again too: below.)
     document.addEventListener('visibilitychange', back);
     return () => document.removeEventListener('visibilitychange', back);
@@ -642,7 +645,7 @@ export function App() {
   // Only a return: the first time the link is live, the sign-in read above runs.
   const linkWas = useRef<'never' | 'live' | 'down'>('never');
   useEffect(() => {
-    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); }
+    if (link === 'live' && linkWas.current === 'down' && viewed) { void themeSync.refresh(); void agentNamesSync.refresh(); void projectsSync.refresh(); }
     if (link === 'live') linkWas.current = 'live';
     else if (linkWas.current === 'live') linkWas.current = 'down';
   }, [link, viewed]);
