@@ -138,6 +138,9 @@ export class OfficeScene {
   // Each label's width and height once it was first shown (placeLabels), until the next rebuild or until what it says changes: a label
   // whose words follow the agents' states (its `data-sig`) is measured again when they change, which a repaint does not rebuild (t-635).
   private labelSizes = new WeakMap<HTMLElement, [number, number, string]>();
+  // One path draws a hairline from every label the collision pass moved back to its desk (one attribute write a frame, only when it changes).
+  private leaderPath?: SVGPathElement;
+  private leaderD = '';
   private agentLabels = new Map<string, Vector3>();
   private figures = new Map<string, Figure>();
   // Each drawn floor's light strips: the signal they show now and how to paint them again (a change of state rebuilds nothing, t-635).
@@ -219,6 +222,13 @@ export class OfficeScene {
     this.controls.addEventListener('change', this.invalidate);
     this.controls.addEventListener('start', this.cameraMoved);
     this.walker = new WalkControls(canvas, this.invalidate, this.inspect, () => this.onWalkExit?.());
+    const lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    lines.setAttribute('class', 'office-label-lines');
+    lines.setAttribute('aria-hidden', 'true');
+    const leader = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    lines.append(leader);
+    this.overlay.prepend(lines);
+    this.leaderPath = leader;
 
     this.sun.position.set(-7, 17, 7);
     this.fill.position.set(13, 4, -11);
@@ -1145,7 +1155,7 @@ export class OfficeScene {
   }
 
   private placeLabels() {
-    const shown: { element: HTMLElement; x: number; y: number; w: number; h: number }[] = [];
+    const shown: { element: HTMLElement; x: number; y: number; ax: number; ay: number; w: number; h: number }[] = [];
     // Writes and reads apart, so a frame never forces a layout: where each label goes and whether it shows first; sizes are read only
     // for a label not measured since the last rebuild (once, all together), then the transforms are written.
     for (const element of this.overlay.children) {
@@ -1154,7 +1164,11 @@ export class OfficeScene {
       if (at) this.point.copy(at).project(this.camera);
       const inside = !!at && Math.abs(this.point.x) < 0.96 && Math.abs(this.point.y) < 0.94 && Math.abs(this.point.z) < 1;
       if (element.hidden === inside) element.hidden = !inside;
-      if (inside) shown.push({ element, x: (this.point.x + 1) * this.width / 2, y: (1 - this.point.y) * this.height / 2, w: 0, h: 0 });
+      if (inside) {
+        const x = (this.point.x + 1) * this.width / 2;
+        const y = (1 - this.point.y) * this.height / 2;
+        shown.push({ element, x, y, ax: x, ay: y, w: 0, h: 0 });
+      }
     }
     for (const label of shown) {
       const sig = label.element.dataset.sig ?? '';
@@ -1175,6 +1189,16 @@ export class OfficeScene {
       placed.push(label);
       label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;
     }
+    const segments: string[] = [];
+    for (const label of placed) {
+      if (label.w <= 0 || Math.abs(label.y - label.ay) < 3) continue;
+      segments.push(`M${label.ax.toFixed(1)} ${label.ay.toFixed(1)}L${label.x.toFixed(1)} ${(label.y + label.h / 2).toFixed(1)}`);
+    }
+    const d = segments.join('');
+    if (this.leaderPath && d !== this.leaderD) {
+      this.leaderPath.setAttribute('d', d);
+      this.leaderD = d;
+    }
   }
 
   dispose() {
@@ -1191,6 +1215,8 @@ export class OfficeScene {
     for (const figure of this.figures.values()) figure.dispose();
     this.blocks.dispose();
     this.recallTrail.dispose();
+    this.leaderPath?.parentElement?.remove();
+    this.leaderPath = undefined;
     this.oak.dispose();
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onUnavailable);
     this.renderer.domElement.removeEventListener('pointerdown', this.beginPick);

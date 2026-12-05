@@ -198,6 +198,20 @@ export function buildingProjects(building: OfficeBuilding): BuildingProject[] {
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
 }
 
+/** Which desk labels a floor shows: needs you first, then working, then the rest; a cap keeps a full floor readable and says how many
+ *  labels it left out. The Labels control picks all of them, only the agents that need you, or none (the rail still lists everyone). */
+export type LabelMode = 'all' | 'needs' | 'none';
+export const LABEL_LIMIT = 4;
+
+export function officeLabels(agents: readonly OfficeAgent[], mode: LabelMode, limit = LABEL_LIMIT): { shown: OfficeAgent[]; more: number } {
+  if (mode === 'none') return { shown: [], more: 0 };
+  const eligible = mode === 'needs' ? agents.filter((agent) => agent.state === 'needs-you') : agents;
+  const rank = (agent: OfficeAgent) => agent.state === 'needs-you' ? 0 : agent.state === 'working' ? 1 : agent.state === 'idle' ? 2 : 3;
+  const sorted = [...eligible].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const cap = Math.max(0, limit);
+  return { shown: sorted.slice(0, cap), more: Math.max(0, sorted.length - cap) };
+}
+
 /** The first agent that needs you on a machine (or on one of its floors), in the order the map draws floors and agents: officePlan
  *  sorts both by name. An offline machine knows no live state, so it has none. */
 export function needsYouTarget(building: OfficeBuilding, floorId?: string): OfficeSelection | undefined {

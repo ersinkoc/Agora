@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -108,6 +108,20 @@ describe('what a place and a desk say', () => {
     expect(projectChips(three)).toEqual({ shown: three.slice(0, 2), more: 1 });
     expect(projectChips(three, 1)).toEqual({ shown: three.slice(0, 1), more: 2 });
     expect(projectChips([])).toEqual({ shown: [], more: 0 });
+  });
+
+  it('caps a floor to the labels that matter: needs you, then working, then the rest', () => {
+    const agent = (id: string, state: OfficeAgent['state']): OfficeAgent => ({ id, name: id, state });
+    const agents = [agent('a', 'idle'), agent('b', 'working'), agent('c', 'needs-you'), agent('d', 'finished'),
+      agent('e', 'working'), agent('f', 'idle')];
+    const all = officeLabels(agents, 'all', 4);
+    expect(all.shown.map((entry) => entry.id)).toEqual(['c', 'b', 'e', 'a']);
+    expect(all.more).toBe(2);
+    expect(officeLabels(agents, 'all', 6)).toEqual({ shown: [agents[2], agents[1], agents[4], agents[0], agents[5], agents[3]], more: 0 });
+    expect(officeLabels(agents, 'needs', 4).shown.map((entry) => entry.id)).toEqual(['c']);
+    expect(officeLabels(agents, 'needs', 4).more).toBe(0);
+    expect(officeLabels(agents, 'none')).toEqual({ shown: [], more: 0 });
+    expect(officeLabels(agents, 'all', 0)).toEqual({ shown: [], more: 6 });
   });
 
   it('targets the first agent that needs you, on a live machine, floor by floor', () => {

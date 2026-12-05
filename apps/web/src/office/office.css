@@ -518,6 +518,20 @@
 }
 .office-needs-chip .state__mark { width: 0.9rem; height: 0.9rem; }
 .office-needs-chip:hover, .office-needs-chip:focus-visible { border-color: var(--state-needs-you); }
+/* The floor's label cap and the hairline from a moved label back to its desk. */
+.office-label-more { color: var(--text-muted); font-weight: 600; }
+.office-label-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.office-label-lines path { fill: none; stroke: var(--border); stroke-width: 1; }
+.office-label-mode { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--text-muted); font-size: var(--text-12); }
+.office-label-mode select {
+  min-height: 2rem;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: var(--text-12);
+}
 .office-building-tag[data-online='false'] { border-style: dashed; background: color-mix(in srgb, var(--surface-1) 80%, transparent); color: var(--text-muted); }
 .office-agent-tag { align-items: flex-start; text-align: start; }
 .office-agent-tag > .state__mark { flex: none; margin-block-start: 0.2rem; color: var(--office-status); }

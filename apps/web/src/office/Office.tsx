@@ -8,7 +8,7 @@ import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey } from '../net/view';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, projectChips, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type StateCounts } from './model';
+import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -106,6 +106,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const [unavailable, setUnavailable] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [labelMode, setLabelMode] = useState<LabelMode>(() => {
+    try { const saved = localStorage.getItem('agora.office.labels'); return saved === 'needs' || saved === 'none' ? saved : 'all'; } catch { return 'all'; }
+  });
   const focusTimer = useRef<number | undefined>(undefined);
   const shell = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
@@ -177,6 +180,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     const place = agents.get(cue.id);
     return place?.location.floor ? [{ ...cue, place, point: officeKey(place.location.machine, place.location.floor, cue.id) }] : [];
   });
+  // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
+  const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
+  const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
   const currentFloorKey = building && floor ? officeKey(building.id, floor.id) : undefined;
   const walking = !!currentFloorKey && currentFloorKey === walkKey && !route && !unavailable;
   const aimedAgent = walkTarget?.kind === 'agent' ? agents.get(walkTarget.id) : undefined;
@@ -232,6 +238,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
 
   useEffect(() => { if (routeKey && !route) setRouteKey(undefined); }, [routeKey, route]);
   useEffect(() => () => window.clearTimeout(focusTimer.current), []);
+  useEffect(() => {
+    try { localStorage.setItem('agora.office.labels', labelMode); } catch { /* a device may refuse storage */ }
+  }, [labelMode]);
 
   // A floor's desk labels say how long each agent has been in its state: read the clock again twice a minute while one is shown.
   const showsFloor = !!picked?.floor;
@@ -357,7 +366,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   <span>{visible(cue.place.name)}<small>{t(`office-recall-${cue.phase}`)}</small></span>
                 </button>
               ))}
-              {!unavailable && !walking && !route && building && floor && (agent ? [agent] : floor.agents.slice(0, DESK_LIMIT))
+              {!unavailable && !walking && !route && building && floor && (agent ? [agent] : labelPlan?.shown ?? [])
                 .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => {
                   const state = building.online ? entry.state : 'unknown';
                   const what = building.online ? doing(entry) : undefined;
@@ -368,6 +377,9 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                     <span>{visible(entry.name)}<small>{t(`state-${state}`)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                   </button>;
                 })}
+              {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
+                <span className="office-tag office-label-more" data-point={officeKey(building.id, floor.id)}
+                  data-sig={`labels:${labelPlan.more}`} hidden title={t('office-agents', { count: labelPlan.more })}>{`+${labelPlan.more}`}</span>}
               {!unavailable && !walking && !route && building && floor && !agent && floor.hasBoard && floor.tasks.length > 0
                 && <BoardTag point={boardKey(building.id, floor.id)} tasks={floor.tasks}
                   onOpen={taskBoard ? (trigger) => void openBoard(projectBoardKey(taskBoard), trigger) : undefined} />}
@@ -404,6 +416,14 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
           {!unavailable && <div className="office-hud">
             <p>{t(walking ? 'office-walk-help' : hint ?? 'office-controls')}</p>
             <div className="office-actions">
+              {floor && !walking && !route && <label className="office-label-mode">
+                <span>{t('board-task-field-labels')}</span>
+                <select aria-label={t('board-task-field-labels')} value={labelMode} onChange={(event) => setLabelMode(event.target.value as LabelMode)}>
+                  <option value="all">{t('board-task-filter-label')}</option>
+                  <option value="needs">{t('state-needs-you')}</option>
+                  <option value="none">{t('theme-chrome-shadow-none')}</option>
+                </select>
+              </label>}
               <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => engine.current?.reset()}>{t(walking ? 'office-walk-reset' : 'office-reset')}</button>
               {!walking && <button type="button" className="kit-btn kit-btn--sm office-button" aria-pressed={plan} onClick={() => setPlan(!plan)}>
                 {t(plan ? 'office-camera-perspective' : 'office-camera-plan')}
