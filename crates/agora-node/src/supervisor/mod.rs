@@ -1619,7 +1619,18 @@ pub struct Supervisor {
     hooks_root: Option<PathBuf>,
     /// ADR-0091 step 4: plan windows the agents' status line reporters said, with each agent's kind, waiting for the node's tick
     /// (at most [`MAX_QUOTA_REPORTS`]; the oldest go).
-    quota_reports: Vec<(String, agora_adapters::usage::QuotaRaw)>,
+    quota_reports: Vec<QuotaReport>,
+}
+
+/// ADR-0091 step 4: one plan window a run's status line reporter said. ADR-0156 implementation note 9: the account the run was launched
+/// with is pinned here, when the report arrives (`Some("")` the default login, `Some(id)` a named account; `None` when this node has no
+/// record of the run's launch, as for a run the holder kept through a node restart), so a later run or restart never moves it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuotaReport {
+    /// The agent's kind (never anything the report says).
+    pub kind: String,
+    pub raw: agora_adapters::usage::QuotaRaw,
+    pub account: Option<String>,
 }
 
 impl Supervisor {

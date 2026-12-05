@@ -416,3 +416,125 @@ fn the_table_stays_bounded() {
     }
     assert_eq!(g.rows.len(), MAX_ENTRIES);
 }
+
+#[test]
+fn the_hub_agreement_changes_at_each_agreeing_welcome_and_ends_with_the_link() {
+    let h = HubAgreement::default();
+    assert_eq!(h.current(), 0);
+    h.welcomed(true);
+    let first = h.current();
+    assert_ne!(first, 0);
+    h.ended();
+    assert_eq!(h.current(), 0);
+    h.welcomed(true);
+    assert_ne!(h.current(), 0);
+    assert_ne!(h.current(), first);
+    h.welcomed(false);
+    assert_eq!(h.current(), 0);
+}
+
+fn report(account: Option<&str>, percent: f64) -> crate::supervisor::QuotaReport {
+    crate::supervisor::QuotaReport {
+        kind: KIND.into(),
+        raw: raw(percent, 300),
+        account: account.map(str::to_string),
+    }
+}
+
+/// agent-113's review of step 1: with no agreeing hub nothing goes out (and nothing is queued); a newly agreeing hub is told the last
+/// rows once, then only changes.
+#[test]
+fn rows_go_out_only_to_an_agreeing_hub_which_is_told_the_last_rows_once() {
+    let mut g = RouteGate::new();
+    let mut told = 0;
+    let t = Instant::now();
+    let no = |_: &str| false;
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        0,
+        (t, NOW_MS),
+        &[],
+        &[report(Some(""), 50.0)],
+        &no,
+        &groups,
+    );
+    assert!(out.is_empty());
+    let out = tick_with(&mut g, &mut told, 7, (t, NOW_MS), &[], &[], &no, &groups);
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].attribution, ATTRIBUTION_RUN);
+    assert_eq!(told, 7);
+    let out = tick_with(&mut g, &mut told, 7, (t, NOW_MS), &[], &[], &no, &groups);
+    assert!(out.is_empty());
+    let later = t + MIN_GAP;
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        7,
+        (later, NOW_MS + 5_000),
+        &[],
+        &[report(Some(""), 99.0)],
+        &no,
+        &groups,
+    );
+    assert_eq!(out.len(), 1);
+    assert_eq!(out[0].level, "critical");
+}
+
+/// Q-B pending: the default login's group is not honoured, so its readings keep the machine's own entry; a named account's group is.
+#[test]
+fn the_default_logins_group_waits_for_the_decision_and_named_accounts_map() {
+    let mut g = RouteGate::new();
+    let mut told = 1;
+    let t = Instant::now();
+    let no = |_: &str| false;
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        1,
+        (t, NOW_MS),
+        &[],
+        &[
+            report(Some(""), 10.0),
+            report(Some("acct-2"), 10.0),
+            report(None, 10.0),
+        ],
+        &no,
+        &groups,
+    );
+    let got: Vec<_> = out
+        .iter()
+        .map(|r| (r.route.as_str(), r.attribution.as_str()))
+        .collect();
+    assert_eq!(got, vec![("", "run"), ("solo-b", "run"), ("", "mixed")]);
+}
+
+#[test]
+fn a_file_reading_is_mixed_on_a_machine_with_named_accounts_of_that_kind() {
+    let mut g = RouteGate::new();
+    let mut told = 1;
+    let t = Instant::now();
+    let file = vec![
+        (KIND.to_string(), raw(10.0, 300)),
+        ("codex".to_string(), raw(10.0, 300)),
+    ];
+    let named = |k: &str| k == KIND;
+    let out = tick_with(
+        &mut g,
+        &mut told,
+        1,
+        (t, NOW_MS),
+        &file,
+        &[],
+        &named,
+        &groups,
+    );
+    let got: Vec<_> = out
+        .iter()
+        .map(|r| (r.kind.as_str(), r.attribution.as_str(), r.source.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        vec![(KIND, "mixed", "file"), ("codex", "default_login", "file")]
+    );
+}

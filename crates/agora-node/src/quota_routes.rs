@@ -7,6 +7,7 @@
 //! ADR-0091's `AgentQuotaObserved` and its gate (`usage_quota`) are untouched; this is a second, additive view of the same readings.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use agora_adapters::usage::{QuotaRaw, QuotaSample};
@@ -91,6 +92,39 @@ pub fn resolve(
         Origin::File {
             named_accounts: true,
         } => (String::new(), ATTRIBUTION_MIXED),
+    }
+}
+
+/// Whether the hub this node is connected to now agreed on `usage.quota_routes.v1` in its Welcome (agent-113's review of step 1: a row
+/// goes out only to such a hub; a hub without it would refuse the event and stall the link). `0`: no agreeing hub now; otherwise a
+/// number that changes at each agreeing Welcome, so the node tells a newly agreeing hub its last rows once ([`RouteGate::again`]).
+#[derive(Debug, Default)]
+pub struct HubAgreement {
+    next: AtomicU64,
+    current: AtomicU64,
+}
+
+impl HubAgreement {
+    /// The hub's Welcome: `agreed` when its capabilities list `usage.quota_routes.v1`.
+    pub fn welcomed(&self, agreed: bool) {
+        let now = if agreed {
+            self.next
+                .fetch_add(1, Ordering::AcqRel)
+                .wrapping_add(1)
+                .max(1)
+        } else {
+            0
+        };
+        self.current.store(now, Ordering::Release);
+    }
+
+    /// The connection ended: nothing goes out until the next agreeing Welcome.
+    pub fn ended(&self) {
+        self.current.store(0, Ordering::Release);
+    }
+
+    pub fn current(&self) -> u64 {
+        self.current.load(Ordering::Acquire)
     }
 }
 
@@ -250,6 +284,108 @@ fn event(
         attribution: attribution.to_string(),
         source: source.to_string(),
     }
+}
+
+/// Whether an owner group named for the default login is honoured (Q-B of t-2154 step 2c, agent-113's decision pending). Off: the
+/// default login keeps the machine's own entry (route empty), the fail-closed reading of implementation note 9 while the node has no
+/// default-login identity to see a changed login with.
+pub const DEFAULT_GROUPS: bool = false;
+
+/// One tick of the node's supervision: the file readings (`usage_files`, with their tool) and the status-line reports (with the account
+/// each run was launched with) are resolved and paced; what is due goes out only while the connected hub agreed (`agreed`, from
+/// [`HubAgreement::current`]). With no agreeing hub nothing is returned, and nothing is queued: the gate keeps the last row of each
+/// route, which a newly agreeing hub is told once ([`RouteGate::again`]). `accounts`: the node's named accounts, read only when a file
+/// reading needs them; an unreadable list counts as having named accounts (`mixed`).
+#[allow(clippy::too_many_arguments)] // each is one input of the tick; the node passes them from its own variables
+pub fn tick(
+    gate: &mut RouteGate,
+    told: &mut u64,
+    agreed: u64,
+    (now, now_ms): (Instant, u64),
+    file: &[(String, QuotaRaw)],
+    status: &[crate::supervisor::QuotaReport],
+    accounts: Option<&crate::accounts::AccountStore>,
+    group_of: GroupOf,
+) -> Vec<QuotaRouteObserved> {
+    let named = if file.is_empty() {
+        None
+    } else {
+        Some(accounts.map(|a| a.list().map(|l| l.into_iter().map(|a| a.kind).collect())))
+    };
+    let named_accounts = |kind: &str| -> bool {
+        match &named {
+            Some(Some(Ok(kinds))) => {
+                let kinds: &Vec<String> = kinds;
+                kinds.iter().any(|k| k == kind)
+            }
+            Some(Some(Err(_))) => true,
+            _ => false,
+        }
+    };
+    tick_with(
+        gate,
+        told,
+        agreed,
+        (now, now_ms),
+        file,
+        status,
+        &named_accounts,
+        group_of,
+    )
+}
+
+/// [`tick`] with the named-account question answered by `named_accounts(kind)`.
+#[allow(clippy::too_many_arguments)] // as `tick`
+pub fn tick_with(
+    gate: &mut RouteGate,
+    told: &mut u64,
+    agreed: u64,
+    (now, now_ms): (Instant, u64),
+    file: &[(String, QuotaRaw)],
+    status: &[crate::supervisor::QuotaReport],
+    named_accounts: &dyn Fn(&str) -> bool,
+    group_of: GroupOf,
+) -> Vec<QuotaRouteObserved> {
+    let mut out = Vec::new();
+    for (kind, raw) in file {
+        let origin = Origin::File {
+            named_accounts: named_accounts(kind),
+        };
+        out.extend(gate.offer(
+            now,
+            now_ms,
+            kind,
+            raw,
+            SOURCE_FILE,
+            &origin,
+            DEFAULT_GROUPS,
+            group_of,
+        ));
+    }
+    for r in status {
+        let origin = Origin::Run {
+            account: r.account.clone(),
+        };
+        out.extend(gate.offer(
+            now,
+            now_ms,
+            &r.kind,
+            &r.raw,
+            SOURCE_STATUS_LINE,
+            &origin,
+            DEFAULT_GROUPS,
+            group_of,
+        ));
+    }
+    out.extend(gate.due(now));
+    if agreed == 0 {
+        return Vec::new();
+    }
+    if agreed != *told {
+        *told = agreed;
+        return gate.again();
+    }
+    out
 }
 
 #[cfg(test)]

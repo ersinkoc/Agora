@@ -645,12 +645,17 @@ impl Node {
             ctx = ctx.with_control_token(token, file);
         }
         // ADR-0156 decision 1 (t-2154): the owner's quota groups only on a machine whose own policy shares its plan limits.
-        if policy.quota_share_to_projects {
-            ctx = ctx.with_quota_groups(Arc::new(crate::quota_groups::QuotaGroups::open(
+        let quota_groups = policy.quota_share_to_projects.then(|| {
+            Arc::new(crate::quota_groups::QuotaGroups::open(
                 &cfg.data_dir,
                 Arc::clone(&grants),
-            )));
+            ))
+        });
+        if let Some(g) = &quota_groups {
+            ctx = ctx.with_quota_groups(Arc::clone(g));
         }
+        // ADR-0156 slice 1: whether the connected hub agreed on `usage.quota_routes.v1`; nothing sets it yet, so no route row goes out.
+        let quota_routes_hub = Arc::new(crate::quota_routes::HubAgreement::default());
         let ctx = ctx.shared();
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
@@ -703,6 +708,9 @@ impl Node {
             // workspaces' size.
             let workspaces_tick = Arc::clone(&workspaces);
             let data_dir_tick = cfg.data_dir.clone();
+            // ADR-0156 slice 1: route rows only while the machine's key is on (the groups exist only then) and the hub agreed.
+            let route_groups = quota_groups.clone();
+            let route_hub = Arc::clone(&quota_routes_hub);
             std::thread::Builder::new()
                 .name("agora-supervise".into())
                 .spawn(move || {
@@ -714,6 +722,14 @@ impl Node {
                     let mut reply_known = std::collections::HashMap::new();
                     // ADR-0091: the plan windows a tool reports in the same files, sent when they change.
                     let mut quota = crate::usage_quota::QuotaGate::new(node_id.as_str());
+                    // ADR-0156 slice 1 (notes 8, 9): the same readings resolved to owner routes when observed, and which agreeing
+                    // Welcome was last told the rows.
+                    let mut routes = crate::quota_routes::RouteGate::new();
+                    let mut routes_told = 0u64;
+                    let accounts = sup
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .account_store();
                     let mut sessions = crate::session_files::SessionWatcher::default();
                     // ADR-0060: the process each agent runs as, as last written to the ledger.
                     let mut processes: std::collections::HashMap<AgentId, u32> = Default::default();
@@ -853,18 +869,18 @@ impl Node {
                             );
                         }
                         let (at, at_ms) = (Instant::now(), now_ms());
-                        let mut limits: Vec<_> = usage
-                            .take_quota()
+                        let file_quota = usage.take_quota();
+                        let mut limits: Vec<_> = file_quota
                             .iter()
                             .filter_map(|(tool, raw)| quota.offer(at, at_ms, tool, raw))
                             .collect();
                         // ADR-0091 step 4: what the agents' status line reporters said, with each agent's kind as the tool.
-                        limits.extend(status_quota.iter().filter_map(|(tool, raw)| {
+                        limits.extend(status_quota.iter().filter_map(|r| {
                             quota.offer_from(
                                 at,
                                 at_ms,
-                                tool,
-                                raw,
+                                &r.kind,
+                                &r.raw,
                                 crate::usage_quota::SOURCE_STATUS_LINE,
                             )
                         }));
@@ -873,6 +889,23 @@ impl Node {
                             ev.record_bodies(
                                 limits.into_iter().map(Body::AgentQuotaObserved).collect(),
                             );
+                        }
+                        if let Some(groups) = &route_groups {
+                            let rows = crate::quota_routes::tick(
+                                &mut routes,
+                                &mut routes_told,
+                                route_hub.current(),
+                                (at, at_ms),
+                                &file_quota,
+                                &status_quota,
+                                accounts.as_ref(),
+                                &|k: &str, a: &str| groups.group_of(k, a),
+                            );
+                            if !rows.is_empty() {
+                                ev.record_bodies(
+                                    rows.into_iter().map(Body::QuotaRouteObserved).collect(),
+                                );
+                            }
                         }
                         if !events.is_empty() {
                             ev.supervisor_events(&events, &views);

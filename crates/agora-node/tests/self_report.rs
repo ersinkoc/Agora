@@ -356,7 +356,9 @@ fn a_status_line_report_needs_its_runs_token_and_its_own_rate_and_names_the_kind
         taken.len(),
         agora_node::supervisor::QUOTA_REPORT_RATE as usize + 1
     );
-    assert!(taken.iter().all(|(tool, _)| tool == "statusy"));
+    assert!(taken.iter().all(|r| r.kind == "statusy"));
+    // ADR-0156 note 9: started with no account, so each report is pinned to the default login.
+    assert!(taken.iter().all(|r| r.account.as_deref() == Some("")));
     assert!(sup.take_quota_reports().is_empty());
     // A kind with both: its state reports keep a count of their own, apart from the plan limits'.
     sup.register(

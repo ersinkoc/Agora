@@ -184,18 +184,30 @@ impl Supervisor {
             }
             _ => run.quota_window = Some((now, 1)),
         }
-        let tool = entry.agent.kind.clone();
+        let kind = entry.agent.kind.clone();
+        // ADR-0156 note 9: the run's launch account, pinned now.
+        let account = self
+            .launched_accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .cloned();
         for w in windows {
             if self.quota_reports.len() >= MAX_QUOTA_REPORTS {
                 self.quota_reports.remove(0);
             }
-            self.quota_reports.push((tool.clone(), *w));
+            self.quota_reports.push(QuotaReport {
+                kind: kind.clone(),
+                raw: *w,
+                account: account.clone(),
+            });
         }
         Ok(())
     }
 
-    /// ADR-0091 step 4: the plan windows reported since the last call, with the kind of the agent that reported each.
-    pub fn take_quota_reports(&mut self) -> Vec<(String, agora_adapters::usage::QuotaRaw)> {
+    /// ADR-0091 step 4: the plan windows reported since the last call, with the kind of the agent that reported each and the account its
+    /// run was launched with (ADR-0156 note 9).
+    pub fn take_quota_reports(&mut self) -> Vec<QuotaReport> {
         std::mem::take(&mut self.quota_reports)
     }
 
