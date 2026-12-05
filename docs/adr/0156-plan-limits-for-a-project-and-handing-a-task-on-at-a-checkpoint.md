@@ -1,0 +1,254 @@
+# 0156. A project can show its agents the plan limits it runs on, and a task is handed on at a checkpoint
+Status: Proposed
+Date: 2026-12-05
+
+Builds on ADR-0091 (plan limits from the tool's own output), ADR-0134 and ADR-0149 (accounts on the node, the default login), ADR-0148
+(people shape the board, `claim_revision`, task history), ADR-0155 (leader, roles, the A grant), ADR-0095 (Give), ADR-0131 (idle pickup),
+ADR-0020 and ADR-0041 (signed approvals) and ADR-0061 (devices a node trusts). It **amends** ADR-0091 and ADR-0149 where decision 11 says,
+only for a project whose owner turns it on and only on machines whose own policy allows it.
+
+Origin: the maintainer, 2026-12-05 (t-2130, through the lead agent-189): agents should know the usable subscription capacity across a
+project's machines, so that a leader can choose where work goes and the work can go on when a quota runs out. First read-only advice;
+moving work gets its own grant and acceptance cases. No tokens, emails, provider identity or live account use.
+
+## Context
+
+What ships today (main, 2026-12-05):
+
+- **The observation.** `AgentQuotaObserved { node_id, tool, window, used_percent, resets_at_ms, source, observed_at_ms }`
+  (`schema/agora/v1/events.proto:396-411`), window `five_hour`, `seven_day` or `minutes:<n>`. No account, plan, price or provider id,
+  by an allow-list (ADR-0091 :31-32).
+- **Two sources.**
+  - Claude Code's status line runs `agora agent statusline` inside the run, which reports over that run's own socket (`agora/report_quota`,
+    `crates/agora-node/src/supervisor/report.rs` `report_quota`). The node knows which run reported, and that run's account from its
+    launch (`launched_accounts`, the same file).
+  - Codex's `[quota]` mapping reads `payload.rate_limits` from the rollout files under the node's own home (`manifests/agents/codex.toml`,
+    `crates/agora-node/src/usage_files.rs`, one `home`). An account the node launched in its own root (ADR-0134 Amendment A) is not read
+    there, so a file reading is the machine's default login. The mapping was written from community sources and is not checked on a
+    real file yet (`codex.toml` comment).
+  - **Evidence boundary on Windows (t-823, open).** The Windows status-line path (Git Bash or PowerShell, chained to the person's own
+    line) is checked without any account: `crates/agora/tests/statusline_shells.rs` from a folder named with spaces, `'`, `&` and the
+    typographic quotes, in Git Bash, Windows PowerShell 5.1 and PowerShell 7 (2d2df3f63, a41eb0bc8; WHITE run 2026-12-05). One real
+    Claude Code reply on Windows has not been observed yet, so no real Windows plan reading has reached a hub. Until it has, this ADR's
+    view treats a Windows machine like any other and claims nothing more for it.
+- **Kept and shown.** The hub keeps the newest observation per (machine, tool, window), at most 64 per machine, in memory, and replays it
+  to a window that connects (`crates/agora-hub/src/projection.rs`). A project-scoped window never gets one (`crates/agora-hub/src/scope.rs`,
+  `Body::AgentQuotaObserved(_) => false`: "a plan limit is the whole machine's use, not a project's"). The mesh has no quota tool.
+- **States.** The window classifies `fresh`, `stale` (older than the window is long) and `reset` (its reset time passed: the old percent is
+  not shown); nothing observed is `unknown` (`apps/web/src/net/quota.ts` `classify`). There is no "exhausted" state, and Claude Code
+  reports only after a model response, so 100 % may never be seen.
+- **Attribution is not decided.** ADR-0149 (:40-44) keeps observations machine- and tool-scoped and says that tying one to a login needs
+  verified provenance and its own decision.
+- **Moving a task.** `claim_revision` already guards Take back (`TaskTakeBack`, the hub's `task_history.rs`) and a dispatch replacement
+  (`replace_claim_revision`, `boards.rs`). Today's `handoff` posts its message and then releases and claims while ignoring both results
+  (`crates/agora-mesh/src/broker.rs`, `let _ = rec.task.release(from); let _ = rec.task.claim(&target);`), so it is not a safe base for an
+  automatic move. ADR-0155's transactional `task_give` (slice 2, t-2128) has not landed.
+- **The case that matters most.** An agent whose plan is used up gets no model turn. It cannot summarise, commit, release its leases or
+  call a mesh tool. While its process runs, its node keeps renewing its leases (a shared-board lease of 30 s or more is renewed while
+  the holder runs). Uncommitted work in its checkout cannot cross machines.
+
+## Decision
+
+1. **Off unless two parties turn it on.**
+   - The project's owner turns on `quota.share` for one project with a signed project setting (the same signature path as ADR-0155's team
+     settings). It is off by default.
+   - Each machine's own policy decides whether its observations go into any project view: `quota.share_to_projects = false | true`,
+     default `false`. The hub cannot widen it (ADR-0020). A machine with the key off shows as `unknown` (`not_shared`) in the project's
+     view, never as free.
+   - Turning either off removes that machine's rows from the next view; nothing already sent is recalled, and nothing is stored for a
+     project.
+
+2. **What a project's view holds.** Per machine in the project (one that has the project's folder or one of its agents), per agent kind
+   that reports limits, per window:
+   - `state` (decision 4), `resets_at_ms`, `observed_at_ms` and the hub's `now_ms`, so an agent can judge age without trusting its own clock;
+   - `level`: `ok` below 80 %, `low` from 80 %, `critical` from 95 % (the window's existing thresholds, `quota.ts`); the exact percent only
+     if the owner chose it (open question 1);
+   - `group`: the owner's quota group label (decision 3), or `none`;
+   - `attribution`: `run` (a status-line report from a run whose account is known), `default_login` (a file reading, or a run started
+     without a named account), or `mixed` (decision 5).
+   Never: an account id, an account label, an email, a provider organisation, a plan name, a credential or path, or which other projects
+   used the machine. The view is recomputed from the hub's memory on each call; the hub stores no project copy.
+
+3. **A quota group is the owner's statement, not Agora's finding.**
+   - The owner may name a group for (machine, kind, account or default login), for example `team-max`, in the window or the CLI, signed
+     like any owner setting. A group name follows the share name rule (`[a-z0-9-]`, at most 64), so an email or a display name cannot be
+     typed into it. The label is shown to the project; the account behind it is not.
+   - Machines in one group are one bucket, combined cautiously, window by window:
+     - each window (`five_hour`, `seven_day`, `minutes:<n>`) is judged on its own, and the route takes the worst of its windows: a fresh
+       `five_hour` does not hide an exhausted `seven_day`;
+     - an `exhausted` reading stays the group's state until its reset time passes or a reading from any member that is **newer** and
+       lower arrives; an older low reading from another member never clears it, whatever order the hub received them in;
+     - a reading that is `unknown` (stale, invalid) or `reset` never counts as free capacity for the group; with no fresh reading the group
+       is `reset` (if a reset time passed) or `unknown`, never `fresh`;
+     - the result always names the reading it came from: the member machine, the window, its observation time, and the reason (for
+       example `exhausted: seven_day at 97 % observed 12 min ago on machine A, resets in 3 days`). The window, the CLI and the mesh show
+       that reason, not only the state.
+     An exhausted group excludes every member.
+   - A machine with no group is `coupling unknown`. Advice never ranks it as independent capacity: it is shown, with its own state, below
+     every grouped candidate whose state is known, and its reason says the coupling is unknown.
+   - Agora never derives a group from private fields (an email, an organisation, a token, a login output). Two machines are in one group
+     only because the owner said so.
+
+4. **States, with one new one defined from facts already observed.**
+   - The project view has four states: `fresh`, `reset`, `exhausted` and `unknown`. `fresh` and `reset` keep the window's meaning
+     (`quota.ts` `classify`); `reset` is "probably available, not observed since".
+   - `exhausted`: the newest observation in a window is `critical` (at least 95 %) and its reset time has not passed. It ends at the reset
+     time (then `reset`) or with a newer lower observation. It is called "exhausted" because Claude Code may never report 100 %, not
+     because the tool refused a request; Agora does not read refusals.
+   - `unknown`, always with a reason: `never_observed`, `stale` (older than the window is long; the window's own `stale`), `invalid` (an
+     observation the hub could not classify, such as one with no window length), or `not_shared` (decision 1). An agent never sees an old
+     percentage as if it were current, and `unknown` is never treated as available. The owner's own Usage panel keeps showing `stale` as
+     today.
+
+5. **Attribution, per source (amends ADR-0149 :40-44 for this view only).**
+   - A status-line observation belongs to the account of the run that reported it, on its own socket. The node already holds that run's
+     launch account; it adds the account id to the observation it sends the hub as an owner-only field (like `AgentStarted.account_id`,
+     ADR-0134). Residual: a login changed inside a running tool is not seen; the group then speaks for the account it was launched with.
+   - A file observation (Codex today) belongs to the machine's default login.
+   - Where a machine has more than one account for a kind and an observation cannot be tied to one (a source without a run, or a run the
+     node did not launch), its rows are `mixed` and count as `coupling unknown` (decision 3).
+
+6. **Routes the project may use: the owner's allow-list.** A **route** is one (group, kind), or (machine, kind, account or default login)
+   for a machine with no group. The owner lists, per project, the routes its work may run on (`quota.routes`, signed with `quota.share`;
+   empty means only the routes its running agents already use). A route outside the list is never advised, whatever its plan state.
+   Listing a route allows nothing by itself. Who may start what stays exactly as today:
+   - choosing an account at a start is the owner's alone, from a device marked as the owner's (ADR-0134 decision 4, K17); a member's
+     start naming an account is refused by the hub;
+   - an agent's `agent_start` asks the person, who sees the kind, folder, settings and prompt and decides; it cannot name an account;
+   - a leader's ADR-0155 grant never carries starting or stopping an agent (its decision 3): the leader asks with `agent_start`, and the
+     person approves as above;
+   - the target machine's own policy (confinement, skip-permissions, kinds allowed) applies to every start, whoever asked.
+   A route marked `would start` in the advice therefore means "the owner could start this kind there", not "an agent may". No route
+   carries the account's id or label to the project.
+
+7. **Three things shown apart, then the advice that joins them.** A mesh tool, a CLI command and a window panel show, for the caller's
+   project, three separate lists, so that no one reads one for another:
+   - **observed plan limits** (decision 2): per route, the state, level and observation age;
+   - **routes allowed** (decision 6): which routes the project may use, and which of them a machine of the project can start a kind on;
+   - **live agents that can be chosen**: the project's running agents with their machine, kind, ADR-0155 role, checkout and state, and
+     whether the caller's side may give them a task today (same project; ADR-0155's `team.leader_give` for the machine; for a person,
+     their own grant).
+   **Where a task could go** (read only) joins them for one task: each candidate is a live agent, or an allowed route marked `would start`,
+   with its machine and checkout (same checkout as the holder, another checkout on the same machine, or another machine), the kind or
+   ADR-0155 role the caller asks for (optional `kind` and `role` in the call) and whether it matches, its access, its plan state, and the
+   paths the current holder still leases with their expiry. Ranking only orders the list: same checkout first (uncommitted work does not
+   cross machines), then a known group that is not `exhausted`, then fresher observations, then `coupling unknown`. Excluded, each with its
+   reason: the same group as an exhausted holder, `unknown` (shown, not ranked), a route not allowed, no checkout and no machine that can
+   start the kind, or no access. The advice moves nothing, starts nothing, sends no prompt and grants nothing; it is recomputed on each call.
+
+8. **Agents are told when it changes, and only the ones it concerns.** Besides asking (`quota_status`, decision 7), an agent gets a mesh
+   notice only when a route's **state** changes (to or from `exhausted`, `reset` or `unknown`, or from `ok` to `low`), never for a percent
+   that moves within a state. It goes only to the agents that hold a claimed task of the project and run on that route, and to the
+   project's active leader (ADR-0155). The notice comes from the hub, not from an agent (`provenance` says so), with `kind`
+   `quota_changed`, and holds only the route's group label or machine, kind, window, new state, its reason when `unknown`, and
+   `resets_at_ms`. At most one notice per route and window every five minutes; a change that flips back inside that time sends nothing.
+   Like every message it is information: it grants nothing and asks nothing of the agent beyond what decision 9 says.
+
+9. **A task is handed on at a checkpoint (the contract; built only after decision 10's grant is accepted).**
+   - **Checkpoint, prompted early.** The holder's decision 8 notice for `low` is the moment to checkpoint: commit or write what stands and
+     record it on the task (below); `task_complete` is not used. A holder that is already exhausted cannot do this; the rest of the contract
+     never depends on it.
+   - **Checkpoint record.** On the task: the holder's last summary and refs (commits, pushed branch, paths), the `claim_revision` it was
+     written at, and whether the holder's leases were released. Written by the holder when it can; otherwise empty.
+   - **Transfer.** A hub transaction on the shared board, by a transfer id that makes a retry return the first result: it compares the
+     `claim_revision`, ends the holder's claim, claims for the target, records the checkpoint ref in the task's history, and queues the
+     target's dispatch prompt with the checkpoint as earlier notes outside the untrusted fence (as ADR-0148's Give to another agent does).
+     A duplicate or a stale revision is refused with the current revision; nothing is half moved. It builds on ADR-0155's `task_give`, not
+     on today's `handoff`.
+   - **The holder cannot yield** (exhausted, offline, or stuck): the owner, or a leader holding decision 10's grant, ends the claim with
+     ADR-0148 Take back at the current `claim_revision`. The holder's leases are ended by the holder's node when its run ends, or by the
+     owner's explicit release in the window; a leader never releases another run's lease. The checkpoint is then only what the board
+     already has (the last summary, refs, release reason, held paths); the target is told that the rest may be uncommitted on the source
+     machine.
+   - **What never moves:** the conversation or session file, the source's history, tokens, the account or its login, the source's uncommitted
+     files. The target starts in its own checkout from the refs.
+
+10. **Advice and action stay apart.** Slices 1 and 2 (below) only show. A leader moving a task on the plan state is a new ADR-0155 grant
+   action, `move_on_quota`, never in the default action set, with its own acceptance cases; Agora moving a task by itself is not part of
+   this ADR. A person's own Take back and Give keep working as today, with or without this view.
+
+11. **What this changes in accepted ADRs, and only where `quota.share` and the machine's key are both on.**
+   - ADR-0091 (`scope.rs`, "only an unscoped window"): that project's scoped windows and its agents get the project view of decision 2;
+     every other scope stays as today, and the full machine view stays the owner's.
+   - ADR-0091 (no account id in the record): the record sent to the hub gains an owner-only account id for a status-line observation
+     (decision 5); the project view never carries it.
+   - ADR-0149 (attribution needs its own decision): this is that decision, for the two sources named in decision 5 only.
+
+## Surfaces
+
+- **Mesh** (only listed when the project has `quota.share` on): `quota_status { }` returns decision 7's three lists for the caller's
+  project, with `now_ms`; `task_route_advice { task_id, kind?, role? }` returns its candidates and exclusions. Both read only. The
+  `quota_changed` notice arrives in `inbox` (decision 8). The `agora-mesh` skill (`docs/skills/agora-mesh/SKILL.md`) gains a short
+  section when they ship.
+- **CLI**: `agora quota show [--project ID]` (the owner's full view, or the project view); `agora quota group set MACHINE KIND
+  [--account ID] GROUP` and `agora quota group clear ...` (owner, signed); `agora quota routes set PROJECT ROUTE...` (owner, signed);
+  `agora task advice TASK_ID`.
+- **Window**: the Usage panel's machine rows show the group label; a project's settings have **Share plan limits with this project's
+  agents** (off), with the disclosure text of open question 3; the project's panel shows the three lists of decision 7 side by side; a
+  task card's details show **Where it could go** with the reasons. Screens in both themes.
+
+## Consequences
+
+- An owner can let one project's agents plan around the plan limits of the machines it runs on, without any agent learning whose account it
+  is.
+- Turning it on shows those agents, and every member of that project, how much of each machine's plan is used, including use by the owner's
+  other projects on those machines. The window says so before it is turned on.
+- Schema slices, each additive and each needing the maintainer's approval:
+  1. Owner-only `account_id` on `AgentQuotaObserved` (status-line source); `QuotaGroupSet` / `QuotaGroupClear` (signed); the project
+     settings `quota.share` and `quota.routes`.
+  2. `ProjectQuotaView` request and reply; the mesh tools `quota_status` and `task_route_advice`; `TaskRouteAdvice` request and reply;
+     the `quota_changed` notice.
+  3. Later, with decision 10's grant: `TaskCheckpoint` on a task, `TaskTransfer { task_id, transfer_id, claim_revision, target }` and its
+     result, and the `move_on_quota` grant action.
+- Build order: decision 5's attribution and the groups (slice 1), then the read-only view and advice (slice 2), then, after a separate
+  acceptance, the checkpoint transfer (slice 3). Decision 8's notice ships with slice 2. Slice 3 waits for ADR-0155's `task_give` (t-2128).
+- Nothing reads a credential, calls a provider, or keeps a quota copy per project; the Codex mapping stays unverified until checked on a
+  real file, and the view says `source: file` so an agent can weigh it.
+
+## Alternatives considered
+
+- **Detect a shared subscription** from the login probe (ADR-0149) or the account's files: rejected. It reads private fields and would be
+  wrong for a team plan with per-seat limits.
+- **Treat every machine as its own bucket**: rejected. One subscription on two machines would look like twice the capacity.
+- **Move tasks automatically when a quota runs out**: rejected for now. It needs a checkpoint the exhausted holder cannot write; a person or
+  a granted leader decides.
+- **Base the move on today's `handoff`**: rejected; it ignores its release and claim results.
+
+## Open questions (for the maintainer)
+
+1. **Precision.** The project view carries the level (`ok`, `low`, `critical`) and times, not the exact percent (recommended); or the exact
+   percent too.
+2. **Who in the project sees it.** Every agent of the project (recommended, as the guide teaches all of them to plan); or only the leader's
+   run (ADR-0155), which then tells the others.
+3. **Member windows.** The project's member windows see the same view (recommended: an agent can always relay what it reads, so hiding
+   it from members only hides it from people); or only the owner's windows and the agents.
+4. **Thresholds.** `low` at 80 % and `exhausted` at 95 % (the window's existing levels), or owner-chosen per project.
+
+## Acceptance flow (fake agents and fake reports, three machines, no real account)
+
+Machines A and B are in group `team-max` (Claude Code, default login); machine C is in group `solo` (Claude Code). Machine D has Claude Code
+with no group. `quota.share` is on for project P, `quota.routes` lists `team-max` and `solo`, and the machines' key is on, except on D
+where it is off at first.
+
+1. A fake run on A, holding task t-1 with a lease on `src/a.rs`, reports `five_hour` at 96 % with a reset in 2 h. `quota_status` shows
+   `team-max` `exhausted` on A and on B (no report from B), `solo` `unknown` (`never_observed`) on C, and D `unknown`
+   (`not_shared`). The run on A and P's leader each get one `quota_changed` notice (`team-max` `exhausted`); no other agent gets one.
+2. A fake run on C reports 40 %. `quota_status` shows the three lists apart. `task_route_advice t-1`: C is a candidate (`fresh`, `ok`,
+   another machine, `would start` or its running agent, access per `team.leader_give`); B is excluded (`same group exhausted`); the lease
+   on `src/a.rs` is shown with its expiry.
+3. D's key is turned on and D reports 10 %: D's route is not in `quota.routes`, so it is excluded (`route not allowed`). The owner adds
+   it: D is listed after C, `coupling unknown`, never above a known group.
+4. C's observation ages past five hours: C becomes `unknown` (`stale`), is shown without its old percent, and is not ranked.
+5. A's reset time passes: A and B become `reset`; B is a candidate again, marked `reset`; the holder on A and the leader get one notice.
+   A percent that moves from 40 % to 45 % on C sends none.
+6. A second account on B reports through a run launched with it, and a file reading on B is the default login: B's rows split by
+   attribution; a reading that cannot be tied to either is `mixed` and ranks as `coupling unknown`.
+7. No reply, event, notice, log line or mesh result in steps 1 to 6 contains an account id, a label, an email or another project's name
+   (checked by scanning every captured byte for the fake accounts' ids and labels).
+8. Starting an agent for t-1 on C's other account goes through the person's start approval; a leader's request to start it there is
+   refused.
+9. (Slice 3, later) A's run cannot answer; the owner takes t-1 back at its `claim_revision` and gives it to C; a retried transfer returns the
+   first result; a stale revision is refused with the current one; C's prompt carries the last summary and refs as earlier notes.
+
+The fake agent emits status-line reports through the real `agora agent statusline` path, and a fixture Codex rollout file stands for the
+file source.
