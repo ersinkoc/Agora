@@ -43,6 +43,13 @@ describe('Office projection', () => {
     ]);
   });
 
+  it('keeps when each machine was last heard from, so an offline building can say how stale it is (t-2536)', () => {
+    const plan = officePlan([{ ...machine('a'), lastSeenMs: 5_000 }, { ...machine('b', 'b', false), lastSeenMs: 0 }], [agent('b/1')], [], []);
+    expect(plan.map((m) => [m.id, m.online, m.lastSeenMs, m.floors[0]?.agents.map((a) => a.state)])).toEqual([
+      ['a', true, 5_000, undefined], ['b', false, 0, ['working']],
+    ]);
+  });
+
   it('uses paper inside a building and capsules between buildings, with authenticated endpoints', () => {
     const plan = officePlan([machine('a'), machine('b'), machine('c', 'offline', false)],
       [agent('a/1'), agent('a/2'), agent('b/1'), agent('c/1')], [], []);

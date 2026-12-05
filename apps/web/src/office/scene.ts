@@ -798,13 +798,17 @@ export class OfficeScene {
   reset = () => {
     if (this.walker.active) { this.walker.reset(); return; }
     this.atHome = true;
-    const picked = this.selection?.agent ? this.figures.get(this.selection.agent)?.human : undefined;
-    let target = picked ? picked.position.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
+    const figure = this.selection?.agent ? this.figures.get(this.selection.agent) : undefined;
+    const picked = figure?.human;
+    // An agent on a break sits in the garden: its close-up frames its desk, the place that says whose it is, not the bench (t-2536).
+    const atDesk = !!figure && onBreak(figure.agent, figure.live);
+    const anchor = atDesk ? figure.home : picked?.position;
+    let target = anchor ? anchor.clone().add(new Vector3(0, 0.72, -0.07)) : this.center;
     const view = this.view;
     const right = new Vector3(0, 1, 0);
     if (this.plan) view.set(0, 1, 0.005);
     // An agent up close: from higher and a little farther, so its screen and desk read and the plants beside it stay below the view.
-    else if (picked) view.set(0.92, 1.12, -0.5).applyAxisAngle(right, picked.rotation.y);
+    else if (picked) view.set(0.92, 1.12, -0.5).applyAxisAngle(right, atDesk ? 0 : picked.rotation.y);
     else view.set(0.64, 1.05, 1.16);
     view.normalize();
     right.cross(view).normalize();
@@ -948,8 +952,9 @@ export class OfficeScene {
     const follow = this.atHome && !this.walker.active ? this.selection?.agent : undefined;
     // Keep an inspected recall at the top even when other agents are called at the same time.
     const focused = follow ? this.figures.get(follow) : undefined;
+    // The close-up of an agent on a break stays on its desk instead of following it out to the garden.
     if (focused && follow) this.drawFigure(follow, focused, time, moving,
-      this.controls.target.distanceToSquared(focused.human.position) < 3.2);
+      !focused.resting && this.controls.target.distanceToSquared(focused.human.position) < 3.2);
     for (const [id, figure] of this.figures) {
       if (id !== follow) this.drawFigure(id, figure, time, moving, false);
     }
@@ -1116,9 +1121,9 @@ export class OfficeScene {
       figure.halo.scale.setScalar(moving ? 1 + Math.sin(time * 3.1 + figure.seat) * 0.07 : 1);
       figure.halo.rotation.z = moving ? time * 0.55 + figure.seat : 0;
     }
-    // Keep an idle agent's desk identifiable at floor scale. A visit to that agent or a traced
-    // delivery follows the figure, as do the labels of agents returning to work.
-    const deskLabel = resting && this.selection?.floor && !this.selection.agent && !this.route;
+    // Keep an idle agent's desk identifiable at floor scale and in its close-up. A traced delivery
+    // follows the figure, as do the labels of agents returning to work.
+    const deskLabel = resting && this.selection?.floor && !this.route;
     const labelAt = deskLabel ? home : human.position;
     const labelHeight = this.selection?.agent === id ? 2.0 : figure.labelHeight;
     this.agentLabels.get(id)?.set(labelAt.x, labelAt.y + labelHeight, labelAt.z + 0.2);
@@ -1186,12 +1191,17 @@ export class OfficeScene {
         if (!hit) break;
         label.y = hit.y - (hit.h + label.h) / 2 - 2;
       }
+      // A label stays whole inside the viewport, so a close-up's tag never hangs off an edge (its leader still finds the anchor).
+      if (label.w > 0) {
+        label.x = Math.min(Math.max(label.x, label.w / 2 + 4), Math.max(label.w / 2 + 4, this.width - label.w / 2 - 4));
+        label.y = Math.min(Math.max(label.y, label.h / 2 + 4), Math.max(label.h / 2 + 4, this.height - label.h / 2 - 4));
+      }
       placed.push(label);
       label.element.style.transform = `translate(${label.x.toFixed(1)}px,${label.y.toFixed(1)}px) translate(-50%, -50%)`;
     }
     const segments: string[] = [];
     for (const label of placed) {
-      if (label.w <= 0 || Math.abs(label.y - label.ay) < 3) continue;
+      if (label.w <= 0 || (Math.abs(label.y - label.ay) < 3 && Math.abs(label.x - label.ax) < 3)) continue;
       segments.push(`M${label.ax.toFixed(1)} ${label.ay.toFixed(1)}L${label.x.toFixed(1)} ${(label.y + label.h / 2).toFixed(1)}`);
     }
     const d = segments.join('');

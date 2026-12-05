@@ -156,6 +156,22 @@ describe("a floor's light strips follow its agents' states", () => {
     expect(batches(g).map((m) => Array.from({ length: m.count }, (_, i) => colorAt(m, i)).filter((c) => c !== 'ff8800' && c !== '0000ff'))).toEqual(others);
   });
 
+  it('draws the board wall card by card on the floor, and one block a column from farther away (t-2536)', () => {
+    const tasks = [0, 1, 2].map((i) => ({ id: `t-${i}`, title: 't', status: 'done' as const, owner: '' }));
+    const done = (selected: boolean) => {
+      const b = new Blocks();
+      const g = new Group();
+      // The floor's room details read three house colours.
+      const houses = [tone('#123456'), tone('#234567'), tone('#345678')];
+      officeFloor(b, new Proxy(full, { get: (target, key) => key === 'houses' ? houses : target[key as keyof typeof full] }),
+        new Vector3(), { ...floor([]), tasks }, 0, true, selected, tone('#445566'));
+      b.flush(g);
+      return count(g, '00aa00');
+    };
+    // The column's header bar, then its three cards on the floor, or one block standing for them at a distance.
+    expect([done(true), done(false)]).toEqual([4, 2]);
+  });
+
   it('repaints only the needs-you strips once per slow tick, with one timer and no geometry change', () => {
     vi.useFakeTimers();
     const redraw = vi.fn();

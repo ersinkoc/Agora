@@ -561,3 +561,8 @@
 .office-board-counts > [data-status='claimed'] { --office-column: var(--state-working); }
 .office-board-counts > [data-status='review'] { --office-column: var(--accent); }
 .office-board-counts > [data-status='done'] { --office-column: var(--state-finished); }
+/* t-2536: the close-up says what the agent does now, and its last messages, in the rail rather than only on the floating tag. */
+.office-agent-doing { margin: var(--space-2) 0; color: var(--text); font-size: var(--text-13); overflow-wrap: anywhere; }
+.office-agent-messages { margin-block: var(--space-2); }
+.office-agent-messages h4 { margin: 0 0 var(--space-1); font-size: var(--text-12); }
+.office-agent-messages .office-row small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

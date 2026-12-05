@@ -26,6 +26,8 @@ export interface OfficeBuilding {
   id: string;
   name: string;
   online: boolean;
+  /** When the hub last heard from the machine (0: never); an offline building says how stale its picture is. */
+  lastSeenMs?: number;
   floors: OfficeFloor[];
 }
 
@@ -66,7 +68,7 @@ export function officePlan(
   machines: readonly MachineModel[], fleet: readonly AgentTileModel[],
   boards: readonly BoardModel[], approvals: readonly ApprovalModel[], locations: readonly ProjectLocation[] = [],
 ): OfficeBuilding[] {
-  const buildings: OfficeBuilding[] = machines.map(({ id, name, online }) => ({ id, name, online, floors: [] }));
+  const buildings: OfficeBuilding[] = machines.map(({ id, name, online, lastSeenMs }) => ({ id, name, online, lastSeenMs, floors: [] }));
   const byId = new Map(buildings.map((building) => [building.id, building]));
   const byLabel = new Map<string, OfficeBuilding | undefined>();
   for (const building of buildings) byLabel.set(building.name, byLabel.has(building.name) ? undefined : building);

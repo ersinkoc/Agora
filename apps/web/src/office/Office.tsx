@@ -6,9 +6,9 @@ import { Mark, StateBadge } from '../components/StateBadge';
 import { t } from '../i18n';
 import type { PanelSources, PanelState } from '../layout/panels';
 import { visible } from '../net/hidden';
-import { boardKey as projectBoardKey } from '../net/view';
+import { boardKey as projectBoardKey, messageFor } from '../net/view';
 import { agoShort } from '../net/time';
-import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
+import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
@@ -192,20 +192,31 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
   const hasBuildings = buildings.length > 0;
   const recent = (agent ? messages.filter((message) => message.fromId === agent.id || message.toId === agent.id) : messages).slice(0, 3);
   const spoken = agent && recent.find((message) => message.fromId === agent.id && !message.via)?.body.split('\n')[0];
+  // The close-up's last two messages to or from the agent, a channel post that reached it included.
+  const lastMessages = agent ? messages.filter((message) => message.fromId === agent.id || messageFor(message, agent.id)).slice(0, 2) : [];
   const asking = useMemo(() => new Map(approvals.map((approval) => [approval.agentId, approval])), [approvals]);
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
   // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
   // minute on, so the line changes at most once a minute).
-  const doing = (entry: OfficeAgent) => {
+  const doingNow = (entry: OfficeAgent, max?: number) => {
     const ask = entry.state === 'needs-you' ? asking.get(entry.id) : undefined;
     if (ask) return t(`office-asks-${askKind(ask)}`);
-    const tile = tiles.get(entry.id);
-    const what = floor ? agentDoing(entry, floor.tasks, tile) : undefined;
+    const what = floor ? agentDoing(entry, floor.tasks, tiles.get(entry.id), max) : undefined;
     if (what) return what;
     // An agent with nothing to do is not at its desk: it takes a break in the garden (the desk the label stands on is empty).
     if (onBreak(entry, true)) return t('office-on-break');
-    return tile?.since && now - tile.since >= 60_000 ? agoShort(tile.since, now) : undefined;
+    return undefined;
   };
+  const doing = (entry: OfficeAgent) => {
+    const what = doingNow(entry);
+    if (what) return what;
+    const since = tiles.get(entry.id)?.since;
+    return since && now - since >= 60_000 ? agoShort(since, now) : undefined;
+  };
+  // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break.
+  const agentNow = agent && building?.online ? doingNow(agent, 160) : undefined;
+  // An offline machine's picture is as old as the last time the hub heard from it.
+  const lastSeen = (entry: OfficeBuilding) => !entry.online && entry.lastSeenMs ? t('machine-last-seen', { when: agoShort(entry.lastSeenMs, now) }) : undefined;
 
   const openBoard = useCallback(async (id: string, trigger: HTMLElement) => {
     if (shell.current === document.fullscreenElement) {
@@ -242,14 +253,15 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     try { localStorage.setItem('agora.office.labels', labelMode); } catch { /* a device may refuse storage */ }
   }, [labelMode]);
 
-  // A floor's desk labels say how long each agent has been in its state: read the clock again twice a minute while one is shown.
-  const showsFloor = !!picked?.floor;
+  // A floor's desk labels say how long each agent has been in its state, and an offline building when it was last seen: read the clock
+  // again twice a minute while one is shown.
+  const ticking = !!picked?.floor || buildings.some((entry) => !entry.online && !!entry.lastSeenMs);
   useEffect(() => {
-    if (!showsFloor) return;
+    if (!ticking) return;
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
-  }, [showsFloor]);
+  }, [ticking]);
 
   useEffect(() => {
     const changed = () => setFullscreen(document.fullscreenElement === shell.current);
@@ -326,9 +338,10 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   if (entry.id === investigationTarget?.machine) return null;
                   const counts = buildingCounts(entry);
                   const chips = projectChips(buildingProjects(entry));
+                  const seen = lastSeen(entry);
                   return <Fragment key={entry.id}>
                     <button type="button" className="office-tag office-building-tag" data-point={officeKey(entry.id)} hidden
-                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts, chips])}
+                      data-online={entry.online} data-sig={JSON.stringify([entry.online, counts, chips, seen])}
                       onClick={() => visit({ machine: entry.id, floor: scopedCampus ? entry.floors[0]?.id : undefined })}>
                       <span className="office-dot" data-online={entry.online} aria-hidden="true" />
                       <span className="office-building-body">
@@ -341,7 +354,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                         </span>}
                       </span>
                       {entry.online ? <Tally counts={counts} />
-                        : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}</small>}
+                        : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
                     </button>
                     {entry.online && <NeedsYouChip point={officeKey(entry.id)} count={counts.needsYou} onFocus={() => focusNeedsYou(entry)} />}
                   </Fragment>;
@@ -349,11 +362,12 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
               </>}
               {!unavailable && !walking && !route && building && !floor && building.floors.slice(0, FLOOR_LIMIT).map((entry) => {
                 const counts = stateCounts(entry.agents);
+                const seen = lastSeen(building);
                 return <Fragment key={entry.id}>
                   <button type="button" className="office-tag" data-point={officeKey(building.id, entry.id)} hidden onClick={() => selectFloor(entry.id)}
-                    data-sig={JSON.stringify(counts)}>
+                    data-sig={JSON.stringify([counts, seen])}>
                     <Icon name="folder" /><span className="office-tag-name">{visible(entry.name || t('office-workspace'))}</span>
-                    {building.online ? <Tally counts={counts} /> : <small className="office-tag-note">{t('machine-offline')}</small>}
+                    {building.online ? <Tally counts={counts} /> : <small className="office-tag-note">{t('machine-offline')}{seen && <> · {seen}</>}</small>}
                   </button>
                   {building.online && <NeedsYouChip point={officeKey(building.id, entry.id)} count={counts.needsYou}
                     onFocus={() => focusNeedsYou(building, entry.id)} />}
@@ -521,6 +535,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   </li>)}
                 </ul>
               ) : !floor ? <>
+                {!building.online && <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>}</p>}
                 <a className="office-link" href={`#/machines/${encodeURIComponent(building.id)}`}>{t('office-open-machine')}</a>
                 {building.floors.length === 0 && <p className="office-muted">{t('office-empty-building')}</p>}
                 <ul className="office-list">
@@ -534,6 +549,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                 {agent && <>
                   <div className="office-agent-meta"><StateBadge state={building.online ? agent.state : 'unknown'} />
                     <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpen(agent.id)}>{t('office-open-agent')}</button></div>
+                  {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p> : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>}</p>}
                   <button type="button" className="office-link" onClick={() => selectFloor(floor.id)}>{t('office-back-floor', { name: visible(floor.name || t('office-workspace')) })}</button>
                   {tile && <dl className="office-agent-details">
                     {tile.workspace && <div><dt>{t('office-agent-workspace')}</dt><dd dir="auto">{visible(tile.workspace)}</dd></div>}
@@ -544,6 +560,19 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
                     <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>
+                  </div>}
+                  {lastMessages.length > 0 && <div className="office-agent-messages">
+                    <h4>{t('office-recent')}</h4>
+                    <ul className="office-list">{lastMessages.map((message, index) => <li key={`${officeMessageKey(message)}:${index}`}>
+                      {/* The agent's messages in full are in Traffic, which lists the selected agent's own. */}
+                      <button type="button" className="office-row" onClick={() => setPane('traffic')}>
+                        <Icon name="chat" />
+                        <span>
+                          <span dir="auto">{t('office-message-route', { from: visible(message.from), to: visible(message.to) })}</span>
+                          <small dir="auto">{visible(message.body.split('\n').find((line) => line.trim()) ?? '').slice(0, 120)}</small>
+                        </span>
+                      </button>
+                    </li>)}</ul>
                   </div>}
                 </>}
                 {floor.agents.length === 0 && <p className="office-muted">{t('office-empty-floor')}</p>}

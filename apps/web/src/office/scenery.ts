@@ -297,7 +297,7 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
   block(3.96, 0.085, 0.46, 3.75, 0.038, 3.53, facade);
   block(3.96, 0.105, 0.46, 3.48, 0.02, 3.27, facade.clone().lerp(p.stone, 0.47));
 
-  // Kanban cards retain their real status and counts at every zoom.
+  // Kanban cards retain their real status and counts at every zoom; only the floor itself draws the cards one by one.
   const taskColors = [p.muted, p.states.working, p.accent, p.states.finished];
   block(taskBoard.x, 0.94, -4.51, taskBoard.width, 1.7, 0.21, p.stone);
   block(3.42, 0.99, -4.374, 4.29, 1.49, 0.07, p.panel);
@@ -307,12 +307,18 @@ export function officeFloor(b: Blocks, p: Palette, origin: Vector3, floor: Offic
     const color = taskColors[i]!;
     block(column, 1.62, -4.32, 0.88, 0.076, 0.031, color, online);
     if (i > 0) block(column - 0.515, 0.88, -4.33, 0.034, 1.31, 0.031, p.line);
-    const count = floor?.tasks.filter((task) => task.status === status).length ?? 0;
-    for (let j = 0; j < Math.min(4, count); j++) {
+    const shown = Math.min(4, floor?.tasks.filter((task) => task.status === status).length ?? 0);
+    // From the campus or a building, card lines are texture below reading size (t-2536): one plain block a column, as tall as its
+    // cards would stand, keeps only the column's count and colour.
+    if (!selected) {
+      if (shown) block(column, 1.37 - (shown - 1) * 0.1225, -4.317, 0.73, 0.175 + (shown - 1) * 0.245, 0.042, color);
+      return;
+    }
+    for (let j = 0; j < shown; j++) {
       const row = 1.37 - j * 0.245;
       block(column, row, -4.317, 0.73, 0.175, 0.042, color);
       block(column - 0.065, row + 0.033, -4.285, 0.43, 0.018, 0.018, p.panel);
-      if (selected) block(column - 0.18, row - 0.031, -4.283, 0.21, 0.017, 0.023, p.panel);
+      block(column - 0.18, row - 0.031, -4.283, 0.21, 0.017, 0.023, p.panel);
     }
   });
 
