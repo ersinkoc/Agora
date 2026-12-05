@@ -159,10 +159,22 @@ const MAX_FILES: usize = 5000;
 /// The files a glob matches (`*` within one path component). The fixed folder before the first `*` is taken as the owner set it up (it
 /// may be a link, such as a tool folder kept elsewhere); below it, only real folders and regular files count, so a link in the store
 /// never leads out of it (F2455). Unlike [`crate::usage_files::expand`], no link is followed there.
+///
+/// t-2808: under a verbatim Windows root (`\\?\C:\…`, a home or node path set in that form) the path's own parser keeps `/` inside a
+/// name, so the glob's `/`-joined tail would be one name and match nothing; a name is therefore split on `/` too. A name read from a
+/// path never holds `/` elsewhere, so this changes nothing there.
 fn expand_no_follow(glob: &Path) -> Vec<PathBuf> {
     let comps: Vec<String> = glob
         .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .flat_map(|c| match c {
+            std::path::Component::Normal(name) => name
+                .to_string_lossy()
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect::<Vec<_>>(),
+            other => vec![other.as_os_str().to_string_lossy().into_owned()],
+        })
         .collect();
     let Some(first_wild) = comps.iter().position(|c| c.contains('*')) else {
         // No wildcard: the one file, if it is a regular file itself.
@@ -594,6 +606,39 @@ title_skip = ["<"]
         assert!(
             list(&src, work.path(), Some(c)).is_empty(),
             "another folder's session is never found"
+        );
+    }
+
+    /// t-2808: a home spelled with the verbatim prefix (`\\?\C:\…`, as a person may set `HOME` or `USERPROFILE`) still lists its
+    /// sessions: the glob's `/`-joined tail is split into its names. Elsewhere the home is the same path, and the case is the first test's.
+    #[test]
+    fn a_home_spelled_verbatim_still_lists_its_sessions() {
+        let home = tmp();
+        let work = tmp();
+        let w = work.path().to_string_lossy().to_string();
+        let a = "44444444-4444-4444-8444-444444444444";
+        write(
+            &home.path().join(".k/projects/x"),
+            "a.jsonl",
+            &[user(&w, a, "verbatim home", false)],
+        );
+        // `std::fs::canonicalize` spells a Windows path verbatim (`\\?\C:\…`); elsewhere it is the path as it is.
+        let verbatim = std::fs::canonicalize(home.path()).expect("canon");
+        let m = manifest();
+        let spec = m.sessions.as_ref().expect("sessions");
+        let glob = spec
+            .expanded_glob(&verbatim.to_string_lossy(), None)
+            .expect("glob");
+        let src = Source {
+            spec,
+            reply: m.reply.as_ref(),
+            glob: &glob,
+        };
+        let got = list(&src, work.path(), None);
+        assert_eq!(
+            got.iter().map(|l| l.id.as_str()).collect::<Vec<_>>(),
+            [a],
+            "{glob}"
         );
     }
 
