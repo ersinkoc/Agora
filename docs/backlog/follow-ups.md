@@ -564,6 +564,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   decision the test now prints the node's events for the request and the parent (its exit code, a restart) and what still waits. If
   the exit code is 0, the candidate is the fake probe ending on a stdin read error (`read_line` fails on a non-UTF-8 byte): read stdin
   as bytes there.
+- `crates/agora/tests/front_door.rs:1356` `a_stop_that_reaches_the_node_twice_at_once_still_stops_it_cleanly` (blackview,
+  2026-12-05, agent-113): failed once in a `cargo test --workspace` run beside the local-ci browser steps (machine loaded, about
+  1 GB free memory), on 471f726f8 plus t-2305; 3 of 3 alone, and the full local-ci workspace run on 789db3b82 passed it. Cause
+  unknown; rerun it under load (many threads, a concurrent browser) to find the race before changing it.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test
