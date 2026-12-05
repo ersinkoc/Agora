@@ -57,6 +57,7 @@ export interface AgentTileModel {
   closed?: boolean; // its process is gone; the list keeps it until the user clears it
   exitCode?: number;
   runId?: Uint8Array; // From the machine, for commands tied to this live run.
+  firstRunId?: string; // ADR-0155: the run of its first start in its node's ledger (hex), owner's window only; with the id, which agent it is
   startedMs?: number;
   endedMs?: number;
   session?: SessionModel; // ADR-0058, for agents whose adapter reported it

@@ -16,6 +16,7 @@ import { visible } from './hidden';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
+import { applyTeamChanged, keepTeam, roleOf, runHex, TEAM_CAPABILITY, teamOf, type TeamRoleName, type TeamV } from './team';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -24,7 +25,7 @@ type Num = number | bigint | { toString(): string } | null | undefined;
 // Keep these negotiated opt-ins even on a machine that advertises many features.
 function nodeCapabilities(names: readonly string[]): string[] {
   const first = names.slice(0, 16);
-  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK].filter(cap => !first.includes(cap) && names.includes(cap))];
+  return [...first, ...['board.history.v1', 'task.dispatch_ref.v1', BOUND_PREVIEW_FEEDBACK, TEAM_CAPABILITY].filter(cap => !first.includes(cap) && names.includes(cap))];
 }
 
 // uint64 fields arrive as number, Long or bigint depending on the generator; ids and times stay below 2^53.
@@ -145,6 +146,9 @@ export interface AgentV {
   usageModel?: string;
   // ADR-0122 decision 7: the shared items it was started with (`AgentStarted.shared_items`), name and version, at most 32.
   sharedItems?: { name: string; hash: string }[];
+  // ADR-0155: the run of its first start in its node's ledger (hex; the owner's window only), and the role the hub's snapshot named.
+  firstRunId?: string;
+  teamRole?: TeamRoleName;
 }
 
 // ADR-0123: the model an agent runs on and its reasoning effort, one way for every kind (as the hub's snapshot works them out): the
@@ -353,6 +357,8 @@ export interface View {
   // ADR-0086 step 2: the hub record in force (the owner's full window only: it names internal addresses).
   hubRecord?: agora.v1.IHubRecord;
   signInsEnded?: { key: string; outcome: SignInOutcome }[];
+  /** ADR-0155: each board's team (`teamKey`), as its writer stated it. */
+  teams?: Map<string, TeamV>;
 }
 export interface QuotaV { nodeId: string; tool: string; window: string; usedPercent: number; resetsAtMs: number; observedAtMs: number }
 const MAX_QUOTA = 64; // per machine, as the hub
@@ -424,6 +430,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
       ...(a.launchSettings?.length ? { launchSettings: a.launchSettings.slice(0, 8).map((s) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
       ...(a.model ? { usageModel: a.model } : {}),
       ...(a.sharedItems?.length ? { sharedItems: sharedItemsOfStart(a.sharedItems) } : {}),
+      ...(runHex(a.firstRunId) ? { firstRunId: runHex(a.firstRunId) } : {}),
+      ...(roleOf(a.teamRole) ? { teamRole: roleOf(a.teamRole) } : {}),
     });
     const modes = optionsOf(a.modes, true), models = optionsOf(a.models, false);
     const reported = a.costMicros !== undefined && a.costMicros !== null && !!a.currency;
@@ -449,6 +457,10 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
       ...(t.ownerRedacted && !t.claimedByAgentId ? { ownerHidden: true } : {}), ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
     if (t.review) recordReview(v, key, t.review);
+  }
+  for (const row of s.team ?? []) {
+    const team = teamOf(row);
+    if (team) keepTeam(v.teams ??= new Map(), team);
   }
   for (const l of s.leases ?? []) {
     v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
@@ -749,9 +761,13 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         ...(session ? { session } : {}),
         ...(b.launchSettings?.length ? { launchSettings: b.launchSettings.slice(0, 8).map((s: { id?: string | null; value?: string | null }) => ({ id: s.id ?? '', value: s.value ?? '' })) } : {}),
         ...(b.sharedItems?.length ? { sharedItems: sharedItemsOfStart(b.sharedItems) } : {}),
+        // ADR-0155: the first run never changes for the agent; a start that does not say it keeps it only when it re-states the same process.
+        // The hub leaves it out of a window's `AgentStarted` (t-2253), so today the owner's snapshot (`AgentSnapshot.first_run_id`) is its source.
+        ...((runHex(b.firstRunId) ?? kept?.firstRunId) ? { firstRunId: runHex(b.firstRunId) ?? kept?.firstRunId } : {}),
       });
       break;
     }
+    case 'teamChanged': applyTeamChanged(v.teams ??= new Map(), producer, e.teamChanged); break;
     case 'agentStateChanged': {
       const a = v.agents.get(q(e.agentStateChanged.agentId));
       if (a) {
@@ -1145,6 +1161,7 @@ export function tiles(v: View, kindName?: (node: string, kind: string) => string
       filesChanged: selected?.filesChanged ?? wt?.filesChanged ?? 0,
       closed: !a.running,
       ...(a.running && a.runId ? { runId: a.runId } : {}),
+      ...(a.firstRunId ? { firstRunId: a.firstRunId } : {}),
       exitCode: a.exitCode,
       startedMs: a.startedMs,
       endedMs: a.running ? undefined : a.sinceMs || undefined,

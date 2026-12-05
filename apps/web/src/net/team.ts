@@ -1,0 +1,186 @@
+// ADR-0155 slice 1, the window's side of a project's team: the roles the project's board writer assigned (`Snapshot.team`,
+// `Event.team_changed`), kept per board as the board is (the hub for a shared board, a node for its own local board). A role describes an
+// agent and grants nothing; the writer checks every change. Pure.
+import { agora } from '../gen/agora.js';
+
+export const TEAM_CAPABILITY = 'team.v1';
+
+export const TEAM_ROLES = ['leader', 'developer', 'reviewer', 'communications', 'board_keeper'] as const;
+export type TeamRoleName = typeof TEAM_ROLES[number];
+
+const ROLE_OF: Record<number, TeamRoleName> = {
+  [agora.v1.TeamRole.TEAM_ROLE_LEADER]: 'leader',
+  [agora.v1.TeamRole.TEAM_ROLE_DEVELOPER]: 'developer',
+  [agora.v1.TeamRole.TEAM_ROLE_REVIEWER]: 'reviewer',
+  [agora.v1.TeamRole.TEAM_ROLE_COMMUNICATIONS]: 'communications',
+  [agora.v1.TeamRole.TEAM_ROLE_BOARD_KEEPER]: 'board_keeper',
+};
+
+export const WIRE_ROLE: Record<TeamRoleName, agora.v1.TeamRole> = {
+  leader: agora.v1.TeamRole.TEAM_ROLE_LEADER,
+  developer: agora.v1.TeamRole.TEAM_ROLE_DEVELOPER,
+  reviewer: agora.v1.TeamRole.TEAM_ROLE_REVIEWER,
+  communications: agora.v1.TeamRole.TEAM_ROLE_COMMUNICATIONS,
+  board_keeper: agora.v1.TeamRole.TEAM_ROLE_BOARD_KEEPER,
+};
+
+/** The role a wire value names; `undefined` for unspecified or a value this window does not know. */
+export const roleOf = (wire: number | null | undefined): TeamRoleName | undefined => ROLE_OF[wire ?? 0];
+
+/** A run id is exactly 16 bytes; anything else is no run. Kept as lowercase hex so two ids compare by content. */
+export function runHex(bytes: Uint8Array | null | undefined): string | undefined {
+  if (!bytes || bytes.length !== 16) return undefined;
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The bytes of `runHex`'s output (always 32 hex digits). */
+export function runBytes(hex: string): Uint8Array {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/** The node's durable record of an agent: the same node and agent id with another first run is another agent (ADR-0155 decision 1). */
+export interface TeamIdentity { node: string; agent: string; firstRun: string }
+
+export interface TeamMemberV { identity: TeamIdentity; role: TeamRoleName; boundRun?: string }
+
+/**
+ * One board's team. `writer` is the node of a local board, empty for the shared board. `version` is the uint64 team version as decimal
+ * text: it goes back to the writer exactly (`expected_team_version`), and it can be above 2^53.
+ */
+export interface TeamV {
+  projectId: string; writer: string; version: string; members: TeamMemberV[];
+  /** A change came that was not the next version: this window missed one, so it does not know the members until the next snapshot. */
+  stale?: boolean;
+}
+
+export const teamKey = (projectId: string, writer: string | undefined): string => JSON.stringify([projectId, writer ?? '']);
+
+const sameIdentity = (a: TeamIdentity, b: TeamIdentity) => a.node === b.node && a.agent === b.agent && a.firstRun === b.firstRun;
+
+function identityOf(w: agora.v1.TeamAgentIdentity.$Properties | null | undefined): TeamIdentity | undefined {
+  const firstRun = runHex(w?.firstRunId);
+  if (!w?.nodeId || !w.agentId || !firstRun) return undefined;
+  return { node: w.nodeId, agent: w.agentId, firstRun };
+}
+
+function memberOf(w: agora.v1.TeamMember.$Properties): TeamMemberV | undefined {
+  const identity = identityOf(w.agent);
+  const role = roleOf(w.role);
+  if (!identity || !role) return undefined;
+  const boundRun = runHex(w.boundRunId);
+  return { identity, role, ...(boundRun ? { boundRun } : {}) };
+}
+
+function versionOf(x: { toString(): string } | number | null | undefined): bigint | undefined {
+  if (x === null || x === undefined) return 0n;
+  try {
+    const v = BigInt(x.toString());
+    return v >= 0n ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function addMember(members: TeamMemberV[], m: TeamMemberV): void {
+  const i = members.findIndex((o) => sameIdentity(o.identity, m.identity));
+  if (i >= 0) members[i] = m;
+  else members.push(m);
+}
+
+/** A team as `Snapshot.team` (or a command's `CommandOk.team`) states it; `undefined` when it names no project or no readable version. */
+export function teamOf(w: agora.v1.ProjectTeam.$Properties): TeamV | undefined {
+  const version = versionOf(w.teamVersion);
+  if (!w.projectId || version === undefined) return undefined;
+  const members: TeamMemberV[] = [];
+  for (const row of w.members ?? []) {
+    const m = memberOf(row);
+    if (m) addMember(members, m);
+  }
+  return { projectId: w.projectId, writer: w.localBoardNodeId ?? '', version: version.toString(), members };
+}
+
+/**
+ * Keeps `next` unless the window holds the same board's team at a newer version (a late answer must not take a newer change back).
+ * Returns whether it was kept.
+ */
+export function keepTeam(teams: Map<string, TeamV>, next: TeamV): boolean {
+  const key = teamKey(next.projectId, next.writer);
+  const held = teams.get(key);
+  if (held && BigInt(held.version) > BigInt(next.version)) return false;
+  teams.set(key, next);
+  return true;
+}
+
+/**
+ * Applies one `TeamChanged` from `producer`: all its updates and removals together, at its version. A change at or below the version
+ * held is old and changes nothing. The writer moves the version by exactly one per change, so a change past the next version means this
+ * window missed one: it keeps the version and marks the team stale instead of guessing its members. A node speaks only for its own local
+ * board; the hub for any board it relays.
+ */
+export function applyTeamChanged(teams: Map<string, TeamV>, producer: string, w: agora.v1.TeamChanged.$Properties): boolean {
+  const writer = w.localBoardNodeId ?? '';
+  if (!w.projectId || (producer !== 'hub' && producer !== writer)) return false;
+  const version = versionOf(w.teamVersion);
+  if (version === undefined || version === 0n) return false;
+  const key = teamKey(w.projectId, writer);
+  const held = teams.get(key);
+  const heldVersion = held ? BigInt(held.version) : 0n;
+  if (heldVersion >= version) return false;
+  if (version !== heldVersion + 1n || held?.stale) {
+    teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members: [], stale: true });
+    return true;
+  }
+  const removed = (w.removed ?? []).map(identityOf).filter((i): i is TeamIdentity => !!i);
+  const members = (held?.members ?? []).filter((m) => !removed.some((r) => sameIdentity(r, m.identity)));
+  for (const row of w.upserted ?? []) {
+    const m = memberOf(row);
+    if (m) addMember(members, m);
+  }
+  teams.set(key, { projectId: w.projectId, writer, version: version.toString(), members });
+  return true;
+}
+
+/** The project's leader, if one is assigned (the writer keeps the role single). */
+export const leaderOf = (team: TeamV | undefined): TeamMemberV | undefined => team?.members.find((m) => m.role === 'leader');
+
+/**
+ * The member an agent is, matched on the whole identity when the window knows the agent's first run (the owner's window). Without it,
+ * only a live run the writer bound to a member says which member it is: an agent id alone never carries a role.
+ */
+export function memberFor(team: TeamV | undefined, agent: { node: string; agent: string; firstRun?: string; run?: string }): TeamMemberV | undefined {
+  if (!team) return undefined;
+  if (agent.firstRun) return team.members.find((m) => sameIdentity(m.identity, { node: agent.node, agent: agent.agent, firstRun: agent.firstRun! }));
+  if (!agent.run) return undefined;
+  return team.members.find((m) => m.boundRun === agent.run && m.identity.node === agent.node && m.identity.agent === agent.agent);
+}
+
+/**
+ * How a member stands, for the Team view: `live` the writer bound the agent's current run; `not-running` the role is kept with no live
+ * run (ended, restarted, or never bound); `offline` its machine is not connected; `unseen` this window does not show the agent.
+ */
+export type TeamMemberState = 'live' | 'not-running' | 'offline' | 'unseen';
+
+export interface TeamAgentLike { id: string; machineId?: string; runId?: Uint8Array; closed?: boolean; firstRunId?: string }
+
+export interface TeamRow<A extends TeamAgentLike> { member: TeamMemberV; agent?: A; state: TeamMemberState }
+
+const ROLE_ORDER: Record<TeamRoleName, number> = { leader: 0, developer: 1, reviewer: 2, communications: 3, board_keeper: 4 };
+
+/** The team's rows, leader first, then by role; each with the agent this window shows for it, if any. */
+export function teamRows<A extends TeamAgentLike>(team: TeamV | undefined, agents: readonly A[], online: ReadonlySet<string>): TeamRow<A>[] {
+  if (!team) return [];
+  const rows = team.members.map((member): TeamRow<A> => {
+    const { node, agent: local } = member.identity;
+    const agent = agents.find((a) => {
+      if (a.id !== `${node}/${local}`) return false;
+      const run = a.closed ? undefined : runHex(a.runId);
+      return memberFor({ ...team, members: [member] }, { node, agent: local, ...(a.firstRunId ? { firstRun: a.firstRunId } : {}), ...(run ? { run } : {}) }) === member;
+    });
+    const live = !!agent && !agent.closed && !!member.boundRun && runHex(agent.runId) === member.boundRun;
+    const state: TeamMemberState = !online.has(node) ? 'offline' : live ? 'live' : agent ? 'not-running' : 'unseen';
+    return { member, ...(agent ? { agent } : {}), state };
+  });
+  return rows.sort((a, b) => ROLE_ORDER[a.member.role] - ROLE_ORDER[b.member.role]);
+}

@@ -1,0 +1,131 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import Long from 'long';
+import { agora } from '../gen/agora.js';
+import { applyEvent, fromSnapshot } from './view';
+import { applyTeamChanged, keepTeam, leaderOf, memberFor, runBytes, runHex, teamKey, type TeamV } from './team';
+
+const fixture = (path: string) => readFileSync(`../../schema/fixtures/${path}`);
+const run = (byte: number) => new Uint8Array(16).fill(byte);
+const hex = (byte: number) => runHex(run(byte))!;
+const P = 'project-fixture';
+const identity = (node: string, agent: string, firstRun: number) => ({ nodeId: node, agentId: agent, firstRunId: run(firstRun) });
+
+describe('ADR-0155 team in the window view', () => {
+  it('reads the golden snapshot: assigned roles only, the exact version above 2^53, the agent fields', () => {
+    const view = fromSnapshot(agora.v1.Snapshot.decode(fixture('project-team/agora.v1.Snapshot.team.bin')));
+    const team = view.teams?.get(teamKey(P, ''));
+    expect(team?.version).toBe('9007199254740993');
+    // The second row names no role: a member without a role is not a member.
+    expect(team?.members).toEqual([{ identity: { node: 'node-new', agent: 'agent-1', firstRun: hex(2) }, role: 'leader', boundRun: hex(3) }]);
+    expect(view.agents.get('node-new/agent-1')?.teamRole).toBe('leader');
+    expect(view.agents.get('node-old/agent-1')?.teamRole).toBeUndefined();
+
+    const owner = fromSnapshot(agora.v1.Snapshot.decode(fixture('team-transfer/agora.v1.Snapshot.owner.bin')));
+    expect(owner.agents.get('node-fixture/agent-1')?.firstRunId).toBe(hex(3));
+  });
+
+  it('applies the golden replacement as one change, and only for the exact identity', () => {
+    const ev = agora.v1.Event.decode(fixture('project-team/agora.v1.Event.replacement.bin'));
+    const view = fromSnapshot({ pos: 10, team: [{ projectId: P, teamVersion: Long.fromString('9007199254740992', true), members: [
+      { agent: identity('node-old', 'agent-1', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER, boundRunId: run(5) },
+      // The same agent id with another first run is another agent: the removal does not touch it.
+      { agent: identity('node-old', 'agent-1', 4), role: agora.v1.TeamRole.TEAM_ROLE_REVIEWER },
+    ] }] });
+    applyEvent(view, 20, ev);
+    const team = view.teams?.get(teamKey(P, ''));
+    expect(team?.version).toBe('9007199254740993');
+    expect(team?.members.map(m => [m.identity.node, m.identity.firstRun, m.role])).toEqual([
+      ['node-old', hex(4), 'reviewer'], ['node-new', hex(2), 'leader'],
+    ]);
+    expect(leaderOf(team)?.identity.node).toBe('node-new');
+  });
+
+  it('ignores a change at or below the version held, telling apart versions a number cannot', () => {
+    const teams = new Map<string, TeamV>();
+    const change = (version: string, role: agora.v1.TeamRole) => ({ projectId: P, teamVersion: Long.fromString(version, true),
+      upserted: [{ agent: identity('n', 'a', 1), role }] });
+    keepTeam(teams, { projectId: P, writer: '', version: '9007199254740991', members: [] });
+    expect(applyTeamChanged(teams, 'hub', change('9007199254740992', agora.v1.TeamRole.TEAM_ROLE_DEVELOPER))).toBe(true);
+    // 2^53 and 2^53 + 1 are the same JavaScript number: the newer one must still apply, and the older one must not.
+    expect(applyTeamChanged(teams, 'hub', change('9007199254740993', agora.v1.TeamRole.TEAM_ROLE_REVIEWER))).toBe(true);
+    expect(teams.get(teamKey(P, ''))?.version).toBe('9007199254740993');
+    expect(applyTeamChanged(teams, 'hub', change('9007199254740992', agora.v1.TeamRole.TEAM_ROLE_DEVELOPER))).toBe(false);
+    expect(applyTeamChanged(teams, 'hub', change('9007199254740993', agora.v1.TeamRole.TEAM_ROLE_DEVELOPER))).toBe(false);
+    expect(teams.get(teamKey(P, ''))?.members[0]?.role).toBe('reviewer');
+    expect(applyTeamChanged(teams, 'hub', { ...change('0', agora.v1.TeamRole.TEAM_ROLE_REVIEWER), teamVersion: 0 })).toBe(false);
+  });
+
+  it('marks the team stale on a missed version instead of guessing, until a whole team is stated again', () => {
+    const teams = new Map<string, TeamV>();
+    const member = { identity: { node: 'n', agent: 'a', firstRun: hex(1) }, role: 'developer' as const };
+    keepTeam(teams, { projectId: P, writer: '', version: '3', members: [member] });
+    const change = (version: number) => ({ projectId: P, teamVersion: version, removed: [identity('n', 'a', 1)], upserted: [{ agent: identity('n', 'b', 2), role: agora.v1.TeamRole.TEAM_ROLE_REVIEWER }] });
+    expect(applyTeamChanged(teams, 'hub', change(5))).toBe(true);
+    expect(teams.get(teamKey(P, ''))).toEqual({ projectId: P, writer: '', version: '5', members: [], stale: true });
+    // The next change does not make the members known again.
+    applyTeamChanged(teams, 'hub', change(6));
+    expect(teams.get(teamKey(P, ''))).toMatchObject({ version: '6', members: [], stale: true });
+    keepTeam(teams, { projectId: P, writer: '', version: '6', members: [member] });
+    expect(teams.get(teamKey(P, ''))?.stale).toBeUndefined();
+    // With nothing held, a first change is the team's first version only at 1.
+    const fresh = new Map<string, TeamV>();
+    applyTeamChanged(fresh, 'hub', change(1));
+    expect(fresh.get(teamKey(P, ''))?.members.map(m => m.identity.agent)).toEqual(['b']);
+    const late = new Map<string, TeamV>();
+    applyTeamChanged(late, 'hub', change(4));
+    expect(late.get(teamKey(P, ''))?.stale).toBe(true);
+  });
+
+  it('keeps a local board apart from the shared one, and a node speaks only for its own board', () => {
+    const teams = new Map<string, TeamV>();
+    const local = { projectId: P, localBoardNodeId: 'alpha', teamVersion: 1, upserted: [{ agent: identity('alpha', 'agent-1', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] };
+    expect(applyTeamChanged(teams, 'beta', local)).toBe(false);
+    expect(applyTeamChanged(teams, 'alpha', { ...local, localBoardNodeId: '' })).toBe(false);
+    expect(applyTeamChanged(teams, 'alpha', local)).toBe(true);
+    expect(teams.has(teamKey(P, 'alpha'))).toBe(true);
+    expect(teams.has(teamKey(P, ''))).toBe(false);
+  });
+
+  it('matches an agent on its whole identity, or by the run the writer bound when the first run is not known', () => {
+    const view = fromSnapshot({ pos: 1, team: [{ projectId: P, teamVersion: 2, members: [
+      { agent: identity('n', 'agent-1', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER, boundRunId: run(7) },
+    ] }] });
+    const team = view.teams?.get(teamKey(P, ''));
+    expect(memberFor(team, { node: 'n', agent: 'agent-1', firstRun: hex(1) })?.role).toBe('leader');
+    // A recreated agent with the same id is not the leader, whatever run it has.
+    expect(memberFor(team, { node: 'n', agent: 'agent-1', firstRun: hex(9), run: hex(7) })).toBeUndefined();
+    expect(memberFor(team, { node: 'n', agent: 'agent-1', run: hex(7) })?.role).toBe('leader');
+    expect(memberFor(team, { node: 'n', agent: 'agent-1', run: hex(8) })).toBeUndefined();
+    expect(memberFor(team, { node: 'n', agent: 'agent-1' })).toBeUndefined();
+  });
+
+  it('drops malformed rows: short ids, an unknown role, a missing project', () => {
+    const view = fromSnapshot({ pos: 1, team: [
+      { projectId: P, teamVersion: 1, members: [
+        { agent: { nodeId: 'n', agentId: 'a', firstRunId: new Uint8Array(15) }, role: agora.v1.TeamRole.TEAM_ROLE_LEADER },
+        { agent: identity('n', 'b', 1), role: 99 as agora.v1.TeamRole },
+        { agent: identity('n', 'c', 1), role: agora.v1.TeamRole.TEAM_ROLE_DEVELOPER, boundRunId: new Uint8Array(3) },
+      ] },
+      { teamVersion: 1, members: [{ agent: identity('n', 'd', 1), role: agora.v1.TeamRole.TEAM_ROLE_LEADER }] },
+    ] });
+    expect([...(view.teams?.values() ?? [])]).toEqual([{ projectId: P, writer: '', version: '1', members: [
+      { identity: { node: 'n', agent: 'c', firstRun: hex(1) }, role: 'developer' },
+    ] }]);
+  });
+
+  it('keeps the first run across a re-stated process and takes it from a start that says it', () => {
+    const view = fromSnapshot({ pos: 1, agents: [{ agentId: 'n/agent-1', nodeId: 'n', running: true, runId: run(5), firstRunId: run(1) }] });
+    applyEvent(view, 2, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'n', runId: run(5), sameProcess: true } });
+    expect(view.agents.get('n/agent-1')?.firstRunId).toBe(hex(1));
+    applyEvent(view, 3, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'n', runId: run(6) } });
+    expect(view.agents.get('n/agent-1')?.firstRunId).toBeUndefined();
+    applyEvent(view, 4, { producerId: 'n', body: 'agentStarted', agentStarted: { agentId: 'agent-1', nodeId: 'n', runId: run(7), firstRunId: run(1) } });
+    expect(view.agents.get('n/agent-1')?.firstRunId).toBe(hex(1));
+  });
+
+  it('turns a run id back into its 16 bytes', () => {
+    expect(runBytes(hex(171))).toEqual(run(171));
+    expect(runHex(new Uint8Array(17))).toBeUndefined();
+  });
+});
