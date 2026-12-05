@@ -866,13 +866,14 @@ where
                     )
                     .await?
                 }
-                // The frame page names its own origin beside 'self' when the Host parses (see `plugin_frame_csp`).
+                // The frame page names its own origin beside 'self' when the Host parses (see `plugin_frame_csp`), in its header and
+                // in its own `<meta>` (`plugin_frame_page`, t-2295).
                 (Page::PluginFrame, _) => {
                     respond_with(
                         &mut stream,
                         200,
                         a.content_type,
-                        &a.body,
+                        &plugin_frame_page(&a.body, &host),
                         head_only,
                         "SAMEORIGIN",
                         &plugin_frame_csp(&host),
@@ -986,6 +987,40 @@ fn plugin_frame_csp(host: &str) -> String {
             ),
         None => PLUGIN_FRAME_CSP.to_string(),
     }
+}
+
+/// The start of the frame page's own policy (`apps/web/public/plugin-frame.html`), up to its value.
+const META_CSP: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+
+/// t-2295: the frame page as served to a request with `host`. A browser applies the page's `<meta>` policy as well as the header's,
+/// so the `<meta>` is written from the same source: [`plugin_frame_csp`] without `sandbox` and `frame-ancestors`, which only a header
+/// can say. Before, the `<meta>` named only `'self'`, which WebKitGTK 2.52 matches to nothing in an opaque frame, and it refused the
+/// frame's loader that the header allowed. The value holds no `"`, `&` or `<` ([`frame_origins`] lets none through), so it stays one
+/// attribute. Only the first such `<meta>` is written; a page without one, or with one not closed, is served as it is (the header
+/// still holds).
+fn plugin_frame_page<'a>(body: &'a [u8], host: &str) -> std::borrow::Cow<'a, [u8]> {
+    let marker = META_CSP.as_bytes();
+    let Some(start) = body
+        .windows(marker.len())
+        .position(|w| w == marker)
+        .map(|i| i + marker.len())
+    else {
+        return std::borrow::Cow::Borrowed(body);
+    };
+    let Some(len) = body[start..].iter().position(|&b| b == b'"') else {
+        return std::borrow::Cow::Borrowed(body);
+    };
+    let csp = plugin_frame_csp(host);
+    let meta: Vec<&str> = csp
+        .split("; ")
+        .filter(|d| !d.starts_with("sandbox ") && !d.starts_with("frame-ancestors "))
+        .collect();
+    let meta = meta.join("; ");
+    let mut out = Vec::with_capacity(body.len() + meta.len());
+    out.extend_from_slice(&body[..start]);
+    out.extend_from_slice(meta.as_bytes());
+    out.extend_from_slice(&body[start + len..]);
+    std::borrow::Cow::Owned(out)
 }
 
 /// The page a plugin's sandboxed frame shows (ADR-0114 decision 2 and Amendment A), from the web app's files.
@@ -1345,6 +1380,76 @@ mod tests {
         let out = get("/plugin-frame.html", &EmbeddedAssets(NONE)).await;
         assert!(out.starts_with("HTTP/1.1 404"), "{out}");
         assert!(out.contains(APP_HEADERS), "{out}");
+    }
+
+    /// t-2295: the frame page's own `<meta>` policy is written from the header's source. A browser applies both policies, and
+    /// WebKitGTK 2.52 matches `'self'` in an opaque frame to nothing, so a `<meta>` naming only `'self'` refused the frame's loader
+    /// although the header allowed it (the Linux desktop app drew no plugin). Served, the `<meta>` is the header's policy without what
+    /// only a header can say (`sandbox`, `frame-ancestors`); the file itself holds that policy for a Host that does not parse, so the
+    /// development server's copy and the hub's never drift apart.
+    #[tokio::test]
+    async fn the_frame_page_s_own_policy_names_its_origin_as_the_header_does() {
+        static PAGE: &str = include_str!("../../../apps/web/public/plugin-frame.html");
+        let meta_of = |page: &str| {
+            let start = page.find(META_CSP).map(|i| i + META_CSP.len());
+            start
+                .and_then(|s| page[s..].find('"').map(|n| page[s..s + n].to_string()))
+                .unwrap_or_default()
+        };
+        // The file's own policy is the header's for a Host that does not parse, less what a `<meta>` cannot carry.
+        let plain: Vec<&str> = PLUGIN_FRAME_CSP
+            .split("; ")
+            .filter(|d| !d.starts_with("sandbox ") && !d.starts_with("frame-ancestors "))
+            .collect();
+        assert_eq!(meta_of(PAGE), plain.join("; "));
+        static FILES: &[(&str, &[u8])] = &[
+            ("index.html", b"shell"),
+            ("plugin-frame.html", PAGE.as_bytes()),
+        ];
+        let a = EmbeddedAssets(FILES);
+        for host in ["127.0.0.1:44879", "hub.example:7443", "[::1]:7443"] {
+            let out = get_from("/plugin-frame.html", host, &a).await;
+            let (head, body) = out.split_once("\r\n\r\n").unwrap();
+            let header = head
+                .lines()
+                .find_map(|l| l.strip_prefix("Content-Security-Policy: "))
+                .unwrap();
+            let meta = meta_of(body);
+            let want: Vec<&str> = header
+                .split("; ")
+                .filter(|d| !d.starts_with("sandbox ") && !d.starts_with("frame-ancestors "))
+                .collect();
+            assert_eq!(meta, want.join("; "), "{host}");
+            let origin = frame_origins(host).unwrap();
+            assert!(
+                meta.contains(&format!("script-src 'self' {origin} blob:")),
+                "{host}: {meta}"
+            );
+            assert!(
+                meta.contains(&format!("style-src 'self' {origin} blob:")),
+                "{host}: {meta}"
+            );
+            // Only the policy's value changed; the length the answer states is the page's as served.
+            assert_eq!(body.replacen(&meta, &meta_of(PAGE), 1), PAGE, "{host}");
+            assert!(
+                head.contains(&format!("Content-Length: {}", body.len())),
+                "{host}"
+            );
+        }
+        // A Host that does not parse leaves the page exactly as the file is.
+        for hostile in ["bad host", "x; script-src *", "x\"", ""] {
+            let out = get_from("/plugin-frame.html", hostile, &a).await;
+            assert!(out.ends_with(PAGE), "{hostile:?}");
+        }
+        // A page without that `<meta>` is served as it is.
+        assert_eq!(&*plugin_frame_page(b"frame", "h"), b"frame");
+        assert_eq!(
+            &*plugin_frame_page(
+                b"<meta http-equiv=\"Content-Security-Policy\" content=\"x",
+                "h"
+            ),
+            b"<meta http-equiv=\"Content-Security-Policy\" content=\"x"
+        );
     }
 
     /// t-318: the frame page's own origin comes only from a Host that parses strictly; anything else keeps the plain policy, never a

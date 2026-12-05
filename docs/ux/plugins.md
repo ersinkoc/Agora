@@ -116,8 +116,12 @@ X-Frame-Options: SAMEORIGIN
 - **The window's policy is not loosened.** It gains only `frame-src 'self'`; every other path of the hub keeps its headers exactly
   (`X-Frame-Options: DENY`, `frame-ancestors 'none'`), so the frame page is the only page that can be framed. A frame can navigate itself
   only to the hub's own pages, which refuse to be framed. `web.rs` tests the headers of each path.
-- The page itself holds the same policy in a `<meta>` (without what only a header can say) for the development server, which sends no
-  headers.
+- The page itself holds the same policy in a `<meta>` (without what only a header can say: `sandbox`, `frame-ancestors`) for the
+  development server, which sends no headers. A browser applies both, so the hub writes that `<meta>` from the header's own source
+  when it serves the page: with the page's origin beside `'self'` too (`plugin_frame_page` in `web.rs`, t-2295). WebKitGTK 2.52
+  matches `'self'` to nothing in an opaque frame, so a `<meta>` naming only `'self'` refused the loader that the header allowed, and
+  the Linux desktop app drew no plugin. The development server still sends the file's own `<meta>`, so a frame there needs another
+  engine than WebKitGTK. `web.rs` tests that the file's `<meta>` is the header's policy for a Host that does not parse.
 
 **Why a page of the hub's, and a loader.** A blob page the window made would keep the window's policy as well as its own, so no script
 could run in it without `blob:` in the window's own `script-src`; and Chromium does not let an opaque frame load a blob the window made

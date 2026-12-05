@@ -51,8 +51,8 @@ and the follow-up.
 
 | # | Do | Expected | Linux | Windows |
 |---|---|---|---|---|
-| P1 | Load the sample plugin for development with its grants (pack it with `scripts/pack-plugin.mjs`; the fifth run seeded `agora.plugins.dev.v1`, `agora.plugins.grants.v1` and `agora.workspace.v1` in the page's storage), then open its pane. | Its frame loads (`/plugin-frame.html`, `sandbox=allow-scripts`) and shows the agent list from the hub. | **no**: the frame stays empty ([finding 1](2026-12-05-desktop-linux.md#findings)) | ok (2026-12-05) |
-| P2 | Reload the page with the plugin's pane open. | The frame loads again; the window stays on the hub's page. | ok, but the frame is empty ([finding 1](2026-12-05-desktop-linux.md#findings)) | ok (2026-12-05) |
+| P1 | Load the sample plugin for development with its grants (pack it with `scripts/pack-plugin.mjs`; the fifth run seeded `agora.plugins.dev.v1`, `agora.plugins.grants.v1` and `agora.workspace.v1` in the page's storage), then open its pane. | Its frame loads (`/plugin-frame.html`, `sandbox=allow-scripts`) and shows the agent list from the hub. | ok after t-2295 (was **no**, [finding 1](2026-12-05-desktop-linux.md#findings)) | ok (2026-12-05) |
+| P2 | Reload the page with the plugin's pane open. | The frame loads again; the window stays on the hub's page. | ok after t-2295 | ok (2026-12-05) |
 
 ## The preview
 

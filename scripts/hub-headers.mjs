@@ -78,6 +78,30 @@ export function appCsp(host) {
 /** Whether `path` is answered with the window's page: index.html, or a route without a file extension. */
 const isPage = (path) => { const p = path.split('?')[0]; if (p.startsWith('/api/') || p.startsWith('/probe')) return false; return p.endsWith('.html') && p.split('/').pop() !== PLUGIN_FRAME_PATH.slice(1) || !/\.[A-Za-z0-9]+$/.test(p); };
 
+// The frame page's own `<meta>` policy is written from the header's, less `sandbox` and `frame-ancestors` (`plugin_frame_page` in
+// web.rs, t-2295): checked here so this helper changes with it.
+const META_CSP = '<meta http-equiv="Content-Security-Policy" content="';
+if (!/fn plugin_frame_page<'a>\(body: &'a \[u8\], host: &str\)/.test(rs) || !rs.includes(`const META_CSP: &str = ${JSON.stringify(META_CSP)};`)
+  || !/!d\.starts_with\("sandbox "\) && !d\.starts_with\("frame-ancestors "\)/.test(rs)
+  || !/\(Page::PluginFrame, _\) => \{\s*respond_with\(\s*&mut stream,\s*200,\s*a\.content_type,\s*&plugin_frame_page\(&a\.body, &host\),/.test(rs)) {
+  throw new Error('web.rs: the frame page\'s own <meta> rule is not the one this helper reproduces');
+}
+
+/** The body of a 200 answer for `path`, as the hub serves `body` to a request with Host `host`: the frame page's first
+ * `<meta http-equiv="Content-Security-Policy">` gets the header's policy less what only a header can say; every other file is as it is. */
+export function hubBody(path, body, host = undefined) {
+  if (path.split('?')[0] !== PLUGIN_FRAME_PATH) return body;
+  const text = Buffer.from(body).toString('latin1');
+  const at = text.indexOf(META_CSP);
+  if (at < 0) return body;
+  const start = at + META_CSP.length;
+  const end = text.indexOf('"', start);
+  if (end < 0) return body;
+  const meta = hubHeaders(path, true, host)['content-security-policy'].split('; ')
+    .filter(d => !d.startsWith('sandbox ') && !d.startsWith('frame-ancestors ')).join('; ');
+  return Buffer.from(text.slice(0, start) + meta + text.slice(end), 'latin1');
+}
+
 /** The headers of a 200 answer for `path` (without its query); `framePage` is false when the hub has no such file (a 404). `host` is
  * the request's Host header: the frame page's policy then names its origin, as the hub's does (without it, the plain policy). */
 export function hubHeaders(path, framePage = true, host = undefined) {

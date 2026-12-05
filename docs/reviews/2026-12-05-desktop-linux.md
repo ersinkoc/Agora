@@ -52,8 +52,8 @@ with that fix it did not (finding 2).
      with the header policy alone, and not with the `<meta>` one, nor with both.
    - With the `<meta>` taken out of a copy of the served page, the frame drew the agent list in the app (P2). The macOS run (WKWebView)
      drew the frame, so this WebKit treats the `<meta>` differently from that one; any WebKitGTK browser (GNOME Web) is likely hit the
-     same way. It is the plugin sandbox's policy, not Linux-only code, so it goes to [follow-ups](../backlog/follow-ups.md) and
-     agent-191 rather than a fix here.
+     same way. It is the plugin sandbox's policy, not Linux-only code, so it went to agent-191 rather than a fix in this run.
+   - Fixed by t-2295 ([below](#finding-1-fixed-p1-and-p2-again-2026-12-05-t-2295)).
 2. **The page blanked at 1252 px wide** with the plugin's pane split beside a tab group holding Preview and an agent pane: React error
    #185, as Windows finding 3 found. That is t-2276; its fix (`a19d5afab`) landed during this run. With the page rebuilt from it, the
    same saved layout at the same width loaded and drew.
@@ -66,7 +66,18 @@ Notes, no change asked:
    with `nohup` from the session's shell. Started on its own (`setsid`), the app stayed up through two more hub restarts and
    reconnected each time, so it is not counted as a finding.
 
+## Finding 1 fixed: P1 and P2 again (2026-12-05, t-2295)
+
+The hub now writes the frame page's own `<meta>` policy from the header's source: the header's policy without `sandbox` and
+`frame-ancestors`, so it names the page's origin beside `'self'` too (`plugin_frame_page` in `crates/agora-hub/src/web.rs`). The same
+app build (a new test identifier, `dev.agora.desktop.t2295`) on a scratch hub built with the fix, serving `apps/web/dist` as it is:
+
+| # | What happened | Result |
+|---|---|---|
+| P1 | The served page's `<meta>` named `https://127.0.0.1:<tunnel port> http://127.0.0.1:<tunnel port>` beside `'self'`. The frame (`/plugin-frame.html`, `sandbox=allow-scripts`) loaded its loader and listed both agents from the hub ([10](../screenshots/desktop-linux-2026-12/10-plugin-frame-fixed-light.png)). | ok |
+| P2 | A reload with the plugin's pane open, in the dark theme: the frame loaded again and listed both agents, the window stayed on the hub's page, and nothing reached the opener ([11](../screenshots/desktop-linux-2026-12/11-plugin-frame-fixed-dark.png)). | ok |
+
 ## Still to do
 
 For a person at the screen, with real clicks: L1 to L4 (a conversation's link and a terminal link, twice each, to the real default
-browser), and V2 once. Finding 1's fix, then P1 and P2 again on Linux.
+browser), and V2 once.

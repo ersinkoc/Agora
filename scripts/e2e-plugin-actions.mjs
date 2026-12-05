@@ -25,7 +25,7 @@ import { createRequire } from 'node:module';
 import { existsSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hubHeaders } from './hub-headers.mjs';
+import { hubBody, hubHeaders } from './hub-headers.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'apps/web/dist');
@@ -45,7 +45,7 @@ const hub = createServer((req, res) => {
   let file = join(dist, url === '/' ? 'index.html' : url);
   if (!existsSync(file) && !extname(url)) file = join(dist, 'index.html');
   if (!existsSync(file)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
-  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(hubBody(url, readFileSync(file), req.headers.host));
 }).listen(0, '127.0.0.1');
 hub.on('upgrade', (_req, sock) => sock.destroy());
 await new Promise((r) => (hub.listening ? r() : hub.once('listening', r)));

@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import dgram from 'node:dgram';
 import net from 'node:net';
 import { extname, join } from 'node:path';
-import { hubHeaders, APP_CSP, PLUGIN_FRAME_CSP } from './hub-headers.mjs';
+import { frameOrigins, hubBody, hubHeaders, APP_CSP, PLUGIN_FRAME_CSP } from './hub-headers.mjs';
 import { pack } from './pack-plugin.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -58,7 +58,7 @@ const hub = createServer((req, res) => {
   let file = join(dist, url === '/' ? 'index.html' : url);
   if (!existsSync(file) && !extname(url)) file = join(dist, 'index.html');
   if (!existsSync(file)) { res.writeHead(404, hubHeaders(url, false)).end(); return; }
-  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file));
+  res.writeHead(200, { ...hubHeaders(url, true, req.headers.host), 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(hubBody(url, readFileSync(file), req.headers.host));
 }).listen(0, '127.0.0.1');
 // An outside host: another origin that answers everything, CORS open, so only the frame's own limits can stop a request.
 const out = createServer((req, res) => { outLog.push(req.url); res.writeHead(200, { 'access-control-allow-origin': '*', 'content-type': 'text/plain' }).end('ok'); }).listen(0, '127.0.0.1');
@@ -204,6 +204,12 @@ for (const p of probes) {
   const left = hubLog.slice(before).some((u) => u.includes('/api/direct'));
   // The hub's frame policy names the page's own origin beside 'self' (t-318); the rest is the plain policy.
   check(h['content-security-policy'] === hubHeaders('/plugin-frame.html', true, new URL(HUB).host)['content-security-policy'] && h['content-security-policy'] !== PLUGIN_FRAME_CSP && h['x-frame-options'] === 'SAMEORIGIN', 'the frame page is served under its own policy (sandbox, no network, framed by the hub only), naming its origin');
+  // Its own `<meta>` policy is the header's less what only a header can say, so it names the origin too (t-2295: WebKitGTK matched a
+  // `<meta>` with only 'self' to nothing in the opaque frame and refused the loader).
+  const meta = /<meta http-equiv="Content-Security-Policy" content="([^"]*)"/.exec(await res.text())?.[1] ?? '';
+  const header = h['content-security-policy'] ?? '';
+  check(meta === header.split('; ').filter((x) => !x.startsWith('sandbox ') && !x.startsWith('frame-ancestors ')).join('; ') && meta.includes(`script-src 'self' ${frameOrigins(new URL(HUB).host)} blob:`),
+    `the frame page's own <meta> policy is the header's, naming its origin (${meta})`);
   check(r.origin === 'null' && [r.localStorage, r.indexedDB, r.cookie].every((x) => x.startsWith('blocked')) && r.agora === 'undefined' && r.fetch.startsWith('blocked') && !left,
     `the frame page opened on its own stays opaque and reaches nothing (${JSON.stringify(r)}; request left: ${left ? 'yes' : 'no'})`);
   const app = await d.page.goto(`${HUB}/`);
