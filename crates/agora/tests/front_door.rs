@@ -42,11 +42,40 @@ fn logs(home: &Path) -> String {
 }
 
 /// A short folder: the node's socket path must stay under ~100 bytes.
-fn tmp(name: &str) -> PathBuf {
+/// A test's folder, removed when the test ends (before, every run left `agfd-*` folders in the temp folder). Bind it before what is
+/// started or opened in it, so that has ended by then.
+struct Tmp(std::path::PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl AsRef<std::ffi::OsStr> for Tmp {
+    fn as_ref(&self) -> &std::ffi::OsStr {
+        self.0.as_os_str()
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agfd-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d
+    Tmp(d)
 }
 
 fn git(dir: &Path, args: &[&str]) {
@@ -942,7 +971,7 @@ fn logged_usage(home: &Path, agent: &str) -> (u64, u64) {
 }
 
 /// A home whose machine runs a node only, for the project `proj` (a Git repository), with the agent kind `k`: the fake adapter.
-fn node_home_with_an_adapter_kind(tag: &str) -> (PathBuf, PathBuf) {
+fn node_home_with_an_adapter_kind(tag: &str) -> (Tmp, PathBuf) {
     let home = tmp(tag);
     let repo = home.join("proj");
     std::fs::create_dir_all(&repo).unwrap();
