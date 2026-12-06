@@ -136,11 +136,14 @@ It also reads every byte the hub and the four nodes wrote to their logs. In all 
 - no project answer or notice holds a `percent` field or a `%`;
 - nothing names Q, by its id or its folder.
 
-## Residuals (recorded, not fixed here)
+## Residuals
 
-- **A machine's own entry has no `would start` candidate.** The advice builds `would start` candidates from the owner's group words
-  only, so an allowed `node/kind` route gets none. The view's `allowed` list does say `could be started on mach-d`. D still shows in
-  the advice through its running agent. Recorded in `docs/backlog/follow-ups.md`.
+- **A machine's own entry had no `would start` candidate** (fixed in t-3290, the same day). The advice built `would start`
+  candidates from the owner's group words only, so an allowed `node/kind` route got none, although the view's `allowed` list said
+  `could be started on mach-d`; D showed in the advice only through its running agent. Now an allowed own entry is a `would start` on
+  its machine when that machine shares (listed apart while its reading is `mixed` or unseen), and the drill's step 3 checks it: the
+  agent's advice lists `would start` on mach-d (`unknown`), and the owner's reads `Start fake-cc on mach-d (route mach-d/fake-cc)`
+  under "Not now". The drill's run on the t-3290 tree passed 51 checks in 781 s.
 - The flow's "excluded (same group exhausted)" wording against decision 7's "listed apart" is noted above. The code follows decision 7.
 
 ## Verdict

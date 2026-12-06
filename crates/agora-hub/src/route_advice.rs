@@ -2,7 +2,8 @@
 //! recomputed at each call from the hub's view, the project's rows ([`crate::quota_view::project_rows`]) and the owner's group words.
 //!
 //! Each candidate is a running agent of the project, or an allowed route marked `would start` on one of the project's sharing machines
-//! (the owner could start the kind there; decision 6). Each carries its place from the task's holder (same checkout, same machine,
+//! (the owner could start the kind there; decision 6): a group on each machine whose words map a kind to it, a machine's own entry
+//! (`node/kind`) on that machine. Each carries its place from the task's holder (same checkout, same machine,
 //! another machine), whether its kind and role match what was asked, whether the asking side may give it the task, and its route's
 //! plan state.
 //! - **Ranked**, best first, only the ready ones (decision 4): the same checkout as the holder first (uncommitted work does not cross
@@ -246,12 +247,20 @@ pub(crate) fn advise(
             &mut advice,
         );
     }
-    // Allowed routes the owner could start a kind on, on the project's sharing machines.
+    // Allowed routes the owner could start a kind on, on the project's sharing machines: a group where a machine's words map the kind
+    // to it, and a machine's own entry (`node/kind`) on that machine, as the view's `would_start_on` says (t-3290).
     let mut startable = BTreeSet::new();
     for (node, machine) in words {
         for (kind, group) in machine.groups() {
             if allowed.contains(group) {
                 startable.insert((group.to_string(), kind.to_string(), node.clone()));
+            }
+        }
+    }
+    for route in allowed {
+        if let Some((node, kind)) = route.split_once('/') {
+            if words.contains_key(node) {
+                startable.insert((route.clone(), kind.to_string(), node.to_string()));
             }
         }
     }
@@ -274,10 +283,10 @@ pub(crate) fn advise(
             &mut advice,
         );
     }
+    // An allowed route no sharing machine of the project can start: a group no machine maps, or a machine's own entry whose machine
+    // is not one of them.
     for route in allowed {
-        if agora_protocol::quota_share::is_group_name(route)
-            && !startable.iter().any(|(r, _, _)| r == route)
-        {
+        if !startable.iter().any(|(r, _, _)| r == route) {
             advice.excluded.push(Candidate {
                 agent_id: String::new(),
                 node_id: String::new(),
@@ -669,8 +678,65 @@ mod tests {
         };
         let rows = crate::quota_view::project_rows(&v, P, &settings, &unmapped, &on, NOW);
         let got = advise(&v, &ask("t-1", ""), &rows, &unmapped, &on, &ok).unwrap();
-        assert_eq!(names(&got.ranked), ["a/agent-2", "c/agent-4", "start@c"]);
+        // An allowed machine's own entry is a `would start` on that machine too (t-3290): a's, from a reading tied to its default login,
+        // is ranked after the known group; b's, mixed, is listed with b's agent.
+        assert_eq!(
+            names(&got.ranked),
+            ["a/agent-2", "c/agent-4", "start@c", "start@a"]
+        );
         assert!(!got.ranked[0].plan.as_ref().unwrap().grouped);
-        assert_eq!(names(&got.listed), ["b/agent-3:unknown"]);
+        assert_eq!(
+            (got.ranked[3].route.as_str(), got.ranked[3].kind.as_str()),
+            ("a/claude-code", "claude-code")
+        );
+        assert_eq!(got.ranked[3].give, "owner_start");
+        assert_eq!(names(&got.listed), ["b/agent-3:unknown", "start@b:unknown"]);
+        assert!(got.excluded.is_empty());
+    }
+
+    #[test]
+    fn an_allowed_machines_own_entry_would_start_only_on_a_sharing_machine_of_the_project() {
+        let v = view();
+        // Unseen own entries: a's is a `would start` on a, listed as unknown (never observed); d is no machine of the project and
+        // b's key is off, so theirs are excluded as no machine can start them. A kind asked for is matched, never a filter.
+        let b_off = |node: &str| if node == "b" { Share::Off } else { Share::On };
+        let settings = ProjectQuotaSettings {
+            project_id: P.into(),
+            share: true,
+            routes: vec![
+                "a/codex".into(),
+                "b/claude-code".into(),
+                "d/claude-code".into(),
+                "solo".into(),
+            ],
+            ..Default::default()
+        };
+        let rows = crate::quota_view::project_rows(&v, P, &settings, &words, &b_off, NOW);
+        let got = advise(&v, &ask("t-1", "claude-code"), &rows, &words, &b_off, &ok).unwrap();
+        assert_eq!(
+            names(&got.listed),
+            ["c/agent-4:unknown", "start@a:unknown", "start@c:unknown"]
+        );
+        let a = &got.listed[1];
+        assert_eq!(
+            (a.route.as_str(), a.kind.as_str(), a.kind_matches),
+            ("a/codex", "codex", false)
+        );
+        assert_eq!(a.plan.as_ref().unwrap().from.state, State::NeverObserved);
+        assert!(!a.plan.as_ref().unwrap().grouped);
+        let excluded: Vec<(String, &str)> = got
+            .excluded
+            .iter()
+            .map(|c| (names(std::slice::from_ref(c))[0].clone(), c.route.as_str()))
+            .collect();
+        assert!(
+            excluded.contains(&("start@:no_machine".into(), "b/claude-code")),
+            "{excluded:?}"
+        );
+        assert!(
+            excluded.contains(&("start@:no_machine".into(), "d/claude-code")),
+            "{excluded:?}"
+        );
+        assert!(got.ranked.is_empty());
     }
 }

@@ -973,8 +973,8 @@ fn plan_limits_seen_by_a_project_with_fake_agents_on_four_machines() {
         text.trim_end()
     ));
     // A running agent is a candidate only for who may give it the task: the owner may (an agent asking holds no grant), so the owner's
-    // advice shows D's run. Its reading is `mixed`, never ready: not now, after C. (A machine's own entry has no `would start`: only
-    // group words name what the owner could start.)
+    // advice shows D's run. Its reading is `mixed`, never ready: not now, after C. The allowed own entry is also a `would start` on D
+    // (t-3290), for an agent asking too: not now, as its reading is the same.
     let section = |text: &str, head: &str, who: &str| -> bool {
         let Some(rest) = text.split(head).nth(1) else {
             return false;
@@ -1004,9 +1004,27 @@ fn plan_limits_seen_by_a_project_with_fake_agents_on_four_machines() {
     log.check(
         section(&cli, "Best first:", "Start fake-cc on mach-c (route solo)")
             && section(&cli, "Not now:", &d_run)
+            && section(&cli, "Not now:", "Start fake-cc on mach-d (route mach-d/fake-cc)")
             && !section(&cli, "Best first:", "mach-d"),
-        "for the owner, D's run is not now (coupling unknown, never ready) and C is best first",
+        "for the owner, D's run and starting fake-cc on D are not now (coupling unknown, never ready) and C is best first",
         &cli,
+    );
+    let adv = advise(&mut a, &mut log, "D's own entry allowed");
+    let d_start = adv["listed"]
+        .as_array()
+        .and_then(|l| {
+            l.iter()
+                .find(|c| c["agent_id"] == "" && c["node_id"] == "mach-d")
+                .cloned()
+        })
+        .unwrap_or(Value::Null);
+    log.check(
+        d_start["route"] == "mach-d/fake-cc"
+            && d_start["reason"] == "unknown"
+            && d_start["give"] == "owner_start"
+            && find(&adv, "ranked", "mach-d").is_null(),
+        "for an agent asking, D's own entry is a `would start` on D, listed apart (unknown), never ranked",
+        &adv["listed"],
     );
     let v = status(&mut a, &mut log, "D's own entry allowed");
     log.check(

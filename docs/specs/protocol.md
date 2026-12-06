@@ -2035,12 +2035,14 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
   their kind, and the running agents with their route and whether the asking side may give them a task (`give`: `ok` or why not). No
   account and no percent.
 - **The advice** (decision 7, `route_advice.rs`): the task named on its board (`board_node_id`: the writer of a node-local board, empty
-  for the shared board). Ranked, only the ready ones: the same checkout as the holder first, then grouped routes before coupling unknown,
-  then `ok`, `low`, `critical`, then the fresher reading. Listed apart: `exhausted`, `same_group_exhausted` (the holder's exhausted
-  group), `reset`, `unknown` (a `mixed` reading is never ready). Excluded: `not_shared`, `route_not_allowed` (the route named, never its
-  state), `no_access`, `no_machine` (an allowed group no sharing machine of the project can start). The holder (`holder_agent_id`),
-  its route's plan (`holder_plan`) and its leases with their expiry; all empty, and every `place` too, when nobody holds the task.
-  `kind` and `role` asked for are matches, never filters. It moves, starts, prompts and grants nothing.
+  for the shared board). Its candidates are the project's running agents and a `would start` (`agent_id` empty, `give` `owner_start`) on
+  each machine the view's `would_start_on` names for an allowed route, a machine's own entry included (t-3290). Ranked, only the ready
+  ones: the same checkout as the holder first, then grouped routes before coupling unknown, then `ok`, `low`, `critical`, then the
+  fresher reading. Listed apart: `exhausted`, `same_group_exhausted` (the holder's exhausted group), `reset`, `unknown` (a `mixed`
+  reading is never ready). Excluded: `not_shared`, `route_not_allowed` (the route named, never its state), `no_access`, `no_machine` (an
+  allowed route no sharing machine of the project can start: a group none maps, or a machine's own entry whose machine is not one of
+  them). The holder (`holder_agent_id`), its route's plan (`holder_plan`) and its leases with their expiry; all empty, and every `place`
+  too, when nobody holds the task. `kind` and `role` asked for are matches, never filters. It moves, starts, prompts and grants nothing.
 - **The board tools** (t-2155, `Hub::quota_call`): `BoardCall {tool: "quota_status", arguments_json: "{}"}` and `{tool:
   "task_route_advice", arguments_json: {"task_id", "kind"?, "role"?}}` (`role` a role word: `leader`, `developer`, `reviewer`,
   `communications`, `board_keeper`), with `project_id` the calling agent's project. Answered (`BoardResult.shared` true, the view or
