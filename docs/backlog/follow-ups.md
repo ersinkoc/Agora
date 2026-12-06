@@ -545,6 +545,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   worked and the lock's process (the supervisor) was seen ended. Candidates: the supervisor missing the 5 s `HANDOFF` for the front
   door's lock write, a refusal by the node child, or a binding failure under CI's job; each leaves a line in `node.log`. The front
   door tests now print `logs/` when a start fails: read it on the next sighting before changing anything. Passes 11/11 on WHITE.
+  2026-12-06 (t-3357, white/agent-85): not reproduced on WHITE under load (120 runs of the test alone, 8 at once, plus 30 runs of the
+  whole suite, 3 suites at once, while browser runs went on), with the same "could not leave the job" path as CI. The suite's other
+  failures in those runs came from running suites side by side: `free_port` handed two suites the same port, so a front door met
+  the other suite's hub (`BadSignature`) or a hub never started (no `ca.pem`); one suite at a time, as CI runs it, cannot do that. Most
+  likely left: the supervisor giving up on the front door's handover (`supervise-handoff-lost` in `node.log`, 5 s `HANDOFF`) on a slow
+  runner. Still: read `node.log` on the next sighting first.
 
 - `tests/self_report.rs:103` (both hook-report tests: agent-1 did not reach the wanted state within the 40 s wait), once in a full
   local `cargo test -p agora` run on blackview (2026-11-29, load average about 7, right after `npm run build` in `apps/web`), passing
