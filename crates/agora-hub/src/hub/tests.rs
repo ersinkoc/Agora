@@ -3690,7 +3690,9 @@ mod hub_tests {
         drop(hub);
         let reopened = Hub::open(SqliteStore::open(&path).unwrap()).unwrap();
         assert_eq!(reopened.view().0.tasks[&key].anchor, Some(original));
-        let _ = std::fs::remove_file(path);
+        drop(reopened);
+        // The `-wal`/`-shm` too: removing only the file left them in the temp folder on every run.
+        remove_db(&path);
     }
 
     #[test]
