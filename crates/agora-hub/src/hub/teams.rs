@@ -34,6 +34,9 @@ fn refusal(unbind: bool, refusal: TeamRefusal) -> Error {
         | TeamError::InvalidChange
         | TeamError::Unchanged
         | TeamError::Inconsistent => invalid("change"),
+        // ADR-0155 slice 2: a grant that does not name the leader, its bound run or its own version; an end with no grant in force.
+        TeamError::GrantMismatch => invalid("grant"),
+        TeamError::NoGrant => invalid("change"),
     }
 }
 

@@ -252,6 +252,9 @@ fn refusal(command: &TeamCommand, refusal: TeamRefusal) -> Error {
         TeamError::InvalidChange | TeamError::Unchanged => invalid("change"),
         // Never from a statement: only a restored team can be inconsistent, and the store checks that when it reads it.
         TeamError::Inconsistent => invalid("change"),
+        // ADR-0155 slice 2: a grant that does not name the leader, its bound run or its own version; an end with no grant in force.
+        TeamError::GrantMismatch => invalid("grant"),
+        TeamError::NoGrant => invalid("change"),
     }
 }
 

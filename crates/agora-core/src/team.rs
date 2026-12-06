@@ -2,13 +2,15 @@
 //!
 //! Plain data for the team's one writer (the hub for a shared project, the node's broker for a project on one machine). Every change is a
 //! statement at the next team version, and a refused statement leaves the team exactly as it was. Who may make a change, signatures,
-//! grants, notices, storage and transport belong to the writer, not here.
+//! notices, storage and transport belong to the writer, not here. The leader's grant (ADR-0155 slice 2) is kept here as what it says (its
+//! signature is the writer's to check): it holds only while its leader is the leader and bound to its run, so every change that moves or
+//! unbinds the leader ends it in the same version.
 //!
 //! A role is keyed on an [`AgentIdentity`]: the node, its agent id and the run of the agent's first start. An agent id alone is a node's
 //! counter and can come back (a recreated agent, another node folder), so the same id with another first run is another agent with no
 //! role. A role outlives runs; its binding does not.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ids::{AgentId, NodeId, RunId};
 
@@ -57,6 +59,66 @@ pub struct AgentIdentity {
     pub first_run: RunId,
 }
 
+/// An action the leader's grant can carry (ADR-0155 decision 3). Nothing else is ever granted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum GrantAction {
+    /// Create tasks on the project's board, marked as the leader's.
+    Create,
+    /// Give an open task of the project to an agent of the same project.
+    Give,
+    /// Take back a claim ADR-0148 marks stale; never a live, working claim.
+    TakeBackStale,
+}
+
+impl GrantAction {
+    pub const ALL: [GrantAction; 3] = [
+        GrantAction::Create,
+        GrantAction::Give,
+        GrantAction::TakeBackStale,
+    ];
+
+    /// The stable word, as the signed grant carries it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GrantAction::Create => "create",
+            GrantAction::Give => "give",
+            GrantAction::TakeBackStale => "take_back_stale",
+        }
+    }
+
+    pub fn parse(word: &str) -> Option<GrantAction> {
+        GrantAction::ALL.into_iter().find(|a| a.as_str() == word)
+    }
+}
+
+/// The owner's grant to the project's leader, as the writer keeps it (what it says; the writer checked the owner's signature).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaderGrant {
+    /// The leader it was given to.
+    pub leader: AgentIdentity,
+    /// The leader's bound run it is for; a new run of the same agent needs a new grant.
+    pub bound_run: RunId,
+    /// The team version its own statement made.
+    pub version: u64,
+    /// At least one.
+    pub actions: BTreeSet<GrantAction>,
+    /// The leader may also give to an agent that acts without asking.
+    pub include_skip_permissions: bool,
+    /// Milliseconds since the Unix epoch.
+    pub expires_at_ms: u64,
+}
+
+/// Why the leader's grant does not cover a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantRefusal {
+    /// No grant is in force, or the calling run is not its bound run (`team.not_leader`).
+    NotLeader,
+    /// The grant does not carry the action (`team.not_leader`: the leader was not given it).
+    NotGranted,
+    /// The grant passed its expiry (`team.grant_expired`).
+    Expired,
+}
+
 /// One agent's place in the team.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TeamMember {
@@ -81,6 +143,11 @@ pub enum TeamChange {
     Unbind { identity: AgentIdentity },
     /// The writer saw `run` end. The role stays; the binding is cleared only while it is still that run.
     RunEnded { identity: AgentIdentity, run: RunId },
+    /// ADR-0155 slice 2: the owner issues or renews the leader's grant. It must name the current leader and its bound run, and the
+    /// version this statement makes; it replaces a grant in force.
+    GrantSet { grant: LeaderGrant },
+    /// ADR-0155 slice 2: the owner ends the grant in force (Remove).
+    GrantEnd,
 }
 
 /// Why a statement was refused. The team did not change.
@@ -104,6 +171,10 @@ pub enum TeamError {
     Unchanged,
     /// [`TeamState::restore`] was given a team no writer produces: two leaders, one run bound twice, or members at version 0.
     Inconsistent,
+    /// A grant that does not name the current leader and its bound run, the version its statement makes, or any action.
+    GrantMismatch,
+    /// There is no grant to end.
+    NoGrant,
 }
 
 /// What an applied statement did: the new version and the agents whose role or binding changed, in a fixed order (an old leader that
@@ -112,6 +183,9 @@ pub enum TeamError {
 pub struct TeamApplied {
     pub version: u64,
     pub changed: Vec<AgentIdentity>,
+    /// ADR-0155 slice 2: the version of the grant this change ended, if it ended one (Remove, a renewal that replaced it, or a change that
+    /// moved or unbound its leader). The writer states it (`grant_ended`) and a receiving node keeps it as the last end it saw.
+    pub grant_ended: Option<u64>,
 }
 
 /// A project's team at one version.
@@ -119,6 +193,8 @@ pub struct TeamApplied {
 pub struct TeamState {
     version: u64,
     members: BTreeMap<AgentIdentity, TeamMember>,
+    /// ADR-0155 slice 2: the leader's grant in force, if any.
+    grant: Option<LeaderGrant>,
 }
 
 impl TeamState {
@@ -135,6 +211,7 @@ impl TeamState {
         let mut team = Self {
             version,
             members: BTreeMap::new(),
+            grant: None,
         };
         for (identity, member) in members {
             if team.members.insert(identity, member).is_some() {
@@ -158,6 +235,59 @@ impl TeamState {
             return Err(TeamError::Inconsistent);
         }
         Ok(team)
+    }
+
+    /// [`TeamState::restore`] with the grant the writer stored: it must hold (name the leader and its bound run, carry an action) and
+    /// have been made at or before `version`.
+    pub fn restore_with_grant(
+        version: u64,
+        members: impl IntoIterator<Item = (AgentIdentity, TeamMember)>,
+        grant: Option<LeaderGrant>,
+    ) -> Result<Self, TeamError> {
+        let mut team = Self::restore(version, members)?;
+        if let Some(g) = grant {
+            if g.version == 0 || g.version > version || !team.holds(&g) {
+                return Err(TeamError::Inconsistent);
+            }
+            team.grant = Some(g);
+        }
+        Ok(team)
+    }
+
+    /// The leader's grant in force, if any (expired or not: expiry is judged at the call, [`TeamState::grant_for`]).
+    pub fn grant(&self) -> Option<&LeaderGrant> {
+        self.grant.as_ref()
+    }
+
+    /// The grant covers `action` by the calling `run` at `now_ms`: it is in force, `run` is its bound run (so the caller is the leader),
+    /// it carries the action, and it has not expired.
+    pub fn grant_for(
+        &self,
+        run: &RunId,
+        action: GrantAction,
+        now_ms: u64,
+    ) -> Result<&LeaderGrant, GrantRefusal> {
+        let g = self
+            .grant
+            .as_ref()
+            .filter(|g| g.bound_run == *run)
+            .ok_or(GrantRefusal::NotLeader)?;
+        if !g.actions.contains(&action) {
+            return Err(GrantRefusal::NotGranted);
+        }
+        if now_ms >= g.expires_at_ms {
+            return Err(GrantRefusal::Expired);
+        }
+        Ok(g)
+    }
+
+    /// The grant still holds in this team: its leader is the leader, bound to its run, and it carries an action.
+    fn holds(&self, g: &LeaderGrant) -> bool {
+        !g.actions.is_empty()
+            && self
+                .members
+                .get(&g.leader)
+                .is_some_and(|m| m.role == Role::Leader && m.binding == Some(g.bound_run))
     }
 
     pub fn version(&self) -> u64 {
@@ -198,6 +328,7 @@ impl TeamState {
             });
         }
         // Every check runs before the first write, so a refusal changes nothing.
+        let mut grant_ended = None;
         let changed = match change {
             TeamChange::SetRole {
                 identity,
@@ -229,11 +360,29 @@ impl TeamState {
                 self.bind(identity, None);
                 vec![identity.clone()]
             }
+            TeamChange::GrantSet { grant } => {
+                if grant.version != next || !self.holds(grant) {
+                    return Err(TeamError::GrantMismatch);
+                }
+                // A renewal ends the grant it replaces.
+                grant_ended = self.grant.replace(grant.clone()).map(|old| old.version);
+                vec![grant.leader.clone()]
+            }
+            TeamChange::GrantEnd => {
+                let ended = self.grant.take().ok_or(TeamError::NoGrant)?;
+                grant_ended = Some(ended.version);
+                vec![ended.leader]
+            }
         };
+        // A grant holds only while its leader leads, bound to its run: a change that moved or unbound the leader ends it in this version.
+        if self.grant.as_ref().is_some_and(|g| !self.holds(g)) {
+            grant_ended = self.grant.take().map(|old| old.version);
+        }
         self.version = next;
         Ok(TeamApplied {
             version: next,
             changed,
+            grant_ended,
         })
     }
 
@@ -359,7 +508,8 @@ mod tests {
             applied,
             TeamApplied {
                 version: 1,
-                changed: vec![a.clone()]
+                changed: vec![a.clone()],
+                grant_ended: None,
             }
         );
         let (leader, member) = team.leader().unwrap();
@@ -416,7 +566,8 @@ mod tests {
             applied,
             TeamApplied {
                 version: 4,
-                changed: vec![a.clone(), b.clone()]
+                changed: vec![a.clone(), b.clone()],
+                grant_ended: None,
             }
         );
         // The old leader keeps no role, the new one's reviewer role became leader, and the others are untouched.
@@ -451,7 +602,8 @@ mod tests {
             applied,
             TeamApplied {
                 version: 5,
-                changed: vec![b.clone()]
+                changed: vec![b.clone()],
+                grant_ended: None,
             }
         );
         assert_eq!(
@@ -691,7 +843,8 @@ mod tests {
             applied,
             TeamApplied {
                 version: 3,
-                changed: vec![a.clone()]
+                changed: vec![a.clone()],
+                grant_ended: None,
             }
         );
         assert_eq!((team.leader(), team.member(&a)), (None, None));
@@ -777,6 +930,208 @@ mod tests {
             0,
             set(&a, None, None),
             TeamError::VersionExhausted,
+        );
+    }
+
+    /// A grant for the leader `a` bound to run `bound`, made at `version`.
+    fn grant(a: &AgentIdentity, bound: u8, version: u64, actions: &[GrantAction]) -> LeaderGrant {
+        LeaderGrant {
+            leader: a.clone(),
+            bound_run: run(bound),
+            version,
+            actions: actions.iter().copied().collect(),
+            include_skip_permissions: false,
+            expires_at_ms: 1_000,
+        }
+    }
+
+    /// A team where `a` (first run 1) leads bound to run 11 and `b` (first run 2) develops bound to run 12, at version 2.
+    fn led() -> (TeamState, AgentIdentity, AgentIdentity) {
+        let (a, b) = (agent("n", "a", 1), agent("n", "b", 2));
+        let mut team = TeamState::new();
+        next(&mut team, set(&a, Some(Role::Leader), Some(11)));
+        next(&mut team, set(&b, Some(Role::Developer), Some(12)));
+        (team, a, b)
+    }
+
+    /// ADR-0155 slice 2: a grant names the current leader, its bound run and the version its own statement makes, and carries an action;
+    /// anything else is refused and the team stays as it was.
+    #[test]
+    fn a_grant_must_name_the_leader_its_bound_run_and_its_own_version() {
+        let (mut team, a, b) = led();
+        let give = [GrantAction::Give];
+        for wrong in [
+            grant(&b, 12, 3, &give),
+            grant(&a, 12, 3, &give),
+            grant(&a, 11, 2, &give),
+            grant(&a, 11, 4, &give),
+            grant(&a, 11, 3, &[]),
+        ] {
+            refused(
+                &mut team,
+                2,
+                TeamChange::GrantSet { grant: wrong },
+                TeamError::GrantMismatch,
+            );
+        }
+        refused(&mut team, 2, TeamChange::GrantEnd, TeamError::NoGrant);
+        let applied = next(
+            &mut team,
+            TeamChange::GrantSet {
+                grant: grant(&a, 11, 3, &give),
+            },
+        );
+        assert_eq!(
+            (applied.version, applied.changed, applied.grant_ended),
+            (3, vec![a.clone()], None)
+        );
+        assert_eq!(team.grant(), Some(&grant(&a, 11, 3, &give)));
+        // A renewal replaces it at its own version, and ends the grant it replaces.
+        let renewed = next(
+            &mut team,
+            TeamChange::GrantSet {
+                grant: grant(&a, 11, 4, &[GrantAction::Create, GrantAction::Give]),
+            },
+        );
+        assert_eq!(team.grant().map(|g| g.version), Some(4));
+        assert_eq!(renewed.grant_ended, Some(3));
+        // An unbound leader cannot be granted anything.
+        let mut unbound = team.clone();
+        next(
+            &mut unbound,
+            TeamChange::Unbind {
+                identity: a.clone(),
+            },
+        );
+        refused(
+            &mut unbound,
+            5,
+            TeamChange::GrantSet {
+                grant: grant(&a, 11, 6, &give),
+            },
+            TeamError::GrantMismatch,
+        );
+    }
+
+    /// The grant covers a call only from its bound run, for an action it carries, before its expiry.
+    #[test]
+    fn a_grant_covers_only_its_bound_run_its_actions_and_its_time() {
+        let (mut team, a, _) = led();
+        assert_eq!(
+            team.grant_for(&run(11), GrantAction::Give, 0),
+            Err(GrantRefusal::NotLeader)
+        );
+        next(
+            &mut team,
+            TeamChange::GrantSet {
+                grant: grant(&a, 11, 3, &[GrantAction::Give]),
+            },
+        );
+        assert!(team.grant_for(&run(11), GrantAction::Give, 999).is_ok());
+        assert_eq!(
+            team.grant_for(&run(12), GrantAction::Give, 0),
+            Err(GrantRefusal::NotLeader)
+        );
+        assert_eq!(
+            team.grant_for(&run(11), GrantAction::Create, 0),
+            Err(GrantRefusal::NotGranted)
+        );
+        assert_eq!(
+            team.grant_for(&run(11), GrantAction::Give, 1_000),
+            Err(GrantRefusal::Expired)
+        );
+    }
+
+    /// Every change that moves or unbinds the leader ends the grant in the same version; a change elsewhere in the team keeps it; Remove
+    /// ends it.
+    #[test]
+    fn a_grant_ends_with_its_leader_or_its_bound_run() {
+        let (base, a, b) = led();
+        let c = agent("n", "c", 3);
+        let granted = || {
+            let mut t = base.clone();
+            next(
+                &mut t,
+                TeamChange::GrantSet {
+                    grant: grant(&a, 11, 3, &[GrantAction::Give]),
+                },
+            );
+            t
+        };
+        for change in [
+            set(&b, Some(Role::Leader), Some(12)),
+            set(&a, None, None),
+            set(&a, Some(Role::Developer), None),
+            TeamChange::Unbind {
+                identity: a.clone(),
+            },
+            TeamChange::RunEnded {
+                identity: a.clone(),
+                run: run(11),
+            },
+            TeamChange::Bind {
+                identity: a.clone(),
+                run: run(21),
+            },
+            TeamChange::GrantEnd,
+        ] {
+            let mut t = granted();
+            let applied = next(&mut t, change.clone());
+            assert_eq!(
+                applied.grant_ended,
+                Some(3),
+                "{change:?} says it ended the grant"
+            );
+            assert_eq!((applied.version, t.grant()), (4, None), "{change:?}");
+        }
+        for change in [
+            set(&c, Some(Role::Reviewer), None),
+            set(&b, None, None),
+            TeamChange::Unbind {
+                identity: b.clone(),
+            },
+        ] {
+            let mut t = granted();
+            let applied = next(&mut t, change.clone());
+            assert_eq!(applied.grant_ended, None, "{change:?}");
+            assert_eq!(t.grant().map(|g| g.version), Some(3), "{change:?}");
+        }
+    }
+
+    /// A stored grant is restored only if it still holds and was made at or before the team's version.
+    #[test]
+    fn a_stored_grant_is_restored_only_if_it_holds() {
+        let (team, a, b) = led();
+        let members: Vec<(AgentIdentity, TeamMember)> = team
+            .members()
+            .map(|(i, m)| (i.clone(), m.clone()))
+            .collect();
+        let give = [GrantAction::Give];
+        let ok = TeamState::restore_with_grant(3, members.clone(), Some(grant(&a, 11, 3, &give)))
+            .unwrap();
+        assert_eq!(ok.grant().map(|g| g.version), Some(3));
+        for wrong in [
+            grant(&a, 11, 4, &give),
+            grant(&a, 11, 0, &give),
+            grant(&b, 12, 2, &give),
+            grant(&a, 12, 2, &give),
+            grant(&a, 11, 2, &[]),
+        ] {
+            assert_eq!(
+                TeamState::restore_with_grant(3, members.clone(), Some(wrong.clone())),
+                Err(TeamError::Inconsistent),
+                "{wrong:?}"
+            );
+        }
+        assert_eq!(
+            TeamState::restore_with_grant(3, members, None)
+                .unwrap()
+                .grant(),
+            None
+        );
+        assert_eq!(
+            GrantAction::ALL.map(|a| GrantAction::parse(a.as_str())),
+            GrantAction::ALL.map(Some)
         );
     }
 }
