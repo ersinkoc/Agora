@@ -638,7 +638,16 @@ pub(crate) fn spawn_in(
     config: &PtyConfig,
     folder: Option<&crate::HeldFolder>,
 ) -> io::Result<Box<dyn Pty>> {
-    let (child, writer) = start_child(config, folder, false, false)?;
+    spawn_via(config, folder, None)
+}
+
+/// [`spawn_in`], through the start step `step` on Linux when given (ADR-0160): the node forks nothing for it.
+pub(crate) fn spawn_via(
+    config: &PtyConfig,
+    folder: Option<&crate::HeldFolder>,
+    step: Option<&std::path::Path>,
+) -> io::Result<Box<dyn Pty>> {
+    let (child, writer) = start_child(config, folder, false, false, step)?;
     start_reader(child, writer)
 }
 
@@ -680,18 +689,98 @@ fn new_pty(
     Ok((master, slave, Some(guard)))
 }
 
+/// What a terminal agent's own process does before its program runs, made before it starts so that applying it takes system calls
+/// only: [`start_child`] applies it between fork and exec (ADR-0160: a start step of its own applies the same, in the same order).
+pub(crate) struct TerminalSteps {
+    /// The held folder to move into (F1012), never by its path.
+    pub(crate) held: Option<libc::c_int>,
+    /// ADR-0151: the agent's own user and mount namespace.
+    #[cfg(target_os = "linux")]
+    pub(crate) namespaces: Option<crate::linux::NamespacePlan>,
+    /// ADR-0079 decision 8: `SIGHUP` when the process that started it ends (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) die_with_parent: bool,
+    pub(crate) limits: crate::ProcessLimits,
+    /// ADR-0047: the Landlock rules, made with the grants opened and checked (#1150, #1146).
+    #[cfg(target_os = "linux")]
+    pub(crate) ruleset: Option<crate::linux::Ruleset>,
+}
+
+impl TerminalSteps {
+    /// Applies the steps to the calling process, whose descriptor 0 is its terminal: the held folder, every descriptor from 3
+    /// close-on-exec, the namespaces, the parent-death signal, a session of its own with the terminal as its controlling one, the
+    /// limits and Landlock, in that order.
+    ///
+    /// # Safety
+    /// Only in a process about to `exec` (between fork and exec, or a start step): it calls async-signal-safe functions only (fchdir,
+    /// fcntl, getrlimit, setsid, ioctl, setrlimit; on Linux also unshare, open, write, close, mount and the Landlock calls).
+    pub(crate) unsafe fn apply(&self) -> io::Result<()> {
+        // SAFETY: the caller's contract above: a process about to `exec`, async-signal-safe calls only.
+        unsafe {
+            if let Some(fd) = self.held {
+                cvt(libc::fchdir(fd))?;
+            }
+            // The agent keeps the terminal (0, 1, 2) and nothing else: not what this process was handed at its start (a pipe of
+            // its starter, a log), and not a descriptor another thread of this process has open without close-on-exec at this
+            // moment. Where a pipe is not made close-on-exec in one step (macOS: std makes it, then marks it), a pipe another thread
+            // was making (a `git` whose output the node reads, another start's `exec` report) stayed open in the agent for its whole
+            // life, and whoever waited for that pipe's end waited as long (#1011). Marked here, not closed, so std's own pipe that
+            // reports a failed `exec` to the parent still works; it all closes at `exec`.
+            cloexec_from(3);
+            // ADR-0151: before the parent-death signal (set after any change of credentials) and long before Landlock, which then
+            // refuses the agent every mount. A refused `unshare` changed nothing, so the agent starts as before; a step after it
+            // failing ends the start (the process would be half in a namespace).
+            #[cfg(target_os = "linux")]
+            let entered = match &self.namespaces {
+                Some(plan) => match crate::linux::enter_namespaces(plan) {
+                    Ok(()) => Some(plan.terminals()),
+                    Err((crate::linux::NamespaceStep::Unshare, _)) => None,
+                    Err((_, errno)) => return Err(io::Error::from_raw_os_error(errno)),
+                },
+                None => None,
+            };
+            #[cfg(target_os = "linux")]
+            if self.die_with_parent {
+                cvt(libc::prctl(
+                    libc::PR_SET_PDEATHSIG,
+                    libc::SIGHUP as libc::c_ulong,
+                ))?;
+            }
+            // New session so the child leads its own process group, then make the PTY its controlling terminal.
+            cvt(libc::setsid())?;
+            cvt(libc::ioctl(0, libc::TIOCSCTTY as _, 0))?;
+            if let Some(secs) = self.limits.cpu_seconds {
+                set_limit(libc::RLIMIT_CPU as _, secs)?;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(bytes) = self.limits.memory_bytes {
+                set_limit(libc::RLIMIT_AS as _, bytes)?;
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(r) = &self.ruleset {
+                if let Some(terminals) = entered {
+                    r.allow_mounted(terminals)?;
+                }
+                r.enforce()?;
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Starts `config` on a new PTY in a session of its own and returns the child and the master. `die_with_parent` (Linux only,
 /// ADR-0079 decision 8): the child's first process gets `SIGHUP` when the process that started it ends; the kernel ties this to the
 /// *thread* that forked, so the caller starts from a thread that lives as long as the process. `clear_env`: the child gets exactly
-/// `config.env` (plus a default `TERM`) and nothing of this process's own environment.
+/// `config.env` (plus a default `TERM`) and nothing of this process's own environment. `step` (Linux only, ADR-0160): the agora binary
+/// to start as `agora start-step` with `posix_spawn`, which applies the same [`TerminalSteps`] and becomes the agent, so this process
+/// forks nothing; `None` forks and applies them in the child, as the holder does.
 pub(crate) fn start_child(
     config: &PtyConfig,
     folder: Option<&crate::HeldFolder>,
     die_with_parent: bool,
     clear_env: bool,
+    step: Option<&std::path::Path>,
 ) -> io::Result<(Child, File)> {
-    #[cfg(not(target_os = "linux"))]
-    let _ = die_with_parent;
     let mut ws = winsize(config.cols, config.rows);
     let (master, slave, _guard) = new_pty(&mut ws)?;
 
@@ -766,9 +855,6 @@ pub(crate) fn start_child(
     if let Some(r) = &ruleset {
         r.allow_terminal(slave.as_raw_fd())?;
     }
-    cmd.stdin(Stdio::from(slave.try_clone()?));
-    cmd.stdout(Stdio::from(slave.try_clone()?));
-    cmd.stderr(Stdio::from(slave));
     let limits = config.limits;
     #[cfg(target_os = "linux")]
     let git_config = ruleset.as_ref().and_then(|r| r.git_config.as_deref());
@@ -778,59 +864,47 @@ pub(crate) fn start_child(
     if let Some(file) = git_config {
         cmd.envs(crate::git_config_env(file));
     }
-    // SAFETY: runs between fork and exec and only calls async-signal-safe functions (fchdir, fcntl, getrlimit, setsid, ioctl,
-    // setrlimit; on Linux also unshare, open, write, close, mount and the Landlock calls). `held` is a descriptor of `folder`, which
-    // the caller keeps open until `spawn` returns; `namespaces` was made before the fork.
+    #[cfg(target_os = "linux")]
+    if let Some(step) = step {
+        // F1012: as below, checked last.
+        if folder.is_some_and(|f| !f.in_place()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                crate::FolderMoved,
+            ));
+        }
+        let plan = crate::linuxstep::Plan {
+            program: cmd.get_program().to_owned(),
+            args: cmd.get_args().map(ToOwned::to_owned).collect(),
+            env: final_env(&cmd, clear_env),
+            cwd: cmd.get_current_dir().map(Into::into),
+            held: held.is_some(),
+            die_with_parent,
+            limits,
+            namespaces: namespaces.as_ref().map(|n| n.parts()),
+            ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
+        };
+        let child = crate::linuxstep::start(step, &plan, slave, held, ruleset.as_ref())?;
+        return Ok((child, File::from(master)));
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = step;
+    cmd.stdin(Stdio::from(slave.try_clone()?));
+    cmd.stdout(Stdio::from(slave.try_clone()?));
+    cmd.stderr(Stdio::from(slave));
+    let steps = TerminalSteps {
+        held,
+        #[cfg(target_os = "linux")]
+        namespaces,
+        die_with_parent,
+        limits,
+        #[cfg(target_os = "linux")]
+        ruleset,
+    };
+    // SAFETY: runs between fork and exec, and `apply` only calls async-signal-safe functions on values made before the fork. `held`
+    // is a descriptor of `folder`, which the caller keeps open until `spawn` returns.
     unsafe {
-        cmd.pre_exec(move || {
-            if let Some(fd) = held {
-                cvt(libc::fchdir(fd))?;
-            }
-            // The agent keeps the terminal (0, 1, 2) and nothing else: not what this process was handed at its start (a pipe of
-            // its starter, a log), and not a descriptor another thread of this process has open without close-on-exec at this
-            // moment. Where a pipe is not made close-on-exec in one step (macOS: std makes it, then marks it), a pipe another thread
-            // was making (a `git` whose output the node reads, another start's `exec` report) stayed open in the agent for its whole
-            // life, and whoever waited for that pipe's end waited as long (#1011). Marked here, not closed, so std's own pipe that
-            // reports a failed `exec` to the parent still works; it all closes at `exec`.
-            cloexec_from(3);
-            // ADR-0151: before the parent-death signal (set after any change of credentials) and long before Landlock, which then
-            // refuses the agent every mount. A refused `unshare` changed nothing, so the agent starts as before; a step after it
-            // failing ends the start (the process would be half in a namespace).
-            #[cfg(target_os = "linux")]
-            let entered = match &namespaces {
-                Some(plan) => match crate::linux::enter_namespaces(plan) {
-                    Ok(()) => Some(plan.terminals()),
-                    Err((crate::linux::NamespaceStep::Unshare, _)) => None,
-                    Err((_, errno)) => return Err(io::Error::from_raw_os_error(errno)),
-                },
-                None => None,
-            };
-            #[cfg(target_os = "linux")]
-            if die_with_parent {
-                cvt(libc::prctl(
-                    libc::PR_SET_PDEATHSIG,
-                    libc::SIGHUP as libc::c_ulong,
-                ))?;
-            }
-            // New session so the child leads its own process group, then make the PTY its controlling terminal.
-            cvt(libc::setsid())?;
-            cvt(libc::ioctl(0, libc::TIOCSCTTY as _, 0))?;
-            if let Some(secs) = limits.cpu_seconds {
-                set_limit(libc::RLIMIT_CPU as _, secs)?;
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(bytes) = limits.memory_bytes {
-                set_limit(libc::RLIMIT_AS as _, bytes)?;
-            }
-            #[cfg(target_os = "linux")]
-            if let Some(r) = &ruleset {
-                if let Some(terminals) = entered {
-                    r.allow_mounted(terminals)?;
-                }
-                r.enforce()?;
-            }
-            Ok(())
-        });
+        cmd.pre_exec(move || steps.apply());
     }
     // F1012: checked last, with the confinement already made from the paths, so a folder swapped since it was held is not started in.
     if folder.is_some_and(|f| !f.in_place()) {
@@ -843,6 +917,24 @@ pub(crate) fn start_child(
     drop(cmd); // closes the parent's copies of the slave side, so EOF/EIO reaches the reader on exit
 
     Ok((child, File::from(master)))
+}
+
+/// The whole environment `cmd` gives its child, as std makes it at the start (a `BTreeMap`, so in the same order): this process's own
+/// unless `cleared`, then the command's changes. The start step gets it in its plan and starts the agent with exactly it.
+#[cfg(target_os = "linux")]
+fn final_env(cmd: &Command, cleared: bool) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> = if cleared {
+        std::collections::BTreeMap::new()
+    } else {
+        std::env::vars_os().collect()
+    };
+    for (k, v) in cmd.get_envs() {
+        match v {
+            Some(v) => env.insert(k.to_owned(), v.to_owned()),
+            None => env.remove(k),
+        };
+    }
+    env.into_iter().collect()
 }
 
 /// The consumer-side reader thread of an ordinary [`UnixPty`].

@@ -147,3 +147,14 @@ Windows unchanged. The holder link, ADR-0101 and the threat model's rows change 
 (the harness above) and the existing confinement tests on Linux.
 If (a): the above plus a holder-link frame with descriptor passing, ADR-0079/0093/0101 amendments, and confined agents kept across node
 restarts. If (f): the follow-up records the numbers and closes.
+
+## Build notes
+
+Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
+
+- **Scope: the node's own starts only** (agent-191, the lead, 2026-12-06, on agent-188's recommendation). The holder keeps its own
+  fork for the unconfined agents it starts: its image is small (a fork of about 0.7 ms), and it outlives the node's updates, so a
+  version skew between the holder and the step's binary would hit it hardest.
+- **Step 1, the child half in one function.** `start_child`'s `pre_exec` steps are `TerminalSteps::apply` in `unix.rs` (not `linux.rs`
+  as the Consequences say: macOS's fork path applies the same steps, less the Linux-only ones), called by the `pre_exec` in the same
+  order as before; the start step calls the same function, so the two paths cannot drift. No behaviour changes.
