@@ -18,11 +18,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
   supported hub offers `hub.replica.head.v1`.
-- **Measure the standby's second fsync per events frame** (agora-ac's review of t-2320 step D, 92d64ca26, 2026-12-05): `stream_head`
-  writes the `head` file durably after each committed frame, next to the frame's own SQLite commit. Keeping it durable is the safe
-  side (a lost head with a newer committed position would understate the lag), but on a busy stream it may cap the standby's
-  throughput. Measure frames/s with and without it in the takeover drill; if it costs, keep the head in the copy's database, in the
-  same transaction as the events.
+- **Measure the standby's second fsync per events frame on Linux** (agora-ac's review of t-2320 step D, 92d64ca26, 2026-12-05; t-3157):
+  `stream_head` writes the `head` file durably after each committed frame. Measured on macOS APFS in 2d54088c1: about 9 ms a frame
+  (107–215 frames/s, 5,300–5,800 events/s in 50-event frames), which does not matter at a 5 s lag target and blackview's peak of
+  30 events/s ([performance.md](../design/performance.md)). Left: the same two `standby_client` tests (`head_cost_per_frame`,
+  `standby_lag`) on Linux ext4 (gmktec). If a standby's frame rate ever nears the cap, keep the head in the copy's database, in the
+  events' own transaction.
 - **The node's fork-path spawns hold its descriptors for milliseconds** (agent-86, 2026-12-04, measured on blackview at the live node's
   size: 120 MB resident, 35 threads). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
   locks and files open for writing included, until it execs: about 6.5 ms median, 13 to 14 ms p99, up to about 20 ms, against 0.3 ms
@@ -43,10 +44,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   only what a start was given, so an agent the holder kept through a node restart re-states its start without its `not_given_code`
   refs (ADR-0122 Amendment B decision 7 says so). Team's guide section then stops naming an agent whose kind takes no shared skills
   until that agent starts again. Keep the not-given refs in the ledger beside the given ones if this matters in use.
-- **Flaky: `standby_client::tests::a_copy_keeps_the_streamed_head_and_proves_its_last_event`** (agent-26, 2026-12-05, **observe**): seen
-  once in a full `cargo test -p agora-hub --test-threads=6` on a loaded gmktec while t-2866 was gated: `assertion left == right failed`
-  at `crates/agora-hub/src/standby_client/tests.rs:351`, left 5, right 4. It passed alone right after; unrelated to t-2866. Find what
-  the copy's count races with under load.
 - **Flaky: `control_token::a_node_home_inside_a_folder_agents_may_write_refuses_to_start_a_confined_agent`** (agent-188, 2026-12-05,
   **observe**): seen once in a full agora-node run while blackview's /tmp tmpfs was nearly full (the user's temp quota hit EDQUOT at the
   same time). It panicked at `crates/agora-node/tests/control_token.rs:410` (the refusal it expected for a node home under /tmp did not
@@ -56,9 +53,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   audit row. The window now keeps pending requests across machine-list changes. Pane reopens and socket reconnects after a
   completed lookup added zero rows. A new tab or page reload that restored Preview asked once per node. The original deployed
   cadence is still unconfirmed. Watch Activity after this build is served and identify the requesting client if it recurs.
-
-- **Recover one damaged shared board** (t-942). A rejected saved board stays unavailable and the hub keeps its bytes. Provide an
-  owner action to export that record for recovery and explicitly start a fresh board for the project without restoring the rest of the hub.
 
 - **Hub delivery to 50 windows across processes still needs a quiet-host run after t-2887** (t-803, 2026-12-06). On blackview the
   [separate-process run](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04) dropped all 50 raw-drain
@@ -70,10 +64,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   fell 30–37% in every pair, but both builds dropped most windows, so it settles nothing about drops. Run it again with the resident
   agents stopped (`bash .temp_files/t2887-ab/run.sh BEFORE AFTER` on blackview). Measure a longer soak and bandwidth-limited clients
   as well, before tuning the queue or the refresh cadence.
-
-- **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
-  history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events
-  skipped by the resync are outside replay.
 
 - **A removed browser trusted again by hand acts, while the window tells it it never can** (mac/agent-40, t-937 RM-36, 0.3.52,
   2026-12-03). The owner removes browser B in the window. Then, on a machine, the owner runs `agora node trust <B's id> <B's old key>`
@@ -90,66 +80,25 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Desktop zoom shortcuts** (t-967, 2026-12-04, **decision**). Windows/Linux need a shortcut that leaves terminal keys alone;
   the page would have to tell the shell whether a terminal has focus, under [ADR-0048](../adr/0048-desktop-app-is-a-thin-tauri-shell.md)
   (the remote page currently has one command). The macOS `Cmd+Shift+=` alias is also deferred: the native menu API gives each item
-  one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items.
+  one accelerator. macOS has `Cmd+=`, `Cmd+-` and `Cmd+0`; Windows/Linux have the View menu items. Options and a recommendation:
+  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
 - **Desktop: preview in the system browser needs a ticket the browser can redeem without a command line** (t-832 desktop audit,
   2026-12-03, **decision**). The preview's "Open in a new tab" opens nothing in the desktop app: its entry address carries the
   one-time ticket, and handing it to the system's opener would put it on a command line (other local users read `/proc/*/cmdline`)
-  and in the browser's history (ADR-0088: never logged, the opener's only). A design is needed first.
-- **Run the desktop app's links on each system** (t-832 desktop audit, 2026-12-03, **linux**, release checklist). The
-  navigation and new-window rules (`apps/desktop/src-tauri/src/nav.rs`) are tested as a decision only; the mock runtime cannot
-  drive the webview or the opener. On macOS (WKWebView), Windows (WebView2) and Linux (WebKitGTK), in the built app: a conversation's
-  https link and a terminal link open in the system browser, a second click opens it again, the window itself never leaves the hub's
-  page, the plugin frame still loads, and the preview pane still shows a forward where the system can show one. Done on macOS
-  (2026-12-04, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-the-preview-2026-12-04-fifth-run)), with the
-  page's own clicks behind a locked screen. Done on Windows (2026-12-04 and 2026-12-05, in both themes,
-  [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-the-preview-2026-12-05-second-run)), with real clicks
-  on the links. Done on Linux (2026-12-05, in both themes, [review](../reviews/2026-12-05-desktop-linux.md)), with the page's own
-  clicks carrying a user gesture: every row ok, the plugin frame after its fix (t-2295). Left: L1 to L4 and V2 of the
-  [checklist](../reviews/2026-12-04-desktop-links-checklist.md) with real clicks by a person at a Linux desktop.
-  macOS again at main on 2026-12-05 (t-2886, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run)),
-  with **Open Agora in the browser**: every row ok after one fix.
-  Windows again at main on 2026-12-06 (t-2886, [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run)),
-  with the plugin frame's own links: every row ok; left there, B2 with the fixed page and B1 in the dark theme.
-  Linux again at main on 2026-12-06 (t-2886, [review](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)),
-  with the plugin frame's own links and **Open Agora in the browser**: every row ok, B2 with the fixed page. Left on Linux: L1 to L4 and
-  B1/B2 with real clicks by a person.
-- **A narrow plugin pane's title shrinks to one letter** (low, 2026-12-06, t-2886 Linux run). In a pane about 270 px wide the plugin's
-  title ("Agent list") shows as "A." beside its "Plugin · development" chip ([screenshot](../screenshots/desktop-linux-2026-12/17-t2886-open-in-browser-light.png));
-  the mark (`apps/web/src/plugins/PluginMark.tsx`) should give way first, or the title keep a minimum width.
-- **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
-  `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
-  in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
-  when it comes soon after: on the Mac (Chrome 158, headless), 6 of 36 clicks 150 ms after the first were lost and never arrived, and
-  0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
-  a quick second click on a plugin's button can do nothing. The t-2754 recheck on Chrome 158 lost 18 of 60 second clicks at 150 ms
-  with no retries or DOM query between the clicks. The missed pointer sequence reached the iframe element in the parent document
-  while the frame was already active. The plugin's button never received it. Keeping `inert` through the first click and then
-  synchronously activating and focusing the frame reached 0 of 60 losses in two Chrome runs and one run at 6× CPU slowdown. A fresh
-  Chrome build lost 3 of 60 and also missed a click in the action flow without retries. The same candidate reached 0 of 60 losses
-  in macOS WebKit 27.2 with the real `PluginFrame` and loader under the hub's headers in a standalone fixture. The full demo fixture
-  timed out before it could click there. t-2754 (2026-12-06, `scripts/e2e-plugin-second-click.mjs`: one try per trial, each trial
-  checked to test the second click) found no window-side fix that meets the bar (0 of 60 at 150 ms on three fresh builds). Main on
-  the Mac's Chrome 158.0.8127.89 lost 18 of 180, 3 and 6 of 60 in later controls, none at 500 ms; blackview's Chromium 156 loses none
-  at 150 ms and most at 10–20 ms. Every lost click lands on the iframe element in the window while the frame is already in use, and
-  never reaches the plugin. The window's running CSS animations (a working agent's mark) are the lever: with animations off for the
-  whole run, 0 of 60 on the Mac (transitions off alone, 1 of 60) and 0 of 600 at 10–20 ms on blackview. Holding them only from the
-  activating click on did not help on the Mac: paused for 500 ms, 5, 6 and 10 of 60; off (`animation: none`) for 500 ms, 7, 7 and 3
-  of 60, with a probe showing no animation running from that click on. So what counts there is the animations running before the
-  first click, which the window cannot stop without giving up its motion (or honouring a reduced-motion setting); a frame reachable
-  before the click would give up the inert rule (ADR-0114 decision 4), and passing the window's copy of the click into the frame would
-  hand the plugin a click it never received. Left as a Chromium limit; candidates on the comms branch,
-  `review/2026-12-06-t2754-agent197-hold/` and `review/2026-12-06-macos-t2754-agent66-candidate/`.
-- **Windows file-path drops** (t-2849, 2026-12-05, **decision**). The Windows desktop app turns Tauri's native drag-and-drop handler
-  off, because it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
-  (`docs/design/file-drop.md`). If paths are wanted there, move panes by pointer events (`apps/web/src/layout/Workspace.tsx`, the same
-  drop zones) and turn the handler back on.
-  - A file dropped on a terminal or a chat does nothing on any OS (the handler takes it, and nothing listens). What it should do is to
-    decide: the terminal may be on another machine, so a local path is not always right.
-- **A single approval's words are not signed** (t-832 approvals audit, 2026-12-03, **decision**): ADR-0028 Amendment A (Proposed)
-  binds the action and detail of a ONCE decision in `agora-approval-v2`, behind a node policy line. Waits for the maintainer.
-- **The scripts' hub token is not listed** (t-832 session audit, 2026-12-03; K15). `agora hub token rotate` replaces it now (ending
-  what used the old one); the list of where the owner is signed in still does not show it. Add a line for it there (when it was last
-  replaced, and how to replace it), owner only.
+  and in the browser's history (ADR-0088: never logged, the opener's only). A design is needed first. Options and a recommendation:
+  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
+- **Real clicks on the desktop app's links** (t-832 desktop audit, 2026-12-03, **human**, release checklist). The links, the plugin
+  frame, the preview and **Open Agora in the browser** were run in the built app on every system, with the page's own clicks
+  (t-2886: macOS 1de54f3c7, Windows b54af6bec, Linux 7fc579ec9; reviews
+  [macOS](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run),
+  [Windows](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run),
+  [Linux](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)): every
+  row ok. Left for a person at the machine: on Linux, L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md)
+  and B1/B2 with real clicks; on Windows, B2 with the fixed page and B1 in the dark theme.
+- **Windows file-path drops** (t-2849, 2026-12-05). The Windows desktop app turns Tauri's native drag-and-drop handler off, because
+  it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
+  (`docs/design/file-drop.md`). macOS and Linux paste the quoted path into a pane of this machine (4e80e1516). Being built in t-3078
+  (white/agent-73): panes move by pointer events (`apps/web/src/layout/Workspace.tsx`, the same drop zones) and the handler is on again.
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,
@@ -231,10 +180,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 - **ADR-0118: hooks on Windows, and Codex's hooks unchecked parts.** Claude Code's shipped manifest has `[hooks]` since 2026-11-30
   ([the note](../reviews/2026-11-30-claude-code-hooks-macos.md)) and Codex's since t-2321 (2026-12-05, `-c` arguments, one review per
-  machine; ADR-0118 step 6). On Windows no hooks are given, for any agent, confined or not, until a check of how each tool runs a hook
-  command there (its quoting is POSIX today, `agora_platform::HOOK_COMMANDS_POSIX`). Not checked for Codex: a run with a login on
-  macOS, `PostToolUse` with a login, and Windows. Codex ignores an unknown hook event name without an error, so recheck the six names
-  in `codex.toml` against a login run when Codex changes its hooks.
+  machine; ADR-0118 step 6). On Windows, Codex gets its hooks through PowerShell since 1695ac852 (t-2569, unconfined agents only);
+  every other agent, and every confined one, gets none there until a check of how each tool runs a hook command. Not checked for
+  Codex: a run with a login on macOS or Windows, and `PostToolUse` with a login. Codex ignores an unknown hook event name without an
+  error, so recheck the six names in `codex.toml` against a login run when Codex changes its hooks.
 - **Agent names beyond the person's windows (decision).** ADR-0140 keeps a name given from the agent list the same on the person's
   devices (the `agent_names` settings value, opaque to the hub). Showing it in the terminal client and to other agents would need the
   hub to keep names as data it reads, which ADR-0140 left out.
@@ -260,10 +209,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   was launched with. Since t-577 the node's ledger records both levels and `agora agent list` says when a restart would confine a run
   more; the window needs two schema fields (the maintainer's OK):
   [design/confinement-restart-to-apply.md](../design/confinement-restart-to-apply.md).
-- **Agent accounts, what the node-local step left** (ADR-0134, 2026-11-30): a confined agent with a chosen account is refused
-  (`agent.account_unavailable`, `confined`): its folder sits in the node's data folder, where a write grant is never given (T86).
-  Where the folders should go, the grant on each system, a rule against escaping through the account's own files, and the move are
-  ADR-0134 Amendment A (Proposed, t-574). `status` is run on request, not cached.
 - **Durable node handoff writes**: the node writes, syncs and prunes records while it holds the broker mutex. Measured 2026-11-30 on
   blackview (NVMe, load average 4, three runs of 1024 inserts of 30 KiB records): an insert (file and folder synced) takes 6-8 ms at
   p50 and p99 under 10 ms, but its worst was 0.35-1.1 s (a sync stall), during which every mesh call on that node waits; pruning a
@@ -362,14 +307,11 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   and colour on a machine get a twin suffix in their name ("shell · rose 2"). Since 471f726f8 the window also shows each agent's number
   after its name, so such a row reads "shell · rose 2 #2". The name is shared by the window, the TUI and the mesh, so dropping the
   suffix in only one client would split them. If it goes, it goes everywhere at once.
-- **ADR-0155 slices 2 and 3: carry-overs of the node writer** (t-2125, agent-113's conditions, 2026-12-05). Slice 1 keeps the team
-  writer off (`local_board::TEAM_WRITER`): no review provenance is written, so boards stay at version 1. The switch turns on with
-  `team.v1`, and then (1) the cards of a version 1 store count as held by every agent, once, so none of them can be reviewed by an
-  agent; (2) the hub must give every task a join brings in unknown holders (S3(a)), not only review tasks; (3) a project with a team,
-  a review link or Review off is not handed to the hub until the V2 join carries field 7 and field 15 (crash tests (a)–(d) of the
-  transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
-  board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
-  en and tr, so the Turkish texts come with the slice that lists `team_role`.
+- **ADR-0155: the built-in role instructions are English only** (t-2125, agent-113's conditions, 2026-12-05). The team writer is on
+  (`team.v1`), and the other carry-overs of slice 1 are built: a version 1 store's cards count as held by every agent, a joined
+  board's holders are unknown and its team and review links travel with the V2 join (t-2931: 0d32c49c9, 2ad2de2a8, 989a81814). Left:
+  the role instructions (`crates/agora-mesh/roles/`) ship in English only; ADR-0155 ships them in en and tr, so the Turkish texts come
+  with the slice that lists `team_role`.
 - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
@@ -410,7 +352,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **macOS: an owner opt-in to `open` and the clipboard for confined agents** (T16, 7d6e833b2, 2026-12-04, **decision**). A confined
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
-  built; build it only if the maintainer wants it.
+  built; build it only if the maintainer wants it. Options and a recommendation:
+  [desktop decisions](../reviews/2026-12-06-desktop-decisions.md).
 
 ## Windows (**win**)
 

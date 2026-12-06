@@ -499,6 +499,14 @@ plugin can never take the keyboard by itself or keep it: while the person is usi
 in a frame), and one click outside it hands the keyboard back to the window. The first click into a frame gives it the keyboard at once.
 The safe-mode key works from inside a frame too, whether the person is using it or it took the keyboard (t-2922, below, "Safe mode").
 
+**In Chrome a quick second click can be lost** (a Chromium limit, t-2754, e163cf57b). A click that comes about 150 ms after the one
+that put a frame in use can land on the frame's element in the window and never reach the plugin: on the Mac's Chrome 158, 18 of 180
+such clicks were lost, none at 500 ms; blackview's Chromium 156 lost none at 150 ms and most at 10–20 ms; WebKit lost none
+(`scripts/e2e-plugin-second-click.mjs`, one try per trial). What decides it is the window's CSS animations running before the first
+click (a working agent's mark): with every animation off, 0 of 60 were lost, but pausing them only from that click on did not help.
+No window-side fix keeps the window's motion, the inert rule (ADR-0114 decision 4) and clicks the plugin really received, so none is
+built; a person's quick second click on a plugin's button may need repeating.
+
 In safe mode **Plugins** lists the plugins this browser keeps by their names only (nothing is checked or run) and **Remove** forgets
 one, so a plugin that misbehaves can be taken out without running it.
 
