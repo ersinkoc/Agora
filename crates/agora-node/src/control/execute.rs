@@ -157,31 +157,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
                 result: Some(Ok_::Empty(v1::Empty {})),
             })
         }
-        // A mesh message another node's agent sent, routed here by the hub with `origin` set by the hub (ADR-0031).
-        Cmd::MeshPost(p) => {
-            if p.origin.is_empty() {
-                return Err(invalid("origin"));
-            }
-            let Some(mesh) = &ctx.mesh else {
-                return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", p.to.as_str()));
-            };
-            mesh.deliver_remote_linked(
-                &p.origin,
-                &p.from_agent,
-                &AgentId::new(&p.to),
-                &p.body,
-                &p.refs,
-                &agora_mesh::broker::PostLink {
-                    message_id: &p.message_id,
-                    reply_to: &p.reply_to,
-                    reply_to_node: &p.reply_to_node,
-                },
-                &ctx.node_id,
-            )?;
-            Ok(v1::CommandOk {
-                result: Some(Ok_::Empty(v1::Empty {})),
-            })
-        }
+        // A mesh message another node's agent sent (ADR-0031): only the hub hands one over, with `origin` from the sending link's
+        // certificate, and the uplink delivers it where the hub's commands enter (t-3086, threat model T13). From the local socket a
+        // process of this node's user could name any origin (`hub/board`, `hub/quota`, another node's agent), so it is refused here.
+        Cmd::MeshPost(_) => Err(capability_missing("mesh.post.local")),
         // ADR-0039 amendment B: only the hub asks for this, and the uplink answers it where the hub's commands enter; from the
         // local socket it would hand this node's board work to nobody.
         Cmd::BoardJoin(_) => Err(capability_missing("board.join.local")),

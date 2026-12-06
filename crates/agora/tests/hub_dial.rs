@@ -1765,6 +1765,7 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
         (link.cert_pem, link.key_pem) = (cert, key);
         link.commands = Some(cfg.socket.clone());
         link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
         let up = spawn(Arc::clone(&node.events), link).unwrap();
         let agent = AgentId::new(if name == "alpha" { "a1" } else { "b1" });
         let socket = node
@@ -1960,6 +1961,7 @@ fn a_message_between_machines_is_recorded_by_both_and_one_to_a_stopped_machine_f
         (link.cert_pem, link.key_pem) = (cert, key);
         link.commands = Some(cfg.socket.clone());
         link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
         let up = spawn(Arc::clone(&node.events), link).unwrap();
         let agent = AgentId::new(if name == "alpha" { "a1" } else { "b1" });
         let socket = node
@@ -2889,6 +2891,9 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
     let hub = hubside("alpha");
     let addr = hub.listen("127.0.0.1:0");
     let start = |name: &str, agent: &str, project: &str, cert: String, key: String| {
+        // Each agent's run, as the supervisor would name it: with its mesh on the link a node offers the durable handoff (ADR-0109),
+        // and the hub hands a task only to a receiver whose run it knows (t-3086).
+        let run = [name.len() as u8; 16];
         let dir = tmp(&format!("board-{name}"));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = agora_node::daemon::NodeConfig {
@@ -2908,11 +2913,12 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
         (link.cert_pem, link.key_pem) = (cert, key);
         link.commands = Some(cfg.socket.clone());
         link.mesh_out = Some(out);
+        link.mesh = Some(Arc::clone(&node.mesh));
         let up = spawn(Arc::clone(&node.events), link).unwrap();
         node.events
             .checkout_discovered(name, project, Path::new("/work/p"));
         let id = AgentId::new(agent);
-        node.events.agent_launched(
+        node.events.agent_launched_with(
             &id,
             project,
             name,
@@ -2921,6 +2927,8 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
             "agent/x",
             "shell",
             true,
+            &Default::default(),
+            Some(run),
         );
         let socket = node
             .mesh
@@ -3037,24 +3045,15 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
     assert!(!err);
     let (list, _) = call(&mut ac, "task_list", json!({"status": "claimed"}));
     assert_eq!(list[0]["owner"], "alpha/a1", "{list}");
-    wait("the handoff message on the receiving node", || {
-        !a.mesh
-            .mesh()
-            .lock()
-            .unwrap()
-            .inbox(&AgentId::new("a1"), None, 10)
-            .unwrap()
-            .is_empty()
+    // ADR-0109: the hub hands the task over as a durable delivery to the receiver's run. Its delivery to a supervised agent and
+    // that agent's inbox are `two_fake_agents_on_different_nodes_use_the_durable_handoff`'s; these agents have no supervisor.
+    wait("the hub's delivery of the handoff to alpha/a1", || {
+        let (view, pos) = hub.state.hub.view();
+        server::snapshot_of(&view, pos)
+            .task_handoff_deliveries
+            .iter()
+            .any(|d| d.task_id == tid && d.receiver_agent_id == "alpha/a1")
     });
-    let got = a
-        .mesh
-        .mesh()
-        .lock()
-        .unwrap()
-        .inbox(&AgentId::new("a1"), None, 10)
-        .unwrap();
-    assert_eq!(got[0].body, "parser is yours");
-    assert_eq!(got[0].provenance.from.as_str(), "beta/b1");
 
     // A `#channel` message reaches the project's agents on the other node, from the sender, with the channel's name.
     let (_, err) = call(

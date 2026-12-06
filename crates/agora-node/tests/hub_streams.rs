@@ -575,6 +575,133 @@ fn a_handoff_delivery_is_refused_before_the_signed_command_policy() {
     );
 }
 
+/// A message another node's agent sent, as the hub hands it over (ADR-0031): `origin` is the sending node, from its certificate.
+fn mesh_post(id: &str, origin: &str, to: &str, body: &str) -> Step {
+    Step::Ask(
+        STREAM_COMMANDS,
+        req(
+            id,
+            Cmd::MeshPost(v1::MeshPost {
+                origin: origin.into(),
+                from_agent: "agent-9".into(),
+                to: to.into(),
+                body: body.into(),
+                ..Default::default()
+            }),
+        ),
+    )
+}
+
+/// `agent_id`'s inbox without presence notices: each message's node and body.
+fn inbox_of(n: &Node, agent_id: &str) -> Vec<(String, String)> {
+    let broker = n.mesh.mesh();
+    let inbox = broker
+        .lock()
+        .unwrap()
+        .inbox(&agora_core::AgentId::new(agent_id), None, 50)
+        .unwrap();
+    inbox
+        .iter()
+        .filter(|m| m.kind != "presence")
+        .map(|m| (m.provenance.node.clone(), m.body.clone()))
+        .collect()
+}
+
+/// t-3086 (threat model T13): the hub's `MeshPost` is delivered where the hub's commands enter, as from the node the hub named; one
+/// that names no origin is refused.
+#[test]
+fn the_hub_link_delivers_a_mesh_post_from_another_node() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("meshpost", "agent.start");
+    let n = node(&e);
+    let socket = e.dir.join("c.sock");
+    let shell = start_shell(&socket);
+    let to = shell.agent_id.as_str();
+    let seen = hub_test(
+        &n,
+        &socket,
+        vec![
+            mesh_post("post", "desk", to, "from another machine"),
+            mesh_post("blank", "", to, "no origin"),
+        ],
+        true,
+        |s| s.answers.len() == 2,
+    );
+    assert_eq!(seen.answers["post"], "ok", "{:?}", seen.answers);
+    assert_eq!(seen.answers["blank"], "protocol.invalid_message/origin");
+    let inbox = inbox_of(&n, to);
+    assert_eq!(inbox.len(), 1, "{inbox:?}");
+    assert_eq!(inbox[0].0, "desk", "{inbox:?}");
+    assert_eq!(inbox[0].1, "from another machine");
+    stop(&socket, to);
+}
+
+/// ADR-0041: a `signed_commands` line that lists `mesh.post` still gates the hub's post where it now enters: without a live grant it
+/// reaches no inbox.
+#[test]
+fn a_mesh_post_under_signed_commands_needs_a_grant() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("meshpost-gated", "mesh.post");
+    let n = node(&e);
+    let socket = e.dir.join("c.sock");
+    let shell = start_shell(&socket);
+    let to = shell.agent_id.as_str();
+    let seen = hub_test(
+        &n,
+        &socket,
+        vec![mesh_post("post", "desk", to, "ungranted")],
+        true,
+        |s| s.answers.len() == 1,
+    );
+    assert_eq!(
+        seen.answers["post"], "approval.grant_required",
+        "{:?}",
+        seen.answers
+    );
+    assert!(inbox_of(&n, to).is_empty());
+    stop(&socket, to);
+}
+
+/// t-3086 (threat model T13): the local control socket refuses a `MeshPost` with a stable code, whatever origin it names, so no
+/// process of this node's user can post as the hub (`hub/board`, `hub/quota`) or as another node's agent.
+#[test]
+fn the_control_socket_refuses_a_mesh_post() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    let e = env("meshpost-local", "agent.start");
+    let n = node(&e);
+    let socket = e.dir.join("c.sock");
+    let shell = start_shell(&socket);
+    let mut c = Client::connect(&socket).unwrap();
+    for origin in ["hub/board", "hub/quota", "desk", ""] {
+        let refused = c
+            .call(Cmd::MeshPost(v1::MeshPost {
+                origin: origin.into(),
+                to: shell.agent_id.clone(),
+                body: "forged".into(),
+                ..Default::default()
+            }))
+            .unwrap()
+            .expect_err("the local socket took a MeshPost");
+        assert_eq!(refused.code, "protocol.capability_missing", "{origin}");
+        assert_eq!(
+            refused
+                .params
+                .get("capability")
+                .and_then(|p| p.value.as_ref()),
+            Some(&v1::param_value::Value::Str("mesh.post.local".into())),
+            "{origin}"
+        );
+    }
+    assert!(inbox_of(&n, &shell.agent_id).is_empty());
+    stop(&socket, &shell.agent_id);
+}
+
 /// The run the node announced for `agent_id`, newest last.
 fn announced_runs(n: &Node, agent_id: &str) -> Vec<v1::AgentStarted> {
     n.events

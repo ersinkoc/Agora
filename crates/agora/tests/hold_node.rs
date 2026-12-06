@@ -1266,7 +1266,8 @@ fn a_kept_agent_hears_the_mesh_after_its_node_restarts_through_the_cursor_it_car
         serde_json::json!({"to": kept, "body": "from the fresh agent"}),
     );
     assert!(sent["message_id"].is_string(), "{sent}");
-    // (c) A message from an agent on another machine, as the hub hands it to this node (`MeshPost`).
+    // (c) A message from an agent on another machine, as the node's hub link hands the hub's `MeshPost` to its mesh (t-3086: the
+    // control socket refuses a `MeshPost`).
     node.mesh
         .deliver_remote(
             "other-node",

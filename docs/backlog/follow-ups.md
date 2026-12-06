@@ -406,12 +406,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   agent on macOS can no longer open an app, a file or a URL (`lsopen`) or use the pasteboard; a tool that prints the address and copying
   from its terminal in the window (OSC 52 included) still work. A policy line that gives both back to the owner's confined agents is not
   built; build it only if the maintainer wants it.
-- **The node's local control socket takes a `MeshPost` with any `origin`** (agora-ac, 2026-12-06, t-2155 review, threat model T13):
-  `control/execute.rs` runs `Cmd::MeshPost` from the local socket and trusts `p.origin` as given, so a process of the node's user (an
-  agent without confinement) can post as `hub/board`, `hub/quota` (a `quota_changed` notice) or `n2/x`. The hub link writes `origin`
-  from the certificate, and confined agents cannot reach the socket (ADR-0082). Unlike `DeliverTaskHandoff` (T62: "the local socket
-  refuses it"). Fix: refuse it locally, or take it only from the uplink; `hold_node.rs`'s case (c) sends a `MeshPost` "as the hub hands
-  it" and has to move to the hub path.
 
 ## Windows (**win**)
 
@@ -572,6 +566,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-05, agent-113): failed once in a `cargo test --workspace` run beside the local-ci browser steps (machine loaded, about
   1 GB free memory), on 471f726f8 plus t-2305; 3 of 3 alone, and the full local-ci workspace run on 789db3b82 passed it. Cause
   unknown; rerun it under load (many threads, a concurrent browser) to find the race before changing it.
+- `crates/agora/tests/team_loop.rs:166` `a_leader_set_on_the_node_reaches_the_hubs_snapshot_and_a_restart_unbinds_its_ended_run`
+  (gmktec-ubuntu, 2026-12-06, agent-25, t-3086): the owner's `TeamRoleSet` was refused `protocol.invalid_message {field:
+  expected_run_id}` in 3 of 42 runs, each failing at about 1.3 s instead of the usual 4 s. The run id came from the hub's snapshot,
+  where the agent showed a 16-character `run_id`. All 3 failures were among the 24 runs with t-3086's node change (which only touches
+  `MeshPost`, a path this test never takes) and none among the 18 without it. The last 12 of those 24 all passed, on a
+  quieter machine. Likely the snapshot shows a run the node's team writer does not yet hold as live (or a probe run
+  that already ended). Wait for the writer's view of the run before the set, or print the node's runs when it is refused.
 - `crates/agora/tests/helper_signin.rs` `a_sign_in_on_the_agents_terminal_reaches_nothing_agora_keeps` (blackview, 2026-12-02,
   t-805): the first combined Cargo run stopped at `Running tests/helper_signin.rs` / `running 1 test`, with shell exit status
   `143` and no assertion or test result. The isolated retry passed in 21.94 s and the next CLI suite reached a pass for this test

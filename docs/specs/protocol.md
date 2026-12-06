@@ -2043,8 +2043,8 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
   `kind` and `role` asked for are matches, never filters. It moves, starts, prompts and grants nothing.
 - **The notice** (decision 8): a hub `MeshPost` with `origin` `hub` and `from_agent` `quota`, which the node's broker files with the
   kind `quota_changed`. Over the hub link only the hub names `hub` as origin (it writes `origin` on every post a node sends, and no
-  machine is named `hub`); the node's local control socket takes a `MeshPost` with any origin from the node's own user, as it does
-  for every post (`docs/backlog/follow-ups.md`). Like any message it is information and grants nothing.
+  machine is named `hub`), and a node takes a `MeshPost` only over its hub link: its local control socket refuses one
+  (`protocol.capability_missing`, `mesh.post.local`, t-3086). Like any message it is information and grants nothing.
 - **The hub answers them** (t-2155, `hub/quota_view.rs`), with `protocol.invalid_message` for a project or task id no project or task
   has and `task.not_found` for a task its board lacks; none names a machine (`TargetNotAllowed`). Every window is offered
   `usage.quota_view.v1`. A machine shares while its current link agreed `usage.quota_routes.v1`; one not connected keeps its rows until

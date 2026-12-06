@@ -51,6 +51,11 @@ impl EventSink {
         }
     }
 
+    /// This node's id: the producer of its events.
+    pub(crate) fn node_id(&self) -> &str {
+        &self.producer
+    }
+
     pub fn open(dir: &Path, producer: &str) -> io::Result<Self> {
         Self::open_with_cap(dir, producer, EVENT_BUFFER_BYTES)
     }

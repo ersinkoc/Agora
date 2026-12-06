@@ -1727,6 +1727,23 @@ where
                         });
                         continue;
                     }
+                    // t-3086 (threat model T13): a message another node's agent sent, with the `origin` the hub set from the sending
+                    // link's certificate (ADR-0031), is delivered here, where the hub's commands enter. The local control socket
+                    // refuses a `MeshPost`: any process of this node's user could name an origin there.
+                    if matches!(&req.command, Some(command_request::Command::MeshPost(_))) {
+                        let (mesh, grants, tx) = (mesh.clone(), grants.clone(), answers_tx.clone());
+                        let (here, routed) = (sink.node_id().to_string(), commands.is_some());
+                        tokio::task::spawn_blocking(move || {
+                            let _ = tx.send(mesh_post_answer(
+                                mesh.as_deref(),
+                                grants.as_deref(),
+                                routed,
+                                &here,
+                                req,
+                            ));
+                        });
+                        continue;
+                    }
                     if matches!(
                         &req.command,
                         Some(
@@ -2351,6 +2368,62 @@ fn handoff_answer(
                 result: Some(command_ok::Result::TaskHandoffReceipt(receipt)),
             }),
             Err(error) => command_response::Result::Err(error.to_info()),
+        }),
+    }
+}
+
+/// The hub's `MeshPost` (ADR-0031, t-3086): the same checks, in the same order, as when it ran through the control socket. Without a
+/// control socket for routed commands it is refused as any routed command is; a `signed_commands` line that lists `mesh.post` gates
+/// it (ADR-0041); it must name its origin; then the mesh takes it as from that node.
+fn mesh_post_answer(
+    mesh: Option<&crate::mesh_server::MeshServer>,
+    grants: Option<&crate::grants::Grants>,
+    routed: bool,
+    here: &str,
+    req: CommandRequest,
+) -> CommandResponse {
+    use agora_protocol::v1::command_ok::Result as Ok_;
+    use agora_protocol::{Error, ErrorCode};
+    let result = (|| {
+        let Some(command @ command_request::Command::MeshPost(post)) = req.command.as_ref() else {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "command"));
+        };
+        if !routed {
+            return Err(Error::new(ErrorCode::NodePolicyDenied)
+                .with("node_id", "")
+                .with("rule", "commands.routed"));
+        }
+        if let Some(g) = grants {
+            g.gate(command, crate::grants::now_ms())?;
+        }
+        if post.origin.is_empty() {
+            return Err(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "origin"));
+        }
+        let Some(mesh) = mesh else {
+            return Err(Error::new(ErrorCode::MeshRecipientUnknown).with("to", post.to.as_str()));
+        };
+        mesh.deliver_remote_linked(
+            &post.origin,
+            &post.from_agent,
+            &agora_core::AgentId::new(&post.to),
+            &post.body,
+            &post.refs,
+            &agora_mesh::broker::PostLink {
+                message_id: &post.message_id,
+                reply_to: &post.reply_to,
+                reply_to_node: &post.reply_to_node,
+            },
+            here,
+        )?;
+        Ok(Ok_::Empty(agora_protocol::v1::Empty {}))
+    })();
+    CommandResponse {
+        request_id: req.request_id.clone(),
+        result: Some(match result {
+            Ok(ok) => {
+                command_response::Result::Ok(agora_protocol::v1::CommandOk { result: Some(ok) })
+            }
+            Err(e) => command_response::Result::Err(e.to_info()),
         }),
     }
 }
