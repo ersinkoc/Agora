@@ -16,7 +16,7 @@ import { visible } from './hidden';
 import { BOUND_PREVIEW_FEEDBACK } from './previewFeedback';
 import { applyForward, type Forward, type PreviewSuggestion } from './preview';
 import type { InstallFinished } from './agentInstall';
-import { applyTeamChanged, keepTeam, roleOf, runHex, teamOf, type TeamRoleName, type TeamV } from './team';
+import { applyTeamChanged, keepTeam, roleOf, runHex, teamKey, teamOf, type TeamRoleName, type TeamV } from './team';
 export { HIDDEN_RANGES, visible } from './hidden';
 
 type Ev = agora.v1.Event.$Properties;
@@ -301,6 +301,11 @@ function localBoardKey(writer: string, projectId: string): string {
   return JSON.stringify([writer, projectId]);
 }
 
+/** Whether `writer`'s own board of `projectId` was handed over to the hub's board: its team is no longer the writer's (t-3134). */
+function handedOver(v: View, writer: string, projectId: string): boolean {
+  return v.localReviewBoards?.get(localBoardKey(writer, projectId))?.state === agora.v1.LocalTaskBoardState.LOCAL_TASK_BOARD_STATE_PROMOTED;
+}
+
 function recordLocalBoard(
   v: View, writer: string, change: agora.v1.LocalTaskBoardChanged.$Properties,
 ): void {
@@ -317,8 +322,11 @@ function recordLocalBoard(
   const board = before ?? { writer, projectId, revision, state: states.LOCAL_TASK_BOARD_STATE_WRITABLE, tasks: new Map() };
   board.revision = revision;
   if (state !== states.LOCAL_TASK_BOARD_STATE_UNSPECIFIED) board.state = state;
-  if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) board.tasks.clear();
-  else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, change.upsert);
+  // ADR-0155 (t-2931 slice 3d-3): the machine's team leaves with its handed-over board, and the hub's board writes the team from then on.
+  if (state === states.LOCAL_TASK_BOARD_STATE_PROMOTED) {
+    board.tasks.clear();
+    v.teams?.delete(teamKey(projectId, writer));
+  } else if (change.upsert?.taskId) board.tasks.set(change.upsert.taskId, change.upsert);
   else if (change.removeTaskId) board.tasks.delete(change.removeTaskId);
   boards.set(key, board);
 }
@@ -478,7 +486,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   }
   for (const row of s.team ?? []) {
     const team = teamOf(row);
-    if (team) keepTeam(v.teams ??= new Map(), team);
+    if (team && !(team.writer && handedOver(v, team.writer, team.projectId))) keepTeam(v.teams ??= new Map(), team);
   }
   for (const l of s.leases ?? []) {
     v.leases.set(leaseKey(l.agentId ?? '', l.path ?? ''), { agentId: l.agentId ?? '', path: l.path ?? '', expiresAtMs: num(l.expiresAtMs) });
@@ -785,7 +793,11 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       });
       break;
     }
-    case 'teamChanged': applyTeamChanged(v.teams ??= new Map(), producer, e.teamChanged); break;
+    case 'teamChanged': {
+      const writer = e.teamChanged.localBoardNodeId ?? '';
+      if (!(writer && handedOver(v, writer, e.teamChanged.projectId ?? ''))) applyTeamChanged(v.teams ??= new Map(), producer, e.teamChanged);
+      break;
+    }
     // ADR-0147 Amendment A: kept only for a running agent of the machine that says it, as the hub keeps it; a start, an end and
     // the machine's own start clear it (the machine says the counts again after its start).
     case 'agentUnreadChanged': {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
 import { applyEvent, boardKey, boards, fromSnapshot } from './view';
+import { teamKey } from './team';
 
 const states = agora.v1.LocalTaskBoardState;
 const writable = states.LOCAL_TASK_BOARD_STATE_WRITABLE;
@@ -46,5 +47,41 @@ describe('node-local Review projection', () => {
     expect(view.tasks.get(`${p}/t-1`)?.title).toBe('shared');
     models = boards(view);
     expect(models.map(board => board.writer?.id)).toEqual([undefined, 'beta']);
+  });
+
+  it('drops a machine\'s team once its board is handed over to the hub, and keeps the hub\'s and another machine\'s (t-3134)', () => {
+    const leader = (node: string) => [{ agent: { nodeId: node, agentId: 'agent-1', firstRunId: new Uint8Array(16).fill(1) }, role: agora.v1.TeamRole.TEAM_ROLE_LEADER }];
+    const view = fromSnapshot({
+      pos: 8,
+      localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision, state: writable }, { nodeId: 'beta', projectId: p, revision, state: writable }],
+      team: [
+        { projectId: p, localBoardNodeId: 'alpha', teamVersion: 3, members: leader('alpha') },
+        { projectId: p, localBoardNodeId: 'beta', teamVersion: 2, members: leader('beta') },
+      ],
+    });
+    expect(view.teams?.get(teamKey(p, 'alpha'))?.version).toBe('3');
+
+    applyEvent(view, 9, event('alpha', { revision: revision.add(1), state: promoted }));
+    expect(view.teams?.has(teamKey(p, 'alpha'))).toBe(false);
+    // A late change of the handed-over team, as the machine said it, does not bring it back.
+    applyEvent(view, 10, { producerId: 'alpha', body: 'teamChanged' as const,
+      teamChanged: { projectId: p, localBoardNodeId: 'alpha', teamVersion: 4, upserted: leader('alpha') } });
+    expect(view.teams?.has(teamKey(p, 'alpha'))).toBe(false);
+    // The hub's board now writes the team; another machine's own board and team are not touched.
+    applyEvent(view, 11, { producerId: 'hub', body: 'teamChanged' as const, teamChanged: { projectId: p, teamVersion: 1, upserted: leader('alpha') } });
+    expect(view.teams?.get(teamKey(p, ''))?.members.map(m => m.identity.node)).toEqual(['alpha']);
+    expect(view.teams?.get(teamKey(p, 'beta'))?.version).toBe('2');
+    applyEvent(view, 12, { producerId: 'beta', body: 'teamChanged' as const,
+      teamChanged: { projectId: p, localBoardNodeId: 'beta', teamVersion: 3, upserted: leader('beta') } });
+    expect(view.teams?.get(teamKey(p, 'beta'))?.version).toBe('3');
+
+    // A window that opens after the hand-over: a snapshot still naming the machine's team next to its handed-over board leaves it out.
+    const later = fromSnapshot({
+      pos: 20,
+      localReviewBoards: [{ nodeId: 'alpha', projectId: p, revision: revision.add(1), state: promoted }],
+      team: [{ projectId: p, localBoardNodeId: 'alpha', teamVersion: 3, members: leader('alpha') }, { projectId: p, teamVersion: 1, members: leader('alpha') }],
+    });
+    expect(later.teams?.has(teamKey(p, 'alpha'))).toBe(false);
+    expect(later.teams?.get(teamKey(p, ''))?.version).toBe('1');
   });
 });
