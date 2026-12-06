@@ -30,6 +30,16 @@ try {
     if (!id) throw new Error('The approval fixture agent did not start');
     run(['agent', 'prompt', id, 'ask']);
   }
+  // AGORA_PERF_NARROW=1 (with a phone-sized AGORA_PERF_VIEW, such as 360x780): the window keeps its desktop layout instead of the phone's
+  // (which leaves the Office out), so the Office's narrow stage is measured: its insets and the label placement that keeps tags clear of
+  // the title bar and the controls (t-3145).
+  if (process.env.AGORA_PERF_NARROW) await page.addInitScript(() => {
+    const own = window.matchMedia.bind(window);
+    const phone = '(max-width: 699px), (max-height: 500px) and (pointer: coarse)'; // PHONE_QUERY, apps/web/src/phone/nav.ts
+    window.matchMedia = (query) => query === phone
+      ? { matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false }
+      : own(query);
+  });
   // AGORA_PERF_LABELS=<busiest|every|needs-you|none>: the floor's Labels choice (t-3116; a base before t-3116 knows "all" for its cap).
   if (process.env.AGORA_PERF_LABELS) await page.addInitScript((mode) => localStorage.setItem('agora.office.labels', mode), process.env.AGORA_PERF_LABELS);
   // Every animation frame callback timed, and long tasks counted, from the first script on the page.
@@ -59,7 +69,9 @@ try {
       await page.locator('[data-point]').evaluateAll((buttons) =>
         buttons.find((button) => button.dataset.point.startsWith('["laptop",')).click());
     }
-    await page.getByRole('button', { name: 'Walk inside' }).last().waitFor();
+    // A narrow stage keeps Walk inside in its View menu: the floor's breadcrumb says it is there.
+    if (process.env.AGORA_PERF_NARROW) await page.locator('.office-breadcrumb button').nth(2).waitFor();
+    else await page.getByRole('button', { name: 'Walk inside' }).last().waitFor();
     if (needsYou) await page.locator('.office-agent-tag[data-state="needs-you"]:visible').waitFor();
   }
   // AGORA_PERF_PANE=1: back to the window first, so the office is measured in its pane (a smaller canvas) instead of the whole window.

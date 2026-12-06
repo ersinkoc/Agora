@@ -757,6 +757,14 @@ The floor's Labels choice "All" (t-3116) draws every desk's label, at most `DESK
 pass as "Busiest 4". `perf-office.mjs` with `AGORA_PERF_FLOOR=1` on blackview (whole window, 1136×863), base "Busiest 4" vs head "All":
 6 agents p95 1.60 / 1.60 ms, max 2.10 / 2.20 ms; 40 agents p95 1.80 / 1.80 ms, max 1.90 / 1.90 ms; no callback over 8 ms.
 
+A narrow stage (under 28rem, t-3145) gives the scene insets for its title bar and controls: the campus fit keeps them free, and the label
+pass holds tags between them and moves one that lands on another beside or under it (a few steps at most). A wide stage has no insets;
+its only new work is the "+N" tag's free-place check against the tags already placed. `AGORA_PERF_NARROW=1 AGORA_PERF_VIEW=360x780`
+measures the narrow stage (the window keeps its desktop layout at a phone's width). On blackview, 40 agents, 10 s, three builds
+interleaved (before the insets, with them, with the floor's narrow labels), callback p95: floor "Busiest" 1.30–1.50 / 1.30–1.50 /
+1.30–1.40 ms, floor "All" 1.20–1.30 / 1.20–1.30 / 1.20–1.40 ms, campus 0.70–0.80 / 0.60 / 0.60–0.70 ms; no callback over 8 ms. On the
+whole window (1136×863, 40 agents) the floor's p50 stayed 1.2–1.6 ms and its p95 moved within 1.6–2.6 ms on both builds.
+
 The campus refresh (t-651) keeps scenery instanced and uses beveled figures only at floor scale.
 The oak texture is a 56 KiB asset fetched when the 3D view opens and shared by its floor batches.
 
