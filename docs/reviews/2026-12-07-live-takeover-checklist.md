@@ -1,0 +1,172 @@
+# Live hub takeover and back: checklist (ADR-0086 Amendment E answer 1, t-3558)
+
+Date: 2026-12-06, for the run on 2026-12-07 right after 0.3.58. Author: blackview/agent-188, for agent-191 and the maintainer.
+Source: the rehearsal of 2026-12-06 on blackview. It ran the installed 0.3.57 binary in three scratch homes: a takeover from a
+standby at epoch 2, and back by export and `--replace` at epoch 3. Both sides' writes came through, and the old hub stepped down on
+proof.
+
+The rehearsal did not cover two things:
+- finding the hub with `AGORA-FIND1` on the LAN (the live hub held UDP 7446, so every node followed by file);
+- the "back by standby" variant (section 6).
+
+**[M]** marks a step only the maintainer can do: it needs an owner key, an answer at the terminal, or the machine's service unit. Every
+other step is mechanical and anyone at the machine can run it.
+
+## 0. Where things stand (read 2026-12-06 on blackview, 0.3.57)
+
+- **The live hub.** blackview. Its folder is `~/.agora/hub-lan`, not the default, so pass `--hub-dir ~/.agora/hub-lan` to every hub
+  command on blackview.
+  - `machine.toml`: `roles = ["hub","node"]`, `hub_listen = "0.0.0.0:7444"`.
+  - It runs as the `agora` service. `KillMode=process` keeps held agents through a node restart.
+- **The record.** Epoch 1, record 3, confirmed by the owner's browser device `web-e66767d9312346ca`. Its addresses are 192.168.1.246,
+  `blackview`, `blackview.dolphin-economy.ts.net`, 100.67.78.90, `[fd7a:115c:a1e0::942c:bf03]`, 192.168.0.131 and 192.168.2.111, all
+  on 7444. CA fingerprint `1A:43:60:FC:…:A0:5F`.
+- **The standby.** `agora hub standby list --hub-dir ~/.agora/hub-lan` says: "gmktec-ubuntu: allowed (number 1, signed by tui-def032)".
+  agent-191 reports it following at 0 s behind.
+- **Owner terminal keys.** The only one is `tui-def032` on blackview (`~/.agora/tui-device.p8`). gmktec has no terminal key yet. The
+  takeover on gmktec is signed by an owner key on gmktec, so section 1 makes one.
+- **Machines online.** blackview, gmktec-ubuntu, mac, WHITE.
+
+## 1. Before the takeover
+
+1. **Version.** Every machine runs 0.3.58. Check with `agora --version`.
+   - Check `agora hub takeover --help` on gmktec for the flags used below. The rehearsal used 0.3.57's.
+2. **[M] An owner key on gmktec.**
+   - On blackview: `agora hub login --hub-dir ~/.agora/hub-lan`. It prints an owner sign-in code.
+   - On gmktec: `agora tui --hub blackview.dolphin-economy.ts.net:7444 --ca ~/.agora/link/ca.pem --code CODE`. Quit once it shows
+     the hub. This writes gmktec's `~/.agora/tui-device.p8` and registers the key under the owner.
+   - Check on blackview: `agora hub devices --hub-dir ~/.agora/hub-lan` lists "Terminal on gmktec-ubuntu · FP · owner". Note FP.
+3. **[M] Every machine trusts that key.** On blackview, gmktec, mac and WHITE, run `agora node trust --from-hub`. Compare the
+   fingerprint with FP and answer `y`.
+   - A machine that skips this refuses the epoch-2 record. `agora doctor` then shows `hub-record-untrusted`.
+4. **The standby is current.** On gmktec, `agora status` says "Standby copy: following the hub; position N committed". Note N.
+5. **Addresses for the new record.** On gmktec, note:
+   - its Tailscale name `gmktec-ubuntu.dolphin-economy.ts.net`;
+   - its Tailscale IPv4 (`tailscale ip -4`);
+   - its LAN IPv4 (`hostname -I`).
+6. **Ports.** On gmktec, TCP 7444 and UDP 7446 are open.
+7. **Before state** (to compare in section 3). Note:
+   - `agora hub machines` (4 online);
+   - `agora hub user list`;
+   - the running agents in the window;
+   - one task on the board and one held lease.
+
+## 2. The takeover (blackview to gmktec, epoch 2)
+
+1. **[M] Stop only the hub on blackview.** A killed hub is restarted by the service, so:
+   - set `roles = ["node"]` in blackview's `machine.toml`;
+   - run `agora down`, then `agora up`.
+
+   The node and its held agents keep running. Check that `ss -ltnp | grep 7444` on blackview shows nothing.
+2. **[M] Take over, on gmktec.** Run:
+
+   ```
+   agora hub takeover --from-standby --listen 0.0.0.0:7444 --name gmktec-ubuntu.dolphin-economy.ts.net --name <Tailscale IPv4> --name <LAN IPv4>
+   ```
+
+   - Without `--name`, the record holds only `gmktec-ubuntu:7444`.
+   - It shows the lag ("lacked 0 positions…"), "last heard N s ago", the addresses and the new CA fingerprint, then asks for the old
+     hub's name.
+   - Read all of it, then type `blackview`. A key typed within a moment of the question is refused as "too soon".
+   - **Do not decline even once.** A decline restarts the standby, and with the hub gone the lag becomes "not known". The takeover is
+     still allowed at the terminal, but it is audited as `hub.takeover_lag_unknown`.
+3. **Start the hub on gmktec.**
+   - Add `"hub"` to gmktec's `roles` and run `agora up`, or run `agora hub run --listen 0.0.0.0:7444`.
+   - Then run `agora node follow ~/.agora/hub/hub-record-epoch2.bin` on gmktec too. Its own node still pins the old CA; the takeover's
+     success text says so.
+4. **The other machines.**
+   - On the LAN, a node whose hub is away for 60 s asks with `AGORA-FIND1` and follows the new hub by itself. It tries less and less
+     often, up to every 10 minutes.
+   - Tailscale-only machines, and any machine still on blackview after 2 minutes: copy `hub-record-epoch2.bin` from gmktec, then run
+     `agora node follow FILE`. Compare the fingerprint, or pass `--yes --fingerprint FP`.
+     - **[M]** answers the fingerprint question.
+     - The running node reconnects at its next try, without a restart. It keeps its old-CA certificate, which stays valid for 90 days.
+   - blackview's own node follows the same way.
+5. **[M] The window.**
+   - Run `agora remote tailscale --serve` on gmktec. The window's address becomes gmktec's.
+   - Browsers sign in again: a new origin is a new device, and passkeys are per host.
+   - `agora panel` users keep their 127.0.0.1 origin.
+
+## 3. Check after the takeover
+
+On gmktec:
+1. `agora hub record`: epoch 2, the gmktec addresses, the new CA fingerprint, signed by gmktec's terminal key.
+2. `agora hub machines`: all 4 online.
+3. `agora hub user list`: the same as before.
+4. In the window, the agents noted in section 1.7 still run, and the board task is there. Check the lease too. In the rehearsal,
+   0.3.57 lost leases. 0.3.58 stores them in the hub's database (eca569e8e), but no takeover has tested that yet.
+5. On blackview: `agora status` follows gmktec and is not fenced.
+6. Write one thing through the new hub, such as a task, so the return can show it came back.
+
+## 4. Back (gmktec to blackview, epoch 3), as rehearsed
+
+1. **Stop gmktec's hub first.** Remove `"hub"` from its roles, run `agora down` and `agora up`, then check that `ss -ltnp | grep 7444`
+   shows nothing.
+   - Anything written after the export is lost.
+   - In the rehearsal the first stop missed the process, so the export came from a running hub. Check the port before exporting.
+2. **Export, on gmktec.** Run `agora hub export ~/hub-epoch2.db`, then copy the file to blackview.
+3. **[M] Take back, on blackview.** Run:
+
+   ```
+   agora hub takeover --from ~/hub-epoch2.db --replace --listen 0.0.0.0:7444 --hub-dir ~/.agora/hub-lan --name 192.168.1.246 --name blackview --name blackview.dolphin-economy.ts.net --name 100.67.78.90 --name [fd7a:115c:a1e0::942c:bf03] --name 192.168.0.131 --name 192.168.2.111
+   ```
+
+   - The old hub's name to type is `gmktec-ubuntu`.
+   - The old db is kept as `hub.db.before-import-*`.
+   - It reuses blackview's own CA in that folder, so the record's CA fingerprint is blackview's old one.
+   - It is signed with `tui-def032`, which every machine trusts.
+4. **[M] Roles.** Set blackview's `roles = ["hub","node"]` back, then run `agora down` and `agora up`. Then run
+   `agora node follow ~/.agora/hub-lan/hub-record-epoch3.bin` on blackview.
+5. **The other machines.** Same as section 2.4, with `hub-record-epoch3.bin`.
+6. **The old hub.** Once any node shows gmktec's hub the epoch-3 record, that hub steps down, keeps `superseded-3.db` and serves nobody
+   after that.
+7. **[M] The window.** Run `agora remote tailscale --serve` on blackview again. Browsers sign in again.
+8. **gmktec as standby again.**
+   - Move gmktec's `~/.agora/hub` aside; `--from-standby` and `standby enable` refuse a folder in use.
+   - Then, on blackview: `agora hub standby allow gmktec-ubuntu --hub-dir ~/.agora/hub-lan`.
+   - Then, on gmktec: `agora hub standby enable`.
+   - Check `agora hub standby list --hub-dir ~/.agora/hub-lan` first. If gmktec is still listed as allowed, skip the `allow`.
+   - See the renewal note in section 7.
+
+## 5. Check after the return
+
+Repeat section 3 on blackview:
+- epoch 3 and blackview's old CA fingerprint;
+- 4 online;
+- the users;
+- the agents;
+- the task written in section 3.6 is there.
+
+`agora status` on gmktec is the node only, following blackview.
+
+## 6. Not rehearsed: back by standby (better RPO)
+
+Instead of section 4, make blackview gmktec's standby:
+1. move `~/.agora/hub-lan` aside;
+2. allow and enable the standby;
+3. take over with `--from-standby` on blackview.
+
+This loses nothing written after an export, but it was not rehearsed. Use section 4 unless the maintainer chooses this.
+
+## 7. What is lost, and known gaps
+
+- **Writes after the standby's last frame.** Usually 0; the takeover's question shows the count.
+- **Writes after the export**, on the return.
+- **Transient hub state:** sign-in codes, pairing sessions, passkey challenges and enrollment codes. Pending approvals come back as nodes
+  announce them again.
+- **Browser sessions** whose origin changed.
+- **The hub token.** `<hub dir>/token` is new on each new hub; an export never carries it. Scripts that use it need the new one.
+- **Renewal within an hour** (`docs/backlog/follow-ups.md`). A machine enrolled or renewed less than an hour before a takeover cannot
+  renew at the new hub until that hour ends, so its standby cannot follow there. All four machines enrolled long ago.
+
+## 8. Stop points
+
+Stop and keep the current hub if:
+- in section 2.2 the lag is not 0, or "last heard" is more than 10 s: the standby is behind;
+- in section 3 any machine refuses the record (`hub-record-untrusted`): finish section 1.3 on it and run `node follow` again;
+- an agent stopped. Agents never depend on the hub (the node keeps them), so a stopped agent is a bug: collect the node log before
+  anything else.
+
+To undo section 2 at any point, run section 4. blackview's history then continues at epoch 3.
+
+Never restart blackview's old hub on its epoch-1 folder as it is: every node that saw epoch 2 refuses it as older.

@@ -1,9 +1,11 @@
-//! Pure domain model: projects, agents, terminals, worktrees, tasks, leases. No I/O, no async, no platform code.
+//! Pure domain model: projects, agents, terminals, worktrees, tasks, leases, and the rules of automatic hub takeover. No I/O, no
+//! async, no platform code.
 //!
 //! Time is plain milliseconds since the Unix epoch (`u64`) passed in by the caller, so everything here is
 //! deterministic and testable without clocks.
 
 pub mod agent;
+pub mod auto_takeover;
 pub mod events;
 pub mod filename;
 pub mod ids;

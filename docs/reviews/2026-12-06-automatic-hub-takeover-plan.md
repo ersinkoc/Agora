@@ -142,6 +142,17 @@ Each gap below needs new protocol messages (schema, the maintainer's OK), and G1
   its machine follows the record and its node renewed there, it gets a snapshot of epoch 2 and stays the new hub's standby (the old
   hub's grant is in force there). From that copy a takeover is refused while the new hub answers. It found the renewal gap in
   follow-ups ("A machine that joined or renewed less than an hour before a takeover…").
+- **S0b, the pure rules (no schema, no I/O).** **Built** in `crates/agora-core/src/auto_takeover.rs`, Amendment E's rules as plain
+  functions with unit tests. The module covers:
+  - when a takeover part is in force, the majority, and each candidate's wait (90 s plus 30 s per candidate before it);
+  - the hub's lease over a 60 s window, with its lapse and regain changes and the recount after a suspend;
+  - a member's answer with each refusal code, and the vote book (one vote per epoch, written before the vote leaves);
+  - the candidate's tally, and the nonce window.
+
+  One test goes through every vote assignment of lists of 2 to 6 members and checks that two candidates never both reach a majority.
+  S4 to S6 use these rules.
+- **The live check of answer 1.** The steps are in [the live takeover checklist](2026-12-07-live-takeover-checklist.md), from the
+  2026-12-06 rehearsal.
 - **S1, observe only (after question 1).** The hub records when it would have held or lost the 60 s lease, and the standbys record how
   often 90 s of silence happened. `agora hub status` shows both. Nothing is enforced. It is local files and locale lines, no schema. It
   measures flapping on the real machines (Wi-Fi, sleep) before anything acts on it.
