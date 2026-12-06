@@ -11,9 +11,10 @@
 //   card is open again with no checkpoint, B gets the fixed "taken back" notice and its task_complete is refused; a retry finds nothing to
 //   take back.
 // - The project's leader C hands a task on (`task_transfer`, t-3205 S7) under the owner's grant (`agora team grant`, signed with a scratch
-//   key this node trusts): with `give` alone the tool is not offered and a call is team.not_leader; with `move_on_quota` it moves A's
-//   task to B at A's checkpoint, a repeat with its transfer_id replays, a plain repeat is mesh.recipient_unknown, and A, not the leader,
-//   is refused. No captured output names an account.
+//   key this node trusts): with `give` alone the tool is not offered and a call is team.not_leader; with `move_on_quota` it is refused
+//   while A's checkpoint names a commit B's checkout lacks (task.checkpoint_unreachable, nothing moves), then moves A's task to B at
+//   A's next checkpoint; a repeat with its transfer_id replays, a plain repeat is mesh.recipient_unknown, the same transfer_id to
+//   another agent is task.transfer_reused, and A, not the leader, is refused (t-3205 S10). No captured output names an account.
 // Each check prints `ok` or `FAIL`. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites (target/debug/agora and agora-fake-agent, PW_DIR, CHROME). AGORA_TEST_WEB names a built
 // web folder (else apps/web/dist).
@@ -234,11 +235,11 @@ try {
     return g;
   };
 
-  // A holds a second card, with a checkpoint B's checkout reaches.
+  // A holds a second card, first with a checkpoint naming a commit B's checkout lacks.
   const T2 = (await ma.tool('task_create', { title: 'Port the lexer' }))?.task_id;
   const claimed2 = await ma.tool('task_claim', { task_id: T2 });
-  const point2 = await ma.tool('task_checkpoint', { task_id: T2, summary: 'Lexer: identifiers done.', commits: [head], branch: 'main' });
-  check(!!T2 && !refusal(claimed2) && !refusal(point2), `A claims T2 and writes a checkpoint (${said(point2)})`);
+  const point2 = await ma.tool('task_checkpoint', { task_id: T2, summary: 'Lexer: identifiers done.', commits: [missing] });
+  check(!!T2 && !refusal(claimed2) && !refusal(point2), `A claims T2 and writes a checkpoint naming a commit nobody has (${said(point2)})`);
 
   const giveOnly = await grant('--hours', '1', '--actions', 'give');
   check(giveOnly.ok, `agora team grant gives the leader give alone (${flat(giveOnly.out)})`);
@@ -254,6 +255,15 @@ try {
   check(!(await ma.tools()).some((x) => x.name === 'task_transfer'), 'A, not the leader, is not offered task_transfer');
   const byA = await ma.tool('task_transfer', { task_id: T2, to: b });
   check(refusal(byA) === 'team.not_leader', `A's task_transfer is team.not_leader (${said(byA)})`);
+  const far2 = await mc.tool('task_transfer', { task_id: T2, to: b });
+  check(refusal(far2) === 'task.checkpoint_unreachable', `the leader's task_transfer is refused while B's checkout lacks the checkpoint's commit (${said(far2)})`);
+  const still2 = task('checkpoint', T2, '--project', pid, '--board', 'laptop');
+  check(still2.out.includes(`held by laptop/${a}`), `nothing moved: A still holds T2 (${flat(still2.out)})`);
+  // A commits and writes a checkpoint B's checkout reaches.
+  const point2b = await ma.tool('task_checkpoint', { task_id: T2, summary: 'Lexer: identifiers done.', commits: [head], branch: 'main' });
+  check(!refusal(point2b), `A writes a checkpoint for T2 naming its commit and branch (${said(point2b)})`);
+  await until(() => task('checkpoint', T2, '--project', pid, '--board', 'laptop').out.includes(head));
+  await sleep(1100); // one leader give or hand-on a second (mesh.rate_limited)
   const X2 = randomBytes(16).toString('hex');
   const led2 = await mc.tool('task_transfer', { task_id: T2, to: b, transfer_id: X2 });
   check(!refusal(led2) && led2?.transfer_id === X2 && led2?.replayed === false && /^\d+$/.test(led2?.claim_revision ?? ''),
@@ -274,6 +284,11 @@ try {
   await sleep(1100);
   const plain2 = await mc.tool('task_transfer', { task_id: T2, to: b });
   check(refusal(plain2) === 'mesh.recipient_unknown', `a plain repeat after the move is mesh.recipient_unknown (${said(plain2)})`);
+  await sleep(1100);
+  const reused2 = await mc.tool('task_transfer', { task_id: T2, to: a, transfer_id: X2, claim_revision: led2?.from_claim_revision });
+  check(refusal(reused2) === 'task.transfer_reused', `the leader's transfer_id with another target is task.transfer_reused (${said(reused2)})`);
+  const held2b = task('checkpoint', T2, '--project', pid, '--board', 'laptop');
+  check(held2b.out.includes(`held by laptop/${b}`), `B still holds T2 after the leader's refusals (${flat(held2b.out)})`);
   const ended = team('grant', pid, 'end');
   check(ended.ok, `agora team grant … end takes the grant back (${flat(ended.out)})`);
 
