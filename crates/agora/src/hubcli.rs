@@ -3828,10 +3828,32 @@ mod store_tests {
     use super::*;
     use std::cell::Cell;
 
-    fn tmp(name: &str) -> PathBuf {
+    /// A test's folder, removed when the test ends: also when it fails, or returns early where the platform cannot make a link.
+    struct Tmp(PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = PathBuf;
+        fn deref(&self) -> &PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Tmp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn tmp(name: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!("agora-store-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
-        d
+        Tmp(d)
     }
 
     const NEW: [&str; 5] = ["wss://h:1", "new", "NEWCA", "NEWCERT", "NEWKEY"];

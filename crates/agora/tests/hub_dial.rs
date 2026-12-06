@@ -30,10 +30,33 @@ impl ClientAuth for NoClients {
     }
 }
 
-fn tmp(name: &str) -> PathBuf {
+/// A test's folder, removed when the test ends, also when it fails. Bind it before the hub, nodes and clients that use it, so they are
+/// dropped (and stopped) first.
+struct Tmp(PathBuf);
+
+impl std::ops::Deref for Tmp {
+    type Target = PathBuf;
+    fn deref(&self) -> &PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Tmp {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn tmp(name: &str) -> Tmp {
     let d = std::env::temp_dir().join(format!("agora-dial-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
-    d
+    Tmp(d)
 }
 
 struct Hubside {
@@ -342,7 +365,8 @@ fn sink_with_agent(dir: &Path, node: &str) -> Arc<EventSink> {
 fn a_node_dials_the_hub_and_its_agents_appear_in_the_view_then_new_events_follow() {
     let hub = hubside("laptop");
     let addr = hub.listen("127.0.0.1:0");
-    let sink = sink_with_agent(&tmp("live"), "laptop");
+    let home_live = tmp("live");
+    let sink = sink_with_agent(&home_live, "laptop");
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
 
     wait("the node to appear", || {
@@ -368,7 +392,8 @@ fn the_terminal_console_gets_the_snapshot_of_a_node_and_draws_it() {
     use agora_tui::client::{Hub as ConsoleHub, Session, Update};
     let hub = hubside("laptop");
     let addr = hub.listen("127.0.0.1:0");
-    let sink = sink_with_agent(&tmp("console"), "laptop");
+    let home_console = tmp("console");
+    let sink = sink_with_agent(&home_console, "laptop");
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
     wait("the node to appear", || {
         hub.state.hub.view().0.agents.contains_key("laptop/agent-1")
@@ -1252,7 +1277,8 @@ fn a_node_keeps_working_without_the_hub_and_catches_up_when_it_appears() {
     // A port nobody listens on yet, so the node's first attempts are refused: a quiet one, never a freed `:0` one that another test's
     // listener can be given before this hub listens there (t-832 F2290).
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], quiet_port()));
-    let sink = sink_with_agent(&tmp("late"), "server");
+    let home_late = tmp("late");
+    let sink = sink_with_agent(&home_late, "server");
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
     // Events keep being recorded locally while nobody listens.
     sink.node_resources("server", 1, 1, 0);
@@ -1276,7 +1302,8 @@ fn a_node_that_returns_under_a_known_name_with_an_empty_data_dir_is_still_heard(
     let hub = hubside("vps");
     let addr = hub.listen("127.0.0.1:0");
     // First life: five or more events reach the hub and are acknowledged.
-    let first = sink_with_agent(&tmp("returns-1"), "vps");
+    let home_returns_1 = tmp("returns-1");
+    let first = sink_with_agent(&home_returns_1, "vps");
     first.node_resources("vps", 1, 1, 0);
     first.node_resources("vps", 2, 2, 0);
     let link = spawn(Arc::clone(&first), hub.link(addr)).unwrap();
@@ -1287,7 +1314,8 @@ fn a_node_that_returns_under_a_known_name_with_an_empty_data_dir_is_still_heard(
     drop(link);
 
     // Second life: same name and certificate, a fresh data directory; it records two events and knows how to announce itself.
-    let second = Arc::new(EventSink::open(&tmp("returns-2"), "vps").unwrap());
+    let home_returns_2 = tmp("returns-2");
+    let second = Arc::new(EventSink::open(&home_returns_2, "vps").unwrap());
     second.node_online("vps");
     second.checkout_discovered("vps", "reborn", Path::new("/work/reborn"));
     assert!(
@@ -1322,7 +1350,8 @@ fn a_node_that_returns_under_a_known_name_with_an_empty_data_dir_is_still_heard(
 fn a_node_that_lost_unacknowledged_events_resyncs_over_the_link() {
     let hub = hubside("burst");
     let addr = hub.listen("127.0.0.1:0");
-    let sink = Arc::new(EventSink::open_with_cap(&tmp("burst"), "burst", 1200).unwrap());
+    let home_burst = tmp("burst");
+    let sink = Arc::new(EventSink::open_with_cap(&home_burst, "burst", 1200).unwrap());
     // Its start (`NodeOnline`, the first event) is among what the cap dropped, so the announcement is led by `NodeOnline` (ADR-0055).
     sink.set_announcer(Box::new(|ev, how| {
         if how == Announce::Restart {
@@ -1390,7 +1419,8 @@ fn a_certificate_the_hub_does_not_know_never_gets_in() {
     let mut link = hub.link(addr);
     link.cert_pem = rogue.cert_pem;
     link.key_pem = key_pem;
-    let sink = sink_with_agent(&tmp("rogue"), "rogue");
+    let home_rogue = tmp("rogue");
+    let sink = sink_with_agent(&home_rogue, "rogue");
     let _l = spawn(Arc::clone(&sink), link).unwrap();
     std::thread::sleep(Duration::from_secs(2));
     assert!(hub.state.hub.view().0.nodes.is_empty());
@@ -1743,6 +1773,8 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_core::AgentId;
     use agora_mesh::broker::AgentInfo;
     use agora_node::uplink_client::MeshOut;
@@ -1783,6 +1815,7 @@ fn an_agent_messages_an_agent_on_another_node_through_the_hub_and_a_failure_come
                 state: "idle".into(),
             })
             .unwrap();
+        homes.borrow_mut().push(dir);
         (node, up, agent, socket)
     };
     let (cert, key) = (hub.enroll("alpha"), hub.enroll("beta"));
@@ -1936,6 +1969,8 @@ fn a_message_between_machines_is_recorded_by_both_and_one_to_a_stopped_machine_f
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_core::AgentId;
     use agora_hub::store::EventStore;
     use agora_mesh::broker::AgentInfo;
@@ -1979,6 +2014,7 @@ fn a_message_between_machines_is_recorded_by_both_and_one_to_a_stopped_machine_f
                 state: "idle".into(),
             })
             .unwrap();
+        homes.borrow_mut().push(dir);
         (node, up, agent, socket)
     };
     let (cert, key) = (hub.enroll("alpha"), hub.enroll("beta"));
@@ -2099,6 +2135,8 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_hub::store::EventStore;
     use agora_mesh::broker::AgentInfo;
     use agora_node::uplink_client::MeshOut;
@@ -2185,6 +2223,7 @@ fn a_reply_lost_after_the_claim_is_committed_comes_back_from_the_hub_after_it_re
             "initialize",
             json!({"protocolVersion": "2025-03-26"}),
         );
+        homes.borrow_mut().push(dir);
         (node, up, conn)
     };
     let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
@@ -2677,6 +2716,8 @@ fn two_idle_agents_on_two_machines_race_for_one_marked_task_and_one_takes_it() {
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_mesh::broker::AgentInfo;
     use agora_node::uplink_client::MeshOut;
     use agora_protocol::v1;
@@ -2755,6 +2796,7 @@ fn two_idle_agents_on_two_machines_race_for_one_marked_task_and_one_takes_it() {
             "initialize",
             json!({"protocolVersion": "2025-03-26"}),
         );
+        homes.borrow_mut().push(dir);
         (node, up, conn)
     };
     let (ca, cb, cc) = (hub.enroll("alpha"), hub.enroll("beta"), hub.enroll("gamma"));
@@ -2888,6 +2930,8 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_mesh::broker::AgentInfo;
     use agora_node::uplink_client::MeshOut;
     use serde_json::{json, Value};
@@ -2952,6 +2996,7 @@ fn agents_on_two_nodes_share_a_board_claims_leases_and_handoffs_and_it_fails_clo
             "initialize",
             json!({"protocolVersion": "2025-03-26"}),
         );
+        homes.borrow_mut().push(dir);
         (node, up, id, conn)
     };
     let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
@@ -3162,6 +3207,7 @@ fn durable_handoff_over_uplink(reattach: bool) {
             }
         }
     }
+    let giver_home = tmp(&format!("durable-giver{suffix}"));
     let receiver_home = tmp(&format!("durable-receiver{suffix}"));
     let _cleanup = HolderCleanup(receiver_home.clone());
     let held = reattach.then(|| {
@@ -3254,13 +3300,13 @@ command = [{:?}, "--adapter", "--relay-session"]
         );
         (node, uplink, id, conn, cfg, cert)
     };
-    let (_giver, _giver_link, giver_id, mut from, _, _) = start(
-        "durable-giver",
-        tmp(&format!("durable-giver{suffix}")),
-        None,
+    let (_giver, _giver_link, giver_id, mut from, _, _) =
+        start("durable-giver", giver_home.to_path_buf(), None);
+    let (mut receiver_node, mut receiver_link, receiver_id, mut to, cfg, cert) = start(
+        "durable-receiver",
+        receiver_home.to_path_buf(),
+        held.clone(),
     );
-    let (mut receiver_node, mut receiver_link, receiver_id, mut to, cfg, cert) =
-        start("durable-receiver", receiver_home, held.clone());
     let receiver_data = &cfg.data_dir;
     let receiver = format!("durable-receiver/{}", receiver_id.as_str());
     wait("both agents on the shared board", || {
@@ -3467,12 +3513,13 @@ fn an_agent_sees_every_machine_and_agent_of_its_hub_unless_people_or_its_machine
                 "initialize",
                 json!({"protocolVersion": "2025-03-26"}),
             );
-            (node, up, conn, dir)
+            // The folder first: it is bound first, so it is dropped (removed) after its node.
+            (dir, node, up, conn)
         };
     let (ca, cb, cg) = (hub.enroll("alpha"), hub.enroll("beta"), hub.enroll("gamma"));
-    let (a, ua, mut ac, adir) = start("alpha", "a1", "p", "", ca.0, ca.1);
-    let (b, ub, mut bc, bdir) = start("beta", "b1", "q", "mesh.fleet = false\n", cb.0, cb.1);
-    let (g, ug, _gc, gdir) = start("gamma", "g1", "r", "", cg.0, cg.1);
+    let (adir, a, ua, mut ac) = start("alpha", "a1", "p", "", ca.0, ca.1);
+    let (bdir, b, ub, mut bc) = start("beta", "b1", "q", "mesh.fleet = false\n", cb.0, cb.1);
+    let (gdir, g, ug, _gc) = start("gamma", "g1", "r", "", cg.0, cg.1);
     for (node, agent) in [
         ("alpha", "alpha/a1"),
         ("beta", "beta/b1"),
@@ -3799,7 +3846,8 @@ fn the_terminal_console_removes_a_closed_agent_from_every_list_but_not_a_running
     use agora_tui::client::{Hub as ConsoleHub, Session};
     let hub = hubside("laptop");
     let addr = hub.listen("127.0.0.1:0");
-    let sink = sink_with_agent(&tmp("forget"), "laptop");
+    let home_forget = tmp("forget");
+    let sink = sink_with_agent(&home_forget, "laptop");
     let _link = spawn(Arc::clone(&sink), hub.link(addr)).unwrap();
     wait("the node to appear", || {
         hub.state.hub.view().0.agents.contains_key("laptop/agent-1")
@@ -4140,12 +4188,9 @@ fn a_member_browses_and_starts_in_a_granted_projects_folders_on_a_real_machine()
     .unwrap();
     // Two projects of the machine; a link inside the member's project leads into the other one. Spelled as the machine reports
     // folders (on Windows without the verbatim `\\?\` prefix `std::fs::canonicalize` gives).
-    let pick = agora_platform::canonicalize_plain(&{
-        let p = tmp("member-folder-pick");
-        std::fs::create_dir_all(&p).unwrap();
-        p
-    })
-    .unwrap();
+    let pick_dir = tmp("member-folder-pick");
+    std::fs::create_dir_all(&*pick_dir).unwrap();
+    let pick = agora_platform::canonicalize_plain(&pick_dir).unwrap();
     for name in ["app", "other"] {
         let repo = pick.join(name);
         std::fs::create_dir_all(repo.join("src")).unwrap();
@@ -5164,7 +5209,8 @@ fn the_terminal_console_keeps_a_forget_refusals_permission_details() {
     let mut hub = hubside("laptop");
     Arc::get_mut(&mut hub.state).unwrap().auth = Box::new(Viewer);
     let addr = hub.listen("127.0.0.1:0");
-    let sink = sink_with_agent(&tmp("forget-viewer"), "laptop");
+    let home_forget_viewer = tmp("forget-viewer");
+    let sink = sink_with_agent(&home_forget_viewer, "laptop");
     sink.record_bodies(vec![agora_protocol::v1::event::Body::AgentExited(
         agora_protocol::v1::AgentExited {
             agent_id: "agent-1".into(),
@@ -5269,7 +5315,8 @@ fn the_hub_says_why_it_refuses_events_that_name_another_node() {
     let hub = hubside("laptop");
     let addr = hub.listen("127.0.0.1:0");
     // A buffer written under another name, sent over the certificate of `laptop`.
-    let sink = sink_with_agent(&tmp("mismatch"), "someone-else");
+    let home_mismatch = tmp("mismatch");
+    let sink = sink_with_agent(&home_mismatch, "someone-else");
     let link = hub.link(addr);
     let stop = std::sync::atomic::AtomicBool::new(false);
     let r = hub
@@ -5383,7 +5430,8 @@ fn the_node_reports_its_hub_link_state_for_status() {
     let hub = hubside("laptop");
     let dir = tmp("link-state");
     std::fs::create_dir_all(&dir).unwrap();
-    let sink = sink_with_agent(&tmp("link-state-events"), "laptop");
+    let home_link_state_events = tmp("link-state-events");
+    let sink = sink_with_agent(&home_link_state_events, "laptop");
     let mut link = hub.link(closed);
     link.state_dir = Some(dir.clone());
     let _refused = spawn(Arc::clone(&sink), link).unwrap();
@@ -6006,6 +6054,8 @@ fn a_shared_lease_is_renewed_by_its_node_and_given_back_when_the_hub_sees_its_ag
     if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
         return;
     }
+    // Each machine's folder, removed when the test ends, after its node (bound before the hub and the nodes).
+    let homes = std::cell::RefCell::new(Vec::<Tmp>::new());
     use agora_mesh::broker::AgentInfo;
     use agora_node::uplink_client::MeshOut;
     use serde_json::{json, Value};
@@ -6071,6 +6121,7 @@ fn a_shared_lease_is_renewed_by_its_node_and_given_back_when_the_hub_sees_its_ag
             "initialize",
             json!({"protocolVersion": "2025-03-26"}),
         );
+        homes.borrow_mut().push(dir);
         (node, up, id, conn)
     };
     let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
@@ -6222,11 +6273,12 @@ fn an_agent_starts_a_helper_on_another_machine_with_the_persons_decision_there()
         link.mesh = Some(Arc::clone(&node.mesh));
         link.spawner = Some(Arc::clone(&node.spawner));
         let up = spawn(Arc::clone(&node.events), link).unwrap();
-        (node, up, cfg.socket, dir)
+        // The folder first: it is bound first, so it is dropped (removed) after its node.
+        (dir, node, up, cfg.socket)
     };
     let (ca, cb) = (hub.enroll("alpha"), hub.enroll("beta"));
-    let (alpha, _ua, alpha_sock, alpha_dir) = start("alpha", ca.0, ca.1);
-    let (beta, _ub, beta_sock, beta_dir) = start("beta", cb.0, cb.1);
+    let (alpha_dir, alpha, _ua, alpha_sock) = start("alpha", ca.0, ca.1);
+    let (beta_dir, beta, _ub, beta_sock) = start("beta", cb.0, cb.1);
     wait("both machines to agree on mesh.spawn.remote", || {
         let agreed = hub
             .state
@@ -8033,12 +8085,9 @@ fn a_member_sees_its_projects_worktrees_and_nothing_of_another_projects() {
         "kind = \"shell\"\ndisplay_name = \"Shell\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"sh\"]\n",
     )
     .unwrap();
-    let pick = agora_platform::canonicalize_plain(&{
-        let p = tmp("member-worktrees-pick");
-        std::fs::create_dir_all(&p).unwrap();
-        p
-    })
-    .unwrap();
+    let pick_dir = tmp("member-worktrees-pick");
+    std::fs::create_dir_all(&*pick_dir).unwrap();
+    let pick = agora_platform::canonicalize_plain(&pick_dir).unwrap();
     for name in ["app", "other"] {
         let repo = pick.join(name);
         std::fs::create_dir_all(&repo).unwrap();

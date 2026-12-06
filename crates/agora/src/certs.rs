@@ -142,11 +142,33 @@ mod tests {
     use super::*;
     use agora_hub::ca::{new_device_request, Ca};
 
-    fn dir(name: &str) -> std::path::PathBuf {
+    /// A test's folder, removed when the test ends: also when it fails, or returns early where the platform cannot make a link.
+    struct Tmp(std::path::PathBuf);
+
+    impl std::ops::Deref for Tmp {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<Path> for Tmp {
+        fn as_ref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn dir(name: &str) -> Tmp {
         let d = std::env::temp_dir().join(format!("agora-certs-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        d
+        Tmp(d)
     }
 
     #[test]
@@ -199,7 +221,7 @@ mod tests {
         );
     }
 
-    fn renewal_dir(name: &str) -> (std::path::PathBuf, i64) {
+    fn renewal_dir(name: &str) -> (Tmp, i64) {
         let d = dir(name);
         let (_, csr) = new_device_request().unwrap();
         let ca = Ca::generate("ca").unwrap();
