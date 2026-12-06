@@ -6,7 +6,7 @@
 
 use super::actions::{capability_missing, invalid};
 use super::*;
-use crate::mesh_server::team_writer::{identity_of, role_of, run_of};
+use crate::mesh_server::team_writer::{grant_of, identity_of, role_of, run_of};
 use crate::mesh_server::{TeamCommand, TeamRequest};
 use agora_core::team::AgentIdentity;
 use agora_mesh::broker::team::ProvenRun;
@@ -22,13 +22,20 @@ fn team_command_with(
     cmd: &Cmd,
     live: impl Fn(&AgentId) -> Option<[u8; 16]>,
 ) -> Result<v1::CommandOk, Error> {
+    // ADR-0155 slice 2: the leader's grant needs the team writer too, and is named by its own capability.
+    let missing = if matches!(cmd, Cmd::TeamGrantSet(_)) {
+        agora_protocol::handshake::TEAM_LEADER_GIVE_V1
+    } else {
+        agora_protocol::handshake::TEAM_V1
+    };
     let mesh = ctx
         .mesh
         .as_ref()
         .filter(|mesh| mesh.team_writer())
-        .ok_or_else(|| capability_missing(agora_protocol::handshake::TEAM_V1))?;
+        .ok_or_else(|| capability_missing(missing))?;
     let request = match cmd {
         Cmd::TeamRoleSet(set) => role_set(ctx, set, live)?,
+        Cmd::TeamGrantSet(set) => grant_set(ctx, mesh, set, live, crate::grants::now_ms())?,
         Cmd::TeamUnbind(unbind) => {
             let identity = named(ctx, &unbind.project_id, unbind.agent.as_ref())?;
             let bound = run_of(&unbind.expected_bound_run_id)
@@ -103,6 +110,74 @@ fn role_set(
 }
 
 /// The identity a command names: well-formed, of this node, in a project this node has.
+/// ADR-0155 slice 2 (t-2128 S2b): the owner's `TeamGrantSet` for a project this node's board writes. A grant is taken only when it is for
+/// this project (its folded id), made at the next version, names the leader as this node's ledger shows it (this node, the first run
+/// it recorded, an agent of this project) bound to the run the supervisor runs it under now, and carries the signature of one of the
+/// owner's own trusted devices ([`crate::grants::Grants::team_grant_action`], which also checks its actions, times and nonce). The team
+/// itself checks that it is still the leader's bound run at the write. An end is the owner's command alone (it only narrows).
+fn grant_set(
+    ctx: &ControlContext,
+    mesh: &crate::mesh_server::MeshServer,
+    set: &v1::TeamGrantSet,
+    live: impl Fn(&AgentId) -> Option<[u8; 16]>,
+    now: u64,
+) -> Result<TeamRequest, Error> {
+    use v1::team_grant_set::Change;
+    if !ctx.projects.iter().any(|p| p.id == set.project_id) {
+        return Err(invalid("project_id"));
+    }
+    let g = match &set.change {
+        Some(Change::Grant(g)) => g,
+        Some(Change::End(true)) => {
+            // The grant in force names who it ended for; without one there is nothing to end.
+            let team = mesh.local_team(&set.project_id);
+            let leader = team
+                .grant()
+                .map(|g| g.leader.clone())
+                .ok_or_else(|| invalid("change"))?;
+            return Ok(TeamRequest {
+                project: set.project_id.clone(),
+                expected: set.expected_team_version,
+                identity: leader,
+                command: TeamCommand::GrantEnd,
+            });
+        }
+        Some(Change::End(false)) | None => return Err(invalid("change")),
+    };
+    if g.project_id != agora_core::fold_project_id(&set.project_id)
+        || set.expected_team_version.checked_add(1) != Some(g.team_version)
+    {
+        return Err(invalid("grant"));
+    }
+    let grant = grant_of(g).ok_or_else(|| invalid("grant"))?;
+    if grant.leader.node.as_str() != ctx.node_id {
+        return Err(invalid("grant"));
+    }
+    let entry = ctx
+        .ledger
+        .as_ref()
+        .and_then(|ledger| ledger.get(grant.leader.agent.as_str()))
+        .ok_or_else(|| invalid("grant"))?;
+    if entry.project_id != set.project_id
+        || entry.first_run != Some(*grant.leader.first_run.as_bytes())
+        || entry.ended
+        || live(&grant.leader.agent) != Some(*grant.bound_run.as_bytes())
+    {
+        return Err(invalid("grant"));
+    }
+    let grants = ctx
+        .local_review_grants
+        .as_ref()
+        .ok_or_else(|| capability_missing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1))?;
+    grants.team_grant_action(g, now)?;
+    Ok(TeamRequest {
+        project: set.project_id.clone(),
+        expected: set.expected_team_version,
+        identity: grant.leader.clone(),
+        command: TeamCommand::GrantSet { grant },
+    })
+}
+
 fn named(
     ctx: &ControlContext,
     project: &str,
@@ -144,6 +219,32 @@ mod tests {
         mesh: Arc<crate::mesh_server::MeshServer>,
         ledger: Arc<crate::ledger::Ledger>,
         dir: PathBuf,
+        /// ADR-0155 slice 2: the owner's device `dev-1`, trusted on this node as one of the owner's own.
+        owner: ring::signature::EcdsaKeyPair,
+    }
+
+    /// The approvals' own verifier is not what a grant is checked with (the owner-marked trust file is), so it refuses everything.
+    struct Nobody;
+    impl crate::approvals::Verifier for Nobody {
+        fn verify(&self, _device: &str, _message: &[u8], _signature: &[u8]) -> bool {
+            false
+        }
+    }
+
+    /// A key pair; when `trusted_as` names a data folder, the key is trusted there as `id` (an owner device when `owner`).
+    fn device_key(
+        trusted_as: Option<(&std::path::Path, &str, bool)>,
+    ) -> ring::signature::EcdsaKeyPair {
+        use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
+        let rng = ring::rand::SystemRandom::new();
+        let alg = &ECDSA_P256_SHA256_FIXED_SIGNING;
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(alg, &rng).unwrap();
+        let key = EcdsaKeyPair::from_pkcs8(alg, pkcs8.as_ref(), &rng).unwrap();
+        if let Some((data, id, owner)) = trusted_as {
+            let file = data.join(crate::approvals::TRUSTED_DEVICES_FILE);
+            crate::device_trust::confirm(&file, id, key.public_key().as_ref(), owner).unwrap();
+        }
+        key
     }
 
     impl Drop for Node {
@@ -212,11 +313,23 @@ mod tests {
             Arc::new(crate::chat::ChatBoard::new()),
         )
         .with_ledger(Arc::clone(&ledger));
+        // ADR-0155 slice 2: the owner's device, and the grants the node checks a leader's grant with.
+        let owner = device_key(Some((&dir.join("data"), "dev-1", true)));
+        let _stranger = device_key(Some((&dir.join("data"), "dev-2", false)));
+        let approvals = Arc::new(crate::approvals::NodeApprovals::new("n", Box::new(Nobody)));
+        let grants =
+            crate::grants::Grants::new("n", approvals, crate::grants::SignedCommands::default())
+                .with_owner_file(
+                    dir.join("data")
+                        .join(crate::approvals::TRUSTED_DEVICES_FILE),
+                );
+        let ctx = ctx.with_local_review_grants(Arc::new(grants));
         Node {
             ctx,
             mesh,
             ledger,
             dir,
+            owner,
         }
     }
 
@@ -770,5 +883,237 @@ mod tests {
         assert_eq!(swept.len(), 1);
         assert_eq!(swept[0].team_version, 4);
         assert!(swept[0].upserted[0].bound_run_id.is_empty());
+    }
+
+    /// ADR-0155 slice 2: a grant to `leader` bound to `bound`, made at `expected + 1`, signed by `key` as `device` at `issued` for 4 hours.
+    #[allow(clippy::too_many_arguments)]
+    fn grant_with(
+        key: &ring::signature::EcdsaKeyPair,
+        device: &str,
+        project: &str,
+        expected: u64,
+        leader: v1::TeamAgentIdentity,
+        bound: &[u8],
+        nonce: &str,
+        issued: u64,
+    ) -> Cmd {
+        let mut g = v1::TeamGrant {
+            project_id: project.into(),
+            leader: Some(leader),
+            bound_run_id: bound.to_vec(),
+            team_version: expected + 1,
+            actions: vec!["create".into(), "give".into()],
+            include_skip_permissions: false,
+            issued_at_ms: issued,
+            expires_at_ms: issued + agora_protocol::team_grant::DEFAULT_GRANT_MS,
+            nonce: nonce.into(),
+            signer_device_id: device.into(),
+            signature: Vec::new(),
+        };
+        let rng = ring::rand::SystemRandom::new();
+        g.signature = key
+            .sign(&rng, &agora_protocol::team_grant::message_of(&g))
+            .unwrap()
+            .as_ref()
+            .to_vec();
+        Cmd::TeamGrantSet(v1::TeamGrantSet {
+            project_id: P.into(),
+            expected_team_version: expected,
+            change: Some(v1::team_grant_set::Change::Grant(g)),
+        })
+    }
+
+    const NONCE: &str = "00112233445566778899aabbccddeeff";
+
+    fn end(expected: u64, end: bool) -> Cmd {
+        Cmd::TeamGrantSet(v1::TeamGrantSet {
+            project_id: P.into(),
+            expected_team_version: expected,
+            change: Some(v1::team_grant_set::Change::End(end)),
+        })
+    }
+
+    /// ADR-0155 slice 2 (t-2128 S2b): the owner's grant to the leader is taken at the next version, kept on disk with the team (the store
+    /// then at version 3) and read back after a restart; Remove ends it, and so does choosing another leader.
+    #[test]
+    fn the_owners_grant_to_the_bound_leader_is_kept_with_the_team_and_ends_with_it() {
+        let n = node("grant-ok");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        let now = crate::grants::now_ms();
+        let team = n
+            .run(grant_with(
+                &n.owner,
+                "dev-1",
+                P,
+                1,
+                who("a", 1),
+                &RUN_A,
+                NONCE,
+                now,
+            ))
+            .unwrap();
+        assert_eq!(team.team_version, 2);
+        let kept = n.mesh.local_team(P);
+        let g = kept.grant().expect("a grant in force");
+        assert_eq!((g.version, g.bound_run.as_bytes()), (2, &RUN_A));
+        let stored: serde_json::Value = serde_json::from_slice(&n.store().unwrap()).unwrap();
+        assert_eq!(
+            stored["version"], 3,
+            "a store holding a grant is at version 3"
+        );
+        assert!(stored["teams"][0]["grant"]
+            .as_str()
+            .is_some_and(|h| !h.is_empty()));
+        // A restart reads the grant back exactly.
+        let again = Arc::new(
+            crate::mesh_server::MeshServer::new(&n.dir.join("m2"), Limits::default()).unwrap(),
+        );
+        again.open_local_boards(&n.dir.join("data"), "n", &BTreeSet::new());
+        again.set_team_writer(true);
+        assert_eq!(again.local_team(P).grant(), Some(g));
+        // A store that says version 2 but holds a grant is not one this node wrote: it is not read (no board, so no grant).
+        let older = n.dir.join("data-older");
+        std::fs::create_dir_all(&older).unwrap();
+        let text = String::from_utf8(n.store().unwrap()).unwrap();
+        assert!(text.contains("\"version\":3"));
+        std::fs::write(
+            older.join("local-task-boards.json"),
+            text.replace("\"version\":3", "\"version\":2"),
+        )
+        .unwrap();
+        let other = Arc::new(
+            crate::mesh_server::MeshServer::new(&n.dir.join("m3"), Limits::default()).unwrap(),
+        );
+        other.open_local_boards(&older, "n", &BTreeSet::new());
+        assert_eq!(other.local_team(P).grant(), None);
+        assert_eq!(other.local_team(P).version(), 0);
+        // Remove ends it; another end has nothing to end, and `end` false is no command.
+        assert_eq!(refused(n.run(end(2, false))), invalid("change"));
+        assert_eq!(n.run(end(2, true)).unwrap().team_version, 3);
+        assert_eq!(n.mesh.local_team(P).grant(), None);
+        assert_eq!(refused(n.run(end(3, true))), invalid("change"));
+        // A new grant, then another leader: the grant ends in that version.
+        n.run(grant_with(
+            &n.owner,
+            "dev-1",
+            P,
+            3,
+            who("a", 1),
+            &RUN_A,
+            NONCE,
+            now,
+        ))
+        .unwrap();
+        n.run(set(4, who("b", 2), &RUN_B, v1::TeamRole::Leader))
+            .unwrap();
+        assert_eq!(n.mesh.local_team(P).grant(), None);
+    }
+
+    /// Each check the writer makes before it takes a grant refuses it with nothing changed: another project's id, another version, an
+    /// agent that does not lead, a run that is not the leader's live bound run, the ledger's first run, a malformed nonce, a key that is
+    /// not one of the owner's trusted devices, a device that is not the owner's, an expired grant; and with the writer off it is a
+    /// missing capability.
+    #[test]
+    fn a_grant_the_writer_cannot_take_is_refused_and_nothing_changes() {
+        let n = node("grant-refused");
+        n.run(set(0, who("a", 1), &RUN_A, v1::TeamRole::Leader))
+            .unwrap();
+        n.run(set(1, who("b", 2), &RUN_B, v1::TeamRole::Developer))
+            .unwrap();
+        let now = crate::grants::now_ms();
+        let before = n.store();
+        let ok = |n: &Node, cmd: Cmd| refused(n.run(cmd));
+        let stranger = device_key(None);
+        for (cmd, expected) in [
+            (
+                grant_with(&n.owner, "dev-1", "q", 2, who("a", 1), &RUN_A, NONCE, now),
+                invalid("grant"),
+            ),
+            (
+                grant_with(&n.owner, "dev-1", P, 1, who("a", 1), &RUN_A, NONCE, now),
+                invalid("team_version"),
+            ),
+            (
+                grant_with(&n.owner, "dev-1", P, 2, who("b", 2), &RUN_B, NONCE, now),
+                invalid("grant"),
+            ),
+            (
+                grant_with(&n.owner, "dev-1", P, 2, who("a", 1), &RUN_B, NONCE, now),
+                invalid("grant"),
+            ),
+            (
+                grant_with(&n.owner, "dev-1", P, 2, who("a", 9), &RUN_A, NONCE, now),
+                invalid("grant"),
+            ),
+            (
+                grant_with(
+                    &n.owner,
+                    "dev-1",
+                    P,
+                    2,
+                    who("a", 1),
+                    &RUN_A,
+                    "00112233445566778899AABBCCDDEEFF",
+                    now,
+                ),
+                ("approval.signature_invalid".into(), String::new()),
+            ),
+            (
+                grant_with(&stranger, "dev-1", P, 2, who("a", 1), &RUN_A, NONCE, now),
+                ("approval.signature_invalid".into(), String::new()),
+            ),
+            (
+                grant_with(
+                    &n.owner,
+                    "dev-1",
+                    P,
+                    2,
+                    who("a", 1),
+                    &RUN_A,
+                    NONCE,
+                    now - 20 * 60 * 1000,
+                ),
+                ("approval.signature_invalid".into(), String::new()),
+            ),
+            (
+                grant_with(
+                    &n.owner,
+                    "dev-1",
+                    P,
+                    2,
+                    who("a", 1),
+                    &RUN_A,
+                    NONCE,
+                    now - agora_protocol::team_grant::DEFAULT_GRANT_MS - 1,
+                ),
+                ("team.grant_expired".into(), String::new()),
+            ),
+        ] {
+            assert_eq!(ok(&n, cmd.clone()), expected, "{cmd:?}");
+        }
+        // A trusted device that is not one of the owner's own signs no grant.
+        let not_owner = device_key(Some((&n.dir.join("data"), "dev-3", false)));
+        assert_eq!(
+            ok(
+                &n,
+                grant_with(&not_owner, "dev-3", P, 2, who("a", 1), &RUN_A, NONCE, now)
+            )
+            .0,
+            "auth.forbidden"
+        );
+        assert_eq!(n.store(), before, "nothing was written");
+        assert_eq!(n.mesh.local_team(P).version(), 2);
+        n.mesh.set_team_writer(false);
+        assert_eq!(
+            ok(
+                &n,
+                grant_with(&n.owner, "dev-1", P, 2, who("a", 1), &RUN_A, NONCE, now)
+            ),
+            (
+                "protocol.capability_missing".into(),
+                agora_protocol::handshake::TEAM_LEADER_GIVE_V1.into()
+            )
+        );
     }
 }

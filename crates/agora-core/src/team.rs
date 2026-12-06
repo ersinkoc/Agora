@@ -106,6 +106,8 @@ pub struct LeaderGrant {
     pub include_skip_permissions: bool,
     /// Milliseconds since the Unix epoch.
     pub expires_at_ms: u64,
+    /// The owner's signed statement this grant was read from, as the writer received it, kept to carry it again; opaque here.
+    pub statement: Vec<u8>,
 }
 
 /// Why the leader's grant does not cover a call.
@@ -942,6 +944,7 @@ mod tests {
             actions: actions.iter().copied().collect(),
             include_skip_permissions: false,
             expires_at_ms: 1_000,
+            statement: Vec::new(),
         }
     }
 

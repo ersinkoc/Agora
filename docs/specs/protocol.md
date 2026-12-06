@@ -3100,4 +3100,12 @@ make it the only thing that gives a leader anything.
   version it saw per project, so an ended grant cannot come back (t-2128 review, C2).
 - **Error codes**: `team.not_leader`, `team.grant_expired`, `team.grant_refused` (`reason`: `policy`, `skip_permissions`, `version`,
   `signature`); `docs/specs/error-codes.md`.
+- **Built on a node's board** (t-2128 S2b): a node whose board writes the project takes `TeamGrantSet` on its own control socket (the
+  hub still refuses it, and nothing offers `team.leader_give.v1` yet). It takes a grant only for that project's folded id, made at the
+  next version, naming the leader as its ledger shows it (this node, the recorded first run, an agent of the project) bound to the run
+  the supervisor runs it under now, with an owner device's signature (`protocol.invalid_message` `field` `grant` or `team_version`,
+  `approval.signature_invalid` `approval_id` `team_grant`, `auth.forbidden` for a device that is not the owner's, `team.grant_expired`).
+  `end` = false is `field` `change`, and so is an end with no grant in force. The grant is kept with the team in
+  `local-task-boards.json`, which is then written at version 3 (an older node sets it aside), and any change that moves or unbinds the
+  leader ends it in that version.
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).

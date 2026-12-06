@@ -27,6 +27,10 @@ pub(super) struct StoredTeam {
     project: String,
     version: u64,
     members: Vec<StoredMember>,
+    /// ADR-0155 slice 2: the leader's grant in force, as the owner's signed `TeamGrant` (lowercase hex of its bytes). Only in a store at
+    /// [`super::VERSION_3`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    grant: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -99,8 +103,32 @@ impl StoredTeam {
                     binding: member.binding.map(|run| hex(run.as_bytes())),
                 })
                 .collect(),
+            grant: team
+                .grant()
+                .map(|g| g.statement.iter().map(|b| format!("{b:02x}")).collect()),
         }
     }
+}
+
+/// Whether any team holds a grant: then the store is written at [`super::VERSION_3`].
+pub(super) fn any_grant(teams: &BTreeMap<String, TeamState>) -> bool {
+    teams.values().any(|t| t.grant().is_some())
+}
+
+/// ADR-0155 slice 2: a stored grant read back: the owner's statement decoded and read as the writer took it (its signature was checked
+/// when it was taken; the team checks that it still holds).
+fn stored_grant(text: &str) -> Option<agora_core::team::LeaderGrant> {
+    if !text.len().is_multiple_of(2) || text.len() > 64 * 1024 {
+        return None;
+    }
+    let bytes = (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(text.get(i..i + 2)?, 16).ok())
+        .collect::<Option<Vec<u8>>>()?;
+    let wire = <agora_protocol::v1::TeamGrant as prost::Message>::decode(bytes.as_slice()).ok()?;
+    let grant = crate::mesh_server::team_writer::grant_of(&wire)?;
+    // Read back exactly as it was written.
+    (grant.statement == bytes).then_some(grant)
 }
 
 /// The teams a store kept, checked as this node writes them: a positive version, members within bounds, one team per project.
@@ -122,7 +150,12 @@ pub(super) fn restore(stored: Vec<StoredTeam>) -> std::io::Result<BTreeMap<Strin
             .map(member)
             .collect::<Option<Vec<_>>>()
             .ok_or_else(invalid)?;
-        let state = TeamState::restore(team.version, members).map_err(|_| invalid())?;
+        let grant = match &team.grant {
+            Some(text) => Some(stored_grant(text).ok_or_else(invalid)?),
+            None => None,
+        };
+        let state =
+            TeamState::restore_with_grant(team.version, members, grant).map_err(|_| invalid())?;
         teams.insert(team.project, state);
     }
     Ok(teams)

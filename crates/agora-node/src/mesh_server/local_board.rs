@@ -29,6 +29,9 @@ const VERSION: u32 = 1;
 /// and a release that reads it takes it back. With the team writer on, every write is at this version; a store holding none of them
 /// written with it off stays at [`VERSION`].
 const VERSION_2: u32 = 2;
+/// ADR-0155 slice 2 (t-2128): the store's version once a team holds the leader's grant. A node that reads only [`VERSION_2`] sets the
+/// store aside instead of reading the team without the grant it carries (and a release that reads it takes it back).
+const VERSION_3: u32 = 3;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// ADR-0155: the team writer is on, so a card's review provenance is kept on disk and the node offers `team.v1` (t-2125 slice 2b-3b).
@@ -450,12 +453,17 @@ impl LocalBoards {
                             && !stored.tasks.iter().any(Row::has_provenance)
                     }
                     VERSION_2 => stored.review_off.is_subset(&stored.projects),
+                    VERSION_3 => stored.review_off.is_subset(&stored.projects),
                     _ => false,
                 };
                 if !version_ok || stored.node != node || stored.revision == 0 {
                     return Err(invalid());
                 }
                 boards.teams = teams::restore(stored.teams.clone())?;
+                // A grant is kept only in a store at its version.
+                if teams::any_grant(&boards.teams) && stored.version != VERSION_3 {
+                    return Err(invalid());
+                }
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
                     return Err(invalid());
                 }
@@ -934,7 +942,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if self.team_writer
+        if teams::any_grant(&self.teams) {
+            VERSION_3
+        } else if self.team_writer
             || !self.review_off.is_empty()
             || !self.teams.is_empty()
             || rows.iter().any(Row::has_provenance)
@@ -1355,7 +1365,7 @@ mod tests {
         // What an older node does with it: refuse, set it aside, and from then on write no board.
         let later = String::from_utf8(v2.clone())
             .unwrap()
-            .replace("\"version\":2", "\"version\":3");
+            .replace("\"version\":2", "\"version\":4");
         std::fs::write(&file, &later).unwrap();
         let mut m = Mesh::new(Limits::default());
         let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)

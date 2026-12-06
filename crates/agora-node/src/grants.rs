@@ -1011,6 +1011,61 @@ impl Grants {
             .map_err(|_| bad())
     }
 
+    /// ADR-0155 slice 2 (t-2128): checks the owner's grant to a project's leader as the team writer takes it: the shape (actions known,
+    /// sorted and unique; at most 24 h, not yet expired, signed within [`QUOTA_GROUP_WINDOW_MS`] of this machine's clock; a 32-character
+    /// lowercase hex nonce; a 64-byte signature) and the signature of one of the owner's own devices this node trusts, not limited to
+    /// projects (by an endorser or the policy file), over `agora-team-grant-v1` (docs/specs/protocol.md "The leader's grant"). No device's
+    /// trust is renewed, as for a quota group. No nonce is kept: a grant names the exact next team version, so it applies once.
+    pub fn team_grant_action(
+        &self,
+        g: &agora_protocol::v1::TeamGrant,
+        now: u64,
+    ) -> Result<(), Error> {
+        use agora_protocol::team_grant::{actions_ok, lifetime_ok, message_of};
+        let invalid =
+            |field: &str| Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field);
+        let bad =
+            || Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "team_grant");
+        if !actions_ok(&g.actions) || !lifetime_ok(g.issued_at_ms, g.expires_at_ms) {
+            return Err(invalid("grant"));
+        }
+        if g.expires_at_ms <= now {
+            return Err(
+                Error::new(ErrorCode::TeamGrantExpired).with("project_id", g.project_id.as_str())
+            );
+        }
+        let device = g.signer_device_id.as_str();
+        if device.is_empty()
+            || device.len() > 4096
+            || device.contains('\0')
+            || g.nonce.len() != 32
+            || !g
+                .nonce
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || g.signature.len() != 64
+            || g.issued_at_ms.abs_diff(now) > QUOTA_GROUP_WINDOW_MS
+        {
+            return Err(bad());
+        }
+        let forbidden = || Error::new(ErrorCode::AuthForbidden).with("action", "team_grant");
+        let file = self.owner_file.as_deref().ok_or_else(bad)?;
+        crate::device_trust::DeviceTrust::new(&self.node_id, file)
+            .verify_owner_action(device, &message_of(g), &g.signature, now)
+            .map_err(|code| {
+                if code == ErrorCode::AuthForbidden {
+                    forbidden()
+                } else {
+                    bad()
+                }
+            })?;
+        // After the signature, as for the other signed actions: only a trusted device learns that it is limited.
+        if self.limits.is_limited(device) {
+            return Err(forbidden());
+        }
+        Ok(())
+    }
+
     /// ADR-0088: checks a `PreviewOpen` the hub routed here: a device this node trusts signed exactly this open (this node, this port,
     /// this lifetime) under `preview-action-v1`, the signature is unexpired and at most 5 minutes ahead, and its nonce is new (kept,
     /// on disk, until the signature's expiry). The signing device's id, which the forward names as its creator. A device the owner

@@ -26,6 +26,12 @@ pub(crate) enum TeamCommand {
     },
     /// `TeamUnbind`: unbind the role's run, only while it is still `bound`.
     Unbind { bound: RunId },
+    /// ADR-0155 slice 2: `TeamGrantSet` with a grant the control layer checked (the owner's signature, the leader's live bound run).
+    GrantSet {
+        grant: agora_core::team::LeaderGrant,
+    },
+    /// ADR-0155 slice 2: `TeamGrantSet` with `end`.
+    GrantEnd,
 }
 
 /// One team command, checked by the control layer: `identity` names this node, and a run in it is proven for that identity.
@@ -46,6 +52,17 @@ impl MeshServer {
     #[cfg(test)]
     pub(crate) fn set_team_writer(&self, on: bool) {
         self.team_writer.store(on, Ordering::Release);
+    }
+
+    /// ADR-0155 slice 2: the team of a project this node's board writes, as written (empty at version 0 when it writes none).
+    pub(crate) fn local_team(&self, project: &str) -> TeamState {
+        self.local_boards
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|b| b.has_project(project))
+            .map(|b| b.team(project))
+            .unwrap_or_default()
     }
 
     /// The hub said the project is shared.
@@ -229,7 +246,38 @@ fn apply(
         TeamCommand::Unbind { bound } => {
             writer::unbind(team, request.expected, &request.identity, bound)
         }
+        TeamCommand::GrantSet { grant } => team
+            .apply(
+                request.expected,
+                &agora_core::team::TeamChange::GrantSet {
+                    grant: grant.clone(),
+                },
+            )
+            .map_err(TeamRefusal::Team),
+        TeamCommand::GrantEnd => team
+            .apply(request.expected, &agora_core::team::TeamChange::GrantEnd)
+            .map_err(TeamRefusal::Team),
     }
+}
+
+/// ADR-0155 slice 2: what a signed `TeamGrant` says, for the team (`None` for a grant this node does not take: an unknown action, a run
+/// or first run not of 16 bytes, no leader). The statement is kept as received.
+pub(crate) fn grant_of(g: &v1::TeamGrant) -> Option<agora_core::team::LeaderGrant> {
+    let leader = identity_of(g.leader.as_ref()?)?;
+    let actions = g
+        .actions
+        .iter()
+        .map(|a| agora_core::team::GrantAction::parse(a))
+        .collect::<Option<std::collections::BTreeSet<_>>>()?;
+    Some(agora_core::team::LeaderGrant {
+        leader,
+        bound_run: run_of(&g.bound_run_id)?,
+        version: g.team_version,
+        actions,
+        include_skip_permissions: g.include_skip_permissions,
+        expires_at_ms: g.expires_at_ms,
+        statement: prost::Message::encode_to_vec(g),
+    })
 }
 
 fn invalid(field: &str) -> Error {
