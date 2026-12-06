@@ -36,7 +36,11 @@ other five quiet the echo is p50 3.3 ms, p95 19–35 ms (headless frame pacing).
 
 The floods' rate was measured in a second series, two runs each. It counts the floods' bytes over the time from the first key to the
 last flood's end, with typing in batches of 20 keys (one key about every 60 ms), so it is approximate to about 1.3 s. "Nothing while
-typing" means all five were still flooding after 400 keys (24 s).
+typing" means all five were still flooding after 400 keys (24 s). The first table's three-run figures for stock, A, B and C come from a clean series (08:51–08:58). The
+throttle and hold rows, the floods' rates after the first two runs and the usual-rate figures below ran while another agent's
+end-to-end test (a scratch hub, three nodes and a second headless Chromium, debug build) was running on the same machine. Their stock
+runs agree with the clean ones (26–31/64–69 against 31/69–81), but treat those figures as indicative until they are rerun on a quiet
+machine.
 
 **At a more usual rate** (each flood about 2 MB/s, 10–11 MB/s together, `/proc/pressure/cpu` "some" about 5 %): stock 41/66, 51/72,
 45/69. Here the time is spent on the page drawing (back → drawn p50 30–36, p95 57–69 ms), not on the node and hub. B gives 19.8/33.7

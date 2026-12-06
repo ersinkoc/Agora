@@ -568,7 +568,9 @@ key → echo drawn while five flood, p50/p95 ms (quiet: p50 3.3, p95 19–35):
   drawing (back → drawn p50 30–36, p95 57–69); only the pause helps (19.8/33.7), the page holding writes gives 33–38/62.
 
 Rates count the floods' bytes from the first key to the last flood's end, typing in batches of 20 keys, so they are approximate to
-about 1.3 s. Only stopping the other terminals meets the budget, and that stops programs that may be someone else's; whether the node
+about 1.3 s. The stock, both holds and the pause figures above come from a clean series; the throttle, the hold plus 35 ms and the
+usual-rate figures ran while another agent's end-to-end test (a scratch hub, three nodes, a second headless Chromium) shared the
+machine, so they are indicative until rerun on a quiet one. Only stopping the other terminals meets the budget, and that stops programs that may be someone else's; whether the node
 may do that is [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) (Proposed, recommending no node policy and a
 client-side next step).
 
