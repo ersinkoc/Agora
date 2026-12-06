@@ -348,6 +348,9 @@
 .office-assigned { margin-block: var(--space-2); padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-s); font-size: var(--text-12); }
 .office-assigned h4 { margin: 0; }
 .office-assigned ul { margin-block: var(--space-1) 0; padding-inline-start: var(--space-4); overflow-wrap: anywhere; }
+/* Office round 5: a held task's checkpoint, the holder's own words under the task. */
+.office-checkpoint { display: block; color: var(--text-muted); font-size: var(--text-12); }
+.office-checkpoint > span:first-child { color: var(--text); font-weight: 600; }
 /* t-3339: a locked file and who holds it, on a floor's list. */
 .office-lease { display: grid; gap: 0.125rem; margin: 0; padding-block: var(--space-1); font-size: var(--text-12); }
 .office-lease code { overflow-wrap: anywhere; }

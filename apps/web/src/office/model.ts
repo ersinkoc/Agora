@@ -1,5 +1,6 @@
 import { machineKey, type AgentTileModel, type UiState } from '../model';
 import { taskSignals } from '../net/fleetMap';
+import { clipText } from './changes';
 import { boardKey, boardWriterKey, type ApprovalModel, type BoardLeaseModel, type BoardModel, type BoardTaskModel, type MachineModel, type MessageModel, type ProjectLocation } from '../net/view';
 
 export interface OfficeAgent {
@@ -275,6 +276,15 @@ export function needsYouTarget(building: OfficeBuilding, floorId?: string): Offi
     if (agent) return { machine: building.id, floor: floor.id, agent: agent.id };
   }
   return undefined;
+}
+
+/** Office round 5: what a held task's checkpoint (ADR-0156) says, for the close-up's task list: the first line of the holder's summary (its
+ *  own words, untrusted: shown through `visible`), at most `max` characters, and when it was written; none without a summary. */
+export function checkpointNote(task: Pick<BoardTaskModel, 'checkpoint'>, max = 120): { text: string; atMs?: number } | undefined {
+  const line = task.checkpoint?.summary?.split('\n').map((part) => part.trim()).find((part) => part.length > 0);
+  if (!line) return undefined;
+  const atMs = Number(task.checkpoint?.writtenAtMs ?? 0);
+  return { text: clipText(line, max), ...(atMs > 0 && atMs < 8.64e15 ? { atMs } : {}) };
 }
 
 /** What an agent's desk label says it is doing: the task it took on the project board, else (a chat agent) the first line of what it

@@ -13,7 +13,7 @@ import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../
 import { agoShort } from '../net/time';
 import { attentionList } from '../net/fleet';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, checkpointNote, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -781,7 +781,13 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   </div>}
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
-                    <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>
+                    <ul>{assigned.map((task) => {
+                      // Office round 5: where the holder says it got to, its checkpoint's own words (ADR-0156), with when it wrote them.
+                      const note = checkpointNote(task);
+                      return <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}
+                        {note && <small className="office-checkpoint"><span>{note.atMs ? t('office-agent-checkpoint-at', { time: changeAgo(note.atMs, now) })
+                          : t('office-agent-checkpoint')}</span> <span dir="auto">{visible(note.text)}</span></small>}</li>;
+                    })}</ul>
                   </div>}
                   {lastMessages.length > 0 && <div className="office-agent-messages">
                     <h4>{t('office-recent')}</h4>

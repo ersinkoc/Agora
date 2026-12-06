@@ -683,3 +683,9 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
 - **An agent that waits in its terminal with no request** the window holds (the second group of the window's order) has its wait too, on
   its Campus row's place line and on its desk tag; its row has no words of a request and no Answer. A long place on that line is cut with
   its whole text in the hover title.
+- **Where a held task stands.** A close-up listed the tasks its agent holds by title alone. A task's checkpoint (ADR-0156: the holder's
+  record of where the work stands, on a machine's own board) now shows under it: `Checkpoint (just now): The chart draws daily usage…`,
+  the first line of the holder's summary, its own untrusted words shown through `visible` and cut at 120 characters (`model.ts`
+  `checkpointNote`). It changes only when the holder writes one, and it sits below the request cards. With a stalled agent it says where
+  the work stopped (`2026-12-06-r5-checkpoint-dark.png`, `2026-12-06-r5-checkpoint-light.png`, a probe with the project on its machine's
+  own board, `board.local_review`).

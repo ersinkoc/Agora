@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, checkpointNote, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -204,5 +204,16 @@ describe('what a place and a desk say', () => {
     const long = agentDoing({ id: 'n/a1' }, [task({ title: 'x'.repeat(80) })]);
     expect(long).toHaveLength(44);
     expect(long?.endsWith('…')).toBe(true);
+  });
+});
+
+// Office round 5: a held task's checkpoint under it in the close-up, the holder's own words.
+describe('checkpointNote', () => {
+  it('takes the first line of the summary with its time, and nothing without a summary', () => {
+    expect(checkpointNote({ checkpoint: { summary: '\n  Parser done, tests next\nmore', writtenAtMs: 5_000 } })).toEqual({ text: 'Parser done, tests next', atMs: 5_000 });
+    expect(checkpointNote({ checkpoint: { summary: 'x'.repeat(200) } }, 20)?.text).toHaveLength(20);
+    expect(checkpointNote({ checkpoint: { summary: 'Only words' } })).toEqual({ text: 'Only words' });
+    expect(checkpointNote({ checkpoint: { summary: '  ', writtenAtMs: 5_000 } })).toBeUndefined();
+    expect(checkpointNote({})).toBeUndefined();
   });
 });

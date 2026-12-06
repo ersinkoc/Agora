@@ -3397,6 +3397,9 @@ office-agent-branch = Branch
 office-agent-model = Model
 office-agent-parent = Started by
 office-agent-tasks = Assigned tasks
+# Office round 5: a held task's checkpoint (ADR-0156) under it in an agent's close-up; the holder's own words follow.
+office-agent-checkpoint = Checkpoint:
+office-agent-checkpoint-at = Checkpoint ({ $time }):
 # Audit round 4 Gap 16: the files with changes in the agent's workspace (two agents in one workspace show the same count).
 office-agent-changes = { $count ->
     [one] 1 file changed in its workspace
