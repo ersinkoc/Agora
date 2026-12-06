@@ -103,7 +103,26 @@ grant ended at that version). For a one-machine project, the node is the writer 
 - **S9 the two-machine acceptance flow** (ADR-0155 acceptance steps 2, 3 and 5), docs (`mesh-tools.md` `task_give`, the skill's role
   section).
 
-## Questions for the reviewer
+## agora-ac's review (2026-12-06): OK to start S1, with two conditions
+
+- **C1, no trust renewal at a check.** Only the owner's own act (the writer's `team_grant_set`) may renew the signer device's trust.
+  Every later check (the writer at a leader action, the receiving node at a give, a statement at a Welcome) uses the non-renewing
+  `approvals.vouches()` after `trust_generation()`, never `verify_device`. A test like t-2937's
+  `an_expired_folder_signature_never_renews_an_endorsed_devices_trust`.
+- **C2, a node remembers ends.** Next to the highest team version per project, the node keeps durably the newest grant version it saw
+  and the version at which the last grant ended. A grant is in force only if its `team_version` equals the newest grant version and is
+  greater than the last end version. A renewal raises the newest version, an end or leader change raises the end version, and a full
+  restatement can lower neither. So a hub cannot bring back an ended grant by a restatement or a stamped give; the residual stays a
+  never-seen end, bounded by the expiry.
+- Answers: an unsigned end, yes (it bumps the version and raises the end version). The grant is good at later versions until a
+  statement ends it (no re-signing at every team change). The carriage as a new hub-to-node command, sent only to nodes with an agent
+  or checkout in the project, refused below the kept version and for a grant failing C2.
+- Notes: the signed project id is the folded one (`fold_project_id`); the receiving node checks the 24 h cap and `issued_at_ms` against
+  its own clock (with skew) itself; protocol.md names the signer rule (a trusted owner device, as `quota_group_action`; whether a
+  limited or endorsed device may sign); `ProjectTeam.grant` is scoped like `first_run_id` (signature, nonce, signer owner-only) and never
+  in the team tools' answers; in S4 a held give is also dropped ("leader changed") when its grant expires before it is typed.
+
+## Questions for the reviewer (answered above)
 
 1. Is an unsigned grant end acceptable (it only narrows)?
 2. Binding the grant to `team_version` = the grant's own statement, and accepting a give at any later version while no statement ended
