@@ -346,3 +346,14 @@ These narrow how the accepted decisions are built; none widens what an agent may
    and the window's group commands wait: in slice 1 a group reaches a window only on a named account's `run` reading (note 10), and the
    hub's record of the group words a machine took (t-2870) has no read yet. They come with slice 2 (t-2155): an owner-only read of those
    words per machine, and the owner picks an account from the machine's `AgentAccounts`. Screens: `docs/ux/screens/project-quota-*.png`.
+14. **The hub keeps route rows** (t-2870, 5f70d1f44, 2026-12-06). Note 11's "until the hub keeps route rows" ends here: on a link that
+   agreed `usage.quota_routes.v1` the hub's view keeps the newest reading per (machine, route, attribution, kind, window), at most 64
+   per machine, without its percent, and only in slice 1's shape (a `mixed` or `default_login` reading names no route, a `run` reading
+   names a group). When a machine answers a `QuotaGroupSet` or `QuotaGroupClear` ok, the hub records the word as the machine keeps it, in
+   its settings. What one project sees is judged at each read (`quota_view.rs`): nothing while `quota.share` is off; a machine whose key
+   is off is `not_shared`, an offline one keeps its rows until they age; only routes in `quota.routes` (empty: the groups its running
+   agents' accounts map to); note 6's freshness. White/agent-73's Q3 rule is applied failing closed, since a reading names no account: a
+   group reading counts only while a recorded word on that machine and kind names its group, and only if it was observed at or after the
+   newest word recorded there (the later of its signature and the hub's clock when it was recorded). Residuals: a word whose ok the hub
+   never saw counts only once the owner sends it again; a node clock up to `QUOTA_SKEW_MS` ahead can place a reading from just before a
+   word after it. The view, the advice and the notice are t-2155.
