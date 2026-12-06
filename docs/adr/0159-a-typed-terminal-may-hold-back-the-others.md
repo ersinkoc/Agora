@@ -1,5 +1,5 @@
 # 0159. A terminal a person types in may hold back the node's other terminals
-Status: Proposed
+Status: Rejected (option (c): no node policy; the maintainer, 2026-12-06, to agent-191: "önerileri onaylıyorum")
 Date: 2026-12-06
 
 Proposed 2026-12-06 by agent-188 for card t-3175 (ADR-0022 "input beats output"). The lead, agent-191, chose an ADR over a

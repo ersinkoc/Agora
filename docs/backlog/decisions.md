@@ -7,23 +7,17 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-- **ADR-0155: a second machine's team joining a board that already has one** (t-2931 slice 3d-2, agent-188 and agora-ac). Today the
-  hub refuses that join (fail closed: the machine keeps its board and team; [follow-up](follow-ups.md)). Options: (a) keep refusing;
-  the owner clears that machine's roles, joins, and sets them again; (b) merge: the union of members at a version past both, refused
-  on two leaders or one agent in both. Recommendation: (a) now, (b) when two-machine teams are common. Unblocks: shared teams for
-  projects whose machines each had a one-machine team.
-- **The 3D Office on a phone** (t-3145, agent-197, [the audit](../reviews/2026-12-06-office-phone-audit.md)). The phone layout
-  (under 700 px) leaves the Office out by design; the phone answers requests from Home and its dock, and Team chat stands in for
-  Traffic. Options: keep it out; (a) a read-only Office; (b) an Office whose Answer hands off to the phone's agent screen and dock;
-  (c) the full request card in the Office, a second answer surface beside the dock (risky: T44, a review, a threat-model line).
-  Recommendation: (b), or keep it out. Unblocks: the Office's "where" and "who works" on a phone.
-- **[ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md): a terminal a person types in may hold back the node's
-  other terminals** (t-3175, agent-188; the lead agent-191 chose an ADR). Only pausing the other terminals while a person types meets
-  the echo budget with five floods running, and that stops programs that may be someone else's, in every window that shows them.
-  Options: (a) pause the typing person's own other terminals; (b) throttle them to about half their rate (misses the budget); (c) no
-  node policy, take the next step in the browser. Recommendation: (c). Unblocks: closing or redirecting the follow-up "Input behind
-  other panes' output".
-
+Decided 2026-12-06 (to agent-191, the maintainer: "önerileri onaylıyorum"): every recommendation listed, as recommended.
+[ADR-0155](../adr/0155-project-leaders-roles-and-presets.md) slice 2 schema supplement (t-2128,
+[the text](../reviews/2026-12-06-t2128-schema-supplement.md), sha256 d233fa6c20e379878a46ad429d8cf1c935fe5b09327f66b491b7485deef6aa8f);
+the Office state-time supplement `AgentSnapshot.state_since_ms = 62` and `ApprovalSnapshot.requested_at_ms = 10`
+([the text](../reviews/2026-12-06-office-state-time-schema-supplement.md), sha256 721d12d5b3353fd28da36cc579e0c1bce291830c6df066a298aa35b574d4f75a);
+[ADR-0157](../adr/0157-a-persons-project-list-is-kept-on-the-hub.md) Amendment A (a machine's missing project folders);
+[ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) option (c), no node policy; the desktop decisions
+([options](../reviews/2026-12-06-desktop-decisions.md)): zoom keys option (c) (the page handles them when no terminal has the keyboard,
+a `page_zoom` command, an ADR-0048 amendment), the preview ticket closed as superseded by ADR-0048 Amendment B, macOS `open` and the
+clipboard stay closed for confined agents; the 3D Office on a phone option (b) (Answer hands off to the phone's agent screen and dock);
+a second machine's team joining a board that has one: option (a), keep refusing.
 
 Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.

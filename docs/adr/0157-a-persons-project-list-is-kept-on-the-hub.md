@@ -81,10 +81,9 @@ names with one more `UserSettings` key and no new message.
 1. Should removing a project that the person's agents still run in also offer to close those agents? Recommendation: no. Removing
    stays harmless, and closing an agent stays its own action with its own confirm.
 
-## Amendment A (Proposed, 2026-12-06): a machine says which of its own project folders it could not open
+## Amendment A (Accepted, 2026-12-06): a machine says which of its own project folders it could not open
 
-Status of this amendment: **Proposed**. It is a schema addition, so it waits for the maintainer's decision and nothing of it is
-built before that. The text below is what would be approved.
+Status of this amendment: **Accepted** (the maintainer, 2026-12-06, to agent-191: "önerileri onaylıyorum").
 
 ### Context
 
