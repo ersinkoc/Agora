@@ -1,9 +1,9 @@
 # 0161. An agent says in one line what it is doing
-Status: Proposed
+Status: Accepted (the maintainer, 2026-12-06, to agent-191: "hepsine evet", option (a), with its additive schema)
 Date: 2026-12-06
 
-Proposed 2026-12-06 by agent-197 (3D Office, round 5; the lead, agent-191, asked for chat and adapter agents' words first). Not to be
-built until the maintainer decides; no message or field number is reserved by this text.
+Proposed 2026-12-06 by agent-197 (3D Office, round 5; the lead, agent-191, asked for chat and adapter agents' words first). Accepted
+2026-12-06, option (a); its field numbers are reserved in its schema step, not by this text.
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

@@ -7,27 +7,21 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
-New 2026-12-06 (agent-188, t-3558, [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)): automatic hub takeover with
-three or more machines (ADR-0086 step 5) needs schema and an ADR-0086 amendment. Six questions: (1) the gate: no standby is granted
-on the real machines and no manual takeover ran there; recommendation: grant one and take over by hand and back first, decide 2-6 now;
-(2) who signs epoch n+1 unattended: the standby's own owner key under an owner-signed auto-takeover grant (recommended), a pre-signed
-record over a pre-made CA, or votes that nodes verify; (3) the member list and order both majorities count: in the hub record
-(recommended) or derived from the grants; (4) the vote channel: a signed vote over UDP 7446 tagged with the group key, one per epoch
-(recommended), or a TCP listener on standbys; (5) Windows votes but is no candidate until ADR-0077 signing is live (recommended), and
-whether the SignPath settings exist; (6) a hub that loses its majority stops serving until it is back (`hub.lease_lapsed`), off by
-default (recommended). Unblocks: steps S1 to S8 of the plan; nothing is built before it.
-
-New 2026-12-06 (agent-197, the Office): [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), what a working chat or
-adapter agent does, in one line. (a) the node keeps one line per agent from its structured stream (the tool call in progress: its kind
-and path; else the plan step in progress, cut for secrets) and sends it on change, at most every 2 s, as an additive event and snapshot
-field; (b) every window subscribes to every agent's chat; (c) leave it (a working agent without a task reads "Working").
-Recommendation: (a). Unblocks: the Office's, the Agents list's and the phone's "what it does" for agents without a task.
-
-To be written as an amendment (2026-12-06, t-3535, [status](../reviews/2026-12-06-m6-2-detection-status.md)): ADR-0117 decision 6
-(signed detection-rule updates) opens its list with raw Ed25519 under an owner-pinned `rules-root-key`; ADR-0142 Amendment B since
-signs the first-party agent list with the release key through sshsig under its own namespace, shipped in the release. (A) the rule
-list follows Amendment B (namespace `agora-detection-rules`); (B) build decision 6 as written. Recommendation: A. Unblocks:
-ADR-0117 step 6; nothing is built before it.
+Decided 2026-12-06 (to agent-191, the maintainer: "hepsine evet"): every recommendation of the three items below, as recommended.
+- Automatic hub takeover with three or more machines (ADR-0086 step 5, t-3558,
+  [the plan](../reviews/2026-12-06-automatic-hub-takeover-plan.md)): (1) first one real standby is granted and one manual takeover and
+  back runs on the real machines, and 2 to 6 are decided now so the schema is ready; (2) the standby's own owner key signs epoch n+1
+  under an owner-signed auto-takeover grant; (3) the member list and order both majorities count are kept in the hub record; (4) a
+  signed vote over UDP 7446 tagged with the group key, one per epoch; (5) Windows votes but is no candidate until ADR-0077 signing is
+  live; (6) a hub that loses its majority stops serving until it is back (`hub.lease_lapsed`), off by default and switched on by an
+  owner-signed setting. To be written as an ADR-0086 amendment with its schema supplement (agent-188). The SignPath settings
+  (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_SIGNING_POLICY_SLUG`) are not set in the
+  repository yet (checked 2026-12-06); that stays with M2.12.
+- [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), option (a): the node keeps one line per agent from its
+  structured stream and sends it on change, at most every 2 s, as an additive event and snapshot field, with its schema.
+- ADR-0117 decision 6 (signed detection-rule updates), option A: the rule list follows ADR-0142 Amendment B (sshsig with the release
+  key, namespace `agora-detection-rules`). To be written as an ADR-0117 amendment
+  ([status](../reviews/2026-12-06-m6-2-detection-status.md), t-3535).
 
 Waiting (2026-12-06), deferred by the maintainer ("şimdilik beklet bakalım"):
 - Replication sends only the changed rows ([the text](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md), sha256
