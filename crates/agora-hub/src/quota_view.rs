@@ -42,6 +42,8 @@ pub(crate) enum State {
     Reset,
     Aged,
     Invalid,
+    /// No machine of the project has a reading of the route (never from [`state`]).
+    NeverObserved,
 }
 
 impl State {
@@ -52,6 +54,7 @@ impl State {
             State::Reset => "reset",
             State::Aged => "aged",
             State::Invalid => "invalid",
+            State::NeverObserved => "never_observed",
         }
     }
 }
@@ -92,6 +95,11 @@ pub(crate) struct ProjectRows {
     pub not_shared: Vec<String>,
     /// The project's routes that no machine of it has a reading of (`unknown`, `never_observed`).
     pub never_observed: Vec<String>,
+    /// The routes the project may use (decision 6): its `quota.routes`, or the groups its running agents' accounts map to.
+    pub allowed: Vec<String>,
+    /// Routes with readings on the project's machines that its `quota.routes` does not list: named only, never with their state
+    /// (decision 6: never advised; the advice excludes them as `route_not_allowed`).
+    pub not_allowed: Vec<String>,
 }
 
 /// A window's length (`five_hour`, `seven_day`, `minutes:<n>` with `n` of 1 to 7 digits and not 0), as the window reads it.
@@ -142,22 +150,17 @@ pub(crate) fn project_rows(
         return out;
     }
     let view = view.shown();
-    let ours = |p: &str| agora_core::fold_project_id(p) == project;
-    let mut machines = BTreeSet::new();
-    for (node, p, _) in view.checkouts.values() {
-        if ours(p) {
-            machines.insert(node.as_str());
-        }
-    }
-    let running = view
-        .agents
-        .values()
-        .filter(|a| a.running && !a.forgotten && ours(&a.project_id))
-        .collect::<Vec<_>>();
-    machines.extend(running.iter().map(|a| a.node_id.as_str()));
+    let machines = project_machines(&view, project);
+    let running = running_agents(&view, project);
+    // A machine whose key is off is listed and nothing more: none of its rows, and none of the words the hub recorded for it decide a
+    // route, an agent's route or the routes allowed (the machine cannot take a recorded word back).
     let mut kept_words = BTreeMap::new();
     for node in &machines {
-        kept_words.insert(*node, words(node));
+        if share(node) == Share::Off {
+            out.not_shared.push(node.clone());
+        } else {
+            kept_words.insert(node.as_str(), words(node));
+        }
     }
     let allowed: BTreeSet<String> = if settings.routes.is_empty() {
         running
@@ -173,14 +176,8 @@ pub(crate) fn project_rows(
         settings.routes.iter().cloned().collect()
     };
     let mut seen = BTreeSet::new();
-    for node in &machines {
-        if share(node) == Share::Off {
-            out.not_shared.push((*node).to_string());
-            continue;
-        }
-        let Some(machine_words) = kept_words.get(node) else {
-            continue;
-        };
+    let mut not_allowed = BTreeSet::new();
+    for (node, machine_words) in &kept_words {
         for (key, q) in crate::projection::quota_routes::machine(&view.quota_routes, node) {
             let grouped = !key.route.is_empty();
             let route = if grouped {
@@ -188,9 +185,11 @@ pub(crate) fn project_rows(
             } else {
                 format!("{node}/{}", key.kind)
             };
-            if !allowed.contains(&route)
-                || (grouped && !machine_words.counts(&key.kind, &key.route, q.observed_at_ms))
-            {
+            if grouped && !machine_words.counts(&key.kind, &key.route, q.observed_at_ms) {
+                continue;
+            }
+            if !allowed.contains(&route) {
+                not_allowed.insert(route);
                 continue;
             }
             seen.insert(route.clone());
@@ -209,8 +208,110 @@ pub(crate) fn project_rows(
             });
         }
     }
-    out.never_observed = allowed.into_iter().filter(|r| !seen.contains(r)).collect();
+    out.never_observed = allowed
+        .iter()
+        .filter(|r| !seen.contains(*r))
+        .cloned()
+        .collect();
+    out.not_allowed = not_allowed.into_iter().collect();
+    out.allowed = allowed.into_iter().collect();
     out
+}
+
+/// The project's machines (decision 2): those with a folder of it or one of its running agents, not forgotten.
+pub(crate) fn project_machines(view: &View, project: &str) -> BTreeSet<String> {
+    let view = view.shown();
+    let mut machines: BTreeSet<String> = view
+        .checkouts
+        .values()
+        .filter(|(_, p, _)| agora_core::fold_project_id(p) == project)
+        .map(|(node, _, _)| node.clone())
+        .collect();
+    machines.extend(
+        running_agents(&view, project)
+            .into_iter()
+            .map(|a| a.node_id.clone()),
+    );
+    machines
+}
+
+/// The project's running agents, not forgotten.
+fn running_agents<'a>(view: &'a View, project: &str) -> Vec<&'a crate::projection::AgentView> {
+    view.agents
+        .values()
+        .filter(|a| {
+            a.running && !a.forgotten && agora_core::fold_project_id(&a.project_id) == project
+        })
+        .collect()
+}
+
+/// One route's state for one kind (decision 3): a group's members combined, or one machine's own entry, named by the reading it came
+/// from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RouteState {
+    pub route: String,
+    pub kind: String,
+    pub grouped: bool,
+    /// The deciding reading: per window the newest across the route's machines (an older lower reading never clears a newer
+    /// critical or exhausted one), then the worst window (a fresh `five_hour` never hides an exhausted `seven_day`).
+    pub from: Row,
+}
+
+impl RouteState {
+    /// A ready candidate's route: its deciding reading is ready, so every window is fresh and none is exhausted.
+    pub(crate) fn ready(&self) -> bool {
+        self.from.ready()
+    }
+}
+
+/// How far a reading is from free capacity, the worst highest: exhausted, then a reading that cannot be judged or is too old, then a
+/// reset not observed since (never free capacity, decision 3), then the fresh levels.
+fn badness(r: &Row) -> u8 {
+    match r.state {
+        State::Exhausted => 7,
+        State::Invalid | State::NeverObserved => 6,
+        State::Aged => 5,
+        State::Reset => 4,
+        State::Fresh => match r.level.as_str() {
+            "critical" => 3,
+            "low" => 2,
+            "ok" => 1,
+            // A fresh reading's level is one of the three above (a 100 % one is exhausted); anything else counts as the worst.
+            _ => 7,
+        },
+    }
+}
+
+/// The routes of `rows`, each with its deciding reading, in (route, kind) order.
+pub(crate) fn combine(rows: &[Row]) -> Vec<RouteState> {
+    let mut newest: BTreeMap<(&str, &str, &str), &Row> = BTreeMap::new();
+    for r in rows {
+        let key = (r.route.as_str(), r.kind.as_str(), r.window.as_str());
+        // Two readings at one moment: the worse one decides.
+        if newest.get(&key).is_none_or(|held| {
+            (r.observed_at_ms, badness(r)) > (held.observed_at_ms, badness(held))
+        }) {
+            newest.insert(key, r);
+        }
+    }
+    let mut worst: BTreeMap<(&str, &str), &Row> = BTreeMap::new();
+    for ((route, kind, _), r) in newest {
+        if worst
+            .get(&(route, kind))
+            .is_none_or(|held| badness(r) > badness(held))
+        {
+            worst.insert((route, kind), r);
+        }
+    }
+    worst
+        .into_iter()
+        .map(|((route, kind), r)| RouteState {
+            route: route.to_string(),
+            kind: kind.to_string(),
+            grouped: r.grouped,
+            from: r.clone(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -561,6 +662,115 @@ mod tests {
                 .map(|r| r.node.as_str())
                 .collect::<Vec<_>>(),
             ["a"]
+        );
+    }
+
+    fn row(node: &str, window: &str, level: &str, state: State, at: u64) -> Row {
+        Row {
+            node: node.into(),
+            route: "team-max".into(),
+            grouped: true,
+            kind: "claude-code".into(),
+            window: window.into(),
+            attribution: "run".into(),
+            source: "statusline".into(),
+            level: level.into(),
+            state,
+            observed_at_ms: at,
+            resets_at_ms: NOW + 3_600_000,
+        }
+    }
+
+    #[test]
+    fn a_group_takes_the_newest_reading_per_window_and_then_its_worst_window() {
+        let one = |rows: &[Row]| {
+            let routes = combine(rows);
+            assert_eq!(routes.len(), 1, "{routes:?}");
+            routes.into_iter().next().unwrap()
+        };
+        // a critical on a; an older ok on b never clears it.
+        let critical = row("a", "five_hour", "critical", State::Fresh, 20);
+        let older_ok = row("b", "five_hour", "ok", State::Fresh, 10);
+        let r = one(&[older_ok.clone(), critical.clone()]);
+        assert_eq!(
+            (r.from.node.as_str(), r.from.level.as_str()),
+            ("a", "critical")
+        );
+        assert!(r.ready(), "critical is ready, ranked last");
+        // A newer, lower reading from any member does.
+        let newer_ok = row("b", "five_hour", "ok", State::Fresh, 30);
+        let r = one(&[critical.clone(), newer_ok.clone()]);
+        assert_eq!((r.from.node.as_str(), r.from.level.as_str()), ("b", "ok"));
+        // A fresh five_hour never hides an exhausted seven_day, nor an aged one.
+        let exhausted = row("a", "seven_day", "exhausted", State::Exhausted, 5);
+        let r = one(&[newer_ok.clone(), exhausted.clone()]);
+        assert_eq!(
+            (r.from.window.as_str(), r.from.state),
+            ("seven_day", State::Exhausted)
+        );
+        assert!(!r.ready());
+        let aged = row("b", "seven_day", "ok", State::Aged, 5);
+        assert_eq!(one(&[newer_ok.clone(), aged]).from.state, State::Aged);
+        // A reset seven_day not observed since is not free capacity either.
+        let reset = row("b", "seven_day", "ok", State::Reset, 5);
+        let r = one(&[newer_ok.clone(), reset]);
+        assert_eq!(r.from.state, State::Reset);
+        assert!(!r.ready());
+        // Two readings at one moment: the worse decides, in either order.
+        let tie_ok = row("b", "five_hour", "ok", State::Fresh, 20);
+        assert_eq!(
+            one(&[critical.clone(), tie_ok.clone()]).from.level,
+            "critical"
+        );
+        assert_eq!(one(&[tie_ok, critical]).from.level, "critical");
+        // Routes and kinds stay apart.
+        let mut solo = newer_ok;
+        solo.route = "solo".into();
+        let mut codex = exhausted;
+        codex.kind = "codex".into();
+        let routes = combine(&[solo, codex]);
+        assert_eq!(
+            routes
+                .iter()
+                .map(|r| (r.route.as_str(), r.kind.as_str()))
+                .collect::<Vec<_>>(),
+            [("solo", "claude-code"), ("team-max", "codex")]
+        );
+    }
+
+    #[test]
+    fn a_route_not_listed_is_named_only_and_a_machine_that_does_not_share_decides_nothing() {
+        let mut v = view();
+        put(
+            &mut v,
+            "a",
+            &reading("team-max", "run", "five_hour", "ok", NOW - 60_000),
+        );
+        // A route the project does not list: named, never shown with its state.
+        let seen = project_rows(
+            &v,
+            "github.com/acme/p#a1b2",
+            &settings(&["solo"]),
+            &words,
+            &on,
+            NOW,
+        );
+        assert!(seen.rows.is_empty());
+        assert_eq!(seen.not_allowed, ["team-max"]);
+        assert_eq!(seen.never_observed, ["solo"]);
+        // No routes listed and a's key off: a's recorded words no longer give its agent a route, so nothing is allowed.
+        let a_off = |node: &str| if node == "a" { Share::Off } else { Share::On };
+        let seen = project_rows(
+            &v,
+            "github.com/acme/p#a1b2",
+            &settings(&[]),
+            &words,
+            &a_off,
+            NOW,
+        );
+        assert_eq!(seen.not_shared, ["a"]);
+        assert!(
+            seen.rows.is_empty() && seen.never_observed.is_empty() && seen.not_allowed.is_empty()
         );
     }
 }

@@ -107,6 +107,13 @@ impl Machine {
             .and_then(|w| w.group.as_deref())
     }
 
+    /// The (kind, group) of every word in force that names a group.
+    pub(crate) fn groups(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.words
+            .iter()
+            .filter_map(|w| Some((w.kind.as_str(), w.group.as_deref()?)))
+    }
+
     /// Records `word` when it is newer than the word in force for its (kind, account), at the hub's `now_ms`; whether anything changed.
     fn record(&mut self, word: Word, now_ms: u64) -> bool {
         let at = self
