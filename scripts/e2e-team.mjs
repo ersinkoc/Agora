@@ -1,0 +1,445 @@
+// ADR-0155 slice 1 end to end (t-2127): a project's team across the window, the CLI and the agents' own tools, against a real hub and
+// two real nodes with fake agents (agora-fake-agent). No real coding agent or account is used.
+// - The project lives on machine `desk`, on its own board (node policy `board.local_review`), so the window shows that board with its
+//   writer. Machine `laptop` (the harness's own node) has another project.
+// - Steps: start an agent for a role from the Team tab; choose a leader in the window; give a role from the CLI; change the leader; the
+//   role notice; two changes sent at once; a role for an agent of another project; the leader's run ends and comes back; its machine goes
+//   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills.
+// - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
+// Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
+// AGORA_SCREENSHOTS=<dir> also saves screenshots of the Team tab in both themes.
+import { execFile, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { startStack } from './browser-harness.mjs';
+
+let failed = 0;
+const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const flat = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
+
+// ADR-0158: only an agent's own processes speak on its mesh socket. The fake adapter's `--relay-session` carries the test's connections
+// from inside its tree, on `<home>/r/<agent>.sock` (the agent's own is `<home>/m/<agent>.sock`). Raw MCP lines.
+async function mesh(home, agent) {
+  const relay = join(home, 'r', `${agent}.sock`);
+  for (let i = 0; i < 150 && !existsSync(relay); i++) await sleep(100);
+  const sock = connect(relay);
+  await new Promise((resolve, reject) => { sock.once('connect', resolve); sock.once('error', reject); });
+  const pending = new Map();
+  let next = 0;
+  createInterface({ input: sock }).on('line', (line) => {
+    const reply = JSON.parse(line);
+    const done = pending.get(reply.id);
+    if (done) { pending.delete(reply.id); done(reply); }
+  });
+  sock.on('error', () => {});
+  const call = (method, params) => new Promise((resolve) => {
+    const id = ++next;
+    pending.set(id, resolve);
+    sock.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    setTimeout(() => { if (pending.delete(id)) resolve({ error: { message: 'timeout' } }); }, 15000);
+  });
+  await call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'e2e-team', version: '1' } });
+  sock.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  return {
+    tools: async () => (await call('tools/list', {})).result?.tools ?? [],
+    tool: async (name, args = {}) => {
+      const r = await call('tools/call', { name, arguments: args });
+      if (r.error) return { rpcError: r.error };
+      const text = r.result.content.find((i) => i.type === 'text')?.text;
+      let v; try { v = JSON.parse(text); } catch { v = text; }
+      return r.result.isError ? { error: v } : v;
+    },
+    close: () => sock.destroy(),
+  };
+}
+
+// The project, made before the stack so its id (and the policy that puts it on its machine's board) is known when the node starts.
+const own = mkdtempSync(join(tmpdir(), 'agt-team-'));
+const rev = join(own, 'rev');
+const uuid = randomUUID();
+const pid = `id:${uuid}`;
+mkdirSync(rev);
+const genv = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@x' };
+writeFileSync(join(rev, '.agent-project.json'), JSON.stringify({ project_id: uuid }) + '\n');
+for (const a of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'init']]) execFileSync('git', ['-C', rev, ...a], { env: genv });
+
+// A third project, on laptop now and cloned to a third machine later: a project of two machines.
+const dual = join(own, 'dual');
+mkdirSync(dual);
+writeFileSync(join(dual, 'README'), 'dual\n');
+for (const a of [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'dual']]) execFileSync('git', ['-C', dual, ...a], { env: genv });
+
+let stack;
+const clients = [];
+try {
+  stack = await startStack({ groupBy: 'project', projects: [dual], ...(process.env.AGORA_TEST_WEB ? { web: process.env.AGORA_TEST_WEB } : {}) });
+  const { page, run, bin, env, home, proj, hubDir, addNode, origin } = stack;
+  page.setDefaultTimeout(15000);
+  const fake = join(dirname(bin), 'agora-fake-agent');
+  const manifest = (kind, extra = '', engine = 1) => `kind = "${kind}"\ndisplay_name = "${kind}"\nversion = "1"\nmin_engine = ${engine}\n[adapter]\ncommand = [${JSON.stringify(fake)}, "--adapter", "--relay-session"]\n${extra}`;
+  writeFileSync(join(home, 'manifests/probe.toml'), manifest('probe'));
+  // A kind that takes shared skills (ADR-0122 decision 5), as opencode-acp does: the node writes them to a folder it names in a variable.
+  writeFileSync(join(home, 'manifests/skilled.toml'), manifest('skilled', '[skills]\nlayout = "skills_folder"\nenv = "OPENCODE_CONFIG_DIR"\n', 17));
+  const desk = await addNode({ id: 'desk', project: rev, policy: `board.local_review = ${pid}\n` });
+  const id = (out) => out.match(/agent-\d+/)?.[0];
+  const startOn = (node, cwd, kind = 'probe') => id(node.run(['agent', 'start', kind, '--cwd', cwd]));
+  const team = (...args) => {
+    try { return { ok: true, out: execFileSync(bin, ['team', ...args, '--hub-dir', hubDir], { env, stdio: ['ignore', 'pipe', 'pipe'] }).toString() }; } catch (e) {
+      return { ok: false, out: `${e.stdout}${e.stderr}` };
+    }
+  };
+  const teamAsync = (...args) => new Promise((resolve) => execFile(bin, ['team', ...args, '--hub-dir', hubDir], { env }, (e, out, err) => resolve({ ok: !e, out: `${out}${err}` })));
+  // `agora team show`: version and rows, as {role, agent, binding}.
+  const show = () => {
+    const lines = team('show', pid).out.trim().split('\n').filter((l) => l.includes('\t'));
+    const version = Number(lines.find((l) => l.startsWith('version\t'))?.split('\t')[1] ?? -1);
+    return { version, rows: lines.filter((l) => !l.startsWith('version\t')).map((l) => { const [role, agent, binding] = l.split('\t'); return { role, agent, binding }; }) };
+  };
+  const until = async (what, ok, ms = 15000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+      const v = await ok();
+      if (v) return v;
+      if (Date.now() > end) return false;
+      await sleep(300);
+    }
+  };
+  const showUntil = (ok) => until('show', () => { const s = show(); return ok(s) ? s : false; });
+
+  const a = startOn(desk, rev);
+  const c = startOn(desk, rev);
+  const d = startOn(desk, rev);
+  const elsewhere = startOn({ run }, proj); // laptop, another project
+  console.log(`agents: A=desk/${a} C=desk/${c} D=desk/${d}, laptop/${elsewhere} in another project`);
+
+  // The window.
+  const projects = page.getByRole('tab', { name: /^(Projects|Projeler)$/ });
+  // The project's own board on desk: the window lists the project once per board, and this one names its writer.
+  const boardButton = page.locator(`button[data-project-id="${pid}"]:visible`).filter({ hasNotText: /One machine|machines/ });
+  const openTeam = async () => {
+    await page.goto(`${origin}/#/`);
+    for (let i = 0; i < 3 && (await page.getByRole('dialog').count()); i++) await page.keyboard.press('Escape');
+    await sleep(1000);
+    if (!(await boardButton.first().isVisible())) await projects.click();
+    await boardButton.first().waitFor();
+    await boardButton.first().click();
+    await page.locator('[data-project-tab="team"]').click();
+    await page.locator('[data-project-team]').waitFor();
+    await sleep(500);
+    return page.locator('[data-project-team]');
+  };
+  const rows = async (box) => box.locator('[data-team-member]').evaluateAll((r) => r.map((x) => `${x.dataset.teamMember}:${x.dataset.teamState}`));
+  const shots = process.env.AGORA_SCREENSHOTS;
+  const shoot = async (name, target) => {
+    if (!shots) return;
+    mkdirSync(shots, { recursive: true });
+    for (const theme of ['dark', 'light']) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, theme);
+      await page.waitForTimeout(300);
+      await (target ?? page).screenshot({ path: join(shots, `team-e2e-${name}-${theme}.png`), animations: 'disabled' });
+    }
+    await page.emulateMedia({ colorScheme: null });
+  };
+
+  // ---- Agents started after the window opened.
+  let box = await openTeam();
+  await box.getByRole('button', { name: 'Choose leader' }).click();
+  let dialog = page.locator('[data-team-dialog="leader"]');
+  await dialog.waitFor();
+  const before = await dialog.locator('[data-team-candidate]').count();
+  check(before === 3, `the window offers the three agents started after it opened (${before}) [t-2980]`);
+  await page.keyboard.press('Escape');
+  // Until then, a reload gives the window each agent's first run.
+  await page.reload();
+  box = await openTeam();
+
+  // ---- 1. Start from preset: Team, Start an agent with a role, Developer, then the ordinary start on desk.
+  await box.locator('[data-team-start-open]').click();
+  const chooser = page.locator('[data-team-dialog="start"]');
+  await chooser.waitFor();
+  await chooser.locator('[data-team-role="developer"]').click();
+  await chooser.locator('[data-team-start-continue]').click();
+  // The ordinary start window, with the project's folders on desk: choose the folder, then the agent.
+  const startDialog = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Use this folder', exact: true }) });
+  await startDialog.waitFor({ timeout: 30000 });
+  await page.waitForFunction(() => !!document.querySelector('[role=dialog] input:not([type])')?.value, null, { timeout: 60000 });
+  await startDialog.getByRole('button', { name: 'Use this folder', exact: true }).click();
+  await page.waitForFunction(() => !!document.querySelector('[role=dialog] [role=alert]') || [...document.querySelectorAll('[role=dialog] button')].some((b) => b.textContent === 'Start'), null, { timeout: 60000 });
+  const kinds = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Start', exact: true }) });
+  console.log(`     the start window offers: ${(await kinds.getByRole('radio').allInnerTexts()).map(flat).join(', ')}`);
+  await kinds.getByRole('radio', { name: 'probe', exact: true }).click();
+  await kinds.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.waitForFunction(() => ![...document.querySelectorAll('[role=dialog]')].some((d) => [...d.querySelectorAll('button')].some((b) => b.textContent === 'Start')), null, { timeout: 90000 });
+  box = page.locator('[data-project-team]');
+  if (!(await box.isVisible().catch(() => false))) box = await openTeam();
+  const startRow = box.locator('[data-team-start]');
+  const startStates = new Set();
+  const ready = await until('ready', async () => {
+    const s = await startRow.first().getAttribute('data-team-start-state').catch(() => null);
+    if (s) startStates.add(s);
+    return s === 'ready';
+  }, 20000);
+  const bKey = await startRow.first().getAttribute('data-team-start').catch(() => null);
+  const b = bKey?.split('/')[1];
+  check(!!b, `the started agent waits under Roles (${[...startStates]})`);
+  check(ready, `the agent started for a role can be given it ("Give it the role") [t-2980]`);
+  await shoot('start-waiting', box);
+  if (ready) {
+    await box.locator('[data-team-action="give-started"]').click();
+  } else if (b) {
+    // Until then: reload, and give the role from Give a role.
+    await page.reload();
+    box = await openTeam();
+    await box.getByRole('button', { name: 'Give a role' }).click();
+    dialog = page.locator('[data-team-dialog="role"]');
+    await dialog.waitFor();
+    await dialog.locator('[data-team-role="developer"]').click();
+    await dialog.locator(`[data-team-candidate="desk/${b}"]`).click();
+    await dialog.getByRole('button', { name: 'Give the role' }).click();
+    await dialog.waitFor({ state: 'detached' });
+  }
+  let s = await showUntil((x) => x.rows.some((r) => r.agent === `desk/${b}` && r.role === 'developer'));
+  check(!!s && s.version === 1, `the CLI shows B as developer at version 1 (${JSON.stringify(s)})`);
+  const mb = await mesh(desk.home, b);
+  clients.push(mb);
+  const notices = async (m) => ((await m.tool('inbox')) ?? []).filter?.((x) => x.kind === 'team') ?? [];
+  const bNotes = await until('notice', async () => (await notices(mb)).length > 0 && (await notices(mb)));
+  check(!!bNotes && bNotes[0].body === 'Your role in this project changed. Call team_role.', 'B gets the fixed role notice, never the role text');
+  const listed = (await mb.tools()).map((x) => x.name);
+  check(listed.includes('team_status') && listed.includes('team_role'), `an agent with a role is offered team_status and team_role [t-2979]`);
+  const roleOfB = await mb.tool('team_role');
+  check(roleOfB?.role === 'developer' && roleOfB?.instructions_author === 'agora', `team_role tells B its role and the built-in instructions (${JSON.stringify(roleOfB).slice(0, 120)}) [t-2979]`);
+
+  // ---- 2. Elect: A from the window; C reviewer from the CLI; both surfaces agree.
+  await box.getByRole('button', { name: 'Choose leader' }).click();
+  dialog = page.locator('[data-team-dialog="leader"]');
+  await dialog.waitFor();
+  await dialog.locator(`[data-team-candidate="desk/${a}"]`).click();
+  check(flat(await dialog.locator('[data-team-confirm]').innerText()).includes('becomes this project\'s leader'), 'the confirmation names the new leader');
+  await dialog.getByRole('button', { name: 'Make leader' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  s = await showUntil((x) => x.rows.some((r) => r.agent === `desk/${a}` && r.role === 'leader'));
+  check(!!s && s.version === 2 && s.rows[0].agent === `desk/${a}` && s.rows[0].binding === 'bound', `the CLI shows A as the bound leader at version 2 (${JSON.stringify(s)})`);
+  const rc = team('role', pid, `desk/${c}`, 'reviewer');
+  check(rc.ok && rc.out.includes('team version 3'), `agora team role gives C reviewer (${flat(rc.out)})`);
+  const shown = await until('window', async () => { const r = await rows(box); return r.length === 3 && r; });
+  check(!!shown && shown[0] === `desk/${a}:live`, `the window shows the leader first and the CLI's change at once (${shown})`);
+  const ma = await mesh(desk.home, a);
+  const mc = await mesh(desk.home, c);
+  clients.push(ma, mc);
+  check((await until('notice', async () => (await notices(ma)).length === 1)) && (await until('notice', async () => (await notices(mc)).length === 1)), 'A and C each get one role notice');
+  await shoot('team', box);
+  // A role for an agent of another project is refused, and so is the same change again.
+  const other = team('role', pid, `laptop/${elsewhere}`, 'developer');
+  check(!other.ok && show().version === 3, `a role for an agent of another project changes nothing (${flat(other.out)})`);
+  const again = team('role', pid, `desk/${c}`, 'reviewer');
+  check(!again.ok && show().version === 3, `the same role again changes nothing (${flat(again.out)})`);
+
+  // ---- Replace the leader (CLI): A keeps no role, D leads; the window follows.
+  const ld = team('lead', pid, `desk/${d}`);
+  check(ld.ok, `agora team lead hands the lead to D (${flat(ld.out)})`);
+  s = await showUntil((x) => x.version === 4);
+  check(!!s && s.rows[0].agent === `desk/${d}` && !s.rows.some((r) => r.agent === `desk/${a}`), `D leads and A keeps no role (${JSON.stringify(s)})`);
+  check(await until('notice', async () => (await notices(ma)).length === 2), 'the old leader is told its role changed');
+  const winLeader = await until('window', async () => { const r = await rows(box); return r[0] === `desk/${d}:live` && !r.some((x) => x.startsWith(`desk/${a}:`)) && r; });
+  check(!!winLeader, `the window shows the new leader (${await rows(box)})`);
+
+  // ---- Two changes sent at once, each read at the same version: the writer takes one and refuses the other at its version.
+  const both = await Promise.all([teamAsync('role', pid, `desk/${a}`, 'communications'), teamAsync('role', pid, `desk/${c}`, 'board_keeper')]);
+  const okCount = both.filter((x) => x.ok).length;
+  const after = await showUntil((x) => x.version === 4 + okCount);
+  const refusals = both.filter((x) => !x.ok).map((x) => flat(x.out));
+  check(okCount >= 1 && !!after && refusals.every((r) => r.includes('team_version')), `two changes at once: ${okCount} applied (version ${show().version}), the other refused for its version (${refusals.join(' | ') || 'none raced'})`);
+
+  // ---- Review independence needs `task_create` with `reviews`, offered only with the team tools.
+  const create = (await mb.tools()).find((x) => x.name === 'task_create');
+  check(!!create?.inputSchema?.properties?.reviews, `task_create offers reviews on a team board [t-2979]`);
+
+  // ---- The leader's run ends: "Leader not running" with its role kept; the owner chooses another leader.
+  desk.run(['agent', 'stop', d]);
+  const notRunning = await until('window', async () => (await rows(box))[0] === `desk/${d}:not-running`);
+  check(notRunning && flat(await box.innerText()).includes('Leader not running'), `the window says "Leader not running" (${await rows(box)})`);
+  s = show();
+  check(s.rows[0]?.agent === `desk/${d}` && s.rows[0]?.role === 'leader' && s.rows[0]?.binding !== 'bound', `the CLI keeps D as leader with no live run (${JSON.stringify(s.rows[0])})`);
+  await shoot('leader-not-running', box);
+  const v0 = show().version;
+  await box.getByRole('button', { name: 'Change leader' }).click();
+  dialog = page.locator('[data-team-dialog="leader"]');
+  await dialog.waitFor();
+  await dialog.locator(`[data-team-candidate="desk/${a}"]`).click();
+  check(flat(await dialog.locator('[data-team-confirm]').innerText()).includes('keeps no role'), 'the confirmation says the old leader keeps no role');
+  await dialog.getByRole('button', { name: 'Make leader' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  s = await showUntil((x) => x.version > v0 && x.rows[0]?.agent === `desk/${a}`);
+  check(!!s && s.rows[0].binding === 'bound' && !s.rows.some((r) => r.agent === `desk/${d}`), `A leads again, bound; D keeps no role (${JSON.stringify(show())})`);
+
+  // ---- The project's machine goes offline: "Leader offline", nobody to choose; it starts again: roles kept, runs unbound.
+  desk.stop();
+  const offline = await until('offline', async () => (await rows(box))[0] === `desk/${a}:offline`, 45000);
+  check(offline && flat(await box.innerText()).includes('Leader offline'), `the window says "Leader offline" (${await rows(box)})`);
+  await shoot('leader-offline', box);
+  await box.getByRole('button', { name: 'Change leader' }).click();
+  dialog = page.locator('[data-team-dialog="leader"]');
+  await dialog.waitFor();
+  check((await dialog.locator('[data-team-candidate]').count()) === 0, 'while the machine is offline the window offers no agent to lead');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  const vOff = show().version;
+  await desk.restart();
+  s = await showUntil((x) => x.version > vOff && x.rows.length > 0 && x.rows.every((r) => r.binding !== 'bound'));
+  check(!!s && s.rows[0].agent === `desk/${a}` && s.rows[0].role === 'leader', `after the restart every role stays and none is bound to a run that ended (${JSON.stringify(show())})`);
+  const back = await until('online', async () => { const r = await rows(box); return r.length > 0 && !r.some((x) => x.endsWith(':offline')) && r; }, 45000);
+  check(!!back && back[0] === `desk/${a}:not-running`, `the window shows the team again once desk is back (${back})`);
+
+  // ---- The interrupted leader is resumed: a new run of the same agent keeps its role, and the owner gives the role to that run.
+  let resumed = '';
+  try { resumed = desk.run(['agent', 'resume', a]); } catch (e) { resumed = `${e.stdout}${e.stderr}`; }
+  const current = await until('resumed', async () => {
+    if ((await rows(box))[0] !== `desk/${a}:not-running`) return false;
+    const btn = box.locator('[data-team-action="current-run"]');
+    if (!(await btn.count())) await box.locator('[data-team-member]').first().locator('[data-team-actions]').click().catch(() => {});
+    return (await btn.count()) > 0 && btn;
+  }, 30000);
+  check(!!current, `A's new run can be given the role from the window [t-2980] (${flat(resumed)}; rows ${await rows(box)}; menu: ${flat(await box.locator('[data-team-member]').first().innerText())})`);
+  let fresh = current;
+  if (!current) {
+    // Until then: a reload gives the window the resumed run's identity again.
+    await page.reload();
+    box = await openTeam();
+    fresh = await until('resumed', async () => {
+      const btn = box.locator('[data-team-action="current-run"]');
+      if (!(await btn.count())) await box.locator('[data-team-member]').first().locator('[data-team-actions]').click().catch(() => {});
+      return (await btn.count()) > 0 && btn;
+    }, 15000);
+    check(!!fresh, `after a reload, A's new run can be given the role (${await rows(box)})`);
+  }
+  if (fresh) {
+    const current = fresh;
+    await shoot('give-current-run', box);
+    const notes = (await notices(ma)).length;
+    await current.click();
+    s = await showUntil((x) => x.rows[0]?.agent === `desk/${a}` && x.rows[0]?.binding === 'bound');
+    check(!!s, `the CLI shows A bound to its new run (${JSON.stringify(show().rows[0])})`);
+    const ma2 = await mesh(desk.home, a);
+    clients.push(ma2);
+    check(await until('notice', async () => (await notices(ma2)).length > notes), 'the resumed leader is told its role changed');
+  }
+
+  // ---- The Agora guide: shared from Team, given to a kind that takes shared skills at its next start.
+  box = await openTeam();
+  const guide = box.locator('[data-team-guide]');
+  await guide.waitFor();
+  check((await guide.getAttribute('data-team-guide')) === 'none', 'Team says the agents do not get the guide yet');
+  await guide.locator('[data-team-guide-share]').click();
+  check(await until('guide', async () => (await box.locator('[data-team-guide]').getAttribute('data-team-guide')) === 'current'), 'sharing the guide from Team: Team says the agents get it at their next start');
+  // The machine reads the hub's list of shared items on its own schedule; an agent started before then starts without the item.
+  await sleep(Number(process.env.E2E_TEAM_SHARE_WAIT_MS ?? 10000));
+  const skilled = startOn(desk, rev, 'skilled');
+  const plain = startOn(desk, rev, 'probe');
+  const guideFile = await until('skill', async () => {
+    const found = [];
+    const walk = (dir, depth) => {
+      if (depth > 8) return;
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        if (e.isDirectory()) walk(p, depth + 1);
+        else if (e.name === 'SKILL.md' && p.includes('agora-mesh')) found.push(p);
+      }
+    };
+    try { walk(desk.home, 0); } catch { /* still writing */ }
+    return found.length > 0 && found;
+  }, 20000);
+  check(!!guideFile, `the kind that takes shared skills gets the guide's SKILL.md (${guideFile?.[0]?.replace(desk.home, '<desk>')}, agent ${skilled})`);
+  if (!guideFile) console.log('     skill paths under desk:', execFileSync('find', [desk.home, '-ipath', '*skill*'], { encoding: 'utf8' }).replaceAll(desk.home, '<desk>').split('\n').slice(0, 20).join(' '));
+  // What the window tells the person about each agent's shared items (ADR-0122 Amendment B decision 7: "N not given" in its pane).
+  for (const [what, agent] of [['takes shared skills', skilled], ['takes none', plain]]) {
+    await page.goto(`${origin}/#/agent/${encodeURIComponent(`desk/${agent}`)}`);
+    await sleep(2500);
+    const chip = page.getByText(/not given/).first();
+    const said = (await chip.count()) ? flat(await chip.innerText()) : 'no "not given" chip';
+    let detail = '';
+    if (await chip.count()) { await chip.click().catch(() => {}); await sleep(500); detail = flat(await page.getByText(/was not given/).allInnerTexts().then((t) => t.join(' | '))); }
+    console.log(`     the pane of the kind that ${what} (desk/${agent}): ${said} ${detail}`);
+    await shoot(`pane-${what.replaceAll(' ', '-')}`);
+  }
+
+  // ---- A one-machine project whose board has Review off: its team is put on its machine's board at the first change (ADR-0155).
+  await page.goto(`${origin}/#/`);
+  await page.reload();
+  await sleep(1500);
+  const plainButton = page.locator('button[data-project-id]:visible').filter({ hasText: /^proj/ }).first();
+  if (!(await plainButton.isVisible())) await projects.click();
+  await plainButton.waitFor();
+  const plainPid = await plainButton.getAttribute('data-project-id');
+  const lp = team('lead', plainPid, `laptop/${elsewhere}`);
+  check(lp.ok, `agora team lead on laptop's own project (${flat(lp.out)})`);
+  await showUntil(() => true);
+  const plainSeen = await until('plain', async () => {
+    await page.goto(`${origin}/#/`);
+    await page.reload();
+    await sleep(1500);
+    if (!(await plainButton.isVisible())) await projects.click();
+    await plainButton.click();
+    await page.locator('[data-project-tab="team"]').click();
+    const r = await rows(page.locator('[data-project-team]'));
+    return r.length > 0 && r;
+  }, 10000);
+  check(!!plainSeen, `the window shows the leader of a project whose board has Review off (${plainSeen || 'No leader yet'}) [t-2981]`);
+
+  // ---- A project on two machines is the hub's to write (ADR-0155 point 8), which slice 3 builds. What the person sees until then.
+  const copy = join(own, 'copy');
+  execFileSync('git', ['clone', '--quiet', dual, copy], { env: genv });
+  const far = await addNode({ id: 'far', project: copy });
+  const farAgent = startOn(far, copy);
+  startOn({ run }, dual);
+  await sleep(2000);
+  await page.goto(`${origin}/#/`);
+  await page.reload();
+  await sleep(1500);
+  const sharedButton = page.locator('button[data-project-id]:visible').filter({ hasText: /2 machines/ }).first();
+  if (!(await sharedButton.isVisible())) await projects.click();
+  await sharedButton.waitFor();
+  const sharedPid = await sharedButton.getAttribute('data-project-id');
+  const sharedCli = team('role', sharedPid, `far/${farAgent}`, 'developer');
+  check(!sharedCli.ok, `agora team role on a project of two machines changes nothing (${flat(sharedCli.out)})`);
+  check(!/not valid/.test(sharedCli.out), 'it says why: a team for a project on several machines is not kept yet [t-2982]');
+  await sharedButton.click();
+  const tabs = await page.locator('[data-project-tab]').evaluateAll((t) => t.map((x) => x.dataset.projectTab));
+  if (tabs.includes('team')) {
+    await page.locator('[data-project-tab="team"]').click();
+    const sharedBox = page.locator('[data-project-team]');
+    await sharedBox.waitFor();
+    await sharedBox.getByRole('button', { name: 'Choose leader' }).click();
+    dialog = page.locator('[data-team-dialog="leader"]');
+    await dialog.waitFor();
+    const first = dialog.locator(`[data-team-candidate="far/${farAgent}"]`);
+    let said = 'no agent offered';
+    if (await first.count()) {
+      await first.click();
+      await dialog.getByRole('button', { name: 'Make leader' }).click();
+      await sleep(2500);
+      said = (await dialog.count()) ? flat(await dialog.innerText()) : 'dialog closed';
+    }
+    check(!/Try again|choose again|changed the team first/.test(said), `choosing a leader there tells the person it is not kept yet (${said.slice(-140)}) [t-2982]`);
+    await shoot('shared-project', dialog);
+  } else {
+    console.log(`     a project of two machines has no Team tab (${tabs})`);
+  }
+  console.log(`     (agent far/${farAgent})`);
+} catch (e) {
+  failed++;
+  console.log('FAIL', e.stack ?? e);
+  if (stack?.page) await stack.page.screenshot({ path: join(process.env.AGORA_SCREENSHOTS ?? tmpdir(), 'team-e2e-error.png') }).catch(() => {});
+} finally {
+  for (const m of clients) m.close();
+  await stack?.close();
+  rmSync(own, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} check(s) failed` : 'PASS');
+process.exit(failed ? 1 : 0);

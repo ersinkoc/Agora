@@ -197,21 +197,35 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
       // The window opens the new agent in a tab of its own (#332); the caller continues there.
       await step('open the agent', () => page.waitForURL(/#\/agent\//, { timeout: 15000 }));
     };
-    // A separately enrolled node, with its own home, policy, processes and cloned project folder.
-    const addNode = async ({ id, project, hostname: host, projects: extraProjects = [] }) => {
+    // A separately enrolled node, with its own home, policy, processes and cloned project folder. `policy` is its node policy's text,
+    // written before it starts; `restart` stops its process and starts it again on the same home (`stop` only ends it).
+    const addNode = async ({ id, project, hostname: host, projects: extraProjects = [], policy }) => {
       if (remote) throw new Error('addNode needs the hub on this machine');
       const nodeHome = join(work, `node-${id}`);
       mkdirSync(nodeHome);
       cpSync(join(home, 'manifests'), join(nodeHome, 'manifests'), { recursive: true });
+      if (policy) {
+        mkdirSync(join(nodeHome, 'data'), { recursive: true });
+        writeFileSync(join(nodeHome, 'data/policy'), policy);
+      }
       const nodeEnv = { ...env, AGORA_HOME: nodeHome, ...(host ? { HOSTNAME: host } : {}) };
       const nodeRun = args => execFileSync(bin, args, { env: nodeEnv }).toString();
       const enrollment = run(['hub', 'code', '--hub-dir', hubDir]).match(/[A-Z0-9]{4}-[A-Z0-9]{4}/)[0];
       nodeRun(['node', 'enroll', '--hub', `wss://localhost:${port}`, '--ca', join(hubDir, 'ca.pem'), '--code', enrollment, '--id', id]);
-      const child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, stdio: 'ignore' });
-      children.push(child);
+      let child;
+      const launch = () => {
+        child = spawn(bin, ['node', 'run', '--project', project, ...extraProjects.flatMap(path => ['--project', path])], { env: nodeEnv, stdio: 'ignore' });
+        children.push(child);
+      };
+      launch();
       await new Promise(resolve => setTimeout(resolve, 3000));
       nodeRun(['node', 'trust', trust[3], trust[4]]);
-      return { run: nodeRun, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill() };
+      const restart = async () => {
+        await stopChild(child);
+        launch();
+        await new Promise(resolve => setTimeout(resolve, 3000));
+      };
+      return { run: nodeRun, env: nodeEnv, home: nodeHome, signal: (signal) => child.kill(signal), stop: () => child.kill(), restart };
     };
     return { page, run, start, addNode, errors, close, env, bin, origin, port, work, proj, home, hubDir, stopHub, startHub };
   } catch (e) {
