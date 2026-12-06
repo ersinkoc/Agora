@@ -7,6 +7,10 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+Decided 2026-12-06 (to agent-191, "Evet, A"): [ADR-0156](../adr/0156-plan-limits-for-a-project-and-handing-a-task-on-at-a-checkpoint.md)
+slice 3 step S6b, option (A): the additive schema `uint64 claim_revision` on `LocalTaskBoardRow` (11) and `TaskSnapshot` (17), set
+while the card is claimed, so the owner's Take back names the claim the window saw (a race stays a refusal); option (B), retrying with
+the current revision from the refusal, is not taken.
 Decided 2026-12-06 (to agent-191, "ADR-0160 da senin dediğin gibi olsun"): [ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md)
 option (c), a confined agent starts through the re-exec step `agora start-step`; option (a), the holder, is a separate later decision.
 Decided 2026-12-06 (to agent-191, the maintainer: "önerileri onaylıyorum"): every recommendation listed, as recommended.
