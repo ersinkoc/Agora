@@ -1,0 +1,1 @@
+- Fix a quick second click sometimes being lost after activating a plugin pane in Chromium.

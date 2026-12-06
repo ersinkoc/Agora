@@ -1,0 +1,228 @@
+diff --git a/apps/web/src/plugins/PluginFrame.tsx b/apps/web/src/plugins/PluginFrame.tsx
+index 79004693c..5804ed4c7 100644
+--- a/apps/web/src/plugins/PluginFrame.tsx
++++ b/apps/web/src/plugins/PluginFrame.tsx
+@@ -3,6 +3,7 @@
+ // nothing it does can reach outside that box. The bridge answers only this frame, only the capabilities the person granted, and only
+ // from the plugin view (projection.ts): never the built-in panels' context, state or actions.
+ import { useCallback, useEffect, useRef, useState } from 'react';
++import { flushSync } from 'react-dom';
+ import { directionOf, getLanguage, t } from '../i18n';
+ import { Button } from '../components/kit';
+ import { mergeLines, type ChatLine } from '../net/chat';
+@@ -302,8 +303,7 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
+   // plugin can never hold the focus against them, and the safe-mode key always reaches the window once they have clicked outside.
+   const box = useRef<HTMLDivElement>(null);
+   useEffect(() => {
+-    // After the click's own default focus (on the box, the click's target while the frame was inert), or the frame would lose it at once
+-    // and the person's first keys would go to the box instead of the plugin.
++    // Keyboard activation moves focus after React removes inert. A completed click can focus the frame in its own handler.
+     const into = active ? setTimeout(() => { if (activeRef.current) frame.current?.focus(); }, 0) : undefined;
+     const own = frame.current;
+     if (own && !active) idleFrames.add(own);
+@@ -353,7 +353,12 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
+     {dev && <ReloadNote plugin={m.id} name={m.name} />}
+     <div ref={box} className="flex min-h-0 w-full flex-1 flex-col outline-none" data-plugin-box="" data-active={active ? '' : undefined}
+       tabIndex={active ? -1 : 0} aria-label={active ? undefined : t('plugin-frame-use', { name: panel.name ?? m.name })}
+-      onPointerDown={() => { if (!active) setActive(true); }}
++      onClick={() => {
++        if (active) return;
++        // The activating click has finished. Commit removal of inert before focusing the frame.
++        flushSync(() => setActive(true));
++        frame.current?.focus();
++      }}
+       onKeyDown={(e) => { if (!active && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setActive(true); } }}>
+       <iframe ref={frame} src={frameUrl(import.meta.env.BASE_URL)} sandbox={FRAME_SANDBOX} referrerPolicy="no-referrer" title={t('plugin-frame-title', { name: panel.name ?? m.name })}
+         inert={!active} className="block min-h-0 w-full flex-1 border-0 bg-transparent" data-plugin-frame={m.id} data-plugin-dev={dev ? '' : undefined} data-dropped={dropped} />
+diff --git a/apps/web/src/plugins/panel.test.tsx b/apps/web/src/plugins/panel.test.tsx
+index 6f8ef7d38..7d65d0f56 100644
+--- a/apps/web/src/plugins/panel.test.tsx
++++ b/apps/web/src/plugins/panel.test.tsx
+@@ -106,6 +106,8 @@ describe('a plugin panel in the window', () => {
+     expect(frame().hasAttribute('inert')).toBe(true);
+     expect(box.getAttribute('aria-label')).toBe('Demo (plugin): click or press Enter to use it');
+     act(() => { box.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
++    expect(frame().hasAttribute('inert')).toBe(true);
++    act(() => { box.click(); });
+     expect(frame().hasAttribute('inert')).toBe(false);
+     act(() => { (host.querySelector('[data-pane="p2"]') as HTMLElement).dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+     expect(frame().hasAttribute('inert')).toBe(true);
+@@ -285,7 +287,7 @@ describe('actions (ADR-0114 Amendment B)', () => {
+     let id = 0;
+     const send = (m: Record<string, unknown>) => { id++; act(() => { window.dispatchEvent(new MessageEvent('message', { source: win, data: { agora: 1, id, ...m } })); }); return got.find((g) => g.id === id); };
+     // The person clicks into the frame: in use, and focused.
+-    const use = () => { act(() => { (hostEl().querySelector('[data-plugin-box]') as HTMLElement).dispatchEvent(new Event('pointerdown', { bubbles: true })); }); act(() => { frame.focus(); }); };
++    const use = () => { act(() => { (hostEl().querySelector('[data-plugin-box]') as HTMLElement).click(); }); act(() => { frame.focus(); }); };
+     return { send, use, calls, frame };
+   }
+   const hostEl = () => host;
+diff --git a/apps/web/src/plugins/reloadPane.test.tsx b/apps/web/src/plugins/reloadPane.test.tsx
+index ee12aa464..03d308424 100644
+--- a/apps/web/src/plugins/reloadPane.test.tsx
++++ b/apps/web/src/plugins/reloadPane.test.tsx
+@@ -60,7 +60,7 @@ describe('reload on save in the window', () => {
+     const first = await loaded('1.0.0');
+     draw(withPlugins(BUILTIN_REGISTRY, [first]));
+     const before = host.querySelector('iframe') as HTMLIFrameElement;
+-    act(() => { (host.querySelector('[data-plugin-box]') as HTMLElement).dispatchEvent(new Event('pointerdown', { bubbles: true })); });
++    act(() => { (host.querySelector('[data-plugin-box]') as HTMLElement).click(); });
+     expect(before.hasAttribute('inert')).toBe(false);
+     // The same package drawn again (the window's state moved): the same frame, still in use.
+     draw(withPlugins(BUILTIN_REGISTRY, [{ ...first }]));
+diff --git a/docs/backlog/follow-ups.md b/docs/backlog/follow-ups.md
+index 18fef5369..307f65331 100644
+--- a/docs/backlog/follow-ups.md
++++ b/docs/backlog/follow-ups.md
+@@ -161,15 +161,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+   on the links. Done on Linux (2026-12-05, in both themes, [review](../reviews/2026-12-05-desktop-linux.md)), with the page's own
+   clicks carrying a user gesture: every row ok, the plugin frame after its fix (t-2295). Left: L1 to L4 and V2 of the
+   [checklist](../reviews/2026-12-04-desktop-links-checklist.md) with real clicks by a person at a Linux desktop.
+-- **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
+-  `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
+-  in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
+-  when it comes soon after: on the Mac (Chrome 158, headless), 6 of 36 clicks 150 ms after the first were lost and never arrived, and
+-  0 of 36 after 500 ms. In the later 20 runs of `9c1a3a7e4`, 21 of 60 such clicks had to be sent again. WebKit lost none. For a person,
+-  a quick second click on a plugin's button can do nothing. The t-2754 recheck on Chrome 158 lost 18 of 60 second clicks at 150 ms
+-  with no retries or DOM query between the clicks. The missed pointer sequence reached the iframe element in the parent document
+-  while the frame was already active. The plugin's button never received it. Moving focus synchronously or adding a separate
+-  compositor layer still lost clicks.
+ - **The desktop app shows no preview** (t-395, 2026-12-04, **mac**, to decide). The app reaches the hub through its own loopback
+   tunnel, so the hub refuses every preview entry with `preview.unavailable` / `no_origin` (`docs/specs/preview.md`), and the pane tells
+   the person to open Agora at its own address and port, which the app cannot do. The cause, with file and line, and the options
+diff --git a/docs/ux/plugins.md b/docs/ux/plugins.md
+index 0d306a5ab..f4ad09811 100644
+--- a/docs/ux/plugins.md
++++ b/docs/ux/plugins.md
+@@ -476,8 +476,9 @@ the page (as it can in WebKit, the app's webview on macOS and Linux, below):
+ Holding a key at start (Shift, as some Mac apps do) is not built: reading a key's state before any window exists needs code for each
+ system, which belongs in `agora-platform`, and Wayland does not tell an app without a focused window which keys are down.
+ 
+-**The focus is the person's.** A plugin's frame is `inert` until the person clicks into it (or presses Enter on it), and inert again as
+-soon as they click or move the focus anywhere else in the window; focus that reaches a frame not in use is sent back to the window.
++**The focus is the person's.** A plugin's frame stays `inert` through the first click into its pane. That click ends by focusing the
++frame, so the next click can reach its controls. Enter on the pane also focuses the frame. The frame becomes inert again as soon as
++the person clicks or moves focus elsewhere in the window. Focus that reaches a frame not in use is sent back to the window.
+ `inert` does not stop a frame's own `window.focus()` from taking the keyboard, and sending it back is a race a frame asking every few
+ milliseconds wins, so a frame that takes the keyboard while not in use 3 times within 10 seconds is stopped: its pane says it "kept
+ taking the keyboard" and offers to start it again (a plugin that focuses its own text box once after it loads takes it once). This is
+diff --git a/scripts/e2e-plugin-actions.mjs b/scripts/e2e-plugin-actions.mjs
+index dd268560a..4ddbd7165 100644
+--- a/scripts/e2e-plugin-actions.mjs
++++ b/scripts/e2e-plugin-actions.mjs
+@@ -17,6 +17,7 @@
+ //
+ //   (cd apps/web && npm ci && npm run gen && npm run build)
+ //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-actions.mjs [--engine chromium|webkit]
++//   Add --quick-clicks to check 60 second clicks at 150 ms without retries.
+ //
+ // Starts one local server on 127.0.0.1; changes nothing else.
+ import { createHash } from 'node:crypto';
+@@ -28,7 +29,8 @@ import { fileURLToPath } from 'node:url';
+ import { hubBody, hubHeaders } from './hub-headers.mjs';
+ 
+ const root = fileURLToPath(new URL('..', import.meta.url));
+-const dist = join(root, 'apps/web/dist');
++const dist = process.env.AGORA_PLUGIN_WEB ?? join(root, 'apps/web/dist');
++const quick = process.argv.includes('--quick-clicks');
+ const engineArg = process.argv.indexOf('--engine');
+ const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
+ if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
+@@ -52,7 +54,13 @@ await new Promise((r) => (hub.listening ? r() : hub.once('listening', r)));
+ const HUB = `http://127.0.0.1:${hub.address().port}`;
+ 
+ // The plugin: each click inside its frame runs the next step; a timer tries once before any input. Every call's outcome goes to the console.
+-const entry = `
++const entry = quick ? `
++var button = document.createElement('button');
++button.textContent = 'Click fixture';
++button.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%, -50%);';
++button.addEventListener('click', function () { console.log('agora-e2e-quick click'); });
++document.body.appendChild(button);
++` : `
+ var say = function (step) { return function (v) { console.log('agora-e2e-act ' + step + ' ' + (v === null ? 'ok' : 'unexpected ' + JSON.stringify(v))); }; };
+ var why = function (step) { return function (e) { console.log('agora-e2e-act ' + step + ' ' + e.message); }; };
+ var run = function (step, p) { p.then(say(step), why(step)); };
+@@ -90,7 +98,7 @@ let failed = 0;
+ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+ const browser = await pw[engine].launch(launchOptions);
+ console.log(`browser: ${engine} ${browser.version()}`);
+-try {
++async function run() {
+   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'en-US' });
+   // In the window only: the plugin's frames are opaque and have no storage (the script runs in every frame).
+   await ctx.addInitScript((kv) => { if (window !== window.top) return; localStorage.setItem('agora.attention.mode', 'off'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, storage);
+@@ -110,6 +118,34 @@ try {
+   await page.goto(`${HUB}/#/demo`);
+   const main = page.locator('iframe[data-plugin-frame="acts"]').first();
+   await main.waitFor({ timeout: 15000 });
++  if (quick) {
++    let clicks = 0;
++    page.on('console', (m) => { if (m.text() === 'agora-e2e-quick click') clicks++; });
++    const target = page.frameLocator('iframe[data-plugin-frame="acts"]').getByRole('button', { name: 'Click fixture' });
++    const outside = page.locator('[data-region="status-line"]');
++    const area = await outside.boundingBox();
++    const button = await target.boundingBox();
++    if (!area || !button) throw new Error('plugin click fixture is not visible');
++    const at = [button.x + button.width / 2, button.y + button.height / 2];
++    let lost = 0;
++    const tries = 60;
++    for (let i = 0; i < tries; i++) {
++      await page.mouse.click(area.x + area.width - 4, area.y + area.height / 2);
++      if (await main.getAttribute('inert') === null) throw new Error('click outside did not restore inert');
++      const before = clicks;
++      await page.mouse.click(...at);
++      await page.waitForTimeout(150);
++      if (clicks !== before) throw new Error('first click reached the plugin before the frame was in use');
++      await page.mouse.click(...at);
++      for (const end = Date.now() + 500; Date.now() < end && clicks === before; await page.waitForTimeout(10));
++      if (await main.getAttribute('inert') !== null) throw new Error('the plugin frame never became active');
++      if (clicks !== before + 1) lost++;
++    }
++    check(lost === 0, `${engine}: ${lost}/${tries} second clicks lost at 150 ms, with no retries`);
++    check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
++    await ctx.close();
++    return;
++  }
+ 
+   check(await heard('timer') === 'no-gesture', `an action from a timer, with no input, answers no-gesture (${said.get('timer')})`);
+   check((await panes()).length === 1, 'and nothing moved');
+@@ -117,22 +153,15 @@ try {
+   // Into the frame: the first click puts it in use (it lands on the window's box), the second is the plugin's.
+   // Where the frame is now (a split narrows it). An inert frame takes a first click to be in use; one still in use (no action was taken,
+   // so its turn did not end) takes the plugin's click at once.
+-  // The plugin's click is done when its frame says it got it. Chromium, which runs the opaque frame in a process of its own, drops a
+-  // click that comes soon after the frame stopped being inert: on the Mac, 6 of 36 such clicks 150 ms after the first click never
+-  // reached the frame (and none came later), 0 of 36 after 500 ms; waiting for two animation frames instead did not help. A dropped
+-  // click is sent again, at most twice; one that never arrives fails the check.
++  // The plugin's click is done when its frame says it got it. A click that never arrives fails the check.
+   const clickFrame = async () => {
+     const want = reached + 1;
+-    for (let tries = 1; tries <= 3; tries++) {
+-      const box = await main.boundingBox();
+-      const at = [box.x + box.width / 2, box.y + box.height / 2];
+-      if (await main.getAttribute('inert') !== null) { await page.mouse.click(...at); await page.waitForTimeout(150); }
+-      await page.mouse.click(...at);
+-      for (const end = Date.now() + 1000; Date.now() < end && reached < want; await page.waitForTimeout(25));
+-      if (reached >= want) return;
+-      console.log(`(click ${want} did not reach the plugin's frame; sent again)`);
+-    }
+-    check(false, `click ${want} reached the plugin's frame`);
++    const box = await main.boundingBox();
++    const at = [box.x + box.width / 2, box.y + box.height / 2];
++    if (await main.getAttribute('inert') !== null) { await page.mouse.click(...at); await page.waitForTimeout(150); }
++    await page.mouse.click(...at);
++    for (const end = Date.now() + 1000; Date.now() < end && reached < want; await page.waitForTimeout(25));
++    if (reached < want) check(false, `click ${want} reached the plugin's frame`);
+   };
+   await clickFrame();
+   check(await heard('click-open') === 'ok', `on a click in the frame, open is taken (${said.get('click-open')})`);
+@@ -185,6 +214,9 @@ try {
+   check(await main.getAttribute('inert') !== null, 'and the frame was not put in use');
+   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
+   await ctx.close();
++}
++try {
++  await run();
+ } finally {
+   await browser.close();
+   hub.close();

@@ -1,0 +1,91 @@
+diff --git a/scripts/e2e-plugin-actions.mjs b/scripts/e2e-plugin-actions.mjs
+index dd268560a..cf184699b 100644
+--- a/scripts/e2e-plugin-actions.mjs
++++ b/scripts/e2e-plugin-actions.mjs
+@@ -17,6 +17,7 @@
+ //
+ //   (cd apps/web && npm ci && npm run gen && npm run build)
+ //   PW_DIR=<dir with node_modules/playwright-core> node scripts/e2e-plugin-actions.mjs [--engine chromium|webkit]
++//   Add --quick-clicks to check 60 second clicks at 150 ms without retries.
+ //
+ // Starts one local server on 127.0.0.1; changes nothing else.
+ import { createHash } from 'node:crypto';
+@@ -28,7 +29,8 @@ import { fileURLToPath } from 'node:url';
+ import { hubBody, hubHeaders } from './hub-headers.mjs';
+ 
+ const root = fileURLToPath(new URL('..', import.meta.url));
+-const dist = join(root, 'apps/web/dist');
++const dist = process.env.AGORA_PLUGIN_WEB ?? join(root, 'apps/web/dist');
++const quick = process.argv.includes('--quick-clicks');
+ const engineArg = process.argv.indexOf('--engine');
+ const engine = engineArg > 0 ? process.argv[engineArg + 1] : 'chromium';
+ if (!['chromium', 'webkit'].includes(engine)) throw new Error(`--engine chromium|webkit, not ${engine}`);
+@@ -52,7 +54,13 @@ await new Promise((r) => (hub.listening ? r() : hub.once('listening', r)));
+ const HUB = `http://127.0.0.1:${hub.address().port}`;
+ 
+ // The plugin: each click inside its frame runs the next step; a timer tries once before any input. Every call's outcome goes to the console.
+-const entry = `
++const entry = quick ? `
++var button = document.createElement('button');
++button.textContent = 'Click fixture';
++button.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%, -50%);';
++button.addEventListener('click', function () { console.log('agora-e2e-quick click'); });
++document.body.appendChild(button);
++` : `
+ var say = function (step) { return function (v) { console.log('agora-e2e-act ' + step + ' ' + (v === null ? 'ok' : 'unexpected ' + JSON.stringify(v))); }; };
+ var why = function (step) { return function (e) { console.log('agora-e2e-act ' + step + ' ' + e.message); }; };
+ var run = function (step, p) { p.then(say(step), why(step)); };
+@@ -90,7 +98,7 @@ let failed = 0;
+ const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) failed++; };
+ const browser = await pw[engine].launch(launchOptions);
+ console.log(`browser: ${engine} ${browser.version()}`);
+-try {
++async function run() {
+   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', locale: 'en-US' });
+   // In the window only: the plugin's frames are opaque and have no storage (the script runs in every frame).
+   await ctx.addInitScript((kv) => { if (window !== window.top) return; localStorage.setItem('agora.attention.mode', 'off'); for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, storage);
+@@ -110,6 +118,34 @@ try {
+   await page.goto(`${HUB}/#/demo`);
+   const main = page.locator('iframe[data-plugin-frame="acts"]').first();
+   await main.waitFor({ timeout: 15000 });
++  if (quick) {
++    let clicks = 0;
++    page.on('console', (m) => { if (m.text() === 'agora-e2e-quick click') clicks++; });
++    const target = page.frameLocator('iframe[data-plugin-frame="acts"]').getByRole('button', { name: 'Click fixture' });
++    const outside = page.locator('[data-region="status-line"]');
++    const area = await outside.boundingBox();
++    const button = await target.boundingBox();
++    if (!area || !button) throw new Error('plugin click fixture is not visible');
++    const at = [button.x + button.width / 2, button.y + button.height / 2];
++    let lost = 0;
++    const tries = 60;
++    for (let i = 0; i < tries; i++) {
++      await page.mouse.click(area.x + area.width - 4, area.y + area.height / 2);
++      if (await main.getAttribute('inert') === null) throw new Error('click outside did not restore inert');
++      const before = clicks;
++      await page.mouse.click(...at);
++      await page.waitForTimeout(150);
++      if (clicks !== before) throw new Error('first click reached the plugin before the frame was in use');
++      await page.mouse.click(...at);
++      for (const end = Date.now() + 500; Date.now() < end && clicks === before; await page.waitForTimeout(10));
++      if (await main.getAttribute('inert') !== null) throw new Error('the plugin frame never became active');
++      if (clicks !== before + 1) lost++;
++    }
++    check(lost === 0, `${engine}: ${lost}/${tries} second clicks lost at 150 ms, with no retries`);
++    check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
++    await ctx.close();
++    return;
++  }
+ 
+   check(await heard('timer') === 'no-gesture', `an action from a timer, with no input, answers no-gesture (${said.get('timer')})`);
+   check((await panes()).length === 1, 'and nothing moved');
+@@ -185,6 +221,9 @@ try {
+   check(await main.getAttribute('inert') !== null, 'and the frame was not put in use');
+   check(errors.length === 0, `no page errors (${errors.join(' | ')})`);
+   await ctx.close();
++}
++try {
++  await run();
+ } finally {
+   await browser.close();
+   hub.close();
