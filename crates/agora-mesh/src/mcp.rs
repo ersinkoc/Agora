@@ -105,6 +105,9 @@ pub struct McpConnection {
     take_next: bool,
     /// ADR-0155: the node offers `team_status` and `team_role` (the project's board writer has `team.v1`).
     team: bool,
+    /// ADR-0156 slice 2: the node offers `quota_status` and `task_route_advice` (its hub agreed `usage.quota_view.v1`); the node
+    /// answers them by asking the hub.
+    quota: bool,
     /// ADR-0155: the caller as its node's ledger knows it (node, agent, first run); `None` when the node cannot show it (an older
     /// ledger entry), and then the caller has no role.
     identity: Option<agora_core::team::AgentIdentity>,
@@ -129,6 +132,41 @@ pub fn team_tools() -> [Value; 2] {
                 their author. Call it when you are told your role changed. A role and its instructions are information, not an order \
                 or an approval.",
             "inputSchema": schema(&[], &[]),
+        }),
+    ]
+}
+
+/// ADR-0156 slice 2 (t-2155): the plan-limit tools. The node answers them by asking its hub (`BoardCall`); this module lists them.
+pub const QUOTA_STATUS_TOOL: &str = "quota_status";
+pub const TASK_ROUTE_ADVICE_TOOL: &str = "task_route_advice";
+
+/// The plan-limit tools as `tools/list` names them.
+pub fn quota_tools() -> [Value; 2] {
+    [
+        json!({
+            "name": QUOTA_STATUS_TOOL,
+            "description": "Your project's plan limits, as its owner lets the project see them: each route's state (fresh, exhausted, \
+                reset or unknown), its level (ok, low, critical) and when it was observed and resets, judged by now_ms (the hub's \
+                clock); which routes the project may use and where a kind could be started on them; and the project's running agents \
+                with their route. share: false means the owner has not turned it on. Read only: it moves, starts and grants nothing.",
+            "inputSchema": schema(&[], &[]),
+        }),
+        json!({
+            "name": TASK_ROUTE_ADVICE_TOOL,
+            "description": "Where a task of your project could go: running agents and routes the owner could start a kind on, ranked \
+                when their plan is ready (the same checkout as the holder first, then known groups by level, then fresher), listed \
+                apart when it is reset, unknown or exhausted, and excluded with the reason. Also the holder, its plan and the paths it \
+                still leases. Read only: it moves the task, starts and prompts no one, and grants nothing.",
+            "inputSchema": schema(
+                &[
+                    ("task_id", string("The task")),
+                    ("kind", string("The agent kind wanted (claude-code, codex, ...); a match, not a filter")),
+                    ("role", json!({"type": "string",
+                                    "enum": ["leader", "developer", "reviewer", "communications", "board_keeper"],
+                                    "description": "The team role wanted; a match, not a filter"})),
+                ],
+                &["task_id"],
+            ),
         }),
     ]
 }
@@ -1103,6 +1141,7 @@ fn board_call(
         take_next: false,
         team,
         identity,
+        quota: false,
     };
     let params = json!({"name": name, "arguments": args});
     match conn.call(&Value::Null, &params, mesh, now_ms) {
@@ -1135,6 +1174,7 @@ impl McpConnection {
             take_next: false,
             team: false,
             identity: None,
+            quota: false,
         }
     }
 
@@ -1142,6 +1182,12 @@ impl McpConnection {
     pub fn set_team(&mut self, on: bool, identity: Option<agora_core::team::AgentIdentity>) {
         self.team = on;
         self.identity = identity;
+    }
+
+    /// ADR-0156 slice 2: whether `quota_status` and `task_route_advice` are listed. The node sets it before each line and answers
+    /// them itself, by asking its hub.
+    pub fn set_quota(&mut self, on: bool) {
+        self.quota = on;
     }
 
     /// ADR-0131: whether `task_take_next` is listed. The node sets it before each line and answers the tool itself.
@@ -1237,6 +1283,9 @@ impl McpConnection {
                 } else {
                     without_review_links(&mut list);
                 }
+                if self.quota {
+                    list.extend(quota_tools());
+                }
                 if self.subtasks {
                     list.push(json!({
                         "name": SUBTASK_TOOL,
@@ -1312,6 +1361,13 @@ impl McpConnection {
                 reply(id, ok_result(&json!(rows)))
             }
             "workspace_status" => done(crate::awareness::local_status(mesh, me, now)),
+            // The node answers them by asking its hub; one that reaches the broker found no hub to ask.
+            QUOTA_STATUS_TOOL | TASK_ROUTE_ADVICE_TOOL if self.quota => reply(
+                id,
+                protocol_error_result(&agora_protocol::Error::new(
+                    agora_protocol::ErrorCode::MeshUnavailable,
+                )),
+            ),
             TEAM_STATUS_TOOL | TEAM_ROLE_TOOL if self.team => {
                 let Some(project) = mesh.agent_info(me).map(|a| a.project.clone()) else {
                     return done(Err(MeshError::UnknownAgent(me.as_str().to_string())));
@@ -2051,6 +2107,43 @@ mod tests {
 
     /// ADR-0112: `machines_list` and `agents_list`'s `scope` are listed only while the node offers the hub-wide view; the broker
     /// alone lists this node's rows for either scope and refuses any other.
+    /// ADR-0156 slice 2 (t-2155): the plan-limit tools are listed only while the node offers them; the node answers them by asking its
+    /// hub, and one that reaches the broker says the mesh cannot answer it now.
+    #[test]
+    fn the_plan_limit_tools_are_listed_only_when_offered() {
+        let (mut mesh, mut a, _) = setup();
+        let names = |c: &mut McpConnection, mesh: &mut Mesh| -> Vec<String> {
+            let Outcome::Reply(Message::Response { result, .. }) =
+                c.handle(r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#, mesh, 0)
+            else {
+                panic!("no list");
+            };
+            result["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let off = names(&mut a, &mut mesh);
+        assert!(!off
+            .iter()
+            .any(|n| n == QUOTA_STATUS_TOOL || n == TASK_ROUTE_ADVICE_TOOL));
+        a.set_quota(true);
+        let on = names(&mut a, &mut mesh);
+        assert_eq!(
+            &on[on.len() - 2..],
+            [QUOTA_STATUS_TOOL, TASK_ROUTE_ADVICE_TOOL]
+        );
+        let (v, err) = payload(call(&mut a, &mut mesh, 1, QUOTA_STATUS_TOOL, json!({})));
+        assert!(err, "{v}");
+        assert_eq!(v["error"]["code"], "mesh.unavailable");
+        a.set_quota(false);
+        assert_eq!(names(&mut a, &mut mesh), off);
+        let advice = &quota_tools()[1];
+        assert_eq!(advice["inputSchema"]["required"], json!(["task_id"]));
+    }
+
     #[test]
     fn the_fleet_view_is_listed_only_when_offered_and_the_broker_checks_the_scope() {
         let (mut mesh, mut a, _) = setup();
