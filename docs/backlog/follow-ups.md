@@ -483,11 +483,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Flaky tests (fix with a proof)
 
-- **`scripts/e2e-layout.mjs` in WebKit: the divider checks are unsteady** (gmktec/agent-25, 2026-12-06, 85b69e7b0's tree, Playwright
-  WebKit 2388 headless): two runs failed differently, "a focused divider moves with the arrow keys" (65% → 63%, not −4) and then
-  "dragging a divider resizes its panes" (50% → 54%). Every other check passes, and Chromium is green. ci.yml does not run this script
-  in WebKit. Likely the mouse moves and key presses outrunning WebKit's layout of the split. Fix with a proof (wait for the divider's
-  `aria-valuenow` to settle between steps) before CI runs this script in WebKit.
 - **`agora-node`'s `git::tests::a_capped_read_keeps_only_that_much_output_and_still_reports_real_failures` needs a git checkout**
   (t-3219, 2026-12-06): it runs `git log` in its own crate folder, so in a `git archive` export it fails with `NotARepository`. It passes
   in a checkout. Make it use a repository of its own (as the other git tests do), so an export's gate is green.
