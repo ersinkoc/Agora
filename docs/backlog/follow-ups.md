@@ -110,6 +110,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   with **Open Agora in the browser**: every row ok after one fix.
   Windows again at main on 2026-12-06 (t-2886, [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run)),
   with the plugin frame's own links: every row ok; left there, B2 with the fixed page and B1 in the dark theme.
+  Linux again at main on 2026-12-06 (t-2886, [review](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)),
+  with the plugin frame's own links and **Open Agora in the browser**: every row ok, B2 with the fixed page. Left on Linux: L1 to L4 and
+  B1/B2 with real clicks by a person.
+- **A narrow plugin pane's title shrinks to one letter** (low, 2026-12-06, t-2886 Linux run). In a pane about 270 px wide the plugin's
+  title ("Agent list") shows as "A." beside its "Plugin · development" chip ([screenshot](../screenshots/desktop-linux-2026-12/17-t2886-open-in-browser-light.png));
+  the mark (`apps/web/src/plugins/PluginMark.tsx`) should give way first, or the title keep a minimum width.
 - **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
   `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
