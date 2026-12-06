@@ -1,0 +1,483 @@
+diff --git a/crates/agora-hub/src/hub/tests.rs b/crates/agora-hub/src/hub/tests.rs
+index 7da43d885..024125e6f 100644
+--- a/crates/agora-hub/src/hub/tests.rs
++++ b/crates/agora-hub/src/hub/tests.rs
+@@ -227,6 +227,7 @@ mod hub_tests {
+             seq,
+             at_ms: seq,
+             body: Some(Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -2132,6 +2133,7 @@ mod hub_tests {
+         };
+         let started = |node: &str| {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+diff --git a/crates/agora-hub/src/projection.rs b/crates/agora-hub/src/projection.rs
+index f6d511ba1..ba4d6c8e3 100644
+--- a/crates/agora-hub/src/projection.rs
++++ b/crates/agora-hub/src/projection.rs
+@@ -2768,6 +2768,7 @@ mod tests {
+     fn a_node_cannot_place_things_on_or_change_the_numbers_of_another_node() {
+         let online = |id: &str| {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -2843,6 +2844,7 @@ mod tests {
+     fn a_stored_forged_start_goodbye_or_forget_changes_nothing_on_another_node() {
+         let online = |id: &str| {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -2945,6 +2947,7 @@ mod tests {
+         // ADR-0069: `NodeOnline.binary` is what the snapshot gives windows that connect later; a later start replaces it.
+         let online = |binary: &str| {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -3042,6 +3045,7 @@ mod tests {
+     #[test]
+     fn an_interrupted_agent_stays_closed_until_it_starts_again_and_one_never_seen_is_listed() {
+         let online = Body::NodeOnline(NodeOnline {
++            missing_projects: Vec::new(),
+             release_target: String::new(),
+             update_channel: String::new(),
+             update_auto: String::new(),
+@@ -3347,6 +3351,7 @@ mod tests {
+ 
+     fn node_online(node: &str) -> Body {
+         Body::NodeOnline(NodeOnline {
++            missing_projects: Vec::new(),
+             release_target: String::new(),
+             update_channel: String::new(),
+             update_auto: String::new(),
+@@ -3500,6 +3505,7 @@ mod tests {
+             "n1",
+             1,
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -3541,6 +3547,7 @@ mod tests {
+     fn a_node_that_starts_again_has_lost_its_agents_and_waiting_approvals() {
+         let online = || {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -3582,6 +3589,7 @@ mod tests {
+     fn a_resync_announcement_ends_what_went_away_and_keeps_what_still_runs() {
+         let online = || {
+             Body::NodeOnline(NodeOnline {
++                missing_projects: Vec::new(),
+                 release_target: String::new(),
+                 update_channel: String::new(),
+                 update_auto: String::new(),
+@@ -3939,6 +3947,7 @@ mod tests {
+     #[test]
+     fn a_kept_agent_taken_up_after_its_node_restarts_keeps_its_counters() {
+         let online = Body::NodeOnline(NodeOnline {
++            missing_projects: Vec::new(),
+             release_target: String::new(),
+             update_channel: String::new(),
+             update_auto: String::new(),
+diff --git a/crates/agora-hub/src/scope.rs b/crates/agora-hub/src/scope.rs
+index 43de26179..11f4ae20b 100644
+--- a/crates/agora-hub/src/scope.rs
++++ b/crates/agora-hub/src/scope.rs
+@@ -29,14 +29,15 @@ pub fn short_binary(path: &str) -> String {
+         .to_string()
+ }
+ 
+-/// Redacts node startup facts before sending them to a window. ADR-0124 evidence is hub-only.
++/// Redacts node startup facts before sending them to a window. ADR-0124 evidence is hub-only. ADR-0157 Amendment A: the folders a
++/// machine could not open (`missing_projects`) are the owner's only, like its program's folder, with no short form.
+ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
+     let Some(Body::NodeOnline(start)) = &ev.body else {
+         return None;
+     };
+     if start.retained_agent_runs.is_empty()
+         && start.process_run_id.is_empty()
+-        && (owner || start.binary.is_empty())
++        && (owner || (start.binary.is_empty() && start.missing_projects.is_empty()))
+     {
+         return None;
+     }
+@@ -47,6 +48,7 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
+         start.process_run_id.clear();
+         if !owner {
+             start.binary = short_binary(&start.binary);
++            start.missing_projects.clear();
+         }
+     }
+     Some(shown)
+@@ -872,6 +874,32 @@ mod tests {
+         }
+     }
+ 
++    /// ADR-0157 Amendment A: the folders a machine could not open reach the owner whole and nobody else, even when nothing else of
++    /// its start needs hiding.
++    #[test]
++    fn missing_project_folders_reach_the_owner_only() {
++        let folders = vec![
++            "/home/eda/gone".to_string(),
++            "/home/eda/no-commit".to_string(),
++        ];
++        let event = ev(
++            "n1",
++            Body::NodeOnline(v1::NodeOnline {
++                node_id: "n1".into(),
++                missing_projects: folders.clone(),
++                ..Default::default()
++            }),
++        );
++        assert!(
++            redact_startup(&event, true).is_none(),
++            "the owner gets the event as it is"
++        );
++        let shown = redact_startup(&event, false).unwrap();
++        assert!(matches!(shown.body, Some(Body::NodeOnline(n))
++            if n.missing_projects.is_empty() && n.node_id == "n1"));
++        assert!(matches!(&event.body, Some(Body::NodeOnline(n)) if n.missing_projects == folders));
++    }
++
+     /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
+     #[test]
+     fn the_process_run_is_hidden_from_every_window() {
+@@ -2012,6 +2040,7 @@ mod tests {
+             ev(
+                 "n2",
+                 Body::NodeOnline(v1::NodeOnline {
++                    missing_projects: Vec::new(),
+                     release_target: String::new(),
+                     update_channel: String::new(),
+                     update_auto: String::new(),
+@@ -2028,6 +2057,7 @@ mod tests {
+             ev(
+                 "n1",
+                 Body::NodeOnline(v1::NodeOnline {
++                    missing_projects: Vec::new(),
+                     release_target: String::new(),
+                     update_channel: String::new(),
+                     update_auto: String::new(),
+@@ -2079,6 +2109,7 @@ mod tests {
+             ev(
+                 "n1",
+                 Body::NodeOnline(v1::NodeOnline {
++                    missing_projects: Vec::new(),
+                     release_target: String::new(),
+                     update_channel: String::new(),
+                     update_auto: String::new(),
+diff --git a/crates/agora-hub/src/server/client.rs b/crates/agora-hub/src/server/client.rs
+index 06ef63ab7..079b6d950 100644
+--- a/crates/agora-hub/src/server/client.rs
++++ b/crates/agora-hub/src/server/client.rs
+@@ -374,6 +374,8 @@ fn fitted_window_snapshot(
+                     .map(|(_, names)| v1::NodeCapabilities {
+                         names: names.clone(),
+                     }),
++                // ADR-0157 Amendment A: the owner's only; the hub keeps no list before the build step, so empty for everyone.
++                missing_projects: Vec::new(),
+             })
+             .collect(),
+         checkouts: view
+diff --git a/crates/agora-hub/tests/devices.rs b/crates/agora-hub/tests/devices.rs
+index 0becbc52d..10e6de75c 100644
+--- a/crates/agora-hub/tests/devices.rs
++++ b/crates/agora-hub/tests/devices.rs
+@@ -408,6 +408,7 @@ async fn a_client_registers_lists_and_asks_and_the_hub_carries_endorsements_only
+     // What a node says it trusts reaches the snapshot.
+     for (seq, body) in [
+         Body::NodeOnline(v1::NodeOnline {
++            missing_projects: Vec::new(),
+             release_target: String::new(),
+             update_channel: String::new(),
+             update_auto: String::new(),
+diff --git a/crates/agora-hub/tests/server.rs b/crates/agora-hub/tests/server.rs
+index 48f72c3f2..e55794af6 100644
+--- a/crates/agora-hub/tests/server.rs
++++ b/crates/agora-hub/tests/server.rs
+@@ -68,6 +68,7 @@ fn event(node: &str, seq: u64, body: Body) -> Vec<u8> {
+ 
+ fn online(node: &str) -> Body {
+     Body::NodeOnline(v1::NodeOnline {
++        missing_projects: Vec::new(),
+         release_target: String::new(),
+         update_channel: String::new(),
+         update_auto: String::new(),
+@@ -2554,6 +2555,7 @@ async fn a_member_never_receives_another_projects_snapshot_events_or_commands()
+     // ADR-0069: the machine's executable is off its PATH, in a folder named after its user.
+     let online_at = |path: &str| {
+         Body::NodeOnline(v1::NodeOnline {
++            missing_projects: Vec::new(),
+             release_target: String::new(),
+             update_channel: String::new(),
+             update_auto: String::new(),
+diff --git a/crates/agora-node/src/daemon/events.rs b/crates/agora-node/src/daemon/events.rs
+index 89cb01122..c8a5cf353 100644
+--- a/crates/agora-node/src/daemon/events.rs
++++ b/crates/agora-node/src/daemon/events.rs
+@@ -1175,6 +1175,8 @@ impl EventSink {
+             update_auto: auto.0,
+             update_auto_off: auto.1,
+             process_run_id: self.process_run_id.clone(),
++            // ADR-0157 Amendment A: the node's build step fills it from the folders it could not open.
++            missing_projects: Vec::new(),
+         }));
+     }
+ 
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index 2ea6968a7..950dc8c58 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -153,6 +153,7 @@ phase exit.
+ | T117 | Plan limits on routes (ADR-0156 slice 1, t-2154): a machine's plan usage reaches a project's members and agents across projects; a forged or replayed quota group ties a machine's account to a route the owner never named; a hub turns sharing on for a machine whose owner kept it off; a route reading carries an account id, email or plan; a node's reading stalls the hub link; the later `quota_changed` notice is taken as an instruction; a task moves twice on a race | **Two keys, one each side:** nothing is observed for a project unless the project's owner turned `quota.share` on (signed, step 3) and the machine's own policy key `quota.share_to_projects` is on (default off); the hub cannot widen it (ADR-0020): with the key off the machine answers the group commands `protocol.capability_missing`, never offers `usage.quota_routes.v1` and sends no row. **Groups are the owner's word, checked on the machine:** a `QuotaGroupSet`/`Clear` is applied only with an owner device's signature (not a device limited to projects) under `agora-quota-share-v1` over the machine's own node id (a signature for another machine is useless here), within 15 minutes of the machine's clock, with a nonce not seen in that time; the newest per `(kind, account)` wins and a clear is kept, so an older word cannot come back. A group name is 1 to 64 of `[a-z0-9-]`, so an email or a label cannot be typed into it. **Only a route leaves the machine:** `QuotaRouteObserved` has no field for an account id or label, email, plan, credential or path; the reading is resolved when observed and pinned (note 9); a named account without a group, a run the machine did not launch, a file reading and, in slice 1, every default-login reading are `mixed` (coupling unknown, never ready; note 10); the percent is never sent in slice 1 (only the level). **The link never stalls on it:** the machine records rows only while the connected hub's Welcome listed the capability, and a hub stores a node's row blank (number used, body never stored or replicated) until it keeps route rows (note 11); a row logged under an agreeing hub and resent to an older hub is t-2547's node-side strip. The notice (slice 2) is untrusted data like every mesh message, and a move (slice 3) is fenced by `claim_revision` and a transfer id. Tests: `crates/agora-node/src/quota_groups/tests.rs`, `quota_routes/tests.rs`, `uplink_client.rs` `route_rows_are_offered_by_a_sharing_machine_and_agreed_only_while_the_hub_says_so`, `crates/agora-hub/src/session.rs` `a_route_reading_is_taken_blank_and_never_ends_the_session`, `schema/fixtures/signing/quota-share-v1.json`. **Residual:** members of a sharing project learn the level and reset time of the machines' plan windows (decided, ADR-0156); a login changed inside a running tool still counts for the account the run was launched with; an agent the holder kept through a node restart has no recorded launch account, so its readings are `mixed`; the owner's group is a statement, and Agora does not check that two machines really share an account. |
+ | T118 | The leader's grant (ADR-0155 slice 2, t-2128): a hub invents a leader or widens a grant; a leader floods agents with gives; a replaced or ended leader acts on; a leader gives to an agent that acts without asking; a leader marks its own work reviewed; role text is taken as instructions | **Only an owner's signature gives:** a `TeamGrant` is signed by one of the owner's trusted devices under `agora-team-grant-v1` (project, leader identity, bound run, team version, actions, skip-permissions flag, times, nonce, signer); the writer checks it when the owner sets it and every node that types a leader's give into its agent checks it again against its own trusted devices, so the hub cannot make up a leader or add an action (ADR-0020). Checks that are not the owner's act never renew the device's trust. **Bounded:** at most 24 h, 4 h by default; actions are a fixed list (`give`, `create`, `take_back_stale`), never review acceptance, approvals, starting or stopping agents, role changes or anything outside the project; 1 give per second per leader and 30 per minute per project at the writer; no give to an agent that skips permissions unless the grant names it; each machine's own policy `team.leader_give` (`off`, `same_machine` by default, `other_machines`). **Replaced or ended:** a leader change, unbind, Remove or renewal ends the old grant at a new team version; the writer refuses a leader action from any run but the grant's bound run (`team.not_leader`, `team.grant_expired`); a receiving node keeps the highest team version, the newest grant version and the last end version per project on disk, so a hub cannot bring an ended grant back by a restatement or a stamped give; a give not yet typed when a newer version arrives is dropped and its task returns open. Review independence stays by provenance (`task.reviewer_is_author`) and acceptance stays a person's; role instructions are information and grant nothing. Schema step only so far: nothing offers `team.leader_give.v1`. Tests (schema step): `crates/agora-protocol/tests/team_grant.rs`, `team_grant_signing.rs`, `schema/fixtures/signing/team-grant-v1.json`. **The schema supplement (inert):** the grant on the team (`ProjectTeam.grant`, scoped to the owner's windows, never in an agent's answer), the writer's audit (`TeamChanged.grant`, `grant_ended`), the give's carried grant (`TaskDispatch.leader_give`, checked by the receiving node, never trusted from the carrier) and the hub's `team_statement` (hub to node only: a client's is refused, whatever its role). A client's `TaskDispatch` carrying `leader_give` is refused too, whatever its role, so the run a node checks is never one a client stamped. A team change's grant is cleared for every window but the owner's full one. Tests: `crates/agora-protocol/tests/team_grant_supplement.rs`, the hub's `a_clients_team_statement_and_leader_give_are_never_forwarded` and `a_team_changes_grant_reaches_only_the_owners_window`. **Residuals:** the leader's calling run is vouched for by its node and, across machines, by the hub that relays the give (as ADR-0119's `from_run_id`); a hub that withholds a newer statement keeps an old grant usable on one node until it expires; a forged end from the hub is a denial of service the hub can do anyway. |
+ | T119 | A task handed on at a checkpoint (ADR-0156 slice 3, t-3205): two transfers race for one claim; a retried transfer moves a task twice or to another agent; a holder or a hub claims refs the target does not have; a fetch for the check runs a transport, hook or submodule, or moves the person's refs; a leader takes over a working agent's task; the old holder keeps acting on a task it no longer holds; the checkpoint's words are taken as instructions | **One transaction at the writer:** the claim revision compares and nothing is half moved; a stale revision is refused with the current one. **Exact retry:** a transfer id with the same request answers its first result, with another request `task.transfer_reused`; receipts are durable before the answer. **Reachability is the target node's look:** only a node writes `TaskCheckpointCheck`, from the target's own checkout, read only; a probe is the hub's to send, never a client's forwarded, and a node bounds the probes it runs per project; a fetch only under that node's `task.checkpoint_fetch` (`off` by default) with the hardened runner, `protocol.allow=never` except `https` and `ssh`, no submodules, tags or hooks, a 3 s deadline, the branch's configured remote, into a private ref namespace; a failed fetch is not reachable, with no retry. **A leader's limits:** only under a grant holding `move_on_quota` (never a default action), only with a reachable checkpoint and no lease held by the holder agent in the project; a leader never takes back or releases another run's lease, and recovery from a holder that cannot yield is the owner's Take back. **The old holder:** told its claim ended; its later checkpoint, complete, release and handoff are refused at the old revision. **Untrusted:** the summary and refs reach the target inside their own untrusted block. **Built for a node's own board (S5):** the target's node is the writer and vouches only for its own facts (its ledger's first run, the supervisor's live run, the target's checkout); its git look runs outside the board lock and the card is re-read unchanged under it before anything moves. Residual: a prompt not delivered after the move gives the task back to the board, open, as a dispatch's does. The checkpoint has gone with the holder's claim, and the transfer's receipt is dropped, so a retry is refused rather than reported as done; the owner hands the task on again from the record. A lease the holder takes between the writer's lease check and its commit survives the move until it expires. Residual: on one machine a target in the holder's checkout sees the holder's uncommitted files, which its prompt says. |
++| T120 | A machine's project folders it could not open (ADR-0157 Amendment A, `NodeOnline.missing_projects`, schema step): the paths can name the machine's user, and a member or viewer of the hub would learn them | The hub keeps the list at rest (its event store and the node's snapshot) and gives it to the owner's windows only, as it does the machine's program path (ADR-0069); for every other window it clears the list in the event (`redact_startup`, live and replayed) and in the snapshot, with no short form. The list is capped (64 entries of at most 4,096 bytes) and replaced at each start. It grants nothing: a folder in it starts no agent and is not a project. **Residual:** the hub's operator can read it at rest, as any path a node reports; no node fills it before the build step. |
+ 
+ ### Screen-password work (T17)
+ 
+diff --git a/docs/specs/protocol.md b/docs/specs/protocol.md
+index 5b2fb3825..46b3da65b 100644
+--- a/docs/specs/protocol.md
++++ b/docs/specs/protocol.md
+@@ -138,6 +138,15 @@ missing or malformed one (an older node) and the first one seen keep them, live
+ only once the hub has acknowledged the process's last `NodeOnline`, so an import's retirement always follows that start. Windows
+ never receive the run, and snapshots do not hold it.
+ 
++Under ADR-0157 Amendment A, `NodeOnline.missing_projects` (12) lists the folders the node was told are its projects (`--project`,
++`node_projects`) but could not open at that start (not a git checkout with a commit), as it was given them and in that order: at most
++64 entries of at most 4,096 bytes each, and the hub drops a longer entry and the rest past 64. It is replaced at each start and each
++resync, never otherwise, and `NodeSnapshot.missing_projects` (28) is the hub's copy from the node's latest start. A folder may name
++the machine's user, so only the owner receives either: the hub clears the event's list for every other window (`redact_startup`,
++live and replayed alike) and leaves the snapshot's empty, with no short form. No capability: an older node sends nothing, an older
++hub drops it and an older window ignores it, which all read as none missing. Schema step only so far: no node fills it yet. Golden
++fixtures: `schema/fixtures/missing-projects/`.
++
+ SSH stdio transport (ADR-0011): `agora node stdio` copies the node's local-socket frames to stdin/stdout, so a person or a
+ tool can reach a node with `ssh host agora node stdio` and no open port. Frames are exactly those of the local control
+ socket, so whoever speaks them has the owner's own authority there (the routed-command checks, grants included, apply to the
+diff --git a/schema/agora/v1/client.proto b/schema/agora/v1/client.proto
+index dca1eccf8..890fc0feb 100644
+--- a/schema/agora/v1/client.proto
++++ b/schema/agora/v1/client.proto
+@@ -78,6 +78,9 @@ message NodeSnapshot {
+   // hub serves it no conversation now), and since when (0: not known); the owner's full snapshot only, never set for anyone else.
+   StandbyFollowing standby_following = 26;
+   uint64 standby_following_since_ms = 27;
++  // ADR-0157 Amendment A: `NodeOnline.missing_projects` of this node's latest start; the owner's full snapshot only, never set for
++  // anyone else. Empty: none missing, or not known (an older node or hub).
++  repeated string missing_projects = 28;
+ }
+ 
+ message CheckoutSnapshot {
+diff --git a/schema/agora/v1/events.proto b/schema/agora/v1/events.proto
+index 486f4d5ce..2335620ff 100644
+--- a/schema/agora/v1/events.proto
++++ b/schema/agora/v1/events.proto
+@@ -161,6 +161,11 @@ message NodeOnline {
+   // id, time or agent. Evidence for the hub only (whether a repeated `NodeOnline` is a resync or a restart): never sent to a window,
+   // never in a snapshot. Empty from an older node.
+   string process_run_id = 11;
++  // ADR-0157 Amendment A: the folders this node was told are its projects (`--project`, `node_projects`) but could not open at this
++  // start (not a git checkout with a commit), as it was given them and in that order; at most 64 entries of at most 4,096 bytes (the
++  // hub drops a longer entry and the rest past 64). Replaced at each start and resync, never otherwise. Only the hub's owner receives
++  // it; the hub clears it for everyone else. Empty from an older node: none missing.
++  repeated string missing_projects = 12;
+ }
+ 
+ message RetainedAgentRun {
+diff --git a/crates/agora-protocol/tests/missing_projects.rs b/crates/agora-protocol/tests/missing_projects.rs
+new file mode 100644
+index 000000000..a6ea31293
+--- /dev/null
++++ b/crates/agora-protocol/tests/missing_projects.rs
+@@ -0,0 +1,117 @@
++//! ADR-0157 Amendment A: golden fixtures for the folders a machine could not open as its projects (`NodeOnline.missing_projects` 12,
++//! `NodeSnapshot.missing_projects` 28) in `schema/fixtures/missing-projects/` as `agora.v1.<Message>.<case>.json` plus `.bin`. A fixture
++//! is never edited, only added. To create the `.bin` of a new JSON fixture:
++//! `AGORA_WRITE_FIXTURES=1 cargo test -p agora-protocol --test missing_projects`.
++#![allow(clippy::expect_used)] // expect is allowed in tests
++
++use std::path::PathBuf;
++
++use agora_protocol::v1;
++use prost::Message;
++use prost_reflect::{DescriptorPool, DynamicMessage};
++
++fn dir() -> PathBuf {
++    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schema/fixtures/missing-projects")
++}
++
++fn typed_reencode(message: &str, bin: &[u8]) -> Vec<u8> {
++    fn re<M: Message + Default>(bin: &[u8]) -> Vec<u8> {
++        M::decode(bin).expect("typed decode").encode_to_vec()
++    }
++    match message {
++        "agora.v1.Event" => re::<v1::Event>(bin),
++        "agora.v1.NodeSnapshot" => re::<v1::NodeSnapshot>(bin),
++        other => panic!("no typed decoder for {other}"),
++    }
++}
++
++#[test]
++fn the_missing_folders_round_trip_and_decode_in_the_typed_message() {
++    let pool = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET).expect("descriptor set");
++    let write = std::env::var_os("AGORA_WRITE_FIXTURES").is_some();
++    let mut seen = 0;
++    for entry in std::fs::read_dir(dir()).expect("read dir") {
++        let path = entry.expect("entry").path();
++        let file = path
++            .file_name()
++            .expect("name")
++            .to_string_lossy()
++            .into_owned();
++        if !file.starts_with("agora.v1.") || !file.ends_with(".json") {
++            continue;
++        }
++        seen += 1;
++        let message = file.split('.').take(3).collect::<Vec<_>>().join(".");
++        let desc = pool.get_message_by_name(&message).expect("message");
++        let json = std::fs::read_to_string(&path).expect("read json");
++        let mut de = serde_json::Deserializer::from_str(&json);
++        let from_json = DynamicMessage::deserialize(desc.clone(), &mut de).expect("parse json");
++        let bin_path = path.with_extension("bin");
++        if write && !bin_path.exists() {
++            std::fs::write(&bin_path, from_json.encode_to_vec()).expect("write bin");
++        }
++        let bin = std::fs::read(&bin_path).expect("read bin (run with AGORA_WRITE_FIXTURES=1)");
++        assert_eq!(
++            from_json.encode_to_vec(),
++            bin,
++            "{path:?}: JSON differs from binary"
++        );
++        let decoded = DynamicMessage::decode(desc.clone(), bin.as_slice()).expect("decode bin");
++        assert_eq!(decoded.encode_to_vec(), bin, "{path:?}: re-encode differs");
++        assert_eq!(
++            typed_reencode(&message, &bin),
++            bin,
++            "{path:?}: typed re-encode differs"
++        );
++    }
++    assert_eq!(seen, 2, "one fixture per case");
++}
++
++fn bin(name: &str) -> Vec<u8> {
++    std::fs::read(dir().join(name)).expect("read bin")
++}
++
++#[test]
++fn the_typed_messages_read_the_missing_folders_in_order_and_an_older_start_reads_none() {
++    let folders = [
++        "/Users/fixture/code/moved-away",
++        "/Users/fixture/code/no-commit-yet",
++    ];
++    let ev =
++        v1::Event::decode(bin("agora.v1.Event.node_online_missing.bin").as_slice()).expect("event");
++    let Some(v1::event::Body::NodeOnline(start)) = ev.body else {
++        panic!("a node start");
++    };
++    assert_eq!(start.missing_projects, folders);
++    let node =
++        v1::NodeSnapshot::decode(bin("agora.v1.NodeSnapshot.missing_projects.bin").as_slice())
++            .expect("node");
++    assert_eq!(node.missing_projects, folders);
++
++    // A start written before the field (ADR-0039 Amendment D's fixture) reads an empty list: none missing, today's behaviour.
++    let older = v1::Event::decode(
++        include_bytes!("../../../schema/fixtures/process-run/agora.v1.Event.process-run.bin")
++            .as_slice(),
++    )
++    .expect("older start");
++    let Some(v1::event::Body::NodeOnline(start)) = older.body else {
++        panic!("an older node start");
++    };
++    assert!(start.missing_projects.is_empty());
++}
++
++/// The numbers the amendment gives: a field moved would break every peer of another version.
++#[test]
++fn the_missing_project_fields_have_their_numbers() {
++    let pool = DescriptorPool::decode(agora_protocol::FILE_DESCRIPTOR_SET).expect("descriptor set");
++    let field = |message: &str| {
++        let f = pool
++            .get_message_by_name(message)
++            .expect("message")
++            .get_field_by_name("missing_projects")
++            .expect("field");
++        (f.number(), f.is_list())
++    };
++    assert_eq!(field("agora.v1.NodeOnline"), (12, true));
++    assert_eq!(field("agora.v1.NodeSnapshot"), (28, true));
++}
+diff --git a/schema/fixtures/missing-projects/agora.v1.Event.node_online_missing.bin b/schema/fixtures/missing-projects/agora.v1.Event.node_online_missing.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b13cfe38f7fdc81d7313980c1c3b2f28dd03ac2
+GIT binary patch
+literal 110
+zcmd;L%SkLK$uAIK4oc#JvW1|u6l-o`a(=NAn}MFOo~cEWoPKC=YEiL%T4qH_X;G?v
+ka(+sxer|qQYKm@Rd17UfA~yNFeBI>y+}z9(-OAJw0EvGkB>(^b
+
+literal 0
+HcmV?d00001
+
+diff --git a/schema/fixtures/missing-projects/agora.v1.Event.node_online_missing.json b/schema/fixtures/missing-projects/agora.v1.Event.node_online_missing.json
+new file mode 100644
+index 000000000..8dcfc2103
+--- /dev/null
++++ b/schema/fixtures/missing-projects/agora.v1.Event.node_online_missing.json
+@@ -0,0 +1,14 @@
++{
++  "producerId": "laptop",
++  "seq": "3",
++  "nodeOnline": {
++    "nodeId": "laptop",
++    "hostname": "laptop",
++    "os": "macos",
++    "build": "0.3.58",
++    "missingProjects": [
++      "/Users/fixture/code/moved-away",
++      "/Users/fixture/code/no-commit-yet"
++    ]
++  }
++}
+diff --git a/schema/fixtures/missing-projects/agora.v1.NodeSnapshot.missing_projects.bin b/schema/fixtures/missing-projects/agora.v1.NodeSnapshot.missing_projects.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..8fc834f90b129f598ce514db2686b36ead7765bb
+GIT binary patch
+literal 87
+zcmd;L%SkLK$uAIs(i)7980GXsi&Kk=_0uvdN=l1T^^@~cQuTB5%TiNx6U!4TA2BLo
+TQ;?Uho1CAUn^~e;nOXt>FUlWd
+
+literal 0
+HcmV?d00001
+
+diff --git a/schema/fixtures/missing-projects/agora.v1.NodeSnapshot.missing_projects.json b/schema/fixtures/missing-projects/agora.v1.NodeSnapshot.missing_projects.json
+new file mode 100644
+index 000000000..1f833373d
+--- /dev/null
++++ b/schema/fixtures/missing-projects/agora.v1.NodeSnapshot.missing_projects.json
+@@ -0,0 +1,9 @@
++{
++  "nodeId": "laptop",
++  "hostname": "laptop",
++  "online": true,
++  "missingProjects": [
++    "/Users/fixture/code/moved-away",
++    "/Users/fixture/code/no-commit-yet"
++  ]
++}
