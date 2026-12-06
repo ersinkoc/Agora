@@ -420,6 +420,20 @@ What they say:
   Amendment B, change 3.
 - **The long read costs only WAL space while it runs** (a few MB at ten times blackview's size, taken back by the next checkpoint).
 
+**The shared board kept by card (t-3461, store version 27).** The hub keeps a shared board's record as a header at
+`board.<project>` (the record with no cards, behind a mark that is not JSON) and one `settings` row per card at
+`board-card.<project in hex>.<task id>` (`crates/agora-hub/src/board_cards.rs`). The store reads the record back byte for byte, so
+nothing above it (the board, `board_recover`'s export and its hashes, backups) sees a change; a record that would not go back together
+byte for byte is kept whole. A change writes the header and the cards that changed, in the same transaction as before (ADR-0040).
+Measured on a copy of blackview's hub (2026-12-06): the 590 KB record became 391 card rows (the largest 3.7 KB) and a 2.7 KB header;
+opening the copy with its migration took 9 ms (release build); one card's change writes about 4.3 KB (that card and the
+header, whose `through` moves) instead of 590 KB, and takes 1.5 ms at the median instead of 4.9 ms; reading the record put together
+takes 0.23 ms. A row whose bytes stay is not written again. The feed still sends `settings` whole when it changes
+(now about 425 rows, the largest 3.8 KB), so no row comes near a frame (t-2319 E1); sending only the changed rows is the delta of the
+[settings delta supplement](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md). A hub of store version 27 refuses a
+standby of version 26 with `hub.standby_schema` (its machine says its copy is in another format and to update Agora), and a standby
+refuses a snapshot of another version, until its machine is updated, as with every store version.
+
 **Measured with the standby (2026-12-04, t-947 slice 4c1).** The standby's side in-process against the hub's server
 (`standby_client/tests.rs` `standby_lag`, `standby_of_a_real_hub`, release build) and with real processes
 (`crates/agora/tests/hub_standby_replica.rs` `standby_cost`); blackview's live hub copied read only by SQLite's online backup into a

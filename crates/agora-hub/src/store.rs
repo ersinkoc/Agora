@@ -117,7 +117,7 @@ pub enum ReplicaRefusal {
 /// newest back, F2414). [`check_import`] requires the newest text of each guard in any file of version 26 or newer, so such a change must
 /// also keep the previous text accepted for files of the previous version (or compare per version): otherwise a genuine backup taken just
 /// before the migration could no longer be imported (agent-182's verification of F2414).
-pub const SCHEMA_VERSION: i64 = 26;
+pub const SCHEMA_VERSION: i64 = 27;
 
 /// A transaction that reads and then writes, begun with the write lock (`BEGIN IMMEDIATE`). Other processes write to the hub's
 /// database too (the front door and the terminal client make sign-in codes, `agora hub enroll` makes codes): a deferred transaction
@@ -724,6 +724,34 @@ impl SqliteStore {
                 }
             }
         }
+        if version < 27 {
+            // t-3461: each shared board's record kept by card (`crate::board_cards`), so no settings row holds a whole board. The write
+            // lock first and the version read under it, as for version 26.
+            conn.execute_batch("BEGIN IMMEDIATE;")?;
+            let step = || -> rusqlite::Result<()> {
+                let now: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+                if now >= 27 {
+                    return Ok(());
+                }
+                // A file made before the settings table (an old test copy) has no board to keep by card.
+                let settings: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'settings'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                if settings == 1 {
+                    crate::board_cards::migrate(&conn)?;
+                }
+                conn.pragma_update(None, "user_version", 27)
+            };
+            match step() {
+                Ok(()) => conn.execute_batch("COMMIT;")?,
+                Err(e) => {
+                    let _ = conn.execute_batch("ROLLBACK;");
+                    return Err(e.into());
+                }
+            }
+        }
         Ok(Self {
             conn: Mutex::new(conn),
             late_decisions: Mutex::new(crate::late_decisions::Tracker::default()),
@@ -916,7 +944,13 @@ impl SqliteStore {
     /// Removes the setting `key`; one that is not there is not an error (#1150: a list of owed notices given or no longer owed
     /// leaves no row behind).
     pub fn remove_setting(&self, key: &str) -> Result<(), StoreError> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        if crate::board_cards::is_board_key(key) {
+            let tx = write_tx(&mut conn)?;
+            crate::board_cards::remove(&tx, key)?;
+            tx.commit()?;
+            return Ok(());
+        }
         conn.execute("DELETE FROM settings WHERE key = ?1", [key])?;
         Ok(())
     }
@@ -943,11 +977,11 @@ impl SqliteStore {
     }
 
     pub(crate) fn settings_with_prefix(&self, prefix: &str) -> Result<Vec<Vec<u8>>, StoreError> {
-        let conn = self.lock()?;
-        let mut statement =
-            conn.prepare("SELECT value FROM settings WHERE key GLOB ?1 ORDER BY key")?;
-        let rows = statement.query_map([format!("{prefix}*")], |row| row.get(0))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        Ok(self
+            .settings_with_prefix_keyed(prefix)?
+            .into_iter()
+            .map(|(_, v)| v)
+            .collect())
     }
 
     /// [`Self::settings_with_prefix`] with each value's key. `prefix` holds no glob character (callers build it from fixed words and hex).
@@ -956,15 +990,31 @@ impl SqliteStore {
         prefix: &str,
     ) -> Result<Vec<(String, Vec<u8>)>, StoreError> {
         let conn = self.lock()?;
-        let mut statement =
-            conn.prepare("SELECT key, value FROM settings WHERE key GLOB ?1 ORDER BY key")?;
-        let rows =
-            statement.query_map([format!("{prefix}*")], |row| Ok((row.get(0)?, row.get(1)?)))?;
-        Ok(rows.collect::<Result<_, _>>()?)
+        // t-3461: a board's record as the hub wrote it, its cards put back, from the same snapshot as its header.
+        let rows = crate::board_cards::one_snapshot(&conn, || {
+            let mut statement =
+                conn.prepare("SELECT key, value FROM settings WHERE key GLOB ?1 ORDER BY key")?;
+            let rows = statement
+                .query_map([format!("{prefix}*")], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<Vec<(String, Vec<u8>)>, _>>()?;
+            rows.into_iter()
+                .map(|(k, v)| {
+                    let v = if crate::board_cards::is_board_key(&k) {
+                        crate::board_cards::record(&conn, &k, v)?
+                    } else {
+                        v
+                    };
+                    Ok((k, v))
+                })
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        Ok(rows)
     }
 
     /// Reads the settings under each of `prefixes` (no glob character in them) and deletes the keys `pick` names among them, in one
-    /// write transaction: what is counted is what is deleted from, with no write between (audit F238). Returns how many went.
+    /// write transaction: what is counted is what is deleted from, with no write between (audit F238). Returns how many went. `pick`
+    /// sees the rows as stored: a shared board's header and card rows are not put together here, so a prefix under `board` is not for
+    /// it (none is passed); a board key it names is removed with its cards (t-3461).
     pub(crate) fn prune_settings(
         &self,
         prefixes: &[&str],
@@ -984,7 +1034,11 @@ impl SqliteStore {
         }
         let gone = pick(rows);
         for key in &gone {
-            tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            if crate::board_cards::is_board_key(key) {
+                crate::board_cards::remove(&tx, key)?;
+            } else {
+                tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
         }
         tx.commit()?;
         Ok(gone.len())
@@ -1052,6 +1106,11 @@ impl SqliteStore {
             )?;
         }
         for (key, value) in settings {
+            // t-3461: a board's record goes by card, in this same transaction (ADR-0040: the board and its events together).
+            if crate::board_cards::is_board_key(key) {
+                crate::board_cards::write(&tx, key, value)?;
+                continue;
+            }
             tx.execute(
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -1059,7 +1118,11 @@ impl SqliteStore {
             )?;
         }
         if let Some(key) = remove {
-            tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            if crate::board_cards::is_board_key(key) {
+                crate::board_cards::remove(&tx, key)?;
+            } else {
+                tx.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+            }
         }
         tx.commit()?;
         Ok(positions)
@@ -1658,6 +1721,9 @@ impl EventStore for SqliteStore {
 
     fn setting(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         let conn = self.lock()?;
+        if crate::board_cards::is_board_key(key) {
+            return crate::board_cards::read(&conn, key).map_err(Into::into);
+        }
         conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
             r.get(0)
         })
@@ -1666,7 +1732,13 @@ impl EventStore for SqliteStore {
     }
 
     fn set_setting(&self, key: &str, value: &[u8]) -> Result<(), StoreError> {
-        let conn = self.lock()?;
+        let mut conn = self.lock()?;
+        if crate::board_cards::is_board_key(key) {
+            let tx = write_tx(&mut conn)?;
+            crate::board_cards::write(&tx, key, value)?;
+            tx.commit()?;
+            return Ok(());
+        }
         conn.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",

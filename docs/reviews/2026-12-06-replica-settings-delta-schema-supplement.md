@@ -102,6 +102,14 @@ card keyed by project and task id:
 
 The final choice is that step's review.
 
+**Chosen (t-3461, agora-ac's review, 2026-12-06): `settings`.** The feed reads each table in a read transaction of its own, so with a
+table of its own a round could carry a header of one commit beside cards of another, and a takeover in that window could take a
+`next` older than a card and give a task id out twice. In `settings` the header and its cards are read in one statement and applied
+in one transaction. Cards are kept at `board-card.<project in lowercase hex>.<task id>`, found by key range (hex has no `.`, so a task
+id may hold one), and the header at `board.<project>` behind a mark that is not JSON. The store keeps a record by card only when
+putting it together again gives back exactly its bytes, so `board_recover` and everything above the store are unchanged
+(`crates/agora-hub/src/board_cards.rs`; measured in [hub replication](../design/hub-replication.md)).
+
 The hub would write a card and the header in one transaction, where today it writes the whole record. The migration splits each
 existing record once. `board_recover` (export, reset, set-aside copies) would read and write the assembled record, so its records and
 audit rows keep their shape. Whichever layout the build picks, the row delta above carries it unchanged.

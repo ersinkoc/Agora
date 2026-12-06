@@ -15,6 +15,7 @@ macro_rules! log_line {
 pub mod audit;
 pub mod audit_chain;
 pub mod board;
+mod board_cards;
 mod board_recover;
 pub mod ca;
 pub mod deliver;

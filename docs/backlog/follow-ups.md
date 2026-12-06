@@ -278,7 +278,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - t-947 4b (replication): the table feed sends `settings` whole on any change (265 KB on blackview), and busy keys (task pickup outcomes,
   dispatch provenance, owed board notices) can change every 5 s round: up to about 53 KB/s to each standby on a busy hub. Sending only
   the changed keys needs a later schema item (an additive field or a new message meaning "replace only these keys"; today a
-  non-append `ReplicaTable` replaces the whole table), with a digest per key prefix.
+  non-append `ReplicaTable` replaces the whole table). The board is kept by card from store version 27 (t-3461); the row delta of
+  [the settings delta supplement](../reviews/2026-12-06-replica-settings-delta-schema-supplement.md) is what is left, and waits on the
+  maintainer.
+- takeover_drill `stream_and_feed_lag` no longer measures board edits (seen 2026-12-06 in t-3461's gate, on origin/main 1f9cf5a0e too):
+  every `task_create` through the drill's `agora mesh stdio --socket <agent-1.sock>` gets no answer (EOF; the drill nulls its
+  stderr), so it reports "board edits 0 ok / 900 failed" and still passes. Likely t-2445's mesh admission refusing a client that is not
+  the agent's own process; the drill needs a client the node admits, and a check that board edits succeed.
 - ADR-0142 Amendment B (t-948, 49f171137): the hub reads a kept release's files (`releases::read_bounded`) only as regular files of
   their own, checked without following a link before the open and again on the opened handle, but with a plain `open`: a link
   swapped in between the two is followed. That needs write access to the hub's private releases folder, so it is accepted for now

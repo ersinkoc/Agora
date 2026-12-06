@@ -9,7 +9,7 @@
 // Wired to `CommandRequest.board_recover` in t-2319 step E2.
 #![allow(dead_code)]
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::params;
 use sha2::{Digest, Sha256};
 
 use crate::store::{write_tx, SqliteStore, StoreError};
@@ -105,13 +105,8 @@ pub(crate) fn export(
 ) -> Result<Chunk, RecoverError> {
     let bytes: Vec<u8> = {
         let conn = store.lock()?;
-        conn.query_row(
-            "SELECT value FROM settings WHERE key = ?1",
-            [board_key(project)],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or(RecoverError::NotNeeded)?
+        // t-3461: the record as the hub wrote it, its cards put back.
+        crate::board_cards::read(&conn, &board_key(project))?.ok_or(RecoverError::NotNeeded)?
     };
     let total = bytes.len();
     let start = usize::try_from(offset)
@@ -164,12 +159,7 @@ pub(crate) fn reset(
     let key = board_key(project);
     let mut conn = store.lock()?;
     let tx = write_tx(&mut conn)?;
-    let bytes: Vec<u8> = tx
-        .query_row("SELECT value FROM settings WHERE key = ?1", [&key], |r| {
-            r.get(0)
-        })
-        .optional()?
-        .ok_or(RecoverError::NotNeeded)?;
+    let bytes: Vec<u8> = crate::board_cards::read(&tx, &key)?.ok_or(RecoverError::NotNeeded)?;
     let sha256 = sha256_hex(&bytes);
     if sha256 != expected_sha256 {
         return Err(RecoverError::Mismatch);
@@ -189,7 +179,7 @@ pub(crate) fn reset(
     for (old, _) in &kept[..drop] {
         tx.execute("DELETE FROM settings WHERE key = ?1", [old])?;
     }
-    tx.execute("DELETE FROM settings WHERE key = ?1", [&key])?;
+    crate::board_cards::remove(&tx, &key)?;
     let action = format!(
         "BoardRecoverReset[project={},sha256={}]",
         param_project(project),
@@ -363,6 +353,43 @@ mod tests {
         let empty = export(&store, "e", 0).unwrap();
         assert_eq!((empty.total_bytes, empty.next_offset), (0, 0));
         assert!(matches!(export(&store, "e", 1), Err(RecoverError::Offset)));
+    }
+
+    #[test]
+    fn a_damaged_header_reads_as_damaged_and_is_exported_and_set_aside() {
+        // t-3461 (agora-ac N2): a board kept by card whose header no longer goes together with its cards.
+        let store = SqliteStore::open_in_memory().unwrap();
+        let record = br#"{"next":3,"tasks":[{"id":"t-1"},{"id":"t-2"}],"through":0}"#;
+        store.set_setting("board.p", record).unwrap();
+        let mut header = crate::board_cards::HEADER_MARK.to_vec();
+        header.extend_from_slice(b"{\"next\":3,\"tasks\":[{\"id\"");
+        store
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE settings SET value = ?1 WHERE key = 'board.p'",
+                [&header],
+            )
+            .unwrap();
+        let read = store.setting("board.p").unwrap().unwrap();
+        assert_eq!(read, header);
+        assert!(serde_json::from_slice::<serde_json::Value>(&read).is_err());
+        let chunk = export(&store, "p", 0).unwrap();
+        assert_eq!(chunk.chunk, header);
+        assert_eq!(chunk.sha256, sha256_hex(&header));
+        reset(&store, "p", &sha256_hex(&header), 7, &OWNER).unwrap();
+        assert_eq!(store.setting("board.p").unwrap(), None);
+        assert_eq!(set_aside_copies(&store, "p").unwrap(), vec![(7, header)]);
+        let left: i64 = store
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM settings WHERE key GLOB 'board-card.*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "the cards go with the header");
     }
 
     #[test]
