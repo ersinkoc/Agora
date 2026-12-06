@@ -59,13 +59,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Recover one damaged shared board** (t-942). A rejected saved board stays unavailable and the hub keeps its bytes. Provide an
   owner action to export that record for recovery and explicitly start a fresh board for the project without restoring the rest of the hub.
 
-- **Hub delivery to 50 windows across processes is not measured again after t-2887** (t-803, 2026-12-06). On blackview the
+- **Hub delivery to 50 windows across processes still needs a quiet-host run after t-2887** (t-803, 2026-12-06). On blackview the
   [separate-process run](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04) dropped all 50 raw-drain
   modern windows at 5,165 applied events/s (47 of 50 in the 100-node run at 4,548/s). The in-process fixture there dropped 34 of 50
   legacy windows at 5,175/s. [t-2887](../design/performance.md#legacy-board-refresh-and-per-subscriber-copies-t-2887-2026-12-06)
   removed the per-subscriber event copy under the hub's lock and the refresh each legacy window built. On gmktec the in-process
-  fixture dropped no window before or after. Run both loads again on blackview, which can run the separate-process harness (not in
-  the repository). Measure a longer soak and bandwidth-limited clients as well, before tuning the queue or the refresh cadence.
+  fixture dropped no window before or after. The separate-process A/B on blackview after t-2887
+  ([busy host](../design/performance.md#separate-processes-after-t-2887-a-busy-blackview-2026-12-06)) ran at load 16–21: hub RSS
+  fell 30–37% in every pair, but both builds dropped most windows, so it settles nothing about drops. Run it again with the resident
+  agents stopped (`bash .temp_files/t2887-ab/run.sh BEFORE AFTER` on blackview). Measure a longer soak and bandwidth-limited clients
+  as well, before tuning the queue or the refresh cadence.
 
 - **A resync can clear the legacy task retirement fences for the same node run** (t-962). If a startup event fell out of retained
   history, a full resync can send NodeOnline for the process that is already running. The hub clears that run's fences. The events

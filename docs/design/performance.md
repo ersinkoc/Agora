@@ -193,6 +193,29 @@ Three costs were removed. Counters in a scratch build showed where the CPU went:
   event. The hub keeps one such refresh until a newer one replaces it: one snapshot frame (at most the 1 MiB payload cap), the
   events after it, and its card keys.
 
+### Separate processes after t-2887, a busy blackview (2026-12-06)
+
+The [t-803 separate-process harness](#hub-delivery-during-local-board-churn-t-803-2026-12-04) (`load.mjs`, kept outside the
+repository with the earlier runs) ran again on blackview with release builds of `29d350604` (before t-2887) and `adea8d1fb` (after),
+each row before and after back to back, with the same pinning (hub on CPUs 2 and 4, readers elsewhere). The host was far busier
+than on 2026-12-04: nine resident agent sessions and other builds put the load average at 16–21 during the runs. Absolute rates
+are therefore not comparable with the table above (row 1 applied 1,328 events/s before, where 2026-12-04 gave 5,165); read only
+the pairs.
+
+| Row (nodes, cards, windows, batch) | Applied events/s before → after | Hub peak RSS before → after | Drops / 50 before → after |
+| --- | ---: | ---: | ---: |
+| 1, 2,000, legacy, 50 ms | 1,328 → 3,128 | 117.9 → 78.0 MiB | 30 → 42 |
+| 1, 2,000, modern, 50 ms | 3,718 → 4,701 | 89.1 → 55.9 MiB | 49 → 50 |
+| 1, 4,095, legacy, 10 ms | 1,133 → 1,274 | 186.8 → 135.2 MiB | 34 → 43 |
+| 1, 4,095, modern, 10 ms | 1,443 → 3,114 | 109.6 → 76.7 MiB | 50 → 50 |
+| 1, 2,000, modern raw readers, 50 ms | 4,566 → 2,882 | 89.2 → 56.7 MiB | 50 → 48 |
+| 100, 4,095 across 100 boards, modern raw readers, 10 ms | 1,870 → 3,880 | 115.6 → 80.9 MiB | 40 → 47 |
+
+Hub peak RSS fell in every pair, by 30 to 37%. The applied rate rose in five pairs and fell in one. Under this load, both builds
+dropped most windows, and every window recovered and agreed on the final board digest. The drops, which are the delivery budget
+this harness tests, are not settled by these runs: they need a quiet host (see `docs/backlog/follow-ups.md`). The per-run JSON is
+in `.temp_files/t2887-ab/`.
+
 ### Measured on macOS and Windows (2026-11-25, `0b7295d1`)
 
 Release `agora-bench` (`footprint`, `history`, `run --secs 2`) run on two real machines: Apple M4 (10 cores, 24 GB, macOS 27.2.1,
