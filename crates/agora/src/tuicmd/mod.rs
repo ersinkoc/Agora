@@ -221,6 +221,10 @@ fn start_refusal(say: &Say, error: &ErrorInfo, command: &str) -> String {
     if refused_for_role(error, command) {
         return say.text(key!("tui-start-role"), &[]);
     }
+    // t-2937: a folder signature outside the machine's time window says the clocks, not "Approval directory has expired".
+    if error.code == "approval.expired" {
+        return say.text(key!("tui-clock-off"), &[]);
+    }
     say.text(
         key!("tui-start-failed"),
         &[("code", Arg::Str(error.code.clone()))],
@@ -232,6 +236,9 @@ fn start_refusal(say: &Say, error: &ErrorInfo, command: &str) -> String {
 fn resume_notice(say: &Say, error: &ErrorInfo) -> String {
     if refused_for_role(error, "AgentResume") {
         return say.text(key!("tui-resume-role"), &[]);
+    }
+    if error.code == "approval.expired" {
+        return say.text(key!("tui-clock-off"), &[]);
     }
     let args: Vec<_> = error
         .params

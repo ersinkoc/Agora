@@ -202,6 +202,7 @@ tui-folder-git = git
 tui-folder-empty = No folders here.
 tui-folder-more = … more folders than shown (the first { $n })
 tui-folder-unsupported = That machine cannot list its folders yet (update it).
+tui-clock-off = That machine took the request as expired: the clock on this device or on that machine is wrong. Set both to the right time and try again.
 tui-folder-failed = Could not open that folder ({ $code }).
 tui-folder-role = Your role does not let you choose this folder. Ask the owner.
 # ADR-0106: a key that changes something, pressed in a viewer's window. Nothing was sent.

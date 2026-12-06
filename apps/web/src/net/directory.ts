@@ -70,10 +70,12 @@ export function childPath(base: string, name: string): string {
 }
 /** Why a folder could not be selected (`directory.inspect`) or looked into (`directory.list`), as one of the web's own texts.
  * `auth.forbidden`: the machine limits this device to other projects; `ROLE_REFUSAL`: the hub does not let this person's role choose
- * folders (#1044). Both are lasting refusals, not a bad path. */
+ * folders (#1044). Both are lasting refusals, not a bad path. `approval.expired` (t-2937): a trusted device whose signature fell outside
+ * the machine's time window, so one of the two clocks is off. */
 export function directoryReasonKey(code: string | undefined): string {
   switch (code) {
     case 'approval.signature_invalid': return 'approval-not-trusted';
+    case 'approval.expired': return 'approval-clock-off';
     case 'protocol.capability_missing': return 'start-directory-unsupported';
     case 'auth.forbidden': return 'start-directory-forbidden';
     case ROLE_REFUSAL: return 'start-directory-role';
@@ -89,6 +91,7 @@ export function resumeReasonKey(code: string): string {
     case 'agent.not_interrupted': return 'resume-failed-gone';
     case 'agent.still_running': return 'resume-failed-still-running';
     case 'approval.signature_invalid': return 'approval-not-trusted';
+    case 'approval.expired': return 'approval-clock-off';
     case 'protocol.capability_missing': return 'resume-failed-unsupported';
     case 'node.offline': return 'resume-failed-offline';
     case 'auth.forbidden': return 'resume-failed-forbidden';

@@ -463,6 +463,8 @@ describe('StartAgent', () => {
     // The machine: this device is limited to other projects.
     expect(await shown(new CommandError('auth.forbidden', { action: 'directory' }))).toBe(t('start-directory-forbidden'));
     expect(await shown(new CommandError('node.offline', { node_id: 'n1' }))).toBe(t('start-browse-failed'));
+    // t-2937: a trusted browser whose clock is far off is told about the clocks, not that the folder could not be listed.
+    expect(await shown(new CommandError('approval.expired', { approval_id: 'directory' }))).toBe(t('approval-clock-off'));
   });
 
   it('gives Browse the machine-trust notice a choice gives, when the machine does not trust this browser yet (RM-26)', async () => {

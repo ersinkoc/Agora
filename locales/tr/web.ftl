@@ -61,6 +61,7 @@ approval-ask-delete = { $name } bir şeyi silmek istiyor
 approval-ask-start = { $name } başka bir ajan başlatmak istiyor
 approval-open-agent = { $name } ajanını aç
 approval-not-trusted = Bu cihaza o makine henüz güvenmiyor. "Bu cihaz" sayfasını açın ve gösterdiği komutu makinede çalıştırın.
+approval-clock-off = O makine isteğin süresinin dolduğunu söyledi: bu cihazın ya da o makinenin saati yanlış. İkisinin de saatini düzeltip yeniden deneyin.
 approval-failed = Yanıt iletilemedi. Yeniden deneyin.
 approval-no-answer = Ajan yanıtınızı zamanında almadı. İstek hâlâ açık: biraz bekleyip yeniden yanıtlayın.
 approval-agent-exited = Ajan durdu, bu yüzden yanıtınız ona ulaşmadı. Ajanı yeniden başlatın.

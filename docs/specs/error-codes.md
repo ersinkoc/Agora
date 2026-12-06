@@ -78,7 +78,7 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `agent.folder_changed` | `agent_id`, `path` | ADR-0060: the agent's folder is gone or now has another project identity (ADR-0052); nothing was started |
 | `agent.parent_not_running` | `agent_id`, `parent_agent_id` | ADR-0060: a helper (ADR-0057) is resumed only while the agent that started it runs |
 | `agent.still_running` | `agent_id` | ADR-0060: the agent's process from before the node's restart still runs (a node killed without stopping its agents); stop it first (`agent.stop` ends exactly that process), then resume |
-| `approval.expired` | `approval_id` | |
+| `approval.expired` | `approval_id` | t-2937: also a folder action's `DirectoryAuthorization` (`approval_id: directory`; `inspect`, `list`, `launch`, `resume`) whose `expires_at_ms` is past or more than five minutes ahead (a clock far off), said only once its signature verifies, so a device the node does not trust still gets `approval.signature_invalid`; that check is not a use, so it never renews an endorsed device's trust (ADR-0061), and its nonce stays unspent |
 | `approval.signature_invalid` | `approval_id` | |
 | `approval.grant_required` | `command` | ADR-0041: the node's `signed_commands` policy lists this command and no live grant covers it |
 | `approval.scope_forbidden` | | ADR-0101: an "always" answer (`ApprovalResolve.scope` ALWAYS) refused by the node's `skip_permissions` policy (`forbid`, or `confined_only` for an agent whose process was not launched confined). Nothing was sent or spent: the card can still be allowed once or denied |

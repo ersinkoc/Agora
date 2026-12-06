@@ -478,8 +478,6 @@ impl Grants {
             || session.contains('\0')
             || a.nonce.len() != 32
             || !a.nonce.bytes().all(|b| b.is_ascii_hexdigit())
-            || a.expires_at_ms <= now
-            || a.expires_at_ms > now.saturating_add(5 * 60 * 1000)
         {
             return Err(bad());
         }
@@ -558,6 +556,24 @@ impl Grants {
                 a.expires_at_ms,
             )
         };
+        // t-2937: a signature outside its time window (a clock far off) is told it ran out, but only to a device this node trusts: an
+        // untrusted device or a bad signature still reads as `approval.signature_invalid`. Judged with the check that is not a use
+        // (review F1): a verified signature renews an endorsed device's trust (ADR-0061), so an old request a hub replays must
+        // never count as one. The trust file is read first, so a device the owner just removed reads as untrusted.
+        if a.expires_at_ms <= now || a.expires_at_ms > now.saturating_add(5 * 60 * 1000) {
+            self.approvals.trust_generation();
+            return Err(
+                if self
+                    .approvals
+                    .vouches(&a.device_id, &msg, &a.signature)
+                    .is_some()
+                {
+                    Error::new(ErrorCode::ApprovalExpired).with("approval_id", "directory")
+                } else {
+                    bad()
+                },
+            );
+        }
         if !self
             .approvals
             .verify_device(&a.device_id, &msg, &a.signature)
@@ -1474,6 +1490,48 @@ mod tests {
         assert_eq!(restricted, Err(forbidden));
         assert_eq!(implied, Ok(()));
         assert_eq!(allowed, Ok(()), "a refusal must leave the nonce available");
+    }
+
+    /// t-2937: a folder signature outside its time window (a browser clock far off) is refused as expired, not as an untrusted device,
+    /// but only once the signature verifies: an untrusted device or a bad signature still reads as `approval.signature_invalid`. The
+    /// refusal leaves the nonce unspent.
+    #[test]
+    fn an_expired_folder_signature_reads_as_expired_only_for_a_trusted_device() {
+        let inspect = |device: &str, expiry: u64, good: bool| {
+            let nonce = "1".repeat(32);
+            let msg = crate::directory::signed_message(
+                "node-a", "inspect", "/fixture", "", "", false, false, &nonce, expiry,
+            );
+            Cmd::DirectoryInspect(v1::DirectoryInspect {
+                path: "/fixture".into(),
+                authorization: Some(v1::DirectoryAuthorization {
+                    device_id: device.into(),
+                    nonce,
+                    expires_at_ms: expiry,
+                    signature: if good { sign(&msg) } else { b"forged".to_vec() },
+                }),
+                ..Default::default()
+            })
+        };
+        let checker = grants(&[]);
+        let expired = Error::new(ErrorCode::ApprovalExpired).with("approval_id", "directory");
+        let untrusted =
+            Error::new(ErrorCode::ApprovalSignatureInvalid).with("approval_id", "directory");
+        let past = checker.directory_action(&inspect("dev-1", NOW, true), NOW);
+        let ahead = checker.directory_action(&inspect("dev-1", NOW + 5 * 60 * 1000 + 1, true), NOW);
+        let stranger = checker.directory_action(&inspect("dev-2", NOW - 1, true), NOW);
+        let forged = checker.directory_action(&inspect("dev-1", NOW - 1, false), NOW);
+        let fresh = checker.directory_action(&inspect("dev-1", NOW + 1000, true), NOW);
+
+        assert_eq!(past, Err(expired.clone()));
+        assert_eq!(ahead, Err(expired));
+        assert_eq!(stranger, Err(untrusted.clone()));
+        assert_eq!(forged, Err(untrusted));
+        assert_eq!(
+            fresh,
+            Ok(()),
+            "an expired refusal must leave the nonce available"
+        );
     }
 
     /// ADR-0154: a launch that picked an earlier conversation verifies only over `directory-action-v6` (so no hub can add, swap or

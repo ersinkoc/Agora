@@ -88,6 +88,12 @@ it('says a device limited to other projects is refused, not that the folder or t
   expect(directoryReasonKey(undefined)).toBe('start-directory-failed');
   expect(resumeReasonKey('auth.forbidden')).toBe('resume-failed-forbidden');
 });
+it('says a folder signature that ran out is a clock that is off, never an untrusted device (t-2937)', () => {
+  expect(directoryReasonKey('approval.expired')).toBe('approval-clock-off');
+  expect(resumeReasonKey('approval.expired')).toBe('approval-clock-off');
+  expect(t('approval-clock-off')).toContain('clock');
+  expect(t('approval-clock-off')).not.toBe(t('approval-not-trusted'));
+});
 it('says the person\'s role, not a device limit, when the hub refused a folder or a resume for it (#1044)', () => {
   expect(directoryReasonKey(ROLE_REFUSAL)).toBe('start-directory-role');
   expect(resumeReasonKey(ROLE_REFUSAL)).toBe('resume-failed-role');

@@ -220,9 +220,11 @@ export function StartAgent({ projects, machines, initialNode, initialPath, initi
       // fixes it, below); nothing is asked by itself.
       else if (directoryReasonKey((e as { code?: string }).code) === 'approval-not-trusted') { setBrowse(undefined); setError('approval-not-trusted'); }
       else {
-        // A lasting refusal (this device limited to other projects, or this person's role, #1044) says so; anything else says it failed.
+        // A lasting refusal (this device limited to other projects, or this person's role, #1044) says so, and so does a clock that is
+        // off (t-2937); anything else says it failed.
         const why = refusalCode(e, 'DirectoryList');
-        setBrowse((b) => ({ listing: b?.listing, busy: false, failed: true, reason: why === 'auth.forbidden' || why === ROLE_REFUSAL ? directoryReasonKey(why) : 'start-browse-failed' }));
+        const said = why === 'auth.forbidden' || why === ROLE_REFUSAL || why === 'approval.expired';
+        setBrowse((b) => ({ listing: b?.listing, busy: false, failed: true, reason: said ? directoryReasonKey(why) : 'start-browse-failed' }));
       }
     }
   };

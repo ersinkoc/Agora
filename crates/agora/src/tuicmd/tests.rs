@@ -1302,6 +1302,21 @@ mod forget_tests {
     }
 
     #[test]
+    fn an_expired_folder_signature_says_a_clock_is_off_not_an_approval_id() {
+        // t-2937: a machine answers a trusted device's folder signature outside its time window with `approval.expired`
+        // (`approval_id: directory`); the terminal client says the clocks, never "Approval directory has expired".
+        let expired = Error::new(ErrorCode::ApprovalExpired)
+            .with("approval_id", "directory")
+            .to_info();
+        for say in [Say(Catalog::english()), Say(Catalog::turkish())] {
+            let clocks = say.text(key!("tui-clock-off"), &[]);
+            assert_eq!(start_refusal(&say, &expired, "DirectoryInspect"), clocks);
+            assert_eq!(resume_notice(&say, &expired), clocks);
+            assert!(!clocks.contains("directory"), "{clocks}");
+        }
+    }
+
+    #[test]
     fn a_start_or_resume_the_hub_refused_for_the_persons_role_says_the_role_not_a_device() {
         // #1044: the hub refuses a viewer's (or a member's outside their projects) command naming the command's schema name; a machine
         // that limits this device to other projects names its own action.

@@ -4,6 +4,8 @@
 const KEYS: Record<string, string> = {
   'agent.mode_unsupported': 'start-directory-agent-unsupported',
   'approval.signature_invalid': 'approval-not-trusted',
+  // t-2937: a trusted device whose folder signature fell outside the machine's time window (one of the two clocks is off).
+  'approval.expired': 'approval-clock-off',
   'protocol.capability_missing': 'start-directory-unsupported',
   'agent.kind_unknown': 'start-kind-unknown',
   // #903: the machine cannot find the kind's program (the same check that marks it "not installed").

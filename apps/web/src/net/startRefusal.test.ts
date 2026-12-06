@@ -10,6 +10,11 @@ describe('a refused start and an adapter that ended (#902, #903)', () => {
     expect(startRefusalKey('agent.program_missing')).toBe('start-program-missing');
     expect(t('start-program-missing')).toContain('cannot find this agent\'s program in its PATH');
     expect(startRefusalKey('agent.kind_unknown')).toBe('start-kind-unknown');
+    // t-2937: a folder signature outside the machine's time window, in its own words in both languages.
+    expect(startRefusalKey('approval.expired')).toBe('approval-clock-off');
+    setLanguage('tr');
+    expect(t('approval-clock-off')).toContain('saat');
+    setLanguage('en');
     expect(startRefusalKey('internal')).toBe('start-failed');
     expect(startRefusalKey('toString')).toBe('start-failed');
     expect(startRefusalKey(undefined)).toBe('start-failed');

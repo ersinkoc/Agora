@@ -61,6 +61,7 @@ approval-ask-delete = { $name } wants to delete something
 approval-ask-start = { $name } wants to start another agent
 approval-open-agent = Open { $name }
 approval-not-trusted = This device is not trusted by that machine yet. Open "This device" and run the command it shows on the machine.
+approval-clock-off = That machine took the request as expired: the clock on this device or on that machine is wrong. Set both to the right time and try again.
 approval-failed = The answer did not go through. Try again.
 approval-no-answer = The agent did not take your answer in time. The request is still open: wait a moment and answer again.
 approval-agent-exited = The agent stopped, so your answer did not reach it. Start the agent again.

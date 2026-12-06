@@ -229,6 +229,10 @@ pub(super) fn browse_folders(
                     Err(e) if e.code == "approval.signature_invalid" => {
                         return Browsed::NotTrusted(node.node_id.clone())
                     }
+                    // t-2937: a trusted device whose signature fell outside the machine's time window: a clock is off.
+                    Err(e) if e.code == "approval.expired" => {
+                        return Browsed::Said(say.text(key!("tui-clock-off"), &[]))
+                    }
                     Err(e) if e.code == "protocol.capability_missing" => {
                         return Browsed::Said(say.text(key!("tui-folder-unsupported"), &[]))
                     }
@@ -629,6 +633,7 @@ pub(super) fn start_folder(
             line
         }
         Err(code) if code == "approval.signature_invalid" => not_trusted(&device, &node),
+        Err(code) if code == "approval.expired" => say.text(key!("tui-clock-off"), &[]),
         Err(code) if code == "agent.session_not_found" => {
             say.text(key!("tui-session-not-found"), &[])
         }

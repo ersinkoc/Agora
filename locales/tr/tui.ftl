@@ -192,6 +192,7 @@ tui-folder-git = git
 tui-folder-empty = Burada klasör yok.
 tui-folder-more = … gösterilenden fazla klasör var (ilk { $n })
 tui-folder-unsupported = Bu makine klasörlerini henüz listeleyemiyor (güncelleyin).
+tui-clock-off = O makine isteğin süresinin dolduğunu söyledi: bu cihazın ya da o makinenin saati yanlış. İkisinin de saatini düzeltip yeniden deneyin.
 tui-folder-failed = O klasör açılamadı ({ $code }).
 tui-folder-role = Rolünüz bu klasörü seçmenize izin vermiyor. Sahibine sorun.
 tui-viewer-watching = Burada izleyebilirsin. Başlatmak, durdurmak ve istekleri cevaplamak için üye rolü gerekir. Sahibine sor.

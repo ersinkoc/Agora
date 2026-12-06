@@ -1483,3 +1483,81 @@ fn only_the_owners_own_device_reads_the_default_login() {
     // The account list (ADR-0134) is not the default login: labels and statuses, still any unlimited trusted device.
     let _ = std::fs::remove_dir_all(file.parent().unwrap());
 }
+
+/// t-2937, review F1: a folder signature outside its time window answers `approval.expired` to a device the node trusts, judged with
+/// the check that is not a use: an endorsed device's trust is not renewed by it (a hub replaying an old request must not keep a lost
+/// device trusted), while a request inside the window still renews it (ADR-0061).
+#[test]
+fn an_expired_folder_signature_never_renews_an_endorsed_devices_trust() {
+    use agora_node::device_trust::{self, endorse_message, DeviceTrust};
+    const DAY: u64 = 24 * 3600 * 1000;
+    let d = std::env::temp_dir().join(format!("directory-renew-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let file = d.join(agora_node::approvals::TRUSTED_DEVICES_FILE);
+    let (owner, phone) = (key(), key());
+    device_trust::confirm(&file, "owner", owner.public_key().as_ref(), true).unwrap();
+    let now = agora_node::grants::now_ms();
+    let mut e = v1::DeviceEndorsement {
+        device_id: "phone".into(),
+        public_key: phone.public_key().as_ref().to_vec(),
+        name: "phone".into(),
+        nodes: vec![],
+        issued_at_ms: now,
+        expires_at_ms: now + 10 * DAY,
+        endorser_device_id: "owner".into(),
+        signature: vec![],
+    };
+    e.signature = owner
+        .sign(&SystemRandom::new(), &endorse_message(&e))
+        .unwrap()
+        .as_ref()
+        .to_vec();
+    let trust = Arc::new(DeviceTrust::new("node-a", &file));
+    trust.endorse(&e, now).unwrap();
+    let (verifier, _) = P256Verifier::load(&file);
+    let approvals = Arc::new(NodeApprovals::new("node-a", Box::new(verifier)));
+    approvals.set_device_trust(Arc::clone(&trust));
+    approvals.follow_trust_file(&file);
+    let g = Grants::new("node-a", approvals, SignedCommands::default());
+    let end = || {
+        device_trust::read_entries(&file)
+            .0
+            .into_iter()
+            .find(|x| x.id == "phone")
+            .and_then(|x| x.expires_ms)
+    };
+    let before = end();
+    assert_eq!(before, Some(now + 10 * DAY));
+    let inspect = |nonce: &str, expires: u64| {
+        let message = signed_message(
+            "node-a", "inspect", "/p", "", "", false, false, nonce, expires,
+        );
+        Cmd::DirectoryInspect(v1::DirectoryInspect {
+            path: "/p".into(),
+            authorization: Some(v1::DirectoryAuthorization {
+                device_id: "phone".into(),
+                nonce: nonce.into(),
+                expires_at_ms: expires,
+                signature: phone
+                    .sign(&SystemRandom::new(), &message)
+                    .unwrap()
+                    .as_ref()
+                    .to_vec(),
+            }),
+            ..Default::default()
+        })
+    };
+    let n = |i: u8| format!("{i:032x}");
+    // Long expired, and far ahead: refused as expired, the device's end unchanged.
+    for expires in [now - 30 * DAY, now + DAY] {
+        let r = g.directory_action(&inspect(&n(1), expires), now);
+        assert_eq!(r.unwrap_err().code.as_str(), "approval.expired");
+        assert_eq!(end(), before, "an expired request renewed the device");
+    }
+    // Inside the window: allowed, and the use renews the device to 90 days from now.
+    g.directory_action(&inspect(&n(2), now + 60_000), now)
+        .unwrap();
+    assert!(end().unwrap() > now + 80 * DAY, "{:?}", end());
+    let _ = std::fs::remove_dir_all(&d);
+}
