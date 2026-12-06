@@ -2,8 +2,9 @@
 // neither of which a plugin, a theme or a keybinding can change:
 // - `?safe` in the address (`https://hub/?safe#/…`);
 // - the safe-mode key, Ctrl+Alt+Shift+S (⌘⌥⇧S on a Mac), heard first by the window itself before anything else on the page, which
-//   reopens the window with `?safe`. A key pressed while a plugin's frame has the focus goes to the frame, not the window: click outside
-//   it first, or use the address.
+//   reopens the window with `?safe`. A key pressed while a plugin's frame has the keyboard goes to the frame, not the window, so the
+//   frame's loader (`public/plugin-frame.js`), the window's own code, hears it there before the plugin and tells the window
+//   (`safe-key`, `safeKeyFromFrame`; t-2922).
 export const isSafe = (search: string): boolean => new URLSearchParams(search).has('safe');
 export const SAFE: boolean = typeof location !== 'undefined' && isSafe(location.search);
 
@@ -32,4 +33,17 @@ export function installSafeKey(w: Window = window): void {
     e.stopImmediatePropagation();
     w.location.assign(safeAddress(w.location.href));
   }, { capture: true });
+}
+
+/** t-2922: the safe-mode key pressed while a plugin's frame had the keyboard, as the frame's loader tells it (`safe-key`). The window
+ *  acts only while it has the person's transient activation (the key press in the frame gives it to the window too, and a plugin cannot
+ *  make one) and while the keyboard is in that frame or on nothing of the window's (`holds`), so a plugin that sends the message with no
+ *  input of the person's behind it, or after a click on one of the window's controls, changes nothing. What remains (agent-192's
+ *  review): a plugin can reload the window into safe mode during the few seconds after the person's own key press or click in its frame,
+ *  or after a click on the page itself; the window then opens with the plugins off, and any unsaved state in the window is lost. Where
+ *  the browser cannot say (no `navigator.userActivation`), nothing happens: the key outside the frame and the address still work. */
+export function safeKeyFromFrame(holds: boolean, w: Window = window): boolean {
+  if (!holds || w.navigator.userActivation?.isActive !== true) return false;
+  w.location.assign(safeAddress(w.location.href));
+  return true;
 }

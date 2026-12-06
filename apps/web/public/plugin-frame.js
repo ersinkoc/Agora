@@ -25,6 +25,18 @@
   });
   if (self.origin !== 'null' || window.parent === window) return;
   var host = window.parent;
+  // The safe-mode key (Ctrl or ⌘ + Alt + Shift + S, by the key's place; plugins/safe.ts) pressed while this frame has the keyboard: a
+  // key that goes to a frame never reaches the window, so the loader tells it (t-2922). It is the first listener of all, in the capture
+  // phase on this window, set before any of the plugin's code runs, and it reads the key through the getters as they were then, so a
+  // plugin can neither stop nor bend it. The window acts only with the person's own key press behind it (`safeKeyFromFrame`).
+  // Only a key the person pressed (`isTrusted`): an event the plugin dispatches itself is not the person's (agent-192's review).
+  // `isTrusted` is the event's own property and cannot be redefined ([LegacyUnforgeable]), so it is read as it is.
+  var keyGet = function (name) { return Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, name).get; };
+  var apply = Reflect.apply;
+  var code = keyGet('code'), alt = keyGet('altKey'), shift = keyGet('shiftKey'), ctrl = keyGet('ctrlKey'), meta = keyGet('metaKey');
+  addEventListener('keydown', function (e) {
+    if (e.isTrusted === true && apply(code, e, []) === 'KeyS' && apply(alt, e, []) && apply(shift, e, []) && (apply(ctrl, e, []) || apply(meta, e, []))) host.postMessage({ agora: 1, type: 'safe-key' }, '*');
+  }, true);
   var loaded = false;
   var next = 1;
   var pending = new Map();

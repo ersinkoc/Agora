@@ -437,6 +437,34 @@ for (const [name, code, budget] of stopCases) {
     `a plugin's frame has the keyboard only while in use: before a click ${untouched}, after clicking in ${inFrame}, after clicking elsewhere ${after.tag} (inert ${after.inert}); the key then opens safe mode [keys in the frame ${JSON.stringify(quietKeys)}; at ${q.page.url().replace(HUB, '')}]`);
   await q.ctx.close();
 
+  // t-2922: the key pressed inside a frame the person is using reaches the window too: the frame's loader hears it first and tells the
+  // window, which acts on the person's own key press (their activation). A plugin that sends the same word by itself, with no key behind
+  // it, changes nothing and is not stopped for it (a well-formed message).
+  const q2 = await open(qt);
+  await q2.page.waitForSelector('iframe[data-plugin-frame]');
+  await report(q2.page, 'quiet');
+  const qb2 = await q2.page.locator('iframe[data-plugin-frame]').boundingBox();
+  await q2.page.mouse.click(qb2.x + qb2.width / 2, qb2.y + qb2.height / 2);
+  await q2.page.waitForTimeout(400);
+  const usedIn = await q2.page.evaluate(() => document.activeElement?.tagName);
+  await q2.page.keyboard.press('Control+Alt+Shift+KeyS');
+  await q2.page.waitForURL(/\?safe/, { timeout: 10000 }).catch(() => {});
+  check(usedIn === 'IFRAME' && q2.page.url().includes('?safe'), `the safe-mode key pressed inside a frame in use opens safe mode (the keyboard was in ${usedIn}; at ${q2.page.url().replace(HUB, '')})`);
+  await q2.ctx.close();
+  const fid = 'forger';
+  const forger = makePackage(fid, R('forger', "setInterval(function () { parent.postMessage({ agora: 1, type: 'safe-key' }, '*'); }, 100); report('forging');"), []);
+  const fg = await open({ ...seeded(fid, forger, [], [], workspace(`plugin.${fid}.main`, [{ type: 'pane', id: 'p2', panel: 'usage' }])) });
+  // Nothing here may run script in the page or the frame: Playwright's evaluate and its locator waits are user gestures to Chromium,
+  // which would give the window the very activation the word needs. Only the address and the page's frames are read, from outside.
+  for (let i = 0; i < 100 && fg.page.frames().length < 2; i++) await fg.page.waitForTimeout(100);
+  await fg.page.waitForTimeout(1500);
+  const forgedFrames = fg.page.frames().length - 1;
+  const forgedAt = fg.page.url();
+  // Only now, the address read: that the frame ran and was sending (reading it is a gesture, so the window may then act on the word).
+  const forging = await report(fg.page, 'forger');
+  check(forging === 'forging' && !forgedAt.includes('?safe') && forgedFrames === 1, `a plugin sending the safe-mode word by itself changes nothing (it ran: ${forging}; at ${forgedAt.replace(HUB, '')}; frames ${forgedFrames})`);
+  await fg.ctx.close();
+
   const f1 = await open(st);
   await throttle(f1);
   await f1.page.waitForSelector('[data-plugin-stopped]', { timeout: 10000 }).catch(() => {});

@@ -54,6 +54,7 @@ export const STOP_AFTER_RATE = BURST;
 
 export type Inbound =
   | { type: 'boot' }
+  | { type: 'safe-key' }
   | { type: 'read'; id: number; cap: string }
   | { type: 'watch'; id: number; cap: string }
   | { type: 'unwatch'; id: number }
@@ -114,6 +115,7 @@ export function classify(data: unknown): Inbound | 'type' | 'size' {
   if (keys === undefined || data.agora !== PROTOCOL_VERSION) return 'type';
   switch (data.type) {
     case 'boot': return keys === 'agora,type' ? { type: 'boot' } : 'type';
+    case 'safe-key': return keys === 'agora,type' ? { type: 'safe-key' } : 'type';
     case 'read':
     case 'watch':
       if (keys !== 'agora,cap,id,type' || !isId(data.id) || typeof data.cap !== 'string') return 'type';

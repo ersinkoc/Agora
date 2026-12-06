@@ -155,12 +155,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **Windows confinement: the logon SID's write grant still refuses a start** (white/agent-73, 2026-12-03, t-817). Amendment B, 4
   refuses a folder or socket the logon SID may write, because every confined token held it. Since t-817 (b) none does, so the
   refusal is stricter than needed; dropping it is a decision (`winconfine::refused_writers`).
-- **A focus-stealing plugin once kept the safe-mode key from the window in Google Chrome 158** (mac, 2026-12-01): in
-  `scripts/e2e-plugin-sandbox.mjs`'s stealer case (an inert frame calling `window.focus()` every 20 ms), Chrome 158 on macOS takes the
-  keyboard only now and then and the window takes it back, so the frame is not stopped (`STEALS_STOPPED` is never reached). In one run
-  of about ten, Control+Alt+Shift+S then did not open safe mode (`at /#/demo`, frame not stopped, `__keys` empty before the key). The
-  script now judges "keeps the keyboard" over a second of samples; it passed 5 of 5 in Chrome and 3 of 3 in WebKit after that. If it
-  comes back, count a steal on the key itself as well (a key reaching an inert frame).
 - **`--data` given a mistyped folder that does not exist yet** (t-621, narrowed by t-673 and 2026-12-03): `agora node
   trust|untrust|enroll` refuse the Agora home given as `--data`, a file, and a folder that holds things but none of a node's files
   (`data.lock`, `trusted-devices`, `device-revocations`, `hub-link`), a link judged by its target. A missing folder is still made, as a

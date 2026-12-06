@@ -20,6 +20,14 @@ describe('the message set', () => {
     ]) expect(parseInbound(bad), JSON.stringify(bad)).toBeUndefined();
   });
 
+  // t-2922: the loader's word that the safe-mode key was pressed while the frame had the keyboard; nothing else rides on it.
+  it('knows safe-key with no fields, and nothing of that type with any', () => {
+    expect(parseInbound({ agora: 1, type: 'safe-key' })).toEqual({ type: 'safe-key' });
+    for (const bad of [{ agora: 1, type: 'safe-key', id: 1 }, { agora: 1, type: 'safe-key', href: '/' }, { agora: 2, type: 'safe-key' }]) {
+      expect(classify(bad), JSON.stringify(bad)).toBe('type');
+    }
+  });
+
   it('reads only plain objects with a bounded number of fields, without serialising or walking anything else', () => {
     for (const v of [new Uint8Array(16), new ArrayBuffer(8), new Map(), new Date(), [1], 'x', 1, null, undefined]) {
       expect(isPlainObject(v), String(v)).toBe(false);

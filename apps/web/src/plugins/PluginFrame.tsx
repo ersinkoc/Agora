@@ -17,6 +17,7 @@ import { pluginPanelId } from './package';
 import { pluginCommandId } from '../keys/commands';
 import { registerCommand } from '../keys/registry';
 import { ReloadNote } from './ReloadNote';
+import { safeKeyFromFrame } from './safe';
 import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, COMMAND_RATE, COMMAND_TURN_MS, MAX_WATCHES, actionCapability, actionGranted, badText, checkedPresentation, frameFilter, gate, messageRouter, presentationCapability, rateLimiter } from './protocol';
 import { pluginPresentation } from './presentation';
 
@@ -232,6 +233,13 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
     };
 
     const on = (msg: Inbound) => {
+      // t-2922: the safe-mode key, heard by the frame's loader while the frame had the keyboard. The window's own act, never the plugin's:
+      // only with the person's activation, and only while the keyboard is in this frame or on the page itself (`safeKeyFromFrame`).
+      if (msg.type === 'safe-key') {
+        const held = document.activeElement;
+        safeKeyFromFrame(held === frame.current || held === document.body || held === null);
+        return;
+      }
       if (msg.type === 'boot') {
         if (booted) return;
         booted = true;

@@ -136,6 +136,7 @@ A small set over `postMessage`, version 1 (`plugins/protocol.ts`). Every message
 | From | Type | Fields | |
 | --- | --- | --- | --- |
 | frame | `boot` | | the loader is ready (once) |
+| frame | `safe-key` | | the person pressed the safe-mode key while the frame had the keyboard (the loader's own word, below, "Safe mode") |
 | window | `load` | `plugin`, `panel`, `granted`, `entry`, `scheme`, `lang`, `dir`, `files` | the checked files (once) |
 | frame | `read` | `id`, `cap` | one answer |
 | frame | `watch` | `id`, `cap` | an answer now and an `update` on each change (at most 16 at once) |
@@ -457,7 +458,18 @@ floating at the bottom (t-395: floating over the main window, it lay on the comp
 safe mode (never the panel's internal id).
 
 The key is heard by the window first, in the capture phase, before any handler of the page's own; no plugin, theme or keybinding can
-change it (it is a fixed key, `keybindings.md`, and in safe mode the keys are the defaults). **Open in safe mode** is also in every plugin pane's menu (⋯) and in the command palette, for the mouse and for the desktop
+change it. A key pressed while a plugin's frame has the keyboard goes to the frame, so there the frame's loader, the window's own code,
+hears it first (a capture listener on the frame's window, set before any of the plugin's code runs, reading the key through the getters as
+they were then) and sends `safe-key` (t-2922). The window acts on it only while it has the person's transient activation, which their
+key press in the frame gives it and no script can make, and only while the keyboard is in that frame or on nothing of the window's. The
+loader sends it only for a key the person pressed (`isTrusted`), never for one the plugin dispatches. A plugin that sends `safe-key`
+with no input of the person's behind it changes nothing and is not stopped for it (a well-formed message). What remains: a plugin can
+reload the window into safe mode during the few seconds after the person's own key press or click in its frame, or after a click on the
+page itself; the window then opens with the plugins off, and any unsaved state in the window is lost. Where a browser has no
+`navigator.userActivation`, the word is ignored and a click outside the frame first is still needed. Shown by
+`scripts/e2e-plugin-sandbox.mjs` in Chromium and WebKit: the key from a frame in use, the stealer's frame, and a plugin forging the word
+(that check runs no script in the page until it has read the address, since Playwright's evaluate and its waits are a user gesture to
+Chromium). It is a fixed key (`keybindings.md`), and in safe mode the keys are the defaults. **Open in safe mode** is also in every plugin pane's menu (⋯) and in the command palette, for the mouse and for the desktop
 app, which shows no address.
 
 **In the desktop app** two more ways into safe mode belong to the app itself, not the page, so they work even when a plugin has frozen
@@ -484,8 +496,8 @@ taking the keyboard" and offers to start it again (a plugin that focuses its own
 Chromium's case; WebKit keeps an inert frame from taking the keyboard at all, so there such a frame keeps running and the key reaches
 the window anyway. So a
 plugin can never take the keyboard by itself or keep it: while the person is using the frame, a key goes to the frame (as any key does
-in a frame), and one click outside it hands the keyboard, and the safe-mode key, back to the window. The first click into a frame gives
-it the keyboard at once.
+in a frame), and one click outside it hands the keyboard back to the window. The first click into a frame gives it the keyboard at once.
+The safe-mode key works from inside a frame too, whether the person is using it or it took the keyboard (t-2922, below, "Safe mode").
 
 In safe mode **Plugins** lists the plugins this browser keeps by their names only (nothing is checked or run) and **Remove** forgets
 one, so a plugin that misbehaves can be taken out without running it.

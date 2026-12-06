@@ -195,6 +195,8 @@ declare namespace AgoraPlugin {
   /** From the frame to the window. */
   type FrameMessage =
     | { agora: 1; type: 'boot' }
+    /** The person pressed the safe-mode key while this frame had the keyboard; the window acts only on their own key press. */
+    | { agora: 1; type: 'safe-key' }
     | { agora: 1; type: 'read'; id: number; cap: string }
     | { agora: 1; type: 'watch'; id: number; cap: string }
     | { agora: 1; type: 'unwatch'; id: number }
