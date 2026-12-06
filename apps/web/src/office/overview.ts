@@ -1,5 +1,5 @@
 import type { BoardModel, MessageModel } from '../net/view';
-import { officeMessageKey, onBreak, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
+import { agentDoing, officeMessageKey, onBreak, stalled, type OfficeActivity, type OfficeBuilding, type OfficeSelection } from './model';
 
 export function campusProjects(buildings: readonly OfficeBuilding[], boards: readonly BoardModel[]) {
   const projects = new Map(boards.map((board) => [board.projectId, {
@@ -36,6 +36,8 @@ export function campusOverview(
   const machines = new Map(buildings.map((building) => [building.id, building]));
   const agentIds = new Set<string>();
   const needsYou: { location: OfficeSelection; name: string; machine: string; floor: string }[] = [];
+  // Audit round 4 Gap 17: the agents idle while they hold a task in progress, with that task.
+  const stuck: { location: OfficeSelection; name: string; machine: string; floor: string; task?: string }[] = [];
   const attentionByMachine = new Map<string, number>();
   let working = 0;
   let idle = 0;
@@ -50,6 +52,10 @@ export function campusOverview(
           needsYou.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
             name: agent.name, machine: building.name, floor: floor.name });
           attentionByMachine.set(building.id, (attentionByMachine.get(building.id) ?? 0) + 1);
+        }
+        if (stalled(agent, true)) {
+          stuck.push({ location: { machine: building.id, floor: floor.id, agent: agent.id },
+            name: agent.name, machine: building.name, floor: floor.name, task: agentDoing(agent, floor.tasks) });
         }
         if (agent.state === 'working') working++;
         if (onBreak(agent, true)) idle++;
@@ -103,5 +109,5 @@ export function campusOverview(
     if (known) known.count++;
     else connections.set(key, { key, from: source.name, to: target.name, count: 1, latest: event });
   }
-  return { online, machines: buildings.length, working, idle, needsYou, attentionByMachine, tasks, work, connections: [...connections.values()] };
+  return { online, machines: buildings.length, working, idle, needsYou, stalled: stuck, attentionByMachine, tasks, work, connections: [...connections.values()] };
 }

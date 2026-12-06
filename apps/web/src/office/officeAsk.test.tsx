@@ -307,6 +307,30 @@ describe('the Campus pane', () => {
   });
 });
 
+describe('work that stopped, on Campus (audit round 4 Gap 17)', () => {
+  it('lists a stalled agent after Needs you, with its task, its place and for how long it has been idle, and opens it', () => {
+    const now = 20 * 60_000;
+    const location = { machine: 'n1', floor: 'project:p', agent: 'n1/a2' };
+    const stuck = { ...overview([row('n1/a1', 'codex · mint')]),
+      stalled: [{ location, name: 'board-keeper · slate', machine: 'laptop', floor: 'proj', task: 'Add the usage chart' }] } as Overview;
+    const onVisit = vi.fn();
+    act(() => root.render(<CampusOverview overview={stuck} projects={[]} changes={[]} names={new Map()} locations={new Map()} now={now}
+      sinceOf={(id) => (id === 'n1/a2' ? now - 12 * 60_000 : undefined)} onProject={() => {}} onVisit={onVisit} onBoard={() => {}} />));
+    expect([...host.querySelectorAll('h3')].map((h) => h.textContent).slice(0, 2)).toEqual(['Needs you', 'Stalled']);
+    const stalledRow = host.querySelector('.office-stalled .office-row') as HTMLButtonElement;
+    expect(stalledRow.textContent).toBe('board-keeper · slateAdd the usage chart · laptop · proj · idle 12 min');
+    act(() => stalledRow.click());
+    expect(onVisit).toHaveBeenCalledWith(location);
+    // Without a known time, no time; with none stalled, no section.
+    act(() => root.render(<CampusOverview overview={stuck} projects={[]} changes={[]} names={new Map()} locations={new Map()} now={now}
+      onProject={() => {}} onVisit={onVisit} onBoard={() => {}} />));
+    expect(host.querySelector('.office-stalled .office-row small')?.textContent).toBe('Add the usage chart · laptop · proj');
+    act(() => root.render(<CampusOverview overview={{ ...stuck, stalled: [] }} projects={[]} changes={[]} names={new Map()} locations={new Map()}
+      now={now} onProject={() => {}} onVisit={onVisit} onBoard={() => {}} />));
+    expect(host.querySelector('.office-stalled')).toBeNull();
+  });
+});
+
 describe('the close-up says how long a request has waited', () => {
   it('says "Asked just now" for the first minute, then the wait, and nothing when it is not known', () => {
     const now = 10 * 60_000;

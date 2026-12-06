@@ -12,7 +12,7 @@ import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -294,7 +294,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     return undefined;
   };
   const doing = (entry: OfficeAgent) => {
-    const what = doingNow(entry) ?? sinceLine(entry);
+    // Audit round 4 Gap 17: a stalled agent's line is its task and for how long it has been idle with it.
+    const what = stalled(entry, true) ? [doingNow(entry), sinceLine(entry)].filter(Boolean).join(' · ') || undefined
+      : doingNow(entry) ?? sinceLine(entry);
     // Audit round 4 Gap 16: what the work changed, after the line: the files with changes in the agent's workspace.
     return withChanges(what, tiles.get(entry.id)?.filesChanged);
   };
@@ -302,6 +304,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   // the window's own card, answerable here (t-2950); every request it waits on, each its own card (t-3012).
   const agentAsks = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
   const agentNow = agent && building?.online && !agentAsks ? doingNow(agent, 160) : undefined;
+  const stalledFor = agent && building?.online && stalled(agent, true) ? sinceLine(agent) : undefined;
   // Since when its requests have waited: the agent's needs-you state began with the first of them.
   const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(tile.since, now) : undefined;
   // The request open under its Campus row (t-2950).
@@ -522,11 +525,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 .filter((entry) => !recalling.some((cue) => cue.id === entry.id)).map((entry) => {
                   const state = building.online ? entry.state : 'unknown';
                   const what = building.online ? doing(entry) : undefined;
-                  return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state}
-                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state])} hidden
+                  const stuck = stalled(entry, building.online);
+                  return <button key={entry.id} type="button" className="office-tag office-agent-tag" data-state={state} data-stalled={stuck || undefined}
+                    data-point={officeKey(building.id, floor.id, entry.id)} data-sig={JSON.stringify([state, what, entry.state, stuck])} hidden
                     onClick={() => agent ? onOpen(entry.id) : selectAgent(entry.id)}>
                     <Mark state={state} />
-                    <span>{visible(entry.name)}<small>{building.online ? t(`state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
+                    <span>{visible(entry.name)}<small>{building.online ? t(stuck ? 'office-stalled' : `state-${state}`) : lastKnown(entry)}{what && <> · <span dir="auto">{visible(what)}</span></>}</small></span>
                   </button>;
                 })}
               {!unavailable && !walking && !route && building && floor && !agent && labelPlan && labelPlan.more > 0 &&
@@ -631,7 +635,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
-            route={route} changes={campusFeed} names={names} locations={changeLocations} now={now}
+            route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             requestIds={(agentId) => asking.get(agentId)?.map((approval) => approval.id) ?? []}
             answering={answering} onAnswering={setAnswering} onHandOff={onHandOff} notice={askNotice} canAnswer={!!onResolve} footer={githubRow} onProject={(id) => {
@@ -709,6 +713,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                   {waited && <p className="office-agent-waiting">{waited}</p>}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
+                  {/* Audit round 4 Gap 17: idle with a task in progress is work that stopped, and for how long. */}
+                  {stalled(agent, building.online) && <p className="office-agent-stalled">
+                    {stalledFor ? t('office-stalled-for', { time: stalledFor }) : t('office-stalled-note')}</p>}
                   {/* Audit round 4 Gap 16: what the work changed. The count is the workspace's (two agents in one show the same), and
                       it opens the window's Changes for this agent, as its pane header's chip does. */}
                   {building.online && (tile?.filesChanged ?? 0) > 0 && <p className="office-agent-changes">
@@ -744,7 +751,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 <ul className="office-list">
                   {floor.agents.map((entry) => {
                     // t-3115: the same line as the agent's desk tag (what it asks, does or last said, or its break), cut to one line.
-                    const what = building.online ? doing(entry) : undefined;
+                    const line = building.online ? doing(entry) : undefined;
+                    // Audit round 4 Gap 17: a stalled agent's row says so first (its badge still says Idle, the state it reports).
+                    const what = line && stalled(entry, building.online) ? `${t('office-stalled')} · ${line}` : line;
                     return <li key={entry.id}>
                       <button className="office-row" type="button" aria-pressed={entry.id === agent?.id} onClick={() => selectAgent(entry.id)}>
                         <span className="office-dot" data-state={building.online ? entry.state : 'unknown'} />

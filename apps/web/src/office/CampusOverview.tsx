@@ -3,6 +3,7 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { needsPanel } from '../net/needsPanel';
+import { agoShort } from '../net/time';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
 import type { OfficeChange } from './changes';
@@ -11,7 +12,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, ask, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -20,6 +21,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   names: ReadonlyMap<string, string>;
   locations: ReadonlyMap<string, OfficeSelection>;
   now: number;
+  /** Audit round 4 Gap 17: since when an agent has been in its state (for how long a stalled one has been idle); none when unknown. */
+  sinceOf?: (agentId: string) => number | undefined;
   /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
   ask?: (agentId: string) => ReactNode | undefined;
   /** t-3145: the ids of the requests `ask` draws for an agent, so the window knows which of its "Needs you" this list shows. */
@@ -40,7 +43,7 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   onRoute?: (route?: OfficeActivity) => void;
   onBoard: (id: string, trigger: HTMLElement) => void;
 }) {
-  const { online, machines, working, idle, needsYou, tasks, work, connections } = overview;
+  const { online, machines, working, idle, needsYou, stalled = [], tasks, work, connections } = overview;
   const taskTotal = tasks.open + tasks.claimed + tasks.review;
   // The request open under its row. Once its card goes (answered here or anywhere else, or its agent left the list), nothing stays open
   // (a later request of that agent never opens by itself), and if the focus was in that card or row it goes to the first row's Answer, or
@@ -110,6 +113,23 @@ export function CampusOverview({ overview, projects, project, route, changes, na
           </div>
           {open && !onHandOff && card}
           {open && !onHandOff && notice}
+        </li>;
+      }} />
+    </section>}
+
+    {/* Audit round 4 Gap 17: work that stopped, after who needs you and below every request card (it moves none of them, T44): an
+        agent idle while it holds a task in progress, with the task and for how long. */}
+    {stalled.length > 0 && <section className="office-section office-stalled">
+      <h3>{t('office-stalled')}</h3>
+      <OverviewRows rows={stalled} item={({ name, machine, floor, task, location }) => {
+        const since = location.agent ? sinceOf?.(location.agent) : undefined;
+        const time = since && now - since >= 60_000 ? agoShort(since, now) : undefined;
+        return <li key={location.agent}>
+          <button type="button" className="office-row" onClick={() => onVisit(location)}>
+            <span className="office-dot" aria-hidden="true" data-state="idle" />
+            <span>{visible(name)}<small dir="auto">{task && <>{visible(task)} · </>}{visible(machine)} · {visible(floor)}{time && <> · {t('office-stalled-time', { time })}</>}</small></span>
+            <Icon name="chevron" />
+          </button>
         </li>;
       }} />
     </section>}

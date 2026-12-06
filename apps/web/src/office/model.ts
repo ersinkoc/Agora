@@ -134,6 +134,12 @@ export function onBreak(agent: OfficeAgent, online: boolean): boolean {
   return online && agent.state === 'idle' && !agent.assigned;
 }
 
+/** Audit round 4 Gap 17: work that stopped. An agent that is idle while it holds a task in progress (`assigned`: a claimed task on its
+ *  project's board) is not resting: the task will not move on its own. Only on a machine that is online, whose state is live. */
+export function stalled(agent: OfficeAgent, online: boolean): boolean {
+  return online && agent.state === 'idle' && !!agent.assigned;
+}
+
 export function officeMessageKey(message: MessageModel) {
   return JSON.stringify(['message', message.atMs, message.fromId, message.toId, message.body]);
 }

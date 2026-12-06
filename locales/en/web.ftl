@@ -3372,6 +3372,11 @@ office-files-short = { $count ->
     [one] 1 file
    *[other] { $count } files
 }
+# Audit round 4 Gap 17: an agent idle while it holds a task in progress: work that stopped.
+office-stalled = Stalled
+office-stalled-note = Idle while a task it holds is in progress
+office-stalled-for = Idle for { $time } while a task it holds is in progress
+office-stalled-time = idle { $time }
 office-tasks-empty = No tasks on this project board
 office-breadcrumb = Current location
 office-show-more = Show more

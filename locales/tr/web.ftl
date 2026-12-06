@@ -3255,6 +3255,11 @@ office-files-short = { $count ->
     [one] 1 dosya
    *[other] { $count } dosya
 }
+# Audit round 4 Gap 17: an agent idle while it holds a task in progress: work that stopped.
+office-stalled = Durdu
+office-stalled-note = Üzerindeki görev sürerken boşta
+office-stalled-for = Üzerindeki görev sürerken { $time } boyunca boşta
+office-stalled-time = { $time } boşta
 office-tasks-empty = Bu proje panosunda görev yok
 office-breadcrumb = Şu anki konum
 office-show-more = Daha fazla göster

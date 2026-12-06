@@ -565,6 +565,11 @@ see (after a request): it is work that will not finish on its own, and the Offic
 while it holds a task in progress gets a `Stalled` mark on its tag and its Places row (`Stalled · Add the usage chart · 12 min`, the
 time from the state-time supplement), and Campus gets a "Stalled" group under "Needs you" with Open agent. A task that stays in
 progress with no holder running counts too. It builds after the state-time build step, which gives the minutes after a reload.
+**Built (t-3325):** an online agent that is idle while it holds a claimed task reads `Stalled · Add the usage chart · 12 min` on its
+tag (in full ink, not the rest's grey) and `Stalled · …` in Places; its close-up says `Idle for 12 min while a task it holds is in
+progress`; Campus lists it under "Stalled", after Needs you and below every request card (`2026-12-06-g17-campus-dark.png`,
+`2026-12-06-g17-floor-light.png`). The minutes come from the agent's state time, which survives a reload once the state-time build
+step is in. A task in progress whose holder is not running is left for later.
 
 ### Gap 18 — Mail waiting for an agent is not in the Office
 

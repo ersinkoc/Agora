@@ -45,6 +45,18 @@ describe('campus overview', () => {
     ] }]);
   });
 
+  it('lists the agents idle while they hold a task in progress, with the task, on machines that are online (audit round 4 Gap 17)', () => {
+    const tasks = [{ id: 't/1', title: 'Add the usage chart', status: 'claimed' as const, owner: 'Robin', ownerId: 'm1/2' }];
+    const withTask = buildings.map((building) => ({ ...building, floors: building.floors.map((floor) =>
+      floor.id === 'project:p' ? { ...floor, tasks } : floor) }));
+    const offline = { ...withTask[2]!, floors: [{ ...withTask[2]!.floors[0]!, agents: [{ id: 'm3/2', name: 'Wren', state: 'idle' as const, assigned: true }] }] };
+    const overview = campusOverview([withTask[0]!, withTask[1]!, offline], [], [], new Map());
+    expect(overview.stalled).toEqual([{ location: { machine: 'm1', floor: 'project:p', agent: 'm1/2' }, name: 'Robin', machine: 'South',
+      floor: 'Shared', task: 'Add the usage chart' }]);
+    // A resting agent (no task) and a working one are not stalled.
+    expect(campusOverview(buildings.slice(1), [], [], new Map()).stalled).toEqual([]);
+  });
+
   it('groups known cross-machine deliveries by direction and keeps their latest trace', () => {
     const latest = message('m1/1', 'm2/1', 7);
     const messages = [latest, latest, message('m2/1', 'm1/1', 6), message('m1/1', 'm2/1', 5), message('m1/3', 'm2/1', 4),

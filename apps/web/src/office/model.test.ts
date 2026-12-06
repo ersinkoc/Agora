@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -88,6 +88,15 @@ describe('Office projection', () => {
 
 // The Office's legibility pass (2026-12-02): every place says what its agents are doing, and every desk what its agent does.
 describe('what a place and a desk say', () => {
+  it('calls an agent stalled only when it is idle with a task in progress on a machine that is online (audit round 4 Gap 17)', () => {
+    const agent = (state: OfficeAgent['state'], assigned?: boolean): OfficeAgent => ({ id: 'n/a', name: 'a', state, assigned });
+    expect(stalled(agent('idle', true), true)).toBe(true);
+    expect(stalled(agent('idle'), true)).toBe(false);
+    expect(stalled(agent('working', true), true)).toBe(false);
+    expect(stalled(agent('needs-you', true), true)).toBe(false);
+    expect(stalled(agent('idle', true), false)).toBe(false);
+  });
+
   const someone = (state: AgentTileModel['state']) => ({ id: `x/${state}`, name: state, state });
 
   it('lists a building\'s floors with what each holds, the floors that need you first', () => {
