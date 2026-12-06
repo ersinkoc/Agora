@@ -3322,6 +3322,9 @@ mod tests {
         let after = folder_dacl(&work).unwrap();
         let after_sub = folder_dacl(&sub).unwrap();
         let refused = folder_refusal(&work).map(|(_, why)| why);
+        // An account that may relabel any folder (an elevated administrator, as on the hosted runners) is refused nothing here; the
+        // entries coming back are checked for every account.
+        let relabels_anything = may_write_owner(&work);
         let _ = std::fs::remove_dir_all(&root);
         assert!(!own(&before).is_empty(), "{before}");
         assert_eq!(own(&after), own(&before), "{before} -> {after}");
@@ -3330,7 +3333,10 @@ mod tests {
             "still open to its parent: {after}"
         );
         assert_eq!(after_sub, before_sub);
-        assert_eq!(refused, Some(SandboxRefusal::LabelFailed));
+        assert_eq!(
+            refused,
+            (!relabels_anything).then_some(SandboxRefusal::LabelFailed)
+        );
     }
 
     /// Re-review of #273, 4: a change that went through and still failed the start (the label is on, then an error) is taken back,
