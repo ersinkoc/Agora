@@ -1,5 +1,38 @@
 use super::*;
 
+/// A test's folder in the temp folder, removed when the test ends. Tests bind it before the store and board that use it (or in the
+/// same tuple, first), so those have dropped and hold no file open when it goes. Before, every run left ~110 `agora-live-*`,
+/// `agora-review*` and `agora-chat-save-*` folders behind.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    /// `<temp>/<name>`, emptied of what an earlier run left.
+    fn new(name: String) -> Self {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        Self(dir)
+    }
+}
+
+impl std::ops::Deref for Scratch {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for Scratch {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod board_tests {
@@ -1189,10 +1222,8 @@ mod board_tests {
 
     // ---- ADR-0089, ADR-0104 C1: the transcript on disk ----
 
-    fn store(tag: &str) -> (std::path::PathBuf, Arc<Store>) {
-        let dir =
-            std::env::temp_dir().join(format!("agora-chat-save-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn store(tag: &str) -> (Scratch, Arc<Store>) {
+        let dir = Scratch::new(format!("agora-chat-save-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let s = Arc::new(Store::new(&dir, crate::transcript::Limits::default(), None));
         (dir, s)
@@ -1656,9 +1687,8 @@ mod review2 {
 
     const SECRET: &str = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 
-    fn board(tag: &str, secret: &str) -> (std::path::PathBuf, Arc<Store>, ChatBoard) {
-        let dir = std::env::temp_dir().join(format!("agora-review2-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn board(tag: &str, secret: &str) -> (Scratch, Arc<Store>, ChatBoard) {
+        let dir = Scratch::new(format!("agora-review2-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         SecretStore::in_data(&dir)
             .set("TOKEN", &Secret::new(secret).unwrap())
@@ -1779,8 +1809,7 @@ mod review2 {
         assert!(!f.contains(p3) && !f.contains(p2) && !f.contains(p1), "{f}");
         assert_eq!(s.read("a").entries.len(), 3);
         // A board whose node holds no value holds nothing back.
-        let dir = std::env::temp_dir().join(format!("agora-review2-none-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Scratch::new(format!("agora-review2-none-{}", std::process::id()));
         let none = ChatBoard::saving(Arc::new(Store::new(&dir, Limits::default(), None)));
         none.push_item(&a, &text("anything"), 1_000);
         assert_eq!(none.take_due(1_001).len(), 1);
@@ -2023,9 +2052,8 @@ mod review3 {
 
     const SECRET: &str = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789";
 
-    fn board(tag: &str, secrets: &[&str]) -> (std::path::PathBuf, Arc<Store>, ChatBoard) {
-        let dir = std::env::temp_dir().join(format!("agora-review3-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn board(tag: &str, secrets: &[&str]) -> (Scratch, Arc<Store>, ChatBoard) {
+        let dir = Scratch::new(format!("agora-review3-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (i, v) in secrets.iter().enumerate() {
             SecretStore::in_data(&dir)
@@ -2487,12 +2515,7 @@ mod review3b {
             ),
         ] {
             let out = agora_adapters::acp::bounded_output(line);
-            let dir = std::env::temp_dir().join(format!(
-                "agora-review3b-{}-{}",
-                v.len(),
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = Scratch::new(format!("agora-review3b-{}-{}", v.len(), std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             SecretStore::in_data(&dir)
                 .set("T", &Secret::new(v).unwrap())
@@ -3821,13 +3844,8 @@ mod live {
     /// The hold's deadline (`LIVE_HOLD_MS`, 300 ms), written out so these tests also build against a node without it.
     const DEADLINE: u64 = 300;
 
-    fn board(
-        tag: &str,
-        secrets: &[&str],
-        limits: Limits,
-    ) -> (std::path::PathBuf, Arc<Store>, ChatBoard) {
-        let dir = std::env::temp_dir().join(format!("agora-live-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn board(tag: &str, secrets: &[&str], limits: Limits) -> (Scratch, Arc<Store>, ChatBoard) {
+        let dir = Scratch::new(format!("agora-live-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         for (i, v) in secrets.iter().enumerate() {
             SecretStore::in_data(&dir)
@@ -4198,8 +4216,7 @@ mod live {
         let name = format!("AGORA_TEST_LIVE_LONG_{}", std::process::id());
         let v = value(11, 20_000);
         std::env::set_var(&name, &v);
-        let dir = std::env::temp_dir().join(format!("agora-live-long-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = Scratch::new(format!("agora-live-long-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let store =
             Arc::new(Store::new(&dir, Limits::default(), None).with_env_secrets([name.as_str()]));
