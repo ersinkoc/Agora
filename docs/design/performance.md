@@ -574,6 +574,32 @@ machine, so they are indicative until rerun on a quiet one. Only stopping the ot
 may do that is [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) (Proposed, recommending no node policy and a
 client-side next step).
 
+**The same in Chrome with the GPU, on the Mac, and drawing the other terminals less often (t-3204, 2026-12-06).** Setup: mac (Apple
+M4, MacBook Air with a 60 Hz built-in display, AC power), a release build of `470405c12`, Chrome 158 in a window on the screen
+(`PERF_HEADED=1`: GPU compositing at the display's rate, no background throttling), `perf-panes.mjs 16` with `PERF_SPLIT`, the
+terminals drawn by the page (DOM, the default). Key → echo drawn, p50/p95 ms, three runs:
+
+- quiet: 15–21/33–40, back → drawn 13–19/31–38, out → back 1.4/2–5;
+- five flooding (all still flooding at the end): 34–39/71–81, back → drawn 32–34/67–71, out → back 1.0–1.2/18–24. The node and the
+  wire take about 1 ms at the median. The rest is the page.
+
+The frame clock here gives 16.7 ms at the median and 33.4 at p95 even with nothing to draw (idle, 6 panes). An echo is measured to
+the frame after its row changed, so p95 ≤ 16 ms cannot be met on a 60 Hz display even when quiet. Headless Chrome on this Mac is
+no reference: its frames come every 33–67 ms when idle, and echoes take 105–122/178–247.
+
+Drawing the other terminals less often while one is typed in (a temporary page change, not kept): their output was gathered and
+written at most every N ms while another terminal had had a key in the last second, and paid for (ADR-0139) only once written. Five
+flooding, p50/p95, with the same build:
+
+- gathered every 100 ms 37/115, every 250 ms 34/262 (stock in the same series 34/66 and 38/71). The gathered piece is one large write,
+  and the echo's frame waits behind it (out → back p95 86 and 233);
+- gathered every 100 ms with at most 64 KB a terminal each time 33/99; 16 KB (about 160 KB/s a terminal, a heavy throttle) 33/67.
+
+None of them helps. Back → drawn stays at 32 at the median whatever the others do, and gathering only makes the page's work lumpier.
+A lower draw rate for the terminals not being typed in is therefore not proposed. Left open: the graphics-card renderer
+(Settings → Terminal, `gpu`), which `perf-panes.mjs` cannot measure, because it reads the rows from the page's text and a WebGL
+terminal has none; and Chromium with the GPU on blackview.
+
 **On Windows at 125 % and 150 % (2026-12-01, mesh task t-393).** The same script on WHITE (Windows 11 Pro 10.0.26300, Ryzen 9 9950X3D,
 32 logical CPUs), a debug build of `main` at baf8f362 (window credits on), headless Chromium 1248 (Playwright 1.64), 1440x900 CSS
 pixels at a device scale factor of 1.25 and 1.5 (`PERF_SCALE`). Other agents ran on the machine meanwhile (38–59 % CPU). The Shell

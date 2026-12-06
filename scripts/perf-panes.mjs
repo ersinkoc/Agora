@@ -3,7 +3,8 @@
 // long main-thread tasks. Then input against output: a key typed into one pane while the other five flood, timed until it shows.
 //
 //   PW_DIR=<dir with node_modules/playwright-core> [PERF_SCALE=1.25] node scripts/perf-panes.mjs [megabytes per pane, default 4]
-// PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1.
+// PERF_SCALE is the page's device scale factor (Windows display scaling: 1.25 and 1.5); the default is 1. PERF_HEADED=1 draws in a
+// Chromium window with the GPU (browser-harness.mjs) instead of headless software frames.
 // PERF_SPLIT=<file> times each key of the echo steps on the wire too: when its frame left the page, when the first frame of that pane's
 // stream came back, and when the row changed (wall-clock milliseconds, so they line up with an `strace -tt` of the hub or the node), and
 // writes them to <file> as JSON.
@@ -106,7 +107,7 @@ try {
   });
   const clear = async (ids) => { for (const id of ids) await type(id, 'clear\n'); await page.waitForTimeout(300); };
 
-  console.log(`headless Chromium (software frames), viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
+  console.log(`${process.env.PERF_HEADED === '1' ? 'Chromium in a window (GPU frames)' : 'headless Chromium (software frames)'}, terminals drawn by the page (DOM), viewport 1440x900 at scale ${scale}, ${megabytes} MB of output per pane`);
   // Idle baseline with six panes: what the frame clock gives with nothing to draw.
   await layout('Six (3 × 2)');
   await panes(6);
@@ -164,7 +165,7 @@ try {
   }, [mine, n]);
   const report = (what, echo) => {
     const good = echo.filter((x) => x >= 0);
-    console.log(`key -> echo frame in one pane, ${what} (${good.length}/${echo.length} shown within 2 s): p50 ${ms(pct(good, 50))} ms, p95 ${ms(pct(good, 95))} ms, max ${ms(Math.max(...good))} ms   [budget p95 <= 16 ms + headless frame pacing]`);
+    console.log(`key -> echo frame in one pane, ${what} (${good.length}/${echo.length} shown within 2 s): p50 ${ms(pct(good, 50))} ms, p95 ${ms(pct(good, 95))} ms, max ${ms(Math.max(...good))} ms   [budget p95 <= 16 ms${process.env.PERF_HEADED === '1' ? '' : ' + headless frame pacing'}]`);
   };
   await page.locator(`#${mine} .xterm`).click();
   await page.waitForTimeout(500);

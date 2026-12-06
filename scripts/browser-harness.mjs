@@ -1,6 +1,8 @@
 // Shared by the real-browser scripts: a throw-away hub and node on this machine, and a signed-in Chromium page.
 // Needs `cargo build -p agora -p agora-fake-agent`, a built `apps/web/dist`, playwright-core (PW_DIR) and a Chromium (CHROME).
 // AGORA_PERF_BIN names another `agora` (a release build; the fake agent is taken from beside it).
+// PERF_HEADED=1 opens Chromium as a window on the screen (GPU drawing at the display's own frame rate, not headless software frames),
+// with no throttling of a window that is covered or in the background; the screen must be on and unlocked.
 // E2E_ENGINE=webkit runs the page in Playwright's WebKit instead (the engine of the desktop app on macOS; WEBKIT names its executable,
 // else Playwright's own from PLAYWRIGHT_BROWSERS_PATH). Scripts that use Chromium-only calls (CDP, clipboard permissions) may not.
 //
@@ -79,6 +81,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
   if (remote && !(remote.ca && remote.enroll && remote.login)) throw new Error('AGORA_REMOTE_ORIGIN needs AGORA_REMOTE_CA, AGORA_REMOTE_ENROLL and AGORA_REMOTE_LOGIN');
   const pw = createRequire(join(process.env.PW_DIR ?? '.', 'x.js'))('playwright-core');
   const webkit = process.env.E2E_ENGINE === 'webkit';
+  const headed = process.env.PERF_HEADED === '1';
   const exe = process.env.CHROME ?? `${process.env.HOME}/.cache/ms-playwright/chromium-1248/chrome-linux64/chrome`;
   const port = remote ? 0 : process.env.AGORA_TEST_PORT ? Number(process.env.AGORA_TEST_PORT) : await freePort();
   // A port named by hand may still be held by an earlier run's hub that is shutting down: wait for it, or say so.
@@ -163,7 +166,7 @@ export async function startStack({ viewport = { width: 1440, height: 900 }, scal
     await new Promise((r) => setTimeout(r, 3000));
     browser = webkit
       ? await pw.webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {})
-      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox'] });
+      : await pw.chromium.launch({ executablePath: exe, args: ['--no-sandbox', ...(headed ? ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', '--disable-background-timer-throttling'] : [])], headless: !headed });
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport, deviceScaleFactor: scale });
     // The left list opens grouped by project (t-2306). These scripts look for machines, so their window starts grouped by machine
     // unless a script asks for another grouping (`groupBy: 'project'`); a choice the page saves later is kept.
