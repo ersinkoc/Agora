@@ -1524,7 +1524,16 @@ impl Supervisor {
         kind: &str,
         launch: SharedLaunch,
     ) -> Option<AdapterSkills> {
-        let sk = self.kinds.get(kind)?.manifest.skills.clone()?;
+        let Some(sk) = self.kinds.get(kind)?.manifest.skills.clone() else {
+            // ADR-0155 point 11 (t-2983): an adapter in the mesh (every one, when this node has a mesh) of a kind that takes no
+            // skills says, at a start or a resume, which skills in its scope it was not given.
+            if matches!(launch, SharedLaunch::Fresh) && self.hook.is_some() {
+                if let Some(hook) = &self.shared_hook {
+                    hook(id, project, kind, false, None);
+                }
+            }
+            return None;
+        };
         sk.env.as_ref()?;
         let dir = match launch {
             SharedLaunch::Fresh => {

@@ -3,6 +3,7 @@
 // (ADR-0122): signed by this device, checked by every machine, and given to an agent at its next start. Settings → Shared with agents and
 // a project's Team tab offer it; nothing here shares it by itself. Pure.
 import guideFile from '../../../../docs/skills/agora-mesh/SKILL.md?raw';
+import type { AgentTileModel } from '../model';
 import type { ShareItemDef, SharedItem } from './share';
 
 /** The guide's name as a shared skill, as its own header names it. */
@@ -37,4 +38,14 @@ export function guideState(items: readonly SharedItem[], file: string = text): {
   const main = files.find((f) => f.path === 'SKILL.md');
   const same = files.length === 1 && main?.content.replace(/\r\n?/g, '\n') === file && item.skill?.description === headerDescription(file);
   return { state: same ? 'current' : 'other', item };
+}
+
+/** ADR-0155 point 11 (t-2983): the code a machine names the guide with, in an agent's started-with list, when the agent's kind connects to
+ * the mesh but takes no shared skills (ADR-0122 decision 5): it never gets the guide, so the person adds the `agora manual` route to the
+ * project's instruction file instead. */
+export const TAKES_NO_SKILLS = 'kind_takes_no_skills';
+
+/** The agents of `projectId` whose machine said, at their last start, that their kind does not take the guide. */
+export function agentsWithoutGuide<A extends Pick<AgentTileModel, 'projectId' | 'notGivenItems'>>(agents: readonly A[], projectId: string): A[] {
+  return agents.filter((a) => a.projectId === projectId && (a.notGivenItems ?? []).some((i) => i.name === GUIDE_NAME && i.code === TAKES_NO_SKILLS));
 }

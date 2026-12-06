@@ -155,7 +155,7 @@ describe('shared with agents', () => {
   });
 
   it('says which items were not given and why, beside the ones that were', () => {
-    act(() => root.render(<SharedChip agent={{ sharedItems: ['db'], notGivenItems: [{ name: 'review', code: 'skills_not_loaded' }, { name: 'x\u202e', code: 'kind_takes_no_skills' }] }} />));
+    act(() => root.render(<SharedChip agent={{ sharedItems: ['db'], notGivenItems: [{ name: 'review', code: 'skills_not_loaded' }, { name: 'x\u202e', code: 'kind_unsupported' }] }} />));
     const chip = host.querySelector('[data-shared-chip]');
     expect(chip?.textContent).toBe('1 shared · 2 not given');
     const label = chip?.getAttribute('aria-label') ?? '';

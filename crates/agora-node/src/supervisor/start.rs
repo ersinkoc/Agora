@@ -793,7 +793,9 @@ impl Supervisor {
         let takes_servers =
             !spec.shared_flag.is_empty() || !spec.server_flag.is_empty() || spec.shared_in_config;
         let mut servers = Vec::new();
-        if fresh_shared && (takes_servers || skills_spec.is_some()) {
+        // ADR-0155 point 11 (t-2983): asked for every kind in the mesh, so one that takes no skills (`None`) says which skills in its
+        // scope it was not given; with neither servers nor skills the hook gives nothing.
+        if fresh_shared {
             if let Some(given) = self
                 .shared_hook
                 .as_ref()

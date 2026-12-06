@@ -3,7 +3,7 @@ import { createContext, useContext, useEffect, useId, useState } from 'react';
 import { t } from '../i18n';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
-import { guideItem, guideState } from '../net/guide';
+import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
@@ -197,8 +197,9 @@ function StartRoleDialog({ onPick, onClose }: { onPick: (role: TeamRoleName) => 
   </Dialog.Root>;
 }
 
-/** ADR-0155 point 11 (t-2126): whether this project's agents get the Agora guide, and sharing it (or this release's text of it) when not. */
-function GuideSection({ source, projectId }: { source: SharedSource; projectId: string }) {
+/** ADR-0155 point 11 (t-2126): whether this project's agents get the Agora guide, and sharing it (or this release's text of it) when not.
+ * t-2983: the agents whose kind takes no shared skills never get it; they are named, with the line for the project's instruction file. */
+export function GuideSection({ source, projectId, agents }: { source: SharedSource; projectId: string; agents: readonly AgentTileModel[] }) {
   const [items, setItems] = useState<SharedItem[] | 'failed'>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -225,9 +226,15 @@ function GuideSection({ source, projectId }: { source: SharedSource; projectId: 
     }
   };
   const line = state === 'none' || elsewhere ? 'team-guide-none' : state === 'other' ? 'team-guide-other' : 'team-guide-current';
+  const without = agentsWithoutGuide(agents, projectId);
   return <section className="kit-card min-w-0 gap-2" data-team-guide={elsewhere ? 'elsewhere' : state} aria-labelledby={`team-guide-${projectId}`}>
     <h3 id={`team-guide-${projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-guide-heading')}</h3>
     <p className="m-0 text-xs text-muted">{t(line)}</p>
+    {without.length > 0 && <div className="grid min-w-0 gap-1.5" data-team-guide-no-skills="">
+      <p className="m-0 text-xs text-ink">{t('team-guide-no-skills', { count: without.length, names: without.map((a) => visible(a.name)).join(', ') })}</p>
+      <p className="m-0 text-xs text-muted">{t('team-guide-no-skills-route')}</p>
+      <code className="block select-all break-words rounded-s border border-line bg-surface-0 px-3 py-2 font-mono text-caption">{t('team-guide-no-skills-line')}</code>
+    </div>}
     {error && <p role="alert" className="m-0 text-sm text-danger">{t(error)}</p>}
     {(state !== 'current' || elsewhere) && <div className="flex flex-wrap justify-end gap-2">
       <Button size="sm" disabled={busy} data-team-guide-share="" onClick={() => { void share(); }}>
@@ -310,7 +317,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         <Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('role'); }}>{t('team-give-role')}</Button>
       </div>}
     </section>
-    {act && source?.shared && <GuideSection source={source.shared} projectId={board.projectId} />}
+    {act && source?.shared && <GuideSection source={source.shared} projectId={board.projectId} agents={source.agents ?? []} />}
     <section className="grid min-w-0 gap-2 px-1">
       <h3 className="m-0 text-xs font-medium normal-case tracking-normal text-muted">{t('team-role-about')}</h3>
       {TEAM_ROLES.map((role) => <RoleAbout key={role} role={role} />)}

@@ -42,6 +42,10 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 - **An expired folder signature reads as an untrusted browser** (agent-86's audit of 96c65dee1, 2026-12-04, low, words only). The node answers
   every bad folder authorization, an expired one included (a browser clock far off), with `approval.signature_invalid`, and the start
   window shows "<machine> has to trust this browser once" for it, so a browser already trusted is told to be trusted. A refusal either way.
+- **A run taken up after a node restart forgets which skills it was not given** (agent-199, t-2983, 2026-12-06, low). The ledger keeps
+  only what a start was given, so an agent the holder kept through a node restart re-states its start without its `not_given_code`
+  refs (ADR-0122 Amendment B decision 7 says so). Team's guide section then stops naming an agent whose kind takes no shared skills
+  until that agent starts again. Keep the not-given refs in the ledger beside the given ones if this matters in use.
 - **Flaky: `standby_client::tests::a_copy_keeps_the_streamed_head_and_proves_its_last_event`** (agent-26, 2026-12-05, **observe**): seen
   once in a full `cargo test -p agora-hub --test-threads=6` on a loaded gmktec while t-2866 was gated: `assertion left == right failed`
   at `crates/agora-hub/src/standby_client/tests.rs:351`, left 5, right 4. It passed alone right after; unrelated to t-2866. Find what

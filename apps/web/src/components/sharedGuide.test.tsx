@@ -61,8 +61,8 @@ describe('the Agora guide in Settings → Shared with agents', () => {
 
 describe('the Agora guide in Team', () => {
   const board: BoardModel = { projectId: 'p', project: 'proj', folders: [], tasks: [], leases: [] };
-  const team = async (shared: SharedSource | undefined, owner = true) => {
-    const source: TeamSource = { teams: new Map([[teamKey('p', ''), { projectId: 'p', writer: '', version: '1', members: [] }]]), agents: [], online: new Set(),
+  const team = async (shared: SharedSource | undefined, owner = true, agents: TeamSource['agents'] = []) => {
+    const source: TeamSource = { teams: new Map([[teamKey('p', ''), { projectId: 'p', writer: '', version: '1', members: [] }]]), agents, online: new Set(),
       speaks: () => true, ...(owner ? { send: async () => {} } : {}), ...(shared ? { shared } : {}) };
     await act(async () => { root.render(<TeamContext.Provider value={source}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>); });
   };
@@ -100,5 +100,29 @@ describe('the Agora guide in Team', () => {
     expect(state()).toBeUndefined();
     await team(undefined);
     expect(state()).toBeUndefined();
+  });
+
+  it('names the agents whose kind takes no shared skills, with the line for the project\'s instruction file (t-2983)', async () => {
+    const agent = (id: string, projectId: string, notGivenItems?: { name: string; code: string }[]) =>
+      ({ id, name: `wrongstack · ${id}`, projectId, state: 'idle', ...(notGivenItems ? { notGivenItems } : {}) }) as unknown as NonNullable<TeamSource['agents']>[number];
+    const agents = [
+      agent('a1', 'p', [{ name: 'agora-mesh', code: 'kind_takes_no_skills' }]),
+      agent('a2', 'q', [{ name: 'agora-mesh', code: 'kind_takes_no_skills' }]),
+      agent('a3', 'p', [{ name: 'review', code: 'kind_takes_no_skills' }]),
+      agent('a4', 'p', [{ name: 'agora-mesh', code: 'skills_not_loaded' }]),
+      agent('a5', 'p'),
+    ];
+    const notes = () => host.querySelector('[data-team-guide-no-skills]')?.textContent ?? '';
+    for (const lang of ['en', 'tr']) {
+      setLanguage(lang);
+      await team(fake([guide()]).source, true, agents);
+      expect(notes(), lang).toContain('wrongstack · a1');
+      for (const other of ['a2', 'a3', 'a4', 'a5']) expect(notes(), lang).not.toContain(`· ${other}`);
+      expect(notes(), lang).toContain('agora manual mesh');
+      expect(notes(), lang).toContain('AGENTS.md');
+    }
+    setLanguage('en');
+    await team(fake([guide()]).source, true, [agents[4]!]);
+    expect(host.querySelector('[data-team-guide-no-skills]')).toBeNull();
   });
 });

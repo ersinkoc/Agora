@@ -36,6 +36,9 @@ it (card t-2858).
 Decided 2026-12-06 (to agent-191, "evet"): a hub that replaced its copy of a team sends `TeamChanged` with `full = true` to windows,
 only to those that set `Subscribe.team_restatements` (ADR-0155). ACP agents are not used for project work ("acp kullanmayalım").
 
+Decided 2026-12-06 by agent-191 (decide-by-recommendation), words only: Team's "get the Agora guide at their next start" says that the
+guide reaches agents from about a minute after sharing (a machine reads the shared list every 60 s; t-2983).
+
 Nothing else waits. On 2026-12-03 the maintainer approved every recommendation K1 to K23 ("K1-K23 arsındaki her şeyi tek tek onaylıyorum"):
 ADR-0052 A (option A after all: the file's id wins everywhere and Agora's file stays, chosen again by the maintainer once B was
 seen to move every agent and the board), ADR-0148, ADR-0049 B, ADR-0125 A, ADR-0147, ADR-0150 (option A,

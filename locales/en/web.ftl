@@ -426,6 +426,13 @@ team-guide-heading = Agora guide
 team-guide-none = This project's agents do not get the Agora guide yet: how to work with the others here, on the board and in messages.
 team-guide-current = This project's agents get the Agora guide at their next start.
 team-guide-other = This project's agents get an Agora guide that is not this release's text.
+# t-2983 (ADR-0155 point 11): agents whose kind cannot load shared skills, and the line that gives them the same through the project's own file.
+team-guide-no-skills = { $count ->
+    [one] { $names } does not get the guide: that kind of agent cannot load shared skills.
+   *[other] { $names } do not get the guide: those kinds of agent cannot load shared skills.
+}
+team-guide-no-skills-route = To give them the same, add this line to the project's instruction file (AGENTS.md, or the file that agent reads):
+team-guide-no-skills-line = Before working with the other agents here, run `agora manual mesh` and `agora manual board` and follow them.
 projects-no-folders = No folders are known for this project yet.
 projects-locked-files = Locked files
 board-project-identity = Project identity
@@ -2860,6 +2867,7 @@ shared-refused-skill-header = its SKILL.md asks for more than a name and when to
 shared-refused-skill-not-written = this machine could not write it for its agents, so they started without it
 shared-refused-skill-policy-file = it holds a file Codex reads as the skill's settings (such as agents/openai.yaml or SKILL.json), so Codex agents do not get it
 shared-refused-skills-not-loaded = this machine's version of the agent did not pass Agora's check that it loads shared skills, so its agents started without them
+shared-refused-kind-takes-no-skills = this kind of agent cannot load shared skills
 shared-refused-other = refused
 shared-change = Change
 shared-remove-named = Remove { $name }

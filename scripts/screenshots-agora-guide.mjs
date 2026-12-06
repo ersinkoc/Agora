@@ -1,7 +1,9 @@
 // The Agora guide offered where the owner shares items with agents (ADR-0155 point 11, t-2126): Settings → Shared with agents on the
 // gallery's demo data (#/gallery/settings), in both themes, at a desktop and a phone width. It checks that the row offers the guide,
 // that nothing scrolls sideways, and that the text uses no internal words.
-// Screenshots: docs/ux/screens/shared-guide-{dark,light}{,-narrow}.png.
+// Screenshots: docs/ux/screens/shared-guide-{dark,light}{,-narrow}.png. t-2983: then Team's guide section in the gallery (#/gallery), with an
+// agent whose kind cannot load shared skills named and the line for the project's instruction file:
+// docs/ux/screens/team-guide-no-skills-{dark,light}{,-narrow}.png.
 //   cd apps/web && npm run build
 //   PW_DIR=<dir with node_modules/playwright-core> node scripts/screenshots-agora-guide.mjs [dist] [outdir]
 import { createServer } from 'node:http';
@@ -49,6 +51,29 @@ try {
       console.log(shot);
       await ctx.close();
     }
+  }
+  for (const [width, suffix] of [[1280, ''], [390, '-narrow']]) {
+    const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', hasTouch: width < 600 });
+    await ctx.addInitScript(() => { try { localStorage.setItem('agora.attention.mode', 'off'); } catch { /* the default then */ } });
+    const page = await ctx.newPage();
+    await page.goto(`http://127.0.0.1:${server.address().port}/#/gallery`);
+    await page.addStyleTag({ content: '.sticky { position: static !important; }' });
+    for (const theme of ['dark', 'light']) {
+      const box = page.locator(`.theme-panel[data-theme="${theme}"] [data-polish-team-guide]`);
+      const notes = box.locator('[data-team-guide-no-skills]');
+      await notes.waitFor({ timeout: 15000 });
+      await box.scrollIntoViewIfNeeded();
+      const said = (await notes.locator('p').allTextContents()).join(' ');
+      check(said.includes('wrongstack · amber') && said.includes('cannot load shared skills'), `${theme}${suffix}: the agent and why are named`);
+      check((await notes.locator('code').textContent())?.includes('agora manual mesh') === true, `${theme}${suffix}: the line names the manual`);
+      // The line to copy is a command by design; the words around it use no internal terms.
+      check(!/\b(grant|binding|mesh|node|hub|skill\.md|agora-mesh)\b/i.test(said), `${theme}${suffix}: no internal words`);
+      check(await box.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${theme}${suffix}: nothing scrolls sideways`);
+      const shot = join(out, `team-guide-no-skills-${theme}${suffix}.png`);
+      await box.screenshot({ path: shot });
+      console.log(shot);
+    }
+    await ctx.close();
   }
 } finally {
   await browser.close();

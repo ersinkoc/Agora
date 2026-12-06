@@ -1164,6 +1164,20 @@ impl SharedItems {
         self.forget_not_given(agent);
     }
 
+    /// ADR-0155 point 11 (t-2983): an agent of a kind that connects to the mesh but takes no shared skills (no `[skills]`; ADR-0122
+    /// decision 5) gets none. Its start names each skill in its scope, the Agora guide among them, as not given with
+    /// `kind_takes_no_skills`, so the window can show the person the `agora manual` route for it. Not said as a refusal on the machine
+    /// (agents of other kinds there get them), and nothing is written. Call after [`Self::servers_for`], which forgets what is not given.
+    pub fn skills_not_taken(&self, agent: &str, project: &str, kind: &str) {
+        self.rejudge();
+        self.forget_not_given(agent);
+        for w in self.for_launch(project, kind) {
+            if w.item.as_ref().is_some_and(|i| i.skill.is_some()) {
+                self.not_give(agent, &w, "kind_takes_no_skills");
+            }
+        }
+    }
+
     /// ADR-0122 Amendment B decision 7: `w`, in `agent`'s scope, was not given to it at this launch, for `reason` (a `share.refused`
     /// reason); its start says so. One entry per item.
     fn not_give(&self, agent: &str, w: &ShareItemSigned, reason: &str) {
@@ -2976,6 +2990,66 @@ mod tests {
         assert_eq!(codex_home(Some("rel".into()), home), None);
         assert_eq!(codex_home(None, Some(PathBuf::from("rel"))), None);
         assert_eq!(codex_home(None, None), None);
+    }
+
+    /// ADR-0155 point 11 (t-2983): an agent of a kind that takes no shared skills names each skill in its scope as not given, with
+    /// `kind_takes_no_skills`, beside the servers it was given; nothing is said as a refusal on the machine, nothing is written, and a
+    /// skill scoped to another project is not named.
+    #[test]
+    fn a_kind_that_takes_no_skills_names_the_skills_in_its_scope_as_not_given() {
+        let d = temp("no-skills");
+        let s = open(&d.join("data"), SharePolicy::default());
+        let skill = |name: &str| ShareItem {
+            name: name.into(),
+            kind: ShareItemKind::Skill as i32,
+            mcp: None,
+            skill: Some(v1::SkillDef {
+                description: "rules".into(),
+                files: vec![v1::SkillFile {
+                    path: "SKILL.md".into(),
+                    content: format!("---\nname: {name}\ndescription: when working\n---\nrules")
+                        .into_bytes(),
+                }],
+            }),
+        };
+        s.take(word(
+            "agora-mesh",
+            Some(skill("agora-mesh")),
+            1,
+            ShareScope::default(),
+        ));
+        let elsewhere = ShareScope {
+            project_id: "other".into(),
+            ..Default::default()
+        };
+        s.take(word("review", Some(skill("review")), 1, elsewhere));
+        s.take(word(
+            "db",
+            Some(item("db", "npx", "")),
+            1,
+            ShareScope::default(),
+        ));
+        s.take_events();
+
+        s.skills_not_taken("agent-1", "p", "wrongstack");
+        let started: Vec<_> = s
+            .started_with("agent-1")
+            .into_iter()
+            .map(|i| (i.name, i.not_given_code))
+            .collect();
+        assert_eq!(
+            started,
+            [("agora-mesh".into(), "kind_takes_no_skills".into())]
+        );
+        assert!(!s
+            .take_events()
+            .iter()
+            .any(|e| matches!(e, Body::ShareItemRefused(_))));
+        assert!(!s.skills_dir("agent-1").exists());
+        // Each launch says it anew: an agent forgotten names nothing.
+        s.forget_given("agent-1");
+        assert!(s.started_with("agent-1").is_empty());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// ADR-0122 Amendment B decisions 1, 3 and 6: a Codex agent's skills go into its own plugin in the Codex home's cache, named by the

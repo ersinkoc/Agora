@@ -184,6 +184,70 @@ mod adapter_option_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ADR-0155 point 11 (t-2983): a kind in the mesh that takes neither shared servers nor skills is still asked at its launch, with
+    /// no way to take skills (`None`), so its start names the skills in its scope as not given; a kind outside the mesh with no
+    /// `[skills]` is not asked at all.
+    #[test]
+    fn a_kind_in_the_mesh_without_skills_is_asked_so_its_start_says_what_it_did_not_get() {
+        let root = std::env::temp_dir().join(format!("agora-sup-noskills-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let worktree = root.join("work");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let mut sup = Supervisor::new(SupervisorConfig {
+            node: NodeId::new("n"),
+            restart: RestartPolicy::default(),
+            terminal: TerminalOptions::default(),
+            limits: NodeLimits::default(),
+        });
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"meshy\"\ndisplay_name = \"M\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = [\"meshy\"]\n\
+                 [mcp]\nmethod = \"cli_flag\"\nflag = [\"--mcp\", \"{socket}\"]\n",
+            )
+            .unwrap(),
+        );
+        sup.register(
+            agora_adapters::Manifest::parse(
+                "kind = \"plain\"\ndisplay_name = \"P\"\nversion = \"1\"\nmin_engine = 7\n[process]\nlaunch = [\"plain\"]\n",
+            )
+            .unwrap(),
+        );
+        let socket = worktree.join("mesh.sock");
+        sup.set_launch_hook(Box::new(move |_| {
+            Some(agora_adapters::inject::Endpoint {
+                command: PathBuf::from("/opt/agora"),
+                socket: socket.clone(),
+            })
+        }));
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&asked);
+        sup.set_shared_hook(Box::new(move |_, _, kind, servers, skills| {
+            seen.lock()
+                .unwrap()
+                .push((kind.to_string(), servers, skills.is_some()));
+            Some(SharedGiven {
+                servers_file: PathBuf::new(),
+                servers: Vec::new(),
+                skills_dir: PathBuf::new(),
+                skills: Vec::new(),
+            })
+        }));
+        let meshy = sup
+            .inject(&AgentId::new("agent-1"), "meshy", "p", &worktree, None)
+            .unwrap();
+        sup.inject(&AgentId::new("agent-2"), "plain", "p", &worktree, None)
+            .unwrap();
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [("meshy".to_string(), false, false)]
+        );
+        assert!(
+            meshy.argv.iter().any(|a| a == "--mcp"),
+            "the mesh is still given"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// ADR-0122 decision 5: a kind that takes MCP servers as flags (`[mcp] server_flag`) gets each shared server as flags, kept apart
     /// from the injected arguments; the servers' file is the node's own record (not given to the agent), and the flags are made again
     /// from it, as pruned, before a restart.

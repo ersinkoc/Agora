@@ -19,7 +19,9 @@ import { SharedBoards } from './SharedBoards';
 import { TeamChat } from './TeamChat';
 import type { NoticeRowModel } from '../net/notices';
 import type { MessageModel } from '../net/view';
-import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { GuideSection, ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+import { guideItem } from '../net/guide';
+import type { SharedItem, SharedSource } from '../net/share';
 import { runHex, teamKey, type TeamV } from '../net/team';
 import { noteRoleStart } from '../net/teamStart';
 
@@ -161,6 +163,15 @@ const teamSource: TeamSource = {
   send: async () => {},
 };
 const teamBoard: BoardModel = { projectId: 'auth', project: 'auth-service', folders: [], tasks: [], leases: [] };
+// ADR-0155 point 11 (t-2983): Team's guide section with the guide shared, and an agent whose kind cannot load shared skills, named with
+// the line for the project's instruction file.
+const guideShared: SharedSource = {
+  list: async () => [{ ...guideItem(), hash: 'g', issuedMs: 1, signer: 'web-1', scope: { projectId: '', kinds: [] }, refused: [] } as SharedItem],
+  publish: async () => ({ ok: true as const }),
+  remove: async () => ({ ok: true as const }),
+};
+const guideAgents = [chatAgent({ id: 'laptop/a5', projectId: 'auth', name: 'wrongstack · amber', kind: 'wrongstack', accent: 'var(--agent-amber)',
+  notGivenItems: [{ name: 'agora-mesh', code: 'kind_takes_no_skills' }] })];
 // ADR-0155 point 10: the same project's Board, each card with its holder's role, and the filter by role.
 const teamCard = (id: string, title: string, status: BoardTaskModel['status'], holder?: { id: string; name: string; kind: string; accent: string }): BoardTaskModel => ({
   id: `auth/${id}`, taskId: id, title, status, owner: holder?.name ?? '',
@@ -224,6 +235,9 @@ export function PolishGallery() {
       </div>
       <div data-polish-team className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <TeamContext.Provider value={teamSource}><ProjectTeam board={teamBoard} machines={[{ id: 'laptop', name: 'laptop' }, { id: 'build', name: 'build' }]} /></TeamContext.Provider>
+      </div>
+      <div data-polish-team-guide className="max-w-3xl">
+        <GuideSection source={guideShared} projectId="auth" agents={guideAgents} />
       </div>
       <div data-polish-team-start className="max-w-3xl rounded-l border border-line bg-surface-raised">
         <GiveContext.Provider value={startGive}><TeamContext.Provider value={startSource}><ProjectTeam board={startBoard} machines={[{ id: 'laptop', name: 'laptop' }]} /></TeamContext.Provider></GiveContext.Provider>

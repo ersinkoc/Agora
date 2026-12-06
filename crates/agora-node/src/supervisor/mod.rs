@@ -140,7 +140,8 @@ pub type KeptSharedHook = Box<
 pub type RestartSharedHook =
     Box<dyn Fn(&AgentId, &str, &str, Option<agora_adapters::manifest::SkillsLayout>) + Send>;
 
-/// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`.
+/// ADR-0122: the shared items an agent gets at its launch `(agent, project, kind, takes servers, how it takes skills)`. ADR-0155 point
+/// 11 (t-2983): asked for every launch in the mesh, so `None` (a kind that takes no skills) names the skills in its scope as not given.
 pub type SharedHook =
     Box<dyn Fn(&AgentId, &str, &str, bool, Option<SkillsAsk>) -> Option<SharedGiven> + Send>;
 

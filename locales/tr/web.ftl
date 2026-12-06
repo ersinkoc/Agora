@@ -411,6 +411,12 @@ team-guide-heading = Agora rehberi
 team-guide-none = Bu projenin ajanları Agora rehberini henüz almıyor: burada diğerleriyle, panoda ve mesajlarda nasıl çalışılacağı.
 team-guide-current = Bu projenin ajanları Agora rehberini bir sonraki başlangıçlarında alır.
 team-guide-other = Bu projenin ajanları bu sürümün metni olmayan bir Agora rehberi alıyor.
+team-guide-no-skills = { $count ->
+    [one] { $names } rehberi almıyor: bu tür ajan paylaşılan becerileri yükleyemiyor.
+   *[other] { $names } rehberi almıyor: bu tür ajanlar paylaşılan becerileri yükleyemiyor.
+}
+team-guide-no-skills-route = Onlara da aynısını vermek için bu satırı projenin talimat dosyasına (AGENTS.md ya da o ajanın okuduğu dosya) ekleyin:
+team-guide-no-skills-line = Buradaki diğer ajanlarla çalışmadan önce `agora manual mesh` ve `agora manual board` komutlarını çalıştırın ve onlara uyun.
 projects-no-folders = Bu proje için henüz bilinen klasör yok.
 projects-locked-files = Kilitli dosyalar
 board-project-identity = Proje kimliği
@@ -2754,6 +2760,7 @@ shared-refused-skill-not-written = bu makine onu ajanları için yazamadı; ajan
 shared-refused-skill-policy-file = Codex'in becerinin ayarı olarak okuduğu bir dosya içeriyor (agents/openai.yaml ya da SKILL.json gibi); Codex ajanları onu almaz
 # t-2316: needs a native read.
 shared-refused-skills-not-loaded = ajanın bu makinedeki sürümü, paylaşılan becerileri yüklediğine dair Agora denetiminden geçmedi; ajanları onlarsız başladı
+shared-refused-kind-takes-no-skills = bu tür ajan paylaşılan becerileri yükleyemiyor
 shared-refused-other = reddedildi
 shared-change = Değiştir
 shared-remove-named = { $name } kaldır

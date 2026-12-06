@@ -521,7 +521,11 @@ impl Node {
                     let layout = skills.map(|s| s.layout);
                     let given_skills = match skills {
                         Some(s) => for_hook.skills_for(agent, project, kind, s.layout, s.loads),
-                        None => Vec::new(),
+                        // ADR-0155 point 11 (t-2983): a kind in the mesh that takes no skills names those of its scope as not given.
+                        None => {
+                            for_hook.skills_not_taken(agent, project, kind);
+                            Vec::new()
+                        }
                     };
                     Some(crate::supervisor::SharedGiven {
                         servers_file: for_hook.agent_file(agent),

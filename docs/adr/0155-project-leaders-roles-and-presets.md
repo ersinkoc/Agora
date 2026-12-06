@@ -153,6 +153,9 @@ shape is agent-187's proposal (2026-12-05).
     path, signed as any shared item; a preset pins the guide's version. A kind that connects to the mesh but does not take shared skills
     (ADR-0122 decision 5) gets the MCP server's short start text, and the window shows the person the `agora manual` and project
     instruction file route for it. Role instructions build on the guide; they do not repeat it.
+    *Built (t-2983):* such an agent's start names each skill of its scope, the guide among them, as not given with
+    `kind_takes_no_skills` (ADR-0122 Amendment B decision 7); Team's guide section names those of the project's agents whose start
+    said so for the guide, and shows the line to add to the project's instruction file (`agora manual mesh` and `agora manual board`).
     **What a running agent gets at once, and what at its next start:** a role, a role change, a binding and `team_status` reach a
     running agent at once (the notice, then `team_role`); a shared skill, the guide and a preset's instructions arrive at its next start or
     resume (ADR-0122 decision 7).

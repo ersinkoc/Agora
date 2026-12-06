@@ -332,7 +332,9 @@ list with and without a reason, removal at each end, cleanup at start and prunin
   the hub agreed (or the reverse) is one event to the hub's resend check (`session.rs` `same_resend`, through
   `gated_events::without_items_not_given`; test `an_agent_start_held_without_its_items_not_given_and_resent_whole_is_one_event`).
   The window counts them apart on the agent's shared chip ("1 not given") and says why in Settings' refusal words (fd55abc47).
-  Not yet: `kind_takes_no_skills` (a kind with no `[skills]`) is not listed.
+  `kind_takes_no_skills` (t-2983, ADR-0155 point 11): an agent of a kind with no `[skills]` that connects to the mesh (a terminal kind
+  with `[mcp]`, every adapter when the node has a mesh) names each skill of its scope as not given with that code at a start or a
+  resume (`SharedItems::skills_not_taken`); it is not said as a refusal on the machine, since agents of other kinds there get them.
 
 **Open question (with a proposed answer).** One plugin per agent, rather than one per set of skills shared by agents with the same
 scope: yes, simpler removal, and the cache holds a few small folders. (Codex's `--no-daemon`, so a launch never depends on Codex's
