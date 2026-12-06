@@ -571,8 +571,8 @@ Rates count the floods' bytes from the first key to the last flood's end, typing
 about 1.3 s. The stock, both holds and the pause figures above come from a clean series; the throttle, the hold plus 35 ms and the
 usual-rate figures ran while another agent's end-to-end test (a scratch hub, three nodes, a second headless Chromium) shared the
 machine, so they are indicative until rerun on a quiet one. Only stopping the other terminals meets the budget, and that stops programs that may be someone else's; whether the node
-may do that is [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md) (Proposed, recommending no node policy and a
-client-side next step).
+may do that was [ADR-0159](../adr/0159-a-typed-terminal-may-hold-back-the-others.md), rejected on 2026-12-06 (option (c), no node
+policy); the client-side step follows (t-3204).
 
 **The same in Chrome with the GPU, on the Mac, and drawing the other terminals less often (t-3204, 2026-12-06).** Setup: mac (Apple
 M4, MacBook Air with a 60 Hz built-in display, AC power), a release build of `470405c12`, Chrome 158 in a window on the screen
