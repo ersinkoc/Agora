@@ -65,6 +65,17 @@ describe('the Office change feed', () => {
     expect(diffChanges(before, after, now).find((change) => change.kind === 'approval')?.atMs).toBe(asked);
   });
 
+  it('dates a request by its own time when the hub says it, even when its agent needs you for another reason', () => {
+    const now = 1_000_000;
+    const own = (id: string, agentId: string, requestedAtMs: number): ApprovalModel => ({ ...approval(id, agentId), requestedAtMs });
+    // m/a's needs-you state began later than its first request (another request came and went); m/b is not in needs-you at all.
+    const seeded = seedChanges(officeSnapshot([agent('m/a', 'needs-you', now - 60_000), agent('m/b', 'working', now - 1_000)], [],
+      [own('m/one', 'm/a', now - 4 * 60_000), own('m/two', 'm/b', now - 2 * 60_000)]), now);
+    expect(seeded.find((change) => change.key === 'approval:m/one')?.atMs).toBe(now - 4 * 60_000);
+    const two = seeded.find((change) => change.key === 'approval:m/two');
+    expect([two?.atMs, two?.undated]).toEqual([now - 2 * 60_000, undefined]);
+  });
+
   it('keeps one state row per agent, and none for a needs-you state its request already says', () => {
     const flips = [
       { key: 'state:m/a:working:1', kind: 'state' as const, atMs: 1, agentId: 'm/a', state: 'working' as const },

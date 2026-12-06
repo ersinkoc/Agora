@@ -878,6 +878,84 @@ mod snapshot_budget_tests {
         );
     }
 
+    /// The Office state-time supplement: an agent's state time (62) and a request's time (10) are in every snapshot that holds the
+    /// agent or the request, so a window that reloads still says how long each has waited.
+    #[test]
+    fn the_state_and_request_times_are_in_every_snapshot_that_holds_them() {
+        let mut view = View::default();
+        let at = |view: &mut View, pos: u64, at_ms: u64, body: Body| {
+            view.apply_at(
+                pos,
+                &v1::Event {
+                    producer_id: "n1".into(),
+                    at_ms,
+                    body: Some(body),
+                    ..Default::default()
+                },
+            );
+        };
+        at(
+            &mut view,
+            1,
+            1_000,
+            Body::AgentStarted(v1::AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "a1".into(),
+                project_id: "p".into(),
+                ..Default::default()
+            }),
+        );
+        at(
+            &mut view,
+            2,
+            2_000,
+            Body::AgentStateChanged(v1::AgentStateChanged {
+                agent_id: "a1".into(),
+                state: v1::AgentState::Blocked as i32,
+                reported: true,
+            }),
+        );
+        at(
+            &mut view,
+            3,
+            2_500,
+            Body::ApprovalRequested(v1::ApprovalRequested {
+                approval_id: "r1".into(),
+                agent_id: "a1".into(),
+                action: "run".into(),
+                ..Default::default()
+            }),
+        );
+        let times = |snap: &v1::Snapshot| {
+            (
+                snap.agents
+                    .iter()
+                    .find(|a| a.agent_id.ends_with("a1"))
+                    .map(|a| a.state_since_ms),
+                snap.approvals
+                    .iter()
+                    .find(|r| r.approval_id.ends_with("r1"))
+                    .map(|r| r.requested_at_ms),
+            )
+        };
+        let both = (Some(2_000), Some(2_500));
+        assert_eq!(times(&snapshot_of(&view, SNAPSHOT_POS)), both);
+        assert_eq!(
+            times(&snapshot_for_client(&view, SNAPSHOT_POS, false)),
+            both
+        );
+        let member = Scope::from_view(["n1/p".into()].into(), &view);
+        assert_eq!(
+            times(&snapshot_of(&member.filter_view(&view), SNAPSHOT_POS)),
+            both
+        );
+        let other = Scope::from_view(["n1/q".into()].into(), &view);
+        assert_eq!(
+            times(&snapshot_of(&other.filter_view(&view), SNAPSHOT_POS)),
+            (None, None)
+        );
+    }
+
     /// ADR-0155 (slice 1 supplement, fields 40 and 61): an agent's first run, as its node's ledger proves it, is in the unscoped owner's
     /// snapshot only (the identity the owner names in a team command); a viewer's and a member's or scoped window's get it empty, a
     /// value that is not 16 bytes is not kept, and a restart's `AgentStarted` carrying the same first run keeps it.

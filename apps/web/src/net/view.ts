@@ -122,6 +122,9 @@ export interface WorktreeV { checkoutId: string; path: string; branch: string; f
 export interface AgentV {
   nodeId: string; worktreeId: string; kind: string; state: number; reported: boolean; running: boolean;
   sinceMs: number;
+  // The state and its time before its machine said this same process again (which starts it at idle): the state it reports back keeps
+  // that time, as the hub's snapshot does. Gone with the next state report.
+  resumed?: { state: number; sinceMs: number };
   tokens: number; // input + output so far
   runId?: Uint8Array; // Node-authored identity of the live run, when known.
   startedMs?: number; // when this window saw it start (not known for agents that were already running)
@@ -224,7 +227,7 @@ function addUsage(a: AgentV, u: Record<string, any>): void {
 export interface CheckoutV { nodeId: string; projectId: string; path: string }
 // ADR-0101: `scopes`, `alwaysLabel` and `alwaysOptionId` as the machine announced them (after its policy).
 // ADR-0028 Amendment A: `signedDetail`, the machine verifies a single decision over `agora-approval-v2` (the action and the detail's hash).
-export interface ApprovalV { agentId: string; action: string; detail: string; expiresAtMs: number; scopes?: number[]; alwaysLabel?: string; alwaysOptionId?: string; signedDetail?: boolean }
+export interface ApprovalV { agentId: string; action: string; detail: string; expiresAtMs: number; scopes?: number[]; alwaysLabel?: string; alwaysOptionId?: string; signedDetail?: boolean; requestedAtMs?: number }
 
 // ADR-0101: the always fields of a request as they came (nothing trimmed: an always answer is signed over them exactly).
 const alwaysFields = (p: { scopes?: readonly (number | null)[] | null; alwaysLabel?: string | null; alwaysOptionId?: string | null }): Pick<ApprovalV, 'scopes' | 'alwaysLabel' | 'alwaysOptionId'> =>
@@ -440,11 +443,11 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const a of s.agents ?? []) {
     v.agents.set(a.agentId ?? '', {
       nodeId: a.nodeId ?? '', worktreeId: a.worktreeId ?? '', kind: a.kind ?? '', state: a.state ?? 0,
-      reported: !!a.reported, running: !!a.running, sinceMs: 0,
+      reported: !!a.reported, running: !!a.running, sinceMs: Math.min(num(a.stateSinceMs), Date.now()),
       ...(a.running && a.runId?.length === 16 ? { runId: a.runId } : {}),
       tokens: num(a.inputTokens) + num(a.outputTokens),
       parentId: a.parentAgentId || remoteParent(a.parentNodeId, a.parentNodeAgentId),
-      ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) } : {}),
+      ...(a.interrupted ? { interrupted: { resumable: !!a.resumable, atMs: num(a.interruptedAtMs), folder: a.folder ?? '', stillRunning: !!a.stillRunning }, sinceMs: num(a.interruptedAtMs) || Math.min(num(a.stateSinceMs), Date.now()) } : {}),
       skipsPermissions: !!a.skipsPermissions,
       ...confinementFields(a.confinement, a.confinementOnRestart),
       ...accountField(a.accountId),
@@ -494,6 +497,7 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
   for (const p of s.approvals ?? []) {
     v.approvals.set(p.approvalId ?? '', {
       agentId: p.agentId ?? '', action: p.action ?? '', detail: p.detail ?? '', expiresAtMs: num(p.expiresAtMs), ...alwaysFields(p), ...(p.signedDetail ? { signedDetail: true } : {}),
+      ...(num(p.requestedAtMs) ? { requestedAtMs: Math.min(num(p.requestedAtMs), Date.now()) } : {}),
     });
   }
   for (const row of s.taskHandoffDeliveries ?? []) recordHandoff(v, row);
@@ -778,7 +782,10 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
         : undefined;
       v.agents.set(q(b.agentId), {
         nodeId: b.nodeId ?? '', worktreeId: q(b.worktreeId), kind: b.kind ?? '', state: 3 /* idle */,
-        reported: false, running: true, sinceMs: at, tokens: kept ? kept.tokens : 0, startedMs: kept ? kept.startedMs : at,
+        reported: false, running: true, tokens: kept ? kept.tokens : 0, startedMs: kept ? kept.startedMs : at,
+        // The same process said again: an idle one keeps its time; any other state keeps it for the report that says it back.
+        ...(kept?.running && kept.sinceMs && kept.state === 3 ? { sinceMs: kept.sinceMs } : { sinceMs: at }),
+        ...(kept?.running && kept.sinceMs && kept.state !== 3 ? { resumed: { state: kept.state, sinceMs: kept.sinceMs } } : {}),
         runId: b.runId?.length === 16 ? b.runId : kept?.runId,
         parentId: b.parentAgentId ? q(b.parentAgentId) : remoteParent(b.parentNodeId, b.parentNodeAgentId),
         skipsPermissions: !!b.skipsPermissions,
@@ -809,9 +816,15 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'agentStateChanged': {
       const a = v.agents.get(q(e.agentStateChanged.agentId));
       if (a) {
-        a.state = e.agentStateChanged.state ?? 0;
+        const state = e.agentStateChanged.state ?? 0;
+        // The time the agent entered its state, as the hub's snapshot keeps it: a report that repeats the state, or only says
+        // who reported it, keeps the time (a window that does not know it yet takes this one); the state its process had before its
+        // machine said it again keeps the time it had.
+        if (a.resumed && a.resumed.state === state) a.sinceMs = a.resumed.sinceMs;
+        else if (state !== a.state || !a.sinceMs) a.sinceMs = at;
+        a.resumed = undefined;
+        a.state = state;
         a.reported = !!e.agentStateChanged.reported;
-        a.sinceMs = at;
       }
       break;
     }
@@ -919,6 +932,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       a.runsInside = undefined; // ADR-0094: the same
       a.unread = undefined; // ADR-0147 Amendment A: the hub clears it too
       a.sinceMs = num(b.interruptedAtMs) || at;
+      a.resumed = undefined;
       a.interrupted = { resumable: !!b.resumable, atMs: num(b.interruptedAtMs), folder: b.folder ?? '', stillRunning: !!b.stillRunning };
       if (a.session) a.session = { ...a.session, config: undefined, commands: undefined }; // F1421: ended, as the hub drops them
       v.agents.set(key, a);
@@ -929,7 +943,10 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       dropSkipCards(v, q(e.agentExited.agentId));
       const a = v.agents.get(q(e.agentExited.agentId));
       if (a) {
-        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.sinceMs = at; a.exitCode = e.agentExited.exitCode ?? 0;
+        // Office state time: an end said twice (an agent already done) keeps the first end's time, as the hub's projection does.
+        if (a.state !== 4 || !a.sinceMs) a.sinceMs = at;
+        a.resumed = undefined;
+        a.running = false; a.runId = undefined; a.state = 4 /* done */; a.exitCode = e.agentExited.exitCode ?? 0;
         // ADR-0101: an always answer lives in the agent's process.
         a.alwaysAllowed = undefined;
         a.runsInside = undefined; // ADR-0094: and so does the program run inside it
@@ -967,7 +984,7 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
     case 'approvalRequested': {
       const b = e.approvalRequested;
       if (v.resolved?.get(producer)?.has(b.approvalId ?? '')) break;
-      v.approvals.set(q(b.approvalId), { agentId: q(b.agentId), action: b.action ?? '', detail: b.detail ?? '', expiresAtMs: num(b.expiresAtMs), ...alwaysFields(b), ...(b.signedDetail ? { signedDetail: true } : {}) });
+      v.approvals.set(q(b.approvalId), { agentId: q(b.agentId), action: b.action ?? '', detail: b.detail ?? '', expiresAtMs: num(b.expiresAtMs), ...alwaysFields(b), ...(b.signedDetail ? { signedDetail: true } : {}), ...(at ? { requestedAtMs: at } : {}) });
       break;
     }
     case 'approvalResolved': {
@@ -1245,6 +1262,7 @@ export interface ApprovalModel {
   skipUnknown?: boolean; // the action is that kind but the card is not the shape this window expects: nothing is signed
   always?: AlwaysOffer; // ADR-0101: the request offers an answer the agent remembers (and maybe only that)
   signedDetail?: boolean; // ADR-0028 Amendment A: a single decision is signed over `agora-approval-v2` (the action and the detail as shown)
+  requestedAtMs?: number; // when the agent asked (the request event's time, the machine's clock, never after this window's now on a snapshot); none when unknown
 }
 
 // An agent's request to start another (ADR-0057), read from the approval's detail. Every field is the asking agent's text: shown, never
@@ -1323,6 +1341,7 @@ export function approvalList(v: View): ApprovalModel[] {
         ...(a.scopes ? (() => { const o = alwaysOffer(a.action, a.scopes, a.alwaysLabel ?? '', a.alwaysOptionId ?? ''); return o ? { always: o } : {}; })() : {}),
         ...skipFields(skipOf(a.action, a.detail, at < 0 ? '' : id.slice(0, at), a.agentId)),
         ...(a.signedDetail ? { signedDetail: true } : {}),
+        ...(a.requestedAtMs ? { requestedAtMs: a.requestedAtMs } : {}),
       };
     })
     .sort((a, b) => a.expiresAtMs - b.expiresAtMs);

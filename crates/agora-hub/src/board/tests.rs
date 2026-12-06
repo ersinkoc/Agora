@@ -500,6 +500,8 @@ mod board_tests {
                     unread_messages: 0,
                     unread_since_ms: 0,
                     first_run: None,
+                    state_since_ms: 0,
+                    resumed: None,
                 },
             );
         }

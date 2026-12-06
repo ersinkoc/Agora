@@ -27,7 +27,7 @@ export interface OfficeChange {
 
 interface AgentEntry { state: UiState; since?: number }
 interface TaskEntry { status: BoardTaskModel['status']; title: string; ownerId?: string; atMs?: number }
-interface ApprovalEntry { agentId: string; action: string }
+interface ApprovalEntry { agentId: string; action: string; requestedAtMs?: number }
 
 export interface OfficeSnapshot {
   agents: Map<string, AgentEntry>;
@@ -53,7 +53,9 @@ export function officeSnapshot(
       });
     }
   }
-  const pending = new Map(approvals.map((approval) => [approval.id, { agentId: approval.agentId, action: approval.action }] as const));
+  const pending = new Map(approvals.map((approval) => [approval.id, {
+    agentId: approval.agentId, action: approval.action, ...(approval.requestedAtMs ? { requestedAtMs: approval.requestedAtMs } : {}),
+  }] as const));
   return { agents, tasks, approvals: pending };
 }
 
@@ -72,9 +74,10 @@ function fold(changes: readonly OfficeChange[]): OfficeChange[] {
 
 const newest = (changes: readonly OfficeChange[], limit: number): OfficeChange[] => fold(changes).slice(0, Math.max(0, limit));
 
-/** When a request's agent began to need you, if the snapshot knows it. */
-function askedAt(snapshot: OfficeSnapshot, agentId: string): number | undefined {
-  const agent = snapshot.agents.get(agentId);
+/** When a request was asked: its own time when the window knows it, else when its agent began to need you, if the snapshot knows it. */
+function askedAt(snapshot: OfficeSnapshot, approval: ApprovalEntry): number | undefined {
+  if (approval.requestedAtMs) return approval.requestedAtMs;
+  const agent = snapshot.agents.get(approval.agentId);
   return agent?.state === 'needs-you' && agent.since ? agent.since : undefined;
 }
 
@@ -93,7 +96,7 @@ export function seedChanges(snapshot: OfficeSnapshot, now: number, windowMs = CH
     }
   }
   for (const [id, approval] of snapshot.approvals) {
-    const at = askedAt(snapshot, approval.agentId);
+    const at = askedAt(snapshot, approval);
     const atMs = at !== undefined && at <= now ? at : 0;
     out.push({ key: `approval:${id}`, kind: 'approval', atMs, ...(atMs ? {} : { undated: true }), agentId: approval.agentId, action: approval.action });
   }
@@ -118,7 +121,7 @@ export function diffChanges(previous: OfficeSnapshot, next: OfficeSnapshot, atMs
   }
   for (const [id, approval] of next.approvals) {
     if (!previous.approvals.has(id)) {
-      out.push({ key: `approval:${id}`, kind: 'approval', atMs: Math.min(askedAt(next, approval.agentId) ?? atMs, atMs), agentId: approval.agentId,
+      out.push({ key: `approval:${id}`, kind: 'approval', atMs: Math.min(askedAt(next, approval) ?? atMs, atMs), agentId: approval.agentId,
         action: approval.action });
     }
   }

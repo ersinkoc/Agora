@@ -275,6 +275,24 @@ pub struct AgentView {
     /// before), the identity a team names. Shown only to the unscoped owner's window: in its snapshot (`AgentSnapshot.first_run_id`,
     /// 61) and in the `AgentStarted` events it gets (t-2980).
     pub(crate) first_run: Option<[u8; 16]>,
+    /// The Office state-time supplement (`AgentSnapshot.state_since_ms`, 62): `Event.at_ms` (the producer's clock) of the event that
+    /// put the agent in its current `state`. Set by its `AgentStarted`; moved only by a change of state ([`AgentView::set_state`]), so
+    /// an `AgentStateChanged` that repeats the state or only flips `reported` keeps it.
+    pub state_since_ms: u64,
+    /// The state and its time before a node re-stated this same run (a resync's or a restart's `AgentStarted`, which starts every
+    /// agent at idle): the state the node then reports back keeps the time it had. Cleared by the next state event.
+    pub(crate) resumed: Option<(AgentState, u64)>,
+}
+
+impl AgentView {
+    /// The state-time rule: a new state takes the event's time, the same state keeps the time it has.
+    pub(crate) fn set_state(&mut self, state: AgentState, at_ms: u64) {
+        self.resumed = None;
+        if self.state != state {
+            self.state = state;
+            self.state_since_ms = at_ms;
+        }
+    }
 }
 
 /// ADR-0094: a kind id the hub keeps from `AgentRunsInside`: a manifest's id, at most 64 lowercase letters, digits, `-`, `_` or `.`.
@@ -1253,7 +1271,7 @@ impl View {
                         a.run_since = pos;
                     }
                     a.running = false;
-                    a.state = AgentState::Done;
+                    a.set_state(AgentState::Done, ev.at_ms);
                     // ADR-0101: an always answer lives in the agent's process.
                     a.always_allowed.clear();
                     // ADR-0094: the node looks again at what runs inside a terminal it took up.
@@ -1466,9 +1484,17 @@ impl View {
                         .filter(|a| a.node_id == producer && a.project_id == e.project_id && a.running)
                         .and_then(|a| a.run_id)
                 });
-                let run_since = self.agents.get(&q(&e.agent_id)).filter(|a| {
+                let continuing = self.agents.get(&q(&e.agent_id)).filter(|a| {
                     run_id.is_some() && a.run_id == run_id && a.project_id == e.project_id
-                }).map_or(pos, |a| a.run_since);
+                });
+                let run_since = continuing.map_or(pos, |a| a.run_since);
+                // The same run said again starts at idle like any start; an idle one keeps its time, and any other state keeps it for
+                // the node's next report of that state.
+                let (state_since_ms, resumed) = match continuing.map(|a| (a.state, a.state_since_ms)) {
+                    Some((AgentState::Idle, since)) => (since, None),
+                    Some(before) => (ev.at_ms, Some(before)),
+                    None => (ev.at_ms, None),
+                };
                 self.agents.insert(
                     q(&e.agent_id),
                     AgentView {
@@ -1529,6 +1555,8 @@ impl View {
                         unread_messages: 0,
                         unread_since_ms: 0,
                         first_run: e.first_run_id.as_slice().try_into().ok(),
+                        state_since_ms,
+                        resumed,
                     },
                 );
             }
@@ -1577,6 +1605,8 @@ impl View {
                         unread_messages: 0,
                         unread_since_ms: 0,
                         first_run: None,
+                        state_since_ms: ev.at_ms,
+                        resumed: None,
                     });
                 a.running = false;
                 a.awaiting_restart_start = false;
@@ -1587,7 +1617,7 @@ impl View {
                 a.unread_since_ms = 0;
                 a.session.config = None;
                 a.session.commands = None;
-                a.state = AgentState::Done;
+                a.set_state(AgentState::Done, ev.at_ms);
                 a.interrupted = Some(InterruptedView {
                     resumable: e.resumable,
                     at_ms: e.interrupted_at_ms,
@@ -1602,7 +1632,15 @@ impl View {
             }
             Body::AgentStateChanged(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
-                    a.state = AgentState::try_from(e.state).unwrap_or(AgentState::Unspecified);
+                    let state = AgentState::try_from(e.state).unwrap_or(AgentState::Unspecified);
+                    match a.resumed.take() {
+                        // The node reports back the state its run had before it was said again: the time it had stays.
+                        Some((before, since)) if before == state => {
+                            a.state = state;
+                            a.state_since_ms = since;
+                        }
+                        _ => a.set_state(state, ev.at_ms),
+                    }
                     a.reported = e.reported;
                 }
             }
@@ -1730,7 +1768,7 @@ impl View {
                     a.exit_code = Some(e.exit_code);
                     a.awaiting_restart_start = false;
                     a.run_since = pos;
-                    a.state = AgentState::Done;
+                    a.set_state(AgentState::Done, ev.at_ms);
                     a.always_allowed.clear();
                     a.runs_inside.clear();
                     a.unread_messages = 0;
@@ -4171,6 +4209,107 @@ mod tests {
             }),
         ));
         assert_eq!(shown(&v), (0, 0));
+    }
+
+    /// The Office state-time supplement (`AgentSnapshot.state_since_ms`): the time of the event that put the agent in its state. Its
+    /// start sets it; a repeated state or a flip of `reported` keeps it; a change of state, its end, its node's start and its
+    /// interruption move it, each only when the state changes.
+    #[test]
+    fn an_agents_state_time_moves_only_when_its_state_does() {
+        let since = |v: &View| v.agents.get("n1/a").map(|a| (a.state, a.state_since_ms));
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, started("a")));
+        assert_eq!(since(&v), Some((AgentState::Idle, 10)));
+        // The same state again, or only who reported it: the time stays.
+        v.apply(&ev("n1", 2, state("a", AgentState::Idle, false)));
+        v.apply(&ev("n1", 3, state("a", AgentState::Idle, true)));
+        assert_eq!(since(&v), Some((AgentState::Idle, 10)));
+        v.apply(&ev("n1", 4, state("a", AgentState::Blocked, true)));
+        v.apply(&ev("n1", 5, state("a", AgentState::Blocked, false)));
+        assert_eq!(since(&v), Some((AgentState::Blocked, 40)));
+        // Another node cannot move it.
+        v.apply(&ev("n2", 6, state("a", AgentState::Working, false)));
+        assert_eq!(since(&v), Some((AgentState::Blocked, 40)));
+        v.apply(&ev(
+            "n1",
+            7,
+            Body::AgentExited(AgentExited {
+                agent_id: "a".into(),
+                exit_code: 0,
+            }),
+        ));
+        assert_eq!(since(&v), Some((AgentState::Done, 70)));
+        // A new run starts the time again; its node's start ends it.
+        v.apply(&ev("n1", 8, started("a")));
+        v.apply(&ev("n1", 9, state("a", AgentState::Working, false)));
+        assert_eq!(since(&v), Some((AgentState::Working, 90)));
+        v.apply(&ev("n1", 10, node_online("n1")));
+        assert_eq!(since(&v), Some((AgentState::Done, 100)));
+        // An interruption of an agent already done keeps the time; one the hub never saw is dated by its event.
+        v.apply(&ev(
+            "n1",
+            11,
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "a".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(since(&v), Some((AgentState::Done, 100)));
+        v.apply(&ev(
+            "n1",
+            12,
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "b".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(v.agents.get("n1/b").map(|a| a.state_since_ms), Some(120));
+        // A running agent's interruption moves it to done at the event's time.
+        v.apply(&ev("n1", 13, started("a")));
+        v.apply(&ev(
+            "n1",
+            14,
+            Body::AgentInterrupted(AgentInterrupted {
+                agent_id: "a".into(),
+                ..Default::default()
+            }),
+        ));
+        assert_eq!(since(&v), Some((AgentState::Done, 140)));
+    }
+
+    /// The state time across a node's resync: the node says the same run again (`AgentStarted` with its run id), which starts it at
+    /// idle, then reports its state. The state it had keeps its time; an idle one keeps it at once; a new run starts again.
+    #[test]
+    fn a_resync_of_the_same_run_keeps_the_state_time() {
+        let run = |id: &str, byte: u8| {
+            let Body::AgentStarted(mut s) = started(id) else {
+                unreachable!("started() builds an AgentStarted")
+            };
+            s.run_id = vec![byte; 16];
+            Body::AgentStarted(s)
+        };
+        let since = |v: &View, id: &str| v.agents.get(id).map(|a| (a.state, a.state_since_ms));
+        let mut v = View::default();
+        v.apply(&ev("n1", 1, run("a", 7)));
+        v.apply(&ev("n1", 2, state("a", AgentState::Blocked, true)));
+        v.apply(&ev("n1", 3, run("b", 8)));
+        assert_eq!(since(&v, "n1/a"), Some((AgentState::Blocked, 20)));
+        // The resync: both runs said again, then a's state reported back.
+        v.apply(&ev("n1", 5, run("a", 7)));
+        v.apply(&ev("n1", 6, run("b", 8)));
+        assert_eq!(since(&v, "n1/b"), Some((AgentState::Idle, 30)));
+        v.apply(&ev("n1", 7, state("a", AgentState::Blocked, true)));
+        assert_eq!(since(&v, "n1/a"), Some((AgentState::Blocked, 20)));
+        // Only the next report restores it: a later change is a change.
+        v.apply(&ev("n1", 8, state("a", AgentState::Working, true)));
+        assert_eq!(since(&v, "n1/a"), Some((AgentState::Working, 80)));
+        // Said again in another state than it reports back: the report is a change at its own time.
+        v.apply(&ev("n1", 9, run("a", 7)));
+        v.apply(&ev("n1", 10, state("a", AgentState::Blocked, true)));
+        assert_eq!(since(&v, "n1/a"), Some((AgentState::Blocked, 100)));
+        // A new run starts again.
+        v.apply(&ev("n1", 11, run("b", 9)));
+        assert_eq!(since(&v, "n1/b"), Some((AgentState::Idle, 110)));
     }
 
     /// ADR-0101: an agent's always answers, from `AgentAlwaysAllowed` (a repeat of one changes nothing, at most 16, newest kept),

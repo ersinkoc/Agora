@@ -2816,6 +2816,21 @@ from senders that window cannot see, never who sent them or what they say. Both 
 node never sends the event, and none is sent on a link that did not agree. Events buffered while the machine is offline go to the next
 hub it reaches as they are; an older hub there decodes the unknown arm as an event with no body and ignores it.
 
+### How long an agent and a request have waited (Office state-time supplement)
+
+`AgentSnapshot.state_since_ms` (62) is `Event.at_ms` (the producer's clock) of the event that put the agent in its current `state`:
+its `AgentStarted`, an `AgentStateChanged` that changes the state, its `AgentExited`, its `AgentInterrupted` and its node's
+`NodeOnline` (which end it). An `AgentStateChanged` that repeats the state or only flips `reported` keeps the time, and so does an end
+of an agent already done. A node that says an agent's run again (`AgentStarted` with `same_process`, after the node restarts or
+resyncs) does not re-date it: an idle agent keeps its time, and an agent in another state keeps its time if the next
+`AgentStateChanged` reports that same state back. An interrupted agent is dated by its `interrupted_at_ms` in the window when it has
+one. `ApprovalSnapshot.requested_at_ms` (10) is the `ApprovalRequested` event's `at_ms`, as the hub keeps it.
+Both are scoped exactly as the agent and the request are; 0 means unknown (a hub that does not fill them). A window seeds an agent's
+time in its state and a request's time from them, never later than its own clock, and from then on follows the events by the same
+rule: the Office's "Waiting 3 min", the desk tags' time and the dated rows of its change feed survive a reload. Neither needs a
+capability: an older window reads neither field, an older hub sends 0. Fixtures: `schema/fixtures/state-time/`
+(`crates/agora-protocol/tests/state_time.rs`); the published snapshot fixtures read 0.
+
 ### Project GitHub tracking (ADR-0141)
 
 `GitHubStateReported` is a node fact scoped to a project of that node. Each list has at most

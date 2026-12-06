@@ -323,8 +323,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
   const agentAsks = agent && building?.online && agent.state === 'needs-you' ? asking.get(agent.id) : undefined;
   const agentNow = agent && building?.online && !agentAsks ? doingNow(agent, 160) : undefined;
   const stalledFor = agent && building?.online && stalled(agent, true) ? sinceLine(agent) : undefined;
-  // Since when its requests have waited: the agent's needs-you state began with the first of them.
-  const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(tile.since, now) : undefined;
+  // Since when its requests have waited: the first one's own time when the window knows it, else when the agent's needs-you state began.
+  const firstAsked = agentAsks?.reduce<number | undefined>((first, ask) => (ask.requestedAtMs && (!first || ask.requestedAtMs < first) ? ask.requestedAtMs : first), undefined);
+  const waited = agentAsks && tile?.state === 'needs-you' ? askWaited(firstAsked ?? tile.since, now) : undefined;
   // t-3326 (gap 18): the Team chat messages it has not read yet.
   const agentUnread = agent && building ? officeUnread(tile, building.online) : 0;
   // The request open under its Campus row (t-2950).
