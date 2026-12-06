@@ -9,8 +9,11 @@
 //! `[[anchor]]` and `[[rules]]` are replaced, only when the entry is newer than the built-in manifest and this engine reads it, and the
 //! result is checked as any manifest is. Everything else (what starts a program, writes a file or types into a terminal) stays the
 //! built-in manifest's.
+//!
+//! The release side (S3): [`assemble_rules_list`] makes the payload from the shipped manifests, and [`apply_for_replay`] lays an entry
+//! over its own release's manifest so the release can replay every shipped fixture against the list before it signs it.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use agora_protocol::release::{newer_dotted, RULES_LIST_NAMESPACE};
 use agora_protocol::sshsig::{self, PublicKey};
@@ -61,7 +64,7 @@ impl ListError {
 }
 
 /// One kind's rule sections: `rules_toml` holds `[detection]`, `[[anchor]]` and `[[rules]]` as a manifest writes them.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RulesEntry {
     pub kind: String,
@@ -233,4 +236,120 @@ pub fn apply(base_text: &str, entry: &RulesEntry) -> Result<Manifest, EntryError
     let text = toml::to_string(&table)
         .map_err(|e| EntryError::Invalid(ManifestError::Parse(e.to_string())))?;
     Manifest::parse(&text).map_err(EntryError::Invalid)
+}
+
+/// ADR-0117 Amendment A (step 6, S3): the release step's fixture replay. [`apply`] over `base_text` with its `version` taken as `0`,
+/// so an entry of the same release (the same version as the built-in manifest, which [`apply`] calls not newer) is laid over it and
+/// checked. Only for the release's replay and its tests: a node applies a list with [`apply`] alone.
+pub fn apply_for_replay(base_text: &str, entry: &RulesEntry) -> Result<Manifest, EntryError> {
+    let mut table: toml::Table = base_text
+        .parse()
+        .map_err(|e: toml::de::Error| EntryError::Invalid(ManifestError::Parse(e.to_string())))?;
+    table.insert("version".into(), toml::Value::String("0".into()));
+    let text = toml::to_string(&table)
+        .map_err(|e| EntryError::Invalid(ManifestError::Parse(e.to_string())))?;
+    apply(&text, entry)
+}
+
+/// Why the release step makes no list. Nothing is written then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssembleError {
+    /// Manifest number `at` (counted from 0) is not a valid manifest.
+    Manifest { at: usize, error: ManifestError },
+    /// Two manifests are of this kind.
+    DuplicateKind(String),
+    /// This kind's rule sections, laid over its own manifest, do not give back its rules.
+    RoundTrip {
+        kind: String,
+        error: Option<EntryError>,
+    },
+    /// More than [`MAX_KINDS`] kinds, or a payload larger than [`MAX_RULES_LIST_BYTES`].
+    TooLarge,
+    /// The payload would not open as a list: a kind's name or version is not one.
+    Malformed,
+}
+
+#[derive(Serialize)]
+struct Payload<'a> {
+    version: u64,
+    expires_ms: u64,
+    kinds: &'a [RulesEntry],
+}
+
+/// ADR-0117 Amendment A (step 6, S3): the detection-rule list's payload from the release's shipped manifests, ready for the release
+/// step to sign under [`RULES_LIST_NAMESPACE`]. One entry per manifest that has rule sections (`[detection]`, `[[anchor]]`,
+/// `[[rules]]`, all it has of them), with the manifest's `version` and `min_engine`, kinds sorted. `version` is the release's
+/// `published_ms`. The same manifests give the same bytes on every run.
+///
+/// Every entry, laid over its own manifest ([`apply_for_replay`]), must give back exactly that manifest's rules, detection and anchors,
+/// and the payload must open as a list ([`verify_rules_list`]'s shape and size), or nothing is made. Whether the shipped fixtures still
+/// read as they expect with the list's rules is the release's replay (`crates/agora-adapters/tests/shipped_manifests.rs`).
+pub fn assemble_rules_list(
+    version: u64,
+    expires_ms: u64,
+    manifests: &[&str],
+) -> Result<String, AssembleError> {
+    let mut kinds: Vec<RulesEntry> = Vec::new();
+    for (at, text) in manifests.iter().enumerate() {
+        let manifest =
+            Manifest::parse(text).map_err(|error| AssembleError::Manifest { at, error })?;
+        let table: toml::Table =
+            text.parse()
+                .map_err(|e: toml::de::Error| AssembleError::Manifest {
+                    at,
+                    error: ManifestError::Parse(e.to_string()),
+                })?;
+        let mut sections = toml::Table::new();
+        for section in RULE_SECTIONS {
+            if let Some(v) = table.get(section) {
+                sections.insert(section.into(), v.clone());
+            }
+        }
+        if sections.is_empty() {
+            continue;
+        }
+        if kinds.iter().any(|k| k.kind == manifest.kind) {
+            return Err(AssembleError::DuplicateKind(manifest.kind));
+        }
+        let round_trip = |error| AssembleError::RoundTrip {
+            kind: manifest.kind.clone(),
+            error,
+        };
+        let entry = RulesEntry {
+            kind: manifest.kind.clone(),
+            manifest_version: manifest.version.clone(),
+            min_engine: manifest.min_engine,
+            rules_toml: toml::to_string(&sections).map_err(|_| round_trip(None))?,
+        };
+        let laid = apply_for_replay(text, &entry).map_err(|e| round_trip(Some(e)))?;
+        if laid.rules != manifest.rules
+            || laid.detection != manifest.detection
+            || laid.anchor != manifest.anchor
+            || laid.version != manifest.version
+        {
+            return Err(round_trip(None));
+        }
+        kinds.push(entry);
+    }
+    kinds.sort_by(|a, b| a.kind.cmp(&b.kind));
+    if kinds.len() > MAX_KINDS {
+        return Err(AssembleError::TooLarge);
+    }
+    if kinds
+        .iter()
+        .any(|e| !valid_name(&e.kind) || !dotted(&e.manifest_version))
+    {
+        return Err(AssembleError::Malformed);
+    }
+    let mut out = serde_json::to_string_pretty(&Payload {
+        version,
+        expires_ms,
+        kinds: &kinds,
+    })
+    .map_err(|_| AssembleError::Malformed)?;
+    out.push('\n');
+    if out.len() > MAX_RULES_LIST_BYTES {
+        return Err(AssembleError::TooLarge);
+    }
+    Ok(out)
 }

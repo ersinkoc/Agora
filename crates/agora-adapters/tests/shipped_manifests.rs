@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use agora_adapters::rules_update::{apply_for_replay, assemble_rules_list, RulesEntry};
 use agora_adapters::{Detector, Manifest, RuleOutcome};
 use agora_vt::{AlacrittyTerminal, Size, Terminal};
 
@@ -52,153 +53,212 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
         let manifest = Manifest::parse(&std::fs::read_to_string(&path).unwrap())
             .unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
         let kind = path.file_stem().unwrap().to_string_lossy().into_owned();
-        // A kind the node drives without a terminal (an ACP agent, L2) has no screens to check, unless it reads its program's own
-        // screen when a person runs that program in a Shell (t-572: `opencode-acp`); then its captured screens are checked as any.
-        let dir = root().join("fixtures").join(&kind);
-        if manifest.driver(std::path::Path::new("agora")).is_some() && !dir.is_dir() {
-            assert!(
-                manifest.rules.is_empty(),
-                "{kind}: screen rules need captured screens"
-            );
-            kinds += 1;
-            continue;
-        }
-        let detector = Detector::new(&manifest);
-        let ready = Detector::ready(&manifest);
-        let typed = Detector::typed(&manifest);
-        // The node types a helper's first prompt only into a terminal kind it started; a Shell's program is the person's own.
-        let in_shell_only = manifest.driver(std::path::Path::new("agora")).is_some();
-        assert!(
-            in_shell_only || !manifest.ready.is_empty(),
-            "{kind} needs [[ready]] rules (ADR-0057)"
-        );
-        let mut screens = 0;
-        for f in std::fs::read_dir(&dir).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_none_or(|e| e != "screen") {
-                continue;
-            }
-            // A screen is replayed on the terminal size it was captured on: `<name>@<cols>x<rows>.screen`, or 120x40 without one.
-            let mut term = AlacrittyTerminal::new(screen_size(&f));
-            term.feed(&std::fs::read(&f).unwrap());
-            // `agora agent explain` decides exactly as detection does, and every rule it lists before the decision failed. A screen a
-            // hold rule stops at (ADR-0117) expects `hold <rule id>`.
-            let why = detector.explain(&term);
-            let got = match (detector.detect(&term), &why.held) {
-                (Some(d), _) => format!("{:?} {}", d.state, d.rule_id),
-                (None, Some(id)) => format!("hold {id}"),
-                (None, None) => "none".to_string(),
-            };
-            assert_eq!(why.decided, detector.detect(&term), "{}", f.display());
-            let first = why
-                .checks
-                .iter()
-                .position(|c| c.outcome == RuleOutcome::Matched);
-            assert_eq!(
-                first.map(|i| why.checks[i].id.clone()),
-                why.decided
-                    .as_ref()
-                    .map(|d| d.rule_id.clone())
-                    .or_else(|| why.held.clone()),
-                "{}",
-                f.display()
-            );
-            assert_eq!(why.checks.len(), manifest.rules.len(), "{}", f.display());
-            // ADR-0117 decision 5: file order breaks ties in priority, so two matching rules at the highest matching priority that say
-            // different states would be decided silently by their order in the file; no shipped screen may have that.
-            let matched: Vec<_> = why
-                .checks
-                .iter()
-                .filter(|c| c.outcome == RuleOutcome::Matched)
-                .collect();
-            if let Some(top) = matched.iter().map(|c| c.priority).max() {
-                let states: std::collections::BTreeSet<String> = matched
-                    .iter()
-                    .filter(|c| c.priority == top)
-                    .map(|c| format!("{:?}", c.state))
-                    .collect();
-                assert_eq!(
-                    states.len(),
-                    1,
-                    "{}: rules at priority {top} say {states:?}; file order would decide",
-                    f.display()
-                );
-            }
-            let want = std::fs::read_to_string(f.with_extension("expect"));
-            let screen = term.bottom_non_empty_lines(12).join("\n");
-            let want = want.unwrap_or_else(|_| {
-                panic!(
-                    "{} has no .expect; it shows:\n{screen}\nand detects: {got}",
-                    f.display()
-                )
-            });
-            assert_eq!(got, want.trim(), "{}\n{screen}", f.display());
-            // ADR-0057: a helper's first prompt is typed only into a screen the `[[ready]]` rules match. They must match the captured
-            // idle and answered screens (an empty input box) and nothing else: not a working screen, not a dialog, and not a menu whose
-            // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
-            let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-            // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
-            let empty_box = (name == "idle"
-                || name == "answered"
-                || name == "ready_shell"
-                || name == "ready_shell_manual"
-                || name == "ready_manual"
-                || name.starts_with("ready_framed@"))
-                && !in_shell_only;
-            let typed_text = match name.split('@').next() {
-                Some("typed") => Some("write the tests"),
-                Some("typed_manual") => Some(MANUAL_TEXT),
-                Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
-                    Some(MESH_NOTICE)
-                }
-                Some("typed_shell_manual" | "typed_wrapped") => Some(CURRENT_NOTICE),
-                Some("typed_pasted" | "typed_pasted_after_text") => Some(PASTED),
-                _ => None,
-            };
-            // t-3275: a box scrolled to its last rows matches its own typed rule here; whether it holds the text is read from the
-            // whole height (`claude_a_box_taller_than_the_read_is_read_whole_and_a_scrolled_one_only_by_its_exact_wrap`).
-            let scrolled = name.starts_with("scrolled_");
-            assert_eq!(
-                typed.detect(&term).is_some(),
-                typed_text.is_some() || scrolled,
-                "{}: typed rules\n{screen}",
-                f.display()
-            );
-            if let Some(text) = typed_text {
-                let pattern = manifest.input_box.as_deref().expect("input_box");
-                let captured = Detector::input_box(pattern, &term).expect("the input box");
-                if name.starts_with("typed_pasted") {
-                    // t-3219: the box shows the placeholder, not the text. It holds the text only alone, not after someone's own.
-                    assert_eq!(
-                        manifest.box_holds(&captured, PASTED),
-                        name == "typed_pasted",
-                        "{}: {captured}\n{screen}",
-                        f.display()
-                    );
-                } else if name.starts_with("typed_wrapped@") || name.starts_with("wrapped_framed@")
-                {
-                    assert_eq!(
-                        without_spacing(&captured),
-                        without_spacing(text),
-                        "{}\n{screen}",
-                        f.display()
-                    );
-                } else {
-                    assert_eq!(captured, text, "{}\n{screen}", f.display());
-                }
-            }
-            assert_eq!(
-                ready.detect(&term).is_some(),
-                empty_box,
-                "{}: ready rules\n{screen}",
-                f.display()
-            );
-            screens += 1;
-        }
-        assert!(screens >= 3, "{kind} needs captured screens");
+        check_screens(&kind, &manifest);
         kinds += 1;
     }
     assert!(kinds >= 1);
+}
+
+/// ADR-0117 Amendment A (step 6, S3): the release's fixture replay. The detection-rule list, laid over each built-in manifest
+/// (`apply_for_replay`, the node's own `apply` over the manifest of the list's release), reads every captured screen as the screen
+/// expects. The list is the one assembled from the shipped manifests, or in the release step the payload it is about to sign
+/// (`AGORA_RULES_LIST=<path>`, `scripts/build-rules-list.sh`). Every shipped manifest with rules has its entry and the list names no
+/// other kind, so no shipped kind goes unreplayed.
+#[test]
+fn the_detection_rule_list_replays_every_shipped_fixture() {
+    let mut shipped: Vec<(String, String)> = std::fs::read_dir(root())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "toml"))
+        .map(|p| {
+            (
+                p.file_stem().unwrap().to_string_lossy().into_owned(),
+                std::fs::read_to_string(&p).unwrap(),
+            )
+        })
+        .collect();
+    shipped.sort();
+    let payload = match std::env::var("AGORA_RULES_LIST") {
+        Ok(path) => std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}")),
+        Err(_) => {
+            let texts: Vec<&str> = shipped.iter().map(|(_, t)| t.as_str()).collect();
+            assemble_rules_list(1, 2, &texts).unwrap()
+        }
+    };
+    let list: serde_json::Value = serde_json::from_str(&payload).unwrap();
+    let entries: Vec<RulesEntry> = serde_json::from_value(list["kinds"].clone()).unwrap();
+    let mut replayed = 0;
+    for (kind, text) in &shipped {
+        let manifest = Manifest::parse(text).unwrap();
+        let has_rules = !manifest.rules.is_empty()
+            || manifest.detection.is_some()
+            || !manifest.anchor.is_empty();
+        let entry = entries.iter().find(|e| &e.kind == kind);
+        assert_eq!(
+            entry.is_some(),
+            has_rules,
+            "{kind}: an entry exactly when it has rules"
+        );
+        let Some(entry) = entry else {
+            continue;
+        };
+        let laid = apply_for_replay(text, entry).unwrap_or_else(|e| panic!("{kind}: {e:?}"));
+        check_screens(kind, &laid);
+        replayed += 1;
+    }
+    assert_eq!(
+        replayed,
+        entries.len(),
+        "the list names a kind that is not shipped"
+    );
+    assert!(replayed >= 1);
+}
+
+/// Checks `manifest`'s rules (the shipped manifest's own, or a rule list's laid over it) against the screens captured for `kind`.
+fn check_screens(kind: &str, manifest: &Manifest) {
+    // A kind the node drives without a terminal (an ACP agent, L2) has no screens to check, unless it reads its program's own
+    // screen when a person runs that program in a Shell (t-572: `opencode-acp`); then its captured screens are checked as any.
+    let dir = root().join("fixtures").join(kind);
+    if manifest.driver(std::path::Path::new("agora")).is_some() && !dir.is_dir() {
+        assert!(
+            manifest.rules.is_empty(),
+            "{kind}: screen rules need captured screens"
+        );
+        return;
+    }
+    let detector = Detector::new(manifest);
+    let ready = Detector::ready(manifest);
+    let typed = Detector::typed(manifest);
+    // The node types a helper's first prompt only into a terminal kind it started; a Shell's program is the person's own.
+    let in_shell_only = manifest.driver(std::path::Path::new("agora")).is_some();
+    assert!(
+        in_shell_only || !manifest.ready.is_empty(),
+        "{kind} needs [[ready]] rules (ADR-0057)"
+    );
+    let mut screens = 0;
+    for f in std::fs::read_dir(&dir).unwrap() {
+        let f = f.unwrap().path();
+        if f.extension().is_none_or(|e| e != "screen") {
+            continue;
+        }
+        // A screen is replayed on the terminal size it was captured on: `<name>@<cols>x<rows>.screen`, or 120x40 without one.
+        let mut term = AlacrittyTerminal::new(screen_size(&f));
+        term.feed(&std::fs::read(&f).unwrap());
+        // `agora agent explain` decides exactly as detection does, and every rule it lists before the decision failed. A screen a
+        // hold rule stops at (ADR-0117) expects `hold <rule id>`.
+        let why = detector.explain(&term);
+        let got = match (detector.detect(&term), &why.held) {
+            (Some(d), _) => format!("{:?} {}", d.state, d.rule_id),
+            (None, Some(id)) => format!("hold {id}"),
+            (None, None) => "none".to_string(),
+        };
+        assert_eq!(why.decided, detector.detect(&term), "{}", f.display());
+        let first = why
+            .checks
+            .iter()
+            .position(|c| c.outcome == RuleOutcome::Matched);
+        assert_eq!(
+            first.map(|i| why.checks[i].id.clone()),
+            why.decided
+                .as_ref()
+                .map(|d| d.rule_id.clone())
+                .or_else(|| why.held.clone()),
+            "{}",
+            f.display()
+        );
+        assert_eq!(why.checks.len(), manifest.rules.len(), "{}", f.display());
+        // ADR-0117 decision 5: file order breaks ties in priority, so two matching rules at the highest matching priority that say
+        // different states would be decided silently by their order in the file; no shipped screen may have that.
+        let matched: Vec<_> = why
+            .checks
+            .iter()
+            .filter(|c| c.outcome == RuleOutcome::Matched)
+            .collect();
+        if let Some(top) = matched.iter().map(|c| c.priority).max() {
+            let states: std::collections::BTreeSet<String> = matched
+                .iter()
+                .filter(|c| c.priority == top)
+                .map(|c| format!("{:?}", c.state))
+                .collect();
+            assert_eq!(
+                states.len(),
+                1,
+                "{}: rules at priority {top} say {states:?}; file order would decide",
+                f.display()
+            );
+        }
+        let want = std::fs::read_to_string(f.with_extension("expect"));
+        let screen = term.bottom_non_empty_lines(12).join("\n");
+        let want = want.unwrap_or_else(|_| {
+            panic!(
+                "{} has no .expect; it shows:\n{screen}\nand detects: {got}",
+                f.display()
+            )
+        });
+        assert_eq!(got, want.trim(), "{}\n{screen}", f.display());
+        // ADR-0057: a helper's first prompt is typed only into a screen the `[[ready]]` rules match. They must match the captured
+        // idle and answered screens (an empty input box) and nothing else: not a working screen, not a dialog, and not a menu whose
+        // selected row an `idle` rule also matches (`menu.screen`, written to show that difference).
+        let name = f.file_stem().unwrap().to_string_lossy().into_owned();
+        // A Shell-only kind has no `[[ready]]` rules (see above), so they match nothing there.
+        let empty_box = (name == "idle"
+            || name == "answered"
+            || name == "ready_shell"
+            || name == "ready_shell_manual"
+            || name == "ready_manual"
+            || name.starts_with("ready_framed@"))
+            && !in_shell_only;
+        let typed_text = match name.split('@').next() {
+            Some("typed") => Some("write the tests"),
+            Some("typed_manual") => Some(MANUAL_TEXT),
+            Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
+                Some(MESH_NOTICE)
+            }
+            Some("typed_shell_manual" | "typed_wrapped") => Some(CURRENT_NOTICE),
+            Some("typed_pasted" | "typed_pasted_after_text") => Some(PASTED),
+            _ => None,
+        };
+        // t-3275: a box scrolled to its last rows matches its own typed rule here; whether it holds the text is read from the
+        // whole height (`claude_a_box_taller_than_the_read_is_read_whole_and_a_scrolled_one_only_by_its_exact_wrap`).
+        let scrolled = name.starts_with("scrolled_");
+        assert_eq!(
+            typed.detect(&term).is_some(),
+            typed_text.is_some() || scrolled,
+            "{}: typed rules\n{screen}",
+            f.display()
+        );
+        if let Some(text) = typed_text {
+            let pattern = manifest.input_box.as_deref().expect("input_box");
+            let captured = Detector::input_box(pattern, &term).expect("the input box");
+            if name.starts_with("typed_pasted") {
+                // t-3219: the box shows the placeholder, not the text. It holds the text only alone, not after someone's own.
+                assert_eq!(
+                    manifest.box_holds(&captured, PASTED),
+                    name == "typed_pasted",
+                    "{}: {captured}\n{screen}",
+                    f.display()
+                );
+            } else if name.starts_with("typed_wrapped@") || name.starts_with("wrapped_framed@") {
+                assert_eq!(
+                    without_spacing(&captured),
+                    without_spacing(text),
+                    "{}\n{screen}",
+                    f.display()
+                );
+            } else {
+                assert_eq!(captured, text, "{}\n{screen}", f.display());
+            }
+        }
+        assert_eq!(
+            ready.detect(&term).is_some(),
+            empty_box,
+            "{}: ready rules\n{screen}",
+            f.display()
+        );
+        screens += 1;
+    }
+    assert!(screens >= 3, "{kind} needs captured screens");
 }
 
 fn without_spacing(text: &str) -> String {

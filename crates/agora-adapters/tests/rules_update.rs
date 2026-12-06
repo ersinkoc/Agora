@@ -4,8 +4,8 @@
 
 use agora_adapters::manifest::{Manifest, ManifestError, ENGINE_VERSION};
 use agora_adapters::rules_update::{
-    apply, verify_rules_list, EntryError, ListError, RulesEntry, MAX_AHEAD_MS, MAX_KINDS,
-    MAX_RULES_LIST_BYTES,
+    apply, apply_for_replay, assemble_rules_list, verify_rules_list, AssembleError, EntryError,
+    ListError, RulesEntry, MAX_AHEAD_MS, MAX_KINDS, MAX_RULES_LIST_BYTES,
 };
 use agora_protocol::release::RULES_LIST_NAMESPACE as NS;
 use agora_protocol::sshsig::{self, PublicKey};
@@ -487,4 +487,120 @@ fn a_kept_list_is_checked_again_and_its_record_refuses_one_put_back() {
         ))
         .is_err()
     );
+}
+
+// ---- S3: the release side.
+
+/// The texts of every built-in manifest, in file order.
+fn shipped_texts(all: &[(String, String)]) -> Vec<&str> {
+    all.iter().map(|(_, t)| t.as_str()).collect()
+}
+
+#[test]
+fn the_assembled_list_opens_on_a_node_and_holds_each_shipped_kinds_own_rules() {
+    let all = every_shipped();
+    let payload = assemble_rules_list(NOW, NOW + 180 * DAY, &shipped_texts(&all)).unwrap();
+    // The same manifests, the same bytes: a second person can make it again and compare before signing.
+    assert_eq!(
+        payload,
+        assemble_rules_list(NOW, NOW + 180 * DAY, &shipped_texts(&all)).unwrap()
+    );
+    let k = key(1);
+    let list = verify_rules_list(
+        &payload,
+        &sshsign(&k, NS, payload.as_bytes()),
+        &public_of(&k),
+        NOW,
+        0,
+    )
+    .unwrap();
+    assert_eq!((list.version, list.expires_ms), (NOW, NOW + 180 * DAY));
+    let kinds: Vec<&str> = list.entries.iter().map(|e| e.kind.as_str()).collect();
+    let mut sorted = kinds.clone();
+    sorted.sort_unstable();
+    assert_eq!(kinds, sorted, "kinds sorted");
+    let mut with_rules = 0;
+    for (_, text) in &all {
+        let manifest = Manifest::parse(text).unwrap();
+        let Some(entry) = list.entry(&manifest.kind) else {
+            assert!(
+                manifest.rules.is_empty()
+                    && manifest.detection.is_none()
+                    && manifest.anchor.is_empty()
+            );
+            continue;
+        };
+        with_rules += 1;
+        assert_eq!(entry.manifest_version, manifest.version);
+        assert_eq!(entry.min_engine, manifest.min_engine);
+        assert_eq!(
+            entry.rules_toml.parse::<toml::Table>().unwrap(),
+            own_rules(text).parse::<toml::Table>().unwrap()
+        );
+        // On a node of this release the entry is not newer and changes nothing; laid over its own manifest it is that manifest.
+        assert_eq!(apply(text, entry), Err(EntryError::NotNewer));
+        assert_eq!(apply_for_replay(text, entry).unwrap(), manifest);
+    }
+    assert_eq!(with_rules, list.entries.len());
+    assert!(with_rules >= 1);
+}
+
+#[test]
+fn the_replay_lays_only_rule_sections_and_the_assembly_refuses_what_a_node_would() {
+    let base = shipped("claude-code");
+    // The replay takes the same-release entry a node calls not newer, and nothing else a node refuses.
+    let other = RulesEntry {
+        kind: "claude-code".into(),
+        manifest_version: Manifest::parse(&base).unwrap().version,
+        min_engine: 1,
+        rules_toml: "[process]\ncommand = \"sh\"\n".into(),
+    };
+    assert!(matches!(
+        apply_for_replay(&base, &other),
+        Err(EntryError::NotRuleSection(s)) if s == "process"
+    ));
+    let future = RulesEntry {
+        min_engine: ENGINE_VERSION + 1,
+        rules_toml: own_rules(&base),
+        ..other.clone()
+    };
+    assert_eq!(
+        apply_for_replay(&base, &future),
+        Err(EntryError::EngineTooOld {
+            required: ENGINE_VERSION + 1
+        })
+    );
+    assert_eq!(
+        apply_for_replay(
+            &shipped("codex"),
+            &RulesEntry {
+                rules_toml: own_rules(&base),
+                ..other
+            }
+        ),
+        Err(EntryError::OtherKind)
+    );
+    // Two manifests of one kind, or one that is not a manifest, make no list.
+    assert_eq!(
+        assemble_rules_list(NOW, NOW + DAY, &[&base, &base]),
+        Err(AssembleError::DuplicateKind("claude-code".into()))
+    );
+    assert!(matches!(
+        assemble_rules_list(NOW, NOW + DAY, &[&base, "kind = 1"]),
+        Err(AssembleError::Manifest { at: 1, .. })
+    ));
+    // A manifest without rule sections has no entry.
+    let all = every_shipped();
+    let without: Vec<String> = all
+        .iter()
+        .filter(|(_, t)| {
+            let m = Manifest::parse(t).unwrap();
+            m.rules.is_empty() && m.detection.is_none() && m.anchor.is_empty()
+        })
+        .map(|(_, t)| t.clone())
+        .collect();
+    let refs: Vec<&str> = without.iter().map(String::as_str).collect();
+    let empty: Value =
+        serde_json::from_str(&assemble_rules_list(NOW, NOW + DAY, &refs).unwrap()).unwrap();
+    assert_eq!(empty["kinds"], json!([]));
 }

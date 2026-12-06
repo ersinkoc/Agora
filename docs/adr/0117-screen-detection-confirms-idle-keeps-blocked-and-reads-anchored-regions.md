@@ -180,9 +180,12 @@ Built: S1 (2026-12-06, t-3594): `agora_adapters::rules_update` opens the list (`
 `crates/agora-adapters/tests/rules_update.rs`. S2 (t-3619): the node keeps a list it was handed and reads it again at each
 manifest load, only under its own `manifests.updates = on` (`agora_node::manifests::rule_updates`, `agent_install::keep_rules_list` and
 `kept_rules_list`, its own record `agents/detection-rules-state.json`), and lays it over the built-in kinds as the source `update`
-(`manifests::load_with`); `agora doctor` (`rules-list-*`) and `agora agent explain` say so. Left: S3, the release side (the list's
-assembly, the fixture replay, signing, `agora update` and `agora hub releases add` keeping it) and the threat model's T6 row; S4,
-the hub's offer (its schema step).
+(`manifests::load_with`); `agora doctor` (`rules-list-*`) and `agora agent explain` say so. S3a (t-3619): the list's assembly
+from the shipped manifests (`rules_update::assemble_rules_list`, `scripts/build-rules-list.sh`: every manifest with rule sections, its
+`version` and `min_engine`, kinds sorted; `expires_ms` is `published_ms` + 180 days, as the agent list) and the fixture replay before
+signing (`shipped_manifests.rs`'s `the_detection_rule_list_replays_every_shipped_fixture`: each entry laid by `apply` over its own
+release's manifest, `apply_for_replay`, reads every captured screen as it expects). Left: S3b, signing in the release workflow; S3c,
+`agora update` and `agora hub releases add` keeping it; the threat model's T6 row; S4, the hub's offer (its schema step).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it
