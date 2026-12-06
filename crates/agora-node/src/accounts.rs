@@ -1270,7 +1270,7 @@ mod tests {
             Some(root.clone())
         );
         // A node without a home keeps them inside the data, and grants none.
-        let (_, other) = node("inside");
+        let (inside, other) = node("inside");
         let t = AccountStore::in_node(&other, None);
         let b = t.add("k", "B").unwrap();
         assert_eq!(
@@ -1279,11 +1279,13 @@ mod tests {
         );
         assert_eq!(t.grantable_root(&b.id), None);
         // A home that is not the data folder's parent is not taken.
-        let (_, third) = node("elsewhere");
+        let (elsewhere, third) = node("elsewhere");
         let u = AccountStore::in_node(&third, Some(&h));
         let c = u.add("k", "C").unwrap();
         assert_eq!(u.grantable_root(&c.id), None);
-        let _ = std::fs::remove_dir_all(&h);
+        for home in [&h, &inside, &elsewhere] {
+            let _ = std::fs::remove_dir_all(home);
+        }
     }
 
     /// Point 4: folders made inside the data move beside it, except one a run may use (it keeps its old place, and is not granted),
