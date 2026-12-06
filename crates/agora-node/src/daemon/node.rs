@@ -99,6 +99,11 @@ impl Node {
             agora_mesh::broker::Limits::default(),
         )?);
         mesh.open_local_boards(&cfg.data_dir, &cfg.node_id, &policy.local_review_projects);
+        // ADR-0155: the team tools answer an agent's own role by who the ledger says it is (this node, its id, its first run).
+        mesh.set_agent_identities(Arc::new(LedgerIdentities {
+            node: NodeId::new(cfg.node_id.clone()),
+            ledger: Arc::clone(&ledger),
+        }));
         mesh.set_remote_allowed(policy.mesh_remote);
         mesh.set_fleet_allowed(policy.mesh_fleet);
         mesh.set_take_next_allowed(policy.take_next);
@@ -1544,5 +1549,22 @@ impl Node {
 
     pub fn socket(&self) -> Option<&Path> {
         self.server.as_ref().map(ControlServer::path)
+    }
+}
+
+/// ADR-0155: an agent's identity from this node's ledger: an entry with the run of its first start, never one inferred from a later run.
+struct LedgerIdentities {
+    node: NodeId,
+    ledger: Arc<crate::ledger::Ledger>,
+}
+
+impl crate::mesh_server::AgentIdentities for LedgerIdentities {
+    fn identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity> {
+        let first = self.ledger.first_run(agent.as_str())?;
+        Some(agora_core::team::AgentIdentity {
+            node: self.node.clone(),
+            agent: agent.clone(),
+            first_run: agora_core::RunId::new(first),
+        })
     }
 }

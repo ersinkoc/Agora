@@ -157,6 +157,9 @@ pub(super) struct Links<'a> {
     pub(super) preview: Option<Arc<dyn PreviewSuggest>>,
     /// [`AgentServer::typed`].
     pub(super) typed: &'a AtomicU64,
+    /// ADR-0155: whether this node writes teams, and who each agent is in its ledger.
+    pub(super) team_writer: &'a AtomicBool,
+    pub(super) identities: Option<Arc<dyn AgentIdentities>>,
 }
 
 impl Links<'_> {
@@ -611,16 +614,39 @@ pub(super) fn route(
     let fleet = links.fleet.offered(allowed);
     s.conn.set_fleet(fleet);
     // Subtasks come with Review; where the project's tasks are written is its durable board, with or without Review (ADR-0155).
-    let (local_review, local_durable) = {
+    let (local_review, local_durable, project) = {
         let mesh = mesh.lock().unwrap_or_else(|e| e.into_inner());
         mesh.agent_info(s.conn.agent())
-            .map_or((false, false), |agent| {
+            .map_or((false, false, None), |agent| {
                 (
                     mesh.review_enabled(&agent.project),
                     mesh.durable_board(&agent.project),
+                    Some(agent.project.clone()),
                 )
             })
     };
+    // ADR-0155: the team tools (and `task_create`'s review links) for a project whose team this node writes: the node writes teams,
+    // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says.
+    let team = links.team_writer.load(Ordering::Acquire)
+        && project.as_deref().is_some_and(|p| {
+            !links.shares.is_promoted(p)
+                && !links.shares.get(p).is_some_and(|(shared, _)| shared)
+                && links
+                    .local_boards
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|b| b.has_project(p))
+        });
+    let identity = if team {
+        links
+            .identities
+            .as_ref()
+            .and_then(|i| i.identity(s.conn.agent()))
+    } else {
+        None
+    };
+    s.conn.set_team(team, identity);
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());
     // ADR-0155: a project on the node's board for its team keeps the pickup a one-machine project has (listed, answered `not_shared`

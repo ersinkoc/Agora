@@ -3,7 +3,8 @@
 // - The project lives on machine `desk`, on its own board (node policy `board.local_review`), so the window shows that board with its
 //   writer. Machine `laptop` (the harness's own node) has another project.
 // - Steps: start an agent for a role from the Team tab; choose a leader in the window; give a role from the CLI; change the leader; the
-//   role notice; two changes sent at once; a role for an agent of another project; the leader's run ends and comes back; its machine goes
+//   role notice; two changes sent at once; a role for an agent of another project; review independence (a review task is refused to
+//   each agent that held the task it reviews, the one it was handed through too); the leader's run ends and comes back; its machine goes
 //   offline and starts again; the Agora guide is shared and reaches a kind that takes shared skills.
 // - Each check prints `ok` or `FAIL`; a FAIL names the card that tracks it when one does. Exits 1 if any check failed.
 // Needs the normal browser-harness prerequisites. AGORA_TEST_WEB names a built web folder (else apps/web/dist).
@@ -258,6 +259,28 @@ try {
   // ---- Review independence needs `task_create` with `reviews`, offered only with the team tools.
   const create = (await mb.tools()).find((x) => x.name === 'task_create');
   check(!!create?.inputSchema?.properties?.reviews, `task_create offers reviews on a team board [t-2979]`);
+
+  // ---- 4. Review independence (ADR-0155 acceptance step 4, t-2979): B claims task T and hands it to D, who completes it; A creates R,
+  //      the review of T. R is refused to B and to D, the agent T was handed through (each held T), and C, who never held it, takes it.
+  const md = await mesh(desk.home, d);
+  clients.push(md);
+  const said = (x) => JSON.stringify(x).slice(0, 160);
+  // A refused tool call answers `{ error: { code, params } }` inside the tool result, which `tool()` returns as `{ error: ... }`.
+  const refusal = (x) => x?.error?.error?.code ?? x?.error?.code ?? x?.rpcError?.data?.code ?? (typeof x?.error === 'string' ? x.error : undefined);
+  const T = (await mb.tool('task_create', { title: 'e2e: work to review' }))?.task_id;
+  const heldT = await mb.tool('task_claim', { task_id: T });
+  const handedT = await mb.tool('handoff', { to: d, task_id: T, summary: 'over to D' });
+  const doneT = await md.tool('task_complete', { task_id: T, summary: 'done' });
+  check(!!T && !refusal(heldT) && !refusal(handedT) && !refusal(doneT), `B holds T, hands it to D, and D completes it (${said({ heldT, handedT, doneT })})`);
+  const made = await ma.tool('task_create', { title: 'e2e: review T', reviews: T });
+  const R = made?.task_id;
+  check(!!R, `A creates R, the review of T (${said(made)}) [t-2979]`);
+  const byB = await mb.tool('task_claim', { task_id: R });
+  check(refusal(byB) === 'task.reviewer_is_author', `R is refused to B, who held T (${said(byB)}) [t-2979]`);
+  const byD = await md.tool('task_claim', { task_id: R });
+  check(refusal(byD) === 'task.reviewer_is_author', `R is refused to D, the agent T was handed through (${said(byD)}) [t-2979]`);
+  const byC = await mc.tool('task_claim', { task_id: R });
+  check(!!R && !refusal(byC), `C, who never held T, takes R (${said(byC)}) [t-2979]`);
 
   // ---- The leader's run ends: "Leader not running" with its role kept; the owner chooses another leader.
   desk.run(['agent', 'stop', d]);

@@ -717,6 +717,9 @@ change puts it on that board, keeping its cards and owners and leaving its Revie
 Roles (`leader`, `developer`, `reviewer`, `communications`, `board_keeper`) say what an agent is for and grant nothing. Until the
 node offers `team.v1` none of this is offered: no team tool is listed, `reviews` is refused, and the board's file stays as before.
 
+- A node lists `team_status` and `team_role`, and `task_create`'s `reviews`, from the next line on while it offers `team.v1` and the
+  caller's project is on its own board and not shared (t-2979). A shared project's team is the hub's (ADR-0155 slice 3); until the node
+  holds it, a shared project's agents are offered none of them (follow-up).
 - `team_status` and `team_role` read the team the caller's board writer holds. The caller's own role is matched on its whole identity
   (node, agent id and the run of its first start in the node's ledger), so an agent that reuses an id has no role; an agent whose node
   cannot show its first run (`identity_known: false`) has none either. `bound` says whether the role is bound to the agent's current run.

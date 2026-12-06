@@ -693,6 +693,14 @@ fn report_reply(
     })
 }
 
+/// ADR-0155: who an agent is in the node's own record of it (its ledger): the node, the agent id and the run of its first start.
+/// `None` for an agent the record does not show with a first run (one started before the ledger kept it, or not started here).
+pub trait AgentIdentities: Send + Sync {
+    fn identity(&self, agent: &AgentId) -> Option<agora_core::team::AgentIdentity>;
+}
+
+type IdentitiesSlot = Mutex<Option<Arc<dyn AgentIdentities>>>;
+
 /// ADR-0088: who raises `PreviewSuggested` for an agent's `preview_suggest` (the node, with its limits). `Err` is a stable code.
 pub trait PreviewSuggest: Send + Sync {
     fn suggest(
@@ -971,6 +979,8 @@ pub struct MeshServer {
     /// ADR-0118: who takes the agents' own state reports.
     state_reports: Arc<ReportSlot>,
     preview_suggest: Arc<SuggestSlot>,
+    /// ADR-0155: the node's record of who each agent is, for the team tools.
+    identities: Arc<IdentitiesSlot>,
     /// Whether messages may cross to and from other nodes (node policy `mesh.remote`, ADR-0031).
     remote_allowed: Arc<AtomicBool>,
     remote: Arc<RemoteSlot>,
@@ -992,8 +1002,9 @@ pub struct MeshServer {
     /// Whether this node keeps a durable local board at all (opened at startup, or started by an adoption), so its changes are recorded
     /// as events whatever the Review offer says (ADR-0155, agent-113's 2a-1 answer 3).
     local_board_records: AtomicBool,
-    /// ADR-0155: whether this node writes teams (`team.v1`); [`local_board::TEAM_WRITER`] until a test turns it on.
-    team_writer: AtomicBool,
+    /// ADR-0155: whether this node writes teams (`team.v1`); [`local_board::TEAM_WRITER`] until a test turns it off. Shared with the
+    /// agents' connections, which list the team tools only while it is on.
+    team_writer: Arc<AtomicBool>,
     /// Where the local board lives and whose it is, from startup: a team adoption starts the board there if the node has none (ADR-0155).
     local_board_at: Mutex<Option<(PathBuf, String)>>,
     /// Serializes live deltas and restatements. The timestamp is the next full retry after a log error.
@@ -1086,5 +1097,7 @@ fn tool_error(text: &str) -> Option<agora_protocol::Error> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod bound_dispatch_tests;
+#[cfg(test)]
+mod team_tools_tests;
 #[cfg(test)]
 mod tests;

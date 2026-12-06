@@ -47,6 +47,7 @@ impl MeshServer {
             shared_launch: Arc::new(Mutex::new(None)),
             state_reports: Arc::new(Mutex::new(None)),
             preview_suggest: Arc::new(Mutex::new(None)),
+            identities: Arc::new(Mutex::new(None)),
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
@@ -61,7 +62,7 @@ impl MeshServer {
             local_boards: Arc::new(Mutex::new(None)),
             local_review_available: AtomicBool::new(false),
             local_board_records: AtomicBool::new(false),
-            team_writer: AtomicBool::new(local_board::TEAM_WRITER),
+            team_writer: Arc::new(AtomicBool::new(local_board::TEAM_WRITER)),
             local_board_at: Mutex::new(None),
             local_board_events: Mutex::new(None),
             dir: dir.to_path_buf(),
@@ -392,6 +393,12 @@ impl MeshServer {
             .preview_suggest
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(suggest);
+    }
+
+    /// ADR-0155: the node's record of who each agent is (its ledger). The team tools answer an agent's own role only by it; without it
+    /// they still list the team, and say the caller's identity is not known.
+    pub fn set_agent_identities(&self, identities: Arc<dyn AgentIdentities>) {
+        *self.identities.lock().unwrap_or_else(|e| e.into_inner()) = Some(identities);
     }
 
     /// ADR-0057: who answers the spawn tools. Connections made after this list them.
@@ -1681,6 +1688,8 @@ impl MeshServer {
             let launch_slot = Arc::clone(&self.shared_launch);
             let report_slot = Arc::clone(&self.state_reports);
             let suggest_slot = Arc::clone(&self.preview_suggest);
+            let identities_slot = Arc::clone(&self.identities);
+            let team_writer = Arc::clone(&self.team_writer);
             let (mesh, stop, agent, remote, allowed, shares, helpers, fleet, renewals) = (
                 Arc::clone(&self.mesh),
                 Arc::clone(&stop),
@@ -1750,6 +1759,11 @@ impl MeshServer {
                                     .lock()
                                     .unwrap_or_else(|e| e.into_inner())
                                     .clone();
+                                let identities = identities_slot
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner())
+                                    .clone();
+                                let team_writer = Arc::clone(&team_writer);
                                 if let Ok(h) = std::thread::Builder::new()
                                     .name("agora-mesh-conn".into())
                                     .spawn(move || {
@@ -1771,6 +1785,8 @@ impl MeshServer {
                                                 reports,
                                                 preview,
                                                 typed: &typed,
+                                                team_writer: &team_writer,
+                                                identities,
                                             },
                                             &stop,
                                         )

@@ -853,6 +853,12 @@ impl Ledger {
         self.st().entries.get(agent_id).cloned()
     }
 
+    /// ADR-0155: the run of an agent's first start, copied alone under the lock (the mesh asks for it on every line of an agent whose
+    /// project has a team, so not the whole entry).
+    pub fn first_run(&self, agent_id: &str) -> Option<[u8; 16]> {
+        self.st().entries.get(agent_id)?.first_run
+    }
+
     /// Every entry (ADR-0064: who works in which folder, for the workspace clean-up).
     pub fn entries(&self) -> Vec<Entry> {
         self.st().entries.values().cloned().collect()
@@ -1773,6 +1779,10 @@ mod tests {
         // A process taken up with no entry is not a first start.
         l.observe(&run(5, true, "agent-2"), 4);
         assert_eq!(l.get("agent-2").unwrap().first_run, None);
+        // The accessor the mesh asks on each line says the same, without the entry.
+        assert_eq!(l.first_run("agent-1"), Some([0xab; 16]));
+        assert_eq!(l.first_run("agent-2"), None);
+        assert_eq!(l.first_run("nobody"), None);
         // A start without a 16-byte run names none.
         l.observe(&started("agent-3", "/wt/c", ""), 5);
         assert_eq!(l.get("agent-3").unwrap().first_run, None);
