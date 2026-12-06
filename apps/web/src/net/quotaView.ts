@@ -146,16 +146,31 @@ export function advicePlaceKey(place: string): string | undefined {
   }
 }
 
+/** One of the owner's group words as a machine took it (the hub's record); `group` empty is a clear. The owner's alone. */
+export interface GroupWord { machine: string; kind: string; account: string; group: string }
+
+/** The groups the owner's words name for `kind` on `machine` (every account's), each once, in order. */
+export const groupsOf = (words: readonly GroupWord[], machine: string, kind: string): string[] =>
+  [...new Set(words.filter((w) => w.machine === machine && w.kind === kind && w.group).map((w) => w.group))].sort();
+
 export interface QuotaViewAccess {
   view(projectId: string): Promise<ProjectQuotaView>;
+  /** The owner's group words (`QuotaGroupsGet`); only for the owner of the whole hub. */
+  groups?(): Promise<GroupWord[]>;
   /** Where a task could go; `boardNode` is the writer of a machine's own board, empty for the shared board. */
   advice?(projectId: string, boardNode: string, taskId: string): Promise<TaskRouteAdvice>;
 }
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 
-export function quotaViewAccess(command: Command): QuotaViewAccess {
+export function quotaViewAccess(command: Command, owner = false): QuotaViewAccess {
+  const groups = async (): Promise<GroupWord[]> => {
+    const ok = await command('', { quotaGroupsGet: {} });
+    if (!ok.quotaGroups) throw { code: 'protocol.invalid_message' };
+    return (ok.quotaGroups.words ?? []).map((w) => ({ machine: w.nodeId ?? '', kind: w.kind ?? '', account: w.account ?? '', group: w.group ?? '' }));
+  };
   return {
+    ...(owner ? { groups } : {}),
     async view(projectId) {
       const ok = await command('', { projectQuotaViewGet: { projectId } });
       if (!ok.projectQuotaView) throw { code: 'protocol.invalid_message' };
@@ -178,11 +193,12 @@ export function setQuotaViewAccess(a: QuotaViewAccess | undefined): void {
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 export const useQuotaViewAccess = (): QuotaViewAccess | undefined => useSyncExternalStore(subscribe, () => current, () => current);
 
-/** The app's one line: registers the access while the hub offers the view to this window. */
-export function useRegisterQuotaView(command: Command | undefined, offered: boolean): void {
+/** The app's one line: registers the access while the hub offers the view to this window; the owner of the whole hub's also reads the
+ *  group words. */
+export function useRegisterQuotaView(command: Command | undefined, offered: boolean, owner = false): void {
   useEffect(() => {
     if (!command || !offered) return undefined;
-    setQuotaViewAccess(quotaViewAccess(command));
+    setQuotaViewAccess(quotaViewAccess(command, owner));
     return () => setQuotaViewAccess(undefined);
-  }, [command, offered]);
+  }, [command, offered, owner]);
 }

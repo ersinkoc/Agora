@@ -2268,6 +2268,7 @@ route-advice-why-not-allowed = Proje onun yolunu kullanamaz
 route-advice-why-no-access = Ona görev veremezsin
 route-advice-why-no-machine = Bu projenin hiçbir makinesi onu başlatamaz
 route-advice-why-unknown = Planı bilinmiyor
+quota-group-label = { $group } grubu
 project-quota-failed = Hub değişikliği almadı. Hiçbir şey değiştirilmedi.
 project-quota-failed-untrusted = Hub bu tarayıcıyı cihazlarınızdan biri olarak tanımıyor, bu yüzden değişikliği doğrulayamadı. Hiçbir şey değiştirilmedi.
 project-quota-failed-changed = Bu ayarlar siz açtıktan sonra başka bir yerde değiştirildi, bu yüzden hiçbir şey kaydedilmedi. Burada şimdi geçerli olanlar görünüyor; değişikliğinizi yeniden yapın.

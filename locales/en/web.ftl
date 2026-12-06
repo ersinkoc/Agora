@@ -2336,6 +2336,7 @@ route-advice-why-not-allowed = The project may not use its route
 route-advice-why-no-access = You may not give it a task
 route-advice-why-no-machine = No machine of this project could start it
 route-advice-why-unknown = Its plan is unknown
+quota-group-label = Group { $group }
 project-quota-failed = The hub did not take the change. Nothing was changed.
 project-quota-failed-untrusted = The hub does not know this browser as one of your devices, so it could not check the change. Nothing was changed.
 project-quota-failed-changed = These settings were changed somewhere else since you opened them, so nothing was saved. This now shows what is in force; make your change again.

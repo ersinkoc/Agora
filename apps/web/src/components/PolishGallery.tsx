@@ -10,7 +10,7 @@ import { GiveContext, type GiveApi } from './GiveTask';
 import { BoardEditContext } from './BoardTaskDetails';
 import type { BoardEditApi } from '../net/boardEdit';
 import { PromptBox } from './PromptBox';
-import { QuotaProvider } from './Quota';
+import { QuotaGroupWordsContext, QuotaProvider } from './Quota';
 import { UsagePanel } from './UsagePanel';
 import { BoardNoticesContext, type BoardNoticesApi } from './BoardNotices';
 import { BoardPickupContext, type BoardPickupApi } from './BoardPickup';
@@ -246,7 +246,10 @@ export function PolishGallery() {
         <TeamContext.Provider value={teamSource}><BoardColumns board={teamTasksBoard} /></TeamContext.Provider>
       </div>
       <div data-polish-usage className="max-w-sm rounded-l border border-line bg-surface-1 p-4">
-        <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
+        {/* ADR-0156 slice 2 (t-2155): the owner put laptop's Codex plan in group team-max. */}
+        <QuotaGroupWordsContext.Provider value={[{ machine: 'laptop', kind: 'codex', account: '', group: 'team-max' }]}>
+          <QuotaProvider obs={quota} machines={new Map([['laptop', 'laptop'], ['build', 'build']])} fixedNow={AT}><UsagePanel fleet={usageFleet} now={AT} machines={usageMachines} /></QuotaProvider>
+        </QuotaGroupWordsContext.Provider>
       </div>
     </div>
   );

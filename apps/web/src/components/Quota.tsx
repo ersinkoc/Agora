@@ -6,6 +6,8 @@ import { ago } from '../net/time';
 import { chipFor, quotaView, resetsText, resetAtText, startHint, toolName, windowLabel, type QuotaBar, type QuotaObs, CRITICAL_PERCENT } from '../net/quota';
 import { agentKindOf } from '../net/fleet';
 import { Icon } from './Icon';
+import { Tag } from './kit';
+import { groupsOf, useQuotaViewAccess, type GroupWord } from '../net/quotaView';
 
 // ADR-0091: the plan limits of subscription tools. One provider holds the observations and the ONE clock all of it reads (it ticks
 // at most every 30 s; no row has a timer), so the Usage panel, a card chip and the start hint always agree. Without a provider there
@@ -83,10 +85,29 @@ function Bar({ b, now, showMachine }: { b: QuotaBar; now: number; showMachine: b
   </li>;
 }
 
+/** Group words given to the Usage panel instead of read from the hub (the gallery's fixed ones). */
+export const QuotaGroupWordsContext = createContext<readonly GroupWord[] | undefined>(undefined);
+
+/** ADR-0156 slice 2 (t-2155): the owner's group words, read once while the Usage panel shows (the owner of the whole hub only); none
+ *  otherwise, or when they cannot be read (the panel then shows no group, never a guessed one). */
+function useGroupWords(): readonly GroupWord[] {
+  const given = useContext(QuotaGroupWordsContext);
+  const access = useQuotaViewAccess();
+  const [words, setWords] = useState<readonly GroupWord[]>([]);
+  useEffect(() => {
+    if (given || !access?.groups) { setWords([]); return undefined; }
+    let live = true;
+    access.groups().then((w) => { if (live) setWords(w); }, () => { if (live) setWords([]); });
+    return () => { live = false; };
+  }, [access, given]);
+  return given ?? words;
+}
+
 /** The "Plan limits" section of the Usage panel. `hideEmpty`: drawn only when a tool reported something (the panel's own empty state already
  * says that nothing has been reported yet). */
 export function QuotaSection({ fleet, hideEmpty }: { fleet: readonly AgentTileModel[]; hideEmpty?: boolean }) {
   const { obs, machines, now } = useQuota();
+  const words = useGroupWords();
   const view = useMemo(() => quotaView(obs, fleet, machines, now), [obs, fleet, machines, now]);
   const empty = view.tools.length === 0 && view.unknown.length === 0;
   if (empty && hideEmpty) return null;
@@ -98,10 +119,17 @@ export function QuotaSection({ fleet, hideEmpty }: { fleet: readonly AgentTileMo
       const name = toolName(tool.tool);
       return <div key={tool.tool} className="rounded-m border border-line bg-surface-0 px-3 py-2">
         <strong className="block truncate font-medium" title={name}>{name}</strong>
-        {tool.machines.map((m) => <div key={m.machineId} className="grid">
-          {several && <span className="mt-1 truncate text-xs text-muted" title={visible(m.machine)}>{visible(m.machine)}</span>}
+        {tool.machines.map((m) => {
+          // ADR-0156 slice 2: the group the owner put this machine's plan in, for each of its accounts of this kind.
+          const groups = groupsOf(words, m.machineId, tool.tool);
+          return <div key={m.machineId} className="grid">
+          {(several || groups.length > 0) && <span className="mt-1 flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted">
+            {several && <span className="truncate" title={visible(m.machine)}>{visible(m.machine)}</span>}
+            {groups.map((g) => <Tag key={g}>{t('quota-group-label', { group: g })}</Tag>)}
+          </span>}
           <ul className="m-0 grid list-none divide-y divide-line p-0">{m.bars.map((b) => <Bar key={b.key} b={b} now={now} showMachine={several} />)}</ul>
-        </div>)}
+        </div>;
+        })}
       </div>;
     })}
     {view.unknown.length > 0 && <p className="m-0 text-xs text-muted" data-state="unknown">{t('quota-unknown-line', { kinds: view.unknown.map(toolName).join(', ') })}</p>}

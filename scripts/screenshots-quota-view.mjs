@@ -1,6 +1,6 @@
 // Screenshots of what a project sees of its plan limits (ADR-0156 slice 2, t-2155), as a member opens "Plan limits…" from the project's
-// ⋯ menu: the three lists side by side at desktop width and stacked on a phone (390 px), in both themes; and a task card's "Where it
-// could go" once asked (desktop), from the web app's gallery (fixed answers; nothing is sent). Needs a built app (apps/web/dist) served, and playwright-core with a Chromium:
+// ⋯ menu: the three lists side by side at desktop width and stacked on a phone (390 px), in both themes; a task card's "Where it could
+// go" once asked, and the Usage panel's group label (desktop), from the web app's gallery (fixed answers; nothing is sent). Needs a built app (apps/web/dist) served, and playwright-core with a Chromium:
 //   cd apps/web && npx vite preview --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-quota-view.mjs http://localhost:5199/ [outdir]
 import { createRequire } from 'node:module';
@@ -35,6 +35,14 @@ for (const [suffix, viewport] of [['', { width: 1280, height: 900 }], ['-phone',
       await advice.locator('button').dispatchEvent('click');
       await advice.locator('[data-route-candidate]').first().waitFor();
       await advice.screenshot({ path: join(out, `route-advice-${scheme}.png`) });
+      // The Usage panel's machine row with the owner's group label (the polish gallery's Usage demo).
+      const usage = page.locator('[data-polish-usage]').nth(i);
+      if (await usage.count()) {
+        // Every floating layer (a demo's open dialog and its blur, an attention card) off the picture, by a style a re-render keeps.
+        await page.addStyleTag({ content: '.fixed { display: none !important; }' });
+        await usage.scrollIntoViewIfNeeded();
+        await usage.screenshot({ path: join(out, `usage-group-${scheme}.png`) });
+      }
     }
     await ctx.close();
   }

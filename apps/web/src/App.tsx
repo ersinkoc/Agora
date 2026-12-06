@@ -570,7 +570,7 @@ export function App() {
   // ADR-0156 slice 1 (t-2286): a project's plan limit settings, while the hub offers them to this window (the owner of the whole hub).
   useRegisterProjectQuota(api?.command, device, link === 'live' && role === 'owner' && hubCapabilities.includes(QUOTA_SHARE_CAPABILITY));
   // ADR-0156 slice 2 (t-2155): every window may read a project's plan limits; the hub answers the owner and those who hold the project.
-  useRegisterQuotaView(api?.command, link === 'live' && hubCapabilities.includes(QUOTA_VIEW_CAPABILITY));
+  useRegisterQuotaView(api?.command, link === 'live' && hubCapabilities.includes(QUOTA_VIEW_CAPABILITY), role === 'owner');
   const recordInForce = live?.hubRecord;
   const recordInForceKey = recordInForce ? `${String(recordInForce.epoch ?? 0)}/${String(recordInForce.serial ?? 0)}` : '';
   useEffect(() => {
