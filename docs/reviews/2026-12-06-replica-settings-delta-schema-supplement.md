@@ -43,8 +43,9 @@ reservation in flight names it):
 
 `digest` keeps its meaning: on the part with `last`, the digest of the whole table **after** the change, over all its rows in
 primary-key order. A delta comes in parts that each fit half a frame, as a whole table does. Every part carries `delta`,
-`base_digest` and the same `columns`. The standby applies them in one transaction once the part with `last` arrived, then checks
-`digest` over its whole table, as it checks a whole table today. Nothing about rounds, `round_last` or acknowledgements changes.
+`base_digest` and the same `columns`. The standby applies them in one transaction once the part with `last` arrived. Inside that
+transaction, before it commits, it checks `digest` over its whole table and rolls back on a mismatch, so a bad delta never commits.
+Nothing about rounds, `round_last` or acknowledgements changes.
 
 **The capability.** `hub.replica.delta.v1` (`agora_protocol::handshake::HUB_REPLICA_DELTA_V1`), offered by a standby and agreed by the
 hub on the replication connection, as `hub.replica.head.v1` is (ADR-0086 Amendment D). The hub sends a delta only when both sides
@@ -59,7 +60,10 @@ agreed on it.
   standby and the delta is smaller than the table; otherwise it sends the table whole. The first time a table changes on a
   conversation it goes whole, because the row map starts empty. That includes after a snapshot, whose table digests the hub keeps
   today but whose rows it never hashed.
-  - That is one read a round instead of today's two: the digest scan, then a second whole read for a table that changed.
+  - That pass is one statement in primary-key order. It feeds the digest, the row hashes and the table's total size, which the "smaller
+    than the table" choice needs. That is one read for a changed table instead of today's two: `table_digest`, then `read_table` in a
+    statement of its own, which reads the table a second time. The rows sent and the digest sent come from that one pass, so no change
+    can fall between them. The added cost is hashing every row once per changed round per standby: about 590 KB, around 1 ms.
 - **The standby** keeps the digest of each table it last applied on this conversation, which it already computes to check it. It
   takes a delta only when:
   - both sides agreed on the capability;
@@ -69,6 +73,10 @@ agreed on it.
 
   Anything else is a message the copy did not take: the copy stays as it was, and the conversation ends, as today. The next
   `ReplicaHello` starts a conversation whose first round is whole, so a delta never builds on a copy the hub did not see.
+- **A refused delta switches deltas off for that standby.** A delta refused for its base, or for its digest, means the hub's
+  bookkeeping is wrong while the copy is intact. It is not divergence. So once a standby's conversation ends on a delta it did not
+  take, the hub sends that machine whole tables until the hub restarts, and logs it once. A hub bug then costs one reconnect and a log
+  line. It never counts three refusals and marks a healthy standby `diverged`. The divergence rule stays as it is.
 
 ## Older sides
 
@@ -77,7 +85,7 @@ agreed on it.
 | this build | older | the standby offers no `hub.replica.delta.v1`; the hub sends whole tables, as today |
 | older | this build | the hub agrees on nothing new and never sets fields 10–12; the standby gets whole tables |
 | this build | this build | deltas for `settings` (and any fed table with a primary key) when smaller than the table |
-| older or this build | a standby that got a delta it did not agree on | refused as a message not taken; it never reads a delta as a whole table |
+| a hub that sends a delta the standby did not agree on | this build | refused as a message not taken; it never reads a delta as a whole table |
 
 Both sides of a replication connection already run one store schema version (`hub.standby_schema`). So the board's store change,
 which comes with its own `SCHEMA_VERSION` (26 → 27) and migration, never meets an older standby's copy.
@@ -88,8 +96,11 @@ These are notes for its own reviewed step, not part of what is approved here. Th
 header row, with `next`, `provenance`, `through`, the leases and whatever else the record holds besides its cards, plus one row per
 card keyed by project and task id:
 
-- either in `settings` as `board.<project>` and `board-card.<project>.<task>`;
-- or in a table of its own added to `EXPORTED_TABLES`.
+- either in a table of its own added to `EXPORTED_TABLES`, with primary key (project, task id), which agora-ac leans to: it keeps
+  `settings` small and typed, and needs no prefix scans;
+- or in `settings` as `board.<project>` and `board-card.<project>.<task>`.
+
+The final choice is that step's review.
 
 The hub would write a card and the header in one transaction, where today it writes the whole record. The migration splits each
 existing record once. `board_recover` (export, reset, set-aside copies) would read and write the assembled record, so its records and
@@ -110,18 +121,23 @@ audit rows keep their shape. Whichever layout the build picks, the row delta abo
 It adds `schema/fixtures/replica/agora.v1.ReplicaTable.delta.{bin,json}` (two changed `settings` rows, one deleted key,
 `base_digest` and `digest`) and leaves the existing replica fixtures as they are.
 
-**Build steps:**
-- The hub sends deltas and the standby applies them. A digest vector (a base table, a delta, the digest before and after) is checked
-  on both sides, so a delta that leaves a different table is caught by the existing digest check. Tests:
-  - a refused delta without the capability, on a table without a primary key, with `append`, or on another base;
-  - the first round of a conversation is whole;
-  - a delta larger than the table goes whole.
-  - The standby e2e (`crates/agora/tests/hub_standby_replica.rs`) changes one card of a 400-card board and sees one row sent.
-- The board kept by card, with its migration (26 → 27), `board_recover` unchanged in what it exports, and the bytes per board change
-  measured again on blackview.
+**Build steps, in this order** (agora-ac):
+1. **The board kept by card**, with its migration (26 → 27), `board_recover` unchanged in what it exports, and the bytes per board
+   change measured again on blackview. It goes first: it alone closes t-2319 E1, needs no schema OK, and is what makes the delta worth
+   having.
+2. **The delta:** the hub sends deltas and the standby applies them. A digest vector (a base table, a delta, the digest before and
+   after) is checked on both sides, so a delta that leaves a different table is caught by the existing digest check. Tests:
+   - a refused delta without the capability, on a table without a primary key, with `append`, or on another base;
+   - the first time a table changes on a conversation it goes whole;
+   - a delta larger than the table goes whole;
+   - after a refused delta, that standby gets whole tables (the sticky fallback);
+   - the standby e2e (`crates/agora/tests/hub_standby_replica.rs`) changes one card of a 400-card board and sees one row sent.
+
+agora-ac read this proposal (2026-12-06). Its asks are in: the check before the commit, the sticky fallback, the one-pass read and
+its cost, the build order and the layout it leans to.
 
 ## What is asked
 
 The maintainer's OK for the three `ReplicaTable` fields (10–12) and the capability `hub.replica.delta.v1`, built as one schema step
-and then the build steps above, after agora-ac's review of each. Recommended together with the board kept by card. That part is a store
-change and needs no schema approval, but without it this saves about 1 % on blackview today.
+and then the build steps above, after agora-ac's review of each. Recommended together with the board kept by card, which is built
+first. That part is a store change and needs no schema approval, but without it the delta saves about 1 % on blackview today.
