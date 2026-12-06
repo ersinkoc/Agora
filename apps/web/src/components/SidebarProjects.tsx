@@ -18,6 +18,8 @@ import { Icon } from './Icon';
 import { Button, SegmentedControl } from './kit';
 import { ProjectFolder, projectColourItems } from './ProjectMark';
 import { ProjectQuotaDialog } from './ProjectQuota';
+import { ProjectQuotaViewDialog } from './ProjectQuotaView';
+import { useQuotaViewAccess } from '../net/quotaView';
 
 /** What Add a project needs: the machines, the folders the window already knows, and the machine's own answer for a folder. */
 export interface ProjectAdding {
@@ -35,21 +37,24 @@ export const keepable = (key: string) => projectIdOk(key) && !key.startsWith('lo
 
 /** A project row's menu: pin or unpin, its colour, and Remove from list. */
 /** A project row's ⋯: its start entries first when this window may start agents (`start`, read when the menu opens; ProjectStart.tsx),
- * then Pin or Unpin, Colour, Plan limits… (the owner of the whole hub, ADR-0156) and Remove from list. */
+ * then Pin or Unpin, Colour, Plan limits… (ADR-0156: the owner of the whole hub changes its settings and sees what the project sees;
+ * anyone else whose hub answers sees what the project sees) and Remove from list. */
 export function ProjectMenu({ row, colour, onRemove, start, className }: { row: SidebarProject; colour?: MachineColour; onRemove: () => void; start?: () => MenuItem[]; className?: string }) {
   const quota = useProjectQuotaAccess();
+  const quotaView = useQuotaViewAccess();
   const [quotaOpen, setQuotaOpen] = useState(false);
   const own: MenuItem[] = [
     ...(keepable(row.key) ? [{ label: t(row.pinned ? 'project-unpin' : 'project-pin'), run: () => pinProject(row.key, !row.pinned, row.name) }] : []),
     ...(colour ? [{ label: t('project-colour-menu'), items: projectColourItems(row.key, colour) }] : []),
-    ...(quota && keepable(row.key) ? [{ label: t('project-quota-menu'), run: () => setQuotaOpen(true) }] : []),
+    ...((quota || quotaView) && keepable(row.key) ? [{ label: t('project-quota-menu'), run: () => setQuotaOpen(true) }] : []),
     ...(keepable(row.key) ? [{ label: t('project-remove'), divider: true, run: onRemove }] : []),
   ];
   if (own.length === 0 && !start) return null;
   const items = start ? () => [...start(), ...own.map((item, i) => (i === 0 ? { ...item, divider: true } : item))] : own;
   return <>
     <Menu label={t('project-actions', { name: visible(row.name) })} items={items} className={className}><Icon name="more" className="size-3.5" /></Menu>
-    {quotaOpen && quota && <ProjectQuotaDialog access={quota} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
+    {quotaOpen && quota && <ProjectQuotaDialog access={quota} view={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
+    {quotaOpen && !quota && quotaView && <ProjectQuotaViewDialog access={quotaView} projectId={row.key} name={row.name} onClose={() => setQuotaOpen(false)} />}
   </>;
 }
 

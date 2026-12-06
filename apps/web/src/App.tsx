@@ -59,6 +59,7 @@ import { HubRecordCard } from './components/HubRecordCard';
 import { hubRecordFailureKey, sameRecord, signHubRecord, type HubRecord } from './net/hubRecord';
 import { useRegisterTakeOver } from './net/standbyGrant';
 import { QUOTA_SHARE_CAPABILITY, useRegisterProjectQuota } from './net/projectQuota';
+import { QUOTA_VIEW_CAPABILITY, useRegisterQuotaView } from './net/quotaView';
 import { canSignIn, opensSignInCard, SIGN_IN_CARD, signSignIn, type PendingSignIn, type SignInMethodV } from './net/signIn';
 import { num } from './net/view';
 import { plainText, runsAs, validProvider } from './net/agentKinds';
@@ -568,6 +569,8 @@ export function App() {
   useRegisterTakeOver(recordOwner ? api?.command : undefined, device, recordOwner, !hub); // ADR-0086 Amendment B (t-947): "Let this machine take over"
   // ADR-0156 slice 1 (t-2286): a project's plan limit settings, while the hub offers them to this window (the owner of the whole hub).
   useRegisterProjectQuota(api?.command, device, link === 'live' && role === 'owner' && hubCapabilities.includes(QUOTA_SHARE_CAPABILITY));
+  // ADR-0156 slice 2 (t-2155): every window may read a project's plan limits; the hub answers the owner and those who hold the project.
+  useRegisterQuotaView(api?.command, link === 'live' && hubCapabilities.includes(QUOTA_VIEW_CAPABILITY));
   const recordInForce = live?.hubRecord;
   const recordInForceKey = recordInForce ? `${String(recordInForce.epoch ?? 0)}/${String(recordInForce.serial ?? 0)}` : '';
   useEffect(() => {

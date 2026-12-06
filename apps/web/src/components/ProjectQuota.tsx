@@ -9,13 +9,16 @@ import { useEffect, useId, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { projectQuotaFailureKey, typedRoutes, type ProjectQuota, type ProjectQuotaAccess } from '../net/projectQuota';
+import type { QuotaViewAccess } from '../net/quotaView';
+import { ProjectQuotaViewSection } from './ProjectQuotaView';
 import { isRoute, MAX_ROUTES } from '../net/quotaShare';
 import { Icon } from './Icon';
 import { Button, Callout, Toggle } from './kit';
 
 type Phase = { kind: 'loading' } | { kind: 'ready'; kept: ProjectQuota } | { kind: 'failed'; key: string };
 
-export function ProjectQuotaDialog({ access, projectId, name, onClose }: { access: ProjectQuotaAccess; projectId: string; name: string; onClose: () => void }) {
+// ADR-0156 slice 2 (t-2155): with the hub's view (`view`), what the project sees now is shown under the settings in force while sharing is on.
+export function ProjectQuotaDialog({ access, view, projectId, name, onClose }: { access: ProjectQuotaAccess; view?: QuotaViewAccess; projectId: string; name: string; onClose: () => void }) {
   const [phase, setPhase] = useState<Phase>({ kind: 'loading' });
   const [share, setShare] = useState(false);
   const [routes, setRoutes] = useState('');
@@ -101,6 +104,10 @@ export function ProjectQuotaDialog({ access, projectId, name, onClose }: { acces
             </div>
             {refused && <Callout tone="danger" icon="warn" title={t(refused)} alert />}
             {saved && !refused && <p role="status" className="m-0 text-caption text-muted">{t('project-quota-saved')}</p>}
+            {view && kept.share && <div className="grid gap-2 border-t border-line pt-4">
+              <span className="font-medium">{t('quota-view-title')}</span>
+              <ProjectQuotaViewSection key={kept.signedAt} access={view} projectId={projectId} />
+            </div>}
           </>}
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">

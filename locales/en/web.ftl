@@ -2278,6 +2278,38 @@ project-quota-routes-too-many = At most { $max } routes.
 project-quota-save = Save
 project-quota-done = Done
 project-quota-saved = Saved. The hub keeps this setting.
+# ADR-0156 slice 2 (t-2155): what a project sees of its plan limits.
+quota-view-title = What its agents see now
+quota-view-loading = Reading the plan limits…
+quota-view-failed = The plan limits could not be read.
+quota-view-off = This project doesn't share plan limits with its agents.
+quota-view-close = Close
+quota-view-routes = Plan limits
+quota-view-routes-none = No route of this project has a reading yet.
+quota-view-not-shared = { $count ->
+        [one] { $machines } doesn't share its plan limits (its own setting).
+       *[other] { $machines } don't share their plan limits (their own setting).
+    }
+quota-view-allowed = Routes it may use
+quota-view-allowed-none = No route yet: only those its running agents use.
+quota-view-start-on = Could be started on { $machines }
+quota-view-start-nowhere = No machine of this project could start it
+quota-view-agents = Agents
+quota-view-agents-none = No agent of this project is running.
+quota-view-agent-route = On route { $route }
+quota-view-agent-no-route = Its route is not known
+quota-view-agent-give = You may give it a task
+quota-view-seen = { $window }: seen { $ago } on { $machine }
+quota-view-uncoupled = Not tied to one account: never counted as free capacity.
+quota-view-state-ok = Ready
+quota-view-state-low = Getting low
+quota-view-state-critical = Little left
+quota-view-state-uncoupled = Seen
+quota-view-state-exhausted = Used up
+quota-view-state-reset = Reset, not seen since
+quota-view-state-aged = Too old to tell
+quota-view-state-never = Nothing seen yet
+quota-view-state-unknown = Unknown
 project-quota-failed = The hub did not take the change. Nothing was changed.
 project-quota-failed-untrusted = The hub does not know this browser as one of your devices, so it could not check the change. Nothing was changed.
 project-quota-failed-changed = These settings were changed somewhere else since you opened them, so nothing was saved. This now shows what is in force; make your change again.

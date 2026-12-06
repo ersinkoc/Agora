@@ -48,6 +48,8 @@ import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecov
 import type { BoardRecoverApi } from './net/boardRecover';
 import { ProjectQuotaDialog } from './components/ProjectQuota';
 import type { ProjectQuota, ProjectQuotaAccess } from './net/projectQuota';
+import { ProjectQuotaViewDialog } from './components/ProjectQuotaView';
+import { quotaViewOf, type QuotaViewAccess } from './net/quotaView';
 
 // The pages live in `pages/`; their old import path stays.
 export { AuditPage } from './pages/AuditPage';
@@ -168,6 +170,37 @@ function ProjectQuotaDemo() {
   </div>;
 }
 
+// ADR-0156 slice 2 (t-2155): what a project sees of its plan limits, as a member opens "Plan limits…"; a fixed answer, nothing is sent.
+function QuotaViewDemo() {
+  const [open, setOpen] = useState(false);
+  const access: QuotaViewAccess = {
+    view: async () => {
+      const now = Date.now();
+      return quotaViewOf({
+        share: true, nowMs: now,
+        routes: [
+          { route: 'team-max', kind: 'claude-code', grouped: true, state: 'fresh', level: 'critical', nodeId: 'laptop', window: 'five_hour', observedAtMs: now - 240_000, resetsAtMs: now + 5_400_000, ready: true },
+          { route: 'solo', kind: 'claude-code', grouped: true, state: 'fresh', level: 'ok', nodeId: 'vps', window: 'seven_day', observedAtMs: now - 600_000, resetsAtMs: now + 2 * 86_400_000, ready: true },
+          { route: 'mini/codex', kind: 'codex', grouped: false, state: 'unknown', reason: 'aged', nodeId: 'mini', window: 'five_hour', observedAtMs: now - 7_200_000, resetsAtMs: now + 600_000 },
+        ],
+        notShared: ['desk'],
+        allowed: [
+          { route: 'solo', kind: 'claude-code', wouldStartOn: ['vps'] },
+          { route: 'team-max', kind: 'claude-code', wouldStartOn: ['laptop', 'mini'] },
+        ],
+        agents: [
+          { agentId: 'laptop/agent-1', nodeId: 'laptop', kind: 'claude-code', route: 'team-max', give: 'ok' },
+          { agentId: 'vps/agent-4', nodeId: 'vps', kind: 'claude-code', route: 'solo', give: 'ok' },
+        ],
+      });
+    },
+  };
+  return <div data-quota-view-gallery>
+    <Button onClick={() => setOpen(true)}>{t('quota-view-title')}</Button>
+    {open && <ProjectQuotaViewDialog access={access} projectId="github.com/acme/shop" name="shop" onClose={() => setOpen(false)} />}
+  </div>;
+}
+
 const demoRecover: BoardRecoverApi = {
   status: async () => ({ totalBytes: 2048, sha256: DEMO_RECORD_SHA }),
   download: async () => ({ kind: 'done', bytes: DEMO_RECORD, sha256: DEMO_RECORD_SHA }),
@@ -246,6 +279,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
         <BoardRecoverContext.Provider value={demoRecover}><BoardRecoverNotice projectId="github.com/acme/shop" project="shop" /></BoardRecoverContext.Provider>
       </div>
       <ProjectQuotaDemo />
+      <QuotaViewDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [
