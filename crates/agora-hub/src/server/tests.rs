@@ -2423,6 +2423,7 @@ mod audit_cleanup_tests {
                 confined: None,
                 dispatch_ref: None,
                 starter: None,
+                quota_word: None,
                 github_prepare: None,
                 rollup: None,
             }],
@@ -2489,6 +2490,7 @@ mod audit_cleanup_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            quota_word: None,
             github_prepare: None,
             rollup: None,
         }];
@@ -2563,6 +2565,7 @@ mod audit_cleanup_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            quota_word: None,
             github_prepare: None,
             rollup: None,
         };
@@ -2729,6 +2732,7 @@ mod opening_tests {
             confined: None,
             dispatch_ref: None,
             starter: None,
+            quota_word: None,
             github_prepare: None,
             rollup: None,
         };

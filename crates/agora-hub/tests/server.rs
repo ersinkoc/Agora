@@ -2003,9 +2003,62 @@ async fn quota_groups_go_only_to_an_agreeing_machine_and_project_settings_stay_o
         .await
         .expect("the group reaches the machine that agreed");
     assert!(matches!(
-        forwarded.command,
+        &forwarded.command,
         Some(command_request::Command::QuotaGroupSet(g)) if g.group == "team-max"
     ));
+    // t-2870: the hub records the word once the machine answers it ok, and only then.
+    let word = || st.hub.store().setting("quota.groups.n1").unwrap();
+    assert_eq!(word(), None, "nothing before the machine's answer");
+    let answer = |id: String, result| {
+        f(
+            STREAM_COMMANDS,
+            1,
+            v1::CommandResponse {
+                request_id: id,
+                result: Some(result),
+            }
+            .encode_to_vec(),
+        )
+    };
+    agreeing
+        .send(&answer(
+            forwarded.request_id,
+            command_response::Result::Ok(v1::CommandOk {
+                result: Some(command_ok::Result::Empty(v1::Empty {})),
+            }),
+        ))
+        .await
+        .unwrap();
+    let r = answer_to(&mut client, "to-n1").await;
+    assert!(
+        matches!(r.result, Some(command_response::Result::Ok(_))),
+        "{r:?}"
+    );
+    let kept = String::from_utf8(word().expect("the word is kept")).unwrap();
+    assert!(kept.contains("\"team-max\""), "{kept}");
+    // A clear the machine refuses leaves the word as it was.
+    let clear = command_request::Command::QuotaGroupClear(v1::QuotaGroupClear {
+        kind: "claude-code".into(),
+        signed_at_ms: 9,
+        ..Default::default()
+    });
+    client.send(&ask("clear", "n1", clear)).await.unwrap();
+    let forwarded = command_to_node(&mut agreeing, Duration::from_secs(5))
+        .await
+        .expect("the clear reaches the machine");
+    agreeing
+        .send(&answer(
+            forwarded.request_id,
+            command_response::Result::Err(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::ApprovalSignatureInvalid)
+                    .to_info(),
+            ),
+        ))
+        .await
+        .unwrap();
+    let r = answer_to(&mut client, "clear").await;
+    assert_eq!(err_code(&r), "approval.signature_invalid", "{r:?}");
+    assert_eq!(String::from_utf8(word().unwrap()).unwrap(), kept);
     // A project's settings: none set yet, and an unsigned set is refused; neither reaches a machine.
     client
         .send(&ask(

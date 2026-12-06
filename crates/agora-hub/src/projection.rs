@@ -24,6 +24,7 @@ use crate::store::{EventStore, StoreError};
 
 mod local_boards;
 mod process_runs;
+pub(crate) mod quota_routes;
 pub(crate) mod teams;
 pub(crate) use local_boards::valid_local_board_change;
 
@@ -418,6 +419,9 @@ pub struct View {
     /// ADR-0091: the newest `AgentQuotaObserved` per (machine, tool, window), a small bounded table ([`MAX_QUOTA_PER_NODE`] per
     /// machine). It carries no secret: percentage, reset time and labels only. Replayed to a window that connects later.
     pub quota: BTreeMap<(String, String, String), agora_protocol::v1::AgentQuotaObserved>,
+    /// ADR-0156 slice 2 (t-2870): the newest route reading per (machine, route, attribution, kind, window), bounded per machine
+    /// ([`quota_routes::MAX_ROWS_PER_NODE`]). Read by the project view only, never sent to a window as it is.
+    pub(crate) quota_routes: BTreeMap<quota_routes::RowKey, agora_protocol::v1::QuotaRouteObserved>,
     /// ADR-0103: the newest mesh messages per project, for a window's snapshot. Shared, so a clone of the view under the hub lock copies
     /// one pointer; folded in by [`View::apply_at`] only (a message needs its log position).
     pub messages: Arc<MessageRings>,
@@ -694,8 +698,9 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         // this hub keeps teams, blanks every one (seq consumed), never a refusal: a refusal would end the node's session, and the
         // unacked event would come back at every reconnect.
         Body::TeamChanged(_) => return Ok(None),
-        // ADR-0156 slice 1: a reading of the producer's own machine (it has no node field). The session stores it blank until the hub
-        // keeps route rows (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its link.
+        // ADR-0156 slice 1: a reading of the producer's own machine (it has no node field). The session stores it blank on a link that
+        // did not agree `usage.quota_routes.v1` (t-2154, agent-113's Q-A): refusing it here would end the node's session and stall its
+        // link.
         Body::QuotaRouteObserved(_) => return Ok(None),
         Body::LegacyTaskRetired(_) => return Err("legacy_task_retired"),
         // ADR-0122: the hub's word on a shared item; a node speaks only for itself when it refuses one.
@@ -963,6 +968,8 @@ impl View {
             .retain(|id, _| !hidden.contains(id.as_str()));
         v.quota
             .retain(|(node, _, _), _| !hidden.contains(node.as_str()));
+        v.quota_routes
+            .retain(|k, _| !hidden.contains(k.node.as_str()));
         // The rings are shared with the view; they are copied only when a forgotten node's message must go.
         let gone = v.messages.sent_from(&hidden);
         if !gone.is_empty() {
@@ -1685,6 +1692,10 @@ impl View {
                     }
                 }
             }
+            // ADR-0156 slice 2 (t-2870): a route reading of the producer's own machine, newest per route and window.
+            Body::QuotaRouteObserved(e) => {
+                quota_routes::apply(&mut self.quota_routes, producer, ev.at_ms, e);
+            }
             Body::AgentSessionConfig(e) => {
                 if let Some(a) = self.agents.get_mut(&q(&e.agent_id)) {
                     let fits = e.options.len() <= MAX_CONFIG_OPTIONS
@@ -2014,8 +2025,6 @@ impl View {
             // ADR-0088: the preview events change no view yet (schema only).
             | Body::PreviewSuggested(_)
             | Body::PreviewChanged(_)
-            // ADR-0156 slice 1: the session stores a node's route reading blank until the hub keeps route rows.
-            | Body::QuotaRouteObserved(_)
             | Body::AgentStartRefused(_) => {}
         }
     }
@@ -2119,7 +2128,7 @@ mod tests {
     /// ADR-0156 slice 1: a node's route reading names no other machine (it is never forged), and changes no view until the hub keeps
     /// route rows (the session stores it blank).
     #[test]
-    fn a_route_reading_from_a_node_names_no_other_machine_and_changes_no_view() {
+    fn a_route_reading_from_a_node_names_no_other_machine_and_is_kept_but_never_replayed() {
         let body = Body::QuotaRouteObserved(QuotaRouteObserved {
             route: "team-max".into(),
             kind: "claude-code".into(),
@@ -2138,6 +2147,9 @@ mod tests {
             ..Default::default()
         });
         assert!(view.session_replay().is_empty());
+        // t-2870: kept as the producer's row, for the project view only.
+        assert_eq!(view.quota_routes.len(), 1);
+        assert!(view.quota_routes.keys().all(|k| k.node == "laptop"));
     }
 
     #[test]

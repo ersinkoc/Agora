@@ -51,6 +51,10 @@ pub mod project_notice;
 mod project_quota;
 pub mod projection;
 pub mod proxy;
+// ADR-0156 slice 2 (t-2870): read by the project view and the route advice (t-2155), which are not built yet.
+#[allow(dead_code)]
+mod quota_view;
+mod quota_words;
 pub mod releases;
 pub mod replica;
 pub mod router;

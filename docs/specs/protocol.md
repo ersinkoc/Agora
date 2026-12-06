@@ -1986,6 +1986,27 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
     project-scoped window is ever given one. Residual, slice 1: there is no snapshot field, so a window that opens later sees a route
     only from its next reading (the node sends the last row of each route again at every agreeing `Welcome`); slice 2's project view
     is the reader.
+  - **Rows the hub keeps** (t-2870, `projection/quota_routes.rs`): the view keeps the newest reading per (machine, route,
+    attribution, kind, window), at most 64 per machine (the oldest goes), its time bounded by the event's own plus the skew, and never
+    its `percent`. A reading outside slice 1's shape is not kept: a `mixed` or `default_login` one that names a route (note 10), a
+    `run` one that names none, a route that is not a group name, or a level, attribution, source, kind or window outside their
+    words. A forgotten machine's rows are hidden with it. Only the project view reads them.
+  - **Group words the hub records** (t-2870, `quota_words.rs`): when a machine answers a `QuotaGroupSet` or `QuotaGroupClear` ok (a
+    retry of the word it holds answers ok too), the hub records the word as the machine keeps it: one per (kind, account), the newest
+    `signed_at_ms` wins, a clear stays as the word, at most 256 per machine. Kept in the hub's settings (`quota.groups.<node>`), so a
+    rebuild of the view reads the same words and a standby and an export carry them. A refused, lost or timed-out answer records
+    nothing; the owner's window sends the same word again and its ok is recorded then.
+  - **What one project sees** (t-2870, `quota_view.rs`, read by slice 2's view and advice): nothing while its `quota.share` is off.
+    Its machines are those with a folder of it or one of its running agents. A machine whose current link did not agree
+    `usage.quota_routes.v1` is listed as not shared, with none of its rows; an offline machine keeps its rows until they age. A
+    reading with no route is the machine's own entry `<node>/<kind>`. Only routes in `quota.routes` are kept (empty: the groups the
+    project's running agents' accounts map to under the recorded words). A group reading counts only while a recorded word on that
+    machine and kind names its group, and only if it was observed at or after the newest word recorded for that machine and kind,
+    taking the later of the word's signature and the hub's clock when the machine's ok was recorded (white/agent-73's rule; a reading
+    names no account, so any account's change holds back every group's older readings there).
+    Its state at the hub's clock: `reset` (no reset time, or it passed), `exhausted` (a 100 % reading before its reset), `aged`
+    (older than one hour, or its window's length when shorter), `invalid` (a window that is not `five_hour`, `seven_day` or
+    `minutes:<n>`), else `fresh`. Ready only when fresh, not exhausted and not `mixed`. No account and no percent leave it.
 - **Signed bytes (`agora-quota-share-v1`):** the domain, one NUL byte, then the action and its fields, each as `F(x)` (the decimal byte
   length of the UTF-8 text, `:`, then the text):
   - group set: `F(group-set) F(node_id) F(kind) F(account) F(group) F(signed_at_ms) F(nonce)`;

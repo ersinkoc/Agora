@@ -174,6 +174,7 @@ fn prepare(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        quota_word: None,
         rollup: None,
         github_prepare: Some(Box::new(Pending::Preview {
             scope,
@@ -274,6 +275,7 @@ pub(super) fn execute(
             confined: None,
             dispatch_ref: None,
             starter: None,
+            quota_word: None,
             rollup: None,
             github_prepare: Some(Box::new(Pending::Delivery {
                 scope,
@@ -357,6 +359,7 @@ pub(super) fn statuses(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        quota_word: None,
         rollup: None,
         github_prepare: Some(Box::new(Pending::Status { scope })),
     })

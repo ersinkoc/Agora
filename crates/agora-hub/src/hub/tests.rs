@@ -1966,6 +1966,59 @@ mod hub_tests {
         assert!(live_ts < u64::MAX - 1);
     }
 
+    /// ADR-0156 slice 2 (t-2870): a route reading taken on a link that agreed `usage.quota_routes.v1` is a row of the live view, the
+    /// same row a rebuild from the log gives (time bounded, no percent).
+    #[test]
+    fn a_route_reading_is_the_same_row_live_and_rebuilt() {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let routes = agora_protocol::handshake::QUOTA_ROUTES_V1;
+        let sup = Support {
+            generations: vec![1],
+            capabilities: vec![routes.into()],
+            required: vec![],
+        };
+        let mut session = NodeSession::new(hub.store(), "n1", &sup);
+        session
+            .hello(
+                &Hello {
+                    capabilities: vec![routes.into()],
+                    ..hello()
+                },
+                0,
+            )
+            .unwrap();
+        session.resume(&Resume::default()).unwrap();
+        let ev = Event {
+            producer_id: "n1".into(),
+            seq: 1,
+            at_ms: 0,
+            body: Some(Body::QuotaRouteObserved(
+                agora_protocol::v1::QuotaRouteObserved {
+                    route: "team-max".into(),
+                    kind: "claude-code".into(),
+                    window: "five_hour".into(),
+                    level: "critical".into(),
+                    percent: Some(96),
+                    resets_at_ms: u64::MAX - 1,
+                    observed_at_ms: u64::MAX - 1,
+                    attribution: "run".into(),
+                    source: "statusline".into(),
+                },
+            )),
+        };
+        hub.ingest(&mut session, &ev.encode_to_vec()).unwrap();
+        let live = hub.view().0.quota_routes;
+        let rebuilt = crate::projection::View::rebuild(hub.store())
+            .unwrap()
+            .0
+            .quota_routes;
+        assert_eq!(live.len(), 1);
+        assert_eq!(live, rebuilt);
+        let row = live.values().next().unwrap();
+        assert!(row.observed_at_ms < u64::MAX - 1);
+        assert_eq!((row.level.as_str(), row.percent), ("critical", None));
+    }
+
     const ROOT_0115: &str = "db6f7d0123456789abcdef0123456789abcdef01";
 
     /// ADR-0115: an older node's checkout and agent in `project` (in whatever case it spells it).

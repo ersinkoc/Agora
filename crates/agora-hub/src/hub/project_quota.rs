@@ -91,6 +91,16 @@ impl Hub {
         crate::project_quota::save(self.store(), &kept).map_err(internal)?;
         Ok(kept)
     }
+
+    /// ADR-0156 slice 2 (t-2870): records the owner's group word `node` took (it answered the command ok), under the hub lock as the
+    /// machine keeps it ([`crate::quota_words`]). A word the store could not keep is written to the log: until the owner sends it again,
+    /// readings of a group it set do not count, and readings of the group it ended age out within the hour (note 6).
+    pub(crate) fn quota_word_taken(&self, node: &str, word: crate::quota_words::Word, now_ms: u64) {
+        let _g = self.lock();
+        if let Err(e) = crate::quota_words::record(self.store(), node, word, now_ms) {
+            crate::log_line!("quota group word for {node} not kept: {e}");
+        }
+    }
 }
 
 #[cfg(test)]

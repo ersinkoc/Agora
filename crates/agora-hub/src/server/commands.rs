@@ -25,6 +25,8 @@ pub(super) struct Inflight {
     pub(super) dispatch_ref: Option<Vec<u8>>,
     /// ADR-0088 Amendment A point 7: the person who sent this `AgentLaunch`, remembered as the agent's starter when the node answers.
     pub(super) starter: Option<String>,
+    /// ADR-0156 slice 2 (t-2870): the quota group word this command states, recorded once the machine answers it ok.
+    pub(super) quota_word: Option<crate::quota_words::Word>,
     pub(super) github_prepare: Option<Box<super::github_prepare::Pending>>,
     /// K14: terminal input that may roll up into its minute's audit row: no `sent` row was written for it (`audit` is `None`); its
     /// answer counts it ([`Hub::audit_rollup_answered`]).
@@ -104,6 +106,7 @@ fn held_answer(
         confined: None,
         dispatch_ref: None,
         starter: None,
+        quota_word: None,
         github_prepare: None,
         rollup: None,
     }
@@ -576,12 +579,14 @@ where
     // own `quota.share_to_projects` is on); one that did not would refuse it all the same, but nothing is sent to it.
     if matches!(
         &req.command,
-        Some(command_request::Command::QuotaGroupSet(_) | command_request::Command::QuotaGroupClear(_))
-    ) && !req.target_node.is_empty()
-        && !hub.router().has_capability(
-            &req.target_node,
-            agora_protocol::handshake::QUOTA_ROUTES_V1,
+        Some(
+            command_request::Command::QuotaGroupSet(_)
+                | command_request::Command::QuotaGroupClear(_)
         )
+    ) && !req.target_node.is_empty()
+        && !hub
+            .router()
+            .has_capability(&req.target_node, agora_protocol::handshake::QUOTA_ROUTES_V1)
     {
         let error = Error::new(ErrorCode::ProtocolCapabilityMissing)
             .with("capability", agora_protocol::handshake::QUOTA_ROUTES_V1);
@@ -742,6 +747,7 @@ where
             dispatch_ref: dispatch_ref.clone(),
             starter: matches!(req.command, Some(command_request::Command::AgentLaunch(_)))
                 .then(|| who.user.clone()),
+            quota_word: req.command.as_ref().and_then(crate::quota_words::Word::of),
             github_prepare: None,
             rollup: None,
         })
@@ -819,6 +825,12 @@ where
                     if let Some(v1::command_ok::Result::AgentLaunch(l)) = &ok.result {
                         hub.note_starter(&item.node, &l.agent_id, user);
                     }
+                }
+                // ADR-0156 slice 2 (t-2870): the machine took the owner's group word (or had it already: a retry answers ok too).
+                if let (Some(word), Some(v1::command_response::Result::Ok(_))) =
+                    (&item.quota_word, &r.result)
+                {
+                    hub.quota_word_taken(&item.node, word.clone(), now_ms());
                 }
                 // A member's folder answer: only a folder inside their projects (a scope is always there when this is set).
                 if let Some(action) = &item.confined {
