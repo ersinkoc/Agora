@@ -346,3 +346,13 @@ The maintainer resolved these questions on 2026-11-27.
    hooks then), a real permission request or tool call on Windows, Codex with a login on Windows. The node looks for PowerShell on its
    own `PATH`, Codex on the agent's: where they differ (a `PATH` set for the kind or the account), Codex may fall back to `cmd.exe`
    while the node gave PowerShell commands; each hook then fails and the screen rules carry on.
+8. Verification (t-3548, 2026-12-06). Four tests that need no account cover the last items of the Verification section. A run's
+   token is refused after the node starts the program again, and on another agent's endpoint
+   (`crates/agora-node/tests/self_report.rs` `a_previous_runs_token_and_another_agents_token_are_refused`). Two hook `blocked`
+   reports and the screen's question then say `Blocked` once (`two_blocked_reports_and_the_screens_blocked_say_blocked_once`). A
+   reported `idle` types no helper prompt while the live screen shows a question above an empty box
+   (`a_reported_idle_types_no_prompt_while_the_screen_shows_a_question`). `agora agent report` prints nothing and exits 0 with no
+   socket, with a socket nobody serves, and on a refusal (`crates/agora/tests/self_report.rs`
+   `the_report_command_is_silent_and_succeeds_on_no_socket_a_dead_one_and_a_refusal`). "A verified holder reattachment keeps the last
+   accepted sequence" is not built as written: a process taken up from the holder gets no token and stays on screen detection until
+   its next launch (step 2).

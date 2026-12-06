@@ -445,3 +445,77 @@ fn the_status_line_reporter_runs_the_persons_own_line_with_the_same_input() {
     drop(rig);
     let _ = std::fs::remove_dir_all(&cfg);
 }
+
+/// ADR-0118 verification: `agora agent report` prints nothing and exits 0 within its 2 s, whatever happens to the report: no socket
+/// named, a socket nobody serves, and a refusal from the endpoint (read and dropped). A hook must never block a tool or add text.
+#[test]
+fn the_report_command_is_silent_and_succeeds_on_no_socket_a_dead_one_and_a_refusal() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-rep4-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let report = |socket: Option<&Path>| {
+        let mut cmd = Command::new(AGORA);
+        cmd.args([
+            "agent",
+            "report",
+            "--state",
+            "blocked",
+            "--event",
+            "PermissionRequest",
+        ])
+        .env_remove("AGORA_AGENT_SOCKET")
+        .env_remove("AGORA_REPORT_TOKEN")
+        .stdin(Stdio::null());
+        if let Some(s) = socket {
+            cmd.env("AGORA_AGENT_SOCKET", s)
+                .env("AGORA_REPORT_TOKEN", "0".repeat(64));
+        }
+        let t = Instant::now();
+        let out = cmd.output().unwrap();
+        (out, t.elapsed())
+    };
+    let silent = |what: &str, (out, took): (std::process::Output, Duration)| {
+        assert!(out.status.success(), "{what}: {:?}", out.status);
+        assert!(
+            out.stdout.is_empty() && out.stderr.is_empty(),
+            "{what}: {:?} {:?}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // The command's own budget is 2 s; the rest is a loaded machine starting a process.
+        assert!(took < Duration::from_secs(4), "{what}: {took:?}");
+    };
+    silent("no socket", report(None));
+    // A socket file left by a listener that is gone: the connection is refused.
+    let dead = dir.join("dead.sock");
+    #[cfg(unix)]
+    drop(std::os::unix::net::UnixListener::bind(&dead).unwrap());
+    silent("a dead socket", report(Some(&dead)));
+    // An endpoint that reads the report and refuses it, as the node does a wrong token.
+    let live = dir.join("live.sock");
+    let listener = agora_platform::local_listen(&live).unwrap();
+    let served = std::thread::spawn(move || {
+        use std::io::{BufRead, Write};
+        let mut stream = listener.accept().unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .unwrap();
+        stream
+            .write_all(
+                b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"error\",\"data\":{\"code\":\"agent.report_refused\",\"params\":{\"reason\":\"token\"}}}}\n",
+            )
+            .unwrap();
+        line
+    });
+    silent("a refusal", report(Some(&live)));
+    let line = served.join().unwrap();
+    assert!(
+        line.contains("\"agora/report_state\"") && line.contains("\"blocked\""),
+        "the endpoint read: {line}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

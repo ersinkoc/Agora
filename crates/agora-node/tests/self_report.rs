@@ -557,3 +557,183 @@ fn powershell_hooks_reach_a_program_and_a_cmd_shim_unchanged() {
     sup.stop(&a).unwrap();
     sup.stop(&b).unwrap();
 }
+
+/// ADR-0118 verification: a token is good for its own run only. After the program ends and the node starts it again, the token of the
+/// run before is refused (`token`) and the new one taken; another agent's token is refused on this agent's endpoint, and this one's on
+/// another's.
+#[test]
+fn a_previous_runs_token_and_another_agents_token_are_refused() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("restart");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "sleep 1; exit 3", true));
+    sup.register(manifest("steady", "true", true));
+    let a = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let b = sup
+        .start(&request(&e, "steady", "b"), Instant::now())
+        .unwrap();
+    let first = sup.report_token(&a).expect("the first run's token");
+    let other = sup.report_token(&b).expect("b's token");
+    let now = Instant::now();
+    assert_eq!(
+        sup.report_hook(&b, &report(&first, "working", 1, None), now)
+            .unwrap_err(),
+        "token",
+        "a's token on b's endpoint"
+    );
+    assert_eq!(
+        sup.report_hook(&a, &report(&other, "working", 1, None), now)
+            .unwrap_err(),
+        "token",
+        "b's token on a's endpoint"
+    );
+    // The program ends after a second; the node starts it again after its restart delay.
+    let end = Instant::now() + Duration::from_secs(30);
+    let (mut restarting, mut started) = (false, false);
+    while !started {
+        assert!(
+            Instant::now() < end,
+            "never restarted (restarting: {restarting})"
+        );
+        for ev in sup.tick(Instant::now()) {
+            match ev {
+                SupervisorEvent::Restarting { agent, .. } if agent == a => restarting = true,
+                SupervisorEvent::Started { agent } if agent == a && restarting => started = true,
+                _ => {}
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let second = sup.report_token(&a).expect("the second run's token");
+    let now = Instant::now();
+    assert_eq!(
+        sup.report_hook(&a, &report(&first, "working", 2, None), now)
+            .unwrap_err(),
+        "token",
+        "the run before's token was taken"
+    );
+    assert_eq!(
+        said(
+            &sup.report_hook(&a, &report(&second, "working", 3, None), now)
+                .unwrap()
+        ),
+        [(AgentState::Working, true)]
+    );
+    sup.stop(&a).unwrap();
+    sup.stop(&b).unwrap();
+}
+
+/// ADR-0118 decision 5: one dialog is one `Blocked`. The hook says blocked twice (as Claude Code's `PermissionRequest` and its later
+/// `Notification` do) and then the screen shows the question: the node says `Blocked` once, from the first report, and nothing after.
+#[test]
+fn two_blocked_reports_and_the_screens_blocked_say_blocked_once() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("once");
+    let mut sup = supervisor(&e);
+    sup.register(manifest("hooky", "sleep 1; echo Allow Bash", true));
+    let id = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let token = sup.report_token(&id).unwrap();
+    let mut seen = said(
+        &sup.report_hook(&id, &report(&token, "blocked", 1, None), Instant::now())
+            .unwrap(),
+    );
+    seen.extend(said(
+        &sup.report_hook(&id, &report(&token, "blocked", 2, None), Instant::now())
+            .unwrap(),
+    ));
+    // The screen's question, read by the node's own checks: wait until the screen shows it, then a second more of checks.
+    let screen = |sup: &Supervisor| {
+        sup.terminal(&id)
+            .unwrap()
+            .inspect(|t| t.bottom_non_empty_lines(4).join("\n"))
+    };
+    let end = Instant::now() + Duration::from_secs(15);
+    while !screen(&sup).contains("Allow Bash") {
+        assert!(Instant::now() < end, "the question never showed: {seen:?}");
+        seen.extend(said(&sup.tick(Instant::now())));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let more = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < more {
+        seen.extend(said(&sup.tick(Instant::now())));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(seen, [(AgentState::Blocked, true)]);
+    sup.stop(&id).unwrap();
+}
+
+/// ADR-0118 decision 7: a reported `idle` does not let the node type a helper's first prompt. The node's rule (ADR-0057, the one
+/// `deliver_by_rule` follows) takes a fresh look at the live screen, which shows a question above an empty input box: blocked, so
+/// nothing is typed, though the agent's own word is idle and the box alone would read ready.
+#[test]
+fn a_reported_idle_types_no_prompt_while_the_screen_shows_a_question() {
+    if !sh_on_path() {
+        return;
+    }
+    let e = env("noprompt");
+    let mut sup = supervisor(&e);
+    sup.register(
+        Manifest::parse(
+            "kind = \"hooky\"\ndisplay_name = \"K\"\nversion = \"1\"\nmin_engine = 1\n\
+             input_box = '^>[^\\S\\n]*([^\\n]*?)[^\\S\\n]*$'\n\
+             [process]\nlaunch = [\"sh\", \"-c\", \"printf 'Allow Bash?\\\\n> '; sleep 60\"]\n\
+             [hooks]\nformat = \"claude_settings_json\"\nflag = [\"--settings\", \"{hooks_file}\"]\n\
+             [[hooks.event]]\nname = \"Stop\"\nstate = \"idle\"\n\
+             [[rules]]\nid = \"ask\"\nstate = \"blocked\"\npriority = 900\nregion = \"bottom_non_empty_lines(4)\"\ncontains = \"Allow Bash\"\n\
+             [[rules]]\nid = \"box\"\nstate = \"idle\"\npriority = 100\nregion = \"bottom_non_empty_lines(4)\"\nregex = '^>'\n\
+             [[ready]]\nid = \"empty\"\nstate = \"idle\"\npriority = 1\nregion = \"bottom_non_empty_lines(4)\"\nregex = '^>[^\\S\\n]*$'\n",
+        )
+        .expect("manifest"),
+    );
+    let id = sup
+        .start(&request(&e, "hooky", "a"), Instant::now())
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut seen = Vec::new();
+    while !seen.contains(&(AgentState::Blocked, false)) {
+        assert!(
+            Instant::now() < end,
+            "the question never read blocked: {seen:?}"
+        );
+        seen.extend(said(&sup.tick(Instant::now())));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let token = sup.report_token(&id).unwrap();
+    assert_eq!(
+        said(
+            &sup.report_hook(&id, &report(&token, "idle", 1, None), Instant::now())
+                .unwrap()
+        ),
+        [(AgentState::Idle, true)]
+    );
+    let check = sup.screen_check(&id, "").expect("a terminal agent");
+    assert!(check.ready, "the empty box reads ready: {check:?}");
+    assert_eq!(check.state, Some(AgentState::Blocked), "{check:?}");
+    let sup = std::sync::Mutex::new(sup);
+    let typed = std::cell::Cell::new(false);
+    let outcome =
+        agora_node::spawn::deliver_by_rule(&sup, &id, "HELPER-FIRST-PROMPT", false, || {
+            typed.set(true)
+        });
+    let mut sup = sup.into_inner().unwrap();
+    assert!(
+        matches!(outcome, Err(agora_node::spawn::StartupRefusal::NotReady)),
+        "{outcome:?}"
+    );
+    assert!(!typed.get(), "the prompt's write began");
+    std::thread::sleep(Duration::from_millis(300));
+    let screen = sup
+        .terminal(&id)
+        .unwrap()
+        .inspect(|t| t.bottom_non_empty_lines(4).join("\n"));
+    assert!(!screen.contains("HELPER-FIRST-PROMPT"), "{screen}");
+    sup.stop(&id).unwrap();
+}

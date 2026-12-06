@@ -372,9 +372,10 @@ frame with grants and safe mode (#1218, #1236, #1238), and its evidence audit (#
   Cursor, Amp, Kiro, Droid, Qwen, Cline, ...); the 41 ACP registry kinds checked with real programs. The largest gap.
 - [ ] **M6.2 Detection engine and self-reported state** (G2): ADR-0117 and ADR-0118 accepted. Built: ADR-0117's engine steps 1 to 4
   (benchmark, timing gate, hold rules, anchored regions; no shipped manifest uses steps 2 to 4 yet) and all of ADR-0118 (hook reports,
-  Claude Code's and Codex's shipped hooks). Left ([status, 2026-12-06](../reviews/2026-12-06-m6-2-detection-status.md)): verification
-  tests for both ADRs; the timed and full-screen captures of the real agents behind steps 2 to 4 and the OSC 9;4 capture of step 5
-  (**human**); ADR-0117 step 6 (signed rule updates) waits on a decision about its envelope since ADR-0142 Amendment B.
+  Claude Code's and Codex's shipped hooks), with every verification test an agent can build (t-3535, t-3548). Left
+  ([status, 2026-12-06](../reviews/2026-12-06-m6-2-detection-status.md)): the timed and full-screen captures of the real agents
+  behind steps 2 to 4 and the OSC 9;4 capture of step 5 (**human**); ADR-0117 step 6 (signed rule updates) waits on a decision about
+  its envelope since ADR-0142 Amendment B.
 - [x] **M6.3 A plain terminal shows its agent** (G3): M3.4
 - [ ] **M6.4 A pushed event stream and a published API description** (G9, **decision**): `agora events` polls every 200 ms today
 - [x] **M6.5 A manual written for agents** (G10, no protocol change): a command that prints how to drive and customize Agora, so an

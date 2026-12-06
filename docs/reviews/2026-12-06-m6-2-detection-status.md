@@ -61,10 +61,16 @@ Verification items with no test found (all buildable with `agora-fake-agent` or 
 - a reported `idle` does not let the node type a helper's first prompt while the screen shows a dialog (decision 7);
 - `agora agent report` against a dead socket or a refusal (the silent socket and its time budget are tested in `reportcmd.rs`).
 
+Built since (2026-12-06): the four tests above, in t-3548. In `crates/agora-node/tests/self_report.rs` they are
+`a_previous_runs_token_and_another_agents_token_are_refused`, `two_blocked_reports_and_the_screens_blocked_say_blocked_once` and
+`a_reported_idle_types_no_prompt_while_the_screen_shows_a_question`. In `crates/agora/tests/self_report.rs` it is
+`the_report_command_is_silent_and_succeeds_on_no_socket_a_dead_one_and_a_refusal`. Each was seen failing with the line it guards
+taken out.
+
 ## Order of what is left
 
-1. ADR-0117 step 2's hidden-terminal floor test (t-3535 builds it).
-2. ADR-0118's four verification tests above, as one card.
+1. ADR-0117 step 2's hidden-terminal floor test: built (820df89fc, t-3535).
+2. ADR-0118's four verification tests above: built (t-3548).
 3. ADR-0117 step 6's amendment (A or B), for the maintainer; nothing is built before it.
 4. For a person: timed captures and transcript and model-picker screens of Claude Code and Codex (steps 2 to 4), and the OSC 9;4
    capture (step 5). Listed under "Needs a person" in [decisions](../backlog/decisions.md).
