@@ -3249,6 +3249,8 @@ office-more-agents = Masasını ziyaret etmek için rehberden bir ajan seçin.
 office-agents = { $count } ajan
 office-back-floor = { $name } katına dön
 office-message-route = { $from } → { $to }
+# Office round 5: the arrow between a message's sender and its recipient, drawn on its own so each name can shorten.
+office-route-arrow = →
 office-workspace = Çalışma alanı
 office-places = Rehber
 office-activity = Trafik

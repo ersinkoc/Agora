@@ -640,3 +640,17 @@ work. Round 4 changed what the tags and lists say, not the frame loop, and costs
 - `docs/ux/screens/office-audit/2026-12-06-r4-agent-closeup-light.png`
 - `docs/ux/screens/office-audit/2026-12-06-r4-window-dark.png`
 - `docs/ux/screens/office-audit/2026-12-06-phone-office-answer-light.png`, `-dark.png` (the phone pass)
+
+# Round 5 (2026-12-06, small steps)
+
+Round 4's leftovers and what its runs showed, each built and pushed on its own.
+
+- **A message row cut the colour word.** On Campus, `acp-chat · mint → acp-chat · am…` cut the recipient's colour, the part that
+  tells two agents of one kind apart. Each name now shortens its kind and keeps its colour word: `acp-c… · mint → acp-c… · amber`
+  (`ChangeList.tsx` `MessageRoute`; a reader and the hover title get the whole route) (`2026-12-06-r5-route-dark.png`,
+  `2026-12-06-r5-route-light.png`).
+- **A crashed holder keeps its task, and the Office already says so.** A run in which an agent claimed a task and then crashed
+  (`crash`, the fake agent's exit) left the task in progress; the node restarted the agent, which came back idle and still holding the
+  task, so it reads `Stalled` (Gap 17). An agent stopped by a person gives its tasks back (the board shows them in the backlog). A task
+  whose holder has ended and stays held (`ownerEnded`) did not appear in these runs, so Campus lists no such task until a run shows one.
+

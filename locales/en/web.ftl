@@ -3366,6 +3366,8 @@ office-agents = { $count ->
 }
 office-back-floor = Back to { $name }
 office-message-route = { $from } → { $to }
+# Office round 5: the arrow between a message's sender and its recipient, drawn on its own so each name can shorten.
+office-route-arrow = →
 office-workspace = Workspace
 office-places = Places
 office-activity = Traffic

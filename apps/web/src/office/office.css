@@ -631,6 +631,12 @@
 
 /* Audit round 3: a message row's route stays on one line; the close-up's wait under its request card; the way back is a button. */
 .office-change-route { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Round 5: each name shortens its kind and keeps its colour word (the part that tells two agents of one kind apart). */
+.office-route-names { display: flex; align-items: baseline; gap: 0.3em; min-width: 0; }
+.office-route-name { display: inline-flex; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+.office-route-head { min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; }
+.office-route-tail, .office-route-arrow { flex: none; }
+.office-route-tail { padding-inline-start: 0.25em; }
 .office-agent-waiting { margin: 0; color: var(--state-needs-you); font-size: var(--text-12); font-weight: 600; }
 /* Audit round 4 Gap 16: what the work changed, with the way to the window's Changes. */
 .office-agent-changes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: var(--space-1) 0 0; font-size: var(--text-12); }

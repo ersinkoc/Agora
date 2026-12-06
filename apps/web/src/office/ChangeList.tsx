@@ -36,7 +36,7 @@ export function ChangeList({ changes, names, locations, now, onVisit, limit = 4 
         const main = change.kind === 'task'
           ? <span dir="auto">{visible(change.title || t('board-task-untitled'))}</span>
           : change.kind === 'message'
-            ? <span dir="auto" className="office-change-route">{t('office-message-route', { from: visible(change.from ?? ''), to: visible(change.to ?? '') })}</span>
+            ? <MessageRoute from={visible(change.from ?? '')} to={visible(change.to ?? '')} />
             : <span dir="auto">{visible(name || t('state-unknown'))}</span>;
         const what = change.kind === 'task' ? [name, t(`office-task-${change.status ?? 'open'}`)]
           : change.kind === 'message' ? [clipText(visible(change.text ?? ''), 80)]
@@ -50,4 +50,28 @@ export function ChangeList({ changes, names, locations, now, onVisit, limit = 4 
       })}
     </ul>
   </section>;
+}
+
+/** A message row's route on one line (audit round 3). Round 5: when it is too long, each name gives up its kind before the part that
+ *  tells two agents of one kind apart (`acp-chat · mint` keeps `· mint`), so `acp-chat · mint → acp-chat · amber` reads
+ *  `acp-ch… · mint → acp-ch… · amber`, not `… → acp-chat · am…`. A reader hears the whole route. */
+export function MessageRoute({ from, to }: { from: string; to: string }) {
+  return <span dir="auto" className="office-change-route" title={t('office-message-route', { from, to })}>
+    <span className="sr-only">{t('office-message-route', { from, to })}</span>
+    <span className="office-route-names" aria-hidden="true">
+      <RouteName name={from} /><span className="office-route-arrow">{t('office-route-arrow')}</span><RouteName name={to} />
+    </span>
+  </span>;
+}
+
+/** A name split at its last ` · ` (the window's `kind · colour`, or a name a person gave with one): the head may shorten, the tail
+ *  (`· colour`, its space drawn by the style) stays whole. A name without one shortens at its end. */
+export function routeNameParts(name: string): [head: string, tail: string] {
+  const at = name.lastIndexOf(' · ');
+  return at > 0 ? [name.slice(0, at), name.slice(at + 1)] : [name, ''];
+}
+
+function RouteName({ name }: { name: string }) {
+  const [head, tail] = routeNameParts(name);
+  return <span className="office-route-name"><span className="office-route-head">{head}</span>{tail && <span className="office-route-tail">{tail}</span>}</span>;
 }
