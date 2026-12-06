@@ -166,7 +166,7 @@ fn fetch_checkpoint(
                 hook(checkout);
             }
         });
-        let mut command = refs_only(checkout);
+        let mut command = git_in(checkout);
         command
             .command
             .env("GIT_ALLOW_PROTOCOL", allowed)
@@ -251,7 +251,7 @@ fn fetch_args(url: &str, refspecs: &[String]) -> Vec<String> {
 fn checkout_runs_programs(checkout: &Path, deadline: Instant) -> Result<bool, GitError> {
     const KEEP: u64 = 64 * 1024;
     let (status, out) = super::bounded(
-        refs_only(checkout),
+        git_in(checkout),
         &[
             "config",
             "--show-scope",
@@ -284,7 +284,7 @@ fn remote_of(checkout: &Path, branch: &str, deadline: Instant) -> Result<Option<
     let remote = match configured {
         Some(remote) => remote,
         None => {
-            let (status, out) = super::bounded(refs_only(checkout), &["remote"], deadline, 4096)?;
+            let (status, out) = super::bounded(git_in(checkout), &["remote"], deadline, 4096)?;
             let listed = String::from_utf8_lossy(&out);
             let mut remotes = listed.lines().map(str::trim).filter(|r| !r.is_empty());
             match (status.success(), remotes.next(), remotes.next()) {
@@ -301,7 +301,7 @@ fn remote_of(checkout: &Path, branch: &str, deadline: Instant) -> Result<Option<
 /// One config value of the checkout (`git config --get`), `None` when it is not set.
 fn config_value(checkout: &Path, key: &str, deadline: Instant) -> Result<Option<String>, GitError> {
     let (status, out) = super::bounded(
-        refs_only(checkout),
+        git_in(checkout),
         &["config", "--get", "--end-of-options", key],
         deadline,
         4096,
@@ -376,7 +376,7 @@ fn person_config(
 ) -> Result<Vec<ConfigEntry>, GitError> {
     const KEEP: u64 = 64 * 1024;
     let (status, out) = super::bounded(
-        refs_only(checkout),
+        git_in(checkout),
         &["config", "--show-scope", "-z", "--get-regexp", regexp],
         deadline,
         KEEP,
@@ -422,7 +422,7 @@ fn shell_quoted(text: &str) -> String {
 fn url_names_a_remote(checkout: &Path, url: &str, deadline: Instant) -> Result<bool, GitError> {
     const KEEP: u64 = 64 * 1024;
     let (status, out) = super::bounded(
-        refs_only(checkout),
+        git_in(checkout),
         &["config", "--name-only", "-z", "--get-regexp", r"^remote\."],
         deadline,
         KEEP,
@@ -447,6 +447,16 @@ fn names_remote(out: &[u8], url: &str) -> Option<bool> {
         found |= remote == url;
     }
     Some(found)
+}
+
+/// The node's [`refs_only`] git in `checkout`, for every command of the fetch. Under test it also reads neither the system nor the global
+/// config and never lets Git Credential Manager ask anything, so a test reaches none of the person's settings or credential helpers.
+fn git_in(checkout: &Path) -> super::GitCommand {
+    #[allow(unused_mut)]
+    let mut command = refs_only(checkout);
+    #[cfg(test)]
+    tests::away_from_the_person(&mut command.command);
+    command
 }
 
 /// A URL the node passes to git: not empty, not an option, no control or space characters, and a `/` somewhere (git reads a legacy
@@ -489,8 +499,27 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    /// Keeps a test's git away from the person's own settings: no system config (Git for Windows' sets `credential.helper=manager`), no
+    /// global config, and Git Credential Manager never asks, so no test starts the person's credential helpers or reads their config.
+    pub(super) fn away_from_the_person(command: &mut Command) -> &mut Command {
+        command
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                std::env::temp_dir().join("agora-cpf-no-global-config"),
+            )
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_TERMINAL_PROMPT", "0")
+    }
+
+    /// `path` with `/` between its parts. A Windows path's `\` is an escape in git's config text and in `sh`, and a URL needs `/`.
+    fn slash(path: &Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
+
     fn git(dir: &Path, args: &[&str]) -> String {
-        let out = Command::new("git")
+        let mut command = Command::new("git");
+        command
             .arg("-C")
             .arg(dir)
             .args([
@@ -501,10 +530,8 @@ mod tests {
                 "-c",
                 "commit.gpgsign=false",
             ])
-            .args(args)
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .output()
-            .unwrap();
+            .args(args);
+        let out = away_from_the_person(&mut command).output().unwrap();
         assert!(
             out.status.success(),
             "git {args:?}: {}",
@@ -656,13 +683,9 @@ mod tests {
         );
         let marker = root.join("ran");
         let script = root.join("ext.sh");
-        std::fs::write(
-            &script,
-            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-        )
-        .unwrap();
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\n", slash(&marker))).unwrap();
         let _ = Command::new("chmod").arg("755").arg(&script).status();
-        let ext = format!("ext::{}", script.display());
+        let ext = format!("ext::{}", slash(&script));
         assert!(url_ok(&ext));
         git(&down, &["remote", "set-url", "origin", &ext]);
         assert_eq!(
@@ -672,7 +695,7 @@ mod tests {
         assert!(!marker.exists(), "the ext:: command never ran");
         // GIT_ALLOW_PROTOCOL overrides the checkout's own protocol settings (which also stop the fetch on their own, below).
         let (status, _) = {
-            let mut command = refs_only(&down);
+            let mut command = git_in(&down);
             command.command.env("GIT_ALLOW_PROTOCOL", ALLOWED);
             let url = format!("file://{}", root.join("up").display());
             super::super::bounded(
@@ -744,7 +767,7 @@ mod tests {
             &down,
             &["config", "fetch.bundleURI", bundle.to_str().unwrap()],
         );
-        let mut command = refs_only(&down);
+        let mut command = git_in(&down);
         command.command.env("GIT_ALLOW_PROTOCOL", ALLOWED);
         let refspec = format!(
             "+refs/heads/feat:refs/agora/checkpoint/{}/branch",
@@ -760,12 +783,11 @@ mod tests {
             !after.contains("refs/bundles/") && !after.contains("refs/agora/"),
             "{after}"
         );
-        let held = Command::new("git")
-            .arg("-C")
+        let mut held = Command::new("git");
+        held.arg("-C")
             .arg(&down)
-            .args(["cat-file", "-e", &format!("{tip}^{{commit}}")])
-            .status()
-            .unwrap();
+            .args(["cat-file", "-e", &format!("{tip}^{{commit}}")]);
+        let held = away_from_the_person(&mut held).status().unwrap();
         assert!(!held.success(), "the bundle's commit was not imported");
         let bundles = down.join(".git/objects/bundles");
         assert!(!bundles.exists() || std::fs::read_dir(&bundles).unwrap().next().is_none());
@@ -849,11 +871,11 @@ mod tests {
         let script = root.join("planted-ssh.sh");
         std::fs::write(
             &script,
-            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display()),
+            format!("#!/bin/sh\ntouch '{}'\nexit 1\n", slash(&marker)),
         )
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&script).status();
-        let planted = script.display().to_string();
+        let planted = slash(&script);
         let fetch = CheckpointFetch::new();
         // Control: written before the check, the key refuses the fetch.
         git(&down, &["config", "core.sshCommand", &planted]);
@@ -957,11 +979,11 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let script = root.join(format!("{name}.sh"));
         std::fs::write(
             &script,
-            format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+            format!("#!/bin/sh\ntouch '{}'\nexit 0\n", slash(&marker)),
         )
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&script).status();
-        (script.display().to_string(), marker)
+        (slash(&script), marker)
     }
 
     /// The look with `config` appended to the checkout's `.git/config` in the window: after the node's check, before the fetch.
@@ -996,18 +1018,16 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let fetch = CheckpointFetch::with_transports("http");
         // Control: a 401 from this server starts the helpers git is given.
         let (given, given_ran) = marker_script(&root, "given");
-        let _ = Command::new("git")
-            .arg("-C")
-            .arg(&down)
-            .args([
-                "-c",
-                &format!("credential.helper=!{given}"),
-                "ls-remote",
-                &url,
-            ])
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .unwrap();
+        let mut control = Command::new("git");
+        control.arg("-C").arg(&down).args([
+            "-c",
+            "credential.helper=",
+            "-c",
+            &format!("credential.helper=!{given}"),
+            "ls-remote",
+            &url,
+        ]);
+        let _ = away_from_the_person(&mut control).output().unwrap();
         assert!(given_ran.exists(), "the server's 401 starts a helper");
         // Written before the check, the key refuses the fetch.
         let (before, before_ran) = marker_script(&root, "before");
@@ -1061,10 +1081,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         git(&root, &["clone", "-q", "--shared", "lend", "shared"]);
         let down = root.join("shared");
         let up = root.join("up");
-        git(
-            &down,
-            &["remote", "set-url", "origin", up.to_str().unwrap()],
-        );
+        git(&down, &["remote", "set-url", "origin", &slash(&up)]);
         super::super::trusted_alternates::Baseline::capture(&down)
             .unwrap()
             .save(&data)
@@ -1084,10 +1101,7 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         );
         // Control: git runs that key in a plain fetch from the same checkout.
         git(&up, &["commit", "-q", "--allow-empty", "-m", "c"]);
-        git(
-            &down,
-            &["fetch", "-q", up.to_str().unwrap(), "feat:refs/control"],
-        );
+        git(&down, &["fetch", "-q", &slash(&up), "feat:refs/control"]);
         assert!(planted_ran.exists(), "a plain fetch runs the key");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1132,11 +1146,11 @@ local\0credential.helper\n!planted\0worktree\0credential.https://h.example.helpe
         let stub = root.join("ssh-stub.sh");
         std::fs::write(
             &stub,
-            format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", log.display()),
+            format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 1\n", slash(&log)),
         )
         .unwrap();
         let _ = Command::new("chmod").arg("755").arg(&stub).status();
-        TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(stub.display().to_string()));
+        TEST_SSH.with(|ssh| *ssh.borrow_mut() = Some(slash(&stub)));
         let fetch = CheckpointFetch::new();
         let asked = || std::fs::read_to_string(&log).unwrap_or_default();
         // Control: the server is asked for git-upload-pack on the URL's path.
