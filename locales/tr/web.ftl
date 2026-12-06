@@ -3245,6 +3245,16 @@ office-agent-branch = Dal
 office-agent-model = Model
 office-agent-parent = Başlatan
 office-agent-tasks = Atanmış görevler
+# Audit round 4 Gap 16: the files with changes in the agent's workspace (two agents in one workspace show the same count).
+office-agent-changes = { $count ->
+    [one] Çalışma alanında 1 dosya değişti
+   *[other] Çalışma alanında { $count } dosya değişti
+}
+office-open-changes = Değişiklikleri aç
+office-files-short = { $count ->
+    [one] 1 dosya
+   *[other] { $count } dosya
+}
 office-tasks-empty = Bu proje panosunda görev yok
 office-breadcrumb = Şu anki konum
 office-show-more = Daha fazla göster

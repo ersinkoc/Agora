@@ -8,7 +8,7 @@ import { ATTENTION_DWELL_MS, attentionPrefs } from '../net/attention';
 import type { ApprovalModel } from '../net/view';
 import { CampusOverview } from './CampusOverview';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent } from './OfficeAsk';
+import { askWaited, OfficeAsk, withChanges, officeAskLayout, requestsByAgent } from './OfficeAsk';
 import type { campusOverview } from './overview';
 
 // t-2950 (Office round 2, gap 6): a request is answered in the Office with the window's own card, through the panels' own resolve.
@@ -333,5 +333,16 @@ describe("the Office's answer guard key", () => {
     const walking = { ...base, recalls: [['n1/a5', 'returning', '']] };
     expect(officeAskLayout({ ...walking, recalls: [['n1/a5', 'board', 'Fix the login redirect']] })).not.toBe(officeAskLayout(walking));
     expect(officeAskLayout({ ...base })).toBe(key);
+  });
+});
+
+describe('what the work changed, on a desk tag and a Places row (audit round 4 Gap 16)', () => {
+  it('ends the line in the workspace\'s changed files, stands alone without a line, and adds nothing at 0', () => {
+    expect(withChanges('Add the usage chart', 3)).toBe('Add the usage chart · 3 files');
+    expect(withChanges(undefined, 1)).toBe('1 file');
+    expect(withChanges('on a break in the garden', 0)).toBe('on a break in the garden');
+    expect(withChanges(undefined)).toBeUndefined();
+    setLanguage('tr');
+    expect(withChanges('Grafiği ekle', 2)).toBe('Grafiği ekle · 2 dosya');
   });
 });

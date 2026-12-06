@@ -181,7 +181,7 @@ function tool(panel: ToolPanel): PanelRender {
 const MAP_VIEW_KEY = 'agora.map.view';
 const readMapView = () => { try { return localStorage.getItem(MAP_VIEW_KEY) === 'office'; } catch { return false; } };
 
-function Topology({ state, onOpen, onResolve, loadHistory }: { state: PanelState; onOpen: PanelActions['openAgent']; onResolve?: PanelActions['resolve']; loadHistory?: PanelSources['loadHistory'] }) {
+function Topology({ state, onOpen, onResolve, onChanges, loadHistory }: { state: PanelState; onOpen: PanelActions['openAgent']; onResolve?: PanelActions['resolve']; onChanges?: (agentId: string) => void; loadHistory?: PanelSources['loadHistory'] }) {
   // The title bar's map button asks for the office over the whole window (t-634 F2: a maximized pane still left the side panels and
   // a third of the window to it); else the view last chosen in this browser, in the pane.
   const [asked] = useState(takeOfficeRequest);
@@ -208,7 +208,8 @@ function Topology({ state, onOpen, onResolve, loadHistory }: { state: PanelState
           <Icon name="close" className="size-3.5" />{t('map-window-back')}</button>}
       </div>
       {office ? <Suspense fallback={<div className="fleet-map fleet-map--empty" role="status">{t('office-loading')}</div>}>
-        <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory} />
+        <Office state={state} onBoardNavigate={() => setWhole(false)} onOpen={(id) => { setWhole(false); onOpen(id); }} onResolve={onResolve} whole={whole} loadHistory={loadHistory}
+          onOpenChanges={onChanges && ((id) => { setWhole(false); onChanges(id); })} />
       </Suspense> : <FleetMap machines={state.machines} fleet={state.fleet} messages={state.messages} boards={state.boards} onOpen={(id) => { setWhole(false); onOpen(id); }} />}
     </div>
   );
@@ -221,7 +222,8 @@ const RENDERS: Record<Exclude<BuiltinPanel, 'empty'>, PanelRender> = {
   tasks: details('board'),
   messages: details('messages'),
   usage: details('usage'),
-  map: ({ state, actions, sources }) => <Topology state={state} onOpen={actions.openAgent} onResolve={actions.resolve} loadHistory={sources.loadHistory} />,
+  map: ({ state, actions, sources }) => <Topology state={state} onOpen={actions.openAgent} onResolve={actions.resolve}
+    onChanges={sources.loadDiff ? (id) => actions.openTool('changes', id) : undefined} loadHistory={sources.loadHistory} />,
   preview: ({ state, actions }) => <PreviewPane state={state.previews} actions={actions.previews} machines={state.previewMachines ?? state.machines} fleet={state.fleet} preferredNode={state.previewMachine} />,
   theme: () => <div className="min-h-0 flex-1 overflow-y-auto"><ThemeEditor /></div>,
   terminal: tool('terminal'),

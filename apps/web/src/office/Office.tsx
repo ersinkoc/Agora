@@ -17,7 +17,7 @@ import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
-import { askWaited, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
+import { askWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -99,7 +99,7 @@ function Legend() {
 // Office covers the window (its cards move when that changes).
 // `onHandOff` (a phone, the maintainer's option (b), 2026-12-06): every Answer opens the agent's own screen, whose cards and bar answer
 // with the phone's guard; the Office draws no request card and answers nothing.
-export default function Office({ state, onOpen, onResolve, onHandOff, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
+export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChanges, whole, loadHistory, onBoardNavigate }: { state: OfficeState; onOpen: (agentId: string) => void; onResolve?: OfficeResolve; onHandOff?: (agentId: string) => void; onOpenChanges?: (agentId: string) => void; whole?: boolean; loadHistory?: PanelSources['loadHistory']; onBoardNavigate?: () => void }) {
   const { fleet, machines, approvals, boards, messages, link, locations, notice } = state;
   const buildings = useMemo(() => officePlan(machines, fleet, boards, approvals, locations), [machines, fleet, boards, approvals, locations]);
   const activity = useMemo(() => officeActivity(buildings, messages, boards), [buildings, messages, boards]);
@@ -280,6 +280,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, whole, loa
   const tiles = useMemo(() => new Map(fleet.map((entry) => [entry.id, entry])), [fleet]);
   // The line under an agent's name at its desk: what it asks you, else what it does, else how long it has been in its state (from a
   // minute on, so the line changes at most once a minute).
+  const sinceLine = (entry: OfficeAgent) => {
+    const since = tiles.get(entry.id)?.since;
+    return since && now - since >= 60_000 ? agoShort(since, now) : undefined;
+  };
   const doingNow = (entry: OfficeAgent, max?: number) => {
     const ask = entry.state === 'needs-you' ? asking.get(entry.id)?.[0] : undefined;
     if (ask) return t(`office-asks-${askKind(ask)}`);
@@ -290,10 +294,9 @@ export default function Office({ state, onOpen, onResolve, onHandOff, whole, loa
     return undefined;
   };
   const doing = (entry: OfficeAgent) => {
-    const what = doingNow(entry);
-    if (what) return what;
-    const since = tiles.get(entry.id)?.since;
-    return since && now - since >= 60_000 ? agoShort(since, now) : undefined;
+    const what = doingNow(entry) ?? sinceLine(entry);
+    // Audit round 4 Gap 16: what the work changed, after the line: the files with changes in the agent's workspace.
+    return withChanges(what, tiles.get(entry.id)?.filesChanged);
   };
   // The close-up says what the agent does now in full: what it asks, the task it took, what it last said, or its break. A request is
   // the window's own card, answerable here (t-2950); every request it waits on, each its own card (t-3012).
@@ -706,6 +709,12 @@ export default function Office({ state, onOpen, onResolve, onHandOff, whole, loa
                   {waited && <p className="office-agent-waiting">{waited}</p>}
                   {building.online ? agentNow && <p className="office-agent-doing" dir="auto">{visible(agentNow)}</p>
                     : <p className="office-muted">{t('machine-offline')}{lastSeen(building) && <> · {lastSeen(building)}</>} · {lastKnown(agent)}</p>}
+                  {/* Audit round 4 Gap 16: what the work changed. The count is the workspace's (two agents in one show the same), and
+                      it opens the window's Changes for this agent, as its pane header's chip does. */}
+                  {building.online && (tile?.filesChanged ?? 0) > 0 && <p className="office-agent-changes">
+                    <span>{t('office-agent-changes', { count: tile?.filesChanged ?? 0 })}</span>
+                    {onOpenChanges && <button type="button" className="kit-btn kit-btn--sm office-button" onClick={() => onOpenChanges(agent.id)}>{t('office-open-changes')}</button>}
+                  </p>}
                   {assigned.length > 0 && <div className="office-assigned">
                     <h4>{t('office-agent-tasks')}</h4>
                     <ul>{assigned.map((task) => <li key={task.id} dir="auto">{visible(task.title || t('board-task-untitled'))}</li>)}</ul>

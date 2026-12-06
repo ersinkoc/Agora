@@ -551,6 +551,9 @@ is in the window and absent from the view meant to show the fleet's work. **Chan
 proj` (the workspace's changes, not the agent's: two agents in one workspace show the same count) with a button that opens the
 window's Changes for that agent, as the pane header's chip does. On a floor, the desk tag's second line ends in `· 3 files`, and the
 building rail's floor rows count the floor's changed workspaces. No new data: the window already holds the count.
+**Built (t-3325):** the desk tag and the Places row end in `· 3 files`, and the close-up says `3 files changed in its workspace` with
+Open changes (the window's Changes beside the agent) (`2026-12-06-g16-closeup-dark.png`, `2026-12-06-g16-floor-light.png`). The
+building rail's count is left for later; its rows already carry a floor's work in progress.
 
 ### Gap 17 — Work that stopped looks like rest
 

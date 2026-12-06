@@ -3362,6 +3362,16 @@ office-agent-branch = Branch
 office-agent-model = Model
 office-agent-parent = Started by
 office-agent-tasks = Assigned tasks
+# Audit round 4 Gap 16: the files with changes in the agent's workspace (two agents in one workspace show the same count).
+office-agent-changes = { $count ->
+    [one] 1 file changed in its workspace
+   *[other] { $count } files changed in its workspace
+}
+office-open-changes = Open changes
+office-files-short = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
 office-tasks-empty = No tasks on this project board
 office-breadcrumb = Current location
 office-show-more = Show more

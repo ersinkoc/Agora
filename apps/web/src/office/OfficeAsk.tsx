@@ -56,3 +56,11 @@ export function askWaited(since: number | undefined, now: number): string | unde
   const at = Math.min(since, now);
   return now - at < 60_000 ? t('office-asked-now') : t('office-waiting-for', { time: agoShort(at, now) });
 }
+
+/** Audit round 4 Gap 16: a desk tag's and a Places row's line ends in what the work changed, the files with changes in the agent's
+ *  workspace (`3 files`); a line with nothing else is that alone, and none is none. */
+export function withChanges(line: string | undefined, files = 0): string | undefined {
+  if (files <= 0) return line;
+  const changed = t('office-files-short', { count: files });
+  return line ? `${line} · ${changed}` : changed;
+}
