@@ -17,7 +17,7 @@ import { BoardPickup, BoardPickupContext, PickupMark } from './BoardPickup';
 import { BoardNotices, BoardNoticesContext } from './BoardNotices';
 import { ProjectWorkspaces } from './ProjectBoard';
 import { ProjectTeam, TeamContext, useTeamTab } from './ProjectTeam';
-import { rolesByAgent, teamKey } from '../net/team';
+import { rolesByAgent, teamBoard, teamKey } from '../net/team';
 import { ProjectGitHub, ProjectGitHubContext } from './ProjectGitHub';
 import { visible } from '../net/hidden';
 import { hubNow } from '../net/hubClock';
@@ -255,8 +255,9 @@ export function BoardColumns({ board, onNavigate }: { board: BoardModel; onNavig
   const api = board.writer ? undefined : editing;
   // ADR-0155 point 10: each card says its holder's team role, and the Board filters by it.
   const team = useContext(TeamContext);
-  const tasks = useMemo(() => withRoles(board.tasks, rolesByAgent(team?.teams?.get(teamKey(board.projectId, board.writer?.id)), team?.agents ?? [])),
-    [board.tasks, board.projectId, board.writer?.id, team?.teams, team?.agents]);
+  const teamWriter = teamBoard(board)?.writer?.id;
+  const shownTeam = teamBoard(board) && team?.teams?.get(teamKey(board.projectId, teamWriter));
+  const tasks = useMemo(() => withRoles(board.tasks, rolesByAgent(shownTeam, team?.agents ?? [])), [board.tasks, shownTeam, team?.agents]);
   const [dialog, setDialog] = useState<{ task?: string; lookup?: boolean; trigger: HTMLElement }>();
   const [now, setNow] = useState(hubNow);
   const anyClaims = board.tasks.some(task => task.status === 'claimed');

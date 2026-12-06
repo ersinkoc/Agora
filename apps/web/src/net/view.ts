@@ -1534,7 +1534,12 @@ export interface BoardTaskModel {
 }
 export interface BoardLeaseModel { path: string; holder: string; expiresAtMs: number }
 export interface BoardFolderModel { nodeId: string; machine: string; path: string }
-export interface BoardModel { shared?: boolean; machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
+/**
+ * `teamWriter` (t-2981), set by `boards()` on the hub's copy of a project only: the node whose board writes the team this copy shows, when
+ * the project's team is on its machine's board for the team alone (Review off: the window has no board of that machine to show it on);
+ * `null` when the window shows that machine's own board, which then has the Team tab. Absent: the team of the board's own writer.
+ */
+export interface BoardModel { teamWriter?: string | null; shared?: boolean; machineIds?: readonly string[]; projectId: string; project: string; writer?: { id: string; name: string }; frozen?: boolean; reviewEnabled?: boolean; folders: BoardFolderModel[]; tasks: BoardTaskModel[]; leases: BoardLeaseModel[] }
 
 export function boardKey(board: BoardModel): string {
   return boardWriterKey(board.projectId, board.writer?.id);
@@ -1736,8 +1741,31 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
       tasks, leases: [],
     });
   }
+  const shownLocal = new Set(localModels.map((m) => m.projectId));
+  for (const b of by.values()) {
+    const writer = hubCopyTeamWriter(v, b.projectId, shownLocal.has(b.projectId));
+    if (writer !== undefined) b.teamWriter = writer;
+  }
   return [...by.values(), ...localModels].sort((a, b) => a.project.localeCompare(b.project)
     || a.projectId.localeCompare(b.projectId) || (a.writer?.id ?? '').localeCompare(b.writer?.id ?? ''));
+}
+
+/**
+ * t-2981: the team the hub's copy of a project shows. The hub's own team first (the project is shared, or became so). Else, when the
+ * window shows a machine's own board of the project, that board has the team and this copy none (`null`). Else the one machine whose
+ * board holds the project's team alone (Review off, ADR-0155): its node writes it, at the version the window holds under that node.
+ * With none, or more than one, the hub's (`undefined`): the first change goes to the hub, which routes it as before.
+ */
+function hubCopyTeamWriter(v: View, projectId: string, localShown: boolean): string | null | undefined {
+  if (v.teams?.has(teamKey(projectId, ''))) return undefined;
+  if (localShown) return null;
+  let only: string | undefined;
+  for (const team of v.teams?.values() ?? []) {
+    if (team.projectId !== projectId || !team.writer || v.nodes.get(team.writer)?.forgotten) continue;
+    if (only !== undefined) return undefined;
+    only = team.writer;
+  }
+  return only;
 }
 
 export interface ProjectCost { label: string; microUsd: number }

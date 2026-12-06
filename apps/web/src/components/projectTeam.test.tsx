@@ -46,7 +46,7 @@ describe('ADR-0155 Team rows', () => {
 
 describe('ADR-0155 Team tab', () => {
   const source = (extra: Partial<TeamSource> = {}): TeamSource => ({ teams: new Map([[teamKey('p', ''), team]]), agents: [agent('m1', 'agent-1', { firstRunId: hex(1) })], online: new Set(['m1']), speaks: (b) => !b.writer, ...extra });
-  function Probe({ b }: { b: Pick<BoardModel, 'writer'> }) { return <>{String(useTeamTab(b))}</>; }
+  function Probe({ b }: { b: Pick<BoardModel, 'writer' | 'teamWriter'> }) { return <>{String(useTeamTab(b))}</>; }
 
   it('is offered only where the board writer speaks team.v1', () => {
     expect(renderToStaticMarkup(<Probe b={{}} />)).toBe('false');
@@ -64,5 +64,14 @@ describe('ADR-0155 Team tab', () => {
     expect(empty).toContain('No leader yet');
     const stale = renderToStaticMarkup(<TeamContext.Provider value={source({ teams: new Map([[teamKey('p', ''), { ...team, members: [], stale: true }]]) })}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>);
     expect(stale).toContain('Reload the page');
+  });
+
+  it('on the hub\'s copy of a project whose team its machine\'s board keeps, shows that team, and no tab beside that board (t-2981)', () => {
+    const local = source({ teams: new Map([[teamKey('p', 'm1'), { ...team, writer: 'm1' }]]) });
+    const html = renderToStaticMarkup(<TeamContext.Provider value={local}><ProjectTeam board={{ ...board, teamWriter: 'm1' }} machines={[{ id: 'm2', name: 'beta' }]} /></TeamContext.Provider>);
+    expect(html).toContain('data-team-member="m1/agent-1"');
+    expect(html).not.toContain('No leader yet');
+    expect(renderToStaticMarkup(<TeamContext.Provider value={local}><Probe b={{ teamWriter: 'm1' }} /></TeamContext.Provider>)).toBe('true');
+    expect(renderToStaticMarkup(<TeamContext.Provider value={local}><Probe b={{ teamWriter: null }} /></TeamContext.Provider>)).toBe('false');
   });
 });

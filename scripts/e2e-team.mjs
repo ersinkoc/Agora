@@ -446,12 +446,44 @@ try {
     await page.reload();
     await sleep(1500);
     if (!(await plainButton.isVisible())) await projects.click();
-    await plainButton.click();
+    // The team is on laptop's board: that board has the Team tab, and the hub's copy of the project has none (t-2981).
+    const writerBoard = page.locator(`button[data-project-id="${plainPid}"]`).filter({ hasText: 'laptop' });
+    if (!(await writerBoard.count())) return false;
+    await writerBoard.first().click();
     await page.locator('[data-project-tab="team"]').click();
     const r = await rows(page.locator('[data-project-team]'));
-    return r.length > 0 && r;
+    if (!r.length) return false;
+    await page.keyboard.press('Escape');
+    await plainButton.click();
+    await page.locator('[data-project-tab="tasks"]').waitFor();
+    const hubCopyTabs = await page.locator('[data-project-tab="team"]').count();
+    await page.keyboard.press('Escape');
+    return { r, hubCopyTabs };
   }, 10000);
-  check(!!plainSeen, `the window shows the leader of a project whose board has Review off (${plainSeen || 'No leader yet'}) [t-2981]`);
+  check(!!plainSeen, `the window shows the leader of a project whose board has Review off (${plainSeen?.r || 'No leader yet'}) [t-2981]`);
+  check(plainSeen?.hubCopyTabs === 0, `the hub's copy of that project offers no Team tab beside its machine's board [t-2981]`);
+  // A change made there goes to laptop at the version the window shows: Remove as leader.
+  const plainShow = () => {
+    const lines = team('show', plainPid).out.trim().split('\n').filter((l) => l.includes('\t'));
+    return { version: Number(lines.find((l) => l.startsWith('version\t'))?.split('\t')[1] ?? -1), rows: lines.filter((l) => !l.startsWith('version\t')).map((l) => l.split('\t').slice(0, 2).join(' ')) };
+  };
+  let plainSaid = 'no Team tab';
+  if (plainSeen) {
+    await page.locator(`button[data-project-id="${plainPid}"]`).filter({ hasText: 'laptop' }).first().click();
+    await page.locator('[data-project-tab="team"]').click();
+    const plainBox = page.locator('[data-project-team]');
+    await plainBox.waitFor();
+    await shoot('review-off-project', page.getByRole('dialog'));
+    await plainBox.locator(`[data-team-member="laptop/${elsewhere}"] [data-team-actions]`).click();
+    await plainBox.locator(`[data-team-member="laptop/${elsewhere}"]`).locator('[data-team-action="clear"]').click();
+    await sleep(2000);
+    const refused = plainBox.locator('[role="alert"]');
+    plainSaid = (await refused.count()) ? flat(await refused.allInnerTexts().then((t) => t.join(' | '))) : 'no refusal';
+    await page.keyboard.press('Escape');
+  }
+  const plainAfter = await until('plain change', async () => { const v = plainShow(); return v.version === 2 && v; }) || plainShow();
+  check(plainSaid === 'no refusal' && plainAfter.version === 2 && !plainAfter.rows.some((r) => r.includes(`laptop/${elsewhere}`)),
+    `a change from that Team tab reaches laptop at the version shown (${plainSaid}; ${JSON.stringify(plainAfter)}) [t-2981]`);
 
   // ---- A project on two machines is the hub's to write (ADR-0155 point 8, slice 3, t-2931): its team changes from the CLI and the
   // window like a one-machine project's.

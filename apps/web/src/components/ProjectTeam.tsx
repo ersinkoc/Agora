@@ -7,7 +7,7 @@ import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
 import type { CommandBody } from '../net/live';
 import { publishErrorKey, type SharedItem, type SharedSource } from '../net/share';
 import type { BoardModel } from '../net/view';
-import { TEAM_ROLES, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
+import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
 import { SIGN_IN_CARD } from '../net/signIn';
@@ -34,9 +34,10 @@ export interface TeamSource {
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
 
 /** Whether the project dialog offers the Team tab for this board. */
-export function useTeamTab(board: Pick<BoardModel, 'writer'>): boolean {
+export function useTeamTab(board: Pick<BoardModel, 'writer' | 'teamWriter'>): boolean {
   const source = useContext(TeamContext);
-  return !!source?.speaks(board);
+  // t-2981: a copy of a project's board that is not where its team is shown offers no Team tab.
+  return board.teamWriter !== null && !!source?.speaks(board);
 }
 
 
@@ -257,7 +258,9 @@ function RoleAbout({ role }: { role: TeamRoleName }) {
 /** The Team tab: the leader on top, then every agent with a role, each with its machine and whether its role's run is live. */
 export function ProjectTeam({ board, machines }: { board: BoardModel; machines: readonly { id: string; name: string }[] }) {
   const source = useContext(TeamContext);
-  const team = source?.teams?.get(teamKey(board.projectId, board.writer?.id));
+  // t-2981: the board whose writer keeps this team, which for the hub's copy of a project can be its machine's (`teamBoard`).
+  const target = teamBoard(board) ?? { projectId: board.projectId };
+  const team = source?.teams?.get(teamKey(target.projectId, target.writer?.id));
   const rows = teamRows(team, source?.agents ?? [], source?.online ?? new Set());
   const leader = rows.find((r) => r.member.role === 'leader');
   const others = rows.filter((r) => r !== leader);
@@ -271,7 +274,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     setBusy(true);
     setError(undefined);
     try {
-      await send(teamRequest(board, team, change));
+      await send(teamRequest(target, team, change));
       setAsk(undefined);
       return true;
     } catch (e) {
@@ -286,11 +289,11 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   const starter = useContext(GiveContext)?.start;
   useRoleStarts();
   const [starting, setStarting] = useState<'choose' | TeamRoleName>();
-  const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, board) : undefined;
+  const startChoices = starter ? teamStartChoices(starter.projects, starter.machines, target) : undefined;
   const canStart = !!act && !!startChoices && startChoices.projects.length > 0 && !!rolePreset('developer');
-  const started = act ? roleStartRows(board, source?.agents ?? [], source?.online ?? new Set(), held) : [];
+  const started = act ? roleStartRows(target, source?.agents ?? [], source?.online ?? new Set(), held) : [];
   const startPreset = starting && starting !== 'choose' ? rolePreset(starting) : undefined;
-  const candidates = act ? teamCandidates(source?.agents ?? [], board, source?.online ?? new Set())
+  const candidates = act ? teamCandidates(source?.agents ?? [], target, source?.online ?? new Set())
     .filter((c) => ask === 'leader' ? c.agent.id !== leader?.agent?.id || JSON.stringify(c.identity) !== JSON.stringify(leader.member.identity) : !held.has(JSON.stringify(c.identity))) : [];
   const leaderName = leader ? (leader.agent ? visible(leader.agent.name) : visible(leader.member.identity.agent)) : undefined;
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId}>
@@ -338,7 +341,7 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
         if ('failure' in r) return r.failure;
         if (r.agentId) {
           readyStarted(`${node}/${r.agentId}`, startPreset, first);
-          noteRoleStart(`${node}/${r.agentId}`, board, starting);
+          noteRoleStart(`${node}/${r.agentId}`, target, starting);
         }
         setStarting(undefined);
         return undefined;

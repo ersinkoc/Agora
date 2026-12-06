@@ -57,6 +57,16 @@ export interface TeamV {
 
 export const teamKey = (projectId: string, writer: string | undefined): string => JSON.stringify([projectId, writer ?? '']);
 
+/**
+ * The board a Team tab and its changes address (t-2981): the writer `boards()` resolved for the hub's copy of a project (`teamWriter`),
+ * else the board's own writer (none: the hub). Undefined when this copy shows no team (the window shows the writer's own board).
+ */
+export function teamBoard(board: { projectId: string; writer?: { id: string }; teamWriter?: string | null }): { projectId: string; writer?: { id: string } } | undefined {
+  if (board.teamWriter === null) return undefined;
+  const id = board.teamWriter ?? board.writer?.id;
+  return id ? { projectId: board.projectId, writer: { id } } : { projectId: board.projectId };
+}
+
 const sameIdentity = (a: TeamIdentity, b: TeamIdentity) => a.node === b.node && a.agent === b.agent && a.firstRun === b.firstRun;
 
 function identityOf(w: agora.v1.TeamAgentIdentity.$Properties | null | undefined): TeamIdentity | undefined {

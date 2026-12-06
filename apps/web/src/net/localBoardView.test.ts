@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import Long from 'long';
 import { agora } from '../gen/agora.js';
 import { applyEvent, boardKey, boards, fromSnapshot } from './view';
-import { teamKey } from './team';
+import { teamBoard, teamKey } from './team';
+import { teamRequest } from './teamActions';
 
 const states = agora.v1.LocalTaskBoardState;
 const writable = states.LOCAL_TASK_BOARD_STATE_WRITABLE;
@@ -83,5 +84,54 @@ describe('node-local Review projection', () => {
     });
     expect(later.teams?.has(teamKey(p, 'alpha'))).toBe(false);
     expect(later.teams?.get(teamKey(p, ''))?.version).toBe('1');
+  });
+});
+
+describe('the team of a project on its machine\'s board for the team alone (Review off, t-2981)', () => {
+  const q = 'github.com/owner/plain#root';
+  const leader = (node: string) => [{ agent: { nodeId: node, agentId: 'agent-1', firstRunId: new Uint8Array(16).fill(1) }, role: agora.v1.TeamRole.TEAM_ROLE_LEADER }];
+  const identity = { node: 'alpha', agent: 'agent-2', firstRun: '02'.repeat(16) };
+  const hubCopy = (view: ReturnType<typeof fromSnapshot>) => boards(view).find(b => b.projectId === q && !b.writer);
+
+  it('shows that team on the hub\'s copy of the board, and sends its changes to that machine at the version shown', () => {
+    const view = fromSnapshot({ pos: 3, tasks: [{ projectId: q, ...task('plain') }], team: [{ projectId: q, localBoardNodeId: 'alpha', teamVersion: 4, members: leader('alpha') }] });
+    const board = hubCopy(view);
+    expect(board?.writer).toBeUndefined();
+    expect(board?.teamWriter).toBe('alpha');
+    const target = board && teamBoard(board);
+    expect(target).toEqual({ projectId: q, writer: { id: 'alpha' } });
+    const team = view.teams?.get(teamKey(q, target?.writer?.id));
+    expect(team?.members.map(m => m.role)).toEqual(['leader']);
+    const { node, body } = teamRequest(target ?? { projectId: q }, team, { kind: 'role', role: 'developer', identity });
+    expect(node).toBe('alpha');
+    expect(Long.fromValue(body.teamRoleSet?.expectedTeamVersion as Long).toString()).toBe('4');
+    // The machine's next change is shown at once.
+    applyEvent(view, 4, { producerId: 'alpha', body: 'teamChanged' as const,
+      teamChanged: { projectId: q, localBoardNodeId: 'alpha', teamVersion: 5, upserted: [{ agent: { nodeId: 'alpha', agentId: 'agent-2', firstRunId: new Uint8Array(16).fill(2) }, role: agora.v1.TeamRole.TEAM_ROLE_DEVELOPER }] } });
+    expect(view.teams?.get(teamKey(q, hubCopy(view)?.teamWriter ?? ''))?.version).toBe('5');
+  });
+
+  it('keeps the hub\'s team on the hub\'s copy, and before any team sends the first change to the hub', () => {
+    const none = fromSnapshot({ pos: 3, tasks: [{ projectId: q, ...task('plain') }] });
+    expect(hubCopy(none)?.teamWriter).toBeUndefined();
+    expect(teamBoard(hubCopy(none) ?? { projectId: q })).toEqual({ projectId: q });
+    // A machine's team left over next to the hub's (the project became shared): the hub's wins.
+    const both = fromSnapshot({ pos: 3, tasks: [{ projectId: q, ...task('plain') }], team: [
+      { projectId: q, localBoardNodeId: 'alpha', teamVersion: 4, members: leader('alpha') }, { projectId: q, teamVersion: 2, members: leader('alpha') }] });
+    expect(hubCopy(both)?.teamWriter).toBeUndefined();
+    // Two machines' teams: the window does not guess.
+    const two = fromSnapshot({ pos: 3, tasks: [{ projectId: q, ...task('plain') }], team: [
+      { projectId: q, localBoardNodeId: 'alpha', teamVersion: 4, members: leader('alpha') }, { projectId: q, localBoardNodeId: 'beta', teamVersion: 1, members: leader('beta') }] });
+    expect(hubCopy(two)?.teamWriter).toBeUndefined();
+  });
+
+  it('offers the Team tab only on the machine\'s own board once the window shows it', () => {
+    const view = fromSnapshot({ pos: 3, tasks: [{ projectId: q, ...task('plain') }], team: [{ projectId: q, localBoardNodeId: 'alpha', teamVersion: 4, members: leader('alpha') }] });
+    expect(hubCopy(view)?.teamWriter).toBe('alpha');
+    applyEvent(view, 4, { producerId: 'alpha', body: 'localTaskBoardChanged' as const, localTaskBoardChanged: { projectId: q, revision, state: writable } });
+    const models = boards(view).filter(b => b.projectId === q);
+    expect(models.map(b => [b.writer?.id, b.teamWriter])).toEqual([[undefined, null], ['alpha', undefined]]);
+    expect(models.map(b => teamBoard(b)?.writer?.id)).toEqual([undefined, 'alpha']);
+    expect(teamBoard(models[0]!)).toBeUndefined();
   });
 });
