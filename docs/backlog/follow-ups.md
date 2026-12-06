@@ -8,6 +8,14 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The hub's published node capabilities are at their documented cap of 16** (t-3205 S8b 2d, f603fbd3d; agent-191, 2026-12-06).
+  `projection::PUBLISHED_CAPABILITIES` fails a const assert at a 17th word, and `agent.activity.v1` (ADR-0161) and
+  `hub.auto_takeover.v1` are coming. Only `protocol.md` (ADR-0132's `NodeSnapshot.capabilities`, "at most 16") sets the number. Nothing
+  reads it: the hub's projection filters by the allow-list alone, and the window reads past 16 (`nodeUpdateView.test.ts`,
+  `previewFeedback.test.ts`). So the cap can grow to 32 in the step that adds the 17th word: change protocol.md and the assert
+  together, with no schema change (the list is a `repeated string`). Dropping an entry instead would hide a feature an older
+  window still offers by it, so no entry should go. The first step that needs a 17th word does it.
+
 - **The checkpoint fetch still has its check-then-fetch window** (t-3590 audit, 2026-12-06; the G019 entry below names the same
   window for the node's other git). The checkout's config is checked for program-running keys (`core.sshCommand`, `credential.*`,
   …) just before the fetch, but the fetch overrides only `fetch.bundleURI`/`transfer.bundleURI` on its command line. A confined agent
