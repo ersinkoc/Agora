@@ -3,7 +3,7 @@ import { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { boards, fromSnapshot } from '../net/view';
 import type { ApprovalModel, BoardModel, BoardTaskModel, MachineModel, MessageModel } from '../net/view';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
+import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officePlan, stalled, stateCounts, type OfficeAgent, type OfficeBuilding, type OfficeFloor } from './model';
 
 const machine = (id: string, name = id, online = true): MachineModel =>
   ({ id, name, online, os: 'linux', agentsRunning: 0, lastSeenMs: 1 });
@@ -94,6 +94,17 @@ describe('Office projection', () => {
 
 // The Office's legibility pass (2026-12-02): every place says what its agents are doing, and every desk what its agent does.
 describe('what a place and a desk say', () => {
+  it('counts a floor\'s changed files once per workspace (Office round 5)', () => {
+    const tiles = new Map([
+      ['n/a', { filesChanged: 3, workspace: '/w/proj', workspaceRef: { node: 'n', id: 'proj' } }],
+      ['n/b', { filesChanged: 3, workspace: '/w/proj', workspaceRef: { node: 'n', id: 'proj' } }],
+      ['n/c', { filesChanged: 2, workspace: '/w/fix' }],
+      ['n/d', { filesChanged: 0, workspace: '/w/other' }],
+    ]);
+    expect(floorChangedFiles([{ id: 'n/a' }, { id: 'n/b' }, { id: 'n/c' }, { id: 'n/d' }, { id: 'n/gone' }], tiles)).toBe(5);
+    expect(floorChangedFiles([{ id: 'n/d' }], tiles)).toBe(0);
+  });
+
   it('calls an agent stalled only when it is idle with a task in progress on a machine that is online (audit round 4 Gap 17)', () => {
     const agent = (state: OfficeAgent['state'], assigned?: boolean): OfficeAgent => ({ id: 'n/a', name: 'a', state, assigned });
     expect(stalled(agent('idle', true), true)).toBe(true);

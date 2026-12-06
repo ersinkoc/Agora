@@ -12,7 +12,7 @@ import { visible } from '../net/hidden';
 import { boardKey as projectBoardKey, messageFor, type ApprovalModel } from '../net/view';
 import { agoShort } from '../net/time';
 import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
-import { agentDoing, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
+import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
 import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
@@ -715,17 +715,17 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
                 <ul className="office-list">
                   {floorRows(building.floors, floorChanges).map(({ floor: item, counts, claimed, changedMs }) => {
                     const fresh = changedMs !== undefined && now - changedMs < CHANGE_WINDOW_MS;
+                    // Office round 5: what the floor's work changed, its workspaces' changed files (the close-up opens them).
+                    const files = building.online ? floorChangedFiles(item.agents, tiles) : 0;
+                    const notes = [claimed > 0 && `${t('office-task-claimed')} ${claimed}`, files > 0 && t('office-files-short', { count: files }),
+                      fresh && `${t('office-last-change')} · ${changeAgo(changedMs, now)}`].filter((note): note is string => !!note);
                     return <li key={item.id}>
                       <button className="office-row office-floor-row" type="button" onClick={() => selectFloor(item.id)}
                         data-needs-you={building.online && counts.needsYou > 0 ? 'true' : undefined}>
                         <Icon name="folder" />
                         <span>
                           <span dir="auto">{visible(item.name || t('office-workspace'))}</span>
-                          {(claimed > 0 || fresh) && <small>
-                            {claimed > 0 && <span>{t('office-task-claimed')} {claimed}</span>}
-                            {claimed > 0 && fresh && ' · '}
-                            {fresh && <span>{t('office-last-change')} · {changeAgo(changedMs, now)}</span>}
-                          </small>}
+                          {notes.length > 0 && <small>{notes.join(' · ')}</small>}
                         </span>
                         {building.online && counts.total > 0 ? <Tally counts={counts} />
                           : <span className="office-numeric" aria-label={t('office-agents', { count: item.agents.length })}>{item.agents.length}</span>}

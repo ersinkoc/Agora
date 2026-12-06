@@ -205,6 +205,22 @@ export function floorRows(floors: readonly OfficeFloor[], changed?: ReadonlyMap<
   return rows.sort((a, b) => Number(b.counts.needsYou > 0) - Number(a.counts.needsYou > 0));
 }
 
+/** Office round 5 (audit round 4 Gap 16's rail): the files with changes in a floor's workspaces, each workspace counted once (two
+ *  agents in one workspace share its count). */
+export function floorChangedFiles(agents: readonly Pick<OfficeAgent, 'id'>[],
+  tiles: ReadonlyMap<string, Pick<AgentTileModel, 'filesChanged' | 'workspace' | 'workspaceRef'>>): number {
+  const byWorkspace = new Map<string, number>();
+  for (const agent of agents) {
+    const tile = tiles.get(agent.id);
+    const files = tile?.filesChanged ?? 0;
+    if (!tile || files <= 0) continue;
+    byWorkspace.set(tile.workspaceRef ? JSON.stringify([tile.workspaceRef.node, tile.workspaceRef.id]) : JSON.stringify(['', tile.workspace]), files);
+  }
+  let total = 0;
+  for (const files of byWorkspace.values()) total += files;
+  return total;
+}
+
 /** One project a machine holds, with the agents working on it there. A floor without a project is a workspace, not a project. */
 export interface BuildingProject { id: string; name: string; agents: number }
 

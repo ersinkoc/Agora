@@ -653,4 +653,6 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   (`crash`, the fake agent's exit) left the task in progress; the node restarted the agent, which came back idle and still holding the
   task, so it reads `Stalled` (Gap 17). An agent stopped by a person gives its tasks back (the board shows them in the backlog). A task
   whose holder has ended and stays held (`ownerEnded`) did not appear in these runs, so Campus lists no such task until a run shows one.
-
+- **The building rail counts what each floor changed** (Gap 16's rail, left over in round 4): a floor's row ends in its workspaces'
+  changed files, each workspace counted once (`In progress 2 · 1 file`, `model.ts` `floorChangedFiles`)
+  (`2026-12-06-r5-rail-files-light.png`).
