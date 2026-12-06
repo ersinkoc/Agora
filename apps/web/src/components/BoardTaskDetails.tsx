@@ -14,6 +14,8 @@ import { belowAnotherDialog } from './dialogStack';
 import { canReplaceOn, GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { Button, Tag } from './kit';
+import { RouteAdviceSection } from './ProjectQuotaView';
+import { useQuotaViewAccess } from '../net/quotaView';
 
 export const BoardEditContext = createContext<BoardEditApi | undefined>(undefined);
 
@@ -159,6 +161,8 @@ type Confirmation = { kind: 'archive' } | { kind: 'take-back'; revision: ClaimRe
 
 function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: BoardModel; task: BoardTaskModel & { taskId: string }; close: () => void }) {
   const give = useContext(GiveContext);
+  // ADR-0156 slice 2 (t-2155): where the task could go, when the hub answers it (the project shares plan limits).
+  const quotaView = useQuotaViewAccess();
   const [state, setState] = useState<ReadState>();
   const [retry, setRetry] = useState(0);
   const [editing, setEditing] = useState<{ task: BoardTaskModel; detail: Detail }>();
@@ -259,6 +263,8 @@ function TaskDetails({ api, board, task, close }: { api: BoardEditApi; board: Bo
       {canReassign && ownerId && revision != null && <Button size="sm" disabled={pending} onClick={() =>
         giveAsk.ask({ ...giveTaskOf(board, task), replacement: { ownerId, revision } })}>{t('board-task-reassign')}</Button>}
     </div>}
+    {quotaView?.advice && task.status !== 'done' && <RouteAdviceSection access={quotaView} projectId={projectId}
+      boardNode={board.writer?.id ?? ''} taskId={taskId} />}
     {detail && <History entries={detail.history ?? []} nameOf={nameOf} />}
   </div>;
 }

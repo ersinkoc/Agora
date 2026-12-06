@@ -5,9 +5,9 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { useEffect, useId, useState } from 'react';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
-import { routeStateKey, routeTone, type ProjectQuotaView, type QuotaViewAccess, type RouteState } from '../net/quotaView';
+import { advicePlaceKey, adviceReasonKey, routeStateKey, routeTone, type ProjectQuotaView, type QuotaViewAccess, type RouteCandidate, type RouteState, type TaskRouteAdvice } from '../net/quotaView';
 import { ago } from '../net/time';
-import { resetsText, windowLabel } from '../net/quota';
+import { resetsText, untilText, windowLabel } from '../net/quota';
 import { Icon } from './Icon';
 import { Button, Callout, Pill, Tag } from './kit';
 
@@ -96,4 +96,62 @@ export function ProjectQuotaViewDialog({ access, projectId, name, onClose }: { a
       </Dialog.Content>
     </Dialog.Portal>
   </Dialog.Root>;
+}
+
+function CandidateRow({ c }: { c: RouteCandidate }) {
+  const place = advicePlaceKey(c.place);
+  return <li className="grid gap-0.5" data-route-candidate="">
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="font-medium">{c.agentId ? visible(c.agentId) : t('route-advice-start', { kind: c.kind, machine: c.machine })}</span>
+      {c.route && <Tag>{c.route}</Tag>}
+      {c.plan && <Pill tone={routeTone(c.plan)}>{t(routeStateKey(c.plan))}</Pill>}
+    </div>
+    {place && <span className="text-caption text-muted">{t(place)}</span>}
+    {c.reason && <span className="text-caption text-muted">{t(adviceReasonKey(c.reason))}</span>}
+  </li>;
+}
+
+type AdvicePhase = { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; advice: TaskRouteAdvice } | { kind: 'failed'; missing: boolean };
+
+/** ADR-0156 slice 2 (t-2155): a task card's **Where it could go**, read from the hub when asked (no hub call per opened card): ready places
+ *  best first, the ones that are not ready now, the ones left out, each with its reason; the holder, its plan and the paths it still
+ *  holds. It moves, starts and gives nothing. */
+export function RouteAdviceSection({ access, projectId, boardNode, taskId }: { access: QuotaViewAccess; projectId: string; boardNode: string; taskId: string }) {
+  const [phase, setPhase] = useState<AdvicePhase>({ kind: 'closed' });
+  const titleId = useId();
+  const ask = () => {
+    if (!access.advice) return;
+    setPhase({ kind: 'loading' });
+    access.advice(projectId, boardNode, taskId).then((advice) => setPhase({ kind: 'ready', advice }),
+      (e: unknown) => setPhase({ kind: 'failed', missing: (e as { code?: string } | undefined)?.code === 'task.not_found' }));
+  };
+  const list = (key: string, items: readonly RouteCandidate[]) => items.length > 0 && <div className="grid gap-1.5">
+    <span className="text-caption font-semibold text-muted">{t(key)}</span>
+    <ul className="m-0 grid list-none gap-2 p-0">{items.map((c, i) => <CandidateRow key={`${c.agentId}\u0000${c.machine}\u0000${c.route}\u0000${i}`} c={c} />)}</ul>
+  </div>;
+  return <section aria-labelledby={titleId} className="grid gap-2" data-route-advice="">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 id={titleId} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('route-advice-title')}</h3>
+      {(phase.kind === 'closed' || phase.kind === 'ready' || phase.kind === 'failed') &&
+        <Button size="sm" onClick={ask}>{t(phase.kind === 'closed' ? 'route-advice-show' : 'route-advice-again')}</Button>}
+    </div>
+    {phase.kind === 'loading' && <p role="status" className="m-0 text-caption text-muted">{t('route-advice-loading')}</p>}
+    {phase.kind === 'failed' && <p role="alert" className="m-0 text-caption text-danger">{t(phase.missing ? 'route-advice-missing' : 'route-advice-failed')}</p>}
+    {phase.kind === 'ready' && !phase.advice.share && <p className="m-0 text-caption text-muted">{t('quota-view-off')}</p>}
+    {phase.kind === 'ready' && phase.advice.share && <>
+      {phase.advice.holder && <div className="grid gap-0.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-caption">{t('route-advice-holder', { agent: visible(phase.advice.holder) })}</span>
+          {phase.advice.holderPlan && <Pill tone={routeTone(phase.advice.holderPlan)}>{t(routeStateKey(phase.advice.holderPlan))}</Pill>}
+        </div>
+        {phase.advice.holderLeases.map((l) => <span key={l.path} className="text-caption text-muted">{t('route-advice-lease', {
+          path: visible(l.path), time: untilText(Math.max(0, l.expiresAt - phase.advice.now)) })}</span>)}
+      </div>}
+      {phase.advice.ranked.length === 0 && <p className="m-0 text-caption text-muted">{t('route-advice-none-ready')}</p>}
+      {list('route-advice-ranked', phase.advice.ranked)}
+      {list('route-advice-listed', phase.advice.listed)}
+      {list('route-advice-excluded', phase.advice.excluded)}
+      <p className="m-0 text-caption text-muted">{t('route-advice-read-only')}</p>
+    </>}
+  </section>;
 }

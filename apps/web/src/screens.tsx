@@ -48,8 +48,8 @@ import { BoardRecoverContext, BoardRecoverNotice } from './components/BoardRecov
 import type { BoardRecoverApi } from './net/boardRecover';
 import { ProjectQuotaDialog } from './components/ProjectQuota';
 import type { ProjectQuota, ProjectQuotaAccess } from './net/projectQuota';
-import { ProjectQuotaViewDialog } from './components/ProjectQuotaView';
-import { quotaViewOf, type QuotaViewAccess } from './net/quotaView';
+import { ProjectQuotaViewDialog, RouteAdviceSection } from './components/ProjectQuotaView';
+import { adviceOf, quotaViewOf, type QuotaViewAccess } from './net/quotaView';
 
 // The pages live in `pages/`; their old import path stays.
 export { AuditPage } from './pages/AuditPage';
@@ -201,6 +201,27 @@ function QuotaViewDemo() {
   </div>;
 }
 
+// ADR-0156 slice 2 (t-2155): a task card's "Where it could go", as it reads once asked; a fixed answer, nothing is sent.
+function RouteAdviceDemo() {
+  const plan = (route: string, state: string, level: string) => ({ route, kind: 'claude-code', grouped: true, state, level, ready: state === 'fresh' });
+  const access: QuotaViewAccess = {
+    view: async () => quotaViewOf({ share: true }),
+    advice: async () => adviceOf({
+      share: true, nowMs: Date.now(),
+      ranked: [
+        { agentId: 'laptop/agent-2', nodeId: 'laptop', kind: 'claude-code', route: 'solo', place: 'same_checkout', give: 'ok', plan: plan('solo', 'fresh', 'ok') },
+        { nodeId: 'vps', kind: 'claude-code', route: 'solo', place: 'other_machine', give: 'owner_start', plan: plan('solo', 'fresh', 'ok') },
+      ],
+      listed: [{ agentId: 'mini/agent-3', nodeId: 'mini', kind: 'claude-code', route: 'team-max', place: 'other_machine', give: 'ok', plan: plan('team-max', 'exhausted', ''), reason: 'same_group_exhausted' }],
+      excluded: [{ agentId: 'desk/agent-4', nodeId: 'desk', kind: 'codex', route: 'desk/codex', place: 'other_machine', give: 'ok', reason: 'route_not_allowed' }],
+      holderAgentId: 'laptop/agent-1', holderPlan: plan('team-max', 'exhausted', ''), holderLeases: [{ path: 'src/checkout.rs', expiresAtMs: Date.now() + 1_200_000 }],
+    }),
+  };
+  return <div data-route-advice-gallery className="max-w-xl rounded-m border border-line bg-surface-raised p-4">
+    <RouteAdviceSection access={access} projectId="github.com/acme/shop" boardNode="laptop" taskId="t-12" />
+  </div>;
+}
+
 const demoRecover: BoardRecoverApi = {
   status: async () => ({ totalBytes: 2048, sha256: DEMO_RECORD_SHA }),
   download: async () => ({ kind: 'done', bytes: DEMO_RECORD, sha256: DEMO_RECORD_SHA }),
@@ -280,6 +301,7 @@ function Themed({ theme, onStart }: { theme: 'dark' | 'light'; onStart?: () => v
       </div>
       <ProjectQuotaDemo />
       <QuotaViewDemo />
+      <RouteAdviceDemo />
       {/* t-606: an ACP agent waiting to be signed in on its machine, as the owner's window shows it. */}
       <SignInRequest inline machine="laptop" agentName="Claude Agent" onSignIn={async () => ({})} onLater={() => {}}
         request={{ node: 'laptop', agentId: 'agent-7', kind: 'claude-acp', projectId: 'demo-login', expiresAtMs: 0, methods: [

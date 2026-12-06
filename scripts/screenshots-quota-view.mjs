@@ -1,6 +1,6 @@
 // Screenshots of what a project sees of its plan limits (ADR-0156 slice 2, t-2155), as a member opens "Plan limits…" from the project's
-// ⋯ menu: the three lists side by side at desktop width and stacked on a phone (390 px), in both themes, from the web app's gallery
-// (a fixed answer; nothing is sent). Needs a built app (apps/web/dist) served, and playwright-core with a Chromium:
+// ⋯ menu: the three lists side by side at desktop width and stacked on a phone (390 px), in both themes; and a task card's "Where it
+// could go" once asked (desktop), from the web app's gallery (fixed answers; nothing is sent). Needs a built app (apps/web/dist) served, and playwright-core with a Chromium:
 //   cd apps/web && npx vite preview --port 5199 &
 //   PW_DIR=<dir with node_modules/playwright-core> CHROME=<chrome> node scripts/screenshots-quota-view.mjs http://localhost:5199/ [outdir]
 import { createRequire } from 'node:module';
@@ -28,6 +28,14 @@ for (const [suffix, viewport] of [['', { width: 1280, height: 900 }], ['-phone',
     const dialog = page.locator('[data-project-quota-view-dialog]');
     await dialog.locator('[data-project-quota-view]').waitFor();
     await page.screenshot({ path: join(out, `quota-view${suffix}-${scheme}.png`) });
+    if (!suffix) {
+      // A task card's "Where it could go", once asked (the gallery's inline demo).
+      await page.keyboard.press('Escape');
+      const advice = page.locator('[data-route-advice-gallery]').nth(i);
+      await advice.locator('button').dispatchEvent('click');
+      await advice.locator('[data-route-candidate]').first().waitFor();
+      await advice.screenshot({ path: join(out, `route-advice-${scheme}.png`) });
+    }
     await ctx.close();
   }
 }

@@ -81,7 +81,76 @@ export function routeStateKey(r: RouteState): string {
   }
 }
 
-export interface QuotaViewAccess { view(projectId: string): Promise<ProjectQuotaView> }
+/** One place a task could go (decision 7): a running agent, or a route the owner could start a kind on (`agentId` empty). */
+export interface RouteCandidate {
+  agentId: string;
+  machine: string;
+  kind: string;
+  route: string;
+  /** `same_checkout`, `same_machine`, `other_machine`, or empty when nobody holds the task. */
+  place: string;
+  give: string;
+  plan?: RouteState;
+  /** Why it is listed apart or left out; empty when ranked. */
+  reason: string;
+}
+
+export interface TaskRouteAdvice {
+  share: boolean;
+  now: number;
+  ranked: readonly RouteCandidate[];
+  listed: readonly RouteCandidate[];
+  excluded: readonly RouteCandidate[];
+  holder: string;
+  holderPlan?: RouteState;
+  holderLeases: readonly { path: string; expiresAt: number }[];
+}
+
+const candidateOf = (c: agora.v1.IRouteCandidate): RouteCandidate => ({
+  agentId: c.agentId ?? '', machine: c.nodeId ?? '', kind: c.kind ?? '', route: c.route ?? '', place: c.place ?? '', give: c.give ?? '',
+  plan: c.plan ? routeStateOf(c.plan) : undefined, reason: c.reason ?? '',
+});
+
+export const adviceOf = (a: agora.v1.ITaskRouteAdvice | null | undefined): TaskRouteAdvice => ({
+  share: !!a?.share,
+  now: num(a?.nowMs),
+  ranked: (a?.ranked ?? []).map(candidateOf),
+  listed: (a?.listed ?? []).map(candidateOf),
+  excluded: (a?.excluded ?? []).map(candidateOf),
+  holder: a?.holderAgentId ?? '',
+  holderPlan: a?.holderPlan ? routeStateOf(a.holderPlan) : undefined,
+  holderLeases: (a?.holderLeases ?? []).map((l) => ({ path: l.path ?? '', expiresAt: num(l.expiresAtMs) })),
+});
+
+/** The locale key of why a candidate is listed apart or left out (a word this window does not know is said as unknown). */
+export function adviceReasonKey(reason: string): string {
+  switch (reason) {
+    case 'exhausted': return 'route-advice-why-exhausted';
+    case 'same_group_exhausted': return 'route-advice-why-same-group';
+    case 'reset': return 'route-advice-why-reset';
+    case 'not_shared': return 'route-advice-why-not-shared';
+    case 'route_not_allowed': return 'route-advice-why-not-allowed';
+    case 'no_access': return 'route-advice-why-no-access';
+    case 'no_machine': return 'route-advice-why-no-machine';
+    default: return 'route-advice-why-unknown';
+  }
+}
+
+/** The locale key of where a candidate is from the task's holder, or `undefined` when nobody holds it. */
+export function advicePlaceKey(place: string): string | undefined {
+  switch (place) {
+    case 'same_checkout': return 'route-advice-place-checkout';
+    case 'same_machine': return 'route-advice-place-machine';
+    case 'other_machine': return 'route-advice-place-other';
+    default: return undefined;
+  }
+}
+
+export interface QuotaViewAccess {
+  view(projectId: string): Promise<ProjectQuotaView>;
+  /** Where a task could go; `boardNode` is the writer of a machine's own board, empty for the shared board. */
+  advice?(projectId: string, boardNode: string, taskId: string): Promise<TaskRouteAdvice>;
+}
 
 type Command = (node: string, body: CommandBody) => Promise<agora.v1.CommandOk.$Properties>;
 
@@ -91,6 +160,11 @@ export function quotaViewAccess(command: Command): QuotaViewAccess {
       const ok = await command('', { projectQuotaViewGet: { projectId } });
       if (!ok.projectQuotaView) throw { code: 'protocol.invalid_message' };
       return quotaViewOf(ok.projectQuotaView);
+    },
+    async advice(projectId, boardNode, taskId) {
+      const ok = await command('', { taskRouteAdviceGet: { projectId, boardNodeId: boardNode, taskId } });
+      if (!ok.taskRouteAdvice) throw { code: 'protocol.invalid_message' };
+      return adviceOf(ok.taskRouteAdvice);
     },
   };
 }
