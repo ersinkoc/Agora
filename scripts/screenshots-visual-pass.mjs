@@ -201,9 +201,10 @@ const STATIC = [
       const file = page.locator('[data-pane="p1"]').getByText('auth.rs', { exact: false }).first();
       if (await file.count()) await file.click().catch(() => {});
     } },
-  // The phone's More menu (the board, Team chat and Usage), opened from the bottom bar. A phone only: a larger screen has the side panel.
-  { name: 'phone-more', widths: ['phone'], path: '/#/demo', ready: '.phone', setup: async (page) => { await page.getByRole('button', { name: 'More', exact: true }).click(); await page.waitForSelector('[role=menu]'); } },
-  // Usage as a phone screen of its own (from More), on the demo data.
+  // The phone's Tools menu (More before f8b21eda8; the board, Team chat and Usage among its items), opened from the bottom bar. A phone
+  // only: a larger screen has the side panel. The shot keeps its name, phone-more.
+  { name: 'phone-more', widths: ['phone'], path: '/#/demo', ready: '.phone', setup: async (page) => { await page.getByRole('button', { name: 'Tools', exact: true }).click(); await page.waitForSelector('[role=menu]'); } },
+  // Usage as a phone screen of its own (from Tools), on the demo data.
   { name: 'usage', widths: ['phone'], path: '/#/usage', ready: '.phone h1' },
   { name: 'palette', path: '/#/demo', ready: '.fleet-summary', setup: async (page, width) => { await openPalette(page, width); await page.waitForTimeout(300); } },
   { name: 'settings', path: '/#/gallery/settings', ready: '[data-settings]', context: { permissions: ['notifications'] } },
@@ -360,7 +361,7 @@ async function livePart() {
     await a.tool('send_message', { to: helper, body: 'I am taking src/auth.rs. Please stay out of it until I push.' });
     await b.tool('send_message', { to: writer, body: 'Fine. The parser port touches src/parser.rs only; I will run the whole suite before I mark it done.' });
     const panes = (p1, p2) => page.evaluate((v) => localStorage.setItem('agora.workspace.v1', v), layout(split([0.55, 0.45], p1, p2), 'p2'));
-    // On a desktop the board and Team chat are panes beside Home; on a phone each is a screen of its own, reached from More in the
+    // On a desktop the board and Team chat are panes beside Home; on a phone each is a screen of its own, reached from Tools in the
     // bottom bar (finding 15), shot here at its own address.
     await each('board', async (width) => {
       await panes(pane('p1', 'fleet'), pane('p2', 'tasks'));
