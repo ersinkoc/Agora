@@ -1,0 +1,280 @@
+diff --git a/apps/web/plugins/starter/agora-plugin.d.ts b/apps/web/plugins/starter/agora-plugin.d.ts
+index 526f184f0..07f9680a7 100644
+--- a/apps/web/plugins/starter/agora-plugin.d.ts
++++ b/apps/web/plugins/starter/agora-plugin.d.ts
+@@ -195,6 +195,8 @@ declare namespace AgoraPlugin {
+   /** From the frame to the window. */
+   type FrameMessage =
+     | { agora: 1; type: 'boot' }
++    /** The person pressed the safe-mode key while this frame had the keyboard; the window acts only on their own key press. */
++    | { agora: 1; type: 'safe-key' }
+     | { agora: 1; type: 'read'; id: number; cap: string }
+     | { agora: 1; type: 'watch'; id: number; cap: string }
+     | { agora: 1; type: 'unwatch'; id: number }
+diff --git a/apps/web/public/plugin-frame.js b/apps/web/public/plugin-frame.js
+index 38d76ebb3..859c61fc7 100644
+--- a/apps/web/public/plugin-frame.js
++++ b/apps/web/public/plugin-frame.js
+@@ -25,6 +25,16 @@
+   });
+   if (self.origin !== 'null' || window.parent === window) return;
+   var host = window.parent;
++  // The safe-mode key (Ctrl or ⌘ + Alt + Shift + S, by the key's place; plugins/safe.ts) pressed while this frame has the keyboard: a
++  // key that goes to a frame never reaches the window, so the loader tells it (t-2922). It is the first listener of all, in the capture
++  // phase on this window, set before any of the plugin's code runs, and it reads the key through the getters as they were then, so a
++  // plugin can neither stop nor bend it. The window acts only with the person's own key press behind it (`safeKeyFromFrame`).
++  var keyGet = function (name) { return Object.getOwnPropertyDescriptor(KeyboardEvent.prototype, name).get; };
++  var apply = Reflect.apply;
++  var code = keyGet('code'), alt = keyGet('altKey'), shift = keyGet('shiftKey'), ctrl = keyGet('ctrlKey'), meta = keyGet('metaKey');
++  addEventListener('keydown', function (e) {
++    if (apply(code, e, []) === 'KeyS' && apply(alt, e, []) && apply(shift, e, []) && (apply(ctrl, e, []) || apply(meta, e, []))) host.postMessage({ agora: 1, type: 'safe-key' }, '*');
++  }, true);
+   var loaded = false;
+   var next = 1;
+   var pending = new Map();
+diff --git a/apps/web/src/plugins/PluginFrame.tsx b/apps/web/src/plugins/PluginFrame.tsx
+index 79004693c..a4ea2bd89 100644
+--- a/apps/web/src/plugins/PluginFrame.tsx
++++ b/apps/web/src/plugins/PluginFrame.tsx
+@@ -17,6 +17,7 @@ import { pluginPanelId } from './package';
+ import { pluginCommandId } from '../keys/commands';
+ import { registerCommand } from '../keys/registry';
+ import { ReloadNote } from './ReloadNote';
++import { safeKeyFromFrame } from './safe';
+ import { type ActionError, type ActionMessage, type Inbound, type MessageRouter, type Outbound, ACTION_BURST, ACTION_RATE, COMMAND_RATE, COMMAND_TURN_MS, MAX_WATCHES, actionCapability, actionGranted, badText, checkedPresentation, frameFilter, gate, messageRouter, presentationCapability, rateLimiter } from './protocol';
+ import { pluginPresentation } from './presentation';
+ 
+@@ -232,6 +233,13 @@ export function PluginFrame({ plugin, panel, granted, view, dev, host }: { plugi
+     };
+ 
+     const on = (msg: Inbound) => {
++      // t-2922: the safe-mode key, heard by the frame's loader while the frame had the keyboard. The window's own act, never the plugin's:
++      // only with the person's activation, and only while the keyboard is in this frame or on the page itself (`safeKeyFromFrame`).
++      if (msg.type === 'safe-key') {
++        const held = document.activeElement;
++        safeKeyFromFrame(held === frame.current || held === document.body || held === null);
++        return;
++      }
+       if (msg.type === 'boot') {
+         if (booted) return;
+         booted = true;
+diff --git a/apps/web/src/plugins/protocol.test.ts b/apps/web/src/plugins/protocol.test.ts
+index 395edf54f..210f7dcdd 100644
+--- a/apps/web/src/plugins/protocol.test.ts
++++ b/apps/web/src/plugins/protocol.test.ts
+@@ -20,6 +20,14 @@ describe('the message set', () => {
+     ]) expect(parseInbound(bad), JSON.stringify(bad)).toBeUndefined();
+   });
+ 
++  // t-2922: the loader's word that the safe-mode key was pressed while the frame had the keyboard; nothing else rides on it.
++  it('knows safe-key with no fields, and nothing of that type with any', () => {
++    expect(parseInbound({ agora: 1, type: 'safe-key' })).toEqual({ type: 'safe-key' });
++    for (const bad of [{ agora: 1, type: 'safe-key', id: 1 }, { agora: 1, type: 'safe-key', href: '/' }, { agora: 2, type: 'safe-key' }]) {
++      expect(classify(bad), JSON.stringify(bad)).toBe('type');
++    }
++  });
++
+   it('reads only plain objects with a bounded number of fields, without serialising or walking anything else', () => {
+     for (const v of [new Uint8Array(16), new ArrayBuffer(8), new Map(), new Date(), [1], 'x', 1, null, undefined]) {
+       expect(isPlainObject(v), String(v)).toBe(false);
+diff --git a/apps/web/src/plugins/protocol.ts b/apps/web/src/plugins/protocol.ts
+index ebf29ccf6..82c325073 100644
+--- a/apps/web/src/plugins/protocol.ts
++++ b/apps/web/src/plugins/protocol.ts
+@@ -54,6 +54,7 @@ export const STOP_AFTER_RATE = BURST;
+ 
+ export type Inbound =
+   | { type: 'boot' }
++  | { type: 'safe-key' }
+   | { type: 'read'; id: number; cap: string }
+   | { type: 'watch'; id: number; cap: string }
+   | { type: 'unwatch'; id: number }
+@@ -114,6 +115,7 @@ export function classify(data: unknown): Inbound | 'type' | 'size' {
+   if (keys === undefined || data.agora !== PROTOCOL_VERSION) return 'type';
+   switch (data.type) {
+     case 'boot': return keys === 'agora,type' ? { type: 'boot' } : 'type';
++    case 'safe-key': return keys === 'agora,type' ? { type: 'safe-key' } : 'type';
+     case 'read':
+     case 'watch':
+       if (keys !== 'agora,cap,id,type' || !isId(data.id) || typeof data.cap !== 'string') return 'type';
+diff --git a/apps/web/src/plugins/safe.ts b/apps/web/src/plugins/safe.ts
+index c42f71712..7de5c7bae 100644
+--- a/apps/web/src/plugins/safe.ts
++++ b/apps/web/src/plugins/safe.ts
+@@ -2,8 +2,9 @@
+ // neither of which a plugin, a theme or a keybinding can change:
+ // - `?safe` in the address (`https://hub/?safe#/…`);
+ // - the safe-mode key, Ctrl+Alt+Shift+S (⌘⌥⇧S on a Mac), heard first by the window itself before anything else on the page, which
+-//   reopens the window with `?safe`. A key pressed while a plugin's frame has the focus goes to the frame, not the window: click outside
+-//   it first, or use the address.
++//   reopens the window with `?safe`. A key pressed while a plugin's frame has the keyboard goes to the frame, not the window, so the
++//   frame's loader (`public/plugin-frame.js`), the window's own code, hears it there before the plugin and tells the window
++//   (`safe-key`, `safeKeyFromFrame`; t-2922).
+ export const isSafe = (search: string): boolean => new URLSearchParams(search).has('safe');
+ export const SAFE: boolean = typeof location !== 'undefined' && isSafe(location.search);
+ 
+@@ -33,3 +34,14 @@ export function installSafeKey(w: Window = window): void {
+     w.location.assign(safeAddress(w.location.href));
+   }, { capture: true });
+ }
++
++/** t-2922: the safe-mode key pressed while a plugin's frame had the keyboard, as the frame's loader tells it (`safe-key`). The window
++ *  acts only while it has the person's transient activation (the key press in the frame gives it to the window too, and a plugin cannot
++ *  make one) and while the keyboard is in that frame or on nothing of the window's (`holds`), so a plugin that sends the message by
++ *  itself, or right after a click on one of the window's controls, changes nothing. Where the browser cannot say
++ *  (no `navigator.userActivation`), nothing happens: the key outside the frame and the address still work. */
++export function safeKeyFromFrame(holds: boolean, w: Window = window): boolean {
++  if (!holds || w.navigator.userActivation?.isActive !== true) return false;
++  w.location.assign(safeAddress(w.location.href));
++  return true;
++}
+diff --git a/docs/backlog/follow-ups.md b/docs/backlog/follow-ups.md
+index f255d194a..0fb8e2754 100644
+--- a/docs/backlog/follow-ups.md
++++ b/docs/backlog/follow-ups.md
+@@ -155,12 +155,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+ - **Windows confinement: the logon SID's write grant still refuses a start** (white/agent-73, 2026-12-03, t-817). Amendment B, 4
+   refuses a folder or socket the logon SID may write, because every confined token held it. Since t-817 (b) none does, so the
+   refusal is stricter than needed; dropping it is a decision (`winconfine::refused_writers`).
+-- **A focus-stealing plugin once kept the safe-mode key from the window in Google Chrome 158** (mac, 2026-12-01): in
+-  `scripts/e2e-plugin-sandbox.mjs`'s stealer case (an inert frame calling `window.focus()` every 20 ms), Chrome 158 on macOS takes the
+-  keyboard only now and then and the window takes it back, so the frame is not stopped (`STEALS_STOPPED` is never reached). In one run
+-  of about ten, Control+Alt+Shift+S then did not open safe mode (`at /#/demo`, frame not stopped, `__keys` empty before the key). The
+-  script now judges "keeps the keyboard" over a second of samples; it passed 5 of 5 in Chrome and 3 of 3 in WebKit after that. If it
+-  comes back, count a steal on the key itself as well (a key reaching an inert frame).
+ - **`--data` given a mistyped folder that does not exist yet** (t-621, narrowed by t-673 and 2026-12-03): `agora node
+   trust|untrust|enroll` refuse the Agora home given as `--data`, a file, and a folder that holds things but none of a node's files
+   (`data.lock`, `trusted-devices`, `device-revocations`, `hub-link`), a link judged by its target. A missing folder is still made, as a
+diff --git a/docs/ux/plugins.md b/docs/ux/plugins.md
+index 0d306a5ab..59748377e 100644
+--- a/docs/ux/plugins.md
++++ b/docs/ux/plugins.md
+@@ -136,6 +136,7 @@ A small set over `postMessage`, version 1 (`plugins/protocol.ts`). Every message
+ | From | Type | Fields | |
+ | --- | --- | --- | --- |
+ | frame | `boot` | | the loader is ready (once) |
++| frame | `safe-key` | | the person pressed the safe-mode key while the frame had the keyboard (the loader's own word, below, "Safe mode") |
+ | window | `load` | `plugin`, `panel`, `granted`, `entry`, `scheme`, `lang`, `dir`, `files` | the checked files (once) |
+ | frame | `read` | `id`, `cap` | one answer |
+ | frame | `watch` | `id`, `cap` | an answer now and an `update` on each change (at most 16 at once) |
+@@ -457,7 +458,15 @@ floating at the bottom (t-395: floating over the main window, it lay on the comp
+ safe mode (never the panel's internal id).
+ 
+ The key is heard by the window first, in the capture phase, before any handler of the page's own; no plugin, theme or keybinding can
+-change it (it is a fixed key, `keybindings.md`, and in safe mode the keys are the defaults). **Open in safe mode** is also in every plugin pane's menu (⋯) and in the command palette, for the mouse and for the desktop
++change it. A key pressed while a plugin's frame has the keyboard goes to the frame, so there the frame's loader, the window's own code,
++hears it first (a capture listener on the frame's window, set before any of the plugin's code runs, reading the key through the getters as
++they were then) and sends `safe-key` (t-2922). The window acts on it only while it has the person's transient activation, which their
++key press in the frame gives it and no script can make, and only while the keyboard is in that frame or on nothing of the window's; a
++plugin that sends `safe-key` by itself changes nothing and is not stopped for it (a well-formed message). Where a browser has no
++`navigator.userActivation`, the word is ignored and a click outside the frame first is still needed. Shown by
++`scripts/e2e-plugin-sandbox.mjs` in Chromium and WebKit: the key from a frame in use, the stealer's frame, and a plugin forging the word
++(that check runs no script in the page until it has read the address, since Playwright's evaluate and its waits are a user gesture to
++Chromium). It is a fixed key (`keybindings.md`), and in safe mode the keys are the defaults. **Open in safe mode** is also in every plugin pane's menu (⋯) and in the command palette, for the mouse and for the desktop
+ app, which shows no address.
+ 
+ **In the desktop app** two more ways into safe mode belong to the app itself, not the page, so they work even when a plugin has frozen
+@@ -484,8 +493,8 @@ taking the keyboard" and offers to start it again (a plugin that focuses its own
+ Chromium's case; WebKit keeps an inert frame from taking the keyboard at all, so there such a frame keeps running and the key reaches
+ the window anyway. So a
+ plugin can never take the keyboard by itself or keep it: while the person is using the frame, a key goes to the frame (as any key does
+-in a frame), and one click outside it hands the keyboard, and the safe-mode key, back to the window. The first click into a frame gives
+-it the keyboard at once.
++in a frame), and one click outside it hands the keyboard back to the window. The first click into a frame gives it the keyboard at once.
++The safe-mode key works from inside a frame too, whether the person is using it or it took the keyboard (t-2922, below, "Safe mode").
+ 
+ In safe mode **Plugins** lists the plugins this browser keeps by their names only (nothing is checked or run) and **Remove** forgets
+ one, so a plugin that misbehaves can be taken out without running it.
+diff --git a/scripts/e2e-plugin-sandbox.mjs b/scripts/e2e-plugin-sandbox.mjs
+index 790f9dd59..f3f95af42 100644
+--- a/scripts/e2e-plugin-sandbox.mjs
++++ b/scripts/e2e-plugin-sandbox.mjs
+@@ -437,6 +437,34 @@ for (const [name, code, budget] of stopCases) {
+     `a plugin's frame has the keyboard only while in use: before a click ${untouched}, after clicking in ${inFrame}, after clicking elsewhere ${after.tag} (inert ${after.inert}); the key then opens safe mode [keys in the frame ${JSON.stringify(quietKeys)}; at ${q.page.url().replace(HUB, '')}]`);
+   await q.ctx.close();
+ 
++  // t-2922: the key pressed inside a frame the person is using reaches the window too: the frame's loader hears it first and tells the
++  // window, which acts on the person's own key press (their activation). A plugin that sends the same word by itself, with no key behind
++  // it, changes nothing and is not stopped for it (a well-formed message).
++  const q2 = await open(qt);
++  await q2.page.waitForSelector('iframe[data-plugin-frame]');
++  await report(q2.page, 'quiet');
++  const qb2 = await q2.page.locator('iframe[data-plugin-frame]').boundingBox();
++  await q2.page.mouse.click(qb2.x + qb2.width / 2, qb2.y + qb2.height / 2);
++  await q2.page.waitForTimeout(400);
++  const usedIn = await q2.page.evaluate(() => document.activeElement?.tagName);
++  await q2.page.keyboard.press('Control+Alt+Shift+KeyS');
++  await q2.page.waitForURL(/\?safe/, { timeout: 10000 }).catch(() => {});
++  check(usedIn === 'IFRAME' && q2.page.url().includes('?safe'), `the safe-mode key pressed inside a frame in use opens safe mode (the keyboard was in ${usedIn}; at ${q2.page.url().replace(HUB, '')})`);
++  await q2.ctx.close();
++  const fid = 'forger';
++  const forger = makePackage(fid, R('forger', "setInterval(function () { parent.postMessage({ agora: 1, type: 'safe-key' }, '*'); }, 100); report('forging');"), []);
++  const fg = await open({ ...seeded(fid, forger, [], [], workspace(`plugin.${fid}.main`, [{ type: 'pane', id: 'p2', panel: 'usage' }])) });
++  // Nothing here may run script in the page or the frame: Playwright's evaluate and its locator waits are user gestures to Chromium,
++  // which would give the window the very activation the word needs. Only the address and the page's frames are read, from outside.
++  for (let i = 0; i < 100 && fg.page.frames().length < 2; i++) await fg.page.waitForTimeout(100);
++  await fg.page.waitForTimeout(1500);
++  const forgedFrames = fg.page.frames().length - 1;
++  const forgedAt = fg.page.url();
++  // Only now, the address read: that the frame ran and was sending (reading it is a gesture, so the window may then act on the word).
++  const forging = await report(fg.page, 'forger');
++  check(forging === 'forging' && !forgedAt.includes('?safe') && forgedFrames === 1, `a plugin sending the safe-mode word by itself changes nothing (it ran: ${forging}; at ${forgedAt.replace(HUB, '')}; frames ${forgedFrames})`);
++  await fg.ctx.close();
++
+   const f1 = await open(st);
+   await throttle(f1);
+   await f1.page.waitForSelector('[data-plugin-stopped]', { timeout: 10000 }).catch(() => {});
+diff --git a/apps/web/src/plugins/safe.test.ts b/apps/web/src/plugins/safe.test.ts
+new file mode 100644
+index 000000000..0c6ffdf2d
+--- /dev/null
++++ b/apps/web/src/plugins/safe.test.ts
+@@ -0,0 +1,40 @@
++// Safe mode's key (ADR-0114 decision 4) from a plugin's frame (t-2922): the window reopens in safe mode only with the person's own key
++// press behind the frame's word and while the keyboard is in that frame or on nothing of the window's.
++import { describe, expect, it } from 'vitest';
++import { isSafe, isSafeKey, safeAddress, safeKeyFromFrame } from './safe';
++
++const win = (active: boolean | undefined) => {
++  const went: string[] = [];
++  const w = {
++    navigator: active === undefined ? {} : { userActivation: { isActive: active, hasBeenActive: active } },
++    location: { href: 'https://hub.example/#/demo', assign: (u: string) => { went.push(u); } },
++  } as unknown as Window;
++  return { w, went };
++};
++
++describe('safe mode', () => {
++  it('is the key by its place, and the address', () => {
++    expect(isSafeKey({ code: 'KeyS', ctrlKey: true, metaKey: false, altKey: true, shiftKey: true })).toBe(true);
++    expect(isSafeKey({ code: 'KeyS', ctrlKey: false, metaKey: true, altKey: true, shiftKey: true })).toBe(true);
++    expect(isSafeKey({ code: 'KeyS', ctrlKey: true, metaKey: false, altKey: false, shiftKey: true })).toBe(false);
++    expect(isSafe(new URL(safeAddress('https://hub.example/#/demo')).search)).toBe(true);
++  });
++
++  it('takes the frame\'s word only with the person\'s activation and while the frame or nothing holds the keyboard', () => {
++    const yes = win(true);
++    expect(safeKeyFromFrame(true, yes.w)).toBe(true);
++    expect(yes.went).toEqual(['https://hub.example/?safe#/demo']);
++    // A plugin that sends it by itself: no activation.
++    const none = win(false);
++    expect(safeKeyFromFrame(true, none.w)).toBe(false);
++    expect(none.went).toEqual([]);
++    // Right after a click on one of the window's own controls: activation, but the keyboard is there, not in the frame.
++    const control = win(true);
++    expect(safeKeyFromFrame(false, control.w)).toBe(false);
++    expect(control.went).toEqual([]);
++    // A browser that cannot say: nothing.
++    const old = win(undefined);
++    expect(safeKeyFromFrame(true, old.w)).toBe(false);
++    expect(old.went).toEqual([]);
++  });
++});
+diff --git a/changelog.d/2922-safe-key-from-frame.md b/changelog.d/2922-safe-key-from-frame.md
+new file mode 100644
+index 000000000..bbccc065d
+--- /dev/null
++++ b/changelog.d/2922-safe-key-from-frame.md
+@@ -0,0 +1,2 @@
++- The safe-mode key (Ctrl+Alt+Shift+S, ⌘⌥⇧S on a Mac) now works while a plugin's panel has the keyboard, also when a plugin keeps
++  taking it; a plugin cannot trigger safe mode by itself (t-2922).
