@@ -33,6 +33,8 @@ How it was run:
 - **Two wording and UX notes** (finding 2 and the notes).
 - **Second run (2026-12-05):** second clicks, `javascript:` and `file:` new windows, the plugin frame and the preview all ok, in both
   themes. It found a web bug that blanks the page at some window widths (finding 3).
+- **Third run (2026-12-06, t-2886):** at main, the links, the plugin frame's own links and **Open Agora in the browser** all ok;
+  the quick second press's wrong words were fixed in the page before the run, on macOS.
 
 ## Start and links
 
@@ -105,6 +107,42 @@ How it was run:
 
 The refusal's words still tell the person to open their Agora at its own address and port, which the app cannot do; the macOS run
 found the same. That is the follow-up "The desktop app shows no preview".
+
+## Links, the plugin frame and opening Agora in the browser (2026-12-06, third run)
+
+t-2886's Windows half: the [links checklist](2026-12-04-desktop-links-checklist.md) again, in the app built at main (`29d350604`,
+with ADR-0048 Amendment B's **Open Agora in the browser**), run by agent-73 with the person's OK. The
+[macOS run](2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run) is its twin.
+
+How it was run:
+
+- **The build.** A debug build of the desktop app with a test identifier (`dev.agora.desktop.t2886`, through `TAURI_CONFIG`). Its
+  webview data and saved hub were deleted afterwards.
+- **The scratch setup.** `target/debug/agora.exe` from the same commit, in a scratch home: a hub on `127.0.0.1`, one Shell agent and
+  one fake structured agent (`agora-fake-agent --acp`). No real agent, account or token.
+- **The page.** The hub served the page (`apps/web/dist`) built at the same commit: Amendment B's pane, but not `1de54f3c7`, the
+  page's later fix for B2 found on macOS. A page rebuilt at main could not be run, as the scratch processes stopped (below).
+- **Clicks.** L2 used real clicks. The person was using the screen during the run, so every row after it used the page's own clicks,
+  through WebView2's debugging port.
+- **Watching the opener.** As in the second run, a watcher logged each new `rundll32`, the opener `agora_platform::open_url` starts.
+  Each one ended before its command line could be read.
+- **The scratch processes stopped by themselves.** The scratch hub, node and app (all built under `target/debug`) were stopped three
+  times, each a few minutes after they started. Nothing was logged as a crash, and nothing was rebuilt. The installed node and app ran
+  on, and the other agents on this machine said they had stopped nothing. Rows B1 and B2 come from the one run between two stops.
+
+| # | What happened | Result |
+|---|---|---|
+| L2 | A link in the fake agent's reply, two real clicks: each started one `rundll32` and brought the browser to the front; the app stayed on the hub's page. | ok |
+| L4 | `echo https://example.org/…` in the Shell agent (cmd), then two <kbd>Ctrl</kbd>+clicks on the terminal's screen as page events: two `rundll32`; the window stayed. Real clicks were tried first but missed the link, as the pointer and the layout moved under them while the person used the screen. | ok |
+| L7 | `window.open` with `javascript:alert(1)`, with a `javascript:` address that would mark its opener, and with `file:///C:/Windows/win.ini`. Each returned `null`. No page or dialog appeared, the opener was not marked, no `rundll32` started, and the window stayed on the hub's page. | ok |
+| P1 | The sample plugin, packed with `scripts/pack-plugin.mjs` and loaded for development with its grants, in each theme. Its frame (`/plugin-frame.html`, `sandbox=allow-scripts`) listed both agents from the hub. | ok |
+| P2 | A reload with the plugin's pane open: the frame loaded again with both rows, and the window stayed. | ok |
+| P3 | Links from inside the plugin's frame, run in the frame. A `target=_blank` link, clicked: nothing opened. `window.open`: `null`. A plain link to `https://example.org/…`, clicked: the frame's own load was refused, and the frame showed the webview's error page while the window stayed on the hub's page. No `rundll32` started for any of them; the frame has no `allow-popups` or `allow-top-navigation` (ADR-0114). | ok |
+| B1 | The Preview pane says previews open in the browser and offers **Open Agora in the browser**, with no form and no frame ([31](../screenshots/desktop-windows-2026-12/31-preview-browser-light.png)). One press: one `rundll32`. The window stayed on the hub's page. | ok |
+| B2 | A second press 0.35 s later: no second `rundll32` (the shell's 2 s gap). A press 3 s after the first started one `rundll32` again. That page is older than `1de54f3c7`, so it said "The app could not open your browser" after the quick press, as macOS found before its fix. | ok (shell) |
+
+B2 with the fixed page was not run in the app here. `apps/web/src/net/desktopBrowser.test.ts` covers that page's answer to `busy`.
+Not run either: the command from safe mode, from an app with no saved hub (`refused`), and the dark theme for B1 and B2.
 
 ## Findings
 

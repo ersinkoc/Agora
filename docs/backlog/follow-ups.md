@@ -112,6 +112,8 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [checklist](../reviews/2026-12-04-desktop-links-checklist.md) with real clicks by a person at a Linux desktop.
   macOS again at main on 2026-12-05 (t-2886, [review](../reviews/2026-12-03-desktop-macos.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-05-twelfth-run)),
   with **Open Agora in the browser**: every row ok after one fix.
+  Windows again at main on 2026-12-06 (t-2886, [review](../reviews/2026-12-04-desktop-windows.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-third-run)),
+  with the plugin frame's own links: every row ok; left there, B2 with the fixed page and B1 in the dark theme.
 - **In Chrome a click within ~150–500 ms after a plugin frame stops being inert can be lost** (low, 2026-12-04, found by
   `scripts/e2e-plugin-actions.mjs`, `9c1a3a7e4`). A plugin's frame is inert until the person clicks into it; that first click puts it
   in use (`apps/web/src/plugins/PluginFrame.tsx`). Chromium runs the opaque frame in a process of its own and can drop the next click
