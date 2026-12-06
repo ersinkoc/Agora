@@ -2233,8 +2233,34 @@ zz10db8000000000000000000000005 02 40 00 01 eth0
         assert!(read_until(&*p, "17 91").contains("17 91"));
     }
 
-    fn sock_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("agora-sock-{}-{name}", std::process::id()))
+    /// A test socket's path; the socket and the `.lock` beside it (which a listener leaves on purpose, see `local_listen`) go when
+    /// the test ends. Each test binds it before its listener. Before, every run left `agora-sock-*.lock` files in the temp folder.
+    struct Sock(std::path::PathBuf);
+
+    impl std::ops::Deref for Sock {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for Sock {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Sock {
+        fn drop(&mut self) {
+            let mut lock = self.0.as_os_str().to_owned();
+            lock.push(".lock");
+            let _ = std::fs::remove_file(&self.0);
+            let _ = std::fs::remove_file(lock);
+        }
+    }
+
+    fn sock_path(name: &str) -> Sock {
+        Sock(std::env::temp_dir().join(format!("agora-sock-{}-{name}", std::process::id())))
     }
 
     #[test]
