@@ -337,6 +337,223 @@ impl Hub {
     }
 }
 
+/// The board tools an agent asks the hub through its node (`BoardCall`, capability `usage.quota_view.v1`).
+pub(crate) const QUOTA_STATUS_TOOL: &str = "quota_status";
+pub(crate) const TASK_ROUTE_ADVICE_TOOL: &str = "task_route_advice";
+
+fn state_json(r: &QuotaRouteState) -> serde_json::Value {
+    serde_json::json!({
+        "route": r.route, "kind": r.kind, "grouped": r.grouped, "state": r.state, "level": r.level, "reason": r.reason,
+        "node_id": r.node_id, "window": r.window, "observed_at_ms": r.observed_at_ms, "resets_at_ms": r.resets_at_ms,
+        "attribution": r.attribution, "source": r.source, "ready": r.ready,
+    })
+}
+
+fn role_word(role: i32) -> &'static str {
+    agora_protocol::v1::TeamRole::try_from(role)
+        .ok()
+        .and_then(|r| match r {
+            agora_protocol::v1::TeamRole::Leader => Some(agora_core::team::Role::Leader),
+            agora_protocol::v1::TeamRole::Developer => Some(agora_core::team::Role::Developer),
+            agora_protocol::v1::TeamRole::Reviewer => Some(agora_core::team::Role::Reviewer),
+            agora_protocol::v1::TeamRole::Communications => {
+                Some(agora_core::team::Role::Communications)
+            }
+            agora_protocol::v1::TeamRole::BoardKeeper => Some(agora_core::team::Role::BoardKeeper),
+            agora_protocol::v1::TeamRole::Unspecified => None,
+        })
+        .map_or("", agora_core::team::Role::as_str)
+}
+
+fn role_of_word(word: &str) -> Option<i32> {
+    use agora_protocol::v1::TeamRole;
+    Some(match agora_core::team::Role::parse(word)? {
+        agora_core::team::Role::Leader => TeamRole::Leader,
+        agora_core::team::Role::Developer => TeamRole::Developer,
+        agora_core::team::Role::Reviewer => TeamRole::Reviewer,
+        agora_core::team::Role::Communications => TeamRole::Communications,
+        agora_core::team::Role::BoardKeeper => TeamRole::BoardKeeper,
+    } as i32)
+}
+
+fn view_json(v: &ProjectQuotaView) -> serde_json::Value {
+    serde_json::json!({
+        "project_id": v.project_id, "share": v.share, "now_ms": v.now_ms,
+        "routes": v.routes.iter().map(state_json).collect::<Vec<_>>(),
+        "not_shared": v.not_shared,
+        "allowed": v.allowed.iter().map(|a| serde_json::json!({
+            "route": a.route, "kind": a.kind, "would_start_on": a.would_start_on,
+        })).collect::<Vec<_>>(),
+        "agents": v.agents.iter().map(|a| serde_json::json!({
+            "agent_id": a.agent_id, "node_id": a.node_id, "kind": a.kind, "role": role_word(a.role),
+            "worktree_id": a.worktree_id, "route": a.route, "give": a.give,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+fn advice_json(a: &TaskRouteAdvice) -> serde_json::Value {
+    let candidate = |c: &RouteCandidate| {
+        serde_json::json!({
+            "agent_id": c.agent_id, "node_id": c.node_id, "kind": c.kind, "role": role_word(c.role), "route": c.route,
+            "place": c.place, "kind_matches": c.kind_matches, "role_matches": c.role_matches, "give": c.give,
+            "plan": c.plan.as_ref().map(state_json), "reason": c.reason,
+        })
+    };
+    serde_json::json!({
+        "project_id": a.project_id, "board_node_id": a.board_node_id, "task_id": a.task_id, "share": a.share,
+        "now_ms": a.now_ms,
+        "ranked": a.ranked.iter().map(candidate).collect::<Vec<_>>(),
+        "listed": a.listed.iter().map(candidate).collect::<Vec<_>>(),
+        "excluded": a.excluded.iter().map(candidate).collect::<Vec<_>>(),
+        "holder_agent_id": a.holder_agent_id,
+        "holder_plan": a.holder_plan.as_ref().map(state_json),
+        "holder_leases": a.holder_leases.iter().map(|l| serde_json::json!({
+            "path": l.path, "expires_at_ms": l.expires_at_ms,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+impl Hub {
+    /// ADR-0156 slice 2 (t-2155): `quota_status` and `task_route_advice` for an agent, asked through its node. Only for an agent of
+    /// that node that runs in the project the call names (the node's own word for its agent; the hub checks it against its view),
+    /// and only from a node whose link agreed `usage.quota_view.v1`. An agent sees the project's agents on every machine (as the
+    /// mesh shows them) and may give none a task by itself (`no_grant`: a leader's grant is the node's, ADR-0155). Errors are tool
+    /// errors, as the board's are.
+    pub(crate) fn quota_call(
+        &self,
+        node: &str,
+        call: &agora_protocol::v1::BoardCall,
+        now_ms: u64,
+    ) -> crate::board::Answer {
+        use crate::board::{answer, tool_error, Verdict};
+        let fail = |e: Error| {
+            let (key, value) = e
+                .params
+                .iter()
+                .next()
+                .map(|(k, v)| {
+                    let v = match v {
+                        agora_protocol::error::ParamValue::Str(s) => s.clone(),
+                        agora_protocol::error::ParamValue::Int(n) => n.to_string(),
+                    };
+                    (k.clone(), v)
+                })
+                .unwrap_or_default();
+            answer(Verdict::Done {
+                result: tool_error(e.code, &key, &value),
+                is_error: true,
+            })
+        };
+        if !self
+            .router()
+            .has_capability(node, agora_protocol::handshake::QUOTA_VIEW_V1)
+        {
+            return fail(
+                Error::new(ErrorCode::ProtocolCapabilityMissing)
+                    .with("capability", agora_protocol::handshake::QUOTA_VIEW_V1),
+            );
+        }
+        let Some(project) = project_of(&call.project_id) else {
+            return fail(invalid("project_id"));
+        };
+        let Ok(args) = serde_json::from_str::<serde_json::Value>(&call.arguments_json) else {
+            return fail(invalid("arguments_json"));
+        };
+        let Some(args) = args.as_object() else {
+            return fail(invalid("arguments_json"));
+        };
+        let (view, _) = self.view();
+        let caller = format!("{node}/{}", call.from_agent);
+        let in_project = view.shown().agents.get(&caller).is_some_and(|a| {
+            a.running && !a.forgotten && agora_core::fold_project_id(&a.project_id) == project
+        });
+        if !in_project {
+            return fail(Error::new(ErrorCode::AuthForbidden).with("action", call.tool.as_str()));
+        }
+        drop(view);
+        let give = |_: &AgentView| "no_grant".to_string();
+        let all = |_: &str, _: &str| true;
+        let text = |key: &str| -> Result<String, Error> {
+            match args.get(key) {
+                None | Some(serde_json::Value::Null) => Ok(String::new()),
+                Some(serde_json::Value::String(s))
+                    if s.len() <= 256 && !s.chars().any(char::is_control) =>
+                {
+                    Ok(s.clone())
+                }
+                Some(_) => Err(invalid(key)),
+            }
+        };
+        let result = if call.tool == QUOTA_STATUS_TOOL {
+            if !args.is_empty() {
+                return fail(invalid("arguments_json"));
+            }
+            self.project_quota_view(&project, &give, &all, now_ms)
+                .map(|v| view_json(&v))
+        } else {
+            let fields = (|| {
+                let task_id = text("task_id")?;
+                let kind = text("kind")?;
+                let role = match text("role")?.as_str() {
+                    "" => 0,
+                    word => role_of_word(word).ok_or_else(|| invalid("role"))?,
+                };
+                if args
+                    .keys()
+                    .any(|k| !matches!(k.as_str(), "task_id" | "kind" | "role"))
+                {
+                    return Err(invalid("arguments_json"));
+                }
+                Ok((task_id, kind, role))
+            })();
+            let (task_id, kind, role) = match fields {
+                Ok(f) => f,
+                Err(e) => return fail(e),
+            };
+            let board_node_id = board_of_task(&self.view().0, &project, node, &task_id);
+            self.task_route_advice(
+                &TaskRouteAdviceGet {
+                    project_id: project.clone(),
+                    board_node_id,
+                    task_id,
+                    kind,
+                    role,
+                },
+                &give,
+                &all,
+                now_ms,
+            )
+            .map(|a| advice_json(&a))
+        };
+        match result {
+            Ok(value) => answer(Verdict::Done {
+                result: serde_json::json!({"content": [{"type": "text", "text": value.to_string()}], "isError": false}),
+                is_error: false,
+            }),
+            Err(e) => fail(e),
+        }
+    }
+}
+
+/// The board a task of `project` is on, as an agent of `node` names it by its id alone: the shared board's when it holds it, else
+/// `node`'s own local board; empty (the shared board) otherwise, which the advice answers `task.not_found`. Never another machine's
+/// local board: that board is its machine's own until it is handed over, and its holders and leased paths are not the agent's to read
+/// (agora-ac's F1).
+fn board_of_task(view: &View, project: &str, node: &str, task: &str) -> String {
+    if view.tasks.contains_key(&format!("{project}/{task}")) {
+        return String::new();
+    }
+    let own = view
+        .local_boards
+        .get(&(node.to_string(), project.to_string()))
+        .is_some_and(|b| b.tasks.contains_key(task));
+    if own {
+        node.to_string()
+    } else {
+        String::new()
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -563,6 +780,136 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::ProtocolInvalidMessage
+        );
+    }
+
+    /// The board tools for an agent: only from a node that agreed `usage.quota_view.v1`, only for its agent in the project named, the
+    /// same view as JSON (no account), and the advice's arguments checked.
+    #[test]
+    fn an_agent_asks_through_its_node_for_its_own_project_only() {
+        let hub = hub(true);
+        let call = |agent: &str, tool: &str, args: &str| agora_protocol::v1::BoardCall {
+            project_id: P.into(),
+            tool: tool.into(),
+            arguments_json: args.into(),
+            from_agent: agent.into(),
+            ..Default::default()
+        };
+        let reply = |answer: crate::board::Answer| match answer.verdict {
+            crate::board::Verdict::Done { result, is_error } => {
+                let text = result["content"][0]["text"].as_str().unwrap().to_string();
+                (
+                    serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+                    is_error,
+                )
+            }
+            other => panic!("{other:?}"),
+        };
+        let code = |v: &serde_json::Value| v["error"]["code"].as_str().unwrap_or("").to_string();
+        // Its link did not agree: refused, nothing read.
+        let (v, err) =
+            reply(hub.quota_call("n1", &call("agent-1", QUOTA_STATUS_TOOL, "{}"), now_ms()));
+        assert!(err && code(&v) == "protocol.capability_missing", "{v}");
+        let caps = vec![
+            agora_protocol::handshake::QUOTA_VIEW_V1.to_string(),
+            agora_protocol::handshake::QUOTA_ROUTES_V1.to_string(),
+        ];
+        let (_link, _rx) = hub.router().register_with_capabilities("n1", caps);
+        let (v, err) =
+            reply(hub.quota_call("n1", &call("agent-1", QUOTA_STATUS_TOOL, "{}"), now_ms()));
+        assert!(!err, "{v}");
+        assert_eq!(
+            (v["share"].as_bool(), v["routes"][0]["route"].as_str()),
+            (Some(true), Some("team-max"))
+        );
+        assert_eq!(v["routes"][0]["level"], "critical");
+        assert_eq!(
+            v["agents"][0]["give"], "no_grant",
+            "an agent gives nothing by itself"
+        );
+        assert!(!v.to_string().contains("acct-"));
+        // An agent of another node's name, or not in the project: refused.
+        for agent in ["agent-2", "nobody"] {
+            let (v, err) =
+                reply(hub.quota_call("n1", &call(agent, QUOTA_STATUS_TOOL, "{}"), now_ms()));
+            assert!(err && code(&v) == "auth.forbidden", "{agent}: {v}");
+        }
+        let (v, err) =
+            reply(hub.quota_call("n2", &call("agent-1", QUOTA_STATUS_TOOL, "{}"), now_ms()));
+        assert!(
+            err && code(&v) == "protocol.capability_missing",
+            "n2 did not agree: {v}"
+        );
+        // Arguments.
+        for (tool, args, want) in [
+            (QUOTA_STATUS_TOOL, r#"{"x":1}"#, "protocol.invalid_message"),
+            (QUOTA_STATUS_TOOL, "[]", "protocol.invalid_message"),
+            (
+                TASK_ROUTE_ADVICE_TOOL,
+                r#"{"task_id":"t-9"}"#,
+                "task.not_found",
+            ),
+            (
+                TASK_ROUTE_ADVICE_TOOL,
+                r#"{"task_id":"t-9","role":"boss"}"#,
+                "protocol.invalid_message",
+            ),
+            (
+                TASK_ROUTE_ADVICE_TOOL,
+                r#"{"task_id":"t-9","other":1}"#,
+                "protocol.invalid_message",
+            ),
+            (
+                TASK_ROUTE_ADVICE_TOOL,
+                r#"{"task_id":7}"#,
+                "protocol.invalid_message",
+            ),
+        ] {
+            let (v, err) = reply(hub.quota_call("n1", &call("agent-1", tool, args), now_ms()));
+            assert!(err && code(&v) == want, "{tool} {args}: {v}");
+        }
+    }
+
+    /// agora-ac's F1: an agent names a task by its id; another machine's local board is never searched for it.
+    #[test]
+    fn a_task_on_another_machines_local_board_is_not_the_agents_to_read() {
+        use agora_protocol::v1::local_task_board_changed::Task;
+        use agora_protocol::v1::{LocalTaskBoardChanged, LocalTaskBoardRow};
+        let mut v = View::default();
+        for writer in ["n1", "n2"] {
+            v.checkouts.insert(
+                format!("{writer}/co"),
+                (writer.into(), P.into(), "/w".into()),
+            );
+        }
+        v.apply(&Event {
+            producer_id: "n2".into(),
+            seq: 1,
+            body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                project_id: P.into(),
+                revision: 1,
+                task: Some(Task::Upsert(LocalTaskBoardRow {
+                    task_id: "t-1".into(),
+                    title: "x".into(),
+                    claimed_by_agent_id: "n2/agent-9".into(),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        assert!(v
+            .local_boards
+            .contains_key(&("n2".to_string(), P.to_string())));
+        assert_eq!(
+            board_of_task(&v, P, "n2", "t-1"),
+            "n2",
+            "its own machine's board"
+        );
+        assert_eq!(
+            board_of_task(&v, P, "n1", "t-1"),
+            "",
+            "never another machine's"
         );
     }
 }

@@ -529,6 +529,13 @@ impl Hub {
                 notices: Vec::new(),
             };
         }
+        // ADR-0156 slice 2 (t-2155): the plan-limit view and route advice read the hub's view and settings and belong to no board;
+        // answered before the lock is taken (they take the view themselves).
+        if call.tool == super::quota_view::QUOTA_STATUS_TOOL
+            || call.tool == super::quota_view::TASK_ROUTE_ADVICE_TOOL
+        {
+            return self.quota_call(node, call, now_ms);
+        }
         let mut g = self.lock();
         // #996: a machine that left while the store refused the record is offline before the board decides anything (a handoff
         // to it is refused), and the board's events come after that record in the log.

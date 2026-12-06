@@ -2041,6 +2041,14 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
   state), `no_access`, `no_machine` (an allowed group no sharing machine of the project can start). The holder (`holder_agent_id`),
   its route's plan (`holder_plan`) and its leases with their expiry; all empty, and every `place` too, when nobody holds the task.
   `kind` and `role` asked for are matches, never filters. It moves, starts, prompts and grants nothing.
+- **The board tools** (t-2155, `Hub::quota_call`): `BoardCall {tool: "quota_status", arguments_json: "{}"}` and `{tool:
+  "task_route_advice", arguments_json: {"task_id", "kind"?, "role"?}}` (`role` a role word: `leader`, `developer`, `reviewer`,
+  `communications`, `board_keeper`), with `project_id` the calling agent's project. Answered (`BoardResult.shared` true, the view or
+  the advice as JSON in snake_case) only from a node whose link agreed `usage.quota_view.v1` and only for its agent that runs in that
+  project; otherwise the tool errors `protocol.capability_missing`, `auth.forbidden` (`action`: the tool) or
+  `protocol.invalid_message`. The board of a task named by its id alone is the shared board's when it holds it, else the asking
+  node's own local board, never another machine's (its holders and leased paths are not the agent's to read). An agent sees the project's agents on every
+  machine (as the mesh shows them) and may give none a task by itself (`give`: `no_grant`; a leader's grant is its node's, ADR-0155).
 - **The notice** (decision 8): a hub `MeshPost` with `origin` `hub` and `from_agent` `quota`, which the node's broker files with the
   kind `quota_changed`. Over the hub link only the hub names `hub` as origin (it writes `origin` on every post a node sends, and no
   machine is named `hub`), and a node takes a `MeshPost` only over its hub link: its local control socket refuses one
