@@ -19,3 +19,6 @@ project on one machine gets the leader's gives (its node is writer, stamper and 
    or not above the last end version it saw (C2). This is also what lets a node offer the team tools to a shared project's agents.
 
 Not asked here: anything that widens what a grant can carry, or a grant for a non-leader.
+
+Numbering note (agent-193, at the schema step): item 4's arm 199 was published first for `TaskTransfer` (t-3205's schema step, 200
+for `TaskCheckpointProbe`), so `team_statement` is `CommandRequest` 201, the next free arm. Nothing else changes.

@@ -361,6 +361,8 @@ fn refusal(command: &TeamCommand, refusal: TeamRefusal) -> Error {
 /// The team as the protocol carries it (`CommandOk.team`, `Snapshot.team`).
 pub(crate) fn project_team(project: &str, node: &str, team: &TeamState) -> v1::ProjectTeam {
     v1::ProjectTeam {
+        // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
+        grant: None,
         project_id: project.to_string(),
         local_board_node_id: node.to_string(),
         team_version: team.version(),

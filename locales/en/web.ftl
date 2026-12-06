@@ -995,6 +995,7 @@ audit-action-teamunbind = Unlinked a team role from its agent's run
 audit-action-teamgrantset = Changed the leader's permission in a project
 audit-action-tasktransfer = Handed a task on at its checkpoint
 audit-action-taskcheckpointprobe = Checked a task's checkpoint on a machine
+audit-action-teamstatement = Stated a project's team to a machine
 audit-action-quotagroupset = Set a machine's plan limit group
 audit-action-quotagroupclear = Cleared a machine's plan limit group
 audit-action-projectquotasettingsset = Changed whether a project shares plan limits

@@ -55,9 +55,17 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
 /// ADR-0134 decision 4 (M3.10): `AgentStarted.account_id` is shown to the owner's full window only; everyone else (members, viewers,
 /// scoped windows) gets it empty. ADR-0155 (t-2980): so is `AgentStarted.first_run_id`, the identity a team names, as the owner's
 /// snapshot shows it (`AgentSnapshot.first_run_id`, 61): without it that window could not choose an agent started, or give a role to
-/// a run resumed, after its snapshot. `None` when nothing needs to change.
+/// a run resumed, after its snapshot. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
+/// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). `None` when nothing needs to change.
 pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
     match &ev.body {
+        Some(Body::TeamChanged(c)) if !owner_window && c.grant.is_some() => {
+            let mut shown = ev.clone();
+            if let Some(Body::TeamChanged(c)) = &mut shown.body {
+                c.grant = None;
+            }
+            Some(shown)
+        }
         Some(Body::AgentStarted(s))
             if !owner_window && (!s.first_run_id.is_empty() || !s.account_id.is_empty()) =>
         {
@@ -2548,5 +2556,43 @@ mod tests {
         assert!(scope.admit(&team("hub", "n1", "p")));
         assert!(!scope.admit(&team("hub", "n2", "p")));
         assert!(!scope.admit(&team("hub", "n1", "q")));
+    }
+
+    /// ADR-0155 slice 2 supplement (t-2128, agora-ac F2): a team change's grant reaches only the owner's full window; every other window
+    /// gets the change without it (and whether it ended).
+    #[test]
+    fn a_team_changes_grant_reaches_only_the_owners_window() {
+        let change = Event {
+            producer_id: "laptop".into(),
+            body: Some(Body::TeamChanged(agora_protocol::v1::TeamChanged {
+                project_id: "p".into(),
+                local_board_node_id: "laptop".into(),
+                team_version: 7,
+                grant: Some(Box::new(agora_protocol::v1::TeamGrant {
+                    project_id: "p".into(),
+                    nonce: "00112233445566778899aabbccddeeff".into(),
+                    signature: vec![9; 64],
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(redact_account(&change, true).is_none());
+        let Some(Body::TeamChanged(shown)) = redact_account(&change, false).and_then(|e| e.body)
+        else {
+            panic!("not a team change");
+        };
+        assert!(shown.grant.is_none());
+        assert_eq!(shown.team_version, 7);
+        let mut ended = change.clone();
+        if let Some(Body::TeamChanged(c)) = &mut ended.body {
+            c.grant = None;
+            c.grant_ended = true;
+        }
+        assert!(
+            redact_account(&ended, false).is_none(),
+            "an end carries nothing to hide"
+        );
     }
 }

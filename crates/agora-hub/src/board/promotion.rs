@@ -463,6 +463,7 @@ mod tests {
                 })
                 .collect(),
             team: Some(agora_protocol::v1::ProjectTeam {
+                grant: None,
                 team_version: 3,
                 project_id: "p".into(),
                 local_board_node_id: "one".into(),

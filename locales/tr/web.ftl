@@ -949,6 +949,7 @@ audit-action-teamunbind = Bir ekip rolünün ajanın çalışmasıyla bağını 
 audit-action-teamgrantset = Bir projede liderin iznini değiştirdi
 audit-action-tasktransfer = Bir görevi ara kaydında devretti
 audit-action-taskcheckpointprobe = Bir makinede bir görevin ara kaydını denetledi
+audit-action-teamstatement = Bir projenin ekibini bir makineye bildirdi
 audit-action-quotagroupset = Bir makinenin plan sınırı grubunu ayarladı
 audit-action-quotagroupclear = Bir makinenin plan sınırı grubunu kaldırdı
 audit-action-projectquotasettingsset = Bir projenin plan sınırlarını paylaşıp paylaşmadığını değiştirdi

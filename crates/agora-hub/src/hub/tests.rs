@@ -1138,6 +1138,7 @@ mod hub_tests {
             .unwrap();
         // ADR-0155 (t-2931 slice 3d-2): the board brings its team, its leader bound to a run that ended during the freeze.
         snapshot.team = Some(v1::ProjectTeam {
+            grant: None,
             project_id: "p".into(),
             local_board_node_id: "source".into(),
             team_version: 3,
@@ -2508,6 +2509,7 @@ mod hub_tests {
             let req = agora_protocol::v1::CommandRequest {
                 command: Some(agora_protocol::v1::command_request::Command::TaskDispatch(
                     agora_protocol::v1::TaskDispatch {
+                        leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),
                         project_id: folded.clone(),
@@ -3622,6 +3624,7 @@ mod hub_tests {
                 target_node: node.into(),
                 command: Some(v1::command_request::Command::TaskDispatch(
                     v1::TaskDispatch {
+                        leader_give: None,
                         replace_claim_revision: 0,
                         local_board_node_id: String::new(),
                         project_id: "p".into(),

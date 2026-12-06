@@ -1,0 +1,35 @@
+{
+  "projectId": "github.com/acme/shop",
+  "localBoardNodeId": "laptop",
+  "teamVersion": "7",
+  "members": [
+    {
+      "agent": {
+        "nodeId": "laptop",
+        "agentId": "agent-1",
+        "firstRunId": "AQEBAQEBAQEBAQEBAQEBAQ=="
+      },
+      "role": "TEAM_ROLE_LEADER",
+      "boundRunId": "oaGhoaGhoaGhoaGhoaGhoQ=="
+    }
+  ],
+  "grant": {
+    "projectId": "github.com/acme/shop",
+    "leader": {
+      "nodeId": "laptop",
+      "agentId": "agent-1",
+      "firstRunId": "AQEBAQEBAQEBAQEBAQEBAQ=="
+    },
+    "boundRunId": "oaGhoaGhoaGhoaGhoaGhoQ==",
+    "teamVersion": "7",
+    "actions": [
+      "create",
+      "give"
+    ],
+    "issuedAtMs": "1796480000000",
+    "expiresAtMs": "1796494400000",
+    "nonce": "00112233445566778899aabbccddeeff",
+    "signerDeviceId": "web-0011223344556677",
+    "signature": "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWg=="
+  }
+}

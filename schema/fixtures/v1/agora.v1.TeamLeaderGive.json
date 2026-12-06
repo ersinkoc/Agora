@@ -1,0 +1,23 @@
+{
+  "teamVersion": "1",
+  "fromRunId": "AQID",
+  "grant": {
+    "projectId": "x",
+    "leader": {
+      "nodeId": "x",
+      "agentId": "x",
+      "firstRunId": "AQID"
+    },
+    "boundRunId": "AQID",
+    "teamVersion": "1",
+    "actions": [
+      "x"
+    ],
+    "includeSkipPermissions": true,
+    "issuedAtMs": "1",
+    "expiresAtMs": "1",
+    "nonce": "x",
+    "signerDeviceId": "x",
+    "signature": "AQID"
+  }
+}

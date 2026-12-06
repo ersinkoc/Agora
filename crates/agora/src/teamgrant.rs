@@ -359,6 +359,7 @@ mod tests {
             first_run_id: vec![1; 16],
         };
         let team = |bound: Vec<u8>| v1::ProjectTeam {
+            grant: None,
             project_id: "github.com/Acme/Shop".into(),
             local_board_node_id: "desk".into(),
             team_version: 5,

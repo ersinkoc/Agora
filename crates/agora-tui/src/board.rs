@@ -1583,6 +1583,8 @@ pub fn give_request(
     (
         a.node_id.clone(),
         Command::TaskDispatch(TaskDispatch {
+            // ADR-0155 slice 2 supplement (t-2128): a person's dispatch carries no leader's give.
+            leader_give: None,
             replace_claim_revision: 0,
             local_board_node_id: writer.unwrap_or_default().to_string(),
             project_id: project_id.to_string(),
@@ -2963,6 +2965,7 @@ mod tests {
         assert_eq!(
             cmd,
             Command::TaskDispatch(TaskDispatch {
+                leader_give: None,
                 replace_claim_revision: 0,
                 local_board_node_id: String::new(),
                 project_id: "p1".into(),

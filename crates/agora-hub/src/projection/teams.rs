@@ -57,6 +57,8 @@ impl TeamView {
     /// The team as the protocol carries it (`Snapshot.team`).
     pub(crate) fn wire(&self, writer: &str, project: &str) -> ProjectTeam {
         ProjectTeam {
+            // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
+            grant: None,
             project_id: project.to_string(),
             local_board_node_id: writer.to_string(),
             team_version: self.version,

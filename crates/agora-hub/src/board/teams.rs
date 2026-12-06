@@ -134,6 +134,8 @@ fn wire_member(identity: &AgentIdentity, member: &TeamMember) -> agora_protocol:
 /// ADR-0155 (t-2931 slice 3b): a shared board's team as the protocol carries it (`CommandOk.team`, `Snapshot.team`): no writer.
 pub(crate) fn project_team(project: &str, team: &TeamState) -> agora_protocol::v1::ProjectTeam {
     agora_protocol::v1::ProjectTeam {
+        // ADR-0155 slice 2 supplement (t-2128): filled by the grant's build steps (S7, S8).
+        grant: None,
         project_id: project.to_string(),
         local_board_node_id: String::new(),
         team_version: team.version(),

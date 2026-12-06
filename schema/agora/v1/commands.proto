@@ -243,6 +243,10 @@ message CommandRequest {
     // ADR-0156 slice 3 (t-3205): a task handed on at a checkpoint, under `task.transfer.v1`. Inert until the build steps.
     TaskTransfer task_transfer = 199;
     TaskCheckpointProbe task_checkpoint_probe = 200;
+    // ADR-0155 slice 2 supplement (t-2128), capability team.leader_give.v1: hub -> node only, never forwarded from a client. A full
+    // restatement (`full`) of a shared project's team at each Welcome that agreed the capability, then each change; sent only to nodes
+    // with an agent or checkout in that project. Answered with `empty`.
+    TeamChanged team_statement = 201;
   }
 }
 
@@ -835,6 +839,8 @@ message TaskDispatch {
   string local_board_node_id = 6;
   // ADR-0148: an authenticated owner's request to replace this exact shared claim. Zero opens an unclaimed task as before.
   uint64 replace_claim_revision = 7;
+  // ADR-0155 slice 2 supplement (t-2128): the leader's give under the owner's grant; absent for a person's dispatch.
+  TeamLeaderGive leader_give = 8;
 }
 
 // ADR-0095: what the node did with the prompt. `queued` and `queue_len` mean what they mean in `AgentPromptResult`.

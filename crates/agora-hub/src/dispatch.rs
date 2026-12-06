@@ -148,6 +148,11 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             // hub's own to send to a node: no client's is ever forwarded, the owner's included (agora-ac).
             && (!matches!(c, C::TaskTransfer(_)) || unscoped_owner)
             && !matches!(c, C::TaskCheckpointProbe(_))
+            // ADR-0155 slice 2 supplement (t-2128): a team statement is the hub's own, to a node; no client's is ever forwarded. So is a
+            // leader's give: only the hub fills `TaskDispatch.leader_give` on its own dispatch (S8), so a node never takes a run stamp a
+            // client wrote (agora-ac F1).
+            && !matches!(c, C::TeamStatement(_))
+            && !matches!(c, C::TaskDispatch(d) if d.leader_give.is_some())
             && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0) || unscoped_owner)
             && (!matches!(c, C::TaskDispatch(_)) || unscoped_owner || (who.role == Role::Member && scope.is_some()))
             && (!matches!(c, C::TaskRead(_) | C::TaskReviewRead(_)) || unscoped_owner || scoped_reader)
@@ -232,6 +237,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::TaskTransfer(t)) if !t.local_board_node_id.is_empty() => Route::Forward,
         Some(C::TaskTransfer(_) | C::TaskCheckpointProbe(_)) => {
             Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
+        }
+        // ADR-0155 slice 2 supplement (t-2128): refused above for every client; kept so no later arm can forward one.
+        Some(C::TeamStatement(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::TEAM_LEADER_GIVE_V1)
         }
         Some(C::TaskTakeBack(take)) if !take.local_board_node_id.is_empty() => {
             Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
@@ -893,6 +902,60 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ADR-0155 slice 2 supplement (t-2128 schema step): a team statement is the hub's own, to a node: a client's is refused whatever
+    /// its role, with or without a machine named, so none is ever forwarded.
+    #[test]
+    fn a_clients_team_statement_and_leader_give_are_never_forwarded() {
+        for target_node in ["", "laptop"] {
+            let req = CommandRequest {
+                target_node: target_node.into(),
+                command: Some(C::TeamStatement(v1::TeamChanged {
+                    project_id: "p".into(),
+                    full: true,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            };
+            for role in [Role::Owner, Role::Member, Role::Viewer] {
+                assert!(
+                    matches!(route(&who(role), None, &req), Route::Forbidden { .. }),
+                    "{role:?} {target_node:?}"
+                );
+            }
+        }
+        // A dispatch carrying a leader's give, whoever sends it; the same dispatch without one goes on for the owner as before.
+        let dispatch = |give: bool| CommandRequest {
+            target_node: "laptop".into(),
+            command: Some(C::TaskDispatch(v1::TaskDispatch {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                agent_id: "agent-2".into(),
+                leader_give: give.then(|| {
+                    Box::new(v1::TeamLeaderGive {
+                        team_version: 7,
+                        from_run_id: vec![1; 16],
+                        grant: Some(v1::TeamGrant::default()),
+                    })
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            assert!(
+                matches!(
+                    route(&who(role), None, &dispatch(true)),
+                    Route::Forbidden { .. }
+                ),
+                "{role:?}"
+            );
+        }
+        assert!(!matches!(
+            route(&who(Role::Owner), None, &dispatch(false)),
+            Route::Forbidden { .. }
+        ));
     }
 
     /// ADR-0156 slice 3 (t-3205 schema step): a transfer and a node board's Take back are the unscoped owner's, and no writer takes
@@ -1903,6 +1966,7 @@ mod tests {
             req(
                 "n1",
                 C::TaskDispatch(v1::TaskDispatch {
+                    leader_give: None,
                     replace_claim_revision: 0,
                     local_board_node_id: String::new(),
                     project_id: "p".into(),

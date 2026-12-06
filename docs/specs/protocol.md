@@ -3155,6 +3155,26 @@ make it the only thing that gives a leader anything.
   `local-task-boards.json`, which is then written at version 3 (an older node sets it aside), and any change that moves or unbinds the
   leader ends it in that version.
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
+- **Schema supplement** (t-2128, the maintainer's approval 2026-12-06, `docs/reviews/2026-12-06-t2128-schema-supplement.md`), inert
+  until t-2128 S7/S8. Nothing fills these yet, and every side answers `team_statement` with `protocol.capability_missing`
+  `team.leader_give.v1`:
+  - `ProjectTeam.grant` (5): the grant in force, absent when there is none. Scoped like `AgentSnapshot.first_run_id`: its signature,
+    nonce and signer device id go only to the owner's windows, and it is never in an agent's `team_status` or `team_role` answer.
+    From this step on, the hub clears `TeamChanged.grant` in the events it sends any window but the owner's full one. The snapshot's
+    `ProjectTeam.grant` stays empty until the hub keeps grants (S7), which scopes it the same way.
+  - `TeamChanged.grant` (9), the grant issued or renewed at this version (with `full`, the grant in force), and `TeamChanged.grant_ended`
+    (10): the grant ended at this version (Remove, a leader change or unbind, or an expiry the writer saw). This is the writer's audit.
+  - `TaskDispatch.leader_give` (8), `TeamLeaderGive { team_version, from_run_id, grant }`: a give the leader made under the grant, absent
+    for a person's dispatch. The receiving node checks the owner's signature against its own trusted devices, the stamped run against
+    the grant's bound run, and the version and grant against the statement it kept, without trusting the carrier. Only the hub fills it,
+    on its own dispatch: from this step on, the hub refuses a client's `TaskDispatch` with `leader_give` set with `auth.forbidden`,
+    whatever the client's role, so a run stamp from a client never reaches a node.
+  - `CommandRequest.team_statement` (201), one `TeamChanged`, hub to node only: the hub refuses a client's with `auth.forbidden`
+    whatever its role, and never forwards one. A full restatement of a shared project's team goes at each Welcome that agreed
+    `team.leader_give.v1`, then each change, only to nodes with an agent or checkout in that project, answered `empty`. A node refuses a
+    statement below the version it kept, and a grant whose version is not the newest grant version it saw or not above the last end
+    version it saw. The supplement was written with 199, which `TaskTransfer` took first; 201 is the next free arm (numbering only).
+  - Golden fixtures: `schema/fixtures/team-grant-supplement/`, and `schema/fixtures/v1/` for `TeamLeaderGive`.
 
 ### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
 

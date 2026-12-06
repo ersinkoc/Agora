@@ -32,6 +32,10 @@ message ProjectTeam {
   uint64 team_version = 3;
   // Assigned roles only. The owner picks an unassigned agent using AgentSnapshot.first_run_id.
   repeated TeamMember members = 4;
+  // ADR-0155 slice 2 supplement (t-2128): the owner's grant to the leader in force, absent when none. Scoped like
+  // AgentSnapshot.first_run_id: its signature, nonce and signer device id go only to the owner's windows, and it is never in an
+  // agent's `team_status` or `team_role` answer.
+  TeamGrant grant = 5;
 }
 
 message TeamRoleSet {
@@ -69,6 +73,11 @@ message TeamChanged {
   // sends its own (producer `hub`) to a window that set `Subscribe.team_restatements` when a node's statement changed its copy; the
   // window replaces that team at that version.
   bool full = 8;
+  // ADR-0155 slice 2 supplement (t-2128), the writer's audit (decision 9): the grant issued or renewed at this version, or, with
+  // `full`, the grant in force at it.
+  TeamGrant grant = 9;
+  // The grant ended at this version: Remove, a leader change or unbind, or an expiry the writer saw.
+  bool grant_ended = 10;
 }
 
 // ADR-0155 slice 2 (t-2128): the owner's grant to the project's leader, signed by an owner device under `agora-team-grant-v1` (bytes in
@@ -110,4 +119,13 @@ message TeamGrantSet {
     TeamGrant grant = 3;
     bool end = 4; // True ends the grant in force. False is invalid.
   }
+}
+
+// ADR-0155 slice 2 supplement (t-2128): a give the leader made under the owner's grant, carried in `TaskDispatch.leader_give`. The node
+// that types it into its agent checks the owner's signature against its own trusted devices, the stamped run against the grant's bound
+// run, and the version and grant against the team statement it kept, without trusting the carrier.
+message TeamLeaderGive {
+  uint64 team_version = 1;
+  bytes from_run_id = 2; // Exactly 16 bytes: the leader's run that gave, stamped by its node.
+  TeamGrant grant = 3;
 }

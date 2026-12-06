@@ -496,6 +496,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         Cmd::TaskCheckpointProbe(_) => Err(capability_missing(
             agora_protocol::handshake::TASK_TRANSFER_V1,
         )),
+        // ADR-0155 slice 2 supplement (t-2128 schema step): schema only; this node keeps no hub team statement yet.
+        Cmd::TeamStatement(_) => Err(capability_missing(
+            agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
+        )),
         // ADR-0156 slice 1 (t-2154): the owner's signed quota groups, checked and kept only while this machine's
         // `quota.share_to_projects` is on (a missing capability otherwise). The same word with a fresh nonce answers `empty` again; a byte-identical retry gets `empty` only through its idempotency key (its nonce is spent).
         Cmd::QuotaGroupSet(q) => {

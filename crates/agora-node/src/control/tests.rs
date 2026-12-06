@@ -329,6 +329,29 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0155 slice 2 supplement (t-2128 schema step): this node keeps no hub team statement yet: it is the missing capability
+    /// `team.leader_give.v1`, before any idempotency match.
+    #[test]
+    fn a_team_statement_is_a_missing_capability_until_this_node_keeps_one() {
+        let dir = forget_dir("statement-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("statement-off", bare_supervisor(), Vec::new(), ledger, dir);
+        let cmd = Cmd::TeamStatement(v1::TeamChanged {
+            project_id: "p".into(),
+            team_version: 3,
+            full: true,
+            ..Default::default()
+        });
+        let e = execute(&n.ctx, &cmd).unwrap_err();
+        assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing);
+        assert_eq!(
+            e.params.get("capability"),
+            Some(&agora_protocol::ParamValue::Str(
+                agora_protocol::handshake::TEAM_LEADER_GIVE_V1.into()
+            ))
+        );
+    }
+
     /// ADR-0155 slice 2 (t-2128 schema step): this node takes no leader's grant yet: a grant and an end are both the missing capability
     /// `team.leader_give.v1`, before any signature is looked at.
     #[test]
