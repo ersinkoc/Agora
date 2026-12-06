@@ -8,6 +8,12 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
 
 ## Bugs and design gaps
 
+- **The checkpoint fetch still has its check-then-fetch window** (t-3590 audit, 2026-12-06; the G019 entry below names the same
+  window for the node's other git). The checkout's config is checked for program-running keys (`core.sshCommand`, `credential.*`,
+  …) just before the fetch, but the fetch overrides only `fetch.bundleURI`/`transfer.bundleURI` on its command line. A confined agent
+  that writes `core.sshCommand` in between (inotify on its `.git/config`) gets its program run by the node, which is not confined. One
+  way to close it for that key without dropping the person's own setting: read `core.sshCommand` from the global and system scopes and
+  pass it (or `ssh`) with `-c`, as the fetch already does for the bundle keys. Not proven here (it needs a real race); **decision**.
 - **The target's prompt does not name a fetched checkpoint's private ref** (t-3205 S4b follow-up, agora-ac yes, 2026-12-06): with
   `task.checkpoint_fetch = on` a branch the target's checkout lacked is fetched into `refs/agora/checkpoint/<task id in hex>/branch`
   only, so the target cannot check it out by the branch's name. Add a fixed line to `checkpoint_note` (outside the untrusted block:

@@ -192,7 +192,8 @@ checkpoint and retention decision.
   - [ ] the evidence audit task (#708): the scopes not yet covered (2026-12-03: twenty security scopes read, sixteen fixes on main, three
     amendments proposed: [the round's record](../reviews/2026-12-03-evidence-audit-t832.md), t-832 and t-812; 2026-12-06: the kept
     leases, the node's task checkpoint and transfer and the Linux start step, no finding:
-    [the round's record](../reviews/2026-12-06-evidence-audit-t3536.md), t-3536; ADR-0155's per-card boards still open)
+    [the round's record](../reviews/2026-12-06-evidence-audit-t3536.md), t-3536; ADR-0155's per-card boards still open; the
+    shared-board hand-on of ADR-0156 slice 3, no finding: [its record](../reviews/2026-12-06-evidence-audit-t3590.md), t-3590)
 
 ## M2. Finish what is half built (all ADRs Accepted)
 
