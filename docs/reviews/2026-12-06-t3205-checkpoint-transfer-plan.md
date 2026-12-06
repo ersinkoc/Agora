@@ -10,7 +10,7 @@ agent-193, 2026-12-06. For agora-ac's review before any code; the schema step is
   - Take back at that revision, owner only (`TaskTakeBack` 183, `task_history.rs:160`, `release_shared_claim`), with history kind
     `TAKEN_BACK`;
   - a replacement Give (`TaskDispatch.replace_claim_revision` = 7, `hub/boards.rs:637`) that hands the old holder's newest note to the
-    target as earlier notes outside the untrusted fence (`boards.rs:771`, `agora-mesh/src/dispatch.rs:126-150`).
+    target as earlier notes in their own untrusted block (`boards.rs:771`, `agora-mesh/src/dispatch.rs:126-150`).
 - **A node's own board** (a project kept on one machine whose team or Review is there, ADR-0155) has much less:
   - only `Row.assignment_revision` (`mesh_server/local_board.rs:117`, set on an Assign);
   - no history, no Take back, no checkpoint;
@@ -45,8 +45,15 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
 - `TaskCheckpointCheck { string node_id = 1; uint64 checked_at_ms = 2; TaskCheckpointReach reach = 3; string missing = 4; }`.
   `TaskCheckpointReach` is `UNSPECIFIED / REACHABLE / NOT_REACHABLE / NOT_CHECKED`, and `missing` names the first absent commit or
   branch. Only a node writes it, never the holder (decision 9: "the target's machine has checked").
+- **The reachability probe** (agora-ac P1): `CommandRequest task_checkpoint_probe` (next free after `task_transfer`, 200 on today's
+  main): `TaskCheckpointProbe { project_id = 1; TaskCheckpoint checkpoint = 2; string agent_id = 3; }`, sent by the hub to the target's
+  node, which looks in that agent's checkout. It is answered with `CommandOk task_checkpoint_check` (next free) carrying the
+  `TaskCheckpointCheck`. S8 uses it; it is in S1, so S8 needs no second schema step.
 - **Carried:**
   - `LocalTaskBoardRow.checkpoint` = 9: the window shows a node board's checkpoint.
+  - `LocalTaskBoardRow.last_transfer` = 10 (agora-ac's answer 2): `TaskTransferRecord { string by = 1; string for_owner = 2;
+    string from_agent_id = 3; string to_agent_id = 4; uint64 at_ms = 5; uint64 claim_revision = 6; }`, the last transfer only, for
+    "moved by" and the audit. A full history list on a node's board waits until a window needs it.
   - `TaskSnapshot` / `TaskChanged` `checkpoint` (next free): the hub's board.
   - `TaskHistoryKind` `CHECKPOINT` = 14 and `TRANSFERRED` = 15: the hub's history. On a node's board the transfer is recorded in
     `holders` and the row's checkpoint; see question 2.
@@ -84,6 +91,9 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
 | A leader may transfer only with `move_on_quota` in force, to an eligible target (same project, live run, policy `team.leader_give`, not skip-permissions unless granted) | the writer (one machine: the node, as t-2128 S3 checks Give) | t-2128's grant checks, C1 (no trust renewal at a check) |
 | The holder cannot yield: recovery is the owner's (Take back at the current revision; leases end with the run or the owner's release) | as today on the hub's board; **new on a node's board** (S6) | the owner's session; a leader never takes back or releases |
 | What never moves: conversation, session file, tokens, account, uncommitted files | nothing reads or carries them; the target starts in its own checkout from the refs | by construction; the prompt says the rest may be uncommitted on the source |
+| The old holder after a transfer (agora-ac P2) | the writer: a fixed-text notice to the old holder (the task moved, its claim ended); its later `task_checkpoint`, `task_complete`, `task_release` and `handoff` on that task are refused at the old revision | the writer's revision; the notice is the writer's, never the holder's words |
+| Same checkout (agora-ac P3) | the writer: when the target's workspace or checkout path is the holder's, the target's prompt says the holder's uncommitted files are in that checkout too; advice already ranks the same checkout first | the node's own workspace record |
+| The checkpoint in the target's prompt (agora-ac P5) | the whole checkpoint, summary and refs alike, inside `build_prompt_with_note`'s own untrusted block, as the hub's replacement Give does | `agora-mesh/src/dispatch.rs` |
 
 ## Steps (each about an hour or less, drafted in my export, red-first test named)
 
@@ -101,17 +111,28 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
   - A later claim change clears it (a checkpoint is pinned to its revision).
   Red first: another agent's checkpoint is refused, a stale revision is refused, and a checkpoint survives a restart.
 - **S4 node: reachability check and leases.**
-  - `git::checkpoint_reach(checkout, commits, branch)` with the hardened runner and a 3 s deadline per call; a fetch only under the
-    policy key.
-  - `holder_leases_released(project, holder)` from the broker.
-  Red first: a temp repo with a missing commit is `NOT_REACHABLE` and names it; a present one is `REACHABLE`; a held lease is refused.
+  - `git::checkpoint_reach(checkout, commits, branch)`: read only, from what the checkout holds (`rev-parse --verify --quiet
+    --end-of-options <sha>^{commit}`, the branch under `refs/heads/` or a named remote's `refs/remotes/<remote>/`), with
+    `GIT_NO_LAZY_FETCH` and one 3 s deadline. The commits are checked as 40/64 hex and the branch through `git check-ref-format --branch`
+    before any git call.
+  - `holder_leases_released(project, holder)` from the broker: the holder agent holds no live lease anywhere in the project (agora-ac's
+    answer 5; narrowing it to the checkpoint's paths is a follow-up if it blocks real use).
+  - **S4b, the fetch** (agora-ac P4), only when the node's key `task.checkpoint_fetch = on` (default `off`, answer 3): `hardened()` plus
+    `protocol.allow=never` with only `https` and `ssh` allowed (no `ext::`, no `file::`), `--no-recurse-submodules`, `--no-tags`, no
+    hooks, the 3 s deadline, only the branch's configured remote, fetched into `refs/agora/checkpoint/<task>` or `FETCH_HEAD` only, so
+    the person's refs never move. A failed fetch is `NOT_REACHABLE`, with no retry (note 3).
+  Red first: a temp repo with a missing commit is `NOT_REACHABLE` and names it; a blob is not a commit; a present one is `REACHABLE`; a
+  remote's branch counts only under a remote the checkout names; a held lease is refused; with the key off nothing is fetched.
 - **S5 node board: the transfer transaction (owner first).**
   - `TaskTransfer` with `local_board_node_id` = this node, from the owner's session (the hub routes it as `TeamRoleSet` is routed).
   - Order: check (S4) with the target in this node's checkout; compare `assignment_revision`; receipt; end the claim; claim for the
-    target's run; holders; clear the checkpoint; one store commit; then queue the target's dispatch with the checkpoint as earlier notes
-    (`build_prompt_with_note`).
+    target's run; holders and `last_transfer`; clear the checkpoint; one store commit; then queue the target's dispatch with the
+    checkpoint in its own untrusted block (`build_prompt_with_note`), plus the fixed lines that uncommitted work may remain on the source
+    and, when the target shares the holder's checkout, that the holder's uncommitted files are there too (P3).
+  - The old holder gets the fixed-text notice, and its later `task_checkpoint`, `task_complete`, `task_release` and `handoff` on the
+    task are refused at the old revision (P2).
   Red first: a stale revision, reused id, unreachable checkpoint and held lease are each refused and change nothing; a good transfer
-  replays.
+  replays; the old holder's `task_complete` after it is refused.
 - **S6 node board: the owner's Take back** (decision 9's recovery where a node's board has none): Take back at `assignment_revision`, the
   same answer shape as the hub's `TaskTakeBack`, with `local_board_node_id`. Red first: a leader and a member are refused; a stale
   revision is refused.
@@ -120,15 +141,17 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
     t-2128 S3).
   - The node checks S5's rules plus t-2128's give rules (policy, rates, skip-permissions) and the grant again after the transfer
     (t-2128's `drop_if_grant_gone` lesson).
-  - History says "moved by <leader> for <owner>".
+  - `last_transfer` says "moved by <leader> for <owner>". There is no plan-state precondition (answer 1): the owner's grant is the
+    consent.
   Red first: no grant, a grant without `move_on_quota`, a target in another project, and an unreachable checkpoint are each refused;
   one transfer works.
 - **S8 the hub's board: checkpoint and owner's transfer.**
   - The holder's checkpoint through a `BoardCall` (stamped `from_run_id`).
   - `TaskTransfer` without `local_board_node_id` as one hub transaction: compare `board_revision`, receipt, `release_shared_claim`
-    plus claim, history `TRANSFERRED`, then the target's dispatch with the checkpoint note.
-  - It first asks the target's node for the reachability check, a hub-to-node command answered with the `TaskCheckpointCheck`. The
-    supplement is not needed, because the owner acts, not a leader.
+    plus claim, history `TRANSFERRED` (with the holder's plan state when the hub knows it, answer 1), then the target's dispatch with
+    the checkpoint note, and P2's notice and refusals for the old holder.
+  - It first asks the target's node for the reachability check with S1's `task_checkpoint_probe`. The supplement is not needed,
+    because the owner acts, not a leader.
   Red first: stale, reused, unreachable and held leases each change nothing; one replay.
 - **S9 CLI and window.**
   - `agora task checkpoint` (read) and `agora task transfer TASK --to NODE/AGENT [--id HEX]` (owner).
@@ -152,7 +175,15 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
 - **S12 the acceptance flow's step 9 across machines** (A to C), docs (`mesh-tools.md` `task_checkpoint`/`task_transfer`, the skill's
   section).
 
-## Questions for the reviewer
+## agora-ac's review (2026-12-06): sound, build Group A in this order with P1 to P5 in the plan
+
+P1 to P5 are folded in above: the probe arms in S1 (P1), the old holder's notice and refusals (P2), the same-checkout lines (P3), the
+fetch's hardening (P4), and the checkpoint inside its own untrusted block (P5). The answers to the questions below are: 1, no plan-state
+precondition (record the holder's plan state in the history when the writer knows it); 2, one bounded `last_transfer` on
+`LocalTaskBoardRow`, not a history list; 3, the fetch key defaults to `off`; 4, the owner transfers too, built first; 5, the whole
+project for the holder agent's leases.
+
+## Questions for the reviewer (answered above)
 
 1. **Plan state as a precondition.** Should the leader's `move_on_quota` require the holder's route to be `low`, `critical` or
    `exhausted`? On a node's board the node does not judge route states (the hub does). I recommend no plan-state precondition: the grant
