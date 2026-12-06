@@ -638,16 +638,7 @@ pub(crate) fn spawn_in(
     config: &PtyConfig,
     folder: Option<&crate::HeldFolder>,
 ) -> io::Result<Box<dyn Pty>> {
-    spawn_via(config, folder, None)
-}
-
-/// [`spawn_in`], through the start step `step` on Linux when given (ADR-0160): the node forks nothing for it.
-pub(crate) fn spawn_via(
-    config: &PtyConfig,
-    folder: Option<&crate::HeldFolder>,
-    step: Option<&std::path::Path>,
-) -> io::Result<Box<dyn Pty>> {
-    let (child, writer) = start_child(config, folder, false, false, step)?;
+    let (child, writer) = start_child(config, folder, false, false)?;
     start_reader(child, writer)
 }
 
@@ -771,15 +762,12 @@ impl TerminalSteps {
 /// Starts `config` on a new PTY in a session of its own and returns the child and the master. `die_with_parent` (Linux only,
 /// ADR-0079 decision 8): the child's first process gets `SIGHUP` when the process that started it ends; the kernel ties this to the
 /// *thread* that forked, so the caller starts from a thread that lives as long as the process. `clear_env`: the child gets exactly
-/// `config.env` (plus a default `TERM`) and nothing of this process's own environment. `step` (Linux only, ADR-0160): the agora binary
-/// to start as `agora start-step` with `posix_spawn`, which applies the same [`TerminalSteps`] and becomes the agent, so this process
-/// forks nothing; `None` forks and applies them in the child, as the holder does.
+/// `config.env` (plus a default `TERM`) and nothing of this process's own environment.
 pub(crate) fn start_child(
     config: &PtyConfig,
     folder: Option<&crate::HeldFolder>,
     die_with_parent: bool,
     clear_env: bool,
-    step: Option<&std::path::Path>,
 ) -> io::Result<(Child, File)> {
     let mut ws = winsize(config.cols, config.rows);
     let (master, slave, _guard) = new_pty(&mut ws)?;
@@ -855,6 +843,9 @@ pub(crate) fn start_child(
     if let Some(r) = &ruleset {
         r.allow_terminal(slave.as_raw_fd())?;
     }
+    cmd.stdin(Stdio::from(slave.try_clone()?));
+    cmd.stdout(Stdio::from(slave.try_clone()?));
+    cmd.stderr(Stdio::from(slave));
     let limits = config.limits;
     #[cfg(target_os = "linux")]
     let git_config = ruleset.as_ref().and_then(|r| r.git_config.as_deref());
@@ -864,34 +855,6 @@ pub(crate) fn start_child(
     if let Some(file) = git_config {
         cmd.envs(crate::git_config_env(file));
     }
-    #[cfg(target_os = "linux")]
-    if let Some(step) = step {
-        // F1012: as below, checked last.
-        if folder.is_some_and(|f| !f.in_place()) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                crate::FolderMoved,
-            ));
-        }
-        let plan = crate::linuxstep::Plan {
-            program: cmd.get_program().to_owned(),
-            args: cmd.get_args().map(ToOwned::to_owned).collect(),
-            env: final_env(&cmd, clear_env),
-            cwd: cmd.get_current_dir().map(Into::into),
-            held: held.is_some(),
-            die_with_parent,
-            limits,
-            namespaces: namespaces.as_ref().map(|n| n.parts()),
-            ruleset_handled: ruleset.as_ref().map(|r| r.parts().1),
-        };
-        let child = crate::linuxstep::start(step, &plan, slave, held, ruleset.as_ref())?;
-        return Ok((child, File::from(master)));
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = step;
-    cmd.stdin(Stdio::from(slave.try_clone()?));
-    cmd.stdout(Stdio::from(slave.try_clone()?));
-    cmd.stderr(Stdio::from(slave));
     let steps = TerminalSteps {
         held,
         #[cfg(target_os = "linux")]
@@ -917,24 +880,6 @@ pub(crate) fn start_child(
     drop(cmd); // closes the parent's copies of the slave side, so EOF/EIO reaches the reader on exit
 
     Ok((child, File::from(master)))
-}
-
-/// The whole environment `cmd` gives its child, as std makes it at the start (a `BTreeMap`, so in the same order): this process's own
-/// unless `cleared`, then the command's changes. The start step gets it in its plan and starts the agent with exactly it.
-#[cfg(target_os = "linux")]
-fn final_env(cmd: &Command, cleared: bool) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
-    let mut env: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> = if cleared {
-        std::collections::BTreeMap::new()
-    } else {
-        std::env::vars_os().collect()
-    };
-    for (k, v) in cmd.get_envs() {
-        match v {
-            Some(v) => env.insert(k.to_owned(), v.to_owned()),
-            None => env.remove(k),
-        };
-    }
-    env.into_iter().collect()
 }
 
 /// The consumer-side reader thread of an ordinary [`UnixPty`].
