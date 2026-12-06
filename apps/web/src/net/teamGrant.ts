@@ -24,6 +24,19 @@ export const DEFAULT_GRANT_ACTIONS: readonly GrantAction[] = ['create', 'give'];
 export const DEFAULT_GRANT_HOURS = 4;
 export const MAX_GRANT_HOURS = 24;
 const HOUR_MS = 3_600_000;
+/** The capability of a board's writer that keeps the leader's grant and lets the leader give (ADR-0155 slice 2). */
+export const LEADER_GIVE_CAPABILITY = 'team.leader_give.v1';
+
+/**
+ * Whether the window offers the owner the leader's permission for a board: its writer must keep grants, which is the node's capability for
+ * a local board (`writer`) and the hub's for the shared one.
+ */
+export function grantOffered(board: { writer?: { id: string } }, hubCapabilities: readonly string[],
+  nodes: readonly { id: string; capabilities?: readonly string[] }[]): boolean {
+  if (!board.writer) return hubCapabilities.includes(LEADER_GIVE_CAPABILITY);
+  const id = board.writer.id;
+  return !!nodes.find((n) => n.id === id)?.capabilities?.includes(LEADER_GIVE_CAPABILITY);
+}
 
 /** The actions as the grant carries them: known ones only, sorted by their bytes, without repeats, at least one; `undefined` otherwise. */
 export function actionsOf(actions: readonly string[]): GrantAction[] | undefined {

@@ -1,6 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import { createContext, useContext, useEffect, useId, useState } from 'react';
 import { t } from '../i18n';
+import type { agora } from '../gen/agora.js';
 import type { AgentTileModel } from '../model';
 import { visible } from '../net/hidden';
 import { agentsWithoutGuide, guideItem, guideState } from '../net/guide';
@@ -10,11 +11,13 @@ import type { BoardModel } from '../net/view';
 import { TEAM_ROLES, teamBoard, teamKey, teamRows, type TeamRoleName, type TeamRow, type TeamV } from '../net/team';
 import { candidateOf, teamCandidates, teamRefusal, teamRequest, type TeamCandidate, type TeamChange } from '../net/teamActions';
 import { forgetRoleStart, noteRoleStart, rolePreset, roleStartRows, teamStartChoices, useRoleStarts, type RoleStartRow } from '../net/teamStart';
+import type { GrantRequest } from '../net/teamGrant';
 import { SIGN_IN_CARD } from '../net/signIn';
 import { readyStarted } from '../readyAgent/instruction';
 import { GiveContext } from './GiveTask';
 import { Icon } from './Icon';
 import { StartAgent } from './StartAgent';
+import { PermissionDialog, type PermissionChoice } from './TeamPermission';
 import { AgentAvatar, Button, Callout, EmptyState, Pill, StatusPill, Tag } from './kit';
 
 // ADR-0155 slice 1: the project's team, next to its board. What the window holds of each board's team, the agents it shows, and which
@@ -29,6 +32,14 @@ export interface TeamSource {
   send?: (request: { node: string; body: CommandBody }) => Promise<unknown>;
   /** The owner's items shared with agents (ADR-0122), where the Team tab offers the Agora guide (ADR-0155 point 11). */
   shared?: SharedSource;
+  /**
+   * ADR-0155 slice 2 (t-2128): the owner's permission for the leader, where this window can sign it (a device key) and the board's writer
+   * keeps it (`team.leader_give.v1`). `sign` gives the `TeamGrantSet`, or `undefined` for one the writer would refuse.
+   */
+  grants?: {
+    offered: (board: { writer?: { id: string } }) => boolean;
+    sign: (request: GrantRequest) => Promise<agora.v1.TeamGrantSet.$Properties | undefined>;
+  };
 }
 
 export const TeamContext = createContext<TeamSource | undefined>(undefined);
@@ -284,6 +295,28 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
       setBusy(false);
     }
   } : undefined;
+  // t-2128: the leader's permission, for its current run, only where the writer keeps one and the leader runs now.
+  const [allowing, setAllowing] = useState(false);
+  const grants = act ? source?.grants : undefined;
+  const allowable = !!grants && !!send && grants.offered(target) && leader?.state === 'live' && !!leader.member.boundRun;
+  const allow = async (choice: PermissionChoice) => {
+    const boundRun = leader?.member.boundRun;
+    if (!grants || !send || !leader || !boundRun) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      // The writer keeps the team under the folded project id it sent (the team's own); the leader is its local agent id.
+      const set = await grants.sign({ projectId: team?.projectId ?? target.projectId, leader: leader.member.identity, boundRun,
+        heldVersion: team?.version ?? '0', actions: choice.actions, hours: choice.hours, includeSkipPermissions: choice.includeSkipPermissions });
+      if (!set) { setError('team-refused'); return; }
+      await send({ node: target.writer?.id ?? '', body: { teamGrantSet: set } });
+      setAllowing(false);
+    } catch (e) {
+      setError(teamRefusal(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const held = new Set(rows.map((r) => JSON.stringify(r.member.identity)));
   // t-2126: Start from preset, in a window that can start agents, where a connected machine has a folder of this project.
   const starter = useContext(GiveContext)?.start;
@@ -299,12 +332,15 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
   return <div className="mx-auto grid w-full max-w-3xl content-start gap-4 p-4" data-project-team={board.projectId}>
     <p className="m-0 text-xs text-muted">{t('team-intro')}</p>
     {team?.stale && <Callout icon="warn" title={t('team-stale-title')}>{t('team-stale-line')}</Callout>}
-    {error && !ask && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}
+    {error && !ask && !allowing && <Callout tone="danger" icon="warn" title={t('team-refused-title')} alert>{t(error)}</Callout>}
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-leader-${board.projectId}`}>
       <h3 id={`team-leader-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-leader-heading')}</h3>
       {leader ? <ul className="m-0 grid list-none gap-2 p-0"><Member row={leader} machines={names} act={act && ((c) => { void act(c); })} /></ul>
         : <EmptyState icon="shared" title={t('team-no-leader-title')} line={t('team-no-leader-line')} />}
-      {act && <div className="flex flex-wrap justify-end gap-2"><Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button></div>}
+      {act && <div className="flex flex-wrap justify-end gap-2">
+        {allowable && <Button size="sm" disabled={busy} data-team-permission-open="" onClick={() => { setError(undefined); setAllowing(true); }}>{t('team-permission-give')}</Button>}
+        <Button size="sm" disabled={busy} onClick={() => { setError(undefined); setAsk('leader'); }}>{t(leader ? 'team-change-leader' : 'team-choose-leader')}</Button>
+      </div>}
     </section>
     <section className="kit-card min-w-0 gap-2" aria-labelledby={`team-roles-${board.projectId}`}>
       <h3 id={`team-roles-${board.projectId}`} className="m-0 text-sm font-semibold normal-case tracking-normal">{t('team-roles-heading')}</h3>
@@ -328,6 +364,8 @@ export function ProjectTeam({ board, machines }: { board: BoardModel; machines: 
     {act && ask && <ChooseDialog leader={ask === 'leader'} candidates={candidates} current={ask === 'leader' ? leaderName : undefined} busy={busy} error={error}
       onClose={() => { setAsk(undefined); setError(undefined); }}
       onPick={(c, role) => { void act({ kind: 'role', role, identity: c.identity, run: c.run }); }} />}
+    {allowable && allowing && leaderName && <PermissionDialog leader={leaderName} busy={busy} error={error}
+      onClose={() => { setAllowing(false); setError(undefined); }} onConfirm={(c) => { void allow(c); }} />}
     {canStart && starting === 'choose' && <StartRoleDialog onClose={() => setStarting(undefined)} onPick={setStarting} />}
     {canStart && starter && startChoices && startPreset && starting && starting !== 'choose' && <StartAgent projects={startChoices.projects} machines={startChoices.machines}
       trust={starter.trust} askApproval={starter.askApproval} loadKinds={starter.loadKinds} loadAccounts={starter.loadAccounts} inspect={starter.inspect} list={starter.list}

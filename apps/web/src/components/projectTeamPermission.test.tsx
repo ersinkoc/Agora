@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+// t-2128 (ADR-0155 slice 2): the owner allows the leader from the Team tab, only where the board's writer keeps the permission and the
+// leader runs now; the window sends one signed TeamGrantSet to that writer, at the team version it holds, for the leader's bound run.
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { agora } from '../gen/agora.js';
+import { setLanguage } from '../i18n';
+import type { AgentTileModel } from '../model';
+import type { CommandBody } from '../net/live';
+import { runHex, teamKey, type TeamV } from '../net/team';
+import { grantOffered, LEADER_GIVE_CAPABILITY, type GrantRequest } from '../net/teamGrant';
+import type { BoardModel } from '../net/view';
+import { ProjectTeam, TeamContext, type TeamSource } from './ProjectTeam';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const run = (byte: number) => new Uint8Array(16).fill(byte);
+const hex = (byte: number) => runHex(run(byte))!;
+const board: BoardModel = { projectId: 'p', project: 'proj', folders: [], tasks: [], leases: [] };
+const agent = (id: string, first: number, live: number, extra: Partial<AgentTileModel> = {}): AgentTileModel => ({ id: `m1/${id}`, name: `${id} name`,
+  accent: '#888', kind: 'claude', machine: 'm1', machineId: 'm1', workspace: '', state: 'idle', preview: '', projectId: 'p', firstRunId: hex(first),
+  runId: run(live), ...extra });
+const team: TeamV = { projectId: 'p#folded', writer: '', version: '9007199254740993', members: [
+  { identity: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, role: 'leader', boundRun: hex(11) },
+] };
+
+let host: HTMLElement;
+let root: Root;
+let sent: { node: string; body: CommandBody }[];
+let signed: GrantRequest[];
+beforeEach(() => {
+  setLanguage('en');
+  sent = [];
+  signed = [];
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  document.body.innerHTML = '';
+});
+
+const SET = { projectId: 'p#folded', end: false } as agora.v1.TeamGrantSet.$Properties;
+function show(extra: Partial<TeamSource> = {}, agents = [agent('agent-1', 1, 11)], held: TeamV = team) {
+  const source: TeamSource = { teams: new Map([[teamKey('p', ''), held]]), agents, online: new Set(['m1']), speaks: () => true,
+    send: async (r) => { sent.push(r); },
+    grants: { offered: (b) => !b.writer, sign: async (r) => { signed.push(r); return r.actions.length ? SET : undefined; } }, ...extra };
+  act(() => root.render(<TeamContext.Provider value={source}><ProjectTeam board={board} machines={[]} /></TeamContext.Provider>));
+}
+const open = () => document.querySelector<HTMLButtonElement>('[data-team-permission-open]');
+const click = async (el: Element | null | undefined) => { expect(el).toBeTruthy(); await act(async () => { (el as HTMLElement).click(); }); };
+
+describe('allowing the leader from the Team tab', () => {
+  it('signs the leader\'s current run at the held version, then sends it to the board\'s writer', async () => {
+    show();
+    expect(open()?.textContent).toBe('Allow the leader…');
+    await click(open());
+    expect(document.querySelector('[data-team-dialog="permission"]')?.textContent).toContain('agent-1 name');
+    await click(document.querySelector('[data-team-permission-confirm]'));
+    expect(signed).toEqual([{ projectId: 'p#folded', leader: { node: 'm1', agent: 'agent-1', firstRun: hex(1) }, boundRun: hex(11),
+      heldVersion: '9007199254740993', actions: ['create', 'give'], hours: 4, includeSkipPermissions: false }]);
+    expect(sent).toEqual([{ node: '', body: { teamGrantSet: SET } }]);
+    expect(document.querySelector('[data-team-dialog="permission"]')).toBeNull();
+  });
+
+  it('keeps the dialog open with the writer\'s refusal', async () => {
+    show({ send: async () => { throw { code: 'protocol.invalid_message', params: { field: 'expected_team_version' } }; } });
+    await click(open());
+    await click(document.querySelector('[data-team-permission-confirm]'));
+    expect(document.querySelector('[data-team-dialog="permission"] [role="alert"]')?.textContent).toBe('Someone changed the team first. Look at it again, then choose again.');
+  });
+
+  it('is not offered where the writer keeps no permission, without a device key, or while the leader is not running', () => {
+    show({ grants: { offered: () => false, sign: async () => SET } });
+    expect(open()).toBeNull();
+    show({ grants: undefined });
+    expect(open()).toBeNull();
+    show({}, [agent('agent-1', 1, 11, { closed: true })]);
+    expect(open()).toBeNull();
+    show({ send: undefined });
+    expect(open()).toBeNull();
+    show({}, undefined, { ...team, members: [], stale: true });
+    expect(open()).toBeNull();
+  });
+});
+
+describe('where the window offers it', () => {
+  const nodes = [{ id: 'm1', capabilities: [LEADER_GIVE_CAPABILITY] }, { id: 'm2', capabilities: ['team.v1'] }, { id: 'm3' }];
+  it('asks the hub for the shared board and the board\'s own node for a local one', () => {
+    expect(grantOffered({}, [LEADER_GIVE_CAPABILITY], [])).toBe(true);
+    expect(grantOffered({}, ['team.v1'], nodes)).toBe(false);
+    expect(grantOffered({ writer: { id: 'm1' } }, [], nodes)).toBe(true);
+    expect(grantOffered({ writer: { id: 'm2' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
+    expect(grantOffered({ writer: { id: 'm3' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
+    expect(grantOffered({ writer: { id: 'm9' } }, [LEADER_GIVE_CAPABILITY], nodes)).toBe(false);
+  });
+});

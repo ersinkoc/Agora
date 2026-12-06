@@ -131,6 +131,7 @@ import { sidebarProjects } from './net/sidebarProjects';
 import { visible } from './net/hidden';
 import { useProjectList } from './net/projectList';
 import { TEAM_CAPABILITY } from './net/team';
+import { grantOffered, signGrant as signTeamGrant, type GrantRequest } from './net/teamGrant';
 
 // ADR-0059: why the machine refused the chosen launch option, as a message id (its `policy` parameter, a stable value).
 function optionForbidden(e: unknown): string {
@@ -842,8 +843,13 @@ export function App() {
       speaks: () => hubCapabilities.includes(TEAM_CAPABILITY),
       // ADR-0155 point 11: the Team tab offers the Agora guide where Settings → Shared with agents is (the owner, with a device key).
       ...(sharedSource ? { shared: sharedSource } : {}),
+      // ADR-0155 slice 2: the owner signs the leader's permission with this device's key, for a writer that keeps it.
+      ...(api && role === 'owner' && device ? { grants: {
+        offered: (board: { writer?: { id: string } }) => grantOffered(board, hubCapabilities, list),
+        sign: (request: GrantRequest) => signTeamGrant(device, request),
+      } } : {}),
     };
-  }, [hub, live, link, agents, hubCapabilities, api, role, sharedSource]);
+  }, [hub, live, link, agents, hubCapabilities, api, role, sharedSource, device]);
   const giveApi = useMemo<GiveApi | undefined>(() => {
     if (!hub || !api || !live || !changes) return undefined;
     const list = machines(live);
