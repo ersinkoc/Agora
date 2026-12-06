@@ -300,7 +300,10 @@ function recordReview(v: View, key: string, row: agora.v1.TaskReview.$Properties
 }
 
 // ADR-0131: `pickupEligible` is the owner's mark for automatic pickup; `pickedUp` the last pickup a rule made (the agent's hub-wide key).
-export interface TaskV { /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number } }
+export interface TaskV { /** ADR-0049 Amendment B addendum: held by an agent this person's grants do not show (the hub left the owner out). */ ownerHidden?: boolean; shared?: boolean; historyPos?: number; fields?: agora.v1.TaskFields.$Properties; anchor?: agora.v1.TaskAnchor.$Properties; projectId: string; title: string; ownerId: string; done: boolean; parentTaskId?: string; pickupEligible?: boolean; pickedUp?: { agentId: string; atMs: number };
+  /** ADR-0156 slice 3: on the shared board, the holder's checkpoint at the claim as it stands (the hub drops it at the task's next
+   *  write, as `taskChanged` does here) and the task's last transfer, from the snapshot. */
+  checkpoint?: agora.v1.TaskCheckpoint.$Properties; lastTransfer?: agora.v1.TaskTransferRecord.$Properties }
 export interface LocalBoardV {
   writer: string;
   projectId: string;
@@ -494,7 +497,8 @@ export function fromSnapshot(s: agora.v1.Snapshot.$Properties): View {
     }
     const key = `${t.projectId ?? ''}/${t.taskId ?? ''}`;
     v.tasks.set(key, { projectId: t.projectId ?? '', title: t.title ?? '', ownerId: t.claimedByAgentId ?? '', done: !!t.done, ...(t.parentTaskId ? { parentTaskId: t.parentTaskId } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.fields ? { fields: t.fields } : {}),
-      ...(t.ownerRedacted && !t.claimedByAgentId ? { ownerHidden: true } : {}), ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}) });
+      ...(t.ownerRedacted && !t.claimedByAgentId ? { ownerHidden: true } : {}), ...(t.pickupEligible ? { pickupEligible: true } : {}), ...(t.pickedUp?.agentId ? { pickedUp: { agentId: t.pickedUp.agentId, atMs: num(t.pickedUp.atMs) } } : {}),
+      ...(t.checkpoint ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}) });
     if (t.review) recordReview(v, key, t.review);
   }
   for (const row of s.team ?? []) {
@@ -1098,7 +1102,20 @@ export function applyEvent(v: View, pos: number, ev: Ev): void {
       // earlier owner's context (its anchor) goes.
       const hidden = producer === 'hub' && !!b.ownerRedacted && !ownerId;
       v.tasks.set(key, { projectId: b.projectId ?? '', title: b.title ?? '', ownerId, done: !!b.done, ...(hidden ? { ownerHidden: true } : {}), ...(producer === 'hub' ? { shared: true, historyPos: before?.historyPos } : {}), ...(parentTaskId ? { parentTaskId } : {}),
-        ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && !hidden && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}) });
+        ...(before?.fields ? { fields: before.fields } : {}), ...(!assigned && !hidden && before?.anchor ? { anchor: before.anchor } : {}), ...(before?.pickupEligible ? { pickupEligible: true } : {}), ...(before?.pickedUp ? { pickedUp: before.pickedUp } : {}),
+        // ADR-0156 slice 3: a write of the task moves its claim revision, so its checkpoint goes (the hub's projection drops it too);
+        // its last transfer stays.
+        ...(before?.lastTransfer ? { lastTransfer: before.lastTransfer } : {}) });
+      break;
+    }
+    case 'taskCheckpointChanged': {
+      // ADR-0156 slice 3 (t-3205 S8): the hub's record of the holder's checkpoint on the shared board, for a task this window shows.
+      const b = e.taskCheckpointChanged;
+      const key = `${b.projectId ?? ''}/${b.taskId ?? ''}`;
+      const task = v.tasks.get(key);
+      if (producer !== 'hub' || !task) break;
+      const { checkpoint: _dropped, ...rest } = task;
+      v.tasks.set(key, b.checkpoint && task.ownerId && !task.done ? { ...rest, checkpoint: b.checkpoint } : rest);
       break;
     }
     case 'leaseGranted': {
@@ -1718,7 +1735,8 @@ export function boards(v: View, workspaceIds: ReadonlyMap<string, string> = new 
     const ownerAgent = v.agents.get(t.ownerId);
     projectBoard.tasks.push({ fields: t.fields, historyPos: t.historyPos, ownerSince: owner?.since, claimAt: t.anchor ? num(t.anchor.capturedAtMs) : undefined,
       ownerReportedState: ownerAgent ? uiState(ownerAgent.state) : undefined, ownerEnded: owner?.closed && !owner.interrupted, ...(context ? { context } : {}), ...(machineId ? { machine: { id: machineId, name: machineName || machineId } } : {}), ...(owner?.kind ? { ownerAvatar: { kind: owner.kind, accent: owner.accent } } : {}), id, taskId: id.slice(t.projectId.length + 1), title: t.title, status: review?.state === 'pending' ? 'review' : t.done ? 'done' : t.ownerId || t.ownerHidden ? 'claimed' : 'open', ...(review ? { review } : {}), owner: t.ownerId ? label(t.ownerId) : '', ...(t.ownerId ? { ownerId: t.ownerId } : {}), ...(t.ownerHidden && !t.ownerId ? { ownerHidden: true } : {}), ownerState: owner?.state, ownerSkips: owner?.skipsPermissions, held: t.ownerId ? heldBy.get(t.ownerId) ?? [] : [], handoffs: handoffsByTask.get(id)?.reverse(), ...(parent ? { parent: { id: parentId, title: parent.title } } : {}), ...(progress ? { subtasks: progress } : {}),
-      ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}) });
+      ...(t.fields?.waitsOnArchived ? { waitsOnArchived: true } : {}), ...(t.pickupEligible ? { pickup: true } : {}), ...(t.pickedUp && t.ownerId && t.pickedUp.agentId === t.ownerId ? { pickedUp: { atMs: t.pickedUp.atMs } } : {}),
+      ...(t.checkpoint && t.ownerId && !t.done ? { checkpoint: t.checkpoint } : {}), ...(t.lastTransfer ? { lastTransfer: t.lastTransfer } : {}) });
   }
   // A lease belongs to its holder's project.
   for (const l of v.leases.values()) {
