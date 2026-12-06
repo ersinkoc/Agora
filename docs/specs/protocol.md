@@ -1700,7 +1700,8 @@ it has, so no code and no owner step is needed while it is still valid.
   `expired` when the certificate carries a later end than the hub's lifetime now allows, for example after the lifetime was lowered),
   `superseded` (a newer certificate of the machine exists), `too_frequent` (a certificate was issued for this machine within the last hour;
   not for the machine's newest certificate when it is of the CA before a takeover, ADR-0086 step 3: the hour counts the hub before's
-  certificates, and the machine needs one of this hub's CA, once, since the new one is then its newest). A CSR that does not parse is
+  certificates, and the machine needs one of this hub's CA, once, since the new one is then its newest; a certificate the hub before
+  dated after this hub's clock is held to the hour, since the new one would not be the newest, t-3657). A CSR that does not parse is
   `protocol.invalid_message` (`field` `csr_pem`).
 - **Grace and limits.** `devices` records when each certificate was issued and when the machine first connected with it
   (`first_seen_ms`, schema 13). A machine's older certificates are revoked 7 days after that first connection with a newer one (checked at

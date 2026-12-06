@@ -566,7 +566,9 @@ impl<'a> Enrollment<'a> {
         }
         // The machine's newest certificate is still one of the CA before a takeover: its first certificate of this hub's CA is not
         // held to the hour of the hub before (follow-ups, t-3616). Its serial and key were checked as a known pair at the connection.
-        if from.from_previous_ca {
+        // Only while the hub before did not date it after this hub's clock (t-3657): the certificate issued now must be the newest,
+        // or the old one would skip the hour again. One dated ahead is held to the hour, as before t-3616.
+        if from.from_previous_ca && issued_ms <= to_i64(now_ms) {
             return Ok(Decision::Issue);
         }
         // One new certificate per machine per hour, counting every certificate the hub issued for it (enrollment included). Only the
@@ -1334,6 +1336,48 @@ mod tests {
                 now + HOUR - 1
             )),
             "too_frequent"
+        );
+    }
+
+    /// t-3657 (87da51064): the hub before's clock ran 10 minutes ahead of this hub's, so the old certificate's `enrolled_ms` is later
+    /// than this hub's now. A certificate the skip issued would not be the machine's newest and the old one would skip again, so such a
+    /// certificate is held to the hour; one dated before now (the control) renews at once, once.
+    #[test]
+    fn a_previous_ca_certificate_dated_ahead_of_this_hubs_clock_never_renews_twice() {
+        let (store, ca, _) = setup();
+        let e = Enrollment::new(&store);
+        let now = 1_000_000 + 10 * 60 * 1000;
+        // Control: the hub before's clock behind this one's, as in the shipped test: only once.
+        let (serial, end) = enrolled(&store, &ca, "c", now - 10 * 60 * 1000);
+        let before = RenewFrom {
+            from_previous_ca: true,
+            ..from(&serial, "c", end)
+        };
+        let (_, csr) = new_device_request().unwrap();
+        e.renew(&ca, &before, &csr, now).unwrap();
+        let (_, csr) = new_device_request().unwrap();
+        assert_eq!(
+            refusal(e.renew(&ca, &before, &csr, now + 1)),
+            "superseded",
+            "control"
+        );
+        // The hub before's clock 10 minutes ahead.
+        let (serial, end) = enrolled(&store, &ca, "a", now + 10 * 60 * 1000);
+        let before = RenewFrom {
+            from_previous_ca: true,
+            ..from(&serial, "a", end)
+        };
+        let mut issued = 0;
+        for i in 0..6u64 {
+            let (_, csr) = new_device_request().unwrap();
+            if e.renew(&ca, &before, &csr, now + i).is_ok() {
+                issued += 1;
+            }
+        }
+        // Held to the hour, as before t-3616: not one, since the machine's newest is dated after now.
+        assert_eq!(
+            issued, 0,
+            "{issued} certificates from one old-CA certificate dated ahead"
         );
     }
 
