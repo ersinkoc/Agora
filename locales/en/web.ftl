@@ -3428,6 +3428,9 @@ office-stalled = Stalled
 office-stalled-note = Idle while a task it holds is in progress
 office-stalled-for = Idle for { $time } while a task it holds is in progress
 office-stalled-time = idle { $time }
+# Office round 5: a task in progress whose agent ended; $when is relative ("12 minutes ago").
+office-stalled-ended = ended { $when }
+office-stalled-ended-unknown = ended
 # t-3339: the locked files a floor lists past its first six.
 office-leases-more = { $count ->
     [one] and one more

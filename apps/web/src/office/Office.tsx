@@ -684,6 +684,7 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={campus} projects={projects} project={project}
             route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} sinceOf={(id) => tiles.get(id)?.since}
+            endedOf={(id) => { const who = tiles.get(id); return who?.endedMs || who?.since; }}
             ask={(agentId) => { const list = asking.get(agentId); return list ? <>{list.map(askCard)}</> : undefined; }}
             asks={(agentId) => {
               // What it asks, when it has a request the window holds, and how long it has waited, as its close-up says (an agent that waits

@@ -569,7 +569,7 @@ progress with no holder running counts too. It builds after the state-time build
 tag (in full ink, not the rest's grey) and `Stalled · …` in Places; its close-up says `Idle for 12 min while a task it holds is in
 progress`; Campus lists it under "Stalled", after Needs you and below every request card (`2026-12-06-g17-campus-dark.png`,
 `2026-12-06-g17-floor-light.png`). The minutes come from the agent's state time, which survives a reload once the state-time build
-step is in. A task in progress whose holder is not running is left for later.
+step is in. A task in progress whose holder is not running is left for later (built in round 5: Campus lists it under "Stalled").
 
 ### Gap 18 — Mail waiting for an agent is not in the Office
 
@@ -717,3 +717,9 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   A line that wraps moves its time (`· just now`) to the next line whole. The feed sits below every request card, so the longer line
   moves none of them (T44) (`2026-12-06-r5-just-now-work-dark.png`,
   `2026-12-06-r5-just-now-work-light.png`).
+- **A task whose agent ended was nobody's.** Gap 17 left for later the task in progress whose holder no longer runs: the Office skips
+  an agent that ended, so its task showed only as `In progress` on the board wall, with no agent at any desk. Campus's "Stalled" now
+  lists it too, by the board's own rule (`ownerEnded`: the agent closed, not stopped with its machine): the agent's name, the task,
+  where it ran and `ended 12 minutes ago`, with a grey dot (not running; green would read as done well); the row opens that floor
+  (`overview.ts`). A task on a shared board is listed once, on the floor of the machine its agent ran on
+  (`2026-12-06-r5-stalled-ended-dark.png`, `2026-12-06-r5-stalled-ended-light.png`).

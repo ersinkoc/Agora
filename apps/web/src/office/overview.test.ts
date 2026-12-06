@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardModel, MessageModel } from '../net/view';
+import type { BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 import { officeActivity, type OfficeBuilding } from './model';
 import { campusOverview, campusProjects } from './overview';
 
@@ -55,6 +55,24 @@ describe('campus overview', () => {
       floor: 'Shared', task: 'Add the usage chart' }]);
     // A resting agent (no task) and a working one are not stalled.
     expect(campusOverview(buildings.slice(1), [], [], new Map()).stalled).toEqual([]);
+  });
+
+  it('lists a task in progress whose agent ended, once, on the floor of the machine it ran on (Office round 5)', () => {
+    const task = { id: 'p/1', title: 'Fix the login', status: 'claimed' as const, owner: 'Wren', ownerId: 'm1/9', ownerEnded: true,
+      machine: { id: 'm1', name: 'South' } };
+    const withTasks = (tasks: BoardTaskModel[]) => buildings.map((building) => ({ ...building, floors: building.floors.map((floor) =>
+      floor.id === 'project:p' ? { ...floor, tasks } : floor) }));
+    // Robin, idle with a task of its own, is stalled too; these are the rows of an agent that ended.
+    const ended = (plan: OfficeBuilding[]) => campusOverview(plan, [], [], new Map()).stalled.filter((row) => row.ended);
+    // The shared board is on every machine's floor; the row stands on the floor of South, where the agent ran.
+    expect(ended(withTasks([task]))).toEqual([{ location: { machine: 'm1', floor: 'project:p' },
+      name: 'Wren', machine: 'South', floor: 'Shared', task: 'Fix the login', ended: 'm1/9', key: 'task:p/1' }]);
+    // A machine it did not run on gives the first floor that holds the task.
+    expect(ended(withTasks([{ ...task, machine: undefined }])).map((row) => row.location.machine))
+      .toEqual([buildings.find((building) => building.floors.some((floor) => floor.id === 'project:p'))!.id]);
+    // A holder still running, one stopped with its machine (not ended), a task open or done: none.
+    for (const other of [{ ...task, ownerEnded: false }, { ...task, ownerEnded: undefined }, { ...task, status: 'done' as const }, { ...task, status: 'open' as const, ownerId: undefined }])
+      expect(ended(withTasks([other]))).toEqual([]);
   });
 
   it('groups known cross-machine deliveries by direction and keeps their latest trace', () => {

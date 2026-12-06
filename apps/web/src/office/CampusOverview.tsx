@@ -3,7 +3,7 @@ import { Icon } from '../components/Icon';
 import { t } from '../i18n';
 import { visible } from '../net/hidden';
 import { needsPanel } from '../net/needsPanel';
-import { agoShort } from '../net/time';
+import { ago, agoShort } from '../net/time';
 import type { UiState } from '../model';
 import type { OfficeActivity, OfficeSelection } from './model';
 import { ChangeList } from './ChangeList';
@@ -13,7 +13,7 @@ import type { campusOverview, campusProjects } from './overview';
 type Overview = ReturnType<typeof campusOverview>;
 type Projects = ReturnType<typeof campusProjects>;
 
-export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
+export function CampusOverview({ overview, projects, project, route, changes, names, locations, now, sinceOf, endedOf, ask, asks, doing, requestIds, answering, onAnswering, onHandOff, notice, canAnswer = true, footer, onProject, onVisit, onRoute, onBoard }: {
   overview: Overview;
   projects: Projects;
   project?: Projects[number];
@@ -24,6 +24,8 @@ export function CampusOverview({ overview, projects, project, route, changes, na
   now: number;
   /** Audit round 4 Gap 17: since when an agent has been in its state (for how long a stalled one has been idle); none when unknown. */
   sinceOf?: (agentId: string) => number | undefined;
+  /** Office round 5: when an agent that ended did (a "Stalled" row for a task it still holds); none when unknown. */
+  endedOf?: (agentId: string) => number | undefined;
   /** t-2950: the window's own card for an agent's pending request, if it has one; a "Needs you" row opens it in place. */
   ask?: (agentId: string) => ReactNode | undefined;
   /** Office round 5: what an agent's first pending request asks, in a few words (`wants to run a command`), when it has one the window
@@ -130,16 +132,20 @@ export function CampusOverview({ overview, projects, project, route, changes, na
     </section>}
 
     {/* Audit round 4 Gap 17: work that stopped, after who needs you and below every request card (it moves none of them, T44): an
-        agent idle while it holds a task in progress, with the task and for how long. */}
+        agent idle while it holds a task in progress, with the task and for how long. Office round 5: and a task in progress whose agent
+        ended, with when it ended; the row opens the task's floor. */}
     {stalled.length > 0 && <section className="office-section office-stalled">
       <h3>{t('office-stalled')}</h3>
-      <OverviewRows rows={stalled} item={({ name, machine, floor, task, location }) => {
+      <OverviewRows rows={stalled} item={({ name, machine, floor, task, location, ended, key }) => {
         const since = location.agent ? sinceOf?.(location.agent) : undefined;
         const time = since && now - since >= 60_000 ? agoShort(since, now) : undefined;
-        return <li key={location.agent}>
+        const endedAt = ended ? endedOf?.(ended) : undefined;
+        const when = ended ? (endedAt ? t('office-stalled-ended', { when: ago(endedAt, now) }) : t('office-stalled-ended-unknown'))
+          : time && t('office-stalled-time', { time });
+        return <li key={key ?? location.agent}>
           <button type="button" className="office-row" onClick={() => onVisit(location)}>
-            <span className="office-dot" aria-hidden="true" data-state="idle" />
-            <span>{visible(name)}<small dir="auto">{task && <>{visible(task)} · </>}{visible(machine)} · {visible(floor)}{time && <> · {t('office-stalled-time', { time })}</>}</small></span>
+            <span className="office-dot" aria-hidden="true" data-state={ended ? 'unknown' : 'idle'} />
+            <span>{visible(name)}<small dir="auto">{task && <>{visible(task)} · </>}{visible(machine)} · {visible(floor)}{when && <> · {when}</>}</small></span>
             <Icon name="chevron" />
           </button>
         </li>;

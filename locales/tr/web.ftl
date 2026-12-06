@@ -3311,6 +3311,8 @@ office-stalled = Durdu
 office-stalled-note = Üzerindeki görev sürerken boşta
 office-stalled-for = Üzerindeki görev sürerken { $time } boyunca boşta
 office-stalled-time = { $time } boşta
+office-stalled-ended = { $when } bitti
+office-stalled-ended-unknown = bitti
 # t-3339: the locked files a floor lists past its first six.
 office-leases-more = { $count ->
     [one] ve bir tane daha

@@ -37,7 +37,9 @@ export function campusOverview(
   const agentIds = new Set<string>();
   const needsYou: { location: OfficeSelection; name: string; machine: string; floor: string }[] = [];
   // Audit round 4 Gap 17: the agents idle while they hold a task in progress, with that task.
-  const stuck: { location: OfficeSelection; name: string; machine: string; floor: string; task?: string }[] = [];
+  // Office round 5: and the tasks in progress whose agent ended (the board's `ownerEnded`: closed, not stopped with its machine), once
+  // each, on the floor of the machine it ran on (`ended` is that agent's id, `key` the task's).
+  const stuck: { location: OfficeSelection; name: string; machine: string; floor: string; task?: string; ended?: string; key?: string }[] = [];
   const attentionByMachine = new Map<string, number>();
   let working = 0;
   let idle = 0;
@@ -62,6 +64,20 @@ export function campusOverview(
       }
     }
   }
+
+  const orphans = new Map<string, (typeof stuck)[number]>();
+  for (const building of buildings) {
+    for (const floor of building.floors) {
+      for (const task of floor.tasks) {
+        if (task.status !== 'claimed' || !task.ownerEnded || !task.ownerId) continue;
+        const known = orphans.get(task.id);
+        if (known && building.id !== task.machine?.id) continue;
+        orphans.set(task.id, { location: { machine: building.id, floor: floor.id }, name: task.owner || task.ownerId, machine: building.name,
+          floor: floor.name, task: task.title, ended: task.ownerId, key: `task:${task.id}` });
+      }
+    }
+  }
+  stuck.push(...orphans.values());
 
   // Where each project lives, so its work row can go straight to those floors. A project can be on several machines.
   type ProjectFloor = { machine: string; machineName: string; floor: string; floorName: string; agents: number; online: boolean };
