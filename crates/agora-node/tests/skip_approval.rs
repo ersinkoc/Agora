@@ -49,6 +49,14 @@ struct Env {
     repo: PathBuf,
 }
 
+/// The test's folder goes with it. Every test binds its `Env` before its `Node`, so the node (and its agents) has ended by the time
+/// this runs and holds no file open (Windows cannot delete an open file). Before, every run left one `agora-skip-*` folder per test.
+impl Drop for Env {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// A repository, manifests for the adapter kinds `modal` and `cfgmode` (whose mode is a config option of category `mode`) and, when
 /// given, the node's policy file.
 fn env(name: &str, policy: Option<&str>) -> Env {
