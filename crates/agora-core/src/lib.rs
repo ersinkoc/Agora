@@ -12,6 +12,7 @@ pub mod project;
 pub mod restart;
 pub mod secrets;
 pub mod task;
+pub mod task_transfer;
 pub mod team;
 pub mod text;
 pub mod worktree;
