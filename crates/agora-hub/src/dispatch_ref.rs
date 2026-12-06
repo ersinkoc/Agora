@@ -451,10 +451,42 @@ mod tests {
         assert_eq!(r.consume(&d, "n1", "p", "t4", "a1", t0 + ISSUED_FOR), None);
     }
 
+    /// A test database's path; the file and its `-wal`/`-shm` go when the test ends. Each test binds it before the store, so the
+    /// store has closed by then. Before, every run left `agora-{prov,f384}-*.db-wal`/`-shm` in the temp folder.
+    struct Db(std::path::PathBuf);
+
+    impl Db {
+        fn at(name: String) -> Self {
+            let db = Self(std::env::temp_dir().join(name));
+            db.remove();
+            db
+        }
+
+        fn remove(&self) {
+            for ext in ["", "-wal", "-shm"] {
+                let mut p = self.0.as_os_str().to_owned();
+                p.push(ext);
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
+    impl std::ops::Deref for Db {
+        type Target = std::path::PathBuf;
+        fn deref(&self) -> &std::path::PathBuf {
+            &self.0
+        }
+    }
+
+    impl Drop for Db {
+        fn drop(&mut self) {
+            self.remove();
+        }
+    }
+
     #[test]
     fn provenance_rows_round_trip_and_name_their_own_task() {
-        let path = std::env::temp_dir().join(format!("agora-prov-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let path = Db::at(format!("agora-prov-{}.db", std::process::id()));
         let s = SqliteStore::open(&path).unwrap();
         let p = Provenance {
             user: "eda".into(),
@@ -470,7 +502,6 @@ mod tests {
         assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
         forget(&s, "p", "t1").unwrap();
         assert_eq!(get(&s, "p", "t1").unwrap(), None);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -495,8 +526,7 @@ mod tests {
 
     #[test]
     fn f384_verify_inside_write_tx_respects_forget() {
-        let path = std::env::temp_dir().join(format!("agora-f384-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&path);
+        let path = Db::at(format!("agora-f384-{}.db", std::process::id()));
         let s = SqliteStore::open(&path).unwrap();
         verify(&s, "p", "t1").unwrap();
         assert_eq!(get(&s, "p", "t1").unwrap(), None);
@@ -510,6 +540,5 @@ mod tests {
         s.set_setting(&k, &v).unwrap();
         verify(&s, "p", "t1").unwrap();
         assert!(get(&s, "p", "t1").unwrap().unwrap().verified);
-        let _ = std::fs::remove_file(&path);
     }
 }
