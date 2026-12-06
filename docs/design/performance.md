@@ -640,6 +640,44 @@ script's first line holds on Linux only.
 | key → echo drawn, the other five quiet | p50 36 ms, p95 36.6 ms | p50 36 ms, p95 36.6 ms |
 | key → echo drawn, five panes of the same window flooding | p50 46 ms, **p95 1.23 s**, max 1.81 s (59 of 60 within 2 s) | p50 36 ms, **p95 1.77 s**, max 1.83 s (57 of 60) |
 
+**Headed Chrome with the GPU, a release build, and what the stalls are not (t-3204's Windows half, 2026-12-06, white/agent-85).**
+Setup: WHITE (Ryzen 9 9950X3D, 16 cores in two CCDs, 32 logical CPUs, RTX 5080, 60 Hz display at 100 %, the High performance plan,
+AMD's 3D V-Cache service running), a release build of `85f396f0b`, Chrome 158 headed with the GPU (`PERF_HEADED=1`),
+`perf-panes.mjs 16` with `PERF_SPLIT`. The person's own programs kept the machine at 39 % CPU on average (28–53 %) with nothing of
+this run going. Each run was started outside every job, with its priority class chosen; eight runs, interleaved.
+
+| Run | 4 panes flooding: frames p95, long tasks (longest) | 6 panes flooding | echo, five flooding: p50 / p95 |
+| --- | --- | --- | --- |
+| Normal (3 runs) | 420–450 ms, 10–14 (457–837 ms) | 466–478 ms, 16–17 (488–1061 ms) | 52–56 / 516–629 ms |
+| BelowNormal (3 runs) | 383–454 ms, 9–13 (440–462 ms) | 448–473 ms, 17–18 (488–599 ms) | 48–70 / 514–1080 ms |
+| Normal, pinned to CPUs 0–15 / 16–31 (one CCD each) | 433 / 405 ms, 10 / 10 | 455 / 453 ms, 13 / 17 | 47 / 689, 61 / 1082 ms |
+
+Quiet, the echo is p50 36 ms, p95 36.4–37.1 ms in every run: the key reaches the node and its echo comes back in p50 10 ms
+(most likely ConPTY's and MSYS `sh`'s timer tick, as the table under "Measured on macOS and Windows" says), and back → drawn is
+24 ms (frame pacing at 60 Hz). While five panes flood, 14–24 of the 60 keys hit a stall (key → drawn over 150 ms). The other keys echo in p50
+45 ms, p95 78–104 ms, with back → drawn p50 33–38 ms: one frame more than quiet, the shape the Mac shows. Every stall shows on
+every leg at once (out → back, back → drawn and the command's answer all reach 450–600 ms at p95), so it is the page's thread that
+stops, not a queue on one leg. A stall lasts about 450 ms whether four or six panes flood (now and then about twice that); more panes
+give more of them, and one pane gives none to two.
+
+What the stalls are not:
+
+- **The node's priority.** WHITE's logon task starts the node at Task Scheduler's priority 7: BelowNormal, with low memory and I/O
+  priority, which every agent and browser under it inherits (2026-12-02). Normal and BelowNormal runs are alike, and so is a run
+  started through WMI, outside that tree altogether (Normal, memory priority 5): frames p95 433/469 ms, echo p95 510 ms. The logon
+  task keeps its priority.
+- **The two CCDs.** A run with the browser, the node and the floods all pinned to one CCD, either one, stalls the same.
+- **EcoQoS.** No Chrome process of a run is throttled (`ProcessPowerThrottling` state 0); the GPU process only lets Windows decide.
+- **The machine.** A probe beside a run, at the same priority (Node, two threads waking each other through `Atomics` and a 2 ms
+  timer, 9 775 rounds), saw no gap over 50 ms and a longest wake of 2.1 ms while the page stalled again and again.
+
+A timeline trace of 2026-12-02 (`perf-panes` six-pane flood, re-read): each main-thread task over 300 ms has about 450 ms of wall
+time and 0–44 ms of thread time, the gap inside trivial work (a paint whose children take 0.3 ms, a mouse hit test, an incremental
+marking step). The renderer's thread is not running, not waiting on a lock or a call the trace shows. So the stalls are Chromium's
+on Windows (a headed Edge 158 shows them too, above), not Agora's and not the machine's, and nothing in the node or the hub can
+shorten them. Left open, in [follow-ups](../backlog/follow-ups.md): why Chromium's renderer thread gets no CPU there. The tool that
+would say is a context-switch trace of the whole machine (ETW, an administrator's recording), not taken.
+
 **First key after clicking another pane (t-680, Blackview Linux, Chromium, `8ca5586d`).** The test clicked the receiving pane and
 sent a real browser key immediately, without a focus wait. A shell in that pane read each line with terminal echo disabled and printed
 the exact bytes it received. The other pane printed the same 8 MB burst of repeated lines as `scripts/perf-panes.mjs`. Its terminal

@@ -168,8 +168,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   for 150–1,086 ms while about 25 of the 32 logical CPUs ran the idle thread. Not a job CPU-rate cap (a run started outside every job
   stalls the same), not memory, not core parking. Every Chromium process ran at priority class BelowNormal, inherited from the node:
   the Windows logon task starts `agora supervise node` at Task Scheduler's default priority 7 (BelowNormal), and the node, `agora
-  hold` and every agent and build under it inherit that. Left to do: the same run at Normal priority as the control; if the stalls
-  follow the priority, the login service registers its task at Normal priority (`windows.rs`), with a doctor line if cheap.
+  hold` and every agent and build under it inherit that. 2026-12-06 (white/agent-85, headed Chrome 158 with the GPU, release
+  build, performance.md "Headed Chrome with the GPU, a release build, and what the stalls are not"): not the priority (Normal,
+  BelowNormal and a run outside the task tree via WMI with memory priority 5 stall alike, so the logon task keeps its priority), not
+  one CCD against the other (pinned runs stall the same), not EcoQoS (state 0), and not the machine (a two-thread wake probe beside
+  a run saw no gap over 50 ms). The renderer's thread gets no CPU for ~450 ms inside trivial work; that is Chromium's on Windows,
+  and nothing in Agora can shorten it. Left to do, only with the person's OK: a machine-wide context-switch trace (ETW, recorded
+  as an administrator) during a flood, to see why that thread is not scheduled; then report it to Chromium if it is theirs.
 
 - **Explicit `Users` entries on an elevated runner's folders** (t-783, CI run 46859972288): on the Windows runner (an elevated
   administrator) a test folder and its `.git`, created under a `target	mp` whose entries are all inherited, hold the volume's `Users`
