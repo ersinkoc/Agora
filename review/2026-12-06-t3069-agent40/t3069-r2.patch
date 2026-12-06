@@ -1,0 +1,840 @@
+diff --git a/changelog.d/3069-shared-team-tools.md b/changelog.d/3069-shared-team-tools.md
+new file mode 100644
+index 000000000..227e43fb5
+--- /dev/null
++++ b/changelog.d/3069-shared-team-tools.md
+@@ -0,0 +1,2 @@
++- Agents of a project shared between machines are offered `team_status`, `team_role` and `task_create`'s review link too: the hub,
++  which writes that project's team, answers them (t-3069).
+diff --git a/crates/agora-hub/src/board/mod.rs b/crates/agora-hub/src/board/mod.rs
+index 2cea9894f..af3888983 100644
+--- a/crates/agora-hub/src/board/mod.rs
++++ b/crates/agora-hub/src/board/mod.rs
+@@ -12,8 +12,8 @@ use agora_core::lease::{fold_path, normalize_acquire_path, paths_overlap};
+ use agora_core::{AgentId, LeaseError, LeaseTable, TaskId};
+ use agora_mesh::broker::{AgentInfo, Limits, LiveLeaseBatch, Mesh, ReviewReport};
+ use agora_mesh::mcp::{
+-    board_tool, channel_text, protocol_error_result, send_message_args, SendMessageArgs,
+-    BOARD_TOOLS, SUBTASK_TOOL,
++    channel_text, protocol_error_result, send_message_args, team_board_tool, SendMessageArgs,
++    BOARD_TOOLS, SUBTASK_TOOL, TEAM_ROLE_TOOL, TEAM_STATUS_TOOL,
+ };
+ use agora_protocol::v1::{
+     event::Body, TaskFields, TaskPriority, TaskReview, TaskReviewReport, TaskReviewState,
+@@ -1649,7 +1649,9 @@ impl Boards {
+         }
+         let channel = tool == "send_message";
+         let status = tool == "workspace_status";
+-        if !channel && !status && !BOARD_TOOLS.contains(&tool) {
++        // ADR-0155 (t-3069): the board writes the project's team, so it answers the team tools too.
++        let team = matches!(tool, TEAM_STATUS_TOOL | TEAM_ROLE_TOOL);
++        if !channel && !status && !team && !BOARD_TOOLS.contains(&tool) {
+             return bad("tool");
+         }
+         let Ok(mut args) = serde_json::from_str::<Value>(arguments_json) else {
+@@ -1755,7 +1757,19 @@ impl Boards {
+         {
+             agora_mesh::mcp::protocol_error_result(&error)
+         } else {
+-            let Some(result) = board_tool(&caller, tool, &args, mesh, now_ms) else {
++            // ADR-0155 (t-3069): who the caller is in the team, as its own machine announced it (`AgentStarted.first_run_id`, from
++            // that machine's connection only): never a word of the call.
++            let identity = view
++                .agents
++                .get(&crate::projection::qualified(node, agent))
++                .filter(|a| a.node_id == node && agora_core::same_project(&a.project_id, project))
++                .and_then(|a| a.first_run)
++                .map(|first| agora_core::team::AgentIdentity {
++                    node: agora_core::NodeId::new(node),
++                    agent: AgentId::new(agent),
++                    first_run: agora_core::RunId::new(first),
++                });
++            let Some(result) = team_board_tool(&caller, tool, &args, mesh, now_ms, identity) else {
+                 return bad("arguments_json");
+             };
+             result
+diff --git a/crates/agora-hub/src/board/tests.rs b/crates/agora-hub/src/board/tests.rs
+index fdf863fe7..5c6fc26bd 100644
+--- a/crates/agora-hub/src/board/tests.rs
++++ b/crates/agora-hub/src/board/tests.rs
+@@ -1151,6 +1151,89 @@ mod board_tests {
+         assert_ne!(moved_work["id"], json!("t-1"));
+     }
+ 
++    /// ADR-0155 (t-3069): the shared board writes its project's team, so it answers `team_status` and `team_role`, the caller as its own
++    /// machine announced it (the view's first run of that machine's agent, never a word of the call), and its `task_create` takes a
++    /// review link. A project that is not shared answers neither.
++    #[test]
++    fn a_shared_board_answers_the_team_tools_for_the_caller_its_machine_announced_and_takes_review_links(
++    ) {
++        use agora_core::team::{AgentIdentity, Role};
++        let mut v = view(&["alpha", "beta"]);
++        v.agents.get_mut("alpha/a").unwrap().first_run = Some([1; 16]);
++        let b = Boards::new();
++        let developer = AgentIdentity {
++            node: agora_core::NodeId::new("alpha"),
++            agent: AgentId::new("a"),
++            first_run: agora_core::RunId::new([1; 16]),
++        };
++        b.change_team("p", |team| {
++            agora_mesh::broker::team::set_role(team, 0, &developer, Some(Role::Developer), None)
++        })
++        .unwrap();
++        let answer = |a: &Answer| serde_json::from_str::<Value>(&text(a)).unwrap();
++        let status = answer(&run(&b, &v, "alpha", "team_status", json!({}), 0));
++        assert_eq!(status["team_version"], 1, "{status}");
++        assert_eq!(status["members"].as_array().unwrap().len(), 1);
++        assert_eq!(
++            status["you"],
++            json!({"role": "developer", "bound": false, "identity_known": true})
++        );
++        let role = answer(&run(&b, &v, "alpha", "team_role", json!({}), 0));
++        assert_eq!(role["role"], "developer", "{role}");
++        assert!(role["instructions"].as_str().is_some_and(|t| !t.is_empty()));
++        // beta's agent `a` has the same name, and no first run its machine announced: it is nobody in the team.
++        let other = answer(&run(&b, &v, "beta", "team_status", json!({}), 0));
++        assert_eq!(
++            other["you"],
++            json!({"role": null, "bound": false, "identity_known": false})
++        );
++
++        let work = answer(&run(
++            &b,
++            &v,
++            "alpha",
++            "task_create",
++            json!({"title": "work"}),
++            0,
++        ));
++        let work = work["task_id"].as_str().unwrap().to_string();
++        let review = run(
++            &b,
++            &v,
++            "beta",
++            "task_create",
++            json!({"title": "review", "reviews": work}),
++            0,
++        );
++        assert!(
++            matches!(
++                review.verdict,
++                Verdict::Done {
++                    is_error: false,
++                    ..
++                }
++            ),
++            "{}",
++            text(&review)
++        );
++        let rows = answer(&run(&b, &v, "beta", "task_list", json!({}), 0));
++        assert!(
++            rows.as_array()
++                .unwrap()
++                .iter()
++                .any(|t| t["reviews"] == json!(work)),
++            "{rows}"
++        );
++
++        // One machine and no work on the board: not shared, so the node's own broker answers.
++        let alone = view(&["alpha"]);
++        let fresh = Boards::new();
++        assert!(matches!(
++            run(&fresh, &alone, "alpha", "team_status", json!({}), 0).verdict,
++            Verdict::NotShared
++        ));
++    }
++
+     /// ADR-0115 with ADR-0155 (agora-ac's P4 on 3d-1): two spellings' boards each holding a task t-1 with its own holders merge into
+     /// two tasks (the second renamed), and each keeps every holder it had: a merge never joins two tasks, so no holder is lost, and an
+     /// overflow stays.
+diff --git a/crates/agora-mesh/src/mcp.rs b/crates/agora-mesh/src/mcp.rs
+index b0fefcb37..46534557c 100644
+--- a/crates/agora-mesh/src/mcp.rs
++++ b/crates/agora-mesh/src/mcp.rs
+@@ -1063,6 +1063,35 @@ pub fn board_tool(
+     if !BOARD_TOOLS.contains(&name) {
+         return None;
+     }
++    board_call(agent, name, args, mesh, now_ms, false, None)
++}
++
++/// ADR-0155 (t-3069): [`board_tool`] on the board that writes the project's team (the hub's shared board): `task_create` takes
++/// `reviews`, and `team_status` and `team_role` answer for `identity`, the caller as its own machine announced it (`None` when the
++/// writer cannot prove who it is: it then has no role).
++pub fn team_board_tool(
++    agent: &AgentId,
++    name: &str,
++    args: &Value,
++    mesh: &mut Mesh,
++    now_ms: u64,
++    identity: Option<agora_core::team::AgentIdentity>,
++) -> Option<Value> {
++    if !BOARD_TOOLS.contains(&name) && name != TEAM_STATUS_TOOL && name != TEAM_ROLE_TOOL {
++        return None;
++    }
++    board_call(agent, name, args, mesh, now_ms, true, identity)
++}
++
++fn board_call(
++    agent: &AgentId,
++    name: &str,
++    args: &Value,
++    mesh: &mut Mesh,
++    now_ms: u64,
++    team: bool,
++    identity: Option<agora_core::team::AgentIdentity>,
++) -> Option<Value> {
+     let conn = McpConnection {
+         agent: agent.clone(),
+         initialized: true,
+@@ -1072,8 +1101,8 @@ pub fn board_tool(
+         subtasks: false,
+         preview: false,
+         take_next: false,
+-        team: false,
+-        identity: None,
++        team,
++        identity,
+     };
+     let params = json!({"name": name, "arguments": args});
+     match conn.call(&Value::Null, &params, mesh, now_ms) {
+diff --git a/crates/agora-node/src/mesh_server/connection.rs b/crates/agora-node/src/mesh_server/connection.rs
+index d5ee72981..91f501da9 100644
+--- a/crates/agora-node/src/mesh_server/connection.rs
++++ b/crates/agora-node/src/mesh_server/connection.rs
+@@ -145,6 +145,8 @@ pub(super) struct Links<'a> {
+     pub(super) renewals: &'a LeaseRenewals,
+     pub(super) fleet: &'a Fleet,
+     pub(super) subtasks_agreed: &'a AtomicBool,
++    /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools (`HUB_TEAM_*`).
++    pub(super) team_hub: &'a std::sync::atomic::AtomicU8,
+     /// ADR-0131.
+     pub(super) take_next: &'a TakeNext,
+     pub(super) local_boards: &'a Mutex<Option<local_board::LocalBoards>>,
+@@ -587,6 +589,9 @@ pub(super) struct Session<'a> {
+     pub(super) batches: Vec<BatchReply>,
+     /// ADR-0133: the shared server instances this connection's launcher holds.
+     pub(super) launches: LaunchesHeld,
++    /// ADR-0155 (t-3069): when this connection's last ask of the hub's board for its project's team got no answer; another waits
++    /// [`LOCAL_FOR`], so a slow link does not hold every `tools/list` for [`STATUS_WAIT`].
++    pub(super) team_probe_failed: Option<Instant>,
+ }
+ 
+ /// What routing one message did.
+@@ -626,18 +631,48 @@ pub(super) fn route(
+             })
+     };
+     // ADR-0155: the team tools (and `task_create`'s review links) for a project whose team this node writes: the node writes teams,
+-    // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says.
+-    let team = links.team_writer.load(Ordering::Acquire)
++    // and the project is on its board and not shared (the hub writes a shared project's team). The caller is who the ledger says;
++    // the hub's board proves it on its own for a shared project.
++    let shared =
++        |p: &str| links.shares.is_promoted(p) || links.shares.get(p).is_some_and(|(s, _)| s);
++    let on_board = |p: &str| {
++        links
++            .local_boards
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .as_ref()
++            .is_some_and(|b| b.has_project(p))
++    };
++    let local_team = links.team_writer.load(Ordering::Acquire)
++        && project
++            .as_deref()
++            .is_some_and(|p| !shared(p) && on_board(p));
++    // ADR-0155 (t-3069): a shared project's team is the hub's (it writes it), so its tools are listed while the hub answers them and
++    // are answered by the hub's board (`board_reply`). A `tools/list` asks the board first when the node does not yet know whether this
++    // hub answers them, or whether a project not on its own board is shared, so an agent of a shared project is listed them at its
++    // first list and a hub without them never has them listed.
++    let hub_team = !local_team
+         && project.as_deref().is_some_and(|p| {
+-            !links.shares.is_promoted(p)
+-                && !links.shares.get(p).is_some_and(|(shared, _)| shared)
+-                && links
+-                    .local_boards
+-                    .lock()
+-                    .unwrap_or_else(|e| e.into_inner())
+-                    .as_ref()
+-                    .is_some_and(|b| b.has_project(p))
++            let mut ask = || {
++                tools_list(text)
++                    && !s
++                        .team_probe_failed
++                        .is_some_and(|at| at.elapsed() < LOCAL_FOR)
++                    && match shared_for_list(&s.conn, p, remote, shares, links.team_hub) {
++                        Some(shared) => shared,
++                        None => {
++                            s.team_probe_failed = Some(Instant::now());
++                            false
++                        }
++                    }
++            };
++            match links.team_hub.load(Ordering::Acquire) {
++                HUB_TEAM_ON => shared(p) || (!on_board(p) && ask()),
++                HUB_TEAM_UNKNOWN => (shared(p) || !on_board(p)) && ask(),
++                _ => false,
++            }
+         });
++    let team = local_team || hub_team;
+     let identity = if team {
+         links
+             .identities
+@@ -695,7 +730,15 @@ pub(super) fn route(
+         return Step::Reply(msg);
+     }
+     // A shared project's tasks, leases and handoffs are decided on the hub's board (ADR-0039).
+-    if let Some(msg) = board_reply(&s.conn, text, mesh, remote, shares, links.renewals) {
++    if let Some(msg) = board_reply_with_team(
++        &s.conn,
++        text,
++        mesh,
++        remote,
++        shares,
++        links.renewals,
++        links.team_hub,
++    ) {
+         return Step::Reply(msg);
+     }
+     let sent_at_ms = mono_ms();
+@@ -1051,6 +1094,7 @@ pub(super) fn serve(
+             agent: agent.clone(),
+             held: Vec::new(),
+         },
++        team_probe_failed: None,
+     };
+     let mut counted = WaitsCounted { mesh, agent, n: 0 };
+     let mut line: Vec<u8> = Vec::new();
+diff --git a/crates/agora-node/src/mesh_server/mod.rs b/crates/agora-node/src/mesh_server/mod.rs
+index e29e711db..891912357 100644
+--- a/crates/agora-node/src/mesh_server/mod.rs
++++ b/crates/agora-node/src/mesh_server/mod.rs
+@@ -44,6 +44,14 @@ use replies::*;
+ const BOARD_WAIT: Duration = Duration::from_secs(10);
+ /// How long "this project is not shared" is believed before the hub is asked again.
+ const LOCAL_FOR: Duration = Duration::from_secs(10);
++
++/// ADR-0155 (t-3069): what the node knows of its hub's board and a shared project's team tools. No hub, or one that did not agree
++/// `team.v1`: none. A hub that agreed it may be older than its team tools (a release with `team.v1` answers them `invalid_message`), so
++/// the first `tools/list` that could list them asks; the answer holds until the link ends or the next Welcome.
++const HUB_TEAM_OFF: u8 = 0;
++const HUB_TEAM_UNKNOWN: u8 = 1;
++const HUB_TEAM_ON: u8 = 2;
++const HUB_TEAM_LACKS: u8 = 3;
+ const POLL: Duration = Duration::from_millis(100);
+ /// #1093: how long an agent that joins again waits for its endpoint's lock while something else holds it. A process the node starts
+ /// holds a copy of every open descriptor from its fork until it runs its program (under load, and with a sandbox set up in between,
+@@ -987,6 +995,8 @@ pub struct MeshServer {
+     /// ADR-0112: node policy `mesh.fleet` and whether the hub offers `fleet_status`.
+     fleet: Arc<Fleet>,
+     subtasks_agreed: Arc<AtomicBool>,
++    /// ADR-0155 (t-3069): whether the hub answers a shared project's team tools on its board (`HUB_TEAM_*`).
++    team_hub: Arc<std::sync::atomic::AtomicU8>,
+     /// ADR-0131.
+     take_next: Arc<TakeNext>,
+     shares: Arc<Shares>,
+diff --git a/crates/agora-node/src/mesh_server/replies.rs b/crates/agora-node/src/mesh_server/replies.rs
+index 125baa4e2..e646b65e5 100644
+--- a/crates/agora-node/src/mesh_server/replies.rs
++++ b/crates/agora-node/src/mesh_server/replies.rs
+@@ -65,7 +65,74 @@ pub(super) fn github_report_reply(
+     })
+ }
+ 
+-/// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker".
++/// Whether `line` is a `tools/list` request (a cheap look first: most lines are not).
++pub(super) fn tools_list(line: &str) -> bool {
++    line.contains("tools/list")
++        && matches!(
++            agora_protocol::jsonrpc::parse_line(line),
++            Ok(Message::Request { method, .. }) if method == "tools/list"
++        )
++}
++
++/// ADR-0155 (t-3069): the hub's board, asked before a `tools/list` with its own read-only `team_status`: whether `project` is shared
++/// (kept as a board call's answer is), and whether this hub answers the team tools at all (`team_hub`: an older hub that agreed
++/// `team.v1` refuses the tool with `protocol.invalid_message`, and is not asked again on this link). A project the node knows is not
++/// shared, from an answer younger than [`LOCAL_FOR`], is not asked about. `None`: no link, or no answer within [`STATUS_WAIT`].
++pub(super) fn shared_for_list(
++    conn: &McpConnection,
++    project: &str,
++    remote: &RemoteSlot,
++    shares: &Shares,
++    team_hub: &std::sync::atomic::AtomicU8,
++) -> Option<bool> {
++    let known_shared =
++        shares.is_promoted(project) || matches!(shares.get(project), Some((true, _)));
++    if !known_shared && matches!(shares.get(project), Some((false, at)) if at.elapsed() < LOCAL_FOR)
++    {
++        return Some(false);
++    }
++    let link = remote.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
++    let (tx, rx) = std::sync::mpsc::channel();
++    let asked = Instant::now();
++    link.board(
++        conn.agent().as_str(),
++        project,
++        agora_mesh::mcp::TEAM_STATUS_TOOL,
++        "{}",
++        Box::new(move |r| {
++            let _ = tx.send(r);
++        }),
++    );
++    let answers = |on: bool| {
++        let _ = team_hub.compare_exchange(
++            HUB_TEAM_UNKNOWN,
++            if on { HUB_TEAM_ON } else { HUB_TEAM_LACKS },
++            Ordering::AcqRel,
++            Ordering::Acquire,
++        );
++    };
++    match rx.recv_timeout(STATUS_WAIT) {
++        Ok(Ok(r)) if r.shared => {
++            answers(true);
++            shares.set(project, true);
++            Some(true)
++        }
++        Ok(Ok(_)) => {
++            answers(true);
++            shares.set_not_shared_since(project, asked);
++            Some(false)
++        }
++        Ok(Err(code)) if code == "protocol.invalid_message" => {
++            answers(false);
++            Some(false)
++        }
++        _ => None,
++    }
++}
++
++/// A call to one of the board tools: on a shared project the hub's board answers; `None` means "use the local broker". The team
++/// tools are never the hub's here: [`board_reply_with_team`] is.
++#[cfg(test)]
+ pub(super) fn board_reply(
+     conn: &McpConnection,
+     line: &str,
+@@ -73,6 +140,21 @@ pub(super) fn board_reply(
+     remote: &RemoteSlot,
+     shares: &Shares,
+     renewals: &LeaseRenewals,
++) -> Option<Message> {
++    let off = std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF);
++    board_reply_with_team(conn, line, mesh, remote, shares, renewals, &off)
++}
++
++/// [`board_reply`], with ADR-0155's team tools of a shared project going to the hub's board while `team_hub` says it answers them
++/// (t-3069).
++pub(super) fn board_reply_with_team(
++    conn: &McpConnection,
++    line: &str,
++    mesh: &Arc<Mutex<Mesh>>,
++    remote: &RemoteSlot,
++    shares: &Shares,
++    renewals: &LeaseRenewals,
++    team_hub: &std::sync::atomic::AtomicU8,
+ ) -> Option<Message> {
+     if !conn.initialized() {
+         return None;
+@@ -92,7 +174,13 @@ pub(super) fn board_reply(
+             .get("to")
+             .and_then(Value::as_str)
+             .is_some_and(|t| t.starts_with('#'));
+-    if method != "tools/call" || !(channel || BOARD_TOOLS.contains(&name)) {
++    // ADR-0155 (t-3069): the team tools of a project the node knows to be shared are the hub's board's (it writes the team); any
++    // other project's are the broker's (the node's own team, or none).
++    let team_tool = matches!(
++        name,
++        agora_mesh::mcp::TEAM_STATUS_TOOL | agora_mesh::mcp::TEAM_ROLE_TOOL
++    );
++    if method != "tools/call" || !(channel || team_tool || BOARD_TOOLS.contains(&name)) {
+         return None;
+     }
+     let (project, limits) = {
+@@ -104,6 +192,12 @@ pub(super) fn board_reply(
+         (project.clone(), m.limits())
+     };
+     let known = shares.get(&project);
++    if team_tool
++        && (team_hub.load(Ordering::Acquire) != HUB_TEAM_ON
++            || !shares.is_promoted(&project) && !matches!(known, Some((true, _))))
++    {
++        return None;
++    }
+     let subtask = name == SUBTASK_TOOL;
+     let give_back = name == agora_mesh::mcp::TASK_RELEASE_TOOL;
+     if matches!(name, "task_create" | SUBTASK_TOOL) {
+@@ -295,9 +389,21 @@ pub(super) fn board_reply(
+             if !subtask {
+                 shares.set_not_shared_since(&project, asked);
+             }
++            // A team tool listed for a shared project is never answered from the node's broker, which holds no team of it.
++            if team_tool {
++                return Some(unavailable());
++            }
+             subtask.then(subtasks_unavailable)
+         }
+-        _ => (subtask || give_back || matches!(known, Some((true, _)))).then(unavailable),
++        Ok(Err(code)) if team_tool => {
++            // A hub that does not answer the team tools refuses the call itself: none are listed on this link from now on.
++            if code == "protocol.invalid_message" {
++                team_hub.store(HUB_TEAM_LACKS, Ordering::Release);
++            }
++            Some(unavailable())
++        }
++        _ => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
++            .then(unavailable),
+     }
+ }
+ 
+diff --git a/crates/agora-node/src/mesh_server/server.rs b/crates/agora-node/src/mesh_server/server.rs
+index 2d7f90194..6c322f01f 100644
+--- a/crates/agora-node/src/mesh_server/server.rs
++++ b/crates/agora-node/src/mesh_server/server.rs
+@@ -51,6 +51,7 @@ impl MeshServer {
+             remote_allowed: Arc::new(AtomicBool::new(true)),
+             remote,
+             subtasks_agreed: Arc::new(AtomicBool::new(false)),
++            team_hub: Arc::new(std::sync::atomic::AtomicU8::new(HUB_TEAM_OFF)),
+             take_next: Arc::new(TakeNext::default()),
+             fleet: Arc::new(Fleet {
+                 allowed: AtomicBool::new(true),
+@@ -457,6 +458,17 @@ impl MeshServer {
+                 .any(|c| c == agora_protocol::handshake::BOARD_TAKE_NEXT_V1),
+             Ordering::Release,
+         );
++        self.team_hub.store(
++            if capabilities
++                .iter()
++                .any(|c| c == agora_protocol::handshake::TEAM_V1)
++            {
++                HUB_TEAM_UNKNOWN
++            } else {
++                HUB_TEAM_OFF
++            },
++            Ordering::Release,
++        );
+         if capabilities
+             .iter()
+             .any(|c| c == agora_protocol::handshake::BOARD_HISTORY_V1)
+@@ -475,6 +487,7 @@ impl MeshServer {
+ 
+     pub(crate) fn hub_disconnected(&self) {
+         self.subtasks_agreed.store(false, Ordering::Release);
++        self.team_hub.store(HUB_TEAM_OFF, Ordering::Release);
+         self.take_next.agreed.store(false, Ordering::Release);
+         self.fleet.hub.store(false, Ordering::Release);
+     }
+@@ -1683,6 +1696,7 @@ impl MeshServer {
+         let thread = {
+             let typed = Arc::clone(&typed);
+             let subtasks_agreed = Arc::clone(&self.subtasks_agreed);
++            let team_hub = Arc::clone(&self.team_hub);
+             let take_next = Arc::clone(&self.take_next);
+             let local_boards = Arc::clone(&self.local_boards);
+             let launch_slot = Arc::clone(&self.shared_launch);
+@@ -1733,6 +1747,7 @@ impl MeshServer {
+                                 };
+                                 let typed = Arc::clone(&typed);
+                                 let subtasks_agreed = Arc::clone(&subtasks_agreed);
++                                let team_hub = Arc::clone(&team_hub);
+                                 let take_next = Arc::clone(&take_next);
+                                 let local_boards = Arc::clone(&local_boards);
+                                 let (mesh, stop, agent, remote, allowed, shares, fleet, renewals) = (
+@@ -1778,6 +1793,7 @@ impl MeshServer {
+                                                 renewals: &renewals,
+                                                 fleet: &fleet,
+                                                 subtasks_agreed: &subtasks_agreed,
++                                                team_hub: &team_hub,
+                                                 take_next: &take_next,
+                                                 local_boards: &local_boards,
+                                                 helpers,
+diff --git a/crates/agora-node/src/mesh_server/team_tools_tests.rs b/crates/agora-node/src/mesh_server/team_tools_tests.rs
+index cb4c1e7f7..65e7c4768 100644
+--- a/crates/agora-node/src/mesh_server/team_tools_tests.rs
++++ b/crates/agora-node/src/mesh_server/team_tools_tests.rs
+@@ -178,3 +178,200 @@ fn a_project_whose_team_this_node_writes_offers_the_team_tools_and_answers_the_l
+     drop((a, b, c, server));
+     let _ = std::fs::remove_dir_all(dir);
+ }
++
++/// ADR-0155 (t-3069): a hub that writes shared projects' teams, for tests. It says whether the project is shared, answers the team
++/// tools with a fixed team, and keeps every board call it was asked. `older`: a hub released with `team.v1` before it answered the
++/// team tools (its board refuses them as an unknown tool, `protocol.invalid_message`). `silent`: one that never answers.
++struct TeamHub {
++    shared: std::sync::atomic::AtomicBool,
++    older: std::sync::atomic::AtomicBool,
++    silent: std::sync::atomic::AtomicBool,
++    calls: Mutex<Vec<(String, String, String, Value)>>,
++}
++
++impl TeamHub {
++    fn new(shared: bool) -> Arc<Self> {
++        Arc::new(Self {
++            shared: shared.into(),
++            older: false.into(),
++            silent: false.into(),
++            calls: Mutex::new(Vec::new()),
++        })
++    }
++}
++
++impl TeamHub {
++    fn asked(&self, tool: &str) -> Vec<(String, String, Value)> {
++        self.calls
++            .lock()
++            .unwrap()
++            .iter()
++            .filter(|(_, _, t, _)| t == tool)
++            .map(|(agent, project, _, args)| (agent.clone(), project.clone(), args.clone()))
++            .collect()
++    }
++}
++
++impl RemoteLink for TeamHub {
++    fn post(
++        &self,
++        _: &str,
++        _: &str,
++        _: &str,
++        _: &[String],
++        done: Box<dyn FnOnce(Result<(), String>) + Send>,
++    ) {
++        done(Err("node.offline".into()));
++    }
++
++    fn board(
++        &self,
++        from_agent: &str,
++        project: &str,
++        tool: &str,
++        arguments_json: &str,
++        done: Box<dyn FnOnce(Result<BoardReply, String>) + Send>,
++    ) {
++        let args: Value = serde_json::from_str(arguments_json).unwrap();
++        self.calls
++            .lock()
++            .unwrap()
++            .push((from_agent.into(), project.into(), tool.into(), args));
++        if self.silent.load(std::sync::atomic::Ordering::SeqCst) {
++            return; // `done` dropped unanswered, as a link that lost the call
++        }
++        if self.older.load(std::sync::atomic::Ordering::SeqCst)
++            && matches!(tool, "team_status" | "team_role")
++        {
++            return done(Err("protocol.invalid_message".into()));
++        }
++        let shared = self.shared.load(std::sync::atomic::Ordering::SeqCst);
++        let answer = match tool {
++            "team_status" => {
++                json!({"project": project, "team_version": 7, "you": {"role": "reviewer"}})
++            }
++            "team_role" => json!({"role": "reviewer", "team_version": 7}),
++            _ => json!({"task_id": "t-9"}),
++        };
++        done(Ok(BoardReply {
++            shared,
++            result_json: if shared {
++                agora_mesh::mcp::ok_tool_result(&answer).to_string()
++            } else {
++                String::new()
++            },
++        }));
++    }
++}
++
++#[test]
++fn a_shared_projects_agents_get_the_team_tools_and_the_hubs_board_answers_them() {
++    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
++        return;
++    }
++    let dir = std::env::temp_dir().join(format!("team-tools-hub-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    let server = MeshServer::new(&dir, Limits::default()).unwrap();
++    server.set_team_writer(true);
++    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
++    let hub = TeamHub::new(true);
++    server.set_remote(hub.clone());
++    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
++
++    // A hub that did not agree `team.v1` writes no team: nothing listed, nothing asked.
++    assert!(!a.has_team_tools());
++    assert!(hub.asked("team_status").is_empty());
++
++    // With it, the node's first list asks the hub's board whether the project is shared, and lists the tools (and `reviews`).
++    server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
++    assert!(a.has_team_tools());
++    assert_eq!(
++        hub.asked("team_status"),
++        [("a".into(), "p".into(), json!({}))]
++    );
++    // Known shared now: a later list asks nothing more.
++    assert!(a.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), 1);
++
++    // The tools are the hub board's answers, never the node broker's (which holds no team of the project).
++    let role = agora_mesh::mcp::tool_result_value(&a.call("team_role")["result"]).unwrap();
++    assert_eq!(role["role"], "reviewer", "{role}");
++    let status = agora_mesh::mcp::tool_result_value(&a.call("team_status")["result"]).unwrap();
++    assert_eq!(status["team_version"], 7, "{status}");
++    assert_eq!(hub.asked("team_role").len(), 1);
++    // A review link goes to the hub's board with the task.
++    let created = a.rpc(
++        "tools/call",
++        json!({"name": "task_create", "arguments": {"title": "review it", "reviews": "t-3"}}),
++    );
++    assert!(created["result"]["isError"] != json!(true), "{created}");
++    assert_eq!(hub.asked("task_create")[0].2["reviews"], "t-3");
++
++    // The hub says the project is no longer shared: the team tools answer `board.unavailable`, and the next list drops them.
++    hub.shared.store(false, std::sync::atomic::Ordering::SeqCst);
++    let gone = a.call("team_status");
++    let text = gone["result"]["content"][0]["text"].as_str().unwrap_or("");
++    assert!(text.contains("board.unavailable"), "{gone}");
++    assert!(!a.has_team_tools());
++
++    // A project the hub says is not shared: asked once, then not again while the answer is fresh; no tools listed.
++    hub.shared.store(false, std::sync::atomic::Ordering::SeqCst);
++    let mut c = Client::new(&server.register(agent("c", "q")).unwrap());
++    let before = hub.asked("team_status").len();
++    assert!(!c.has_team_tools());
++    assert!(!c.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), before + 1);
++    assert_eq!(c.call("team_status")["error"]["code"], -32602);
++
++    // The link to the hub ended: the hub's team is not offered.
++    server.mark_shared_for_test("p");
++    server.hub_disconnected();
++    assert!(!a.has_team_tools());
++    drop((a, c, server));
++    let _ = std::fs::remove_dir_all(dir);
++}
++
++#[test]
++fn a_hub_that_does_not_answer_the_team_tools_never_has_them_listed_and_a_silent_one_is_not_asked_again_at_once(
++) {
++    if !agora_platform::LOCAL_SOCKETS_SUPPORTED {
++        return;
++    }
++    let dir = std::env::temp_dir().join(format!("team-tools-older-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    let server = MeshServer::new(&dir, Limits::default()).unwrap();
++    server.set_team_writer(true);
++    server.set_agent_identities(Arc::new(Ledger([("a", [1; 16])].into_iter().collect())));
++    let hub = TeamHub::new(true);
++    hub.older.store(true, std::sync::atomic::Ordering::SeqCst);
++    server.set_remote(hub.clone());
++    let welcome = || server.hub_welcomed(&[agora_protocol::handshake::TEAM_V1.into()]);
++    welcome();
++    let mut a = Client::new(&server.register(agent("a", "p")).unwrap());
++    // Known shared from another board call: the hub agreed `team.v1`, but its board refuses `team_status`. Nothing is listed, not
++    // `reviews` either, and the hub is not asked again on this link.
++    server.mark_shared_for_test("p");
++    assert!(!a.has_team_tools());
++    assert!(!a.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), 1);
++    // A call is not a tool here: never sent to that hub, never the broker's team.
++    assert_eq!(a.call("team_status")["error"]["code"], -32602);
++    assert_eq!(hub.asked("team_status").len(), 1);
++    // The next Welcome (the hub may have been updated) asks again.
++    hub.older.store(false, std::sync::atomic::Ordering::SeqCst);
++    welcome();
++    assert!(a.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), 2);
++
++    // A hub that never answers: a list waits once, and the next within LOCAL_FOR does not ask.
++    hub.silent.store(true, std::sync::atomic::Ordering::SeqCst);
++    let mut c = Client::new(&server.register(agent("c", "q")).unwrap());
++    assert!(!c.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), 3);
++    assert!(!c.has_team_tools());
++    assert_eq!(hub.asked("team_status").len(), 3, "not asked again at once");
++    // ... and q is not taken for "not shared": a board call still goes to the hub.
++    assert!(server.shares.get("q").is_none());
++    drop((a, c, server));
++    let _ = std::fs::remove_dir_all(dir);
++}
+diff --git a/docs/backlog/follow-ups.md b/docs/backlog/follow-ups.md
+index 1f285a546..dc8aabc7f 100644
+--- a/docs/backlog/follow-ups.md
++++ b/docs/backlog/follow-ups.md
+@@ -356,11 +356,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
+   transfer then); (4) the hub's board store keeps review provenance too (today a hub restart forgets holders, harmless while no hub
+   board takes a review link); (5) the built-in role instructions (`crates/agora-mesh/roles/`) are English only: ADR-0155 ships them in
+   en and tr, so the Turkish texts come with the slice that lists `team_role`.
+-- **A shared project's agents are offered no team tools** (t-2979, 2026-12-06). Since t-2931 the hub writes a shared project's team,
+-  but a node's broker holds only the teams of its own board, so the node lists `team_status`, `team_role` and `task_create`'s `reviews`
+-  only for a project on its board. Done means: the node keeps the hub's team of each shared project it has agents in (from the hub's
+-  `TeamChanged`, or read on demand) and lists the tools for it, the caller still matched by its ledger identity; a node test and the
+-  e2e for a shared project.
+ - **ADR-0155 point 11: a role preset does not pin the guide's version yet** (t-2126, 0a7a2f9b0 and 3f808eae9, 2026-12-05). The
+   window's role presets (`apps/web/src/net/teamStart.ts`) and the Agora guide (`apps/web/src/net/guide.ts`) are built, but a preset does
+   not name the guide's text it expects, and starting from one does not check that the shared `agora-mesh` is that text. Today the Team
+diff --git a/docs/specs/mesh-tools.md b/docs/specs/mesh-tools.md
+index f597df731..137546ead 100644
+--- a/docs/specs/mesh-tools.md
++++ b/docs/specs/mesh-tools.md
+@@ -718,8 +718,18 @@ Roles (`leader`, `developer`, `reviewer`, `communications`, `board_keeper`) say
+ node offers `team.v1` none of this is offered: no team tool is listed, `reviews` is refused, and the board's file stays as before.
+ 
+ - A node lists `team_status` and `team_role`, and `task_create`'s `reviews`, from the next line on while it offers `team.v1` and the
+-  caller's project is on its own board and not shared (t-2979). A shared project's team is the hub's (ADR-0155 slice 3); until the node
+-  holds it, a shared project's agents are offered none of them (follow-up).
++  caller's project is on its own board and not shared (t-2979).
++- A shared project's team is the hub's (ADR-0155 slice 3). Its agents are offered the same three while the hub answers them on the
++  node's link (t-3069): it agreed `team.v1`, and its board answered `team_status`. A hub released with `team.v1` before t-3069 (0.3.56)
++  refuses that call (`protocol.invalid_message`); the node then lists none of the three on that link until its next Welcome. The node keeps no copy: each call goes to the hub's board (`BoardCall`, as `task_create` and claims do), which
++  reads the team from its own board and matches the caller on the identity its machine announced (the machine from the link's
++  certificate, the agent, and that machine's `AgentStarted.first_run_id` in the same project), never on a word of the call. A
++  `tools/list` asks the hub's board first (`team_status`, at most 3 s) when the node does not yet know whether this hub answers it, or
++  whether a project not on its own board is shared, so an agent of a shared project is listed them at its first list; with no answer,
++  that agent's connection does not ask again for 10 s. If the hub then says the project is not shared, a team tool answers
++  `board.unavailable` (never the node's own broker, which holds no team of it) and the next list drops them. The hub's board takes
++  `task_create`'s `reviews` with the same independence rule. Roles change only through the owner's `TeamRoleSet` and `TeamUnbind`,
++  never through an agent's call.
+ - `team_status` and `team_role` read the team the caller's board writer holds. The caller's own role is matched on its whole identity
+   (node, agent id and the run of its first start in the node's ledger), so an agent that reuses an id has no role; an agent whose node
+   cannot show its first run (`identity_known: false`) has none either. `bound` says whether the role is bound to the agent's current run.
+diff --git a/docs/specs/protocol.md b/docs/specs/protocol.md
+index 66727dd7a..c7e3d9f2b 100644
+--- a/docs/specs/protocol.md
++++ b/docs/specs/protocol.md
+@@ -3041,3 +3041,10 @@ board field until the writer supports it.
+ link in `BoardCall.arguments_json` on a shared board. The local MCP broker uses the same argument. Send it only once that writer
+ advertises `team.v1`. The writer validates the link and uses the reviewed task's holder history for eligibility. The window learns
+ the link on its next snapshot.
++
++t-3069 adds two tool values to `BoardCall`, no new message or field: `team_status` and `team_role` (empty arguments) for a shared
++project, which the hub's board answers from the team it writes. A node sends them, and `task_create`'s `reviews`, only on a link
++whose hub agreed `team.v1` and answered a `team_status`: a hub released with `team.v1` before them (0.3.56) refuses the tool as unknown
++(`protocol.invalid_message`), and the node then sends neither on that link until its next Welcome. The caller's identity is the link certificate's node, `from_agent` and that node's `AgentStarted.first_run_id`
++for the agent in the same project; the call carries none. A project that is not shared answers `BoardResult.shared` false, as any
++board tool does. Neither tool changes the team.
+diff --git a/scripts/e2e-team.mjs b/scripts/e2e-team.mjs
+index 393c30961..78dd90489 100644
+--- a/scripts/e2e-team.mjs
++++ b/scripts/e2e-team.mjs
+@@ -433,6 +433,24 @@ try {
+   const sharedPid = await sharedButton.getAttribute('data-project-id');
+   const sharedCli = team('role', sharedPid, `far/${farAgent}`, 'developer');
+   check(sharedCli.ok, `agora team role on a project of two machines gives the role (${flat(sharedCli.out)})`);
++  // t-3069: the hub writes this team, so its agents get the team tools from the hub's board, their role matched on who their machine
++  // said they are; a review task there keeps the agent that held the reviewed task off it.
++  const mf = await mesh(far.home, farAgent);
++  clients.push(mf);
++  const farTools = await mf.tools();
++  const farNames = farTools.map((t) => t.name);
++  const farReviews = farTools.find((t) => t.name === 'task_create')?.inputSchema?.properties?.reviews;
++  check(farNames.includes('team_status') && farNames.includes('team_role') && !!farReviews, `an agent of a project of two machines is offered team_status, team_role and reviews (${farNames.filter((n) => n.startsWith('team')).join(',')}) [t-3069]`);
++  const farRole = await mf.tool('team_role');
++  check(farRole?.role === 'developer' && farRole?.identity_known === true, `its team_role is the role the hub's team gives it (${JSON.stringify(farRole).slice(0, 120)}) [t-3069]`);
++  const farStatus = await mf.tool('team_status');
++  check(farStatus?.you?.role === 'developer' && (farStatus?.members ?? []).some((m) => m.node === 'far' && m.agent === farAgent), `its team_status shows the hub's team (${JSON.stringify(farStatus).slice(0, 160)}) [t-3069]`);
++  const sharedWork = await mf.tool('task_create', { title: 'shared work' });
++  const sharedClaim = sharedWork?.task_id && await mf.tool('task_claim', { task_id: sharedWork.task_id });
++  const sharedReview = sharedWork?.task_id && await mf.tool('task_create', { title: 'review shared work', reviews: sharedWork.task_id });
++  check(!!sharedReview?.task_id && !sharedClaim?.error, `the hub's board takes a review link (${JSON.stringify(sharedReview).slice(0, 120)}) [t-3069]`);
++  const selfReview = sharedReview?.task_id && await mf.tool('task_claim', { task_id: sharedReview.task_id });
++  check(refusal(selfReview) === 'task.reviewer_is_author', `the agent that held the task may not claim its review there (${JSON.stringify(selfReview).slice(0, 120)}) [t-3069]`);
+   await sharedButton.click();
+   const tabs = await page.locator('[data-project-tab]').evaluateAll((t) => t.map((x) => x.dataset.projectTab));
+   if (tabs.includes('team')) {
