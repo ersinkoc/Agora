@@ -401,8 +401,9 @@ pub(super) fn board_reply_with_team(
         }
         Ok(Err(error)) if team_tool => {
             // A hub that does not answer the team tools refuses the call itself: none are listed on this link from now on.
-            // Only from ON: a late answer of an older link must not turn the tools off on the link that followed it.
-            if error.code() == "protocol.invalid_message" {
+            // Only from ON: a late answer of an older link must not turn the tools off on the link that followed it. Only a refusal
+            // of the tool says so (t-3168): one of the call's arguments is the agent's to correct, and the tools stay.
+            if refuses_the_tool(&error) {
                 let _ = team_hub.compare_exchange(
                     HUB_TEAM_ON,
                     HUB_TEAM_LACKS,
@@ -419,6 +420,23 @@ pub(super) fn board_reply_with_team(
         }
         Err(_) => (subtask || give_back || team_tool || matches!(known, Some((true, _))))
             .then(unavailable),
+    }
+}
+
+/// Whether `error` says the hub does not know the tool called: its board's `protocol.invalid_message` naming `tool` (every hub since
+/// the shared board, ADR-0039) or no field, or an answer of another kind on the link.
+fn refuses_the_tool(error: &BoardError) -> bool {
+    use agora_protocol::{ErrorCode, ParamValue};
+    match error {
+        BoardError::Link(code) => *code == "protocol.invalid_message",
+        BoardError::Hub(e) => {
+            e.code == ErrorCode::ProtocolInvalidMessage
+                && match e.params.get("field") {
+                    None => true,
+                    Some(ParamValue::Str(field)) => field == "tool",
+                    Some(_) => false,
+                }
+        }
     }
 }
 

@@ -225,7 +225,7 @@ fn a_refusal_for_a_project_not_known_to_be_shared_leaves_it_to_the_node() {
     );
 }
 
-/// A team tool of a shared project: the hub's refusal passes as for any board tool, but `protocol.invalid_message` still means a hub
+/// A team tool of a shared project: the hub's refusal passes as for any board tool, but a refusal of the tool itself still means a hub
 /// that does not answer the team tools (they are no longer listed on this link) and is told as the board being unavailable.
 #[test]
 fn a_team_tools_refusal_passes_except_the_one_that_marks_an_older_hub() {
@@ -252,6 +252,50 @@ fn a_team_tools_refusal_passes_except_the_one_that_marks_an_older_hub() {
         Some(unavailable())
     );
     assert_eq!(rig.team.load(Ordering::Acquire), HUB_TEAM_LACKS);
+    // t-3168: an older hub is told by its refusal of the tool (or one naming no field), or by an answer of another kind on the link.
+    for marks in [
+        hub(Error::new(ErrorCode::ProtocolInvalidMessage)),
+        Err(BoardError::Link("protocol.invalid_message")),
+    ] {
+        rig.team.store(HUB_TEAM_ON, Ordering::Release);
+        assert_eq!(
+            rig.told(agora_mesh::mcp::TEAM_STATUS_TOOL, json!({}), marks.clone()),
+            Some(unavailable()),
+            "{marks:?}"
+        );
+        assert_eq!(
+            rig.team.load(Ordering::Acquire),
+            HUB_TEAM_LACKS,
+            "{marks:?}"
+        );
+    }
+}
+
+/// t-3168 (agora-ac's nit on t-3146): the hub's refusal of a team tool's arguments is the agent's to correct; the team tools stay on
+/// this link, and a field the node wrote itself is the board being unavailable, as for any board tool.
+#[test]
+fn a_team_tools_argument_refusal_keeps_the_team_tools() {
+    let rig = Rig::new(true);
+    for field in ["arguments_json", "arguments"] {
+        assert_eq!(
+            rig.told(
+                agora_mesh::mcp::TEAM_ROLE_TOOL,
+                json!({}),
+                hub(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field))
+            ),
+            Some(json!({"code": "protocol.invalid_message", "params": {"field": field}}))
+        );
+        assert_eq!(rig.team.load(Ordering::Acquire), HUB_TEAM_ON, "{field}");
+    }
+    assert_eq!(
+        rig.told(
+            agora_mesh::mcp::TEAM_ROLE_TOOL,
+            json!({}),
+            hub(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", "from_agent"))
+        ),
+        Some(unavailable())
+    );
+    assert_eq!(rig.team.load(Ordering::Acquire), HUB_TEAM_ON);
 }
 
 /// The uplink's reading of the hub's error keeps its code (one the node does not know too) and both kinds of parameter.
