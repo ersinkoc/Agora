@@ -1210,6 +1210,11 @@ fn fit_local_boards(
                 anchor: row.anchor.clone(),
                 local_board_node_id: writer.clone(),
                 fields: row.fields.clone(),
+                // ADR-0156 slice 3 (t-3205 S9): the holder's checkpoint and the last transfer go where the row goes. A scoped window
+                // holds this board only with the project on the board's machine, where the claimer is visible (S3's rule for the row's
+                // events), so nothing is blanked here.
+                checkpoint: row.checkpoint.clone(),
+                last_transfer: row.last_transfer.clone(),
                 ..Default::default()
             };
             let size = element_size(8, task.encoded_len());
@@ -2121,6 +2126,90 @@ mod local_board_snapshot_tests {
             [v1::Event { producer_id, body: Some(Body::TaskChanged(row)), .. }]
             if producer_id == crate::ca::RESERVED_HUB_ID && row.task_id == legacy.tasks[1].task_id
         ));
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S9): a node board's card in a window's snapshot keeps its holder's checkpoint and its last transfer,
+    /// inline and in the overflow, for the owner and for a window granted the project on that machine; a window granted the project
+    /// elsewhere gets neither the card nor its checkpoint.
+    #[test]
+    fn a_node_boards_card_keeps_its_checkpoint_and_transfer_in_the_snapshot() {
+        let mut view = View::default();
+        view.checkouts
+            .insert("a".into(), ("a".into(), "p".into(), "/project".into()));
+        view.checkouts
+            .insert("b".into(), ("b".into(), "p".into(), "/other".into()));
+        let checkpoint = v1::TaskCheckpoint {
+            summary: "parser done".into(),
+            commits: vec!["a".repeat(40)],
+            branch: "work".into(),
+            claim_revision: 3,
+            holder_agent_id: "a/x".into(),
+            ..Default::default()
+        };
+        let transfer = v1::TaskTransferRecord {
+            by: "owner".into(),
+            from_agent_id: "a/w".into(),
+            to_agent_id: "a/x".into(),
+            at_ms: 7,
+            claim_revision: 2,
+            ..Default::default()
+        };
+        view.apply(&v1::Event {
+            producer_id: "a".into(),
+            seq: 1,
+            body: Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 1,
+                task: Some(Task::Upsert(v1::LocalTaskBoardRow {
+                    task_id: "t-1".into(),
+                    title: "Parser".into(),
+                    claimed_by_agent_id: "a/x".into(),
+                    checkpoint: Some(checkpoint.clone()),
+                    last_transfer: Some(transfer.clone()),
+                    ..Default::default()
+                })),
+                ..Default::default()
+            })),
+            ..Default::default()
+        });
+        let card = |snapshot: &v1::Snapshot| {
+            snapshot
+                .tasks
+                .iter()
+                .find(|t| t.local_board_node_id == "a" && t.task_id == "t-1")
+                .cloned()
+        };
+        let room = || usize::MAX;
+        let owner = card(&snapshot_of(&view, 9)).unwrap();
+        assert_eq!(owner.checkpoint.as_ref(), Some(&checkpoint));
+        assert_eq!(owner.last_transfer.as_ref(), Some(&transfer));
+
+        let granted =
+            crate::scope::Scope::from_view(["a/p".into()].into(), &view).filter_view(&view);
+        let mut snapshot = v1::Snapshot::default();
+        let mut overflow = Vec::new();
+        fit_local_boards(&granted, 9, &mut room(), &mut snapshot, &mut overflow);
+        let inline = card(&snapshot).unwrap();
+        assert_eq!(
+            (inline.checkpoint, inline.last_transfer),
+            (Some(checkpoint.clone()), Some(transfer.clone()))
+        );
+        // A card too big for the frame follows as the board's own row, whole.
+        let mut snapshot = v1::Snapshot::default();
+        overflow.clear();
+        fit_local_boards(&granted, 9, &mut 0, &mut snapshot, &mut overflow);
+        assert!(overflow.iter().any(|e| matches!(
+            e.body.as_ref(),
+            Some(Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged { task: Some(Task::Upsert(row)), .. }))
+            if row.checkpoint.as_ref() == Some(&checkpoint) && row.last_transfer.as_ref() == Some(&transfer)
+        )));
+
+        let elsewhere =
+            crate::scope::Scope::from_view(["b/p".into()].into(), &view).filter_view(&view);
+        let mut snapshot = v1::Snapshot::default();
+        overflow.clear();
+        fit_local_boards(&elsewhere, 9, &mut room(), &mut snapshot, &mut overflow);
+        assert!(card(&snapshot).is_none() && overflow.is_empty());
     }
 
     /// t-2887: a kept legacy refresh goes only to a window that has not read past it and is like the window it was built for.

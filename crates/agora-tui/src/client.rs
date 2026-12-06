@@ -456,6 +456,9 @@ impl Seen {
                         parent_task_id: row.parent_task_id.clone(),
                         anchor: row.anchor.clone(),
                         fields: row.fields.clone(),
+                        // ADR-0156 slice 3 (t-3205 S9): `agora task checkpoint` and the board read them from here.
+                        checkpoint: row.checkpoint.clone(),
+                        last_transfer: row.last_transfer.clone(),
                         ..Default::default()
                     },
                 );
@@ -3874,7 +3877,7 @@ mod same_process_tests {
     fn local_task_overflow_keeps_the_writer_and_the_shared_card() {
         use agora_protocol::v1::{
             local_task_board_changed::Task, LocalTaskBoardChanged, LocalTaskBoardRow,
-            LocalTaskBoardState, TaskSnapshot,
+            LocalTaskBoardState, TaskCheckpoint, TaskSnapshot, TaskTransferRecord,
         };
         let mut seen = Seen::default();
         seen.snapshot_at(7);
@@ -3895,6 +3898,17 @@ mod same_process_tests {
                                 fields: None,
                                 task_id: "t-1".into(),
                                 title: writer.into(),
+                                // ADR-0156 slice 3 (t-3205 S9): kept with the card.
+                                checkpoint: (writer == "alpha").then(|| TaskCheckpoint {
+                                    summary: "parser done".into(),
+                                    claim_revision: 3,
+                                    ..Default::default()
+                                }),
+                                last_transfer: (writer == "alpha").then(|| TaskTransferRecord {
+                                    by: "owner".into(),
+                                    claim_revision: 2,
+                                    ..Default::default()
+                                }),
                                 ..Default::default()
                             })),
                         })),
@@ -3925,6 +3939,19 @@ mod same_process_tests {
                 .collect::<Vec<_>>(),
             [("", "shared"), ("alpha", "alpha"), ("beta", "beta")]
         );
+        let alpha = &merged.tasks[1];
+        assert_eq!(
+            alpha
+                .checkpoint
+                .as_ref()
+                .map(|c| (c.summary.as_str(), c.claim_revision)),
+            Some(("parser done", 3))
+        );
+        assert_eq!(
+            alpha.last_transfer.as_ref().map(|t| t.claim_revision),
+            Some(2)
+        );
+        assert!(merged.tasks[2].checkpoint.is_none() && merged.tasks[2].last_transfer.is_none());
         seen.snapshot_at(8);
         assert!(seen.local_task_overflow.is_empty() && seen.local_board_overflow.is_empty());
     }
