@@ -39,7 +39,10 @@ try {
     try { made.push(run(['agent', 'prompt', keeper, `mcp task_create ${JSON.stringify({ title })}`, '--wait', '--timeout', '20'])); } catch { /* the wall shows what was made */ }
   }
   await sleep(1500);
-  const taskIds = made.join('\n').match(/t-\d+/g) ?? [];
+  // `agent prompt --wait` prints only "Sent the prompt to agent agent-N", never the tool's answer (t-2949: reading `t-\d+` from it
+  // found the `t-N` inside `agent-N`, so no task was ever claimed). The fixture's board is new, and it numbers its tasks t-1, t-2, …
+  // in the order they were made.
+  const taskIds = made.map((_, index) => `t-${index + 1}`);
   const ask = (text) => { try { run(['agent', 'prompt', keeper, text, '--wait', '--timeout', '20']); } catch { /* the wall shows what was done */ } };
   for (const id of taskIds.slice(0, 3)) ask(`mcp task_claim ${JSON.stringify({ task_id: id })}`);
   if (taskIds[0]) ask(`mcp task_complete ${JSON.stringify({ task_id: taskIds[0], summary: 'done' })}`);

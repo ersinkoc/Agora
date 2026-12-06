@@ -1,21 +1,28 @@
 import type { AgentTileModel, UiState } from '../model';
-import type { ApprovalModel, BoardModel, BoardTaskModel } from '../net/view';
+import type { ApprovalModel, BoardModel, BoardTaskModel, MessageModel } from '../net/view';
 
 // "Just now" (t-2535): the map says what changed from the rows the window already has. A state carries the time it began (`since`),
-// a claimed task the time it was taken (`claimAt`/`pickedUp`), and a pending request the time this window first saw it. Nothing new
-// crosses the protocol: the Office diffs the view it holds and keeps a short, newest-first feed.
-export type OfficeChangeKind = 'state' | 'task' | 'approval';
+// a claimed task the time it was taken (`claimAt`/`pickedUp`), and a pending request the time its agent began to need you (t-2949: a
+// request already pending when the window opens is not new, so it never takes the window's opening time). Nothing new crosses the
+// protocol: the Office diffs the view it holds and keeps a short, newest-first feed. Campus adds the messages, dated by themselves.
+export type OfficeChangeKind = 'state' | 'task' | 'approval' | 'message';
 
 export interface OfficeChange {
   key: string;
   kind: OfficeChangeKind;
   atMs: number;
+  /** t-2949: no time is known (a pending request whose agent's state carries none): listed without one, never as "just now". */
+  undated?: boolean;
   agentId?: string;
   state?: UiState;
   taskId?: string;
   title?: string;
   status?: BoardTaskModel['status'];
   action?: string;
+  /** A message: who wrote it, to whom, and its first line (untrusted text, shown through `visible`). */
+  from?: string;
+  to?: string;
+  text?: string;
 }
 
 interface AgentEntry { state: UiState; since?: number }
@@ -50,8 +57,26 @@ export function officeSnapshot(
   return { agents, tasks, approvals: pending };
 }
 
-const newest = (changes: readonly OfficeChange[], limit: number): OfficeChange[] =>
-  [...changes].sort((a, b) => b.atMs - a.atMs).slice(0, Math.max(0, limit));
+/** t-2949: one row per agent for its state (the newest), and none for a needs-you state its pending request already says. */
+function fold(changes: readonly OfficeChange[]): OfficeChange[] {
+  const asking = new Set(changes.flatMap((change) => change.kind === 'approval' && change.agentId ? [change.agentId] : []));
+  const seen = new Set<string>();
+  return [...changes].sort((a, b) => b.atMs - a.atMs).filter((change) => {
+    if (change.kind !== 'state' || !change.agentId) return true;
+    if (change.state === 'needs-you' && asking.has(change.agentId)) return false;
+    if (seen.has(change.agentId)) return false;
+    seen.add(change.agentId);
+    return true;
+  });
+}
+
+const newest = (changes: readonly OfficeChange[], limit: number): OfficeChange[] => fold(changes).slice(0, Math.max(0, limit));
+
+/** When a request's agent began to need you, if the snapshot knows it. */
+function askedAt(snapshot: OfficeSnapshot, agentId: string): number | undefined {
+  const agent = snapshot.agents.get(agentId);
+  return agent?.state === 'needs-you' && agent.since ? agent.since : undefined;
+}
 
 /** The first feed a window shows: what it can date from the rows themselves (old states and claims fall outside the window). */
 export function seedChanges(snapshot: OfficeSnapshot, now: number, windowMs = CHANGE_WINDOW_MS, limit = CHANGE_FEED_LIMIT): OfficeChange[] {
@@ -68,7 +93,9 @@ export function seedChanges(snapshot: OfficeSnapshot, now: number, windowMs = CH
     }
   }
   for (const [id, approval] of snapshot.approvals) {
-    out.push({ key: `approval:${id}`, kind: 'approval', atMs: now, agentId: approval.agentId, action: approval.action });
+    const at = askedAt(snapshot, approval.agentId);
+    const atMs = at !== undefined && at <= now ? at : 0;
+    out.push({ key: `approval:${id}`, kind: 'approval', atMs, ...(atMs ? {} : { undated: true }), agentId: approval.agentId, action: approval.action });
   }
   return newest(out, limit);
 }
@@ -91,10 +118,25 @@ export function diffChanges(previous: OfficeSnapshot, next: OfficeSnapshot, atMs
   }
   for (const [id, approval] of next.approvals) {
     if (!previous.approvals.has(id)) {
-      out.push({ key: `approval:${id}`, kind: 'approval', atMs, agentId: approval.agentId, action: approval.action });
+      out.push({ key: `approval:${id}`, kind: 'approval', atMs: Math.min(askedAt(next, approval.agentId) ?? atMs, atMs), agentId: approval.agentId,
+        action: approval.action });
     }
   }
   return out;
+}
+
+/** The messages of the last `windowMs` as feed rows, dated by the message itself, so a reload keeps them (Campus, t-2949). */
+export function messageChanges(messages: readonly MessageModel[], now: number, windowMs = CHANGE_WINDOW_MS): OfficeChange[] {
+  return messages.filter((message) => message.atMs > 0 && now - message.atMs >= 0 && now - message.atMs <= windowMs).map((message) => ({
+    key: `message:${message.atMs}:${message.fromId ?? message.from}:${message.toId ?? message.to}`,
+    kind: 'message' as const, atMs: message.atMs, agentId: message.fromId,
+    from: message.from, to: message.to, text: message.body.split('\n', 1)[0] ?? '',
+  }));
+}
+
+/** Campus's feed: the changes and the recent messages, folded, newest first. */
+export function campusChanges(changes: readonly OfficeChange[], messages: readonly MessageModel[], now: number, limit = CHANGE_FEED_LIMIT): OfficeChange[] {
+  return newest([...changes, ...messageChanges(messages, now)], limit);
 }
 
 /** Keep one entry per change, newest first, bounded. */

@@ -3211,6 +3211,8 @@ office-open-agent = Open agent
 office-board = Project board
 office-recent = Recent messages
 office-just-now = Just now
+# t-2949: how long ago a change was, under a minute (never "0 sec").
+office-changed-now = just now
 office-last-change = Last change
 office-task-open = Backlog
 office-task-claimed = In progress

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
-import type { ApprovalModel, BoardModel } from '../net/view';
-import { CHANGE_WINDOW_MS, diffChanges, mergeChanges, officeSnapshot, seedChanges } from './changes';
+import type { ApprovalModel, BoardModel, MessageModel } from '../net/view';
+import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, messageChanges, officeSnapshot, seedChanges } from './changes';
 
 const agent = (id: string, state: AgentTileModel['state'], since: number): AgentTileModel =>
   ({ id, name: id, machine: 'm', workspace: '/w', state, accent: '', preview: '', since });
@@ -44,5 +44,46 @@ describe('the Office change feed', () => {
     const three = { key: 'approval:m/ok', kind: 'approval' as const, atMs: 3, agentId: 'm/a' };
     expect(mergeChanges([one, two], [two, three], 2).map((change) => change.key)).toEqual(['approval:m/ok', 'task:p/t:done:2']);
     expect(mergeChanges([one], [one], 5)).toEqual([one]);
+  });
+
+  // t-2949: the round-2 audit saw every pending request as "Needs you · 0 sec" right after the window opened.
+  it('dates a pending request by when its agent began to need you, never by when the window opened', () => {
+    const now = 1_000_000;
+    const asked = now - 5 * 60_000;
+    const seeded = seedChanges(officeSnapshot([agent('m/a', 'needs-you', asked), agent('m/b', 'working', now - 1_000)], [],
+      [approval('m/ok', 'm/a'), approval('m/odd', 'm/b')]), now);
+    const ask = seeded.find((change) => change.key === 'approval:m/ok');
+    expect(ask?.atMs).toBe(asked);
+    expect(ask?.undated).toBeUndefined();
+    const odd = seeded.find((change) => change.key === 'approval:m/odd');
+    expect(odd?.undated).toBe(true);
+    expect(odd?.atMs).toBe(0);
+    expect(seeded.some((change) => change.atMs === now)).toBe(false);
+    // A request that arrives while the window is open is dated by its agent's state too, never later than when it was seen.
+    const before = officeSnapshot([agent('m/a', 'working', 1)], [], []);
+    const after = officeSnapshot([agent('m/a', 'needs-you', asked)], [], [approval('m/ok', 'm/a')]);
+    expect(diffChanges(before, after, now).find((change) => change.kind === 'approval')?.atMs).toBe(asked);
+  });
+
+  it('keeps one state row per agent, and none for a needs-you state its request already says', () => {
+    const flips = [
+      { key: 'state:m/a:working:1', kind: 'state' as const, atMs: 1, agentId: 'm/a', state: 'working' as const },
+      { key: 'state:m/a:idle:2', kind: 'state' as const, atMs: 2, agentId: 'm/a', state: 'idle' as const },
+      { key: 'state:m/b:needs-you:3', kind: 'state' as const, atMs: 3, agentId: 'm/b', state: 'needs-you' as const },
+      { key: 'approval:m/ok', kind: 'approval' as const, atMs: 3, agentId: 'm/b' },
+      { key: 'task:p/t:claimed:4', kind: 'task' as const, atMs: 4, agentId: 'm/a', taskId: 'p/t', status: 'claimed' as const },
+    ];
+    expect(mergeChanges([], flips).map((change) => change.key)).toEqual(['task:p/t:claimed:4', 'approval:m/ok', 'state:m/a:idle:2']);
+  });
+
+  it('lists the recent messages on campus, dated by themselves, beside the changes', () => {
+    const now = 1_000_000;
+    const message = (atMs: number, body: string): MessageModel =>
+      ({ from: 'alpha', to: 'beta', body, atMs, crossMachine: false, fromId: 'm/a', toId: 'm/b' });
+    const rows = messageChanges([message(now - 120_000, 'first line\nsecond'), message(now - CHANGE_WINDOW_MS - 1, 'old')], now);
+    expect(rows).toEqual([{ key: `message:${now - 120_000}:m/a:m/b`, kind: 'message', atMs: now - 120_000, agentId: 'm/a',
+      from: 'alpha', to: 'beta', text: 'first line' }]);
+    const state = { key: 'state:m/c:idle:5', kind: 'state' as const, atMs: now - 60_000, agentId: 'm/c', state: 'idle' as const };
+    expect(campusChanges([state], [message(now - 120_000, 'hi')], now).map((change) => change.kind)).toEqual(['state', 'message']);
   });
 });

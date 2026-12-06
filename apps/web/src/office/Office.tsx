@@ -10,7 +10,8 @@ import { boardKey as projectBoardKey, messageFor } from '../net/view';
 import { agoShort } from '../net/time';
 import { agentDoing, buildingCounts, buildingProjects, needsYouTarget, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
-import { CHANGE_WINDOW_MS, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { CHANGE_WINDOW_MS, campusChanges, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { changeAgo } from './ChangeList';
 import { officePlaces } from './directory';
 import { PlaceSearch } from './PlaceSearch';
 import { Traffic } from './Traffic';
@@ -202,6 +203,8 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
     }
     return byMachine;
   }, [changes, agents]);
+  // Campus also lists the messages, dated by themselves, so a reload keeps them (t-2949).
+  const campusFeed = useMemo(() => campusChanges(changes, messages, now), [changes, messages, now]);
   // Desk labels: needs you first, then working, then the rest; the Labels control and the cap keep a full floor readable.
   const labelAgents = floor ? floor.agents.slice(0, DESK_LIMIT).filter((entry) => !recalling.some((cue) => cue.id === entry.id)) : [];
   const labelPlan = floor && !agent ? officeLabels(labelAgents, labelMode) : undefined;
@@ -279,7 +282,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
 
   // A floor's desk labels say how long each agent has been in its state, and an offline building when it was last seen: read the clock
   // again twice a minute while one is shown.
-  const ticking = !!picked?.floor || buildings.some((entry) => !entry.online && !!entry.lastSeenMs) || changes.length > 0;
+  const ticking = !!picked?.floor || buildings.some((entry) => !entry.online && !!entry.lastSeenMs) || changes.length > 0 || messages.length > 0;
   useEffect(() => {
     if (!ticking) return;
     setNow(Date.now());
@@ -379,7 +382,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
                           {chips.more > 0 && <span className="office-project-chip office-project-more">{`+${chips.more}`}</span>}
                         </span>}
                         {changed !== undefined && now - changed < CHANGE_WINDOW_MS && <small className="office-tag-note office-change-note"
-                          title={t('office-last-change')}>{t('office-last-change')} · {agoShort(changed, now)}</small>}
+                          title={t('office-last-change')}>{t('office-last-change')} · {changeAgo(changed, now)}</small>}
                       </span>
                       {entry.online ? <Tally counts={counts} />
                         : <small className="office-tag-note">{t('office-offline-agents', { count: counts.total })}{seen && <> · {seen}</>}</small>}
@@ -526,7 +529,7 @@ export default function Office({ state, onOpen, loadHistory, onBoardNavigate }: 
             onInvestigated={followInvestigation} onBoard={openProjectBoard}
             onProject={(id) => { setRepository(undefined); setInvestigation(undefined); setProjectId(id); }} />
           : pane === 'campus' ? <CampusOverview overview={overview} projects={projects} project={project}
-            route={route} changes={changes} names={names} locations={changeLocations} now={now} onProject={(id) => {
+            route={route} changes={campusFeed} names={names} locations={changeLocations} now={now} onProject={(id) => {
               setProjectId(id);
               setRouteKey(undefined);
             }} onVisit={visit} onRoute={unavailable ? undefined : showRoute} onBoard={openProjectBoard} />

@@ -3103,6 +3103,8 @@ office-open-agent = Ajanı aç
 office-board = Proje panosu
 office-recent = Son mesajlar
 office-just-now = Az önce
+# t-2949: how long ago a change was, under a minute (never "0 sec").
+office-changed-now = az önce
 office-last-change = Son değişiklik
 office-task-open = Yapılacak
 office-task-claimed = Devam ediyor
