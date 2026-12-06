@@ -1177,6 +1177,8 @@ fn tool_error(text: &str) -> Option<agora_protocol::Error> {
 #[allow(clippy::unwrap_used)]
 mod bound_dispatch_tests;
 #[cfg(test)]
+mod checkpoint_tools_tests;
+#[cfg(test)]
 mod hub_refusal_tests;
 #[cfg(test)]
 mod team_tools_tests;

@@ -107,6 +107,8 @@ pub struct McpConnection {
     team: bool,
     /// ADR-0155 slice 2: the node offers `task_give` (the caller is the leader a grant in force names, on a board this node writes).
     leader_give: bool,
+    /// ADR-0156 slice 3 (t-3205): the node offers `task_checkpoint` (the caller's project is on a board this node writes).
+    checkpoint: bool,
     /// ADR-0156 slice 2: the node offers `quota_status` and `task_route_advice` (its hub agreed `usage.quota_view.v1`); the node
     /// answers them by asking the hub.
     quota: bool,
@@ -1095,6 +1097,29 @@ pub fn task_give_tool() -> Value {
     })
 }
 
+/// ADR-0156 slice 3 (t-3205): the agent holding a task records where its work stands, so the owner (or the leader, under the owner's
+/// grant) can hand the task on from there. Not one of [`BOARD_TOOLS`]: the node fills the call on a board it writes (it stamps the
+/// holder and the claim revision), and nothing else answers it.
+pub const TASK_CHECKPOINT_TOOL: &str = "task_checkpoint";
+
+/// The `task_checkpoint` tool as `tools/list` names it.
+pub fn task_checkpoint_tool() -> Value {
+    json!({
+        "name": TASK_CHECKPOINT_TOOL,
+        "description": "Record where your work on a task you hold stands: the commits and branch it is in, the paths it touches, and a short summary. Commit and push first: only what another checkout can fetch can be handed on. If the task is handed to another agent, it starts from this record. A new record replaces the last one.",
+        "inputSchema": schema(
+            &[
+                ("task_id", string("The task you hold")),
+                ("summary", string("Where the work stands and what is left, at most 2048 bytes")),
+                ("commits", strings("Full commit ids (40 or 64 hex) holding the work, at most 16")),
+                ("branch", string("The branch holding the work, if any")),
+                ("paths", strings("Project-relative paths the work touches, at most 64")),
+            ],
+            &["task_id", "summary"],
+        ),
+    })
+}
+
 /// ADR-0143: only the hub can join an investigation report to a GitHub draft.
 pub const GITHUB_REPORT_TOOL: &str = "task_report_github";
 
@@ -1162,6 +1187,7 @@ fn board_call(
         take_next: false,
         team,
         leader_give: false,
+        checkpoint: false,
         identity,
         quota: false,
     };
@@ -1196,6 +1222,7 @@ impl McpConnection {
             take_next: false,
             team: false,
             leader_give: false,
+            checkpoint: false,
             identity: None,
             quota: false,
         }
@@ -1210,6 +1237,11 @@ impl McpConnection {
     /// ADR-0155 slice 2: whether `task_give` is listed. The node sets it before each line and answers the tool itself.
     pub fn set_leader_give(&mut self, on: bool) {
         self.leader_give = on;
+    }
+
+    /// ADR-0156 slice 3 (t-3205): whether `task_checkpoint` is listed. The node sets it before each line and answers the tool itself.
+    pub fn set_checkpoint(&mut self, on: bool) {
+        self.checkpoint = on;
     }
 
     /// ADR-0156 slice 2: whether `quota_status` and `task_route_advice` are listed. The node sets it before each line and answers
@@ -1336,6 +1368,9 @@ impl McpConnection {
                 }
                 if self.leader_give {
                     list.push(task_give_tool());
+                }
+                if self.checkpoint {
+                    list.push(task_checkpoint_tool());
                 }
                 if self.spawn {
                     list.extend(spawn_tools());

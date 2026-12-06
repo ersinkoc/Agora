@@ -941,6 +941,38 @@ mod tests {
         )
     }
 
+    /// ADR-0156 slice 3 (t-3205 S3, agora-ac's condition): a node board's row carrying its holder's checkpoint goes only to a window that
+    /// holds the project on the board's machine, where the holder (the row's claimer, an agent of that machine in that project) is
+    /// visible; it reaches no other window, so the checkpoint never names a holder where the claimer would be hidden.
+    #[test]
+    fn a_node_boards_checkpoint_goes_only_where_its_row_goes() {
+        let row = ev(
+            "laptop",
+            Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 2,
+                state: 0,
+                task: Some(v1::local_task_board_changed::Task::Upsert(
+                    v1::LocalTaskBoardRow {
+                        task_id: "t-1".into(),
+                        claimed_by_agent_id: "laptop/a".into(),
+                        checkpoint: Some(v1::TaskCheckpoint {
+                            holder_agent_id: "laptop/a".into(),
+                            summary: "parser done".into(),
+                            claim_revision: 1,
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    },
+                )),
+            }),
+        );
+        assert!(scope(&["laptop/p"]).admit(&row));
+        for other in [&["desk/p"][..], &["laptop/q"][..], &[][..]] {
+            assert!(!scope(other).admit(&row), "{other:?}");
+        }
+    }
+
     /// ADR-0049 Amendment B addendum (t-945): a hub task row, as the hub's `TaskChanged` makes it.
     fn hub_task(id: &str, owner: &str) -> Event {
         ev(

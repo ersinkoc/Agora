@@ -714,6 +714,18 @@ pub(super) fn route(
     ) {
         return Step::Reply(msg);
     }
+    // ADR-0156 slice 3 (t-3205 S3): `task_checkpoint` on a project whose tasks this node's own board writes (not shared). The hub's
+    // board takes it from S8.
+    let checkpoint_project = project
+        .as_deref()
+        .filter(|p| local_durable && !shared(p) && on_board(p));
+    s.conn.set_checkpoint(checkpoint_project.is_some());
+    // On a shared project the call is answered as not taken yet; on any other it is not a tool here.
+    if checkpoint_project.is_some() || project.as_deref().is_some_and(shared) {
+        if let Some(msg) = checkpoint_reply(&s.conn, text, mesh, links, checkpoint_project) {
+            return Step::Reply(msg);
+        }
+    }
     s.conn
         .set_subtasks(local_review || links.subtasks_offered());
     // ADR-0155: a project on the node's board for its team keeps the pickup a one-machine project has (listed, answered `not_shared`

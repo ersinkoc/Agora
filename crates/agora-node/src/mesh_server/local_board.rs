@@ -14,8 +14,11 @@ use agora_protocol::v1::{
 use prost::Message;
 use serde::{Deserialize, Serialize};
 
+mod checkpoints;
 mod promotion;
 pub(super) mod teams;
+pub(super) use checkpoints::CheckpointWrite;
+use checkpoints::StoredCheckpoint;
 use promotion::Transfer;
 #[cfg(test)]
 use teams::TeamWrite;
@@ -32,6 +35,9 @@ const VERSION_2: u32 = 2;
 /// ADR-0155 slice 2 (t-2128): the store's version once a team holds the leader's grant. A node that reads only [`VERSION_2`] sets the
 /// store aside instead of reading the team without the grant it carries (and a release that reads it takes it back).
 const VERSION_3: u32 = 3;
+/// ADR-0156 slice 3 (t-3205): the store's version once a card holds its holder's checkpoint. A node that reads only [`VERSION_3`] sets
+/// the store aside instead of dropping the checkpoint (and a release that reads it takes it back). It keeps grants too.
+const VERSION_4: u32 = 4;
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_TASKS: usize = 4096;
 /// ADR-0155: the team writer is on, so a card's review provenance is kept on disk and the node offers `team.v1` (t-2125 slice 2b-3b).
@@ -125,6 +131,9 @@ struct Row {
     holders: Option<StoredHolders>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     authors: Option<StoredHolders>,
+    /// ADR-0156 slice 3 (written only at [`VERSION_4`]): the holder's checkpoint, pinned to the claim (`assignment_revision`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    checkpoint: Option<StoredCheckpoint>,
 }
 
 pub(super) enum AnchorEdit {
@@ -233,8 +242,8 @@ impl Row {
                 .anchor
                 .as_ref()
                 .and_then(|bytes| TaskAnchor::decode(bytes.as_slice()).ok()),
-            // ADR-0156 slice 3 (t-3205): kept and sent from the node board's build step (S3, S5).
-            checkpoint: None,
+            checkpoint: self.checkpoint.as_ref().map(|c| c.public(writer)),
+            // ADR-0156 slice 3 (t-3205): kept from the transfer step (S5).
             last_transfer: None,
         }
     }
@@ -270,6 +279,7 @@ impl Row {
             reviews: task.reviews.map(|id| id.as_str().into()),
             holders: StoredHolders::from_holders(&task.holders),
             authors: StoredHolders::from_holders(&task.authors),
+            checkpoint: None,
         }
     }
 
@@ -456,7 +466,11 @@ impl LocalBoards {
                             && !stored.tasks.iter().any(Row::has_provenance)
                     }
                     VERSION_2 => stored.review_off.is_subset(&stored.projects),
-                    VERSION_3 => stored.review_off.is_subset(&stored.projects),
+                    VERSION_3 => {
+                        stored.review_off.is_subset(&stored.projects)
+                            && !stored.tasks.iter().any(|row| row.checkpoint.is_some())
+                    }
+                    VERSION_4 => stored.review_off.is_subset(&stored.projects),
                     _ => false,
                 };
                 if !version_ok || stored.node != node || stored.revision == 0 {
@@ -464,7 +478,7 @@ impl LocalBoards {
                 }
                 boards.teams = teams::restore(stored.teams.clone())?;
                 // A grant is kept only in a store at its version.
-                if teams::any_grant(&boards.teams) && stored.version != VERSION_3 {
+                if teams::any_grant(&boards.teams) && stored.version < VERSION_3 {
                     return Err(invalid());
                 }
                 if !boards.teams.keys().all(|p| stored.projects.contains(p)) {
@@ -472,6 +486,19 @@ impl LocalBoards {
                 }
                 // A project the owner turned Review on for since is a Review board again.
                 boards.review_off = stored.review_off.difference(configured).cloned().collect();
+                // ADR-0156 slice 3 (agora-ac F1): a checkpoint is its holder's advisory record, not board state. One this release would
+                // not have written (bounds since narrowed, a claim changed past it) is dropped, and the board opens as it would without
+                // it; the commit at the end of opening writes the store without it. The row's own checks stay strict.
+                let mut stored = stored;
+                for row in &mut stored.tasks {
+                    if row
+                        .checkpoint
+                        .as_ref()
+                        .is_some_and(|checkpoint| checkpoint.restore(row).is_err())
+                    {
+                        row.checkpoint = None;
+                    }
+                }
                 let mut tasks = Self::validated_tasks(
                     stored.next,
                     &stored.projects,
@@ -740,6 +767,8 @@ impl LocalBoards {
             }
             if same_assignment && row.state == State::Claimed {
                 row.assignment_revision = before.assignment_revision;
+                // A checkpoint stays while the claim it was written under does.
+                row.checkpoint.clone_from(&before.checkpoint);
             }
         }
         match edit {
@@ -945,7 +974,9 @@ impl LocalBoards {
     fn store_version(&self, rows: &[Row]) -> u32 {
         // With the team writer on, every write says version 2, so a version 1 store on disk only ever means one written before the
         // switch (whose cards' holders are unknown), never a board whose cards nobody held yet.
-        if teams::any_grant(&self.teams) {
+        if rows.iter().any(|row| row.checkpoint.is_some()) {
+            VERSION_4
+        } else if teams::any_grant(&self.teams) {
             VERSION_3
         } else if self.team_writer
             || !self.review_off.is_empty()
@@ -1368,7 +1399,7 @@ mod tests {
         // What an older node does with it: refuse, set it aside, and from then on write no board.
         let later = String::from_utf8(v2.clone())
             .unwrap()
-            .replace("\"version\":2", "\"version\":4");
+            .replace("\"version\":2", "\"version\":5");
         std::fs::write(&file, &later).unwrap();
         let mut m = Mesh::new(Limits::default());
         let refused = LocalBoards::open(&dir, "n", &["p".into()].into(), &mut m)

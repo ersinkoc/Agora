@@ -1113,3 +1113,100 @@ pub(super) fn leader_give_reply(
         },
     )
 }
+
+/// ADR-0156 slice 3 (t-3205 S3): the holder's `task_checkpoint` on a task of a board this node writes (`project`: the caller's, `None`
+/// when this node does not write its board). The node stamps the holder (the connection's agent) and the claim revision; the board
+/// writes it durably before it answers. `None` when the line is not a `task_checkpoint`.
+pub(super) fn checkpoint_reply(
+    conn: &McpConnection,
+    line: &str,
+    mesh: &Mutex<Mesh>,
+    links: &Links<'_>,
+    project: Option<&str>,
+) -> Option<Message> {
+    use agora_protocol::{Error, ErrorCode};
+    if !conn.initialized() {
+        return None;
+    }
+    let Ok(Message::Request { id, method, params }) = agora_protocol::jsonrpc::parse_line(line)
+    else {
+        return None;
+    };
+    if method != "tools/call"
+        || params.get("name").and_then(Value::as_str) != Some(agora_mesh::mcp::TASK_CHECKPOINT_TOOL)
+    {
+        return None;
+    }
+    let reply = |result: Value| Message::Response {
+        id: id.clone(),
+        result,
+    };
+    let refuse = |e: Error| reply(agora_mesh::mcp::protocol_error_result(&e));
+    let field = |f: &str| refuse(Error::new(ErrorCode::ProtocolInvalidMessage).with("field", f));
+    // A task on the hub's board (or a project this node does not write): its writer does not take checkpoints yet (S8).
+    let Some(project) = project else {
+        return Some(refuse(
+            Error::new(ErrorCode::ProtocolCapabilityMissing)
+                .with("capability", agora_protocol::handshake::TASK_TRANSFER_V1),
+        ));
+    };
+    let args = params.get("arguments").cloned().unwrap_or(Value::Null);
+    let Some(task) = args
+        .get("task_id")
+        .and_then(Value::as_str)
+        .filter(|w| !w.is_empty() && w.len() <= 256 && !w.chars().any(char::is_control))
+    else {
+        return Some(field("task_id"));
+    };
+    let Some(summary) = args.get("summary").and_then(Value::as_str) else {
+        return Some(field("summary"));
+    };
+    // An absent list or branch is an empty one; any other type is refused, never read as empty.
+    let list = |k: &str| -> Option<Vec<String>> {
+        match args.get(k) {
+            None | Some(Value::Null) => Some(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+            Some(_) => None,
+        }
+    };
+    let Some(commits) = list("commits") else {
+        return Some(field("commits"));
+    };
+    let Some(paths) = list("paths") else {
+        return Some(field("paths"));
+    };
+    let branch = match args.get("branch") {
+        None | Some(Value::Null) => "",
+        Some(Value::String(b)) => b.as_str(),
+        Some(_) => return Some(field("branch")),
+    };
+    let mut boards = links.local_boards.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(board) = boards.as_mut() else {
+        return Some(refuse(
+            Error::new(ErrorCode::BoardUnavailable).with("project_id", project),
+        ));
+    };
+    Some(
+        match board.write_checkpoint(
+            mesh,
+            &super::local_board::CheckpointWrite {
+                project,
+                task,
+                holder: conn.agent(),
+                summary,
+                commits: &commits,
+                branch,
+                paths: &paths,
+                now_ms: now_ms(),
+            },
+        ) {
+            Ok(revision) => reply(agora_mesh::mcp::ok_tool_result(
+                &serde_json::json!({"task_id": task, "claim_revision": revision}),
+            )),
+            Err(e) => refuse(e),
+        },
+    )
+}
