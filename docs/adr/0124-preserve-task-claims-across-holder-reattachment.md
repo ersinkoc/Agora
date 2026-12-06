@@ -66,3 +66,35 @@ start, end or interruption reconciles the board of its project where it holds a 
 `handoff_claim_survives_holder_restart_and_lazy_board_restore` (its ordinary claim is now kept), and end to end
 `crates/agora/tests/hub_dial.rs` `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence` (a real supervisor and holder: the
 pickup claim is never released, the run gets it back as `existing`, one `TaskPickedUp`).
+
+## Amendment B (Proposed 2026-12-06, t-3451): the leases of the kept run too
+
+Amendment A's last line ("Leases keep their existing contract") is lifted: a shared-board lease is kept across its holder's node
+restart by the same evidence and the same rules as a claim. When the board reconciles a node's `NodeOnline`, an agent whose exact run
+the node listed in `NodeOnline.retained_agent_runs`, and whose previous record in that project was running, keeps its leases with
+their board ids, paths and ends while it waits to be announced again; another agent asking for such a path is refused `lease.held`
+as before. The lease goes back as any lease does: when the kept run ends or is interrupted, when another run takes its local ID, when
+the run is not announced again before the take-up is over, when its agent or machine is forgotten, and at its TTL if no renewal
+comes. Missing or ambiguous evidence, and a node that predates the field, end the leases at `NodeOnline` as now. A board loaded after
+a hub restart applies the same rule from the stored node event (ADR-0040 decision 3 unchanged). No message changes.
+
+The node side needs nothing new: the renewal table (`mesh-tools.md`, "Lease renewal") already brings the run's grants back with the
+board id it had, so its next renewal and the agent's `lease_release` reach the lease the board kept.
+
+Why: the terminal holder keeps the very process that holds the lease and is still editing those paths. Today the hub reads every
+`NodeOnline` as the end of all that node's agents and gives their leases back, and the node renews them only at half their TTL, so for
+up to half the TTL another machine's agent can take a path the kept agent is editing (it is then refused at the renewal and loses
+the lease for good), and the agent's own release answers `lease.not_found`. Every node update (`agora down` and start again, or the
+supervisor's update restart) did this to every running agent's leases (0.3.57). The spec already promises the taken-up agent its
+leases back; this makes the hub keep that promise without a gap.
+
+Evidence: `scripts/e2e-lease-restart.mjs` (a hub, a supervised node with a held fake agent holding a 60 s lease on a shared
+project, another node's agent probing the path): before any restart and after a hub restart the probe is refused `lease.held`;
+after the holder's `agora down` and start again (the agent still `running` in the holder) the probe is granted and the holder's
+release answers `lease.not_found`. Cause: `crates/agora-hub/src/hub/ingest.rs` takes every `NodeOnline` as a restart, and
+`Boards::reconcile_runs` (`crates/agora-hub/src/board/mod.rs`) unregisters each agent of that node, which releases its leases
+(`Mesh::unregister`).
+
+To build after acceptance: `Mesh` keeps a kept run's leases on unregister (as `retain_claims` keeps claims) and releases them when
+the run is no longer kept; hub tests for a kept run's lease across `NodeOnline` (live and lazily loaded board), a replaced run, an
+ended run, no evidence and a forgotten agent; the e2e above as the end-to-end check; `mesh-tools.md` says it.
