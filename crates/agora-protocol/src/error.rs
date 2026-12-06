@@ -143,6 +143,14 @@ pub enum ErrorCode {
     TaskSubtaskLimit,
     TaskBlocked,
     TaskNotOwner,
+    /// ADR-0156 slice 3: the task has no checkpoint by its holder at the current claim revision.
+    TaskCheckpointMissing,
+    /// ADR-0156 slice 3: the target's checkout does not hold a commit or the branch the checkpoint names (`missing`).
+    TaskCheckpointUnreachable,
+    /// ADR-0156 slice 3: the holder still holds leases in the project (`paths`), so the task is not handed on.
+    TaskLeasesHeld,
+    /// ADR-0156 slice 3: this transfer id was used for another transfer.
+    TaskTransferReused,
     /// ADR-0155: the project's board is being handed to the hub, so its team waits for the hub to write it.
     TeamJoining,
     /// ADR-0155 slice 2: the calling run is not the leader's bound run under a grant in force (never chosen, replaced, unbound, or the
@@ -373,6 +381,10 @@ impl ErrorCode {
         ErrorCode::TaskSubtaskLimit,
         ErrorCode::TaskBlocked,
         ErrorCode::TaskNotOwner,
+        ErrorCode::TaskCheckpointMissing,
+        ErrorCode::TaskCheckpointUnreachable,
+        ErrorCode::TaskLeasesHeld,
+        ErrorCode::TaskTransferReused,
         ErrorCode::TeamJoining,
         ErrorCode::TeamNotLeader,
         ErrorCode::TeamGrantExpired,
@@ -571,6 +583,10 @@ impl ErrorCode {
             ErrorCode::BoardSubtasksUnavailable => "board.subtasks_unavailable",
             ErrorCode::TaskBlocked => "task.blocked",
             ErrorCode::TaskNotOwner => "task.not_owner",
+            ErrorCode::TaskCheckpointMissing => "task.checkpoint_missing",
+            ErrorCode::TaskCheckpointUnreachable => "task.checkpoint_unreachable",
+            ErrorCode::TaskLeasesHeld => "task.leases_held",
+            ErrorCode::TaskTransferReused => "task.transfer_reused",
             ErrorCode::TeamJoining => "team.joining",
             ErrorCode::TeamNotLeader => "team.not_leader",
             ErrorCode::TeamGrantExpired => "team.grant_expired",
@@ -780,6 +796,9 @@ impl ErrorCode {
             ErrorCode::TaskSubtaskLimit => &["limit"],
             ErrorCode::TaskBlocked => &["task_id", "depends_on"],
             ErrorCode::TaskNotOwner => &["task_id"],
+            ErrorCode::TaskCheckpointMissing | ErrorCode::TaskTransferReused => &["task_id"],
+            ErrorCode::TaskCheckpointUnreachable => &["task_id", "missing"],
+            ErrorCode::TaskLeasesHeld => &["task_id", "paths"],
             ErrorCode::TeamJoining => &["project_id"],
             ErrorCode::TeamNotLeader | ErrorCode::TeamGrantExpired => &["project_id"],
             ErrorCode::TeamGrantRefused => &["project_id", "reason"],

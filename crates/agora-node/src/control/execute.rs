@@ -490,6 +490,10 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
         // ADR-0155 slice 2 (t-2128 S2b): the owner's grant to a project's leader, on the board this node writes (it offers no
         // `team.leader_give.v1` to its hub yet: until then only its own control socket brings one).
         Cmd::TeamGrantSet(_) => super::team::team_command(ctx, cmd),
+        // ADR-0156 slice 3 (t-3205 schema step): schema only; this node takes no transfer or probe yet (it offers no `task.transfer.v1`).
+        Cmd::TaskTransfer(_) | Cmd::TaskCheckpointProbe(_) => Err(capability_missing(
+            agora_protocol::handshake::TASK_TRANSFER_V1,
+        )),
         // ADR-0156 slice 1 (t-2154): the owner's signed quota groups, checked and kept only while this machine's
         // `quota.share_to_projects` is on (a missing capability otherwise). The same word with a fresh nonce answers `empty` again; a byte-identical retry gets `empty` only through its idempotency key (its nonce is spent).
         Cmd::QuotaGroupSet(q) => {

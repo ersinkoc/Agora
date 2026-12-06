@@ -33,6 +33,7 @@ impl Actions {
                 project_id: project.to_owned(),
                 task_id: task.to_owned(),
                 claim_revision: revision,
+                local_board_node_id: String::new(),
             })
         })
     }
@@ -179,6 +180,8 @@ fn history_key(kind: TaskHistoryKind) -> &'static str {
         TaskHistoryKind::Restored => key!("tui-task-history-restored"),
         TaskHistoryKind::TakenBack => key!("tui-task-history-taken-back"),
         TaskHistoryKind::DispatchFailed => key!("tui-task-history-dispatch-failed"),
+        TaskHistoryKind::Checkpoint => key!("tui-task-history-checkpoint"),
+        TaskHistoryKind::Transferred => key!("tui-task-history-transferred"),
     }
 }
 

@@ -296,6 +296,39 @@ mod idempotency_tests {
         }
     }
 
+    /// ADR-0156 slice 3 (t-3205 schema step): this node takes no transfer and no checkpoint probe yet: both are the missing capability
+    /// `task.transfer.v1`.
+    #[test]
+    fn a_transfer_and_a_checkpoint_probe_are_a_missing_capability_until_this_node_takes_them() {
+        let dir = forget_dir("transfer-off");
+        let ledger = crate::ledger::Ledger::open(&dir.join("data"), 1).unwrap();
+        let n = Forgetting::new("transfer-off", bare_supervisor(), Vec::new(), ledger, dir);
+        for cmd in [
+            Cmd::TaskTransfer(v1::TaskTransfer {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                transfer_id: vec![7; 16],
+                claim_revision: 3,
+                local_board_node_id: "n".into(),
+                ..Default::default()
+            }),
+            Cmd::TaskCheckpointProbe(v1::TaskCheckpointProbe {
+                project_id: "p".into(),
+                checkpoint: Some(v1::TaskCheckpoint::default()),
+                agent_id: "agent-1".into(),
+            }),
+        ] {
+            let e = execute(&n.ctx, &cmd).unwrap_err();
+            assert_eq!(e.code, ErrorCode::ProtocolCapabilityMissing, "{cmd:?}");
+            assert_eq!(
+                e.params.get("capability"),
+                Some(&agora_protocol::ParamValue::Str(
+                    agora_protocol::handshake::TASK_TRANSFER_V1.into()
+                ))
+            );
+        }
+    }
+
     /// ADR-0155 slice 2 (t-2128 schema step): this node takes no leader's grant yet: a grant and an end are both the missing capability
     /// `team.leader_give.v1`, before any signature is looked at.
     #[test]

@@ -157,6 +157,10 @@ task-review_stale = { $task_id } görevinin bu incelemesi değişti. Güncel rap
 task-reviewer_is_author = Bu ajan { $reviews } görevi üzerinde çalıştı, bu yüzden onu inceleyemez. { $task_id } görevini başka bir ajana verin.
 task-blocked = { $task_id } görevi { $depends_on } görevini bekliyor.
 task-not_owner = { $task_id } görevi başka bir ajana ait.
+task-checkpoint_missing = { $task_id } görevinde onu yürüten ajanın bir ara kaydı yok, bu yüzden görev devredilmedi.
+task-checkpoint_unreachable = { $task_id } görevi devredilmedi: diğer ajanın proje kopyasında henüz { $missing } yok.
+task-leases_held = { $task_id } görevi devredilmedi: onu yürüten ajan hâlâ dosya tutuyor ({ $paths }).
+task-transfer_reused = { $task_id } görevi devredilmedi: bu istek daha önce başka bir devir için kullanıldı.
 # ADR-0155: needs a native read.
 team-joining = { $project_id } projesinin ekibi ortak panoya taşınıyor. Biraz sonra tekrar deneyin.
 team-not_leader = Bunu yalnızca { $project_id } projesinin lideri, sahibinin izniyle yapabilir.

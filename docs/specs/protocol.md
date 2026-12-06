@@ -3104,7 +3104,8 @@ make it the only thing that gives a leader anything.
 - **`TeamGrant`**: `project_id` (the folded id, ADR-0115, as the writer keeps the team), `leader` (the leader's `TeamAgentIdentity`),
   `bound_run_id` (16 bytes: the leader's bound run; a new run needs a new grant), `team_version` (the version its own statement makes; it
   stays in force at later versions until a statement ends it: Remove, a renewal, the leader changed or unbound), `actions` (`give`,
-  `create`, `take_back_stale`: at least one, sorted by their bytes, without repeats; the window and CLI default to `create` and `give`),
+  `create`, `take_back_stale`, and ADR-0156 decision 10's `move_on_quota`: at least one, sorted by their bytes, without repeats; the
+  window and CLI default to `create` and `give`, never `move_on_quota`; a machine that does not know an action refuses the grant),
   `include_skip_permissions` (the leader may also give to an agent that acts without asking; off by default), `issued_at_ms` and
   `expires_at_ms` (at most 24 h apart; 4 h by default), `nonce` (32 lowercase hex, fresh), `signer_device_id`, `signature`.
 - **Signed bytes** (`agora-team-grant-v1`, `agora_protocol::team_grant`): `agora-team-grant-v1`, one NUL byte, then `F(project_id)
@@ -3133,3 +3134,44 @@ make it the only thing that gives a leader anything.
   `local-task-boards.json`, which is then written at version 3 (an older node sets it aside), and any change that moves or unbinds the
   leader ends it in that version.
 - Golden fixtures: `schema/fixtures/team-grant/` (`TeamGrant`, `TeamGrantSet` grant and end, `CommandRequest.team_grant_set`).
+
+### A task handed on at a checkpoint (ADR-0156 slice 3, t-3205)
+
+Named in the schema step and offered by no side yet (capability `task.transfer.v1`): the hub answers `TaskTransfer` and a
+`TaskTakeBack` naming a node's board with `protocol.capability_missing` to its unscoped owner and `auth.forbidden` to members and
+viewers, and a client's `TaskCheckpointProbe` with `auth.forbidden` whatever its role (only the hub sends one, to a node); a node refuses `TaskTransfer` and `TaskCheckpointProbe` with `protocol.capability_missing`
+before any idempotency match. The build plan is `docs/reviews/2026-12-06-t3205-checkpoint-transfer-plan.md`.
+
+- **`TaskCheckpoint`**, the holder's record on its task at one claim revision: `summary` (its untrusted words, at most 2048 bytes),
+  `commits` (full object names, 40 or 64 lowercase hex, at most 16), `branch` (a git branch name, at most 200 bytes), `paths`
+  (project-relative, in a lease's spelling, at most 64), `claim_revision`, `written_at_ms`, `holder_agent_id`, `leases_released`, and
+  `check`. It names at least one commit or a branch. Only the holder's current run writes it, at the current claim revision; any change
+  of the claim clears it. Carried in `LocalTaskBoardRow.checkpoint` (9) and `TaskSnapshot.checkpoint` (15), and on the shared board by the hub's
+  `TaskCheckpointChanged` event (127, absent `checkpoint` = cleared) with history kind `CHECKPOINT` (14).
+- **`TaskCheckpointCheck`**, written by a node, never by the holder: `node_id`, `checked_at_ms`, `reach` (`REACHABLE`, `NOT_REACHABLE`,
+  `NOT_CHECKED`) and `missing` (the first commit or branch the target's checkout does not hold). The look is read only, from what the
+  checkout already holds; a fetch runs only under the target node's own `task.checkpoint_fetch` (`off` by default), with the hardened
+  runner, `protocol.allow=never` except `https` and `ssh`, no submodules, tags or hooks, a 3 s deadline, the branch's configured remote
+  only, and into a private ref namespace, so the person's refs never move. A failed fetch is `NOT_REACHABLE`, with no retry.
+- **`TaskTransfer`** (`CommandRequest` 199), from the owner or (through its node) a leader whose grant holds `move_on_quota`:
+  `project_id`, `task_id`, `transfer_id` (16 random bytes; all zero is refused), `claim_revision`, `target` (`TeamAgentIdentity`),
+  `target_run_id` (the target's live run) and `local_board_node_id` (the node whose own board holds the task; empty for the shared
+  board). One transaction at the board's writer: the claim revision compares, the holder's checkpoint at that revision has a reachable
+  check, and the holder agent holds no live lease in the project; then the holder's claim ends, the target's run claims the task, the
+  transfer is recorded (`TaskTransferRecord` in `LocalTaskBoardRow.last_transfer` (10) and `TaskSnapshot.last_transfer` (16); history
+  kind `TRANSFERRED` (15) on the shared board), and the target's prompt carries the whole checkpoint in its own untrusted block, with
+  fixed lines that uncommitted work may remain on the source machine (and, when the target shares the holder's checkout, that the
+  holder's uncommitted files are there too). The old holder gets a fixed notice that its claim ended; its later `task_checkpoint`,
+  `task_complete`, `task_release` and `handoff` on the task are refused at the old revision. Answered with `CommandOk.task_transfer`
+  (91), `TaskTransferResult { claim_revision, replayed, checkpoint }`. The same `transfer_id` with the same request (task, claim
+  revision, target and its run) answers the first result with `replayed`; with another request `task.transfer_reused`. A stale claim
+  revision is `protocol.invalid_message` `field` `claim_revision`; no checkpoint at it is `task.checkpoint_missing`; an unreachable one
+  `task.checkpoint_unreachable` `missing`; held leases `task.leases_held` `paths`. Nothing is half moved. A writer keeps at most 16
+  receipts per task, durable before its answer.
+- **`TaskCheckpointProbe`** (`CommandRequest` 200), hub to the target's node, never forwarded from a client: `project_id`, `checkpoint`, `agent_id` (an agent of that
+  node, whose checkout is looked in). Answered with `CommandOk.task_checkpoint_check` (92).
+- **`TaskTakeBack.local_board_node_id`** (4): the owner's Take back of a task on a node's own board, at that board's assignment
+  revision; empty is the shared board, as before.
+- **What never moves**: the conversation or session file, the source's history, tokens, the account or its login, the source's
+  uncommitted files. The target starts in its own checkout from the refs.
+- Golden fixtures: `schema/fixtures/v1/` for the new messages.

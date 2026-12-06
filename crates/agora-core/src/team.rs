@@ -66,14 +66,18 @@ pub enum GrantAction {
     Create,
     /// Give an open task of the project to an agent of the same project.
     Give,
+    /// ADR-0156 decision 10: hand a claimed task on at its holder's reachable checkpoint, the holder holding no lease (never in the
+    /// default actions).
+    MoveOnQuota,
     /// Take back a claim ADR-0148 marks stale; never a live, working claim.
     TakeBackStale,
 }
 
 impl GrantAction {
-    pub const ALL: [GrantAction; 3] = [
+    pub const ALL: [GrantAction; 4] = [
         GrantAction::Create,
         GrantAction::Give,
+        GrantAction::MoveOnQuota,
         GrantAction::TakeBackStale,
     ];
 
@@ -82,6 +86,7 @@ impl GrantAction {
         match self {
             GrantAction::Create => "create",
             GrantAction::Give => "give",
+            GrantAction::MoveOnQuota => "move_on_quota",
             GrantAction::TakeBackStale => "take_back_stale",
         }
     }

@@ -144,6 +144,10 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
             && !matches!(c, C::ShareItemGet(_))
             // ADR-0148: people edit the shared board through an unscoped owner session.
             && (!matches!(c, C::BoardEdit(_) | C::TaskTakeBack(_)) || unscoped_owner)
+            // ADR-0156 slice 3 (t-3205): handing a task on is the owner's (a leader's goes through its node). A checkpoint probe is the
+            // hub's own to send to a node: no client's is ever forwarded, the owner's included (agora-ac).
+            && (!matches!(c, C::TaskTransfer(_)) || unscoped_owner)
+            && !matches!(c, C::TaskCheckpointProbe(_))
             && (!matches!(c, C::TaskDispatch(d) if d.replace_claim_revision != 0) || unscoped_owner)
             && (!matches!(c, C::TaskDispatch(_)) || unscoped_owner || (who.role == Role::Member && scope.is_some()))
             && (!matches!(c, C::TaskRead(_) | C::TaskReviewRead(_)) || unscoped_owner || scoped_reader)
@@ -222,6 +226,14 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         Some(C::AcknowledgeTaskHandoff(cmd)) => Route::AcknowledgeTaskHandoff {
             delivery_id: cmd.delivery_id.clone(),
         },
+        // ADR-0156 slice 3 (t-3205 schema step): the schema ships before any writer takes a transfer or a node board's Take back. A
+        // client's probe never gets here (refused above); kept beside the transfer so no later arm can forward one.
+        Some(C::TaskTransfer(_) | C::TaskCheckpointProbe(_)) => {
+            Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
+        }
+        Some(C::TaskTakeBack(take)) if !take.local_board_node_id.is_empty() => {
+            Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1)
+        }
         Some(C::BoardEdit(_) | C::TaskRead(_) | C::TaskTakeBack(_)) if names_a_node => {
             Route::TargetNotAllowed
         }
@@ -838,6 +850,63 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// ADR-0156 slice 3 (t-3205 schema step): a transfer and a node board's Take back are the unscoped owner's, and no writer takes
+    /// them yet; a Take back on the shared board goes on as before. A checkpoint probe is the hub's to send: no client's is forwarded.
+    #[test]
+    fn a_transfer_is_the_owners_and_unavailable_until_a_writer_takes_it() {
+        let transfer = C::TaskTransfer(v1::TaskTransfer {
+            project_id: "p".into(),
+            task_id: "t-1".into(),
+            ..Default::default()
+        });
+        let probe = CommandRequest {
+            command: Some(C::TaskCheckpointProbe(v1::TaskCheckpointProbe::default())),
+            ..Default::default()
+        };
+        for role in [Role::Owner, Role::Member, Role::Viewer] {
+            assert!(
+                matches!(route(&who(role), None, &probe), Route::Forbidden { .. }),
+                "{role:?}"
+            );
+        }
+        let local_take_back = C::TaskTakeBack(v1::TaskTakeBack {
+            project_id: "p".into(),
+            task_id: "t-1".into(),
+            claim_revision: 3,
+            local_board_node_id: "laptop".into(),
+        });
+        for command in [transfer, local_take_back] {
+            let req = CommandRequest {
+                command: Some(command),
+                ..Default::default()
+            };
+            assert_eq!(
+                route(&who(Role::Owner), None, &req),
+                Route::CapabilityMissing(agora_protocol::handshake::TASK_TRANSFER_V1),
+                "{req:?}"
+            );
+            for role in [Role::Member, Role::Viewer] {
+                assert!(
+                    matches!(route(&who(role), None, &req), Route::Forbidden { .. }),
+                    "{req:?}"
+                );
+            }
+        }
+        let shared = CommandRequest {
+            command: Some(C::TaskTakeBack(v1::TaskTakeBack {
+                project_id: "p".into(),
+                task_id: "t-1".into(),
+                claim_revision: 3,
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(matches!(
+            route(&who(Role::Owner), None, &shared),
+            Route::TaskTakeBack(_)
+        ));
     }
 
     #[test]

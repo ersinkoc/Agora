@@ -694,6 +694,8 @@ pub(crate) fn named_node(body: &Body) -> Result<Option<&str>, &'static str> {
         Body::TaskAnchorChanged(_) => return Err("task_anchor_changed"),
         Body::TaskFieldsChanged(_) => return Err("task_fields_changed"),
         Body::TaskHistoryRecorded(_) => return Err("task_history_recorded"),
+        // ADR-0156 slice 3: the hub's own record of a shared-board checkpoint; a node never says it.
+        Body::TaskCheckpointChanged(_) => return Err("task_checkpoint_changed"),
         // ADR-0155: a team change names its board, not a machine. The session takes it only from that board's writer and, until
         // this hub keeps teams, blanks every one (seq consumed), never a refusal: a refusal would end the node's session, and the
         // unacked event would come back at every reconnect.
@@ -1868,6 +1870,8 @@ impl View {
             }
             Body::TaskAnchorChanged(_) => {}
             Body::TaskHistoryRecorded(_) => {}
+            // ADR-0156 slice 3 (t-3205 schema step): kept with the task from the hub board's build step (S8).
+            Body::TaskCheckpointChanged(_) => {}
             Body::TaskFieldsChanged(e) if producer == RESERVED_HUB_ID => {
                 let key = format!("{}/{}", e.project_id, e.task_id);
                 if e.purged {

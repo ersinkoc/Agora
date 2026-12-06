@@ -663,6 +663,7 @@ mod tests {
             project_id: "p".into(),
             task_id: task.clone(),
             claim_revision: old,
+            local_board_node_id: String::new(),
         };
         assert_eq!(
             hub.task_take_back("owner", &take_during_join, 26)
@@ -762,6 +763,7 @@ mod tests {
             project_id: "p".into(),
             task_id: request.task_id.clone(),
             claim_revision: next,
+            local_board_node_id: String::new(),
         };
         {
             let mut g = hub.lock();

@@ -1,0 +1,13 @@
+{
+  "projectId": "x",
+  "taskId": "x",
+  "transferId": "AQID",
+  "claimRevision": "1",
+  "target": {
+    "nodeId": "x",
+    "agentId": "x",
+    "firstRunId": "AQID"
+  },
+  "targetRunId": "AQID",
+  "localBoardNodeId": "x"
+}

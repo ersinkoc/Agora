@@ -119,6 +119,8 @@ message Event {
     TeamChanged team_changed = 125; // ADR-0155 slice 1, from the project's board writer.
     // ADR-0156 slice 1 (quota.proto), capability `usage.quota_routes.v1`: one plan window on the owner's route, from the machine.
     QuotaRouteObserved quota_route_observed = 126;
+    // ADR-0156 slice 3 (t-3205), capability `task.transfer.v1`: a shared-board task's checkpoint written or cleared, by the hub.
+    TaskCheckpointChanged task_checkpoint_changed = 127;
     // ADR-0095, capability `task.dispatch`: a person gave a task to an agent (the audit record of `TaskDispatch`).
     TaskDispatched task_dispatched = 68;
     // ADR-0057: the node refused an agent's `agent_start` before any approval was asked (limits, folder, kind).
@@ -748,6 +750,56 @@ message LocalTaskBoardRow {
   optional string parent_task_id = 6;
   TaskAnchor anchor = 7;
   TaskFields fields = 8; // ADR-0148: agent metadata, absent on older nodes.
+  TaskCheckpoint checkpoint = 9; // ADR-0156 slice 3: the holder's checkpoint at the current claim; absent when none.
+  TaskTransferRecord last_transfer = 10; // ADR-0156 slice 3: the task's last transfer; absent when none.
+}
+
+// ADR-0156 slice 3 (t-3205): what the holder recorded on its task at one claim revision. `summary` is the holder's untrusted words
+// (at most 2048 bytes); `commits` are full object names (40 or 64 lowercase hex, at most 16); `branch` a git branch name (at most 200
+// bytes); `paths` project-relative (at most 64). `check` is written by a node, never by the holder.
+message TaskCheckpoint {
+  string summary = 1;
+  repeated string commits = 2;
+  string branch = 3;
+  repeated string paths = 4;
+  uint64 claim_revision = 5;
+  uint64 written_at_ms = 6;
+  string holder_agent_id = 7; // hub-wide on the shared board, node-local on a node's own board.
+  bool leases_released = 8; // the holder agent held no live lease in the project when the check ran.
+  TaskCheckpointCheck check = 9;
+}
+
+enum TaskCheckpointReach {
+  TASK_CHECKPOINT_REACH_UNSPECIFIED = 0;
+  TASK_CHECKPOINT_REACH_REACHABLE = 1;
+  TASK_CHECKPOINT_REACH_NOT_REACHABLE = 2;
+  TASK_CHECKPOINT_REACH_NOT_CHECKED = 3;
+}
+
+// The target machine's look at a checkpoint's refs, in the checkout the target works in.
+message TaskCheckpointCheck {
+  string node_id = 1;
+  uint64 checked_at_ms = 2;
+  TaskCheckpointReach reach = 3;
+  string missing = 4; // the first commit or branch the checkout does not hold, as the checkpoint names it.
+}
+
+// ADR-0156 slice 3 (t-3205): the hub's record that the holder of a shared-board task wrote its checkpoint, or that it was cleared (the
+// claim changed). Scoped like the task's `TaskChanged`.
+message TaskCheckpointChanged {
+  string project_id = 1;
+  string task_id = 2;
+  TaskCheckpoint checkpoint = 3; // absent: cleared.
+}
+
+// ADR-0156 slice 3 (t-3205): who handed a task on, for whom, from and to which agent, when, and at which claim revision.
+message TaskTransferRecord {
+  string by = 1; // `owner`, or `leader:<agent>`.
+  string for_owner = 2; // the owner's user id the leader acted for; empty for the owner's own transfer.
+  string from_agent_id = 3;
+  string to_agent_id = 4;
+  uint64 at_ms = 5;
+  uint64 claim_revision = 6;
 }
 
 message LocalTaskBoardChanged {
@@ -891,6 +943,8 @@ enum TaskHistoryKind {
   TASK_HISTORY_KIND_RESTORED = 11;
   TASK_HISTORY_KIND_TAKEN_BACK = 12;
   TASK_HISTORY_KIND_DISPATCH_FAILED = 13;
+  TASK_HISTORY_KIND_CHECKPOINT = 14; // ADR-0156 slice 3: the holder recorded a checkpoint (`text` is its summary).
+  TASK_HISTORY_KIND_TRANSFERRED = 15; // ADR-0156 slice 3: handed on at the checkpoint.
 }
 
 message TaskHistoryEntry {

@@ -18,13 +18,18 @@ fn unhex(s: &str) -> Vec<u8> {
 
 #[test]
 fn team_grant_v1_vectors_follow_the_documented_layout() {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../schema/fixtures/signing/team-grant-v1.json");
-    let doc: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("JSON");
-    let cases = doc["cases"].as_array().expect("cases");
-    assert!(cases.len() >= 3);
-    for c in cases {
+    // The first file is the published set; a file added later (fixtures are only ever added) brings new cases in the same layout.
+    let mut cases = Vec::new();
+    for name in ["team-grant-v1.json", "team-grant-v1-move-on-quota.json"] {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../schema/fixtures/signing")
+            .join(name);
+        let doc: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).expect("fixture")).expect("JSON");
+        cases.extend(doc["cases"].as_array().expect("cases").iter().cloned());
+    }
+    assert!(cases.len() >= 4);
+    for c in &cases {
         let s = |k: &str| c[k].as_str().expect(k);
         let n = |k: &str| c[k].as_u64().expect(k);
         let actions: Vec<String> = c["actions"]

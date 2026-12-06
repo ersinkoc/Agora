@@ -1055,6 +1055,8 @@ tui-task-history-archived = Archived
 tui-task-history-restored = Restored
 tui-task-history-taken-back = Taken back
 tui-task-history-dispatch-failed = Assignment failed
+tui-task-history-checkpoint = Checkpoint written
+tui-task-history-transferred = Handed on at its checkpoint
 tui-task-history-assignee = To { $name }
 tui-task-history-age = { $unit ->
         [s] { $n } s

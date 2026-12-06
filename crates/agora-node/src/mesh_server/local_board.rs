@@ -233,6 +233,9 @@ impl Row {
                 .anchor
                 .as_ref()
                 .and_then(|bytes| TaskAnchor::decode(bytes.as_slice()).ok()),
+            // ADR-0156 slice 3 (t-3205): kept and sent from the node board's build step (S3, S5).
+            checkpoint: None,
+            last_transfer: None,
         }
     }
 

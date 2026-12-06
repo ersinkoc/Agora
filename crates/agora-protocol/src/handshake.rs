@@ -102,6 +102,10 @@ pub const QUOTA_VIEW_V1: &str = "usage.quota_view.v1";
 /// it (`task_give`). Named in the schema step; no side offers it until the build steps.
 pub const TEAM_LEADER_GIVE_V1: &str = "team.leader_give.v1";
 
+/// ADR-0156 slice 3 (t-3205): a task handed on at its holder's checkpoint (`TaskTransfer`, `TaskCheckpointProbe`, a node board's
+/// `TaskTakeBack`). Named in the schema step; no side offers it until the build steps.
+pub const TASK_TRANSFER_V1: &str = "task.transfer.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -140,6 +144,7 @@ pub const NAMED: &[&str] = &[
     QUOTA_ROUTES_V1,
     QUOTA_VIEW_V1,
     TEAM_LEADER_GIVE_V1,
+    TASK_TRANSFER_V1,
 ];
 
 /// What one side supports.

@@ -604,6 +604,9 @@ fn fitted_window_snapshot(
         fields: None,
         // ADR-0049 Amendment B addendum: only a scoped window's cut has it set.
         owner_redacted: t.owner_hidden,
+        // ADR-0156 slice 3 (t-3205): carried from the hub board's build step (S8).
+        checkpoint: None,
+        last_transfer: None,
     }) {
         let size = element_size(8, task.encoded_len());
         if size <= MAX_INLINE_ITEM && size <= remaining {

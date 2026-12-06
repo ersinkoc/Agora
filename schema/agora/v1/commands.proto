@@ -240,6 +240,9 @@ message CommandRequest {
     ProjectQuotaViewGet project_quota_view_get = 196;
     TaskRouteAdviceGet task_route_advice_get = 197;
     QuotaGroupsGet quota_groups_get = 198;
+    // ADR-0156 slice 3 (t-3205): a task handed on at a checkpoint, under `task.transfer.v1`. Inert until the build steps.
+    TaskTransfer task_transfer = 199;
+    TaskCheckpointProbe task_checkpoint_probe = 200;
   }
 }
 
@@ -360,6 +363,8 @@ message CommandOk {
     ProjectQuotaView project_quota_view = 88; // ADR-0156 slice 2.
     TaskRouteAdvice task_route_advice = 89; // ADR-0156 slice 2.
     QuotaGroups quota_groups = 90; // ADR-0156 slice 2.
+    TaskTransferResult task_transfer = 91; // ADR-0156 slice 3.
+    TaskCheckpointCheck task_checkpoint_check = 92; // ADR-0156 slice 3.
   }
 }
 
@@ -2046,4 +2051,35 @@ message TaskTakeBack {
   string project_id = 1;
   string task_id = 2;
   uint64 claim_revision = 3;
+  // ADR-0156 slice 3 (t-3205): the node whose own board holds the task (its `assignment_revision` is the claim revision there), under
+  // `task.transfer.v1`. Empty means the shared board, as before.
+  string local_board_node_id = 4;
+}
+
+// ADR-0156 slice 3 (t-3205): the owner, or a project leader whose grant holds `move_on_quota`, hands a claimed task to `target` at the
+// holder's checkpoint. One transaction at the board's writer: it compares `claim_revision`, needs the holder's current checkpoint with
+// a reachable check and the holder agent holding no live lease in the project, ends the holder's claim and claims for the target's run.
+// The same `transfer_id` with the same request answers the first result (`replayed`); with another request `task.transfer_reused`.
+message TaskTransfer {
+  string project_id = 1;
+  string task_id = 2;
+  bytes transfer_id = 3; // 16 random bytes; all zero names no transfer and is refused.
+  uint64 claim_revision = 4;
+  TeamAgentIdentity target = 5;
+  bytes target_run_id = 6; // the target's live run (16 bytes); the transfer claims for that run only.
+  string local_board_node_id = 7; // the node whose own board holds the task; empty means the shared board.
+}
+
+message TaskTransferResult {
+  uint64 claim_revision = 1; // the target's claim revision.
+  bool replayed = 2; // the first result of an earlier transfer with this id and request.
+  TaskCheckpoint checkpoint = 3; // the checkpoint the task was handed on at, with its check.
+}
+
+// ADR-0156 slice 3 (t-3205): hub -> the target's node. Whether the checkout `agent_id` works in holds the checkpoint's commits and
+// branch, read only (a fetch only under the node's own `task.checkpoint_fetch`). Answered with `TaskCheckpointCheck`.
+message TaskCheckpointProbe {
+  string project_id = 1;
+  TaskCheckpoint checkpoint = 2;
+  string agent_id = 3; // an agent of this node, by its node-local id.
 }

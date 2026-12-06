@@ -4,8 +4,9 @@
 
 const DOMAIN: &[u8] = b"agora-team-grant-v1\0";
 
-/// The actions a grant may carry (ADR-0155 decision 3), in the order the signed bytes list them.
-pub const ACTIONS: [&str; 3] = ["create", "give", "take_back_stale"];
+/// The actions a grant may carry (ADR-0155 decision 3, and ADR-0156 decision 10's `move_on_quota`), in the order the signed bytes list
+/// them. A machine that does not know an action refuses a grant naming it.
+pub const ACTIONS: [&str; 4] = ["create", "give", "move_on_quota", "take_back_stale"];
 
 /// The actions a new grant carries unless the owner chooses others (ADR-0155 grant model, point 2).
 pub const DEFAULT_ACTIONS: [&str; 2] = ["create", "give"];

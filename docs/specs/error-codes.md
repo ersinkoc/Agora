@@ -124,6 +124,10 @@ would read cut short, is shown as its code. The code is the tooltip, and an unkn
 | `task.subtask_limit` | `limit` | The parent already has 50 children or the new child would exceed three levels (ADR-0126) |
 | `task.blocked` | `task_id`, `depends_on` | A dependency of the task is not done |
 | `task.not_owner` | `task_id` | Only the claiming agent may do this to the task |
+| `task.checkpoint_missing` | `task_id` | ADR-0156 slice 3: a transfer needs the holder's checkpoint written at the current claim revision, and there is none |
+| `task.checkpoint_unreachable` | `task_id`, `missing` | ADR-0156 slice 3: the target's checkout does not hold `missing`, the first commit or branch the checkpoint names (a fetch only under the target node's `task.checkpoint_fetch`) |
+| `task.leases_held` | `task_id`, `paths` | ADR-0156 slice 3: the holder agent still holds live leases in the project; `paths` lists them, comma-separated |
+| `task.transfer_reused` | `task_id` | ADR-0156 slice 3: the transfer id was used before with another request (task, claim revision, target or its run); nothing changed |
 | `team.joining` | `project_id` | ADR-0155: the project's board is being handed from its node to the hub, so its team cannot change until the hub writes it; try again once the hand-over ends |
 | `team.not_leader` | `project_id` | ADR-0155 slice 2: the calling run is not the leader's bound run under a grant in force (never chosen, replaced, unbound, or the grant ended), or the grant does not carry this action |
 | `team.grant_expired` | `project_id` | ADR-0155 slice 2: the leader's grant passed its expiry; the owner renews it |

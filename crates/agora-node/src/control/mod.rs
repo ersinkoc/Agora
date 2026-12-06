@@ -451,6 +451,8 @@ pub(crate) fn command_name(c: &Cmd) -> &'static str {
         Cmd::TeamRoleSet(_) => "team.role_set",
         Cmd::TeamUnbind(_) => "team.unbind",
         Cmd::TeamGrantSet(_) => "team.grant_set",
+        Cmd::TaskTransfer(_) => "task.transfer",
+        Cmd::TaskCheckpointProbe(_) => "task.checkpoint_probe",
         Cmd::QuotaGroupSet(_) => "quota.group_set",
         Cmd::QuotaGroupClear(_) => "quota.group_clear",
         Cmd::ProjectQuotaSettingsSet(_) => "quota.project_settings_set",

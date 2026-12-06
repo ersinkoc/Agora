@@ -242,6 +242,8 @@ pub(super) fn handle_request(
         Some(cmd @ (Cmd::TeamRoleSet(_) | Cmd::TeamUnbind(_))) => Some(cmd),
         // ADR-0155 slice 2: a signed grant verifies at execute, so no cached answer stands in for its signature.
         Some(cmd @ Cmd::TeamGrantSet(_)) => Some(cmd),
+        // ADR-0156 slice 3: a transfer is named by its own id and a probe reads the checkout now, so no cached answer stands in.
+        Some(cmd @ (Cmd::TaskTransfer(_) | Cmd::TaskCheckpointProbe(_))) => Some(cmd),
         // ADR-0156 slice 1: a signed quota group verifies at execute, so no cached answer stands in for its signature.
         Some(cmd @ (Cmd::QuotaGroupSet(_) | Cmd::QuotaGroupClear(_))) => Some(cmd),
         _ => None,

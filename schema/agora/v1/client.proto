@@ -215,6 +215,8 @@ message TaskSnapshot {
   // empty and the task is not open. Set by the hub at the window boundary only, never by a node. Absent means false.
   bool owner_redacted = 13;
   optional string reviews = 14; // ADR-0155 slice 1; a task on the same board.
+  TaskCheckpoint checkpoint = 15; // ADR-0156 slice 3: the holder's checkpoint at the current claim; absent when none.
+  TaskTransferRecord last_transfer = 16; // ADR-0156 slice 3: the task's last transfer; absent when none.
 }
 
 message LocalReviewBoardSnapshot {

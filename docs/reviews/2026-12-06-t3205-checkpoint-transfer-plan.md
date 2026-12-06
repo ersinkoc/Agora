@@ -54,7 +54,13 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
   - `LocalTaskBoardRow.last_transfer` = 10 (agora-ac's answer 2): `TaskTransferRecord { string by = 1; string for_owner = 2;
     string from_agent_id = 3; string to_agent_id = 4; uint64 at_ms = 5; uint64 claim_revision = 6; }`, the last transfer only, for
     "moved by" and the audit. A full history list on a node's board waits until a window needs it.
-  - `TaskSnapshot` / `TaskChanged` `checkpoint` (next free): the hub's board.
+  - `TaskSnapshot.checkpoint` = 15 and `TaskSnapshot.last_transfer` = 16: the hub's board and a node board's rows in a snapshot.
+  - The hub's board announces a changed checkpoint with its own event, `Event task_checkpoint_changed` = 127:
+    `TaskCheckpointChanged { project_id = 1; task_id = 2; TaskCheckpoint checkpoint = 3; }`, absent when cleared. It is hub-written
+    (a node's copy is refused), owner-only in scope until S8. It replaced a `TaskChanged.checkpoint` field, which every `TaskChanged`
+    literal would have carried.
+  - `TaskTakeBack.local_board_node_id` = 4: S6's Take back on a node's board. Until then the hub answers it with
+    `capability_missing`.
   - `TaskHistoryKind` `CHECKPOINT` = 14 and `TRANSFERRED` = 15: the hub's history. On a node's board the transfer is recorded in
     `holders` and the row's checkpoint; see question 2.
 - `CommandRequest task_transfer` (next free, 199 on today's main): `TaskTransfer { project_id = 1; task_id = 2; bytes transfer_id = 3;
@@ -62,8 +68,8 @@ that exact and lands inert, like t-2128 S1. Numbers are the next free ones on ma
   is 16 random bytes. The answer is `CommandOk task_transfer` (next free): `TaskTransferResult { uint64 claim_revision = 1;
   bool replayed = 2; TaskCheckpoint checkpoint = 3; }`.
 - `move_on_quota` joins `agora_protocol::team_grant::ACTIONS` (sorted: `create, give, move_on_quota, take_back_stale`). It is never in
-  `DEFAULT_ACTIONS`. The signed bytes already join actions with ",", so the domain is unchanged. A new vector in
-  `schema/fixtures/signing/team-grant-v1.json` covers a grant that holds it. An older node refuses a grant naming it as an unknown
+  `DEFAULT_ACTIONS`. The signed bytes already join actions with ",", so the domain is unchanged. A new vector in its own file,
+  `schema/fixtures/signing/team-grant-v1-move-on-quota.json`, covers a grant that holds it (a published fixture file is never edited). An older node refuses a grant naming it as an unknown
   action (`actions_ok`), which fails closed.
 - **Capability** `task.transfer.v1` (node and hub), reserved on both sides; nobody offers it in S1.
 - **Error codes** (en/tr words, `error-codes.md`, the error-code test):
@@ -182,6 +188,17 @@ fetch's hardening (P4), and the checkpoint inside its own untrusted block (P5). 
 precondition (record the holder's plan state in the history when the writer knows it); 2, one bounded `last_transfer` on
 `LocalTaskBoardRow`, not a history list; 3, the fetch key defaults to `off`; 4, the owner transfers too, built first; 5, the whole
 project for the holder agent's leases.
+
+## agora-ac's review of S1 (2026-12-06): OK, with conditions for the steps that fill the new fields
+
+- A client's `TaskCheckpointProbe` is refused with `auth.forbidden` whatever its role (built in S1): only the hub sends one, so S8 can
+  never turn a client's into a forward.
+- **Window-boundary redaction** (S3's window side, S5, S8): where the hub sets `TaskSnapshot.owner_redacted` for a scoped window that may
+  not see the holder, it also blanks `checkpoint.holder_agent_id` and `last_transfer`'s `from_agent_id`, `to_agent_id` and `for_owner`;
+  the same for `LocalTaskBoardRow` on its way to scoped windows. A scope test comes with the first step that fills them.
+- The summary is untrusted holder text: the window and the TUI show it as plain text; the writer bounds it at 2048 bytes.
+- A probe can start a fetch when `task.checkpoint_fetch` is on: the node bounds the probes it runs per agent or project (S4b, S8), as a
+  hub could otherwise loop them.
 
 ## Questions for the reviewer (answered above)
 

@@ -1,0 +1,24 @@
+{
+  "projectId": "x",
+  "taskId": "x",
+  "checkpoint": {
+    "summary": "x",
+    "commits": [
+      "x"
+    ],
+    "branch": "x",
+    "paths": [
+      "x"
+    ],
+    "claimRevision": "1",
+    "writtenAtMs": "1",
+    "holderAgentId": "x",
+    "leasesReleased": true,
+    "check": {
+      "nodeId": "x",
+      "checkedAtMs": "1",
+      "reach": "TASK_CHECKPOINT_REACH_REACHABLE",
+      "missing": "x"
+    }
+  }
+}

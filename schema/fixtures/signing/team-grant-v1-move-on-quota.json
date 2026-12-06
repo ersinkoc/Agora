@@ -1,0 +1,24 @@
+{
+  "about": "ADR-0156 decision 10 (t-3205): a leader's grant carrying move_on_quota, in the agora-team-grant-v1 layout of team-grant-v1.json (unchanged). Written from the layout by a separate implementation (Python); checked by crates/agora-protocol/tests/team_grant_signing.rs.",
+  "cases": [
+    {
+      "name": "move_on_quota beside give, never by default (ADR-0156 decision 10)",
+      "project_id": "github.com/acme/shop",
+      "leader_node_id": "laptop",
+      "leader_agent_id": "agent-1",
+      "first_run_hex": "01010101010101010101010101010101",
+      "bound_run_hex": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "team_version": 9,
+      "actions": [
+        "give",
+        "move_on_quota"
+      ],
+      "include_skip_permissions": false,
+      "issued_at_ms": 1796540000000,
+      "expires_at_ms": 1796554400000,
+      "nonce": "aabbccddeeff00112233445566778899",
+      "signer_device_id": "tui-ab12",
+      "signed_hex": "61676f72612d7465616d2d6772616e742d76310032303a6769746875622e636f6d2f61636d652f73686f70363a6c6170746f70373a6167656e742d3133323a303130313031303130313031303130313031303130313031303130313031303133323a6131613161316131613161316131613161316131613161316131613161316131313a3931383a676976652c6d6f76655f6f6e5f71756f7461313a3031333a3137393635343030303030303031333a3137393635353434303030303033323a6161626263636464656566663030313132323333343435353636373738383939383a7475692d61623132"
+    }
+  ]
+}
