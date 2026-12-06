@@ -67,7 +67,7 @@ start, end or interruption reconciles the board of its project where it holds a 
 `crates/agora/tests/hub_dial.rs` `a_run_taken_up_again_by_a_restarted_node_recovers_its_sequence` (a real supervisor and holder: the
 pickup claim is never released, the run gets it back as `existing`, one `TaskPickedUp`).
 
-## Amendment B (Proposed 2026-12-06, t-3451): the leases of the kept run too
+## Amendment B (Accepted 2026-12-06, the maintainer: "1 kabul"; t-3451): the leases of the kept run too
 
 Amendment A's last line ("Leases keep their existing contract") is lifted: a shared-board lease is kept across its holder's node
 restart by the same evidence and the same rules as a claim. When the board reconciles a node's `NodeOnline`, an agent whose exact run
