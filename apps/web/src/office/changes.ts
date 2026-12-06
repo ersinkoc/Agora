@@ -142,6 +142,14 @@ export function campusChanges(changes: readonly OfficeChange[], messages: readon
   return newest([...changes, ...messageChanges(messages, now)], limit);
 }
 
+/** Office round 5: Campus lists who needs you right above "Just now", so the feed leaves out an agent's turn to needs-you and its
+ *  requests while that agent is in the list (`needsYou`, its ids); they come back once it leaves the list, as history. */
+export function notListed(changes: readonly OfficeChange[], needsYou: ReadonlySet<string>): readonly OfficeChange[] {
+  if (needsYou.size === 0) return changes;
+  return changes.filter((change) => !(change.agentId && needsYou.has(change.agentId)
+    && (change.kind === 'approval' || (change.kind === 'state' && change.state === 'needs-you'))));
+}
+
 /** Keep one entry per change, newest first, bounded. */
 export function mergeChanges(feed: readonly OfficeChange[], fresh: readonly OfficeChange[], limit = CHANGE_FEED_LIMIT): OfficeChange[] {
   const byKey = new Map(feed.map((change) => [change.key, change]));

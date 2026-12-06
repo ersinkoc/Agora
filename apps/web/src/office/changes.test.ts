@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentTileModel } from '../model';
 import type { ApprovalModel, BoardModel, MessageModel } from '../net/view';
-import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, messageChanges, officeSnapshot, seedChanges } from './changes';
+import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, messageChanges, notListed, officeSnapshot, seedChanges } from './changes';
 
 const agent = (id: string, state: AgentTileModel['state'], since: number): AgentTileModel =>
   ({ id, name: id, machine: 'm', workspace: '/w', state, accent: '', preview: '', since });
@@ -96,6 +96,22 @@ describe('the Office change feed', () => {
       from: 'alpha', to: 'beta', text: 'first line' }]);
     const state = { key: 'state:m/c:idle:5', kind: 'state' as const, atMs: now - 60_000, agentId: 'm/c', state: 'idle' as const };
     expect(campusChanges([state], [message(now - 120_000, 'hi')], now).map((change) => change.kind)).toEqual(['state', 'message']);
+  });
+});
+
+// Office round 5: Campus's "Just now" does not repeat the "Needs you" list right above it.
+describe('notListed', () => {
+  it('leaves out the needs-you turn and the requests of an agent Needs you lists, and keeps everything else', () => {
+    const feed = [
+      { key: 'state:m/a:needs-you:5', kind: 'state' as const, atMs: 5, agentId: 'm/a', state: 'needs-you' as const },
+      { key: 'approval:m/p1', kind: 'approval' as const, atMs: 5, agentId: 'm/a', action: 'run' },
+      { key: 'state:m/a:working:4', kind: 'state' as const, atMs: 4, agentId: 'm/a', state: 'working' as const },
+      { key: 'state:m/b:needs-you:3', kind: 'state' as const, atMs: 3, agentId: 'm/b', state: 'needs-you' as const },
+      { key: 'task:p/t-1:claimed', kind: 'task' as const, atMs: 2, agentId: 'm/a', title: 'Fix it', status: 'claimed' as const },
+    ];
+    expect(notListed(feed, new Set(['m/a'])).map((change) => change.key))
+      .toEqual(['state:m/a:working:4', 'state:m/b:needs-you:3', 'task:p/t-1:claimed']);
+    expect(notListed(feed, new Set())).toBe(feed);
   });
 });
 

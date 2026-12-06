@@ -15,7 +15,7 @@ import { isDismissedUnknown, useSkipMemory } from '../net/skipApproval';
 import { agentDoing, floorChangedFiles, buildingCounts, buildingProjects, floorRows, needsYouTarget, labelModeFrom, officeLabels, projectChips, officeActivity, officeMessageKey, officePlan, onBreak, stalled, stateCounts, taskColumns, type OfficeActivity, type OfficeAgent, type OfficeBuilding, type OfficeFloor, type OfficeSelection, type LabelMode, type StateCounts, LABEL_LIMIT, NARROW_LABEL_LIMIT } from './model';
 import { CAMPUS_LIMIT, DESK_LIMIT, FLOOR_LIMIT, OfficeScene, boardKey, officeKey, type WalkTarget } from './scene';
 import { trafficKeys, unseenCount } from './trafficModel';
-import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
+import { CHANGE_WINDOW_MS, campusChanges, clipText, diffChanges, mergeChanges, notListed, officeSnapshot, seedChanges, type OfficeChange, type OfficeSnapshot } from './changes';
 import { changeAgo } from './ChangeList';
 import { askWaited, withChanges, OfficeAsk, officeAskLayout, requestsByAgent, type OfficeResolve } from './OfficeAsk';
 import { officePlaces } from './directory';
@@ -267,7 +267,10 @@ export default function Office({ state, onOpen, onResolve, onHandOff, onOpenChan
     return at === undefined ? [] : [[item.id, at] as const];
   }) : []), [building, floor, lastChanges]);
   // Campus also lists the messages, dated by themselves, so a reload keeps them (t-2949).
-  const campusFeed = useMemo(() => campusChanges(changes, messages, now), [changes, messages, now]);
+  // Office round 5: what "Needs you" lists right above is not repeated in "Just now".
+  const needsIds = overview.needsYou.map((entry) => entry.location.agent ?? '').join('\n');
+  const campusFeed = useMemo(() => campusChanges(notListed(changes, new Set(needsIds.split('\n').filter(Boolean))), messages, now),
+    [changes, messages, now, needsIds]);
   // t-3115: Traffic's badge counts only what arrived since its pane was last open (what was listed when the Office opened counts as
   // seen), and reads 0 while the pane is open.
   const trafficItems = useMemo(() => trafficKeys(messages, changes), [messages, changes]);

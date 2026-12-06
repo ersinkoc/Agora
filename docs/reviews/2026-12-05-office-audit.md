@@ -667,3 +667,7 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   `wants to run a command` (`CampusOverview.tsx`, the same words as the desk tag). The words change only with the requests, which the
   answer guard's key already holds, so no card moves without its dwell starting again (T44) (`2026-12-06-r5-needs-ask-dark.png`,
   `2026-12-06-r5-needs-ask-light.png`).
+- **"Just now" repeated "Needs you".** With four agents asking, two of Campus's four "Just now" rows were `codex · mint — Needs you`,
+  the list right above. The feed now leaves out an agent's turn to needs-you and its requests while "Needs you" lists it; they come back
+  as history once it leaves the list (`changes.ts` `notListed`), and the rows go to the work and the messages
+  (`2026-12-06-r5-just-now-dark.png`, `2026-12-06-r5-just-now-light.png`).
