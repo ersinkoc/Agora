@@ -34,6 +34,15 @@ describe('Office projection', () => {
     expect(plan[0]?.floors[0]?.leases).toEqual([lease]);
     expect(officePlan([machine('a')], [agent('a/1')], [], [])[0]?.floors[0]?.leases ?? []).toEqual([]);
   });
+  // Office round 5: one project on two machines shares one board; each floor's agents hold their own tasks.
+  it('counts the tasks in progress each agent holds, on its own floor only', () => {
+    const claimed = (id: string, ownerId: string): BoardTaskModel => ({ id, title: id, status: 'claimed', owner: ownerId, ownerId });
+    const plan = officePlan([machine('a'), machine('b')], [agent('a/1'), agent('b/1')],
+      [board([claimed('t-1', 'a/1'), claimed('t-2', 'a/1'), { id: 't-3', title: 't-3', status: 'open', owner: '' }])], []);
+    const holders = plan.flatMap((building) => building.floors.flatMap((floor) => floor.agents.map((entry) => [entry.id, entry.held ?? 0])));
+    expect(holders).toEqual([['a/1', 2], ['b/1', 0]]);
+    expect(plan.map((building) => floorRows(building.floors)[0]?.claimed)).toEqual([2, 0]);
+  });
   it('groups the same project across enrolled machines, without merging duplicate hostnames', () => {
     const machines = [machine('a', 'same-name'), machine('b', 'same-name'), machine('c', 'quiet', false)];
     const approval: ApprovalModel = { id: 'b/ok', node: 'b', agentId: 'b/1', agentName: 'agent', action: 'write_file', localId: 'ok', detail: '', expiresAtMs: 0 };
@@ -118,9 +127,11 @@ describe('what a place and a desk say', () => {
 
   it('lists a building\'s floors with what each holds, the floors that need you first', () => {
     const task = (id: string, status: BoardTaskModel['status']): BoardTaskModel => ({ id, title: id, status, owner: '' });
+    // Office round 5: a floor counts the tasks its own agents hold; floor b is the same project on another machine, whose board's two
+    // claimed tasks are held on floor a.
     const floors: OfficeFloor[] = [
-      { id: 'a', name: 'a', agents: [someone('working')], tasks: [task('t-1', 'claimed'), task('t-2', 'open'), task('t-3', 'claimed')] },
-      { id: 'b', name: 'b', agents: [someone('idle')], tasks: [] },
+      { id: 'a', name: 'a', agents: [{ ...someone('working'), assigned: true, held: 2 }], tasks: [task('t-1', 'claimed'), task('t-2', 'open'), task('t-3', 'claimed')] },
+      { id: 'b', name: 'b', agents: [someone('idle')], tasks: [task('t-1', 'claimed'), task('t-2', 'open'), task('t-3', 'claimed')] },
       { id: 'c', name: 'c', agents: [someone('needs-you'), someone('working')], tasks: [task('t-4', 'review')] },
       { id: 'd', name: 'd', agents: [someone('needs-you')], tasks: [task('t-5', 'done')] },
     ];

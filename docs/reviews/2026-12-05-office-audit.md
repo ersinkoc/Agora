@@ -693,3 +693,8 @@ Round 4's leftovers and what its runs showed, each built and pushed on its own.
   board now numbers its tasks by time (`t-1796567578764000`), so with a current build every claim failed without a word: no task in
   progress, no `Stalled` agent. The fixture now makes its board calls through the board-keeper's mesh relay (`--relay-session`, as
   `scripts/e2e-team.mjs` does) and reads each task's id from the answer; a refused call is printed.
+- **Every machine's floor said the project's whole board.** A project on several machines has one board, and the building rail's
+  `In progress 2` counted that board on each machine's floor: Studio's `proj` said `In progress 2` for two tasks laptop's board-keeper
+  held. A floor now counts the tasks in progress its own agents hold (`OfficeAgent.held`, from the same owner match as a desk tag's
+  task; `floorRows`) (`2026-12-06-r5-floor-held-dark.png`, `2026-12-06-r5-floor-held-light.png`). The board wall on a floor still shows
+  the project's board, which is one board.

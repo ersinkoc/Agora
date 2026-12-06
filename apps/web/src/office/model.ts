@@ -11,6 +11,8 @@ export interface OfficeAgent {
   parentId?: string;
   state: UiState;
   assigned?: boolean;
+  /** Office round 5: how many tasks in progress it holds, on its project's board (`assigned` is this above 0). */
+  held?: number;
 }
 
 export interface OfficeFloor {
@@ -126,7 +128,7 @@ export function officePlan(
       for (const task of board.tasks) {
         const id = task.status === 'claimed' && task.ownerId ? inProject(board.projectId, task.ownerId) : undefined;
         const entry = id ? agents.get(id) : undefined;
-        if (entry) entry.agent.assigned = true;
+        if (entry) { entry.agent.assigned = true; entry.agent.held = (entry.agent.held ?? 0) + 1; }
       }
     }
   }
@@ -189,7 +191,9 @@ export function buildingCounts(building: OfficeBuilding): StateCounts {
   return stateCounts(building.floors.flatMap((floor) => floor.agents));
 }
 
-/** One floor's row in the building rail (audit Round 2 Gap 10): its tally, its board's claimed tasks and when it last changed. */
+/** One floor's row in the building rail (audit Round 2 Gap 10): its tally, the tasks in progress its agents hold and when it last
+ *  changed. Office round 5: the tasks its own agents hold, not its board's: a project on several machines has one board, and every
+ *  machine's floor said that board's whole count. */
 export interface FloorRow { floor: OfficeFloor; counts: StateCounts; claimed: number; changedMs?: number }
 
 /** The building rail's rows, so it answers "which floor needs me" without opening one: a floor with an agent that needs you first,
@@ -198,7 +202,7 @@ export function floorRows(floors: readonly OfficeFloor[], changed?: ReadonlyMap<
   const rows = floors.map((floor) => {
     const changedMs = changed?.get(floor.id);
     return {
-      floor, counts: stateCounts(floor.agents), claimed: floor.tasks.filter((task) => task.status === 'claimed').length,
+      floor, counts: stateCounts(floor.agents), claimed: floor.agents.reduce((sum, agent) => sum + (agent.held ?? 0), 0),
       ...(changedMs !== undefined ? { changedMs } : {}),
     };
   });
