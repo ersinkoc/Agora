@@ -90,9 +90,9 @@ pub const PUBLISHED_CAPABILITIES: &[&str] = &[
     agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
     // ADR-0156 slice 3 (t-3205 S7b): and `move_on_quota` in it only where that machine acts on it.
     agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
-    // ADR-0156 slice 3 (t-3205 S8b): the window offers a shared-board hand-on target only on a machine the hub's route takes (it
-    // also needs `task.dispatch`, above).
-    agora_protocol::handshake::TASK_TRANSFER_V1,
+    // ADR-0156 slice 3 (t-3205 S8b, 2e): the window offers a shared-board hand-on target only on a machine the hub's route takes (it
+    // also needs `task.dispatch`, above). A node board's `task.transfer.v1` cannot tell: a node offers it only while it writes a board.
+    agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
     agora_protocol::handshake::TASK_DISPATCH_REF_V1,
     agora_protocol::handshake::BOARD_HISTORY_V1,
 ];
@@ -3269,6 +3269,7 @@ mod tests {
             agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
             agora_protocol::handshake::TEAM_MOVE_ON_QUOTA_V1,
             agora_protocol::handshake::TASK_TRANSFER_V1,
+            agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
             agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
             agora_protocol::handshake::TASK_DISPATCH_REF_V1,
             agora_protocol::handshake::BOARD_HISTORY_V1,
@@ -3281,7 +3282,7 @@ mod tests {
             [
                 "board.history.v1",
                 "task.dispatch_ref.v1",
-                "task.transfer.v1",
+                "task.transfer.target.v1",
                 "team.leader_give.v1",
                 "team.move_on_quota.v1"
             ]

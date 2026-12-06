@@ -443,8 +443,11 @@ These narrow how the accepted decisions are built; none widens what an agent may
    claim's answer carries one (step 2c). It never says the target shares the holder's checkout, which only the target's node could tell.
    The hub lists `task.transfer.shared.v1` (hub only) in the `Welcome` of the unscoped owner's windows, beside `task.transfer.v1`,
    which cannot tell: a hub agrees on it from S5. A window offers the shared board's hand-on only where the hub lists it (t-3571), to
-   agents on machines whose `NodeSnapshot.capabilities` hold `task.dispatch`, `task.transfer.v1`, `task.dispatch_ref.v1` and
-   `board.history.v1`, which the hub now publishes. The old holder's machine, on that notice, drops the holder's shared-board
+   agents on machines whose `NodeSnapshot.capabilities` hold `task.dispatch`, `task.transfer.target.v1`, `task.dispatch_ref.v1` and
+   `board.history.v1`, which the hub now publishes. A node offers `task.transfer.target.v1` while its mesh reaches the hub, whatever
+   boards it writes, and the hub's route takes only a machine that agreed on it (step 2e): `task.transfer.v1` cannot tell, as a node
+   offers it only while it writes a board of its own, and one of 0.3.57 offers it without answering the probe. The same node offers
+   `task.checkpoint.shared.v1` (S8a) while its mesh reaches the hub. The old holder's machine, on that notice, drops the holder's shared-board
    prompts for the task that have not reached it (a held prompt, or one queued behind a structured agent's turn), as a node's own
    board drops them at its move (step 2c-2). Only the exact notice does it: origin `hub` (which over the hub link only the hub
    names), from `board`, the task as its one ref and the S5 words for it. It only ever drops a prompt; nothing is given back, as the

@@ -326,9 +326,10 @@ impl Hub {
             Ready::Replay(outcome) => return Ok(TransferStart::Replayed(outcome.claim_revision)),
             Ready::Go { checkpoint, .. } => *checkpoint,
         };
-        // The probe needs a node of this release; the dispatch, its replacing claim, the hub's reference and the board's history.
+        // The target's node answers the probe and claims under the transfer reference (`task.transfer.target.v1`, offered while its
+        // mesh reaches the hub, whatever boards it writes); the dispatch, the hub's reference and the board's history.
         for capability in [
-            agora_protocol::handshake::TASK_TRANSFER_V1,
+            agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
             "task.dispatch",
             agora_protocol::handshake::TASK_DISPATCH_REF_V1,
             agora_protocol::handshake::BOARD_HISTORY_V1,
@@ -873,12 +874,12 @@ pub(crate) mod tests {
         // No node link for the target that agreed on the transfer.
         let (code, capability) = refused(transfer_request(&task, revision, ID));
         assert_eq!(code, ErrorCode::ProtocolCapabilityMissing);
-        assert!(capability.unwrap().contains("task.transfer.v1"));
+        assert!(capability.unwrap().contains("task.transfer.target.v1"));
         let (_link, _commands) = hub.router().register_with_capabilities(
             "beta",
             [
                 "task.dispatch",
-                agora_protocol::handshake::TASK_TRANSFER_V1,
+                agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
                 agora_protocol::handshake::TASK_DISPATCH_REF_V1,
                 agora_protocol::handshake::BOARD_HISTORY_V1,
             ]

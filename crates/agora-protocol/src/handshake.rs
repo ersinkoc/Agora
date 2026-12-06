@@ -127,6 +127,13 @@ pub const TEAM_MOVE_ON_QUOTA_V1: &str = "team.move_on_quota.v1";
 /// agreed on it. `task.transfer.v1` cannot tell: a hub agrees on it from S5, when only a node's own board took checkpoints.
 pub const TASK_CHECKPOINT_SHARED_V1: &str = "task.checkpoint.shared.v1";
 
+/// ADR-0156 slice 3 (t-3205 S8b step 2e, the lead's call): an agent of this node can be the target of the hub's hand-on of a
+/// shared-board task: the node answers `TaskCheckpointProbe` and claims under the hub's transfer reference, writing the checkpoint into
+/// the prompt. Offered by a node while its mesh reaches the hub, whatever boards it writes; the hub hands on only to a machine that
+/// agreed on it, and publishes it so a window offers only such targets. `task.transfer.v1` cannot tell: a node offers it only while it
+/// writes a board of its own, and a node of 0.3.57 offers it without answering the probe.
+pub const TASK_TRANSFER_TARGET_V1: &str = "task.transfer.target.v1";
+
 /// Every capability named by a constant above, so a check can tell when one is added (`the_hub_agrees_on_every_named_capability` in
 /// the hub's command; `every_named_capability_is_listed` here).
 pub const NAMED: &[&str] = &[
@@ -170,6 +177,7 @@ pub const NAMED: &[&str] = &[
     TEAM_MOVE_ON_QUOTA_V1,
     TASK_CHECKPOINT_SHARED_V1,
     TASK_TRANSFER_SHARED_V1,
+    TASK_TRANSFER_TARGET_V1,
 ];
 
 /// What one side supports.

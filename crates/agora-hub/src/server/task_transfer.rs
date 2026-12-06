@@ -192,7 +192,7 @@ mod tests {
             "beta",
             [
                 "task.dispatch",
-                agora_protocol::handshake::TASK_TRANSFER_V1,
+                agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
                 agora_protocol::handshake::TASK_DISPATCH_REF_V1,
                 agora_protocol::handshake::BOARD_HISTORY_V1,
             ]
@@ -313,7 +313,7 @@ mod tests {
             "beta",
             [
                 "task.dispatch",
-                agora_protocol::handshake::TASK_TRANSFER_V1,
+                agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
                 agora_protocol::handshake::TASK_DISPATCH_REF_V1,
                 agora_protocol::handshake::BOARD_HISTORY_V1,
             ]

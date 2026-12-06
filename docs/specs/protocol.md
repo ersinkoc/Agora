@@ -3298,9 +3298,11 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   before the target's run is checked, so it also answers after that run ended. The store keeps `last_transfer` and the receipts with the card through later claims; a store with any of them is
   written at version 4, and one that fails its checks when opened is dropped as a checkpoint is.
   On the shared board (S8b) the hub is the writer, and lists `task.transfer.shared.v1` to the unscoped owner's windows. It publishes
-  `task.transfer.v1`, `task.dispatch_ref.v1` and `board.history.v1` in `NodeSnapshot.capabilities` beside `task.dispatch`, so a window
-  offers as targets only agents on machines whose link negotiated all four. It checks the request under its lock, as above: a replay is answered at once. The
-  target's machine must have agreed on `task.transfer.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`, or the answer
+  `task.transfer.target.v1`, `task.dispatch_ref.v1` and `board.history.v1` in `NodeSnapshot.capabilities` beside `task.dispatch`, so a
+  window offers as targets only agents on machines whose link negotiated all four. A node offers `task.transfer.target.v1` (step 2e)
+  while its mesh reaches the hub, whatever boards it writes, and answers the probe and the hub's transfer reference below;
+  `task.transfer.v1` cannot tell, as a node offers it only while it writes a board of its own. It checks the request under its lock, as above: a replay is answered at once. The
+  target's machine must have agreed on `task.transfer.target.v1`, `task.dispatch`, `task.dispatch_ref.v1` and `board.history.v1`, or the answer
   is `protocol.capability_missing` naming the first it lacks. Then the hub sends that machine a `TaskCheckpointProbe` (5 s at most; its
   refusal is the answer, and a look that is not `REACHABLE` is `task.checkpoint_unreachable`). Then it routes a replacing `TaskDispatch`
   carrying a reference only the hub mints for this transfer: single-use, bound to the task, the claim revision, the target and its runs
@@ -3371,7 +3373,7 @@ replays its first answer. The build plan is `docs/reviews/2026-12-06-t3205-check
   or is over that bound leaves the look's answer, `task.checkpoint_unreachable`, with no retry. The hub's `TaskCheckpointProbe` stays
   read only: a hub never makes a node fetch.
 - **The shared board's checkpoint** (S8a, capability `task.checkpoint.shared.v1`, the lead's call like S7b; no new message). The
-  hub offers the word from this build; a node lists `task_checkpoint` on a shared project only while its hub agreed on it, and before
+  hub offers the word from this build, and a node while its mesh reaches the hub (step 2e of S8b); a node lists `task_checkpoint` on a shared project only while its hub agreed on it, and before
   that answers it `protocol.capability_missing` as before. The node forwards the call as the `BoardCall` tool `task_checkpoint`, its
   arguments as the agent wrote them (the summary redacted as other task text that leaves the node, never cut to fit), with
   `BoardCall.from_run_id` (6) naming the calling connection's run, and only while that run is the agent's run now (else

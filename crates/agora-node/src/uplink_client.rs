@@ -1310,6 +1310,12 @@ where
         capabilities.push(agora_protocol::handshake::BOARD_SUBTASKS_V1);
         capabilities.push(agora_protocol::handshake::BOARD_EDIT_V1);
         capabilities.push(agora_protocol::handshake::BOARD_HISTORY_V1);
+        // ADR-0156 slice 3 (t-3205 S8a): its agents write their checkpoints on a shared project's board through the hub, which lists
+        // `task_checkpoint` there only once the hub agreed on it too (the agreed words are both sides' offers).
+        capabilities.push(agora_protocol::handshake::TASK_CHECKPOINT_SHARED_V1);
+        // ADR-0156 slice 3 (t-3205 S8b step 2e): an agent here can be the target of the hub's hand-on of a shared-board task: this
+        // node answers `TaskCheckpointProbe` and claims under the hub's transfer reference, with the checkpoint in the prompt.
+        capabilities.push(agora_protocol::handshake::TASK_TRANSFER_TARGET_V1);
     }
     if mesh.as_ref().is_some_and(|mesh| mesh.has_local_boards()) {
         capabilities.push(agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1);

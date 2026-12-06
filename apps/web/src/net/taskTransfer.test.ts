@@ -67,6 +67,7 @@ describe('handing a task on at its checkpoint', () => {
     // An older hub names the transfer's own capability; the hub of S8b names what the target's machine lacks.
     expect(e('protocol.capability_missing', { capability: 'task.transfer.v1' }).key).toBe('handon-not-yet');
     expect(e('protocol.capability_missing', { capability: 'task.dispatch_ref.v1' }).key).toBe('handon-machine-old');
+    expect(e('protocol.capability_missing', { capability: 'task.transfer.target.v1' }).key).toBe('handon-machine-old');
     expect(e('node.timeout', { node_id: 'desk' })).toEqual({ key: 'handon-machine-silent', args: { machine: 'desk' } });
     expect(e('node.offline', { node_id: 'desk' }).key).toBe('handon-machine-silent');
   });

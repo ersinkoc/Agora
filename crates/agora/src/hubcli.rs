@@ -102,6 +102,9 @@ const HUB_CAPABILITIES: &[&str] = &[
     // ADR-0156 slice 3 (t-3205 S8b): the owner's transfer of a shared-board task, answered by the hub itself; offered to the unscoped
     // owner's window (`agora_hub::server::client::client_welcome`); no node offers it.
     agora_protocol::handshake::TASK_TRANSFER_SHARED_V1,
+    // ADR-0156 slice 3 (t-3205 S8b step 2e): a node that can be the target of that hand-on (`agora_node::uplink_client`, offered while
+    // its mesh reaches the hub); the hub hands on only to such a machine and publishes the word to the windows.
+    agora_protocol::handshake::TASK_TRANSFER_TARGET_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

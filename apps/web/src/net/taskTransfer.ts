@@ -11,8 +11,10 @@ import { refusalKey } from './refusal';
 export const TASK_TRANSFER_CAPABILITY = 'task.transfer.v1';
 /** The hub takes a hand-on of a task on the shared board (S8b). */
 export const TASK_TRANSFER_SHARED_CAPABILITY = 'task.transfer.shared.v1';
-/** What a target's machine must offer for the hub to hand a shared task on to one of its agents (the hub names the first one missing). */
-export const TRANSFER_TARGET_CAPABILITIES = ['task.transfer.v1', 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1'] as const;
+/** What a target's machine must offer for the hub to hand a shared task on to one of its agents (the hub names the first one missing).
+ *  `task.transfer.target.v1` (step 2e), not a node board's `task.transfer.v1`, which a machine offers only while it writes a board. */
+export const TASK_TRANSFER_TARGET_CAPABILITY = 'task.transfer.target.v1';
+export const TRANSFER_TARGET_CAPABILITIES = [TASK_TRANSFER_TARGET_CAPABILITY, 'task.dispatch', 'task.dispatch_ref.v1', 'board.history.v1'] as const;
 
 export type Checkpoint = agora.v1.TaskCheckpoint.$Properties;
 export type TransferRecord = agora.v1.TaskTransferRecord.$Properties;
@@ -66,7 +68,10 @@ export function transferRequest(projectId: string, taskId: string, writer: strin
 export function handOnError(error: unknown): { key: string; args?: Record<string, string> } {
   const { code, params } = (error ?? {}) as { code?: string; params?: Record<string, string> };
   // The hub names the target machine's missing capability; an older hub, or a board that takes no hand-on, names the transfer's own.
-  if (code === 'protocol.capability_missing' && params?.capability && !params.capability.startsWith('task.transfer')) {
+  // `task.transfer.target.v1` is the target machine's (step 2e): a machine of 0.3.57 lacks it.
+  const capability = params?.capability;
+  if (code === 'protocol.capability_missing' && capability
+    && (capability === TASK_TRANSFER_TARGET_CAPABILITY || !capability.startsWith('task.transfer'))) {
     return { key: 'handon-machine-old' };
   }
   if (code === 'protocol.capability_missing') return { key: 'handon-not-yet' };
