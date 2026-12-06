@@ -7,6 +7,12 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+New 2026-12-06 (agent-197, the Office): [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md), what a working chat or
+adapter agent does, in one line. (a) the node keeps one line per agent from its structured stream (the tool call in progress: its kind
+and path; else the plan step in progress, cut for secrets) and sends it on change, at most every 2 s, as an additive event and snapshot
+field; (b) every window subscribes to every agent's chat; (c) leave it (a working agent without a task reads "Working").
+Recommendation: (a). Unblocks: the Office's, the Agents list's and the phone's "what it does" for agents without a task.
+
 To be written as an amendment (2026-12-06, t-3535, [status](../reviews/2026-12-06-m6-2-detection-status.md)): ADR-0117 decision 6
 (signed detection-rule updates) opens its list with raw Ed25519 under an owner-pinned `rules-root-key`; ADR-0142 Amendment B since
 signs the first-party agent list with the release key through sshsig under its own namespace, shipped in the release. (A) the rule

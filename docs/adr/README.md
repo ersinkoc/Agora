@@ -176,3 +176,4 @@ Date: YYYY-MM-DD
 | 0158 | Only an agent's own processes speak on its mesh socket | Accepted |
 | 0159 | A terminal a person types in may hold back the node's other terminals | Rejected |
 | 0160 | A confined agent starts without forking the node | Accepted |
+| 0161 | An agent says in one line what it is doing | Proposed |

@@ -350,7 +350,7 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   (`net/view.ts` `tiles`); only the demo fills it. The words reach a window only through one agent's chat subscription, and subscribing
   the Office to every agent's chat is a fan-out of agents × clients (ADR-0022). A short activity line from a structured source (a tool
   call's title or a plan step, never a screen), cut for secrets as chat items are and rate-limited, would need a new message or
-  snapshot field: an ADR first.
+  snapshot field: proposed as [ADR-0161](../adr/0161-an-agent-says-in-one-line-what-it-is-doing.md).
 
 ## Windows (**win**)
 
