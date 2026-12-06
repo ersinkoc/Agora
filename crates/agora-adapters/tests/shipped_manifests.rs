@@ -16,6 +16,9 @@ const CURRENT_NOTICE: &str =
 const PASTED: &str =
     include_str!("../../../manifests/agents/fixtures/claude-code/typed_pasted.text");
 
+/// What `typed_manual.screen` (cut from Claude Code's `permission.screen` capture) has in its input box.
+const MANUAL_TEXT: &str = "Use the Bash tool to run exactly: touch probe.txt";
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../manifests/agents")
 }
@@ -139,10 +142,12 @@ fn every_shipped_manifest_loads_and_its_captured_screens_produce_the_expected_st
                 || name == "answered"
                 || name == "ready_shell"
                 || name == "ready_shell_manual"
+                || name == "ready_manual"
                 || name.starts_with("ready_framed@"))
                 && !in_shell_only;
             let typed_text = match name.split('@').next() {
                 Some("typed") => Some("write the tests"),
+                Some("typed_manual") => Some(MANUAL_TEXT),
                 Some("typed_framed" | "typed_unframed" | "typed_shell" | "wrapped_framed") => {
                     Some(MESH_NOTICE)
                 }
@@ -287,6 +292,68 @@ fn claude_shell_footer_without_a_mode_requires_the_same_ready_and_typed_shapes()
         term.feed(b"\r\nEsc to cancel");
         assert!(ready.detect(&term).is_none());
         assert!(typed.detect(&term).is_none());
+    }
+}
+
+/// agent-188's follow-up: Claude Code in manual mode with no shell. An empty box says `? for shortcuts` under it, typed text only
+/// `⏸ manual mode on` (`ready_manual.screen` and `typed_manual.screen` are the real 2.1.319 frames); later versions put the effort
+/// hint on the footer line instead of above the box. Nothing else counts: no bare mode line under an empty box, no shortcuts hint
+/// under typed text, and never with a dialog's `Esc to cancel` on screen.
+#[test]
+fn claude_manual_mode_without_a_shell_is_ready_and_confirms_typed_text() {
+    let manifest =
+        Manifest::parse(&std::fs::read_to_string(root().join("claude-code.toml")).unwrap())
+            .unwrap();
+    let ready = Detector::ready(&manifest);
+    let typed = Detector::typed(&manifest);
+    let effort = format!("{}◐ medium · /effort", " ".repeat(40));
+    let shortcuts = "  ⏸ manual mode on · ? for shortcuts · ← for agents";
+    let cases = [
+        (shortcuts.to_owned(), "", true, false),
+        (format!("{shortcuts}{effort}"), "", true, false),
+        ("  ? for shortcuts".to_owned(), "", true, false),
+        (
+            "  ⏸ manual mode on".to_owned(),
+            "write the tests",
+            false,
+            true,
+        ),
+        (
+            format!("  ⏸ manual mode on{effort}"),
+            "write the tests",
+            false,
+            true,
+        ),
+        ("  ⏸ manual mode on".to_owned(), "", false, false),
+        (shortcuts.to_owned(), "write the tests", false, false),
+        (
+            "  ⏸ manual mode on · 2 files changed".to_owned(),
+            "write the tests",
+            false,
+            false,
+        ),
+    ];
+    for (footer, text, is_ready, is_typed) in cases {
+        let rule = "─".repeat(120);
+        let screen = format!("{rule}\r\n❯ {text}\r\n{rule}\r\n{footer}");
+        let mut term = AlacrittyTerminal::new(Size {
+            cols: 120,
+            rows: 40,
+        });
+        term.feed(screen.as_bytes());
+        assert_eq!(
+            ready.detect(&term).is_some(),
+            is_ready,
+            "ready: {footer:?} {text:?}"
+        );
+        assert_eq!(
+            typed.detect(&term).is_some(),
+            is_typed,
+            "typed: {footer:?} {text:?}"
+        );
+        term.feed(b"\r\nEsc to cancel");
+        assert!(ready.detect(&term).is_none(), "{footer:?}");
+        assert!(typed.detect(&term).is_none(), "{footer:?}");
     }
 }
 

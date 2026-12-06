@@ -2,7 +2,7 @@ kind = "claude-code"
 display_name = "Claude Code"
 # ADR-0123: who serves its models.
 provider = "anthropic"
-version = "2026.12.06.2"
+version = "2026.12.06.3"
 min_engine = 18
 # ADR-0057: before Enter, the box between its two rules must hold the typed prompt (and only it), with the mode footer and no dialog.
 input_box = '^─{20,}\n❯[^\S\n]?((?s:.*?))\n─{20,}$'
@@ -265,6 +265,18 @@ regex = '^─{20,}\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n)?[
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
 
 
+# agent-188's follow-up: in manual mode with no shell running, the footer under an empty box is `⏸ manual mode on · ? for shortcuts`
+# (then `· ← for agents`), which neither rule above matched, so a first message was refused as not ready (`ready_manual.screen`, cut
+# from the real `permission.screen` capture, Claude Code 2.1.319). The shortcuts hint shows only while the box is empty.
+[[ready]]
+id = "empty_prompt_box_shortcuts"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+regex = '^─{20,}\n❯[^\S\n]*(Try "[^\n]*")?[^\S\n]*\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*(?:⏵⏵ [^\n]* on · |⏸ manual mode on · )?\? for shortcuts(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
+not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }]
+
+
 [[typed]]
 id = "typed_prompt_box"
 state = "idle"
@@ -293,4 +305,13 @@ region = "bottom_non_empty_lines(12)"
 # t-3219: a folded text (see `[paste_fold]`) puts `paste again to expand` under the box in place of the mode footer, and it stays there
 # while the placeholder is in the box (`typed_pasted.screen`). One row in the box, the hint right under it.
 regex = '^─{20,}\n❯[^\S\n]+\S[^\n]*\n─{20,}\n[^\S\n]*paste again to expand[^\S\n]*$'
+not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
+
+[[typed]]
+id = "typed_prompt_box_manual"
+state = "idle"
+priority = 100
+region = "bottom_non_empty_lines(12)"
+# Manual mode with no shell: once text is in the box, the footer is `⏸ manual mode on` alone (`typed_manual.screen`, the same capture).
+regex = '^─{20,}\n❯[^\S\n]+\S(?s:.*?)\n─{20,}\n(?:[^\n]*\n)?[^\S\n]*⏸ manual mode on(?: · ← for agents)?(?: {2,}◐ [^\n]* · /effort)?[^\S\n]*$'
 not = [{ contains = "esc to interrupt" }, { contains = "Enter to confirm" }, { contains = "Esc to cancel" }, { contains = "Do you want" }, { regex = '^❯[^\S\n]*Try "' }]
