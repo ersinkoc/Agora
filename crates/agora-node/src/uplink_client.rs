@@ -91,6 +91,8 @@ pub const CAPABILITIES: &[&str] = &[
     "device.trust",
     // ADR-0069: `AgentKind.program` and `NodeOnline.binary` are filled.
     "kinds.program",
+    // ADR-0069 Amendment B (t-2572): `AgentKind.found_outside` is filled for a kind whose program is in a fixed folder off the PATH.
+    agora_protocol::handshake::KINDS_FOUND_OUTSIDE,
     // ADR-0065: speaks the pairing messages (`pairing.v1`, docs/specs/pairing.md). Nothing sends them yet.
     "pairing.v1",
     // ADR-0085: asks the hub for a new certificate before the old one ends. Offered so the hub's answer to the handshake says whether

@@ -230,6 +230,8 @@ export function App() {
       kind: k.kind ?? '', name: k.displayName || (k.kind ?? ''), installed: !!k.installed, level: Number(k.level ?? 0),
       // ADR-0069: the program the machine looks for in its PATH (empty from an older machine).
       program: k.program ?? '',
+      // ADR-0069 Amendment B: the fixed folder off the machine's PATH that holds the program (empty from an older machine).
+      ...(k.foundOutside ? { foundOutside: k.foundOutside } : {}),
       // ADR-0123: the company behind the kind's models, as its manifest names it (empty from an older machine).
       provider: validProvider(k.provider ?? '') ? (k.provider as string) : '',
       // ADR-0059: the kind's launch options (the machine keeps their arguments).

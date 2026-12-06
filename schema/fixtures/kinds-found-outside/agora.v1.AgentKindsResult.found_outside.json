@@ -1,0 +1,18 @@
+{
+  "kinds": [
+    {
+      "kind": "claude-code",
+      "displayName": "Claude Code",
+      "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+      "installed": true,
+      "program": "claude"
+    },
+    {
+      "kind": "codex",
+      "displayName": "Codex",
+      "level": "INTEGRATION_LEVEL_L1_MANIFEST",
+      "program": "codex",
+      "foundOutside": "~/.bun/bin"
+    }
+  ]
+}

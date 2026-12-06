@@ -1687,12 +1687,17 @@ fn agent_kinds(say: &Say, o: &Opts) -> ExitCode {
                 say.out(key!("cli-agent-kinds-empty"), &[]);
             }
             for k in &list.kinds {
-                let line = format!(
+                let mut line = format!(
                     "{}\t{}\t{}",
                     k.kind,
                     k.display_name,
                     if k.installed { "installed" } else { "missing" }
                 );
+                // ADR-0069 Amendment B: a fourth column names the fixed folder off the node's PATH that holds the program.
+                if !k.found_outside.is_empty() {
+                    line.push('\t');
+                    line.push_str(&k.found_outside);
+                }
                 if !out_line(&line) {
                     break;
                 }

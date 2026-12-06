@@ -72,6 +72,10 @@ pub const SHARE_ITEMS: &str = "share.items";
 /// negotiated this, since an older hub or window would show them as given. Named in the schema step (t-2316); offered by nobody until
 /// the build step.
 pub const SHARE_ITEMS_NOT_GIVEN: &str = "share.items.not_given";
+/// ADR-0069 Amendment B (t-2572): `AgentKind.found_outside` is filled: for a kind whose program is not on the node's PATH, the first
+/// folder of the node's fixed list that holds it, home-relative. The hub passes it to every role unchanged (it is always one of the
+/// fixed strings); an older peer ignores the field.
+pub const KINDS_FOUND_OUTSIDE: &str = "kinds.found_outside";
 /// ADR-0019 Amendment A (t-601): the hub keeps releases its owner added (`agora hub releases`) and answers `ReleaseList` (the owner's
 /// window: every channel; a node: its own).
 pub const HUB_RELEASES_V1: &str = "hub.releases.v1";
@@ -118,6 +122,7 @@ pub const NAMED: &[&str] = &[
     MESH_UNREAD_V1,
     SHARE_ITEMS,
     SHARE_ITEMS_NOT_GIVEN,
+    KINDS_FOUND_OUTSIDE,
     HUB_RELEASES_V1,
     NODE_UPDATE_V1,
     CHAT_EARLIER_HISTORY_V1,

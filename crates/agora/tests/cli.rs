@@ -1044,6 +1044,59 @@ fn doctor_names_a_program_in_a_fixed_folder_outside_path() {
     assert!(!text.contains(folder.to_string_lossy().as_ref()), "{text}");
 }
 
+/// ADR-0069 Amendment B (t-2572): a running node's kinds answer names the fixed folder off its PATH that holds a missing kind's program
+/// (`AgentKind.found_outside`), and `agora agent kinds` prints it as a fourth column; a kind found nowhere keeps three.
+#[test]
+fn agent_kinds_names_a_program_in_a_fixed_folder_outside_path() {
+    if !supported() || !agora_platform::common_program_folders().contains(&"~/.local/bin") {
+        return;
+    }
+    let s = setup("kinds-outside-path");
+    let folder = s.home.join(".local/bin");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = "agora-kinds-outside-fixture.exe";
+    let file = folder.join(program);
+    std::fs::write(&file, []).unwrap();
+    agora_platform::set_executable(&file, true).unwrap();
+    std::fs::write(
+        s.home.join("manifests/outside-path.toml"),
+        format!("kind = \"outside-path\"\ndisplay_name = \"Outside PATH\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [{program:?}]\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        s.home.join("manifests/nowhere.toml"),
+        "kind = \"nowhere\"\ndisplay_name = \"Nowhere\"\nversion = \"1\"\nmin_engine = 1\n[process]\nlaunch = [\"agora-no-such-program\"]\n",
+    )
+    .unwrap();
+    // The node looks in the fixed folders below its home (`HOME`), as `agora doctor` does.
+    let _node = NodeProc(
+        Command::new(AGORA)
+            .current_dir(&s.home)
+            .args(["node", "run", "--project"])
+            .arg(&s.repo)
+            .env("AGORA_HOME", &s.home)
+            .env("HOME", &s.home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start node"),
+    );
+    let sock = s.home.join("node.sock");
+    let end = Instant::now() + Duration::from_secs(60);
+    while !sock.exists() {
+        assert!(Instant::now() < end, "node did not create its socket");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let (code, out, _) = cli(&s, &["agent", "kinds"]);
+    assert_eq!(code, 0);
+    assert!(
+        out.contains("outside-path\tOutside PATH\tmissing\t~/.local/bin\n"),
+        "{out}"
+    );
+    assert!(out.contains("nowhere\tNowhere\tmissing\n"), "{out}");
+    assert!(!out.contains(folder.to_string_lossy().as_ref()), "{out}");
+}
+
 #[test]
 fn node_stdio_carries_the_framed_protocol_over_pipes() {
     use agora_protocol::frame::DEFAULT_MAX_PAYLOAD;

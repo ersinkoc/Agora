@@ -56,3 +56,9 @@ One proto field with a golden fixture, `protocol.md`, the probe in `agora-platfo
 kinds answer, the web and CLI sentences in en and tr. No change to how agents start: a program found outside the PATH is still not
 started from there.
 
+### Implementation (t-2572)
+Built in steps: the probe (`agora_platform::common_program_folders`, `agora_node::doctor::find_program_outside_path`, 1dd13952a),
+`agora doctor`'s `agent-outside-path` (0ef3fdbca), the window's sentence (836b3a86f, d26797160), then the wire step:
+`AgentKind.found_outside = 11` with the capability `kinds.found_outside` (offered by the node, agreed by the hub), the node filling it
+in its kinds answer for a kind that cannot start, golden fixtures in `schema/fixtures/kinds-found-outside/`, and `agora agent kinds`
+printing it as a fourth column (a data line, not a sentence; `agora doctor` keeps the sentence).

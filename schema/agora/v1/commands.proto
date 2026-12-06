@@ -1148,7 +1148,11 @@ message AgentKind {
   bool accounts = 9;
   // ADR-0150: the node can answer `AgentLastReply` for an agent of this kind (its manifest has `[reply]`).
   bool last_reply = 10;
-  // (11 is held by ADR-0069 Amendment B.)
+  // ADR-0069 Amendment B: set only when `installed` is false, the first folder of the node's fixed list of common program folders
+  // (one list per operating system) that holds a runnable `program` but is not on the node's PATH, written home-relative
+  // (`~/.local/bin`). Always one of the fixed strings, so it names no user and no folder the person chose; the node's PATH is never
+  // sent. Empty otherwise, and from an old node (capability `kinds.found_outside`).
+  string found_outside = 11;
   // ADR-0154: the node can list this kind's earlier sessions (`AgentSessions`, its manifest has `[sessions]`) and start a picked one
   // (`AgentLaunch.resume_session_id`). Old nodes send false.
   bool sessions = 12;

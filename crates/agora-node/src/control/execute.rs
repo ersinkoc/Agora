@@ -241,49 +241,64 @@ pub(super) fn execute(ctx: &ControlContext, cmd: &Cmd) -> Result<v1::CommandOk, 
             };
             let kinds = kinds
                 .into_iter()
-                .map(|k| v1::AgentKind {
-                    // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
-                    accounts: k.accounts,
-                    // ADR-0150: the kind's manifest says how to read its replies.
-                    last_reply: k.last_reply,
-                    // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
-                    sessions: keeps.contains(&k.kind),
-                    provider: k.provider,
-                    kind: k.kind,
-                    display_name: k.display_name,
-                    level: match k.level {
-                        agora_core::IntegrationLevel::L0Generic => v1::IntegrationLevel::L0Generic,
-                        agora_core::IntegrationLevel::L1Manifest => {
-                            v1::IntegrationLevel::L1Manifest
-                        }
-                        agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
-                        agora_core::IntegrationLevel::L3Adapter => v1::IntegrationLevel::L3Adapter,
-                    } as i32,
-                    installed: k.installed,
+                .map(|k| {
                     // ADR-0069: a bare file name, never a path (a manifest may name its program by path).
-                    program: std::path::Path::new(&k.program)
+                    let program = std::path::Path::new(&k.program)
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    settings: k
-                        .settings
-                        .iter()
-                        .map(|st| v1::LaunchSettingSpec {
-                            id: st.id.clone(),
-                            label: st.label.clone(),
-                            values: st.values.clone(),
-                            default_value: st.default.clone().unwrap_or_default(),
-                        })
-                        .collect(),
-                    launch_options: k
-                        .launch_options
-                        .iter()
-                        .map(|o| v1::LaunchOption {
-                            id: o.id.clone(),
-                            label: o.label.clone(),
-                            skips_permissions: o.skips_permissions,
-                        })
-                        .collect(),
+                        .unwrap_or_default();
+                    // ADR-0069 Amendment B: only for a kind that cannot start, the first fixed folder off the PATH that holds its
+                    // program; always one of the fixed strings, never a path the person chose.
+                    let found_outside = found_outside_for(
+                        k.installed,
+                        &k.program,
+                        crate::doctor::find_program_outside_path,
+                    );
+                    v1::AgentKind {
+                        found_outside,
+                        // ADR-0134 decision 4 (M3.10): the kind can launch in an account of its own here.
+                        accounts: k.accounts,
+                        // ADR-0150: the kind's manifest says how to read its replies.
+                        last_reply: k.last_reply,
+                        // ADR-0154: this node lists the kind's earlier conversations (`AgentSessions`) and continues a picked one.
+                        sessions: keeps.contains(&k.kind),
+                        provider: k.provider,
+                        kind: k.kind,
+                        display_name: k.display_name,
+                        level: match k.level {
+                            agora_core::IntegrationLevel::L0Generic => {
+                                v1::IntegrationLevel::L0Generic
+                            }
+                            agora_core::IntegrationLevel::L1Manifest => {
+                                v1::IntegrationLevel::L1Manifest
+                            }
+                            agora_core::IntegrationLevel::L2Acp => v1::IntegrationLevel::L2Acp,
+                            agora_core::IntegrationLevel::L3Adapter => {
+                                v1::IntegrationLevel::L3Adapter
+                            }
+                        } as i32,
+                        installed: k.installed,
+                        program,
+                        settings: k
+                            .settings
+                            .iter()
+                            .map(|st| v1::LaunchSettingSpec {
+                                id: st.id.clone(),
+                                label: st.label.clone(),
+                                values: st.values.clone(),
+                                default_value: st.default.clone().unwrap_or_default(),
+                            })
+                            .collect(),
+                        launch_options: k
+                            .launch_options
+                            .iter()
+                            .map(|o| v1::LaunchOption {
+                                id: o.id.clone(),
+                                label: o.label.clone(),
+                                skips_permissions: o.skips_permissions,
+                            })
+                            .collect(),
+                    }
                 })
                 .collect();
             Ok(v1::CommandOk {
@@ -1941,6 +1956,21 @@ pub(super) struct NeedsSignIn {
     pub(super) methods: Vec<agora_adapters::host::AuthMethod>,
 }
 
+/// ADR-0069 Amendment B (t-2572): `AgentKind.found_outside` for a kind: empty when it can start (`installed`) or names no program,
+/// else what `probe` (the fixed folders off the PATH, [`crate::doctor::find_program_outside_path`]) finds, which is always one of the
+/// fixed strings.
+fn found_outside_for(
+    installed: bool,
+    program: &str,
+    probe: impl Fn(&str) -> Option<&'static str>,
+) -> String {
+    // A program named by path is never searched for on the PATH, so a copy of its name in a fixed folder would not help (agora-ac).
+    if installed || program.is_empty() || std::path::Path::new(program).components().count() != 1 {
+        return String::new();
+    }
+    probe(program).unwrap_or_default().to_owned()
+}
+
 /// `AgentLaunch`: an agent started in a folder the person chose. `reuse` (t-606): the id to start it under, a pending sign-in's. A
 /// start refused because nobody signed the agent in says how it signs in in `needs`.
 /// ADR-0134 decisions 3 and 4 (M3.10): the accounts `kind` can launch with, with their statuses (cached; checked at most
@@ -2202,4 +2232,22 @@ pub(super) fn launch_in_folder(
         workspace_id,
         path,
     })
+}
+
+#[cfg(test)]
+mod found_outside_tests {
+    use super::found_outside_for;
+
+    /// ADR-0069 Amendment B: only a kind that cannot start, and names a program, is looked for off the PATH.
+    #[test]
+    fn only_a_missing_program_is_looked_for_outside_the_path() {
+        let probe = |p: &str| (p == "codex").then_some("~/.bun/bin");
+        assert_eq!(found_outside_for(false, "codex", probe), "~/.bun/bin");
+        assert_eq!(found_outside_for(true, "codex", probe), "");
+        assert_eq!(found_outside_for(false, "", probe), "");
+        assert_eq!(found_outside_for(false, "wstack", probe), "");
+        // A program named by path is never searched for on the PATH: no hint either.
+        assert_eq!(found_outside_for(false, "/opt/x/codex", probe), "");
+        assert_eq!(found_outside_for(false, "tools/codex", probe), "");
+    }
 }
