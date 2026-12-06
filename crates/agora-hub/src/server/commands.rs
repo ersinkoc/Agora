@@ -1011,8 +1011,10 @@ where
         return Ok(());
     }
     // ADR-0155 (t-2125 slice 2b-2b): a node's full statement of its team is the hub's to take, never a window's (protocol.md
-    // "Project teams", rule 6): a window holds the team from its snapshot and the writer's deltas.
-    if matches!(&d.event.body, Some(v1::event::Body::TeamChanged(c)) if c.full) {
+    // "Project teams", rule 6): a window holds the team from its snapshot, the writer's deltas and the hub's own restatements.
+    if d.event.producer_id != crate::ca::RESERVED_HUB_ID
+        && matches!(&d.event.body, Some(v1::event::Body::TeamChanged(c)) if c.full)
+    {
         return Ok(());
     }
     // ADR-0115: a window gets an older node's project id folded, as the snapshot has it.

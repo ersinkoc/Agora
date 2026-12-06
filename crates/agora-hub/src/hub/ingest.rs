@@ -100,6 +100,19 @@ impl Hub {
                         self.remember_task_notice_parent(verified);
                     }
                 }
+                // ADR-0155 (the slice 2a-2 supplement's second line): a node's full statement that changed the hub's copy of a team is
+                // stated again by the hub, as its own, for the windows that understand it (`send_window_event`).
+                let team_before = match &event.body {
+                    Some(Body::TeamChanged(c)) if c.full => {
+                        let key = (
+                            event.producer_id.clone(),
+                            agora_core::fold_project_id(&c.project_id).into_owned(),
+                        );
+                        let before = g.view.teams.get(&key).cloned();
+                        Some((key, c.project_id.clone(), before))
+                    }
+                    _ => None,
+                };
                 Self::publish(
                     g,
                     Delivered {
@@ -107,6 +120,27 @@ impl Hub {
                         event: Arc::new(event),
                     },
                 );
+                if let Some((key, project_id, before)) = team_before {
+                    if let Some(after) = g.view.teams.get(&key).cloned() {
+                        if Some(&after) != before.as_ref() {
+                            let team = after.wire(&key.0, &project_id);
+                            let restated = Body::TeamChanged(agora_protocol::v1::TeamChanged {
+                                project_id,
+                                local_board_node_id: key.0.clone(),
+                                team_version: team.team_version,
+                                upserted: team.members,
+                                full: true,
+                                ..Default::default()
+                            });
+                            if let Err(e) = self.emit(g, restated, at_ms) {
+                                crate::log_line!(
+                                    "team: restatement for {} not recorded: {e:?}",
+                                    key.0
+                                );
+                            }
+                        }
+                    }
+                }
                 if let Some((who, action, node, outcome, at_ms)) = audit {
                     let _ = crate::audit::Audit::new(self.store())
                         .record(at_ms, &who, &action, &node, &outcome);

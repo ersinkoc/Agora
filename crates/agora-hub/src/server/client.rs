@@ -1080,6 +1080,7 @@ async fn send_window_event<S>(
     delivered: &crate::hub::Delivered,
     access: &crate::users::Access,
     local_review_boards: bool,
+    team_restatements: bool,
     legacy_tasks: &mut LegacyTasks,
 ) -> Result<(), ServeError>
 where
@@ -1089,6 +1090,13 @@ where
         delivered.event.body,
         Some(v1::event::Body::LegacyTaskRetired(_))
     ) {
+        return Ok(());
+    }
+    // ADR-0155 (the slice 2a-2 supplement's second line): the hub's restatement of a team goes only to a window that said it
+    // understands it (`Subscribe.team_restatements`); a node's own full statement reaches no window (`send_shown`).
+    if !team_restatements
+        && matches!(&delivered.event.body, Some(v1::event::Body::TeamChanged(c)) if c.full)
+    {
         return Ok(());
     }
     if !local_review_boards {
@@ -1391,6 +1399,7 @@ where
             d,
             &current,
             sub.local_review_boards,
+            sub.team_restatements,
             &mut legacy_tasks,
         )
         .await?;
@@ -1498,6 +1507,7 @@ where
                             d,
                             &current,
                             sub.local_review_boards,
+                            sub.team_restatements,
                             &mut legacy_tasks,
                         )
                         .await?;

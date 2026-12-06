@@ -1852,6 +1852,96 @@ async fn a_writers_team_reaches_windows_as_deltas_and_in_the_snapshot_never_as_a
     );
 }
 
+/// ADR-0155 (the slice 2a-2 supplement's second line): a window that set `Subscribe.team_restatements` gets the hub's own full
+/// statement of a team when a node's full statement changed the hub's copy, then the writer's deltas; a node's statement that changes
+/// nothing brings no restatement.
+#[tokio::test]
+async fn a_window_that_asks_gets_the_hubs_restatement_once_the_copy_changed() {
+    let teams = agora_protocol::handshake::TEAM_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![teams.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let (mut node, _t) = node_conn(&st, "n1").await;
+    handshake_offering(&mut node, &[teams]).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(
+        &mut client,
+        v1::Subscribe {
+            team_restatements: true,
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    )
+    .await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let member = |agent: &str, first: u8, role: v1::TeamRole| v1::TeamMember {
+        agent: Some(v1::TeamAgentIdentity {
+            node_id: "n1".into(),
+            agent_id: agent.into(),
+            first_run_id: vec![first; 16],
+        }),
+        role: role as i32,
+        bound_run_id: Vec::new(),
+    };
+    let change = |version: u64, full: bool, upserted: Vec<v1::TeamMember>| {
+        Body::TeamChanged(v1::TeamChanged {
+            project_id: "folder:3f9a2c".into(),
+            local_board_node_id: "n1".into(),
+            team_version: version,
+            upserted,
+            full,
+            ..Default::default()
+        })
+    };
+    let lead = member("a", 1, v1::TeamRole::Leader);
+    for (seq, body) in [
+        (1, online("n1")),
+        (2, change(1, true, vec![lead.clone()])),
+        // The same team again: the copy does not change, so nothing is restated.
+        (3, change(1, true, vec![lead.clone()])),
+        (
+            4,
+            change(2, false, vec![member("b", 2, v1::TeamRole::Reviewer)]),
+        ),
+    ] {
+        node.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut node).await;
+    }
+    let mut got = Vec::new();
+    for _ in 0..12 {
+        let fr = recv(&mut client).await;
+        if fr.kind != kinds::POSITIONED_EVENT {
+            continue;
+        }
+        let ev = v1::PositionedEvent::decode(fr.payload.as_slice())
+            .unwrap()
+            .event
+            .unwrap();
+        if let Some(Body::TeamChanged(c)) = ev.body {
+            got.push((ev.producer_id, c.team_version, c.full, c.upserted.len()));
+            if c.team_version == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        got,
+        [
+            ("hub".to_string(), 1, true, 1),
+            ("n1".to_string(), 2, false, 1)
+        ],
+        "the hub's restatement once, then the writer's delta; never the node's full statement"
+    );
+}
+
 /// ADR-0156 slice 1 (t-2809): a quota group reaches a machine that agreed on `usage.quota_routes.v1` and stops at the hub for one that
 /// did not; a project's quota settings are answered by the hub itself (`share` off when none were set), and unsigned ones are refused.
 #[tokio::test]

@@ -487,7 +487,10 @@ impl Scope {
         match body {
             Body::LocalTaskBoardChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
             // ADR-0155 (t-2125 slice 2b-2b): a node-local board's team goes where its board goes.
-            Body::TeamChanged(e) => self.projects.contains(&pq(node, &e.project_id)),
+            // The writer the statement names: the producer for a node's own (the session checks it), the board's for the hub's.
+            Body::TeamChanged(e) => self
+                .projects
+                .contains(&pq(&e.local_board_node_id, &e.project_id)),
             Body::WorkspaceStatusChanged(e) => {
                 self.granted(self.workspaces.get(&q(&e.workspace_id)))
             }
@@ -2470,5 +2473,27 @@ mod tests {
             assert!(s.confine_answer("n1", &mut refused));
             assert!(!s.confine_answer("n1", &mut ok(command_ok::Result::Empty(v1::Empty {}))));
         }
+    }
+
+    /// ADR-0155: a team statement goes where its board goes, named by the writer it states: a node's own and the hub's restatement of
+    /// it alike (its producer is `hub`); another machine's board, or another project, stays out.
+    #[test]
+    fn a_team_statement_goes_where_its_writers_board_goes() {
+        let mut scope = Scope::from_view(BTreeSet::from(["n1/p".to_string()]), &View::default());
+        let team = |producer: &str, writer: &str, project: &str| Event {
+            producer_id: producer.into(),
+            body: Some(Body::TeamChanged(agora_protocol::v1::TeamChanged {
+                project_id: project.into(),
+                local_board_node_id: writer.into(),
+                team_version: 1,
+                full: producer == "hub",
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        assert!(scope.admit(&team("n1", "n1", "p")));
+        assert!(scope.admit(&team("hub", "n1", "p")));
+        assert!(!scope.admit(&team("hub", "n2", "p")));
+        assert!(!scope.admit(&team("hub", "n1", "q")));
     }
 }
