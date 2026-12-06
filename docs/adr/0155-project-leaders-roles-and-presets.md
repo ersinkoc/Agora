@@ -188,6 +188,9 @@ shape is agent-187's proposal (2026-12-05).
     - `BoardJoinTaskV2` `reviews` = 15, mapped like `parent_task_id`; an unmapped id refuses the join.
     - Former holders are not transferred (option (a)): a joined review task whose holder history is not proven complete refuses review
       by every agent, and the board makes no independence claim for it. Carrying holder lists is a separate, unapproved proposal.
+    - Implementation note (t-2931 slice 3d-1): the hub's stored board keeps each card's holders, its review link and its authors; a
+      board it stored before (no `provenance` marker) counts every card's holders as unknown, so no agent may review it (fail closed),
+      as a node counts a version 1 store's cards.
   - **Slice 2a-2 supplement** (t-2125, approved by the maintainer on 2026-12-05, "evet onaylıyorum", to agent-191; text
     `.temp_files/t2125/schema-supplement-2a2.md`, written by agent-188 on agora-ac's choice): `TeamChanged` `full` = 8. With it,
     `upserted` is the whole team of a local board's project at `team_version` and `removed` is empty; only the board's writer

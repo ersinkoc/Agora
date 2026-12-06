@@ -26,6 +26,7 @@ use crate::projection::View;
 
 mod fleet;
 mod promotion;
+mod provenance;
 pub(crate) mod teams;
 
 use fleet::*;
@@ -767,11 +768,22 @@ impl Boards {
                 if let Some(fields) = &t.fields {
                     row["fields"] = json!(fields.encode_to_vec());
                 }
+                // ADR-0155 (t-2931 slice 3d-1): its review provenance, so a restart keeps who may not review it.
+                if let Some(reviews) = &t.reviews {
+                    row["reviews"] = json!(reviews.as_str());
+                }
+                if let Some(holders) = provenance::holders_json(&t.holders) {
+                    row["holders"] = holders;
+                }
+                if let Some(authors) = provenance::holders_json(&t.authors) {
+                    row["authors"] = authors;
+                }
                 row
             })
             .collect();
         let mut stored =
             json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        stored[provenance::MARKER] = json!(1);
         if mesh.pinned_shared_board() {
             stored["durable_writer"] = json!(true);
         }
@@ -803,6 +815,11 @@ impl Boards {
             .iter()
             .filter_map(|b| serde_json::from_slice::<Value>(b).ok())
             .filter(Value::is_object)
+            // ADR-0155 (agora-ac's F1 on 3d-1): a part stored before provenance closes its cards before it is merged.
+            .map(|mut b| {
+                provenance::close_unmarked(&mut b);
+                b
+            })
             .collect();
         let tasks_of =
             |b: &Value| -> Vec<Value> { b["tasks"].as_array().cloned().unwrap_or_default() };
@@ -893,6 +910,15 @@ impl Boards {
                     linked.insert(id_of(&t));
                     linked.insert(parent.clone());
                     t["parent_task_id"] = json!(parent);
+                }
+                // ADR-0155 (t-2931 slice 3d-1): a review link follows its task's new id; one to a task of another board is dropped
+                // (its `authors` stay, so they stay refused).
+                if let Some(reviewed) = t["reviews"].as_str().map(str::to_string) {
+                    if own.contains(&reviewed) {
+                        t["reviews"] = json!(rename(&reviewed));
+                    } else if let Some(row) = t.as_object_mut() {
+                        row.remove("reviews");
+                    }
                 }
                 tasks.push(t);
             }
@@ -1009,6 +1035,7 @@ impl Boards {
         }
         let mut stored =
             json!({"next": next, "tasks": tasks, "leases": leases, "through": through});
+        stored[provenance::MARKER] = json!(1);
         if boards
             .iter()
             .any(|board| board["durable_writer"].as_bool() == Some(true))
@@ -1096,6 +1123,7 @@ impl Boards {
         let Ok(v) = serde_json::from_slice::<Value>(bytes) else {
             return Vec::new();
         };
+        let marked = provenance::marked(&v);
         let Some(task_values) = v["tasks"].as_array() else {
             return Vec::new();
         };
@@ -1185,6 +1213,20 @@ impl Boards {
                     Some(fields)
                 }
             };
+            // ADR-0155 (t-2931 slice 3d-1): its review provenance; a value this hub does not write refuses the board.
+            let (Some(reviews), Some(holders), Some(authors)) = (
+                provenance::reviews_of(t),
+                provenance::holders_of(t, "holders"),
+                provenance::holders_of(t, "authors"),
+            ) else {
+                return Vec::new();
+            };
+            // A board stored before provenance forgot who held its cards: held by unknown agents, nobody may review them.
+            let holders = if marked {
+                holders
+            } else {
+                agora_mesh::broker::Holders::new([], true)
+            };
             tasks.push(TaskEntry {
                 id: agora_core::TaskId::new(text(t, "id")),
                 project: project.to_string(),
@@ -1219,9 +1261,9 @@ impl Boards {
                 summary: t["summary"].as_str().map(str::to_string),
                 review,
                 fields,
-                reviews: None,
-                holders: Default::default(),
-                authors: Default::default(),
+                reviews,
+                holders,
+                authors,
             });
         }
         let Some(next) = v["next"].as_u64() else {

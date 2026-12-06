@@ -731,4 +731,6 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   agent that held the reviewed task (claimed it, was given it or had it handed over); the call is refused with
   `task.reviewer_is_author` and nothing moves. A handoff does not wash the author out, and the agents that held the reviewed task when
   the link was made stay refused once that task is gone. A task remembers at most 64 holders; past that, every agent is refused.
-  Holders are remembered by agent id, so an agent started later under the same id stays refused too (fail closed).
+  Holders are remembered by agent id, so an agent started later under the same id stays refused too (fail closed). The hub's shared
+  board keeps them in its store too (t-2931); a board the hub stored before that counts every card's holders as unknown, so no agent
+  may review it, as a node does with a version 1 store.

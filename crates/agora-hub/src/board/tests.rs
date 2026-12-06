@@ -1084,6 +1084,128 @@ mod board_tests {
         assert_eq!(merged["team"], later);
     }
 
+    /// ADR-0155 (t-2931 slice 3d-1): a stored board brings back who held each task and which task a review task reviews, so a hub
+    /// restart keeps former holders from reviewing; a value the hub does not write refuses the board; a merge renames a link with its
+    /// task and drops one to another board's task (its authors stay).
+    #[test]
+    fn a_stored_board_keeps_its_review_provenance() {
+        let held = json!({"agents": ["n1/a", "n2/b"], "overflow": false});
+        let task = |id: &str| json!({"id": id, "title": "a task", "detail": "", "depends_on": [], "done": false});
+        let mut work = task("t-1");
+        work["holders"] = held.clone();
+        let mut review = task("t-2");
+        review["reviews"] = json!("t-1");
+        review["authors"] = held.clone();
+        let stored = json!({"next": 3, "tasks": [work.clone(), review.clone()], "leases": [], "provenance": 1});
+        let board = Boards::new();
+        board.load("p", stored.to_string().as_bytes(), 0);
+        let again: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        assert_eq!(saved_task(&again, "t-1")["holders"], held);
+        assert_eq!(saved_task(&again, "t-2")["reviews"], json!("t-1"));
+        assert_eq!(saved_task(&again, "t-2")["authors"], held);
+        assert!(saved_task(&again, "t-2").get("holders").is_none());
+        // A board stored before provenance (no marker): who held its cards is forgotten, so each is held by unknown agents (nobody
+        // may review it), and it is stored again marked and closed.
+        let board = Boards::new();
+        board.load(
+            "p",
+            json!({"next": 2, "tasks": [task("t-1")], "leases": []})
+                .to_string()
+                .as_bytes(),
+            0,
+        );
+        let again: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        assert_eq!(again["provenance"], json!(1));
+        assert_eq!(
+            saved_task(&again, "t-1")["holders"],
+            json!({"agents": [], "overflow": true})
+        );
+        // A damaged holder list refuses the board.
+        let mut damaged = work.clone();
+        damaged["holders"] = json!({"agents": ["no-machine"], "overflow": false});
+        let board = Boards::new();
+        board.load(
+            "p",
+            json!({"next": 2, "tasks": [damaged], "leases": [], "provenance": 1})
+                .to_string()
+                .as_bytes(),
+            0,
+        );
+        assert!(!board.has("p"));
+        // Merged with a board whose t-1 and t-2 are taken: the review link follows t-2's own t-1 to its new id.
+        let other =
+            json!({"next": 3, "tasks": [task("t-1"), task("t-2")], "leases": [], "provenance": 1});
+        let merged = Boards::new().merge_snapshots(
+            &[
+                other.to_string().into_bytes(),
+                stored.to_string().into_bytes(),
+            ],
+            0,
+            |_| false,
+        );
+        let merged: Value = serde_json::from_slice(&merged.bytes).unwrap();
+        let rows = merged["tasks"].as_array().unwrap();
+        let moved_review = rows.iter().find(|t| t["authors"] == held).unwrap();
+        let moved_work = rows.iter().find(|t| t["holders"] == held).unwrap();
+        assert_eq!(moved_review["reviews"], moved_work["id"]);
+        assert_ne!(moved_work["id"], json!("t-1"));
+    }
+
+    /// ADR-0115 with ADR-0155 (agora-ac's P4 on 3d-1): two spellings' boards each holding a task t-1 with its own holders merge into
+    /// two tasks (the second renamed), and each keeps every holder it had: a merge never joins two tasks, so no holder is lost, and an
+    /// overflow stays.
+    /// agora-ac's F1 on 3d-1: merging a board stored before provenance with a marked one closes only the old board's cards.
+    #[test]
+    fn a_merge_closes_only_the_cards_of_a_board_stored_before_provenance() {
+        let task = |id: &str| json!({"id": id, "title": "a task", "detail": "", "depends_on": [], "done": false});
+        let mut held = task("t-2");
+        held["holders"] = json!({"agents": ["n1/a"], "overflow": false});
+        let old = json!({"next": 2, "tasks": [task("t-1")], "leases": []});
+        let new = json!({"next": 3, "tasks": [held], "leases": [], "provenance": 1});
+        let merged = Boards::new().merge_snapshots(
+            &[old.to_string().into_bytes(), new.to_string().into_bytes()],
+            0,
+            |_| false,
+        );
+        let merged: Value = serde_json::from_slice(&merged.bytes).unwrap();
+        assert_eq!(merged["provenance"], json!(1));
+        assert_eq!(
+            saved_task(&merged, "t-1")["holders"],
+            json!({"agents": [], "overflow": true})
+        );
+        assert_eq!(
+            saved_task(&merged, "t-2")["holders"],
+            json!({"agents": ["n1/a"], "overflow": false})
+        );
+    }
+
+    #[test]
+    fn merged_spellings_keep_every_tasks_holders() {
+        let task = |holders: Value| json!({"id": "t-1", "title": "a task", "detail": "", "depends_on": [], "done": false, "holders": holders});
+        let one = json!({"agents": ["n1/a"], "overflow": false});
+        let two = json!({"agents": ["n2/b"], "overflow": true});
+        let boards = [
+            json!({"next": 2, "tasks": [task(one.clone())], "leases": [], "provenance": 1})
+                .to_string()
+                .into_bytes(),
+            json!({"next": 2, "tasks": [task(two.clone())], "leases": [], "provenance": 1})
+                .to_string()
+                .into_bytes(),
+        ];
+        let merged = Boards::new().merge_snapshots(&boards, 0, |_| false);
+        let board = Boards::new();
+        board.load("p", &merged.bytes, 0);
+        let again: Value = serde_json::from_slice(&board.snapshot("p", 0).unwrap()).unwrap();
+        let mut kept: Vec<Value> = again["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["holders"].clone())
+            .collect();
+        kept.sort_by_key(|h| h.to_string());
+        assert_eq!(kept, [one, two]);
+    }
+
     #[test]
     fn invalid_stored_task_fields_do_not_partly_restore_the_board() {
         let board = Boards::new();
