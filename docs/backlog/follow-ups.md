@@ -29,12 +29,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   2026-12-05): F2403 is fixed for a standby following a hub of this build (the head comes on the stream, the lag is known); a copy
   kept against an older hub still has the interim and needs the flag. Remove the flag, its audit row and its words once the oldest
   supported hub offers `hub.replica.head.v1`.
-- **Measure the standby's second fsync per events frame on Linux** (agora-ac's review of t-2320 step D, 92d64ca26, 2026-12-05; t-3157):
-  `stream_head` writes the `head` file durably after each committed frame. Measured on macOS APFS in 2d54088c1: about 9 ms a frame
-  (107–215 frames/s, 5,300–5,800 events/s in 50-event frames), which does not matter at a 5 s lag target and blackview's peak of
-  30 events/s ([performance.md](../design/performance.md)). Left: the same two `standby_client` tests (`head_cost_per_frame`,
-  `standby_lag`) on Linux ext4 (gmktec). If a standby's frame rate ever nears the cap, keep the head in the copy's database, in the
-  events' own transaction.
 - **A confined start forks the whole node, which holds its descriptors for milliseconds** (agent-86, 2026-12-04; t-2936,
   2026-12-06, measured on blackview). A spawn with a `pre_exec` forks, and the child holds copies of every descriptor of the node, flock'd
   locks and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident,

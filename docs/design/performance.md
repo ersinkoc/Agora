@@ -333,7 +333,34 @@ The head costs about 9 ms per frame on APFS, and caps one-event frames near 125 
 frames grow under load. Against the stream's 5 s lag target ([hub replication](hub-replication.md) section 10) and blackview's peak of
 30 events a second, it does not matter, and the head stays as it is. Keeping it in the copy's database, in the events' own transaction,
 would remove the cost: the head and its events would commit, or be lost in a crash, together. That is the change to make if a
-standby's frame rate ever nears the cap. Linux (ext4) runs the same two tests.
+standby's frame rate ever nears the cap. The Linux numbers follow.
+
+### The standby's head per events frame on Linux ext4 (t-3157, 2026-12-06, `ba8408bb8`)
+
+The same two tests on gmktec-ubuntu: AMD Ryzen 7 PRO 6850H (16 threads), Samsung MZVL21T0HCLR NVMe, ext4 (`rw,relatime`), Linux
+7.0, release build, scratch `TMPDIR` on that disk. std's `sync_all` is `fsync(2)` here. Three runs each. Each run started only once
+the 1-minute load was under 8, but the machine and its disk are shared: other agents' builds and other projects' tests ran meanwhile.
+The ranges are across runs.
+
+- Per frame, the copy alone (`head_cost_per_frame`):
+
+| Frame | Head off | Head on (file synced) | Head on, folder synced too (as `agora standby`) |
+|---|---|---|---|
+| 1 event | 6,300–7,200 frames/s, p95 0.08–0.09 ms | 99–128 frames/s, p50 6.6–12.0 ms, p95 12.5–13.6 ms | 48–66 frames/s, p50 12.9–23.1 ms, p95 24.7–25.8 ms, p99 27–33 ms |
+| 50 events | 1,000–1,470 frames/s (50,000–73,000 events/s), p95 0.8–1.2 ms | 88–121 frames/s (4,400–6,100 events/s), p95 12.3–15.3 ms | 50–66 frames/s (2,500–3,300 events/s), p95 24.4–25.8 ms, p99 26–37 ms |
+
+- End to end (`standby_lag`; `AGORA_STANDBY_HEAD=1` for head on):
+
+| Row | Head off | Head on |
+|---|---|---|
+| 30/s for 10 s | lag p99 18–28 ms, max 56–62 ms | lag p99 32–35 ms, max 55–71 ms |
+| 5,000 at once | 5,200–7,200 events/s, lag p99 112–196 ms | 5,100–5,700 events/s, lag p99 144–206 ms |
+
+On this disk the head costs about twice what it costs on APFS. Each sync is about 6–12 ms, so a frame with the folder synced
+takes about 13 ms (p95 25 ms), and one-event frames are capped near 50–65 a second. As on macOS, events a second are not capped:
+frames grow under load, and 5,000 events at once still commit at about 5,000 a second. The 30/s row stays far inside the 5 s target,
+at p99 35 ms. The decision stands: the head stays a file. Keeping it in the copy's database, in the events' own transaction, remains
+the change to make if a standby's frame rate ever nears the cap.
 
 ## 2. Tactics
 
