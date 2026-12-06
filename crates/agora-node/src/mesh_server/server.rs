@@ -49,6 +49,7 @@ impl MeshServer {
             preview_suggest: Arc::new(Mutex::new(None)),
             identities: Arc::new(Mutex::new(None)),
             leader_gives: Arc::new(Mutex::new(None)),
+            task_prompts: Mutex::new(None),
             remote_allowed: Arc::new(AtomicBool::new(true)),
             remote,
             subtasks_agreed: Arc::new(AtomicBool::new(false)),
@@ -411,6 +412,11 @@ impl MeshServer {
     /// leader a grant in force names.
     pub fn set_leader_gives(&self, gives: Arc<dyn LeaderGives>) {
         *self.leader_gives.lock().unwrap_or_else(|e| e.into_inner()) = Some(gives);
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S8b step 2c-2): who drops the prompts of a task the hub's board handed on from an agent here.
+    pub fn set_task_prompts(&self, prompts: Arc<dyn TaskPrompts>) {
+        *self.task_prompts.lock().unwrap_or_else(|e| e.into_inner()) = Some(prompts);
     }
 
     /// ADR-0057: who answers the spawn tools. Connections made after this list them.
@@ -1143,18 +1149,34 @@ impl MeshServer {
         link: &agora_mesh::broker::PostLink<'_>,
         here: &str,
     ) -> Result<(), agora_protocol::Error> {
-        if !self.remote_allowed.load(Ordering::Acquire) {
-            return Err(
+        let delivered = if self.remote_allowed.load(Ordering::Acquire) {
+            let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
+            let limits = m.limits();
+            m.deliver_remote_linked(origin, from_agent, to, body, refs, link, here, now_ms())
+                .map(|_| ())
+                .map_err(|e| e.to_error(&limits))
+        } else {
+            Err(
                 agora_protocol::Error::new(agora_protocol::ErrorCode::NodePolicyDenied)
                     .with("node_id", "")
                     .with("rule", "mesh.remote"),
-            );
+            )
+        };
+        // ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's shared board handed a task on from this agent and said so with its fixed
+        // notice (over the hub link only the hub names `hub` as origin). Its prompts for that task that have not reached it are
+        // dropped, outside the broker's lock, whether or not the notice could be filed (`mesh.remote` off, a full inbox, a rate
+        // limit): it only ever drops a prompt (agora-ac F1). Only the exact notice does it, so no other post can.
+        if let Some(task) = hub_task_moved(origin, from_agent, body, refs) {
+            let prompts = self
+                .task_prompts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            if let Some(prompts) = prompts {
+                prompts.moved(to, task);
+            }
         }
-        let mut m = self.mesh.lock().unwrap_or_else(|e| e.into_inner());
-        let limits = m.limits();
-        m.deliver_remote_linked(origin, from_agent, to, body, refs, link, here, now_ms())
-            .map(|_| ())
-            .map_err(|e| e.to_error(&limits))
+        delivered
     }
 
     /// ADR-0039 amendment B: the hub says `project` became shared. Hands over this node's unfinished work for it (it is no longer
@@ -2452,6 +2474,26 @@ pub(crate) struct TransferDone {
     pub(crate) holder: Option<AgentId>,
     pub(crate) prompt: String,
     pub(crate) anchor: Option<crate::task_dispatch::DispatchAnchor>,
+}
+
+/// ADR-0156 slice 3 (t-3205 S8b step 2c-2): the task the hub's fixed task-moved notice names (`MeshPost` from the hub's `board`, the
+/// task as its one ref, the S5 words for it), or `None` for any other post.
+fn hub_task_moved<'a>(
+    origin: &str,
+    from_agent: &str,
+    body: &str,
+    refs: &'a [String],
+) -> Option<&'a str> {
+    match refs {
+        [task]
+            if origin == "hub"
+                && from_agent == "board"
+                && body == agora_mesh::broker::task_moved_body(task) =>
+        {
+            Some(task.as_str())
+        }
+        _ => None,
+    }
 }
 
 /// A transfer's reading of the card: who holds it and the checkpoint it is handed on at.

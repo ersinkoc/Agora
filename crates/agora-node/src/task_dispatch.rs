@@ -268,15 +268,16 @@ impl Dispatches {
         self.take_untyped(|g| g.leader.as_ref().is_some_and(&ended))
     }
 
-    /// ADR-0156 slice 3 (t-3205 S6, agora-ac F1): the prompts for task `task_id` of a node's own board that have not reached `agent`,
-    /// taken as [`Self::take_leader_gives`] takes them: the agent no longer holds the task (the owner took it back, or it was handed
-    /// on), so none may be typed into it.
+    /// ADR-0156 slice 3 (t-3205 S6, agora-ac F1): the prompts for task `task_id` that have not reached `agent`, of the hub's shared
+    /// board when `shared` and of a node's own board otherwise, taken as [`Self::take_leader_gives`] takes them: the agent no longer
+    /// holds the task (the owner took it back, or it was handed on), so none may be typed into it.
     pub(crate) fn take_task_prompts(
         &self,
         agent: &AgentId,
         task_id: &str,
+        shared: bool,
     ) -> (Vec<Given>, Vec<(u64, Given)>) {
-        self.take_untyped(|g| g.agent == *agent && g.task_id == task_id && !g.shared)
+        self.take_untyped(|g| g.agent == *agent && g.task_id == task_id && g.shared == shared)
     }
 
     /// The prompts `matches` picks that have not reached their agents: a terminal agent's held prompt is taken (its slot is freed); a
@@ -865,19 +866,33 @@ mod tests {
         d.queued(8, given("q", "t-2"));
         let a = AgentId::new("a");
         assert_eq!(
-            d.take_task_prompts(&a, "t-1"),
+            d.take_task_prompts(&a, "t-1", false),
             (vec![given("a", "t-1")], vec![])
         );
         assert!(d.reserve(&a, now).is_ok(), "a's slot is free again");
         assert!(d.reserve(&AgentId::new("b"), now).is_err());
         assert!(d.reserve(&AgentId::new("c"), now).is_err());
         assert_eq!(
-            d.take_task_prompts(&AgentId::new("q"), "t-1"),
+            d.take_task_prompts(&AgentId::new("q"), "t-1", false),
             (vec![], vec![(7, given("q", "t-1"))])
         );
         assert_eq!(
-            d.take_task_prompts(&AgentId::new("e"), "t-1"),
+            d.take_task_prompts(&AgentId::new("e"), "t-1", false),
             (vec![], vec![])
         );
+        // t-3205 S8b: a shared-board prompt is taken only as one, and frees its slot.
+        let c = AgentId::new("c");
+        assert_eq!(d.take_task_prompts(&c, "t-1", false), (vec![], vec![]));
+        assert_eq!(
+            d.take_task_prompts(&c, "t-1", true),
+            (
+                vec![Given {
+                    shared: true,
+                    ..given("c", "t-1")
+                }],
+                vec![]
+            )
+        );
+        assert!(d.reserve(&c, now).is_ok(), "c's slot is free again");
     }
 }

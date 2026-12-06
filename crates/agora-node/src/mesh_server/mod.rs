@@ -778,6 +778,15 @@ pub trait LeaderGives: Send + Sync {
 
 type LeaderGivesSlot = Mutex<Option<Arc<dyn LeaderGives>>>;
 
+/// ADR-0156 slice 3 (t-3205 S8b step 2c-2): who drops the prompts an agent of this node no longer holds the task for (the node's
+/// control layer), once the hub's shared board said, with its fixed notice, that the task was handed on from that agent.
+pub trait TaskPrompts: Send + Sync {
+    /// The hub's board handed `task` on from `holder`: its shared-board prompts for it that have not reached `holder` are dropped.
+    fn moved(&self, holder: &AgentId, task: &str);
+}
+
+type TaskPromptsSlot = Mutex<Option<Arc<dyn TaskPrompts>>>;
+
 /// ADR-0088: who raises `PreviewSuggested` for an agent's `preview_suggest` (the node, with its limits). `Err` is a stable code.
 pub trait PreviewSuggest: Send + Sync {
     fn suggest(
@@ -1099,6 +1108,8 @@ pub struct MeshServer {
     identities: Arc<IdentitiesSlot>,
     /// ADR-0155 slice 2: who carries out a leader's `task_give`; without it the tool is not listed.
     leader_gives: Arc<LeaderGivesSlot>,
+    /// ADR-0156 slice 3 (t-3205 S8b): who drops the prompts of a task the hub's board handed on from an agent here.
+    task_prompts: TaskPromptsSlot,
     /// Whether messages may cross to and from other nodes (node policy `mesh.remote`, ADR-0031).
     remote_allowed: Arc<AtomicBool>,
     remote: Arc<RemoteSlot>,

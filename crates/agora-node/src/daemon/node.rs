@@ -710,6 +710,10 @@ impl Node {
             policy: policy.leader_give,
             rates: std::sync::Mutex::new(super::leader_give::Rates::default()),
         }));
+        // ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's board handed a task on from an agent here: its prompts are dropped.
+        mesh.set_task_prompts(Arc::new(crate::control::ControlPrompts {
+            ctx: Arc::downgrade(&ctx),
+        }));
         // t-606 review: pending sign-ins whose time is over end on the supervision tick, not on a sleeping thread each.
         let sign_ins_tick = ctx.sign_ins.clone();
         // ADR-0060: `resume = auto` brings back, without anyone asking, the interrupted agents of the kinds and folders the owner listed

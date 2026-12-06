@@ -359,7 +359,7 @@ fn move_task(
         return Err(delivered.err().unwrap_or_else(|| invalid("claim_revision")));
     };
     if let Some(holder) = &moved.holder {
-        withdraw_task_prompts(ctx, mesh, holder, bound.task);
+        withdraw_task_prompts(ctx, mesh, holder, bound.task, false);
         mesh.notify_task_moved(holder, bound.task, bound.now_ms);
     }
     // The card moved whether or not the prompt reached the target: a prompt that could not be sent gave the task back (it is open), as
@@ -387,7 +387,7 @@ pub(super) fn task_take_back(
         return Err(invalid("project_id"));
     }
     let holder = mesh.take_back_bound(&t.project_id, &t.task_id, t.claim_revision)?;
-    withdraw_task_prompts(ctx, mesh, &holder, &t.task_id);
+    withdraw_task_prompts(ctx, mesh, &holder, &t.task_id, false);
     mesh.notify_task_taken_back(&holder, &t.task_id, crate::grants::now_ms());
     Ok(super::actions::ok_empty())
 }
@@ -401,8 +401,9 @@ fn withdraw_task_prompts(
     mesh: &crate::mesh_server::MeshServer,
     holder: &AgentId,
     task: &str,
+    shared: bool,
 ) -> usize {
-    let (held, queued) = mesh.dispatches().take_task_prompts(holder, task);
+    let (held, queued) = mesh.dispatches().take_task_prompts(holder, task, shared);
     let mut dropped = held.len();
     let now = crate::grants::now_ms();
     for (tag, given) in queued {
@@ -419,6 +420,29 @@ fn withdraw_task_prompts(
         );
     }
     dropped
+}
+
+/// ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's shared board handed `task` on from `holder`, an agent of this node, and said so
+/// with its fixed notice ([`crate::mesh_server::TaskPrompts`]): the shared-board prompts for it that have not reached `holder` are
+/// dropped, as a node's own board drops them at its move. Nothing is given back: the hub's board already moved the task.
+fn withdraw_shared_task_prompts(ctx: &ControlContext, holder: &AgentId, task: &str) -> usize {
+    match ctx.mesh.as_ref() {
+        Some(mesh) => withdraw_task_prompts(ctx, mesh, holder, task, true),
+        None => 0,
+    }
+}
+
+/// The mesh's hook for [`withdraw_shared_task_prompts`] (it hears the hub's notice; this context holds the agents' queues).
+pub(crate) struct ControlPrompts {
+    pub(crate) ctx: std::sync::Weak<ControlContext>,
+}
+
+impl crate::mesh_server::TaskPrompts for ControlPrompts {
+    fn moved(&self, holder: &AgentId, task: &str) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            withdraw_shared_task_prompts(&ctx, holder, task);
+        }
+    }
 }
 
 /// ADR-0156 slice 3 (t-3205 S8b): the hub's `TaskCheckpointProbe` before it hands a shared-board task on to `agent_id` here: whether
@@ -987,5 +1011,70 @@ mod tests {
                 .code,
             ErrorCode::TaskTransferReused
         );
+    }
+
+    /// ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's board handed a shared task on from `a` ([`ControlPrompts`]): a's prompt
+    /// for that task that has not reached it is dropped; a node-board prompt of the same id, and another agent's, stay.
+    #[test]
+    fn the_hubs_hand_on_drops_the_old_holders_shared_prompts_only() {
+        let c = node("shared-moved-own");
+        let node = node("shared-moved");
+        let fill = |agent: &str, shared: bool| {
+            let agent = AgentId::new(agent);
+            let d = node.mesh.dispatches();
+            let token = d.reserve(&agent, std::time::Instant::now()).unwrap();
+            assert!(d.fill(
+                token,
+                crate::task_dispatch::Held {
+                    prompt: "write the parser".into(),
+                    given: crate::task_dispatch::Given {
+                        agent,
+                        task_id: "t-9".into(),
+                        shared,
+                        anchor: None,
+                        leader: None,
+                    },
+                }
+            ));
+        };
+        fill("a", true);
+        fill("b", true);
+        assert_eq!(
+            withdraw_shared_task_prompts(&node.ctx, &AgentId::new("a"), "t-9"),
+            1
+        );
+        let d = node.mesh.dispatches();
+        assert!(
+            d.reserve(&AgentId::new("a"), std::time::Instant::now())
+                .is_ok(),
+            "a's prompt is dropped"
+        );
+        assert!(
+            d.reserve(&AgentId::new("b"), std::time::Instant::now())
+                .is_err(),
+            "b's stays"
+        );
+        // A node-board prompt with the task's id is not the shared board's.
+        let agent = AgentId::new("a");
+        let token = c
+            .mesh
+            .dispatches()
+            .reserve(&agent, std::time::Instant::now())
+            .unwrap();
+        assert!(c.mesh.dispatches().fill(
+            token,
+            crate::task_dispatch::Held {
+                prompt: "p".into(),
+                given: crate::task_dispatch::Given {
+                    agent: agent.clone(),
+                    task_id: "t-9".into(),
+                    shared: false,
+                    anchor: None,
+                    leader: None,
+                },
+            }
+        ));
+        assert_eq!(withdraw_shared_task_prompts(&c.ctx, &agent, "t-9"), 0);
+        assert!(!c.mesh.dispatches().is_empty());
     }
 }

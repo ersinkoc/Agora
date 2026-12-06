@@ -687,6 +687,68 @@ mod server_tests {
     }
 
     /// A node with its durable inbox open, ids reserved, and `agents` running in project `shared` (each agent's run is `[n; 16]`).
+    /// ADR-0156 slice 3 (t-3205 S8b step 2c-2): the hub's fixed task-moved notice is filed as any post and has the agent's prompts for
+    /// that task dropped; a post that is not exactly that notice (another sender, other words, another ref) drops nothing.
+    #[test]
+    fn the_hubs_task_moved_notice_drops_the_agents_prompts_for_that_task() {
+        struct Moved(Mutex<Vec<(AgentId, String)>>);
+        impl TaskPrompts for Moved {
+            fn moved(&self, holder: &AgentId, task: &str) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((holder.clone(), task.to_owned()));
+            }
+        }
+        let dir = TempDir::new("task-moved");
+        let node = handoff_node(&dir.0, &[("a", 1)]);
+        let moved = Arc::new(Moved(Mutex::new(Vec::new())));
+        node.set_task_prompts(Arc::clone(&moved) as Arc<dyn TaskPrompts>);
+        let a = AgentId::new("a");
+        let notice = agora_mesh::broker::task_moved_body("t-1");
+        let task = ["t-1".to_string()];
+        node.deliver_remote("hub", "board", &a, &notice, &task)
+            .unwrap();
+        assert_eq!(*moved.0.lock().unwrap(), [(a.clone(), "t-1".to_string())]);
+        // Not the notice: another machine, another hub sender, other words, another ref or none.
+        let t2 = ["t-2".to_string()];
+        let posts: [(&str, &str, &str, &[String]); 5] = [
+            ("laptop", "board", &notice, &task),
+            ("hub", "quota", &notice, &task),
+            ("hub", "board", "Stop working on t-1.", &task),
+            ("hub", "board", &notice, &t2),
+            ("hub", "board", &notice, &[]),
+        ];
+        for (origin, from, body, refs) in posts {
+            node.deliver_remote(origin, from, &a, body, refs).unwrap();
+        }
+        assert_eq!(
+            moved.0.lock().unwrap().len(),
+            1,
+            "only the notice drops prompts"
+        );
+        // The notice itself reaches the agent as the board's words.
+        let page = node.mesh.lock().unwrap().inbox(&a, None, 10).unwrap();
+        assert_eq!(page[0].body, notice);
+        assert_eq!(page[0].provenance.from.as_str(), "hub/board");
+        // A notice that cannot be filed still drops the prompts (agora-ac F1): an unknown recipient here, and `mesh.remote` off.
+        let gone = AgentId::new("gone");
+        assert!(node
+            .deliver_remote("hub", "board", &gone, &notice, &task)
+            .is_err());
+        node.set_remote_allowed(false);
+        assert_eq!(
+            node.deliver_remote("hub", "board", &a, &notice, &task)
+                .unwrap_err()
+                .code,
+            agora_protocol::ErrorCode::NodePolicyDenied
+        );
+        assert_eq!(
+            moved.0.lock().unwrap()[1..],
+            [(gone, "t-1".to_string()), (a, "t-1".to_string())]
+        );
+    }
+
     fn handoff_node(dir: &Path, agents: &[(&str, u8)]) -> MeshServer {
         handoff_node_with(dir, agents, Limits::default())
     }
