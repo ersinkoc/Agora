@@ -56,6 +56,9 @@ const EVENT_PAGE: usize = 1000;
 const FRAME_BUDGET: usize = DEFAULT_MAX_PAYLOAD / 2;
 /// Rows of each audit tail per round.
 const TAIL_ROWS: usize = 2000;
+/// t-3446: the least time between two snapshots a machine is sent because a fed table holds a row no frame can carry. Each one exports
+/// the whole database; in between, the machine's conversations end at that table.
+pub(crate) const RESNAPSHOT_GAP: Duration = Duration::from_secs(10 * 60);
 
 /// The most standbys a hub serves at once (agent-113's review: any enrolled machine can ask, and each conversation costs a thread and
 /// a reader). One per machine.
@@ -146,6 +149,16 @@ pub(crate) struct Replication {
     /// long as it stays connected ([`Producer::turn`]). Per hub, not per process (t-3355): another hub in the same process (a test
     /// suite's) never holds this one's snapshots up.
     snapshot_turn: std::sync::Mutex<()>,
+    /// t-3446: by machine, whether a snapshot is owed to its next start (a fed table held a row no frame can carry) and when the last
+    /// one so owed was given ([`Replication::owe_snapshot`]).
+    resnapshots: std::sync::Mutex<HashMap<String, Resnapshot>>,
+}
+
+/// A machine's snapshot owed for a row no frame can carry (t-3446).
+#[derive(Debug, Default)]
+struct Resnapshot {
+    owed: bool,
+    given: Option<Instant>,
 }
 
 impl Default for Replication {
@@ -156,6 +169,7 @@ impl Default for Replication {
             woken: (std::sync::Mutex::new(()), std::sync::Condvar::new()),
             recorded: std::sync::Mutex::new((HashMap::new(), None)),
             snapshot_turn: std::sync::Mutex::new(()),
+            resnapshots: std::sync::Mutex::new(HashMap::new()),
         }
     }
 }
@@ -225,6 +239,35 @@ impl Replication {
 
     fn asked(&self) -> u64 {
         self.asked.load(Ordering::SeqCst)
+    }
+
+    /// t-3446: owes `node` a snapshot at its next start, unless one so owed was given within [`RESNAPSHOT_GAP`]. Whether it is owed.
+    fn owe_snapshot(&self, node: &str, now: Instant) -> bool {
+        let mut g = self.resnapshots.lock().unwrap_or_else(|p| p.into_inner());
+        let r = g.entry(node.to_string()).or_default();
+        if !r.owed
+            && r.given
+                .is_some_and(|t| now.duration_since(t) < RESNAPSHOT_GAP)
+        {
+            return false;
+        }
+        r.owed = true;
+        true
+    }
+
+    /// Whether a snapshot is owed to `node` ([`Self::owe_snapshot`]).
+    fn snapshot_owed(&self, node: &str) -> bool {
+        let g = self.resnapshots.lock().unwrap_or_else(|p| p.into_inner());
+        g.get(node).is_some_and(|r| r.owed)
+    }
+
+    /// `node` was sent a whole snapshot: one owed is owed no more, and given now. One that did not reach its end stays owed.
+    fn snapshot_sent(&self, node: &str, now: Instant) {
+        let mut g = self.resnapshots.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(r) = g.get_mut(node).filter(|r| r.owed) {
+            r.owed = false;
+            r.given = Some(now);
+        }
     }
 
     fn set(&self, node: &str, held: Option<Held>) {
@@ -1062,6 +1105,8 @@ impl Producer {
             let own = rep::last_event_hash(rep::event_at(&reader, a.after_pos)?);
             snapshot = own.is_empty() || own != a.last_event_hash;
         }
+        // t-3446: and only when no snapshot is owed to it, for a table row the feed could not carry.
+        snapshot = snapshot || self.hub.replication().snapshot_owed(&self.node_id);
         let welcome = v1::ReplicaWelcome {
             group_id: start.group.clone(),
             epoch: start.epoch,
@@ -1100,8 +1145,13 @@ impl Producer {
         {
             return Ok(());
         }
-        if snapshot && self.snapshot(&reader, &mut st)?.is_err() {
-            return Ok(());
+        if snapshot {
+            if self.snapshot(&reader, &mut st)?.is_err() {
+                return Ok(());
+            }
+            self.hub
+                .replication()
+                .snapshot_sent(&self.node_id, Instant::now());
         }
         // The first feed round right away: a continued copy learns every table, a fresh snapshot only what changed since.
         if self.feed(&reader, &mut st)?.is_err() {
@@ -1365,6 +1415,10 @@ impl Producer {
                     last,
                     round_last: false,
                 };
+                // Two bytes more once `round_last` is set on the round's last frame.
+                if table.encoded_len() + 2 > DEFAULT_MAX_PAYLOAD {
+                    return Ok(Err(self.too_large(name)?));
+                }
                 let marks = Marks {
                     feed_seq: round,
                     ..st.marks
@@ -1440,6 +1494,27 @@ impl Producer {
             st.marks.feed_seq = round;
         }
         Ok(Ok(()))
+    }
+
+    /// t-3446 (t-2319 E1): the table `name` holds a row no frame can carry (a shared board record in `settings` past the frame limit), and
+    /// a table is replaced only whole. Sending on would end every round there: the conversation ends instead, audited at most once an
+    /// hour, and the machine's next start is answered with a snapshot, whose chunks carry any row (at most one in [`RESNAPSHOT_GAP`]).
+    fn too_large(&self, name: &str) -> Result<Halt, StoreError> {
+        let owed = self
+            .hub
+            .replication()
+            .owe_snapshot(&self.node_id, Instant::now());
+        let action = format!("standby.table_too_large[table={name}]");
+        let outcome = if owed { "snapshot" } else { "snapshot_later" };
+        rep::audit_once(self.hub.store(), &self.node_id, &action, outcome, now_ms())?;
+        // Logged once per snapshot owed, never per conversation in the gap (the standby dials again every second or two at first).
+        if owed {
+            crate::log_line!(
+                "standby {}: table {name} holds a row no frame carries; a snapshot at its next start",
+                self.node_id
+            );
+        }
+        Ok(Halt::Gone)
     }
 
     /// Sends the frame held back, as one that is not the round's last (its marks still at the round `before`), and holds `next`.

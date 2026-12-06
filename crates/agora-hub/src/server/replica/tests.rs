@@ -1947,3 +1947,101 @@ async fn stream_lag() {
     }
     s.end().await;
 }
+
+/// t-3446 (t-2319 E1): a fed table with a row no frame can carry (a shared board record past the frame limit) never wedges the standby
+/// in conversations that end at the same table each round: the hub audits it, ends the conversation, and answers the machine's next start
+/// with a snapshot, whose chunks carry the row. Another snapshot for the same reason waits [`RESNAPSHOT_GAP`].
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_row_no_frame_carries_sends_the_standby_a_snapshot() {
+    let dir = Scratch::new("oversize");
+    let (hub, _) = hub_with_standby(&dir.0);
+    let hub = Arc::new(hub);
+    let continued = v1::ReplicaHello {
+        group_id: hub.group_id().unwrap(),
+        epoch: hub.hub_epoch(),
+        after_pos: max_of(&dir.0.join("hub.db"), "SELECT MAX(pos) FROM events"),
+        ..cold()
+    };
+    let big = vec![b'x'; DEFAULT_MAX_PAYLOAD + 1024];
+    let set = |value: &[u8]| {
+        hub.store()
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ('board.big', ?1) \
+                 ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [value],
+            )
+            .unwrap();
+    };
+    set(&big);
+    let action = "standby.table_too_large[table=settings]";
+    let mut s = connect(&hub, quick()).await;
+    s.ask(continued.clone()).await;
+    assert!(!welcome_of(&s.next().await.unwrap()).snapshot);
+    // The conversation ends at the table it cannot send, having sent none of it.
+    while let Some(f) = s.next().await {
+        if f.kind == kinds::REPLICA_TABLE {
+            let t = v1::ReplicaTable::decode(f.payload.as_slice()).unwrap();
+            assert_ne!(t.name, "settings");
+        }
+    }
+    s.end().await;
+    let audited = |hub: &Hub| {
+        audit_rows(hub)
+            .into_iter()
+            .filter(|(a, n, _)| a == action && n == "laptop")
+            .count()
+    };
+    assert_eq!(audited(&hub), 1);
+
+    // The next start: a snapshot, holding the row; then the conversation goes on.
+    let mut s = connect(&hub, quick()).await;
+    s.ask(continued.clone()).await;
+    assert!(welcome_of(&s.next().await.unwrap()).snapshot);
+    let copy = s.snapshot(&dir.0).await;
+    let held: Vec<u8> = crate::store::open_reader(&copy)
+        .unwrap()
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'board.big'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(held.len(), big.len());
+    let ack = v1::ReplicaAck {
+        pos: max_of(&copy, "SELECT MAX(pos) FROM events"),
+        feed_seq: 0,
+        audit_id: max_of(&copy, "SELECT MAX(id) FROM audit"),
+        chain_seq: max_of(&copy, "SELECT MAX(seq) FROM audit_chain"),
+    };
+    s.ack(ack).await;
+    keep_acking(&mut s, ack, Duration::from_millis(800)).await;
+    assert!(!s.serving.is_finished(), "the conversation goes on");
+
+    // The row changes again while it is still too large: the conversation ends again, but the next snapshot waits.
+    let mut bigger = big.clone();
+    bigger.push(b'y');
+    set(&bigger);
+    while s.next().await.is_some() {}
+    s.end().await;
+    assert_eq!(audited(&hub), 1, "audited at most once an hour");
+    let mut s = connect(&hub, quick()).await;
+    s.ask(continued.clone()).await;
+    assert!(!welcome_of(&s.next().await.unwrap()).snapshot);
+    s.end().await;
+
+    // A row that fits again is fed as any other.
+    set(b"small");
+    let mut s = connect(&hub, quick()).await;
+    s.ask(continued).await;
+    assert!(!welcome_of(&s.next().await.unwrap()).snapshot);
+    loop {
+        let (f, _) = s.until(kinds::REPLICA_TABLE).await;
+        if v1::ReplicaTable::decode(f.payload.as_slice()).unwrap().name == "settings" {
+            break;
+        }
+    }
+    assert!(s.holds(b"board.big"));
+    s.end().await;
+}
