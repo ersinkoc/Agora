@@ -9,239 +9,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Window shell mockup: icon bar, second area, main area (UI polish round, 2026-12)</title>
-<style>
-  /* ---- tokens.css (copied) ---- */
-  :root {
-    --font-ui: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-    --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
-    --text-16: 16px; --text-12: 12px; --text-13: 13px; --text-14: 14px; --text-20: 20px; --text-28: 28px;
-    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-6: 24px; --space-8: 32px;
-    --radius-xs: 5px; --radius-s: 8px; --radius-m: 12px; --radius-l: 18px; --tap: 44px;
-  }
-  [data-theme='dark'] {
-    --surface-0: #09090b; --surface-1: #111114; --surface-2: #1b1b20; --border: #26262c; --text: #f4f4f5; --text-muted: #a1a1aa;
-    --accent: #8b93ff; --on-accent: #0b0b14; --state-working: #60a5fa; --state-needs-you: #fbbf24; --state-finished: #4ade80;
-    --state-idle: #8b8b96; --state-unknown: #8f8f9b; --diff-removed: #f87171; --on-danger: #0b0b14;
-    --agent-amber: #ffb454; --agent-teal: #4fd1c5; --agent-violet: #a78bfa; --agent-rose: #fb7185; --agent-slate: #94a3b8;
-    --agent-sky: #7dd3fc; --agent-mint: #86efac;
-    --tint: 14%; --shadow-pop: 0 1px 2px rgb(0 0 0 / 0.5), 0 12px 32px rgb(0 0 0 / 0.45); color-scheme: dark;
-  }
-  [data-theme='light'] {
-    --surface-0: #f6f6f8; --surface-1: #ffffff; --surface-2: #efeff3; --border: #e1e1e8; --text: #17171c; --text-muted: #5b5b68;
-    --accent: #4f46e5; --on-accent: #ffffff; --state-working: #175fb5; --state-needs-you: #a35a00; --state-finished: #146c36;
-    --state-idle: #5b5b68; --state-unknown: #6a6a76; --diff-removed: #a82117; --on-danger: #ffffff;
-    --agent-amber: #b45309; --agent-teal: #0f766e; --agent-violet: #6d28d9; --agent-rose: #be123c; --agent-slate: #475569;
-    --agent-sky: #0369a1; --agent-mint: #15803d;
-    --tint: 10%; --shadow-pop: 0 1px 2px rgb(20 20 40 / 0.06), 0 12px 32px rgb(20 20 40 / 0.12); color-scheme: light;
-  }
-  /* ---- app.css derived colours (copied formulas) ---- */
-  [data-theme] {
-    --line: 40%; --danger: var(--diff-removed);
-    --surface-raised: color-mix(in oklab, var(--text) 4%, var(--surface-1));
-    --border-strong: color-mix(in oklab, var(--text) 18%, var(--border));
-    --tint-accent: color-mix(in oklab, var(--accent) var(--tint), var(--surface-1));
-    --tint-working: color-mix(in oklab, var(--state-working) var(--tint), var(--surface-1));
-    --tint-needs: color-mix(in oklab, var(--state-needs-you) var(--tint), var(--surface-1));
-    --tint-finished: color-mix(in oklab, var(--state-finished) var(--tint), var(--surface-1));
-    --tint-danger: color-mix(in oklab, var(--danger) var(--tint), var(--surface-1));
-    --tint-idle: color-mix(in oklab, var(--state-idle) var(--tint), var(--surface-1));
-    --line-accent: color-mix(in oklab, var(--accent) var(--line), var(--surface-1));
-    --line-needs: color-mix(in oklab, var(--state-needs-you) var(--line), var(--surface-1));
-    --line-danger: color-mix(in oklab, var(--danger) var(--line), var(--surface-1));
-    color: var(--text); background: var(--surface-0); font-family: var(--font-ui); font-size: var(--text-13); line-height: 1.45;
-  }
-
-  /* ---- the page around the frames (not part of the product) ---- */
-  * { box-sizing: border-box; }
-  html { background: var(--surface-0); }
-  body { margin: 0; }
-  .page { max-width: 1520px; min-width: 1500px; margin: 0 auto; padding: var(--space-8) var(--space-6) 64px; display: grid; gap: var(--space-6); }
-  .page > header h1 { margin: 0; font-size: var(--text-28); font-weight: 650; }
-  .page > header p { margin: var(--space-2) 0 0; color: var(--text-muted); max-width: 80ch; font-size: var(--text-14); }
-  .switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-s); overflow: hidden; margin-top: var(--space-3); }
-  .switch button { font: inherit; border: 0; background: var(--surface-1); color: var(--text); padding: 6px 14px; cursor: pointer; }
-  .switch button[aria-pressed='true'] { background: var(--tint-accent); color: var(--accent); font-weight: 600; }
-  .sec { display: grid; gap: var(--space-3); }
-  .sec > h2 { margin: var(--space-4) 0 0; font-size: var(--text-20); font-weight: 600; }
-  .sec > p { margin: 0; color: var(--text-muted); max-width: 90ch; font-size: var(--text-14); }
-  .pair { display: grid; gap: var(--space-3); }
-  .pair > .today { max-width: 960px; }
-  .today { border: 1px dashed var(--border-strong); border-radius: var(--radius-m); padding: var(--space-4); display: grid; gap: var(--space-2); background: var(--surface-1); }
-  .today h3, .box h3 { margin: 0; font-size: var(--text-14); }
-  .today ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 4px; color: var(--text-muted); }
-  .today .n { font-size: var(--text-12); color: var(--text-muted); }
-  .frames { display: grid; gap: var(--space-4); }
-  .flabel { font-size: var(--text-12); color: var(--text-muted); margin: 0 0 4px; }
-  .box { border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-4); background: var(--surface-1); display: grid; gap: var(--space-2); }
-  .box table { border-collapse: collapse; width: 100%; }
-  .box td, .box th { text-align: start; padding: 6px 8px; border-top: 1px solid var(--border); vertical-align: top; }
-  .box th { color: var(--text-muted); font-weight: 600; font-size: var(--text-12); border-top: 0; }
-
-  /* ---- the kit as drawn here: chip, badge, card, row, button, empty state ---- */
-  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
-  .btn { height: 30px; padding: 0 var(--space-3); border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--surface-1); color: var(--text); font: inherit; font-weight: 500; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-  .btn--primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-  .btn--ghost { border-color: transparent; background: transparent; }
-  .btn--danger { color: var(--danger); }
-  .btn--sm { height: 26px; font-size: var(--text-12); padding: 0 var(--space-2); }
-  .chip { width: 32px; height: 32px; border-radius: var(--radius-s); display: grid; place-items: center; flex: none; }
-  .tone-needs { color: var(--state-needs-you); background: var(--tint-needs); }
-  .tone-accent { color: var(--accent); background: var(--tint-accent); }
-  .badge { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-12); font-weight: 600; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
-  .badge i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-  .b-working { color: var(--state-working); background: var(--tint-working); }
-  .b-needs { color: var(--state-needs-you); background: var(--tint-needs); }
-  .b-finished { color: var(--state-finished); background: var(--tint-finished); }
-  .b-idle { color: var(--state-idle); background: var(--tint-idle); }
-  .b-failed { color: var(--danger); background: var(--tint-danger); }
-  .tag { font-size: var(--text-12); color: var(--text-muted); background: var(--surface-2); border-radius: var(--radius-xs); padding: 1px 6px; white-space: nowrap; }
-  .mono { font-family: var(--font-mono); }
-  .av { width: 24px; height: 24px; border-radius: var(--radius-xs); display: grid; place-items: center; font-size: var(--text-12); font-weight: 700; color: var(--a); background: color-mix(in oklab, var(--a) 18%, var(--surface-1)); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--a) 45%, var(--surface-1)); flex: none; }
-  .card { border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
-  .row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-  .row > .grow { flex: 1; min-width: 0; }
-  .muted { color: var(--text-muted); }
-  .small { font-size: var(--text-12); }
-  .trunc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .empty { display: grid; justify-items: center; gap: var(--space-2); padding: var(--space-6); color: var(--text-muted); text-align: center; }
-  h4 { margin: 0; font-size: var(--text-14); font-weight: 600; display: flex; align-items: center; gap: var(--space-2); }
-  h5 { margin: 0; font-size: var(--text-12); font-weight: 600; color: var(--text-muted); }
-
-  /* ---- the window shell: icon bar, second area, main area ---- */
-  .win { width: 1440px; height: 900px; display: grid; grid-template-rows: 44px 1fr; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); position: relative; }
-  .bar { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-1); }
-  .mark { width: 24px; height: 24px; border-radius: var(--radius-xs); background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: var(--text-12); flex: none; }
-  .field { display: flex; align-items: center; gap: var(--space-2); height: 30px; padding: 0 var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); }
-  .search { flex: 1; max-width: 520px; margin: 0 auto; color: var(--text-muted); }
-  kbd { font: var(--text-12) var(--font-mono); border: 1px solid var(--border); border-radius: var(--radius-xs); padding: 0 6px; margin-inline-start: auto; }
-  .body { display: grid; grid-template-columns: var(--act-w) 288px minmax(0, 1fr); min-height: 0; }
-  [data-variant='labels'] { --act-w: 76px; }
-  [data-variant='icons'] { --act-w: 52px; }
-  .act { background: var(--surface-0); border-inline-end: 1px solid var(--border); display: flex; flex-direction: column; align-items: center; padding: var(--space-2) 0; gap: 2px; }
-  .act a { position: relative; width: calc(var(--act-w) - 12px); border-radius: var(--radius-s); display: grid; justify-items: center; align-content: center; gap: 2px; color: var(--text-muted); text-decoration: none; }
-  [data-variant='labels'] .act a { height: 52px; font-size: var(--text-12); }
-  [data-variant='icons'] .act a { height: 40px; }
-  [data-variant='icons'] .act a > em { display: none; }
-  .act a em { font-style: normal; line-height: 1; }
-  .act a svg { width: 20px; height: 20px; }
-  .act a[aria-current] { color: var(--accent); background: var(--tint-accent); font-weight: 600; }
-  .act .n { position: absolute; top: 3px; inset-inline-end: 6px; min-width: 18px; height: 16px; padding: 0 4px; border-radius: 999px; font-size: 11px; font-weight: 700; display: grid; place-items: center; color: var(--text); background: var(--surface-2); box-shadow: 0 0 0 2px var(--surface-0); }
-  .act .n--needs { color: var(--surface-0); background: var(--state-needs-you); }
-  .act .foot { margin-top: auto; }
-  .side { background: var(--surface-1); border-inline-end: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .side > header { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-3) var(--space-2); }
-  .side > header h3 { margin: 0; font-size: var(--text-16); font-weight: 600; flex: 1; }
-  .side .stabs { display: grid; grid-template-columns: repeat(4, 1fr); margin: 0 var(--space-3) var(--space-2); padding: 2px; border-radius: var(--radius-s); background: var(--surface-0); border: 1px solid var(--border); }
-  .side .stabs span { text-align: center; padding: 4px 0; border-radius: 6px; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
-  .side .stabs span[aria-current] { background: var(--surface-2); color: var(--text); font-weight: 600; }
-  .side .filter { margin: 0 var(--space-3) var(--space-2); color: var(--text-muted); }
-  .side .list { padding: 0 var(--space-2) var(--space-3); display: grid; gap: 1px; overflow: hidden; align-content: start; }
-  .grp { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) 4px; color: var(--text-muted); font-size: var(--text-12); font-weight: 600; }
-  .grp .dot { width: 7px; height: 7px; border-radius: 50%; }
-  .grp .c { margin-inline-start: auto; font-weight: 500; }
-  .li { display: flex; align-items: center; gap: var(--space-2); min-height: 34px; padding: 4px var(--space-2); border-radius: var(--radius-s); min-width: 0; }
-  .li[aria-current] { background: var(--tint-accent); }
-  .li .two { display: grid; min-width: 0; flex: 1; }
-  .li .two b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .li[aria-current] .two b { font-weight: 600; }
-  .li .two span { font-size: var(--text-12); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sd { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-  .sd--working { background: var(--state-working); } .sd--finished { background: var(--state-finished); } .sd--idle { box-shadow: inset 0 0 0 1.5px var(--state-idle); }
-  .sd--needs { box-shadow: inset 0 0 0 2px var(--state-needs-you); } .sd--failed { background: var(--danger); } .sd--off { box-shadow: inset 0 0 0 1.5px var(--state-idle); opacity: .6; }
-  .main { overflow: hidden; padding: var(--space-4) var(--space-6); display: grid; align-content: start; gap: var(--space-3); min-width: 0; }
-  .ptitle { display: flex; align-items: center; gap: var(--space-3); }
-  .ptitle h3 { margin: 0; font-size: var(--text-20); font-weight: 600; }
-  .ask { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-3); align-items: center; padding: var(--space-3) var(--space-4); border-radius: var(--radius-m); background: var(--tint-needs); border: 1px solid var(--line-needs); }
-  .ask code { font: var(--text-12) var(--font-mono); background: var(--surface-0); border-radius: var(--radius-xs); padding: 1px 6px; }
-  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); }
-  .cols { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
-  .col { background: var(--surface-1); border: 1px solid var(--border); border-radius: var(--radius-m); padding: var(--space-2); display: grid; gap: var(--space-2); }
-  .col > h4 { padding: 4px 6px; }
-  .task { border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); padding: var(--space-2) var(--space-3); display: grid; gap: 6px; }
-  .task[aria-selected='true'] { box-shadow: 0 0 0 2px var(--accent); }
-  .holder { display: inline-flex; align-items: center; gap: 6px; border-radius: var(--radius-s); padding: 2px 6px 2px 2px; background: var(--surface-2); color: var(--text); max-width: 100%; justify-self: start; }
-  .holder.hl { box-shadow: 0 0 0 1px var(--accent); }
-  .split { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--space-4); align-items: start; }
-  .msg { display: grid; grid-template-columns: auto 1fr; gap: var(--space-2); padding: var(--space-2) 0; border-top: 1px solid var(--border); }
-  .msg:first-child { border-top: 0; }
-  .compose { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-2); align-items: center; border: 1px solid var(--border-strong); border-radius: var(--radius-m); padding: var(--space-2); background: var(--surface-0); }
-  .term { background: var(--surface-0); border: 1px solid var(--border); border-radius: var(--radius-m); font: var(--text-12)/1.7 var(--font-mono); padding: var(--space-3); color: var(--text-muted); white-space: pre; overflow: hidden; height: 560px; }
-  .term b { color: var(--state-finished); font-weight: 400; }
-  .term i { color: var(--state-working); font-style: normal; }
-  .head { border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); padding: var(--space-2) var(--space-3); display: flex; align-items: center; gap: var(--space-3); }
-  .head .acts { margin-inline-start: auto; display: flex; gap: 2px; }
-  .head .acts .btn[aria-current] { background: var(--tint-accent); color: var(--accent); border-color: transparent; font-weight: 600; }
-  .crumb { display: flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-12); }
-  .meter { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
-  .meter > span { display: block; height: 100%; background: var(--state-working); border-radius: inherit; }
-  .meter--warn > span { background: var(--state-needs-you); }
-  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); }
-  .tabs span { padding: 8px 12px; color: var(--text-muted); font-weight: 500; }
-  .tabs span[aria-current] { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); font-weight: 600; }
-  .dialog { position: absolute; inset-block-start: 110px; inset-inline-start: 50%; transform: translateX(-50%); width: 560px; background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow-pop); padding: var(--space-6); display: grid; gap: var(--space-4); z-index: 2; }
-  .scrim::after { content: ''; position: absolute; inset: 44px 0 0 0; background: color-mix(in oklab, var(--surface-0) 55%, transparent); }
-  .fieldrow { display: grid; gap: 6px; }
-  .fieldrow label { font-weight: 600; }
-  .seg { display: flex; flex-wrap: wrap; gap: 6px; }
-  .seg span { border: 1px solid var(--border); border-radius: var(--radius-s); padding: 6px 10px; display: inline-flex; align-items: center; gap: 6px; }
-  .seg span[aria-checked='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--tint-accent); }
-  .warn { color: var(--state-needs-you); display: inline-flex; align-items: center; gap: 4px; font-weight: 600; }
-  .ba { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); align-items: start; }
-  .diffl { font: var(--text-12)/1.7 var(--font-mono); border: 1px solid var(--border); border-radius: var(--radius-m); overflow: hidden; }
-  .diffl div { padding: 0 var(--space-3); white-space: pre; }
-  .diffl .add { background: var(--tint-finished); } .diffl .del { background: var(--tint-danger); }
-  .floor { height: 600px; border: 1px solid var(--border); border-radius: var(--radius-m); background: var(--surface-1); position: relative; overflow: hidden; }
-  .desk { position: absolute; width: 150px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-0); display: grid; gap: 4px; }
-  .set { display: grid; gap: var(--space-3); max-width: 640px; }
-  .setrow { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border); }
-  .setrow:first-child { border-top: 0; }
-  .toggle { width: 36px; height: 20px; border-radius: 999px; background: var(--accent); position: relative; flex: none; }
-  .toggle::after { content: ''; position: absolute; top: 2px; inset-inline-end: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--on-accent); }
-
-  /* ---- phone ---- */
-  .phone { width: 390px; height: 844px; display: grid; grid-template-rows: 52px 1fr 64px; overflow: hidden; border-radius: 28px; border: 1px solid var(--border); }
-  .phone .main { padding: var(--space-4); gap: var(--space-3); overflow: hidden; }
-  .phone .ask { grid-template-columns: auto 1fr; }
-  .phone .ask .acts { grid-column: 1 / -1; display: flex; gap: var(--space-2); }
-  .phone .ask .btn { flex: 1; height: 44px; justify-content: center; }
-  .ptabs { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--border); background: var(--surface-1); }
-  .ptabs a { display: grid; justify-items: center; align-content: center; gap: 3px; color: var(--text-muted); font-size: var(--text-12); position: relative; }
-  .ptabs a[aria-current] { color: var(--accent); font-weight: 600; }
-  .ptabs .dot { position: absolute; top: 8px; inset-inline-start: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 11px; font-weight: 700; display: grid; place-items: center; color: var(--surface-0); background: var(--state-needs-you); }
-  .phones { display: flex; gap: var(--space-6); flex-wrap: wrap; }
-</style>
+<link rel="stylesheet" href="kit.css">
 </head>
 <body data-theme="dark">
-<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
-  <symbol id="bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></symbol>
-  <symbol id="agents" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M7 9l3 2-3 2M12 13h4M8 20h8"/></symbol>
-  <symbol id="board" viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1"/><rect x="10" y="4" width="5" height="11" rx="1"/><rect x="17" y="4" width="4" height="7" rx="1"/></symbol>
-  <symbol id="chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
-  <symbol id="diff" viewBox="0 0 24 24"><path d="M7 4v10M2 9h10M14 18h8"/><circle cx="18" cy="7" r="3"/></symbol>
-  <symbol id="gauge" viewBox="0 0 24 24"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/></symbol>
-  <symbol id="machine" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
-  <symbol id="office" viewBox="0 0 24 24"><path d="M3 20h18M5 20V8l7-4 7 4v12M9 20v-5h6v5"/></symbol>
-  <symbol id="settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/></symbol>
-  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
-  <symbol id="chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
-  <symbol id="chevr" viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></symbol>
-  <symbol id="pencil" viewBox="0 0 24 24"><path d="M4 20h4L20 8l-4-4L4 16z"/></symbol>
-  <symbol id="term" viewBox="0 0 24 24"><path d="M5 8l4 4-4 4M12 16h7"/></symbol>
-  <symbol id="files" viewBox="0 0 24 24"><path d="M4 5h6l2 2h8v12H4z"/></symbol>
-  <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
-  <symbol id="restart" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></symbol>
-  <symbol id="more" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
-  <symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
-  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
-  <symbol id="send" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6z"/></symbol>
-  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17h.01"/></symbol>
-  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></symbol>
-  <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V4h11l-2 4 2 4H5"/></symbol>
-  <symbol id="hand" viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6"/></symbol>
-  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></symbol>
-  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
-</svg>
 
 <div class="page">
   <header>
@@ -295,7 +65,7 @@
     <h4>Usage</h4>
     <div class="pair"><div class="today"><h3>(c) Where Usage and plan limits live</h3><span class="n">Today: two places, two names</span><ol><li>Usage: the right rail's gauge, shown only when there is data</li><li>Plan limits: a project row's hidden "…" → Plan limits…</li><li>The view says "route" and shows agents by id</li></ol></div><div class="frames" data-frame="usage"></div></div>
     <h4>Office</h4><div class="frames" data-frame="office"></div>
-    <h4>Settings</h4><div class="frames" data-frame="settings"></div>
+    <h4>Settings</h4><div class="frames" data-frame="settings"></div><div class="frames" data-frame="settingsSignin"></div>
     <h4>Start an agent</h4>
     <div class="pair"><div class="today"><h3>(d) Start an agent</h3><span class="n">Today: an icon-only + in the agent list</span><ol><li>The + beside "Agents" (name on hover), a project row's + on hover, or the palette</li><li>The Start window: machine, folder, kind, Start</li></ol></div><div class="frames" data-frame="start"></div></div>
   </section>
@@ -315,78 +85,8 @@
     <h4>The compact checkpoint card</h4><div class="ba" data-frame="fixCheckpoint"></div>
   </section>
 </div>
+<script src="shell.js"></script>
 <script>
-'use strict';
-const I = (n) => `<svg class="i"><use href="#${n}"/></svg>`;
-const AG = {
-  amber: ['claude · amber', 'C', 'amber'], teal: ['codex · teal', 'C', 'teal'], violet: ['claude · violet', 'C', 'violet'],
-  rose: ['opencode · rose', 'O', 'rose'], sky: ['claude · sky', 'C', 'sky'], mint: ['codex · mint', 'C', 'mint'],
-  slate: ['opencode · slate', 'O', 'slate'], amber2: ['codex · amber', 'C', 'amber'], teal2: ['claude · teal', 'C', 'teal'], violet2: ['codex · violet', 'C', 'violet'],
-};
-const av = (k) => k === 'you' ? '<span class="av" style="--a:var(--accent)">Y</span>' : `<span class="av" style="--a:var(--agent-${AG[k][2]})">${AG[k][1]}</span>`;
-const nm = (k) => k === 'you' ? 'You' : AG[k][0];
-const STATE = { working: ['b-working', 'Working'], needs: ['b-needs', 'Needs you'], finished: ['b-finished', 'Finished'], idle: ['b-idle', 'Idle'], failed: ['b-failed', 'Failed'] };
-const badge = (s) => `<span class="badge ${STATE[s][0]}"><i></i>${STATE[s][1]}</span>`;
-// [agent, state, doing, machine, project]
-const FLEET = [
-  ['amber', 'needs', 'Wants to change a file', 'laptop', 'shop-api'],
-  ['teal', 'working', 'Running 128 tests…', 'build-server', 'shop-api'],
-  ['sky', 'working', 'Porting the parser to the new API', 'laptop', 'shop-api'],
-  ['rose', 'needs', 'Wants to run a command', 'studio-mac', 'web-app'],
-  ['amber2', 'needs', 'Wants to open a web address', 'studio-mac', 'web-app'],
-  ['violet2', 'working', 'Profiling the diff view', 'studio-mac', 'web-app'],
-  ['violet', 'finished', 'Done. 3 files changed.', 'laptop', 'docs-site'],
-  ['mint', 'working', 'Writing the release notes', 'laptop', 'docs-site'],
-  ['slate', 'idle', 'Waiting for a task', 'build-server', 'infra'],
-  ['teal2', 'failed', 'Ended with an error', 'win-desk', 'infra'],
-];
-const MACHINES = [['laptop', true], ['build-server', true], ['studio-mac', true], ['win-desk', false]];
-const PROJECTS = ['shop-api', 'web-app', 'docs-site', 'infra'];
-let VARIANT = 'labels';
-
-const ACT = [['home', 'Home', 'Home'], ['bell', 'Needs you', 'Needs you', '3', true], ['agents', 'Agents', 'Agents', '10'], ['board', 'Board', 'Board', '7'],
-  ['chat', 'Team chat', 'Team chat', '8'], ['diff', 'Changes', 'Changes', '14'], ['gauge', 'Usage', 'Usage'], ['office', 'Office', 'Office']];
-const actbar = (here) => `<nav class="act" aria-label="Places">${ACT.map(([icon, name, short, n, needs]) => `<a title="${name}" ${name === here ? 'aria-current="page"' : ''}>${I(icon)}<em>${short}</em>${n ? `<span class="n ${needs ? 'n--needs' : ''}">${n}</span>` : ''}</a>`).join('')}
-  <a class="foot" title="Settings" ${here === 'Settings' ? 'aria-current="page"' : ''}>${I('settings')}<em>Settings</em></a></nav>`;
-const topbar = () => `<header class="bar"><span class="mark">A</span><span class="field search">${I('search')}Search agents, tasks, files, or run a command<kbd>Ctrl K</kbd></span><span class="btn btn--ghost muted">${I('lock')}Lock</span></header>`;
-const shell = (here, side, main, extra = '') => `<div class="win ${extra}" data-variant="${VARIANT}">${topbar()}<div class="body">${actbar(here)}<aside class="side">${side}</aside><main class="main">${main}</main></div></div>`;
-const sideHead = (title, action = '') => `<header><h3>${title}</h3>${action}</header>`;
-const grp = (label, count = '', dot = '') => `<div class="grp">${dot}${label}<span class="c">${count}</span></div>`;
-const sd = (s) => `<span class="sd sd--${s}"></span>`;
-const agentLi = ([k, s, doing, m, p], cur, sub) => `<div class="li" ${cur ? 'aria-current="true"' : ''}>${av(k)}<span class="two"><b>${nm(k)}</b><span>${sub ?? doing}</span></span>${sd(s)}</div>`;
-
-const ask = (k, what, code, where, ago, primary = true) => `<div class="ask"><span class="chip tone-needs">${I('pencil')}</span>
-  <div style="min-width:0"><b>${nm(k)} ${what}</b><div class="muted small">${where} · asked ${ago}</div><div style="margin-top:4px"><code>${code}</code></div></div>
-  <div class="row acts"><span class="btn">Review</span><span class="btn">Deny</span><span class="btn ${primary ? 'btn--primary' : ''}">Allow</span></div></div>`;
-const agentCard = ([k, s, line, m, p]) => `<div class="card"><div class="row">${av(k)}<b class="grow trunc">${nm(k)}</b>${badge(s)}</div>
-  <div class="muted trunc">${line}</div><div class="row" style="flex-wrap:wrap;gap:6px"><span class="tag">${m}</span><span class="tag">${p}</span></div></div>`;
-
-function agentsSide(tab, cur) {
-  const tabs = `<div class="stabs" role="tablist">${['Machines', 'Projects', 'Agents', 'States'].map((x) => `<span ${x === tab ? 'aria-current="true"' : ''}>${x}</span>`).join('')}</div>`;
-  let list = '';
-  if (tab === 'Projects') list = PROJECTS.map((p) => { const a = FLEET.filter((x) => x[4] === p); return grp(`${I('folder')}${p}`, a.length) + a.map((x) => agentLi(x, x[0] === cur, `${x[2]} · ${x[3]}`)).join(''); }).join('');
-  if (tab === 'Machines') list = MACHINES.map(([m, on]) => { const a = FLEET.filter((x) => x[3] === m); return grp(m + (on ? '' : ' · offline'), a.length, `<span class="dot" style="background:${on ? 'var(--state-finished)' : 'var(--state-idle)'}"></span>`) + a.map((x) => agentLi(on ? x : [x[0], 'off', 'Offline since 9:10', x[3], x[4]], x[0] === cur, `${on ? x[2] : 'Offline since 9:10'} · ${x[4]}`)).join(''); }).join('');
-  return sideHead('Agents', `<span class="btn btn--primary btn--sm">${I('plus')}Start</span>`) + tabs + `<span class="field filter">${I('search')}Filter</span><div class="list">${list}</div>`;
-}
-const agentHead = (k, place) => `<div class="head">${av(k)}<div><b>${nm(k)}</b><div class="muted small">${place}</div></div>${badge('working')}
-  <div class="acts"><span class="btn btn--ghost" aria-current="true">${I('term')}Terminal</span><span class="btn btn--ghost">${I('chat')}Conversation</span><span class="btn btn--ghost">${I('files')}Files</span><span class="btn btn--ghost">${I('diff')}Changes</span><span class="btn btn--ghost">${I('restart')}Restart</span><span class="btn btn--ghost btn--danger">${I('stop')}Stop</span><span class="btn btn--ghost">${I('more')}</span></div></div>`;
-const TERM = `<b>$</b> cargo test -p parser
-   Compiling parser v0.4.0 (/work/shop-api/parser)
-    Finished test profile in 6.21s
-     Running unittests src/lib.rs
-running 42 tests
-test lex::tests::numbers ... ok
-test lex::tests::strings ... ok
-test parse::tests::calls ... ok
-test parse::tests::errors_point_at_the_token ... <i>FAILED</i>
-
-failures:
-    parse::tests::errors_point_at_the_token
-
-<b>●</b> Reading src/lex.rs to place the error at the token's start
-<b>●</b> Editing src/lex.rs: the span now starts at the token, not the line
-`;
-
 const FRAMES = {
   variants: () => ['labels', 'icons'].map((v) => { const keep = VARIANT; VARIANT = v; const h = `<div><p class="flabel">${v === 'labels' ? 'Icons with labels (76 px)' : 'Icons only (52 px): the second area names the place'}</p><div style="width:${v === 'labels' ? 366 : 342}px;height:560px;overflow:hidden;border-radius:10px">${shell('Agents', agentsSide('Projects', 'sky'), '')}</div></div>`; VARIANT = keep; return h; }).join(''),
 
@@ -456,11 +156,19 @@ const FRAMES = {
   office: () => shell('Office', sideHead('Office') + grp('Places') + `<div class="list"><div class="li">${I('office')}<span class="two"><b>Campus</b><span>4 buildings</span></span></div>${MACHINES.map(([m, on], i) => `<div class="li" ${i === 0 ? 'aria-current="true"' : ''}>${I('machine')}<span class="two"><b>${m}</b><span>${on ? FLEET.filter((x) => x[3] === m).length + ' at their desks' : 'offline'}</span></span></div>`).join('')}</div>` + grp('Show') + `<div class="list"><div class="li">${I('chat')}<span class="two"><b>Traffic</b><span>who wrote to whom</span></span></div></div>`,
     `<div class="ptitle"><h3>laptop</h3><span class="muted">4 agents at their desks</span></div><div class="floor">${FLEET.filter((x) => x[3] === 'laptop').map((x, i) => `<div class="desk" style="left:${60 + (i % 2) * 300}px;top:${70 + Math.floor(i / 2) * 220}px"><div class="row">${av(x[0])}<b class="trunc">${nm(x[0])}</b></div>${badge(x[1])}<span class="muted small trunc">${x[2]}</span></div>`).join('')}<p class="muted small" style="position:absolute;bottom:12px;inset-inline-start:16px;margin:0">The 3D Office draws here; a desk opens the agent's header.</p></div>`),
 
-  settings: () => shell('Settings', sideHead('Settings') + `<div class="list">${['Appearance', 'Notifications', 'Keyboard', 'Language', 'This device', 'Machines and trust', 'Agents and logins', 'Plugins', 'Lock and sign-in'].map((s, i) => `<div class="li" ${i === 0 ? 'aria-current="true"' : ''}><span class="two"><b>${s}</b></span>${I('chevr')}</div>`).join('')}</div>`,
-    `<div class="ptitle"><h3>Appearance</h3></div><div class="set card"><div class="setrow"><span class="grow"><b>Theme</b><div class="muted small">Follows the system unless you choose</div></span><div class="seg"><span>System</span><span aria-checked="true">Dark</span><span>Light</span></div></div>
-    <div class="setrow"><span class="grow"><b>Colours</b><div class="muted small">Built-in and your own themes</div></span><span class="btn">Choose a theme</span></div>
-    <div class="setrow"><span class="grow"><b>Text size</b><div class="muted small">Scales every page</div></span><div class="seg"><span>Small</span><span aria-checked="true">Default</span><span>Large</span></div></div>
-    <div class="setrow"><span class="grow"><b>Sounds</b><div class="muted small">A short sound when an agent needs you</div></span><span class="toggle"></span></div></div>`),
+  settings: () => shell('Settings', setSide('Notifications'), `<div class="ptitle shead"><h3>Notifications</h3><span class="muted small">How this window tells you an agent needs you or has finished. Kept in this browser.</span></div><div class="set card">
+    <div class="setrow"><span class="grow"><b>When an agent needs you</b><div class="muted small">A card opens only while you are here and not typing; otherwise a banner</div></span><div class="seg"><span aria-checked="true">Card</span><span>Banner</span><span>Nothing extra</span></div></div>
+    <div class="setrow"><span class="grow"><b>Notifications in the background</b><div class="muted small">Names come from the agents and machines, and may show on a locked screen</div></span><div class="seg"><span>Off</span><span aria-checked="true">Without names</span><span>With names</span></div></div>
+    <div class="setrow"><span class="grow"><b>Sounds</b><div class="muted small">Never for the agent you are looking at</div></span><span class="toggle"></span></div>
+    <div class="setrow" style="align-items:start"><span class="grow"><b>Tell me when</b><div class="muted small">For sounds and notifications alike</div></span><div style="display:grid;gap:8px"><span class="row"><span class="cbox" aria-checked="true">${I('check')}</span>An agent needs you<span class="btn btn--sm btn--ghost">Play</span></span><span class="row"><span class="cbox" aria-checked="true">${I('check')}</span>An agent finishes<span class="btn btn--sm btn--ghost">Play</span></span></div></div></div>
+    <p class="muted small" style="margin:0">Gone from here: Volume and "Also while this window is in front" (their defaults serve nearly everyone); App notifications (in the app, the background row uses the app's).</p>`),
+
+  settingsSignin: () => shell('Settings', setSide('Sign-in and lock'), `<div class="ptitle shead"><h3>Sign-in and lock</h3><span class="muted small">Who can open your Agora, and when this window locks.</span></div><div class="set card">
+    <div class="setrow"><span class="grow"><b>Screen password</b><div class="muted small">Set. Changing it signs out every other window</div></span><span class="btn">Change password…</span></div>
+    <div class="setrow"><span class="grow"><b>Lock this window when idle</b><div class="muted small">Kept in this browser</div></span><div class="seg"><span>Never</span><span>5 min</span><span aria-checked="true">10 min</span><span>30 min</span><span>60 min</span></div></div>
+    <div class="setrow"><span class="grow"><b>Passkey</b><div class="muted small">Sign in on this device without a code</div></span><span class="btn">${I('plus')}Add a passkey</span></div></div>
+    <h4 style="margin:var(--space-2) 0 0">Where you're signed in</h4><div class="card" style="gap:2px">${[['Firefox on Linux', 'This window', true], ['Chrome on macOS', 'signed in 2 days ago with a passkey'], ['Safari on iOS', 'signed in 5 hours ago']].map(([b, m, me]) => `<div class="li">${I('machine')}<span class="two"><b>${b}</b><span>${m}</span></span>${me ? '' : '<span class="btn btn--sm">Sign out</span>'}</div>`).join('')}</div>
+    <div class="li" style="padding-inline:0"><span class="two"><b>Activity</b><span>What was approved, signed in or removed, and by whom</span></span>${I('chevr')}</div>`),
 
   start: () => shell('Agents', agentsSide('Projects', ''), `<div class="term" style="opacity:.4">${TERM}</div>`, 'scrim').replace(/<\/div>$/, '') + `
     <div class="dialog" role="dialog"><div class="row"><span class="chip tone-accent">${I('plus')}</span><b style="font-size:var(--text-16)" class="grow">Start an agent</b></div>
@@ -508,25 +216,7 @@ const FRAMES = {
       <div class="row"><span class="btn">${I('hand')}Hand on…</span><span class="small muted">or "Needs a hub update to hand on here" in place of the button</span></div></div></div>`,
 };
 
-let THEME = 'dark';
-function render() {
-  const themes = THEME === 'both' ? ['dark', 'light'] : [THEME];
-  document.body.dataset.theme = THEME === 'both' ? 'dark' : THEME;
-  for (const slot of document.querySelectorAll('[data-frame]')) {
-    const make = FRAMES[slot.dataset.frame];
-    const list = slot.dataset.frame === 'phone' ? ['dark', 'light'] : themes;
-    const ba = slot.classList.contains('ba');
-    slot.style.gridTemplateColumns = ba ? '1fr' : '';
-    slot.innerHTML = list.map((t) => `<div data-theme="${t}" style="background:transparent;display:grid;gap:var(--space-3);${ba ? 'grid-template-columns:1fr 1fr;align-items:start' : ''}">${list.length > 1 ? `<p class="flabel" style="grid-column:1/-1">${t === 'dark' ? 'Dark' : 'Light'}</p>` : ''}${make()}</div>`).join('');
-  }
-  for (const b of document.querySelectorAll('[data-theme-set]')) b.setAttribute('aria-pressed', String(b.dataset.themeSet === THEME));
-  for (const b of document.querySelectorAll('[data-variant-set]')) b.setAttribute('aria-pressed', String(b.dataset.variantSet === VARIANT));
-}
-for (const b of document.querySelectorAll('[data-theme-set]')) b.addEventListener('click', () => { THEME = b.dataset.themeSet; render(); });
-for (const b of document.querySelectorAll('[data-variant-set]')) b.addEventListener('click', () => { VARIANT = b.dataset.variantSet; render(); });
-const q = new URLSearchParams(location.search);
-THEME = q.get('theme') ?? 'dark'; VARIANT = q.get('variant') ?? 'labels';
-render();
+boot();
 </script>
 </body>
 </html>
