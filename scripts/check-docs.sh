@@ -56,4 +56,6 @@ key=$(cat docs/security/release-key.pub)
 for f in install.sh install.ps1; do
   grep -qF "'$key'" "$f" || { echo "$f: its release key is not docs/security/release-key.pub"; fail=1; }
 done
+# Names that differ only in letter case break checkouts and the web build on Windows and macOS (t-3144): run on every push from here.
+sh "$(dirname "$0")/check-case.sh" || fail=1
 exit $fail
