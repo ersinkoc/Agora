@@ -17,7 +17,10 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
+// Unmount every root (a second unmount is a no-op), so no test leaves its effects' timers or a pending render to React's scheduler,
+// which would run them after this file's jsdom is torn down: "window is not defined" at the end of a full run (t-3356).
 afterEach(() => {
+  act(() => { root.unmount(); });
   host.remove();
 });
 
