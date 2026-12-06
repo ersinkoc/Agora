@@ -439,9 +439,7 @@ fn ask(
                     let mut m = Machine::joined(home);
                     m.ui = ui;
                     m.resume = resume;
-                    if cwd.join(".git").exists() {
-                        m.node_projects = vec![cwd.to_path_buf()];
-                    }
+                    m.node_projects = offered_project(cwd);
                     Ok(Some(m))
                 }
                 Err(stop) => Err(stop.code()),
@@ -488,12 +486,7 @@ fn ask(
         }
         names.extend(lan_ipv4().iter().map(Ipv4Addr::to_string));
     }
-    // Only a git checkout is offered as a project right away; any other folder is chosen later in the interface.
-    let projects = if cwd.join(".git").exists() {
-        vec![cwd.to_path_buf()]
-    } else {
-        Vec::new()
-    };
+    let projects = offered_project(cwd);
     Ok(Some(Machine {
         roles: vec!["hub".into(), "node".into()],
         ui,
@@ -1865,6 +1858,17 @@ pub fn down(say: &Say, agents: bool) -> ExitCode {
     code
 }
 
+/// The folder the first run saves as the node's own project: only the root of a git checkout the node can open, so the node it starts
+/// does not stop at once. A folder from `git init` with no commit yet has no project id (its root commit) and is not offered (t-3228);
+/// it and any other folder are chosen later in the interface.
+fn offered_project(cwd: &Path) -> Vec<PathBuf> {
+    if cwd.join(".git").exists() && agora_node::git::discover_checkout(cwd).is_ok() {
+        vec![cwd.to_path_buf()]
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
@@ -2578,11 +2582,71 @@ mod tests {
         assert_eq!(node_id_from(Some("x".repeat(80))).len(), 64);
     }
 
+    /// git in `dir` with a fixed author and no config of the person running the tests.
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_folder_from_git_init_with_no_commit_is_not_offered_as_the_project() {
+        // t-3228: the node cannot open a checkout with no root commit and stops at once; the first run must not save it.
+        let home = tmp("unborn");
+        let repo = home.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        let mut input: &[u8] = b"2\n";
+        let m = ask(
+            &say(),
+            &mut input,
+            &mut Vec::new(),
+            &home,
+            &repo,
+            Ui::None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(m.node_projects.is_empty(), "{:?}", m.node_projects);
+
+        // The same folder after its first commit is offered.
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        let mut input: &[u8] = b"2\n";
+        let m = ask(
+            &say(),
+            &mut input,
+            &mut Vec::new(),
+            &home,
+            &repo,
+            Ui::None,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(m.node_projects, std::slice::from_ref(&repo));
+    }
+
     #[test]
     fn the_first_run_asks_once_and_join_without_an_address_explains() {
         let home = tmp("ask");
         let repo = home.join("repo");
-        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"]);
         let mut out = Vec::new();
 
         // A wrong answer is asked again; 1 then "y" listens on every address with the machine's names.

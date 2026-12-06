@@ -31,8 +31,8 @@ already running.
 
 ## 2. Set up this machine
 
-If you already have a project in Git, open its checkout in your terminal so it appears under **Known folders** when you start an
-agent. You can also run this from any folder and choose a working folder later. Type:
+If you already have a project in Git with at least one commit, open its checkout in your terminal so it appears under **Known
+folders** when you start an agent. You can also run this from any folder and choose a working folder later. Type:
 ```
 agora
 ```
