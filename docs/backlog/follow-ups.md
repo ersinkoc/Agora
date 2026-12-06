@@ -152,9 +152,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   user and `RESTRICTED`, not the agent's restricting SIDs. A confined Shell uses `cmd` meanwhile, and `agora doctor` says why. The
   choice: give the agent's SID read on the few `HKCU` keys PowerShell needs, measured key by key (it changes the user's own registry
   permissions, so it is the person's to allow), or keep `cmd`. PowerShell 7 (`pwsh`) is not measured.
-- **Windows confinement: the logon SID's write grant still refuses a start** (white/agent-73, 2026-12-03, t-817). Amendment B, 4
-  refuses a folder or socket the logon SID may write, because every confined token held it. Since t-817 (b) none does, so the
-  refusal is stricter than needed; dropping it is a decision (`winconfine::refused_writers`).
 - **`--data` given a mistyped folder that does not exist yet** (t-621, narrowed by t-673 and 2026-12-03): `agora node
   trust|untrust|enroll` refuse the Agora home given as `--data`, a file, and a folder that holds things but none of a node's files
   (`data.lock`, `trusted-devices`, `device-revocations`, `hub-link`), a link judged by its target. A missing folder is still made, as a

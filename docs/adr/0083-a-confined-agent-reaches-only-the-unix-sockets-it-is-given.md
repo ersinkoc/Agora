@@ -160,4 +160,6 @@ Only the folders the node grants the agent are labelled Low.
     It still leaves alone a folder, a link or a junction.
   - The broad-writer check, for sockets and folders to write alike, also refuses a write entry for the logon SID of the node's
     process (agent-113's review). That SID is in every confined agent's restricting list, so a folder or socket it may write would,
-    once labelled Low, be open to every confined agent of the logon session.
+    once labelled Low, be open to every confined agent of the logon session. *2026-12-06 (t-3040):* no longer. Since t-817 (b) the
+    restricting list holds no logon SID, so such a grant opens nothing to a confined agent, and the check refuses only `Users` and
+    `Everyone` write grants (ADR-0050, note of 2026-12-06).

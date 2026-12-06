@@ -68,25 +68,18 @@ const ANCESTOR_MASK: u32 = FILE_READ_ATTRIBUTES | FILE_TRAVERSE | 0x0010_0000;
 /// `WRITE_OWNER`: needed to set a mandatory label. Granted for a while to the node's logon SID where the user lacks it (Amendment B, 2).
 const WRITE_OWNER: u32 = 0x0008_0000;
 /// The groups whose *write* grant on an allowed folder is refused before start (Amendment B, 4, decision (A)). Adding
-/// `Authenticated Users` (`S-1-5-11`) here is decision (B). [`refused_writers`] adds the logon SID.
+/// `Authenticated Users` (`S-1-5-11`) here is decision (B).
 const REFUSED_WRITERS: [&str; 2] = ["S-1-5-32-545", "S-1-1-0"];
-/// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]), and the logon SID of
-/// this process: the restricted token's restricting list held it until t-817 (b), when a folder or socket it may write would, once
-/// labelled Low, have been open to every confined agent of this logon session. No confined token holds it now, so this refusal is
-/// stricter than needed; it is kept until a decision drops it (`docs/backlog/follow-ups.md`). Not while the self-grant is on, which
-/// gives the logon SID `WRITE_OWNER` on labelled folders itself; nor where this process has no logon SID (its agents' tokens then
-/// have none either).
+/// The SIDs whose write grant on an allowed folder or an owner-listed socket refuses it ([`REFUSED_WRITERS`]): the groups every
+/// confined token holds in its restricting list, so a write grant to one of them, once the folder is labelled Low, would open it to
+/// every confined agent. Not the logon SID any more (t-3040): the restricting list held it until t-817 (b); since then a confined
+/// token passes the restricting check only through its own SID, `Everyone` or `Users`, so a grant to the logon SID alone opens nothing
+/// to it (`a_folder_only_the_logon_sid_may_write_is_closed_to_a_confined_token`), and refusing it only blocked starts.
 fn refused_writers() -> io::Result<Vec<Sid>> {
-    let mut sids = REFUSED_WRITERS
+    REFUSED_WRITERS
         .iter()
         .map(|s| Sid::from_string(s))
-        .collect::<io::Result<Vec<_>>>()?;
-    if !self_grant_enabled() {
-        if let Ok(logon) = LogonSid::of_this_process().and_then(|l| l.text()) {
-            sids.push(Sid::from_string(&logon)?);
-        }
-    }
-    Ok(sids)
+        .collect()
 }
 
 /// Access bits that let a group change or add files.
@@ -3436,11 +3429,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Review of #273, 4: a NULL DACL lets everyone do everything, so it is refused like a `Users`/`Everyone` write grant.
-    /// agent-113's review of ADR-0083 Amendment A: a write entry for this process's logon SID (in every confined agent's restricting
-    /// list) is a broad write grant, on a folder to write and on an owner-listed socket alike; a read entry for it is not.
+    /// t-3040: a write entry for this process's logon SID is no broad write grant any more, on a folder to write and on an owner-listed
+    /// socket alike: no confined token holds that SID in its restricting list since t-817 (b) (agent-113's review of ADR-0083
+    /// Amendment A refused it while one did). That the write stays closed to a confined token is
+    /// `a_folder_only_the_logon_sid_may_write_is_closed_to_a_confined_token`.
     #[test]
-    fn a_write_entry_for_the_logon_sid_is_a_broad_write_grant() {
+    fn a_write_entry_for_the_logon_sid_is_no_broad_write_grant() {
         let root = scratch("logon-writer");
         let (open, read_only) = (root.join("work").join("open"), root.join("read").join("x"));
         std::fs::create_dir_all(&open).unwrap();
@@ -3476,10 +3470,87 @@ mod tests {
             .args(["/c", "rmdir", "/s", "/q"])
             .arg(&root)
             .output();
-        assert_eq!(hit, Some((open, SandboxRefusal::BroadWriteGrant)));
+        assert_eq!(hit, None, "{open:?}");
         assert_eq!(read_hit, None);
         assert_eq!(before, Some(Some((false, false))));
-        assert_eq!(after, Some(Some((true, false))));
+        assert_eq!(after, Some(Some((false, false))));
+    }
+
+    /// t-3040's proof: a folder labelled Low (as an allowed folder is) whose DACL lets the logon SID write, and no confined group, is
+    /// closed to a confined token: the normal check passes through the logon SID, the integrity check through the Low label, and the
+    /// restricting check (the agent's SID, `Everyone`, `Users`) refuses. The same token writes once the agent's SID has an entry, so the
+    /// refusal is the restricting check's and nothing else's.
+    #[test]
+    fn a_folder_only_the_logon_sid_may_write_is_closed_to_a_confined_token() {
+        use windows_sys::Win32::Security::{
+            DuplicateTokenEx, RevertToSelf, SecurityImpersonation, TokenImpersonation,
+            TOKEN_IMPERSONATE,
+        };
+        use windows_sys::Win32::System::Threading::SetThreadToken;
+        let root = scratch("logon-only-write");
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let user = current_user_sid_text().unwrap();
+        let logon = LogonSid::of_this_process().unwrap().text().unwrap();
+        // Only the user, SYSTEM and the logon SID (Modify); nothing inherited, no `Everyone` or `Users`.
+        set_folder_dacl(
+            &work,
+            &format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;{logon})"),
+        )
+        .unwrap();
+        set_low_label(&work, true).unwrap();
+        let agent_text = random_sid_string().unwrap();
+        let token = restricted_token(&Sid::from_string(&agent_text).unwrap()).unwrap();
+        let mut imp: HANDLE = null_mut();
+        // SAFETY: a token made by CreateRestrictedToken (full access) and an out pointer.
+        assert!(
+            unsafe {
+                DuplicateTokenEx(
+                    token.0,
+                    TOKEN_IMPERSONATE | TOKEN_QUERY,
+                    null(),
+                    SecurityImpersonation,
+                    TokenImpersonation,
+                    &mut imp,
+                )
+            } != 0
+        );
+        let imp = Token(imp);
+        // Writes one file as the confined token, on a thread of its own.
+        let write_as_agent = |name: &str| {
+            let (raw, file) = (imp.0 as usize, work.join(name));
+            std::thread::spawn(move || {
+                // SAFETY: an impersonation token that outlives this thread (joined below), set on this thread only.
+                assert!(unsafe { SetThreadToken(null(), raw as HANDLE) } != 0);
+                let wrote = std::fs::write(&file, b"x");
+                // SAFETY: undoes the impersonation of this thread.
+                unsafe { RevertToSelf() };
+                wrote
+            })
+            .join()
+            .unwrap()
+        };
+        let refused = write_as_agent("refused.txt");
+        // The control: the same token with an entry for its own SID writes.
+        set_folder_dacl(
+            &work,
+            &format!(
+                "D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;{logon})(A;OICI;0x1301bf;;;{agent_text})"
+            ),
+        )
+        .unwrap();
+        let allowed = write_as_agent("allowed.txt");
+        let _ = set_low_label(&work, false);
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "rmdir", "/s", "/q"])
+            .arg(&root)
+            .output();
+        assert_eq!(
+            refused.as_ref().map_err(io::Error::kind).err(),
+            Some(io::ErrorKind::PermissionDenied),
+            "{refused:?}"
+        );
+        assert!(allowed.is_ok(), "{allowed:?}");
     }
 
     #[test]

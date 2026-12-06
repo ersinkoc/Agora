@@ -170,6 +170,23 @@ the person runs it.
   4. `--undo` gave back the folder's own entries, and the refusal returned.
 - No new protocol message or parameter: the refusal's words changed, and `confined-folder-unlabelable` is a new doctor check.
 
+**Note, 2026-12-06 (t-3040, white/agent-85; agent-191 decides under the maintainer's decide-by-recommendation rule): Amendment B, 4 no
+longer refuses a write grant to the logon SID.** Amendment B, 4 refused a folder or socket the node's logon SID may write because
+every confined token held that SID in its restricting list. Since t-817 (b) none does (`winconfine::restricted_token`: the agent's
+SID, `Everyone` and `Users`). The refusal (`winconfine::refused_writers`)
+now names `Users` and `Everyone` only, the groups every confined token still holds there.
+- **Measured on WHITE**, with a scratch node built from this change and a confined Shell in a scratch project whose DACL also lets the
+  node's logon SID write:
+  - The start is no longer refused.
+  - The Shell's token, read from outside: restricting SIDs are the agent's SID, `Everyone` and `Users`; the logon SID is only among its
+    ordinary groups.
+  - The same Shell, asked to write into a folder labelled Low whose DACL lets only the user, SYSTEM and that logon SID write, was
+    refused. It wrote in its own folder.
+- **Tests** (`winconfine`): `a_folder_only_the_logon_sid_may_write_is_closed_to_a_confined_token` (the production token at Low;
+  refused, and allowed once its own SID has an entry, so the refusal is the restricting check's) and
+  `a_write_entry_for_the_logon_sid_is_no_broad_write_grant` (folder and socket; red with the old refusal).
+- Nothing else changes. The self-grant path (`SELF_GRANT_WRITE_OWNER`, off) still uses the logon SID for its own grant.
+
 ## Revised decision
 
 The review is right: a Low integrity level only protects objects labelled higher, so it is not a path allowlist. This revision
