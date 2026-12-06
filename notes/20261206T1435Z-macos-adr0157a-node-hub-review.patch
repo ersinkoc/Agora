@@ -1,0 +1,376 @@
+diff --git a/crates/agora-hub/src/board/tests.rs b/crates/agora-hub/src/board/tests.rs
+index 2e41ec6bf..3a59373a4 100644
+--- a/crates/agora-hub/src/board/tests.rs
++++ b/crates/agora-hub/src/board/tests.rs
+@@ -459,6 +459,7 @@ mod board_tests {
+                     forgotten: false,
+                     machine: Default::default(),
+                     capabilities: None,
++                    missing_projects: Vec::new(),
+                 },
+             );
+             v.checkouts
+diff --git a/crates/agora-hub/src/projection.rs b/crates/agora-hub/src/projection.rs
+index ba4d6c8e3..5245d2d9b 100644
+--- a/crates/agora-hub/src/projection.rs
++++ b/crates/agora-hub/src/projection.rs
+@@ -61,6 +61,9 @@ pub struct NodeView {
+     /// ADR-0132: the published capabilities of the link `generation` (`(generation, names)`); `None`: not known. Shown only while that
+     /// link is the node's current one.
+     pub capabilities: Option<(u64, Vec<String>)>,
++    /// ADR-0157 Amendment A: the project folders the node could not open at its latest start (`NodeOnline.missing_projects`, within
++    /// [`agora_protocol::missing_projects_kept`]'s caps); replaced at each start. Shown to the owner's full window only.
++    pub missing_projects: Vec<String>,
+ }
+ 
+ /// ADR-0132: the capabilities the hub publishes to windows, of those a node's link negotiated. A capability is added here when a client
+@@ -157,6 +160,7 @@ impl NodeView {
+             forgotten: false,
+             machine: MachineView::default(),
+             capabilities: None,
++            missing_projects: Vec::new(),
+         }
+     }
+ }
+@@ -1319,6 +1323,8 @@ impl View {
+                     } else {
+                         String::new()
+                     };
++                // ADR-0157 Amendment A: replaced at each start (a resync's too), never otherwise.
++                n.missing_projects = agora_protocol::missing_projects_kept(&e.missing_projects);
+                 n.online = true;
+                 n.last_event_ms = n.last_event_ms.max(ev.at_ms);
+             }
+diff --git a/crates/agora-hub/src/scope.rs b/crates/agora-hub/src/scope.rs
+index 352ef5049..dfa51814b 100644
+--- a/crates/agora-hub/src/scope.rs
++++ b/crates/agora-hub/src/scope.rs
+@@ -58,14 +58,24 @@ pub fn redact_startup(ev: &Event, owner: bool) -> Option<Event> {
+ /// a run resumed, after its snapshot. ADR-0155 slice 2 supplement (t-2128, agora-ac F2): so is the grant a team change carries
+ /// (`TeamChanged.grant`: its signature, nonce and signer device id are the owner's alone). ADR-0157 Amendment A (agora-ac F1): so are
+ /// the folders a machine could not open (`NodeOnline.missing_projects`), as the snapshot holds them for the owner's full window only:
+-/// they can name the machine's user and projects outside a scoped window's grant, and have no short form. `None` when nothing needs
+-/// to change.
++/// they can name the machine's user and projects outside a scoped window's grant, and have no short form; the owner's full window
++/// gets them within [`agora_protocol::missing_projects_kept`]'s caps. `None` when nothing needs to change.
+ pub fn redact_account(ev: &Event, owner_window: bool) -> Option<Event> {
+     match &ev.body {
+-        Some(Body::NodeOnline(start)) if !owner_window && !start.missing_projects.is_empty() => {
++        // The owner's full window gets the list within its caps, as the snapshot keeps it.
++        Some(Body::NodeOnline(start))
++            if !start.missing_projects.is_empty()
++                && (!owner_window
++                    || agora_protocol::missing_projects_kept(&start.missing_projects)
++                        != start.missing_projects) =>
++        {
+             let mut shown = ev.clone();
+             if let Some(Body::NodeOnline(start)) = &mut shown.body {
+-                start.missing_projects.clear();
++                start.missing_projects = if owner_window {
++                    agora_protocol::missing_projects_kept(&start.missing_projects)
++                } else {
++                    Vec::new()
++                };
+             }
+             Some(shown)
+         }
+@@ -419,6 +429,8 @@ impl Scope {
+             if self.node_visible(k) {
+                 let mut n = n.clone();
+                 n.binary = short_binary(&n.binary);
++                // ADR-0157 Amendment A (agora-ac F1): the owner's full window only, never a scoped one, an owner's included.
++                n.missing_projects.clear();
+                 out.nodes.insert(k.clone(), n);
+             }
+         }
+@@ -927,6 +939,24 @@ mod tests {
+             "nothing to change for the full window"
+         );
+         assert!(matches!(&event.body, Some(Body::NodeOnline(n)) if n.missing_projects == folders));
++
++        // A list past its caps reaches the full window as the snapshot keeps it: the first 64, an empty one left out.
++        let mut long: Vec<String> = (0..70).map(|i| format!("/p/{i}")).collect();
++        long.insert(1, String::new());
++        let event = ev(
++            "n1",
++            Body::NodeOnline(v1::NodeOnline {
++                node_id: "n1".into(),
++                missing_projects: long.clone(),
++                ..Default::default()
++            }),
++        );
++        let kept = folders_in(redact_account(&event, true).expect("capped"));
++        assert_eq!(kept, agora_protocol::missing_projects_kept(&long));
++        assert_eq!(
++            (kept.len(), kept.last().map(String::as_str)),
++            (63, Some("/p/62"))
++        );
+     }
+ 
+     /// ADR-0039 Amendment D: the process run is the hub's evidence only, even for the owner and when nothing else needs hiding.
+diff --git a/crates/agora-hub/src/server/client.rs b/crates/agora-hub/src/server/client.rs
+index ea6a5cf5f..8e249c260 100644
+--- a/crates/agora-hub/src/server/client.rs
++++ b/crates/agora-hub/src/server/client.rs
+@@ -374,8 +374,12 @@ fn fitted_window_snapshot(
+                     .map(|(_, names)| v1::NodeCapabilities {
+                         names: names.clone(),
+                     }),
+-                // ADR-0157 Amendment A: the owner's full window only; the hub keeps no list before the build step, so empty for everyone.
+-                missing_projects: Vec::new(),
++                // ADR-0157 Amendment A: the owner's full window only (a scoped window's cut never holds it: `Scope::filter_view`).
++                missing_projects: if owner {
++                    n.missing_projects.clone()
++                } else {
++                    Vec::new()
++                },
+             })
+             .collect(),
+         checkouts: view
+@@ -2454,6 +2458,66 @@ mod standby_snapshot_tests {
+         assert_eq!(shown(false), None);
+     }
+ 
++    /// ADR-0157 Amendment A: the folders a machine could not open are in the owner's full snapshot only, within their caps, and each
++    /// start replaces them: a start that names none clears them.
++    #[test]
++    fn missing_project_folders_are_in_the_owners_full_snapshot_only() {
++        let start = |seq: u64, folders: Vec<String>| v1::Event {
++            producer_id: "laptop".into(),
++            seq,
++            at_ms: seq,
++            body: Some(Body::NodeOnline(v1::NodeOnline {
++                node_id: "laptop".into(),
++                missing_projects: folders,
++                ..Default::default()
++            })),
++        };
++        let mut view = View::default();
++        let mut given: Vec<String> = vec!["/home/eda/gone".into(), "x".repeat(5000)];
++        given.extend((0..70).map(|i| format!("/p/{i}")));
++        view.apply(&start(1, given.clone()));
++        view.apply(&v1::Event {
++            producer_id: "laptop".into(),
++            seq: 2,
++            at_ms: 2,
++            body: Some(Body::CheckoutDiscovered(v1::CheckoutDiscovered {
++                checkout_id: "c1".into(),
++                node_id: "laptop".into(),
++                project_id: "p".into(),
++                path: "/home/eda/p".into(),
++            })),
++        });
++        let folders = |snapshot: v1::Snapshot| {
++            snapshot
++                .nodes
++                .into_iter()
++                .find(|n| n.node_id == "laptop")
++                .unwrap()
++                .missing_projects
++        };
++        let kept = folders(snapshot_for_client(&view, 0, true));
++        assert_eq!(kept, agora_protocol::missing_projects_kept(&given));
++        assert_eq!(kept.first().map(String::as_str), Some("/home/eda/gone"));
++        assert_eq!(kept.len(), agora_protocol::MAX_MISSING_PROJECTS - 1);
++        assert!(
++            folders(snapshot_for_client(&view, 0, false)).is_empty(),
++            "a member or viewer"
++        );
++        // A scoped window (an owner's device limited to some projects too) gets its cut with `owner` set, and no folders.
++        let scoped =
++            crate::scope::Scope::from_view(["laptop/p".into()].into(), &view).filter_view(&view);
++        assert!(
++            folders(snapshot_for_client(&scoped, 0, true)).is_empty(),
++            "a scoped window"
++        );
++
++        view.apply(&start(3, Vec::new()));
++        assert!(
++            folders(snapshot_for_client(&view, 0, true)).is_empty(),
++            "the next start replaces them"
++        );
++    }
++
+     /// ADR-0086 step 4 (t-947 4d-4): how a standby machine follows, and since when, is in the owner's snapshot only; one recorded as
+     /// following that the hub serves no conversation now (a restarted hub) is shown not connected, never a stale "up to date".
+     #[test]
+diff --git a/crates/agora-node/src/daemon/events.rs b/crates/agora-node/src/daemon/events.rs
+index c8a5cf353..dbf768388 100644
+--- a/crates/agora-node/src/daemon/events.rs
++++ b/crates/agora-node/src/daemon/events.rs
+@@ -117,6 +117,7 @@ impl EventSink {
+             trusted: Mutex::new(None),
+             update_channel: Mutex::new(String::new()),
+             update_auto: Mutex::new((String::new(), String::new())),
++            missing_projects: Mutex::new(Vec::new()),
+             github: Mutex::new(Default::default()),
+             github_thread: std::sync::OnceLock::new(),
+             github_pending: Mutex::new(Default::default()),
+@@ -1175,8 +1176,12 @@ impl EventSink {
+             update_auto: auto.0,
+             update_auto_off: auto.1,
+             process_run_id: self.process_run_id.clone(),
+-            // ADR-0157 Amendment A: the node's build step fills it from the folders it could not open.
+-            missing_projects: Vec::new(),
++            // ADR-0157 Amendment A: the project folders it could not open at this start.
++            missing_projects: self
++                .missing_projects
++                .lock()
++                .unwrap_or_else(|e| e.into_inner())
++                .clone(),
+         }));
+     }
+ 
+@@ -1185,6 +1190,20 @@ impl EventSink {
+         &self.process_run_id
+     }
+ 
++    /// ADR-0157 Amendment A: the project folders this node was given but could not open at its start, said in each `NodeOnline` from
++    /// the next on, as given and in that order, within [`agora_protocol::missing_projects_kept`]'s caps. A folder whose name is not
++    /// UTF-8 is said with its unreadable bytes replaced.
++    pub fn set_missing_projects(&self, folders: &[std::path::PathBuf]) {
++        let names: Vec<String> = folders
++            .iter()
++            .map(|f| f.to_string_lossy().into_owned())
++            .collect();
++        *self
++            .missing_projects
++            .lock()
++            .unwrap_or_else(|e| e.into_inner()) = agora_protocol::missing_projects_kept(&names);
++    }
++
+     /// ADR-0019 Amendment A (t-645): the update channel this node says it follows from its next `NodeOnline` on (empty: it takes no
+     /// updates from its hub).
+     pub fn set_update_channel(&self, channel: &str) {
+diff --git a/crates/agora-node/src/daemon/mod.rs b/crates/agora-node/src/daemon/mod.rs
+index 41252c858..4904f4e10 100644
+--- a/crates/agora-node/src/daemon/mod.rs
++++ b/crates/agora-node/src/daemon/mod.rs
+@@ -239,6 +239,8 @@ pub struct EventSink {
+     update_channel: Mutex<String>,
+     /// ADR-0019 Amendment A decision 4 (t-645 step 4): `NodeOnline.update_auto` and `update_auto_off`.
+     update_auto: Mutex<(String, String)>,
++    /// ADR-0157 Amendment A: `NodeOnline.missing_projects`, the project folders this node could not open at its start.
++    missing_projects: Mutex<Vec<String>>,
+     /// GitHub summaries for reannouncements. The event log is only ever taken under this lock.
+     github: Mutex<std::collections::BTreeMap<String, v1::GitHubStateReported>>,
+     github_thread: std::sync::OnceLock<std::thread::Thread>,
+@@ -801,7 +803,8 @@ pub struct Node {
+     node_id: String,
+     /// Manifests that could not be loaded, as `(path, reason)` for the log.
+     pub manifest_problems: Vec<(PathBuf, String)>,
+-    /// The `--project` folders that are not a git checkout the node can open, so it runs without them, for the log.
++    /// The `--project` folders that are not a git checkout the node can open, so it runs without them, for the log; each
++    /// `NodeOnline` says them too (ADR-0157 Amendment A).
+     pub missing_projects: Vec<PathBuf>,
+     /// Policy file lines the node did not understand (see [`Policy::problems`]), for the log: they forbid launch options that skip
+     /// permissions until they are fixed.
+diff --git a/crates/agora-node/src/daemon/node.rs b/crates/agora-node/src/daemon/node.rs
+index ca519da6a..b8556f3f9 100644
+--- a/crates/agora-node/src/daemon/node.rs
++++ b/crates/agora-node/src/daemon/node.rs
+@@ -313,6 +313,8 @@ impl Node {
+                     .map(|v| (id, session, v))
+             })
+             .collect();
++        // ADR-0157 Amendment A: the project folders it could not open, said from its start's `NodeOnline` on.
++        events.set_missing_projects(&missing_projects);
+         // ADR-0019 Amendment A (t-645): the channel it follows, said only when it takes updates from its hub.
+         events.set_update_channel(if !crate::updates::supervised_for_updates() {
+             ""
+diff --git a/crates/agora-node/src/daemon/tests.rs b/crates/agora-node/src/daemon/tests.rs
+index 39406ae35..941dbdab4 100644
+--- a/crates/agora-node/src/daemon/tests.rs
++++ b/crates/agora-node/src/daemon/tests.rs
+@@ -379,6 +379,51 @@ mod announce_tests {
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+ 
++    /// ADR-0157 Amendment A: `NodeOnline` says the project folders the node could not open, as given and in order, within the caps
++    /// (the first 64; an empty or over-long one dropped); none before they are set, and each start says them again.
++    #[test]
++    fn node_online_says_the_project_folders_it_could_not_open() {
++        let dir = std::env::temp_dir().join(format!("agora-online-missing-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let s = EventSink::open(&dir, "n1").unwrap();
++        let online = |s: &EventSink, mark: u64| {
++            said(s, mark)
++                .into_iter()
++                .find_map(|b| match b {
++                    Body::NodeOnline(o) => Some(o.missing_projects),
++                    _ => None,
++                })
++                .unwrap()
++        };
++        let mark = s.next_seq() - 1;
++        s.node_online("n1");
++        assert!(online(&s, mark).is_empty(), "none before they are set");
++
++        let long = format!("/{}", "a".repeat(agora_protocol::MAX_MISSING_PROJECT_BYTES));
++        let mut folders = vec![
++            std::path::PathBuf::from("/home/eda/gone"),
++            std::path::PathBuf::from(&long),
++            std::path::PathBuf::from("/home/eda/no-commit"),
++        ];
++        folders.extend((0..70).map(|i| std::path::PathBuf::from(format!("/p/{i}"))));
++        s.set_missing_projects(&folders);
++        let mark = s.next_seq() - 1;
++        s.node_online("n1");
++        let said = online(&s, mark);
++        assert_eq!(said[..2], ["/home/eda/gone", "/home/eda/no-commit"]);
++        assert!(
++            said.iter().all(|f| f != &long),
++            "an over-long folder is dropped"
++        );
++        // The first 64 given, less the one dropped; the rest past 64 never.
++        assert_eq!(said.len(), agora_protocol::MAX_MISSING_PROJECTS - 1);
++        assert_eq!(said.last().map(String::as_str), Some("/p/60"));
++        let mark = s.next_seq() - 1;
++        s.node_online("n1");
++        assert_eq!(online(&s, mark), said, "each start says them again");
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     /// ADR-0019 Amendment A (t-645): `NodeOnline` names the release target this build runs and, once the node takes updates from its
+     /// hub, the channel it follows; before that, no channel.
+     #[test]
+diff --git a/crates/agora-protocol/src/lib.rs b/crates/agora-protocol/src/lib.rs
+index d7308fa24..498d8048c 100644
+--- a/crates/agora-protocol/src/lib.rs
++++ b/crates/agora-protocol/src/lib.rs
+@@ -35,6 +35,22 @@ pub const MAX_RETAINED_AGENT_RUNS: usize = 1024;
+ /// ADR-0124: maximum byte length of a retained run's node-local agent ID.
+ pub const MAX_RETAINED_AGENT_ID_BYTES: usize = 256;
+ 
++/// ADR-0157 Amendment A: the most folders `NodeOnline.missing_projects` lists, and the longest one, in bytes.
++pub const MAX_MISSING_PROJECTS: usize = 64;
++pub const MAX_MISSING_PROJECT_BYTES: usize = 4096;
++
++/// ADR-0157 Amendment A: a machine's missing project folders as a peer keeps them: the first [`MAX_MISSING_PROJECTS`] in order, of
++/// which an empty one or one longer than [`MAX_MISSING_PROJECT_BYTES`] is dropped.
++pub fn missing_projects_kept<S: AsRef<str>>(folders: &[S]) -> Vec<String> {
++    folders
++        .iter()
++        .take(MAX_MISSING_PROJECTS)
++        .map(AsRef::as_ref)
++        .filter(|f| !f.is_empty() && f.len() <= MAX_MISSING_PROJECT_BYTES)
++        .map(str::to_string)
++        .collect()
++}
++
+ /// ADR-0074: the longest `MeshPost.message_id`, `reply_to` or `reply_to_node` the hub forwards (a node id is at most 64 bytes too).
+ pub const MAX_MESH_MESSAGE_ID_BYTES: usize = 64;
+ 
+diff --git a/docs/security/threat-model.md b/docs/security/threat-model.md
+index dac6c3510..7b0979508 100644
+--- a/docs/security/threat-model.md
++++ b/docs/security/threat-model.md
+@@ -153,7 +153,7 @@ phase exit.
+ | T117 | Plan limits on routes (ADR-0156 slice 1, t-2154): a machine's plan usage reaches a project's members and agents across projects; a forged or replayed quota group ties a machine's account to a route the owner never named; a hub turns sharing on for a machine whose owner kept it off; a route reading carries an account id, email or plan; a node's reading stalls the hub link; the later `quota_changed` notice is taken as an instruction; a task moves twice on a race | **Two keys, one each side:** nothing is observed for a project unless the project's owner turned `quota.share` on (signed, step 3) and the machine's own policy key `quota.share_to_projects` is on (default off); the hub cannot widen it (ADR-0020): with the key off the machine answers the group commands `protocol.capability_missing`, never offers `usage.quota_routes.v1` and sends no row. **Groups are the owner's word, checked on the machine:** a `QuotaGroupSet`/`Clear` is applied only with an owner device's signature (not a device limited to projects) under `agora-quota-share-v1` over the machine's own node id (a signature for another machine is useless here), within 15 minutes of the machine's clock, with a nonce not seen in that time; the newest per `(kind, account)` wins and a clear is kept, so an older word cannot come back. A group name is 1 to 64 of `[a-z0-9-]`, so an email or a label cannot be typed into it. **Only a route leaves the machine:** `QuotaRouteObserved` has no field for an account id or label, email, plan, credential or path; the reading is resolved when observed and pinned (note 9); a named account without a group, a run the machine did not launch, a file reading and, in slice 1, every default-login reading are `mixed` (coupling unknown, never ready; note 10); the percent is never sent in slice 1 (only the level). **The link never stalls on it:** the machine records rows only while the connected hub's Welcome listed the capability, and a hub stores a node's row blank (number used, body never stored or replicated) until it keeps route rows (note 11); a row logged under an agreeing hub and resent to an older hub is t-2547's node-side strip. The notice (slice 2) is untrusted data like every mesh message, and a move (slice 3) is fenced by `claim_revision` and a transfer id. Tests: `crates/agora-node/src/quota_groups/tests.rs`, `quota_routes/tests.rs`, `uplink_client.rs` `route_rows_are_offered_by_a_sharing_machine_and_agreed_only_while_the_hub_says_so`, `crates/agora-hub/src/session.rs` `a_route_reading_is_taken_blank_and_never_ends_the_session`, `schema/fixtures/signing/quota-share-v1.json`. **Residual:** members of a sharing project learn the level and reset time of the machines' plan windows (decided, ADR-0156); a login changed inside a running tool still counts for the account the run was launched with; an agent the holder kept through a node restart has no recorded launch account, so its readings are `mixed`; the owner's group is a statement, and Agora does not check that two machines really share an account. |
+ | T118 | The leader's grant (ADR-0155 slice 2, t-2128): a hub invents a leader or widens a grant; a leader floods agents with gives; a replaced or ended leader acts on; a leader gives to an agent that acts without asking; a leader marks its own work reviewed; role text is taken as instructions | **Only an owner's signature gives:** a `TeamGrant` is signed by one of the owner's trusted devices under `agora-team-grant-v1` (project, leader identity, bound run, team version, actions, skip-permissions flag, times, nonce, signer); the writer checks it when the owner sets it and every node that types a leader's give into its agent checks it again against its own trusted devices, so the hub cannot make up a leader or add an action (ADR-0020). Checks that are not the owner's act never renew the device's trust. **Bounded:** at most 24 h, 4 h by default; actions are a fixed list (`give`, `create`, `take_back_stale`), never review acceptance, approvals, starting or stopping agents, role changes or anything outside the project; 1 give per second per leader and 30 per minute per project at the writer; no give to an agent that skips permissions unless the grant names it; each machine's own policy `team.leader_give` (`off`, `same_machine` by default, `other_machines`). **Replaced or ended:** a leader change, unbind, Remove or renewal ends the old grant at a new team version; the writer refuses a leader action from any run but the grant's bound run (`team.not_leader`, `team.grant_expired`); a receiving node keeps the highest team version, the newest grant version and the last end version per project on disk, so a hub cannot bring an ended grant back by a restatement or a stamped give; a give not yet typed when a newer version arrives is dropped and its task returns open. Review independence stays by provenance (`task.reviewer_is_author`) and acceptance stays a person's; role instructions are information and grant nothing. Schema step only so far: nothing offers `team.leader_give.v1`. Tests (schema step): `crates/agora-protocol/tests/team_grant.rs`, `team_grant_signing.rs`, `schema/fixtures/signing/team-grant-v1.json`. **The schema supplement (inert):** the grant on the team (`ProjectTeam.grant`, scoped to the owner's windows, never in an agent's answer), the writer's audit (`TeamChanged.grant`, `grant_ended`), the give's carried grant (`TaskDispatch.leader_give`, checked by the receiving node, never trusted from the carrier) and the hub's `team_statement` (hub to node only: a client's is refused, whatever its role). A client's `TaskDispatch` carrying `leader_give` is refused too, whatever its role, so the run a node checks is never one a client stamped. A team change's grant is cleared for every window but the owner's full one. Tests: `crates/agora-protocol/tests/team_grant_supplement.rs`, the hub's `a_clients_team_statement_and_leader_give_are_never_forwarded` and `a_team_changes_grant_reaches_only_the_owners_window`. **Residuals:** the leader's calling run is vouched for by its node and, across machines, by the hub that relays the give (as ADR-0119's `from_run_id`); a hub that withholds a newer statement keeps an old grant usable on one node until it expires; a forged end from the hub is a denial of service the hub can do anyway. |
+ | T119 | A task handed on at a checkpoint (ADR-0156 slice 3, t-3205): two transfers race for one claim; a retried transfer moves a task twice or to another agent; a holder or a hub claims refs the target does not have; a fetch for the check runs a transport, hook or submodule, or moves the person's refs; a leader takes over a working agent's task; the old holder keeps acting on a task it no longer holds; the checkpoint's words are taken as instructions | **One transaction at the writer:** the claim revision compares and nothing is half moved; a stale revision is refused with the current one. **Exact retry:** a transfer id with the same request answers its first result, with another request `task.transfer_reused`; receipts are durable before the answer. **Reachability is the target node's look:** only a node writes `TaskCheckpointCheck`, from the target's own checkout, read only; a probe is the hub's to send, never a client's forwarded, and a node bounds the probes it runs per project; a fetch only under that node's `task.checkpoint_fetch` (`off` by default) with the hardened runner, `protocol.allow=never` except `https` and `ssh`, no submodules, tags or hooks, a 3 s deadline, the branch's configured remote, into a private ref namespace; a failed fetch is not reachable, with no retry. **A leader's limits:** only under a grant holding `move_on_quota` (never a default action), only with a reachable checkpoint and no lease held by the holder agent in the project; a leader never takes back or releases another run's lease, and recovery from a holder that cannot yield is the owner's Take back. **The old holder:** told its claim ended; its later checkpoint, complete, release and handoff are refused at the old revision. **Untrusted:** the summary and refs reach the target inside their own untrusted block. **Built for a node's own board (S5):** the target's node is the writer and vouches only for its own facts (its ledger's first run, the supervisor's live run, the target's checkout); its git look runs outside the board lock and the card is re-read unchanged under it before anything moves. Residual: a prompt not delivered after the move gives the task back to the board, open, as a dispatch's does. The checkpoint has gone with the holder's claim, and the transfer's receipt is dropped, so a retry is refused rather than reported as done; the owner hands the task on again from the record. A lease the holder takes between the writer's lease check and its commit survives the move until it expires. Residual: on one machine a target in the holder's checkout sees the holder's uncommitted files, which its prompt says. |
+-| T120 | A machine's project folders it could not open (ADR-0157 Amendment A, `NodeOnline.missing_projects`, schema step): the paths can name the machine's user, and a member or viewer of the hub would learn them | The hub keeps the list at rest (its event store and the node's snapshot) and gives it to the owner's full window only (narrower than the machine's program path, ADR-0069, which every owner window gets); for every other window, an owner's device limited to some projects included, it clears the list in the event (`redact_account`, live and replayed) and in the snapshot, with no short form. The list is capped (64 entries of at most 4,096 bytes) and replaced at each start. It grants nothing: a folder in it starts no agent and is not a project. **Residual:** the hub's operator can read it at rest, as any path a node reports; no node fills it before the build step. |
++| T120 | A machine's project folders it could not open (ADR-0157 Amendment A, `NodeOnline.missing_projects`, schema step): the paths can name the machine's user, and a member or viewer of the hub would learn them | The hub keeps the list at rest (its event store and the node's snapshot) and gives it to the owner's full window only (narrower than the machine's program path, ADR-0069, which every owner window gets); for every other window, an owner's device limited to some projects included, it clears the list in the event (`redact_account`, live and replayed) and in the snapshot, with no short form. The list is capped (64 entries of at most 4,096 bytes) and replaced at each start. It grants nothing: a folder in it starts no agent and is not a project. Built: the node fills it at each start, and the hub keeps it capped (`agora_protocol::missing_projects_kept`) in the owner's full snapshot and event only. **Residual:** the hub's operator can read it at rest, as any path a node reports. |
+ 
+ ### Screen-password work (T17)
+ 
