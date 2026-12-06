@@ -111,6 +111,9 @@ fn hub_state(store: SqliteStore, ca: Ca) -> Arc<ServerState> {
                 agora_protocol::handshake::TASK_DISPATCH_REF_V1.into(),
                 // ADR-0095 Amendment A (t-2315): a dispatch bound to a local board's writer.
                 agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1.into(),
+                // ADR-0125 Amendment A: a node's local Review board, and its move to this hub (only a node with such a board offers them).
+                agora_protocol::handshake::BOARD_LOCAL_REVIEW_V1.into(),
+                agora_protocol::handshake::BOARD_JOIN_V2.into(),
             ],
             required: vec![],
         },
@@ -8252,4 +8255,395 @@ fn relay_connect(socket: &Path) -> agora_platform::LocalStream {
             }
         }
     }
+}
+
+/// ADR-0095 Amendment A (t-2315 step 3), end to end: a Give bound to a machine's own node-local Review board claims the card there,
+/// and a prompt that could not be sent gives it back on that board; once the board moved to the hub (ADR-0125 Amendment A) and the
+/// shared board holds the card's old ID, the same request, sent again unchanged, is refused as `board.unavailable` through the hub and
+/// on the machine's socket, and neither board changes nor does a prompt reach the agent.
+#[test]
+fn a_give_bound_to_a_local_review_board_is_compensated_there_and_refused_once_the_board_moved() {
+    if !agora_platform::LOCAL_SOCKETS_SUPPORTED || !agora_platform::PTY_SUPPORTED {
+        return;
+    }
+    use agora_node::control::Client;
+    use agora_node::uplink_client::MeshOut;
+    use agora_protocol::frame::kinds;
+    use agora_protocol::frame::{Frame, STREAM_COMMANDS, STREAM_EVENTS};
+    use agora_protocol::v1::{self, command_request::Command as Cmd};
+    use prost::Message;
+    use serde_json::{json, Value};
+    let fake = fake_agent_bin::path_buf();
+    let dir = tmp("bound-give-e2e");
+    let repo = dir.join("myproject");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "x").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let root = std::process::Command::new("git")
+        .args(["rev-list", "--max-parents=0", "HEAD"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    // A repository without a remote is the project `#<root commit>`.
+    let project = format!("#{}", String::from_utf8(root.stdout).unwrap().trim());
+    let manifests = dir.join("manifests");
+    std::fs::create_dir_all(&manifests).unwrap();
+    // A structured agent whose prompt `slow` holds its turn open until it is cancelled, so a dispatch's prompt waits behind it.
+    std::fs::write(
+        manifests.join("acp-fake.toml"),
+        format!(
+            "kind = \"acp-fake\"\ndisplay_name = \"Fake ACP\"\nversion = \"1\"\nmin_engine = 1\n[adapter]\ncommand = [{:?}, \"acp-bridge\", \"--\", {:?}, \"--acp\", \"--relay-session\"]\n",
+            env!("CARGO_BIN_EXE_agora"),
+            fake.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    // The owner keeps this project's board on the machine, with Review (`board.local_review`), and the hub's owner has asked for
+    // Review on its shared board, so the board can move there once the project is on a second machine.
+    std::fs::create_dir_all(dir.join("data")).unwrap();
+    std::fs::write(
+        dir.join("data").join(agora_node::daemon::POLICY_FILE),
+        format!("board.local_review = {project}\n"),
+    )
+    .unwrap();
+    let store = SqliteStore::open_in_memory().unwrap();
+    store.enable_task_review(&project).unwrap();
+    let hub = hubside_on("laptop", store, Ca::generate("hub ca").unwrap());
+    let addr = hub.listen("127.0.0.1:0");
+    let cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "laptop".into(),
+        socket: dir.join("c.sock"),
+        data_dir: dir.join("data"),
+        worktree_root: dir.join("wt"),
+        manifests_dir: manifests,
+        projects: vec![repo],
+        limits: Default::default(),
+    };
+    let node = agora_node::daemon::Node::start(&cfg).unwrap();
+    let out = MeshOut::new();
+    node.mesh.set_remote(out.clone());
+    let mut link = hub.link(addr);
+    link.commands = Some(cfg.socket.clone());
+    link.mesh_out = Some(out);
+    link.mesh = Some(Arc::clone(&node.mesh));
+    let _uplink = spawn(Arc::clone(&node.events), link).unwrap();
+    let mut local = Client::connect(&cfg.socket).unwrap();
+    let started = local
+        .call(Cmd::AgentStart(v1::AgentStart {
+            kind: "acp-fake".into(),
+            ..Default::default()
+        }))
+        .unwrap()
+        .unwrap();
+    let Some(v1::command_ok::Result::AgentStart(s)) = started.result else {
+        panic!("not started");
+    };
+    let agent = s.agent_id.clone();
+    let key = format!("laptop/{agent}");
+    wait("the agent reaches the hub with its project", || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .agents
+            .get(&key)
+            .is_some_and(|a| agora_core::same_project(&a.project_id, &project))
+    });
+    wait("the node's link offers a Give bound to its board", || {
+        hub.state
+            .hub
+            .router()
+            .nodes_with(agora_protocol::handshake::TASK_DISPATCH_LOCAL_WRITER_V1)
+            .iter()
+            .any(|n| n == "laptop")
+    });
+    // What the hub shows of the machine's board (its revision and state), and of its cards; `None` once it is not shown (moved).
+    let local_board = || {
+        let (view, pos) = hub.state.hub.view();
+        let snapshot = server::snapshot_of(&view, pos);
+        let board = snapshot
+            .local_review_boards
+            .iter()
+            .find(|b| b.node_id == "laptop" && agora_core::same_project(&b.project_id, &project))
+            .map(|b| (b.revision, b.state()))?;
+        let cards: Vec<_> = snapshot
+            .tasks
+            .into_iter()
+            .filter(|t| t.local_board_node_id == "laptop")
+            .map(|t| (t.task_id, t.claimed_by_agent_id, t.done))
+            .collect();
+        Some((board, cards))
+    };
+    wait("the hub shows the machine's writable board", || {
+        local_board().is_some_and(|((_, state), _)| state == v1::LocalTaskBoardState::Writable)
+    });
+
+    // ADR-0158 step 2: only the agent's own tree speaks on its socket; the fake agent's `--relay-session` carries this connection.
+    let mut worker = adapter_relay(&node.mesh.socket_path(&AgentId::new(&agent)));
+    mcp(
+        &mut worker,
+        1,
+        "initialize",
+        json!({"protocolVersion": "2025-03-26"}),
+    );
+    let created = mcp(
+        &mut worker,
+        2,
+        "tools/call",
+        json!({"name": "task_create", "arguments": {"title": "Given on the machine's board"}}),
+    );
+    assert_ne!(created["isError"], true, "{created}");
+    let created: Value =
+        serde_json::from_str(created["content"][0]["text"].as_str().unwrap()).unwrap();
+    let task = created["task_id"].as_str().unwrap().to_string();
+    wait("the card is on the machine's board", || {
+        local_board().is_some_and(|(_, cards)| {
+            cards
+                .iter()
+                .any(|(id, owner, _)| *id == task && owner.is_empty())
+        })
+    });
+    assert!(
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .keys()
+            .all(|k| !k.starts_with(&format!("{project}/"))),
+        "a board kept on one machine is not on the hub's shared board"
+    );
+
+    // The agent is in a turn that stays open: a prompt sent now waits behind it (retried while its session is still on its way).
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        let r = local.call(Cmd::AgentPrompt(v1::AgentPrompt {
+            agent_id: agent.clone(),
+            text: "slow".into(),
+        }));
+        match r {
+            Ok(Ok(_)) => break,
+            other => {
+                assert!(
+                    Instant::now() < end,
+                    "the agent never took a prompt: {other:?}"
+                );
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+    }
+    wait("the agent works in its turn", || {
+        hub.state.hub.view().0.agents[&key].state == v1::AgentState::Working
+    });
+
+    let mut window = hub.client(addr);
+    hub.rt
+        .block_on(window.send(&Frame {
+            stream_id: STREAM_EVENTS,
+            kind: kinds::SUBSCRIBE,
+            seq: None,
+            payload: v1::Subscribe::default().encode_to_vec(),
+        }))
+        .unwrap();
+    let mut sent = 0;
+    let mut call = |target: &str, cmd: Cmd| -> v1::CommandResponse {
+        sent += 1;
+        let request = v1::CommandRequest {
+            request_id: format!("bound-give-{sent}"),
+            target_node: target.into(),
+            command: Some(cmd),
+            ..Default::default()
+        };
+        hub.rt.block_on(async {
+            window
+                .send(&Frame {
+                    stream_id: STREAM_COMMANDS,
+                    kind: 0,
+                    seq: None,
+                    payload: request.encode_to_vec(),
+                })
+                .await
+                .unwrap();
+            loop {
+                let frame = tokio::time::timeout(Duration::from_secs(20), window.recv())
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                if (frame.stream_id, frame.kind) == (STREAM_COMMANDS, 1) {
+                    let r = v1::CommandResponse::decode(frame.payload.as_slice()).unwrap();
+                    if r.request_id == request.request_id {
+                        return r;
+                    }
+                }
+            }
+        })
+    };
+    // The person's Give on the local card: the dispatch names the board's writer.
+    let bound = v1::TaskDispatch {
+        local_board_node_id: "laptop".into(),
+        project_id: project.clone(),
+        task_id: task.clone(),
+        agent_id: agent.clone(),
+        ..Default::default()
+    };
+    let r = call("laptop", Cmd::TaskDispatch(bound.clone()));
+    match &r.result {
+        Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::TaskDispatch(d)),
+        })) => assert!(d.queued, "the prompt waits behind the turn: {d:?}"),
+        other => panic!("{other:?}"),
+    }
+    wait(
+        "the machine's board shows the card claimed by the agent",
+        || {
+            local_board().is_some_and(|(_, cards)| {
+                cards
+                    .iter()
+                    .any(|(id, owner, _)| *id == task && *owner == key)
+            })
+        },
+    );
+
+    // The turn is cancelled and its queue dropped: the prompt never reaches the agent, and the machine gives the card back on its own
+    // board (the hub's shared board never had it).
+    local
+        .call(Cmd::AgentCancelTurn(v1::AgentCancelTurn {
+            agent_id: agent.clone(),
+            drop_queue: true,
+        }))
+        .unwrap()
+        .expect("cancelled");
+    wait("the machine's board opens the card again", || {
+        local_board().is_some_and(|(_, cards)| {
+            cards
+                .iter()
+                .any(|(id, owner, done)| *id == task && owner.is_empty() && !done)
+        })
+    });
+    wait("the agent is idle again", || {
+        hub.state.hub.view().0.agents[&key].state != v1::AgentState::Working
+    });
+
+    // A second machine takes up the project: the board is shared now, and the hub, whose owner asked for Review on it, moves the
+    // machine's board there.
+    let desk_dir = tmp("bound-give-e2e-desk");
+    std::fs::create_dir_all(desk_dir.join("data")).unwrap();
+    let desk_cfg = agora_node::daemon::NodeConfig {
+        resume_all: false,
+        node_id: "desk".into(),
+        socket: desk_dir.join("c.sock"),
+        data_dir: desk_dir.join("data"),
+        worktree_root: desk_dir.join("wt"),
+        manifests_dir: desk_dir.join("manifests"),
+        projects: vec![],
+        limits: Default::default(),
+    };
+    let desk = agora_node::daemon::Node::start(&desk_cfg).unwrap();
+    let mut desk_link = hub.link(addr);
+    (desk_link.cert_pem, desk_link.key_pem) = hub.enroll("desk");
+    let _desk_uplink = spawn(Arc::clone(&desk.events), desk_link).unwrap();
+    desk.events
+        .checkout_discovered("desk", &project, Path::new("/work/myproject"));
+    // The move gives the card the shared board's next ID (a machine's board numbers its cards apart from it): it is found by its title.
+    let moved = || {
+        hub.state
+            .hub
+            .view()
+            .0
+            .tasks
+            .iter()
+            .find(|(k, t)| {
+                k.starts_with(&format!("{project}/")) && t.title == "Given on the machine's board"
+            })
+            .map(|(k, _)| k.clone())
+    };
+    let end = Instant::now() + Duration::from_secs(60);
+    while local_board().is_some() || moved().is_none() {
+        assert!(
+            Instant::now() < end,
+            "the board never moved to the hub: {:?}, shared {:?}",
+            local_board(),
+            hub.state.hub.view().0.tasks.keys().collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let shared_key = moved().unwrap();
+    let shared_task = shared_key.rsplit_once('/').unwrap().1.to_string();
+    let shared_before = hub.state.hub.view().0.tasks[&shared_key].clone();
+    assert!(
+        shared_before.owner.is_empty() && !shared_before.done,
+        "{shared_before:?}"
+    );
+    let history = |call: &mut dyn FnMut(&str, Cmd) -> v1::CommandResponse| {
+        let read = call(
+            "",
+            Cmd::TaskRead(v1::TaskRead {
+                project_id: project.clone(),
+                task_id: shared_task.clone(),
+            }),
+        );
+        let Some(v1::command_response::Result::Ok(v1::CommandOk {
+            result: Some(v1::command_ok::Result::TaskRead(read)),
+        })) = read.result
+        else {
+            panic!("{read:?}");
+        };
+        (read.claim_revision, read.history.len())
+    };
+    let before = history(&mut call);
+
+    // The window still showed the local card: the same Give, sent again unchanged, is refused, through the hub and on the machine's
+    // own socket, and so is one bound to the machine for the ID the shared card holds now; nothing is claimed on either board.
+    let unavailable = |e: &v1::ErrorInfo| {
+        assert_eq!(e.code, "board.unavailable", "{e:?}");
+        assert!(
+            matches!(
+                e.params.get("project_id").and_then(|p| p.value.as_ref()),
+                Some(v1::param_value::Value::Str(p)) if agora_core::same_project(p, &project)
+            ),
+            "{e:?}"
+        );
+    };
+    let shared_id = v1::TaskDispatch {
+        task_id: shared_task.clone(),
+        ..bound.clone()
+    };
+    for request in [bound, shared_id] {
+        let r = call("laptop", Cmd::TaskDispatch(request.clone()));
+        match &r.result {
+            Some(v1::command_response::Result::Err(e)) => unavailable(e),
+            other => panic!("a Give bound to a board that moved was taken: {other:?}"),
+        }
+        let e = local
+            .call(Cmd::TaskDispatch(request))
+            .unwrap()
+            .expect_err("the machine gives a Give bound to a board that moved");
+        unavailable(&e);
+    }
+    // Given time to land, a claim would show: the shared card is as it was, the moved board is not shown again, and the agent got no
+    // prompt (it would be working on it).
+    std::thread::sleep(Duration::from_millis(500));
+    let view = hub.state.hub.view().0;
+    let shared_after = &view.tasks[&shared_key];
+    assert!(
+        shared_after.owner.is_empty() && !shared_after.done,
+        "{shared_after:?}"
+    );
+    assert_ne!(
+        view.agents[&key].state,
+        v1::AgentState::Working,
+        "no prompt reached the agent"
+    );
+    assert_eq!(
+        history(&mut call),
+        before,
+        "the shared card's history is unchanged"
+    );
+    assert!(local_board().is_none(), "the moved board stays moved");
+    drop(desk);
+    drop(node);
 }

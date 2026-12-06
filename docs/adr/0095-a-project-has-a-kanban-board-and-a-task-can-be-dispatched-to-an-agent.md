@@ -134,5 +134,9 @@ reference into one (`agora_hub::dispatch::check_bound_writer`). The node claims 
 (`MeshServer::dispatch_claim_bound`); another writer, a project it keeps no durable board of, and a frozen or promoted board answer
 `board.unavailable`, and nothing is claimed. Tests: `a_bound_dispatch_goes_only_to_its_writer_and_an_agent_there` (agora-hub),
 `a_bound_dispatch_claims_only_on_its_own_writable_local_board` (agora-node), and in `hub_dial` a bound dispatch for an ID the shared
-board holds, refused through the hub and on the node's socket. The window's and the terminal client's Give on a local card, and the
-end-to-end checks with a prompt that cannot be sent, are the next step.
+board holds, refused through the hub and on the node's socket. Built (t-2315 step 2): the window's and the terminal client's Give on
+a local card, offered only while its writer's link carries the capability. Built (t-2315 step 3), end to end in `hub_dial`
+(`a_give_bound_to_a_local_review_board_is_compensated_there_and_refused_once_the_board_moved`): a bound Give claims the card on the
+machine's own Review board, and a prompt that could not be sent gives it back there; after the board moved to the hub (which gives the
+card the shared board's next ID), the same request, and one bound to the machine for the ID the shared card holds now, are refused
+through the hub and on the node's socket, the shared card keeps its claim revision and history, and no prompt reaches the agent.
