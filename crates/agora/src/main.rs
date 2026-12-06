@@ -1172,6 +1172,8 @@ fn node_stop_watch(up: Arc<AtomicBool>, tx: std::sync::mpsc::Sender<()>) -> Opti
 }
 
 fn node_run(say: &Say, o: &Opts) -> ExitCode {
+    // ADR-0160: the node's terminal starts go through `agora start-step` (this program's own image), never a fork of the node.
+    agora_platform::start_terminals_through_step();
     // A crash can leave folder permissions for a confined agent behind (Windows); nothing is running yet, so undo them.
     agora_platform::recover_sandbox_leftovers();
     if !matches!(o.resume.as_deref(), None | Some("auto" | "ask")) {

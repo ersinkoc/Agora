@@ -23,6 +23,27 @@ fn scratch(tag: &str) -> PathBuf {
     std::fs::canonicalize(&d).unwrap()
 }
 
+/// [`spawn_through_step`] with a stand-in step this test has just written: a fork of another test running meanwhile holds a copy of
+/// the file's descriptor until it execs, and the kernel refuses to run a file open for writing ("text file busy"), so that is tried
+/// again for a moment.
+#[cfg(unix)]
+fn through_written_step(
+    cfg: &agora_platform::PtyConfig,
+    step: &Path,
+) -> std::io::Result<Box<dyn agora_platform::Pty>> {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        match spawn_through_step(cfg, None, step) {
+            Err(e)
+                if e.kind() == std::io::ErrorKind::ExecutableFileBusy && Instant::now() < end =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Everything the started program printed, until it ended (10 s at most).
 fn output(pty: Box<dyn agora_platform::Pty>) -> String {
     let mut out = Vec::new();
@@ -277,6 +298,30 @@ fn a_plan_the_step_does_not_take_is_refused_with_a_report() {
     }
 }
 
+/// A step that ends before it has read the whole plan (here: one that refuses at once) makes the node's send fail; the start's
+/// error is then the step's own report, not the broken pipe.
+#[cfg(unix)]
+#[test]
+fn a_step_that_ends_early_is_known_by_its_report() {
+    if !START_STEP_SUPPORTED {
+        return;
+    }
+    let dir = scratch("early");
+    let step = dir.join("step");
+    // A refusal report (stage 121, a plan of the wrong length; no errno) on the socket it was given as its standard input.
+    std::fs::write(&step, "#!/bin/sh\nprintf '\\171\\000\\000\\000\\000' >&0\n").unwrap();
+    std::fs::set_permissions(&step, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut cfg = sh("echo ran");
+    // Far more than a socket buffers, so the send is still under way when the step has ended.
+    cfg.env = vec![("AGORA_STEP_BULK".into(), "x".repeat(4 << 20))];
+    let Err(e) = through_written_step(&cfg, &step) else {
+        panic!("a step that refused started an agent");
+    };
+    assert!(e.raw_os_error().is_none(), "{e:?}");
+    assert!(e.to_string().ends_with("Length"), "{e}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The step is started with no environment: the agent's own (here an `LD_PRELOAD`) reaches only the agent, never the unconfined
 /// step. A stand-in step writes what it was given and ends without a word: that is a refused start, never a started agent (an older
 /// agora on disk, which has no start step, ends the same way).
@@ -304,7 +349,7 @@ fn the_step_itself_gets_none_of_the_agents_environment() {
         "/nonexistent/agora-step-mark.so".into(),
     )];
     // It never said it took the plan: not a start.
-    assert!(spawn_through_step(&cfg, None, &step).is_err());
+    assert!(through_written_step(&cfg, &step).is_err());
     let seen = std::fs::read_to_string(&seen).unwrap();
     assert!(
         seen.starts_with(&format!("{}\n", agora_platform::START_STEP_ARG)),

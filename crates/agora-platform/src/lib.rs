@@ -4596,6 +4596,16 @@ pub fn start_step() -> std::process::ExitCode {
     }
 }
 
+/// ADR-0160: from now on this process starts its terminal agents ([`spawn`], [`spawn_in`]) through the start step, its own image
+/// run as `agora start-step` with `posix_spawn`, never by a fork of itself. The agora binary's node calls it once, before it starts
+/// anything; never the holder (it keeps its fork: small, and it outlives the node's updates) and never a process that is not the agora
+/// binary (a test's own image has no start step). A refused or silent step is a failed start, never a fork instead: with the node's
+/// own image it would be a bug to see, not to hide. Does nothing off Linux.
+pub fn start_terminals_through_step() {
+    #[cfg(unix)]
+    unix::use_start_step();
+}
+
 /// [`spawn`] / [`spawn_in`] through the start step `step` (the agora binary), for the tests of the agora crate: what a node's own
 /// terminal starts do once it uses the step (ADR-0160). `Unsupported` where [`START_STEP_SUPPORTED`] is false.
 #[doc(hidden)]

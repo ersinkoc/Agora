@@ -573,29 +573,43 @@ pub(crate) fn start(
     drop(cmd); // this process's copy of the step's end: the step's own copies are all that keep it open now
     let sent = send(&ours, &bytes, &fds);
     drop(slave);
-    let answer = sent.and_then(|()| {
-        let mut answer = Vec::new();
-        std::fs::File::from(ours)
-            .take(64)
-            .read_to_end(&mut answer)?;
-        Ok(answer)
-    });
-    let failed = match answer {
-        Ok(a) if a == [ACCEPTED] => return Ok(child),
-        // Accepted, then a step or the `exec` failed; or refused before that. An answer that is neither, or none (a program that is
-        // no start step of this version: an older agora on disk ends at its unknown command), is a refused start, never a success.
-        Ok(a) => match Report::decode(a.strip_prefix(&[ACCEPTED]).unwrap_or(&a)) {
+    if sent.is_err() {
+        // The step reads the plan to its stated length: our end closed for writing, a cut-off plan ends in its refusal report
+        // instead of a step that waits for the rest while we wait for its answer.
+        // SAFETY: `ours` is an open socket of this process; `shutdown` changes no memory.
+        unsafe { libc::shutdown(ours.as_raw_fd(), libc::SHUT_WR) };
+    }
+    let mut answer = Vec::new();
+    let read = std::fs::File::from(ours).take(64).read_to_end(&mut answer);
+    if sent.is_ok() && read.is_ok() && answer == [ACCEPTED] {
+        return Ok(child);
+    }
+    // Accepted, then a step or the `exec` failed; or refused before that. The step's own report says why, also when our send failed
+    // because it ended early; without one, the send's or the read's error. An answer that is neither, or none (a program that is no
+    // start step of this version: an older agora on disk ends at its unknown command), is a refused start, never a success.
+    let report = read
+        .is_ok()
+        .then(|| Report::decode(answer.strip_prefix(&[ACCEPTED]).unwrap_or(&answer)))
+        .flatten();
+    let failed = match (report, sent, read) {
+        (
             Some(Report {
                 stage: Stage::Start,
                 errno,
-            }) => io::Error::from_raw_os_error(errno),
+            }),
+            _,
+            _,
+        ) => io::Error::from_raw_os_error(errno),
+        (
             Some(Report {
                 stage: Stage::Refused(r),
                 ..
-            }) => io::Error::other(StepRefused(r)),
-            None => io::Error::other(StepRefused(Refused::Version)),
-        },
-        Err(e) => e,
+            }),
+            _,
+            _,
+        ) => io::Error::other(StepRefused(r)),
+        (None, Err(e), _) | (None, Ok(()), Err(e)) => e,
+        (None, Ok(()), Ok(_)) => io::Error::other(StepRefused(Refused::Version)),
     };
     let _ = child.kill();
     let _ = child.wait();

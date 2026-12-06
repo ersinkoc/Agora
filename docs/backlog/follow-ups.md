@@ -34,14 +34,21 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   locks and files open for writing included, until it execs: 3.0 ms median, 6.6 ms p99 at the live node's size today (49 MB resident,
   51 threads), 6 to 7 ms and 12 ms at 120 MB, against 0.15 to 0.25 ms for std's `posix_spawn`, which copies no memory. t-2936 moved off
   the fork what forked for no step of its own: the Codex probe at each Codex start (a bare name with a `PATH` of its own;
-  `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). What still forks needs a step in the child: a confined
-  agent's start (the PTY's fchdir, namespaces, setsid, the terminal ioctl and landlock; an adapter's landlock), an unconfined adapter
-  or terminal the node starts itself only when it has no holder (the holder, 5 MB, forks in 0.7 ms), the holder's own start, and
-  update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten a start's window, and the node starts agents one at a time under
-  its supervisor's lock anyway; on Linux the lock is no longer taken for a terminal start, whose pair is now close-on-exec from its
-  creation (t-3337: a program started meanwhile with `posix_spawn` no longer inherits it). The design waits on [ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) (Proposed; recommended: a re-exec
-  step, `agora start-step`, whose window is 0.15 ms). `end_with_parent` would double the window in the node (about 15 ms median), so
-  it stays out of it.
+  `agora_platform::command`), and `detach`'s descriptor loop (one `close_range`). On Linux a node now starts the terminal agents it
+  starts itself (confined ones always, unconfined ones when it has no holder) through `agora start-step` from its own image
+  ([ADR-0160](../adr/0160-a-confined-agent-starts-without-forking-the-node.md) option (c), steps 1 to 3, t-3343), which copies no
+  memory. What still forks: a confined adapter's start (its Landlock; ADR-0160 step 4), the holder's own starts and its own start, a
+  terminal start on macOS, and update/doctor's tests. A narrower `SPAWN_LOCK` would not shorten a start's window, and the node starts
+  agents one at a time under its supervisor's lock anyway; on Linux the lock is no longer taken for a terminal start, whose pair is now
+  close-on-exec from its creation (t-3337: a program started meanwhile with `posix_spawn` no longer inherits it). `end_with_parent`
+  would double the window in the node (about 15 ms median), so it stays out of it.
+- **A confined start between a root update and the node's restart may fail** (agent-188, 2026-12-06, t-3343; unverified). Since
+  ADR-0160 step 3 the start step is the node's own image (`/proc/self/exe`) and gets the AppArmor profile of ADR-0151 decision 4 by
+  its own `exec`, which CI's namespace job proves for the program the profile names. Once root has replaced that program and before
+  the node restarts, the image has no path the profile names, so the profile may not attach: the namespace's `setgroups`/`uid_map`
+  write is then refused and the confined start fails with that error (never a start without namespaces). Check it as root on a
+  machine with the profile (replace the program, start a confined agent); if so, the update's notice and `agora doctor` should ask
+  for the node's restart.
 - **A terminal agent's background jobs can outlive it** (agent-86, 2026-12-04, found while fixing F2453; **decision**). A held terminal
   (`HeldTerminal`, a PTY agent or a person's Shell) is ended by its process group only: `kill_and_reap` and `try_wait` have no session
   walk, unlike a pipe agent's (F2453). When a PTY session's leader ends, the kernel sends `SIGHUP` only to the terminal's foreground

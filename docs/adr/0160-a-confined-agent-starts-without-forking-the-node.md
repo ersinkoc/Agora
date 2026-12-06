@@ -170,3 +170,23 @@ Built under card t-3343 in steps of an hour or less, each reviewed; for 0.3.58.
   through the real binary, unconfined and with Landlock, by path and held. `agora start-step` is dispatched first in `main`, before
   anything reads or changes the environment; on macOS and Windows it refuses at once (exit 125), as they confine without it.
   Namespaces are not checked on a machine that refuses them (blackview's AppArmor restriction).
+- **Step 3, the node starts its terminals through the step** (Linux). `agora node run` says so once, first thing
+  (`start_terminals_through_step`); from then on every terminal agent the node starts itself, confined or not, is started as
+  `/proc/self/exe start-step`: the running node's own image, never the file at the program's path, which an update may have replaced
+  under the running node (a step of another version would refuse every plan or apply other steps; agent-113's condition of the step 2
+  review). There is no fork fallback: a step that cannot start or refuses is a failed start, as a failed fork was. The holder, the
+  other commands and the tests keep the fork. Where an AppArmor profile is what allows user namespaces (Ubuntu, ADR-0151 decision 4),
+  the step gets it by its own `exec` (the kernel names the image by its path, so the profile that names the program attaches), where
+  the fork's child was in the node's; CI's namespace job proves that with the restriction on, from a root-owned program under the
+  profile (`crates/agora/tests/node_start_step.rs`). A profile that did not attach does not weaken a start, it fails it: under
+  Ubuntu's restriction `unshare` succeeds and the namespace's `setgroups` or `uid_map` write is refused, and only a refused `unshare`
+  starts the agent without namespaces (ADR-0151), so the step reports the error and runs nothing (checked on blackview). Not verified:
+  a confined start after root replaced that program and before the node restarts (the image then has no path the profile names, so
+  such starts may fail until the restart; follow-ups). The node's send now reads the step's answer before it reports a failed send, so
+  a step that ended early is known by its report. Measured on blackview (the harness above with the step's kinds, the release binary
+  as the step, N=1000 per kind interleaved, in an announced perf window, load about 1.3; p50 / p99 ms, a terminal start to `spawn`'s
+  return): at 49 MB and 51 threads the fork path's start took 3.24 / 5.83 unconfined and 3.26 / 5.82 confined, through the step 1.57 /
+  2.09 and 1.64 / 2.14; at 120 MB and 35 threads 6.00 / 10.83 and 6.12 / 10.70 against 1.68 / 2.06 and 1.72 / 2.11. The node's
+  descriptors are held only for the step's `posix_spawn` (0.14 / 0.21 for `/bin/true` in the same run), and the start no longer grows
+  with the node's memory. `strace` of a real release node: `clone3(CLONE_VM|CLONE_VFORK)`, `execve("/proc/self/exe", ["start-step"])`
+  with no variables, then the agent's `execve` from the same pid.

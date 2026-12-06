@@ -118,6 +118,24 @@ jobs:
             echo "a namespace test skipped on a runner that should allow them" >&2
             exit 1
           fi
+      # ADR-0160: a node starts its confined agents through `agora start-step` from its own image (/proc/self/exe). Where only an
+      # AppArmor profile allows user namespaces (Ubuntu's default, ADR-0151 decision 4), the step must get the profile by its exec as
+      # the node's fork got the node's: with the restriction back on, a node runs from a root-owned program the profile names.
+      - name: The start step keeps the profile's namespaces (none may skip)
+        timeout-minutes: 20
+        run: |
+          set -o pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          cargo build -p agora
+          sudo install -d -o root -g root -m 0755 /opt/agora-step
+          sudo install -o root -g root -m 0755 target/debug/agora /opt/agora-step/agora
+          sudo /opt/agora-step/agora confinement enable-namespaces
+          AGORA_STEP_NODE_PROGRAM=/opt/agora-step/agora AGORA_STEP_EXPECT_NAMESPACES=1 \
+            cargo test -p agora --test node_start_step -- --nocapture 2>&1 | tee ns-node.log
+          if grep -h "skipped:" ns-node.log; then
+            echo "the start step test skipped on a runner that should run it" >&2
+            exit 1
+          fi
 
   deny:
     runs-on: ubuntu-latest

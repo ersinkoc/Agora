@@ -638,7 +638,28 @@ pub(crate) fn spawn_in(
     config: &PtyConfig,
     folder: Option<&crate::HeldFolder>,
 ) -> io::Result<Box<dyn Pty>> {
-    spawn_via(config, folder, None)
+    #[cfg(target_os = "linux")]
+    let step = THROUGH_STEP
+        .load(std::sync::atomic::Ordering::SeqCst)
+        .then(|| std::path::Path::new(OWN_IMAGE));
+    #[cfg(not(target_os = "linux"))]
+    let step = None;
+    spawn_via(config, folder, step)
+}
+
+/// Set once by [`use_start_step`]: this process's terminal starts go through the start step (ADR-0160).
+#[cfg(target_os = "linux")]
+static THROUGH_STEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The start step this process runs: its own image, the program it was started from even when an update has since replaced that
+/// file, so the plan and the step are always one version.
+#[cfg(target_os = "linux")]
+const OWN_IMAGE: &str = "/proc/self/exe";
+
+/// See [`crate::start_terminals_through_step`].
+pub(crate) fn use_start_step() {
+    #[cfg(target_os = "linux")]
+    THROUGH_STEP.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 /// [`spawn_in`], through the start step `step` on Linux when given (ADR-0160): the node forks nothing for it.
