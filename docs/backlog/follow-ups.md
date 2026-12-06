@@ -102,10 +102,13 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   [Linux](../reviews/2026-12-05-desktop-linux.md#links-the-plugin-frame-and-opening-agora-in-the-browser-2026-12-06-t-2886)): every
   row ok. Left for a person at the machine: on Linux, L1 to L4 of the [checklist](../reviews/2026-12-04-desktop-links-checklist.md)
   and B1/B2 with real clicks; on Windows, B2 with the fixed page and B1 in the dark theme.
-- **Windows file-path drops** (t-2849, 2026-12-05). The Windows desktop app turns Tauri's native drag-and-drop handler off, because
-  it stopped every pane move there (measured on WHITE); so a file dropped on the Windows app pastes no path
-  (`docs/design/file-drop.md`). macOS and Linux paste the quoted path into a pane of this machine (4e80e1516). Being built in t-3078
-  (white/agent-73): panes move by pointer events (`apps/web/src/layout/Workspace.tsx`, the same drop zones) and the handler is on again.
+- **Windows file-path drop not yet seen** (t-3078, 2026-12-06). The native drop handler is on in the Windows app again (panes move by
+  pointer events; real-mouse pane moves checked on WHITE), but no dropped file's path was seen pasted there: in the test build started
+  from an agent's tool (Win32_Process.Create), drags from Explorer, scripted and by a person, gave the page nothing (no `__agoraDrop`
+  call, no drag event). Not yet known whether the cause is that start (another process context: the tool's shell could not open the
+  app, and the scratch stack was ended from outside three times) or the app. Next: start the test build from the person's own session
+  (`cargo run` in `apps/desktop/src-tauri`), drop a file on a Shell of this machine, and if nothing arrives, log `DragDropEvent`s in
+  `main.rs`. Add the changelog fragment once it is seen working (`docs/design/file-drop.md`).
 - **Audit retention: routine rows are kept forever** (t-815 measurements, 2026-12-03, **decision**). On blackview's hub, 21.5 days
   held 288,754 audit rows (25 MB) against 126,275 events (17 MB); of the last day's 27,110 audit rows, 75 % were `TerminalInput`. Such
   a row holds no typed content (checked by agent-113 and agent-86: only `at_ms`, who, session handle, the action name, node, outcome,

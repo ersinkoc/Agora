@@ -23,10 +23,12 @@ program may run on another machine, where that path names nothing or something e
 - **A browser gets no path.** An HTML5 `drop` gives `File` objects with a name, a size and the bytes, never where the file lives.
   The page has one drop handler, for moving a pane (`apps/web/src/layout/Workspace.tsx:395`).
 - **Windows:** with the native handler on, WebView2 stops HTML5 drag and drop in the page: measured on WHITE (t-2849, 2026-12-05), a
-  real drag of a pane tab gave the page `dragstart` and `dragend` and nothing between, so no pane could be moved. **The Windows app
-  turns the handler off** (`drop::native_drop`, `main.rs`), so pane moves work there (measured the same way) and a file dropped on it
-  reaches the page as an HTML5 drop with no path: **Windows file-path drops are off for now.** Moving panes by pointer events instead
-  (so the handler could stay on) is the follow-up if they are wanted.
+  real drag of a pane tab gave the page `dragstart` and `dragend` and nothing between. Panes therefore move by pointer events (t-3078,
+  `apps/web/src/layout/paneDrag.ts`), which the handler does not stop, and **the handler is on everywhere**, Windows too (`main.rs`
+  sets nothing). Measured on WHITE (2026-12-06), real mouse in the test build: a pane dragged to another's edge and into its middle
+  moved as asked. **A file-path drop on Windows is not yet seen working:** in that build, run from an agent's tool, neither a scripted
+  drag from Explorer nor a person's own reached the page (no `__agoraDrop` call, no drag event), cause not found (follow-up "Windows
+  file-path drop not yet seen").
 - **The page is the hub's.** The app shows the hub's page through its loopback tunnel, and the shell already calls into it (`eval`,
   as Settings… does). Whatever the shell hands the page, the hub's code can read (threat model T55).
 - **Typing is already gated.** A paste into a terminal goes out as `terminal.input`, through the paste guard
@@ -59,8 +61,8 @@ pastes through the existing paste guard.
   names, never contents) only at a drop on it.
 - Cost: small. A drop listener in the shell and one call into the page; a local-node query in the shell (a new dependency of the
   desktop crate on the control client); pane hit-testing and quoting in the web, with unit tests. Web words in en and tr. No schema.
-- Windows: decided (t-2849, agent-191): the handler is off there and no path is pasted; pane moves by pointer events would bring the
-  paths back (follow-up "Windows file-path drops").
+- Windows: the handler is on there too since t-3078 (panes move by pointer events); a pasted path is not yet seen there (follow-up
+  "Windows file-path drop not yet seen").
 
 **(b) Upload to the node, then paste its path.** The page reads the dropped file's bytes (in a browser too) and sends them to the
 pane's node, which writes them and answers the path, and the page pastes that path. It works across machines and in browsers.
