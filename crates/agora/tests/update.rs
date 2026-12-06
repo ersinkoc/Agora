@@ -128,6 +128,24 @@ fn agent_list(dir: &Path, key: &Path, namespace: &str) -> (Vec<u8>, Vec<u8>) {
     (payload, sig)
 }
 
+/// ADR-0117 Amendment A: a detection-rule list payload dated now and good for 180 days (no kinds: what is kept, not what it changes,
+/// is under test here) and its signature by `key` under `namespace` (the release workflow uses `agora-detection-rules`).
+fn rules_list(dir: &Path, key: &Path, namespace: &str) -> (Vec<u8>, Vec<u8>) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let payload = format!(
+        "{{\"version\":{now},\"expires_ms\":{},\"kinds\":[]}}\n",
+        now + 180 * 24 * 60 * 60 * 1000
+    )
+    .into_bytes();
+    let file = dir.join("rules-to-sign");
+    std::fs::write(&file, &payload).unwrap();
+    let sig = sign_as(&file, key, namespace);
+    (payload, sig)
+}
+
 fn sign_as(file: &Path, key: &Path, namespace: &str) -> Vec<u8> {
     assert!(Command::new("ssh-keygen")
         .args(["-Y", "sign", "-n", namespace, "-f"])
@@ -210,6 +228,172 @@ fn releases_add_retries_a_transient_list_error_and_accepts_a_missing_list() {
     );
     assert!(kept.join("agora-agent-list.json.sig").is_file());
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// ADR-0117 Amendment A: `agora hub releases add` keeps a release's detection-rule list beside its manifest, under the same rules
+/// as the agent list: a clean 404 is no list, and a list signed for another use refuses the release.
+#[test]
+fn releases_add_keeps_the_detection_rule_list_and_refuses_one_signed_for_another_use() {
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-release-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = keygen(&dir, "release");
+    let pin = allowed(&dir, &key, "release-key");
+    let program = b"synthetic release binary";
+    let target = "x86_64-unknown-linux-gnu";
+    let binary = "agora-x86_64-unknown-linux-gnu";
+    let mut files = HashMap::new();
+    for version in ["9.9.9", "9.9.8", "9.9.7"] {
+        let root = format!("/releases/download/v{version}");
+        let payload = manifest(version, target, binary, program);
+        let sig = sign_manifest(&dir, &payload, &key);
+        files.insert(format!("{root}/agora-manifest.json"), payload);
+        files.insert(format!("{root}/agora-manifest.json.sig"), sig);
+        files.insert(format!("{root}/{binary}"), program.to_vec());
+    }
+    let (rules, rules_sig) = rules_list(&dir, &key, "agora-detection-rules");
+    let good = "/releases/download/v9.9.9/agora-detection-rules.json";
+    files.insert(good.into(), rules.clone());
+    files.insert(format!("{good}.sig"), rules_sig);
+    let (_, other_sig) = rules_list(&dir, &key, "agora-agent-list");
+    let other = "/releases/download/v9.9.7/agora-detection-rules.json";
+    files.insert(other.into(), rules.clone());
+    files.insert(format!("{other}.sig"), other_sig);
+    let port = serve(files, "9.9.9");
+    let base = format!("http://127.0.0.1:{port}/releases/download");
+    let add = |version| {
+        Command::new(AGORA)
+            .args(["hub", "releases", "add", version, "--release-url", &base])
+            .arg("--hub-dir")
+            .arg(&dir)
+            .arg("--release-key")
+            .arg(&pin)
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("no_proxy", "127.0.0.1")
+            .output()
+            .unwrap()
+    };
+    let none = add("9.9.8");
+    assert!(none.status.success(), "{none:?}");
+    assert!(!dir
+        .join("releases/9.9.8/agora-detection-rules.json")
+        .exists());
+    let kept = add("9.9.9");
+    assert!(kept.status.success(), "{kept:?}");
+    assert_eq!(
+        std::fs::read(dir.join("releases/9.9.9/agora-detection-rules.json")).unwrap(),
+        rules
+    );
+    assert!(dir
+        .join("releases/9.9.9/agora-detection-rules.json.sig")
+        .is_file());
+    let refused = add("9.9.7");
+    assert!(
+        !refused.status.success() && !dir.join("releases/9.9.7").exists(),
+        "{refused:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("rules_list"),
+        "{refused:?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// ADR-0117 Amendment A: `agora update` keeps the release's detection-rule list only when the node's own policy says
+/// `manifests.updates = on`; with it off nothing is fetched or written. A list signed for another use is refused and the kept one
+/// stays. (Here the program is already the newest release, so the list is all an update takes.)
+#[test]
+fn update_keeps_the_detection_rule_list_only_under_the_node_policy() {
+    if Command::new("curl").arg("--version").output().is_err()
+        || Command::new("ssh-keygen").arg("-?").output().is_err()
+    {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("agora-update-rules-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("home");
+    std::fs::create_dir_all(home.join("data")).unwrap();
+    let key = keygen(&dir, "release");
+    allowed(&dir, &key, "home/release-key");
+    let (rules, rules_sig) = rules_list(&dir, &key, "agora-detection-rules");
+    let (_, other_sig) = rules_list(&dir, &key, "file");
+    let serve_rules = |sig: Vec<u8>| {
+        let mut files = HashMap::new();
+        files.insert("/releases/tag/v0.0.2".into(), b"release page".to_vec());
+        files.insert(
+            "/releases/download/v0.0.2/agora-detection-rules.json".into(),
+            rules.clone(),
+        );
+        files.insert(
+            "/releases/download/v0.0.2/agora-detection-rules.json.sig".into(),
+            sig,
+        );
+        format!(
+            "http://127.0.0.1:{}/releases/download",
+            serve(files, "0.0.2")
+        )
+    };
+    let update = |url: &str| {
+        Command::new(AGORA)
+            .arg("update")
+            .args(["--release-url", url])
+            .env("AGORA_HOME", &home)
+            .env("LC_ALL", "en_US.UTF-8")
+            .env("no_proxy", "127.0.0.1")
+            .output()
+            .unwrap()
+    };
+    let kept = home.join("detection-rules.json");
+    let good = serve_rules(rules_sig);
+    // The policy off (no policy file, then a typo): nothing is kept.
+    let out = update(&good);
+    assert!(out.status.success() && !kept.exists(), "{out:?}");
+    std::fs::write(home.join("data/policy"), "manifests.updates = yes\n").unwrap();
+    let out = update(&good);
+    assert!(out.status.success() && !kept.exists(), "{out:?}");
+    // On: the list is kept with its signature, and its own record.
+    std::fs::write(home.join("data/policy"), "manifests.updates = on\n").unwrap();
+    let out = update(&good);
+    assert!(out.status.success() && kept.is_file(), "{out:?}");
+    let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!(
+        doc["payload"].as_str().unwrap().as_bytes(),
+        rules.as_slice()
+    );
+    assert!(home.join("agents/detection-rules-state.json").is_file());
+    let bad = serve_rules(other_sig);
+    // Within a day of the kept list it is not fetched again: a host whose list does not open says nothing.
+    let before = std::fs::read(&kept).unwrap();
+    let out = update(&bad);
+    assert!(
+        out.status.success() && !String::from_utf8_lossy(&out.stderr).contains("was not kept"),
+        "{out:?}"
+    );
+    assert_eq!(std::fs::read(&kept).unwrap(), before);
+    // A list signed for another use, a day later: refused, and the kept one stays.
+    #[cfg(unix)]
+    {
+        assert!(Command::new("touch")
+            .args(["-t", "200001010000"])
+            .arg(&kept)
+            .status()
+            .unwrap()
+            .success());
+        let out = update(&bad);
+        assert!(
+            out.status.success()
+                && String::from_utf8_lossy(&out.stderr)
+                    .contains("screens that comes with Agora 0.0.2 was not kept (signature)"),
+            "{out:?}"
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), before);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

@@ -123,12 +123,31 @@ fn fetch_optional_small(url: &str, max: usize) -> Result<Option<Vec<u8>>, String
 /// bounded. A clean HTTP 404 for the payload means this release has no list. Other fetch errors, and a missing signature for a
 /// present list, return an error with a detail word.
 pub(crate) fn release_agent_list(root: &str) -> Result<Option<(String, String)>, &'static str> {
-    let file = agora_protocol::release::AGENT_LIST_FILE;
-    let Some(payload) = fetch_optional_small(
-        &format!("{root}/{file}"),
+    release_signed_file(
+        root,
+        agora_protocol::release::AGENT_LIST_FILE,
         agora_adapters::agent_packages::MAX_LIST_BYTES,
     )
-    .map_err(|_| "fetch_failed")?
+}
+
+/// ADR-0117 Amendment A: the detection-rule list a release at `root` publishes (`agora-detection-rules.json` and its `.sig`), under
+/// the same rules as [`release_agent_list`].
+pub(crate) fn release_rules_list(root: &str) -> Result<Option<(String, String)>, &'static str> {
+    release_signed_file(
+        root,
+        agora_protocol::release::RULES_LIST_FILE,
+        agora_adapters::rules_update::MAX_RULES_LIST_BYTES,
+    )
+}
+
+/// A release's signed file `file` beside its manifest, at most `max` bytes, and its armoured signature `<file>.sig`.
+fn release_signed_file(
+    root: &str,
+    file: &str,
+    max: usize,
+) -> Result<Option<(String, String)>, &'static str> {
+    let Some(payload) =
+        fetch_optional_small(&format!("{root}/{file}"), max).map_err(|_| "fetch_failed")?
     else {
         return Ok(None);
     };
@@ -185,6 +204,52 @@ fn keep_release_agent_list(say: &Say, o: &Opts, base: &str, version: &str, refre
     if let Err(reason) = result {
         say.err(
             key!("cli-update-agent-list-refused"),
+            &[("version", version.into()), ("reason", reason.into())],
+        );
+    }
+}
+
+/// Keeps release `version`'s detection-rule list on this machine (ADR-0117 Amendment A), only when the node's own policy says
+/// `manifests.updates = on`: with it off nothing is fetched or written. The list is kept as the node keeps one it was handed
+/// (`rule_updates::keep`: under the release key the node itself checks it with, `<AGORA_HOME>/release-key` or the program's own, and
+/// not older than the one kept), after an update and (`refresh`) when this program is already the newest, at most once in
+/// [`AGENT_LIST_REFRESH`] since the kept list was written. Never fails the command: a release without a list changes nothing, and one
+/// that does not open is reported and the kept list stays as it was.
+fn keep_release_rules_list(say: &Say, o: &Opts, base: &str, version: &str, refresh: bool) {
+    let h = home();
+    let policy = agora_node::daemon::read_policy(
+        &o.data
+            .clone()
+            .unwrap_or_else(|| h.join("data"))
+            .join(agora_node::daemon::POLICY_FILE),
+    );
+    if !policy.manifest_updates {
+        return;
+    }
+    let kept = agora_adapters::agent_install::rules_list_path(&h);
+    if refresh
+        && std::fs::metadata(&kept)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|e| e < AGENT_LIST_REFRESH))
+    {
+        return;
+    }
+    let root = format!("{}/v{version}", base.trim_end_matches('/'));
+    let result = match release_rules_list(&root) {
+        Ok(None) => return,
+        Ok(Some((payload, sig))) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            agora_node::manifests::rule_updates::keep(true, &h, &payload, &sig, now)
+                .map(|_| ())
+                .map_err(|e| e.detail)
+        }
+        Err(why) => Err(why.to_string()),
+    };
+    if let Err(reason) = result {
+        say.err(
+            key!("cli-update-rules-list-refused"),
             &[("version", version.into()), ("reason", reason.into())],
         );
     }
@@ -463,6 +528,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
         say.out(key!("cli-update-current"), &[("version", current.into())]);
         if !o.check {
             keep_release_agent_list(say, o, &base, &wanted, true);
+            keep_release_rules_list(say, o, &base, &wanted, true);
         }
         return ExitCode::SUCCESS;
     }
@@ -514,6 +580,7 @@ pub fn update(say: &Say, o: &Opts) -> ExitCode {
                 &[("version", wanted.clone().into())],
             );
             keep_release_agent_list(say, o, &base, &wanted, false);
+            keep_release_rules_list(say, o, &base, &wanted, false);
             // macOS asks again whether the new program may use the local network; until then a node started by the login service
             // cannot reach a hub on another machine.
             if agora_platform::SERVICES_NEED_NETWORK_PERMISSION_AFTER_UPDATE

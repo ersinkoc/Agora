@@ -14,7 +14,8 @@ use agora_node::release;
 
 use crate::hubcli::hub_dir;
 use crate::update::{
-    create_staging_dir, curl, fetch_small, release_agent_list, small_fetch_error, RELEASE_BASE,
+    create_staging_dir, curl, fetch_small, release_agent_list, release_rules_list,
+    small_fetch_error, RELEASE_BASE,
 };
 use crate::{Opts, Say};
 
@@ -121,6 +122,42 @@ fn add(o: &Opts, hub: &Path, version: &str) -> Result<release::Manifest, (&'stat
             agora_platform::write_private(
                 &staging.join(format!("{}.sig", agora_protocol::release::AGENT_LIST_FILE)),
                 list_sig.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
+        }
+        // ADR-0117 Amendment A: the release's detection-rule list, kept beside the agent list under the same rules: a clean 404 is
+        // no list, and one that is there but does not open under the release key refuses the release. The hub keeps it whatever its
+        // own policy; each node checks it again under its own pin and record, and takes it only under its own `manifests.updates`.
+        let bad_rules = || {
+            refused(
+                agora_protocol::Error::new(agora_protocol::ErrorCode::UpdateSignature)
+                    .with("what", "rules_list"),
+            )
+        };
+        let rules = release_rules_list(&root).map_err(|reason| match reason {
+            "fetch_failed" => fail(small_fetch_error(&format!(
+                "{root}/{}",
+                agora_protocol::release::RULES_LIST_FILE
+            ))),
+            _ => bad_rules(),
+        })?;
+        if let Some((payload, rules_sig)) = rules {
+            agora_adapters::rules_update::verify_rules_list(
+                &payload,
+                &rules_sig,
+                &key,
+                now_ms(),
+                0,
+            )
+            .map_err(|_| bad_rules())?;
+            agora_platform::write_private(
+                &staging.join(agora_protocol::release::RULES_LIST_FILE),
+                payload.as_bytes(),
+            )
+            .map_err(|e| fail(e.to_string()))?;
+            agora_platform::write_private(
+                &staging.join(format!("{}.sig", agora_protocol::release::RULES_LIST_FILE)),
+                rules_sig.as_bytes(),
             )
             .map_err(|e| fail(e.to_string()))?;
         }

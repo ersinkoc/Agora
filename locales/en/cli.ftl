@@ -810,6 +810,7 @@ cli-update-available = Agora { $version } is available (this is { $current }). R
 cli-update-local-network = macOS may ask again whether Agora may use the local network: allow it (or turn `agora` on in System Settings > Privacy & Security > Local Network), then restart the node once more. The node that is running keeps failing to reach a hub on another machine until it is restarted after you allow it; `agora status` says whether it is connected.
 cli-update-done = Updated to Agora { $version }. Running agents keep going; restart the node to use the new version.
 cli-update-agent-list-refused = The list of agents to install that comes with Agora { $version } was not kept ({ $reason }); the list this machine had stays as it was.
+cli-update-rules-list-refused = The signed update of how Agora reads agents' screens that comes with Agora { $version } was not kept ({ $reason }); this machine keeps the rules it had.
 cli-update-failed = The update did not happen: { $reason }
 cli-update-check-failed = Could not check for updates. The newest release could not be found.
 cli-update-release-not-found = The update did not happen: could not find the newest release.

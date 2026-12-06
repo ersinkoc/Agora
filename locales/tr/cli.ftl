@@ -777,6 +777,7 @@ cli-update-available = Agora { $version } hazır (şu an { $current } kullanıl�
 cli-update-local-network = macOS, Agora'nın yerel ağı kullanıp kullanamayacağını yeniden sorabilir: izin verin (ya da Sistem Ayarları > Gizlilik ve Güvenlik > Yerel Ağ'da `agora`yı açın), sonra düğümü bir kez daha yeniden başlatın. Çalışmakta olan düğüm, izin verdikten sonra yeniden başlatılana kadar başka bir makinedeki hub'a ulaşamaz; bağlı olup olmadığını `agora status` söyler.
 cli-update-done = Agora { $version } sürümüne güncellendi. Çalışan ajanlar çalışmaya devam eder; yeni sürümü kullanmak için düğümü yeniden başlatın.
 cli-update-agent-list-refused = Agora { $version } ile gelen kurulabilir ajan listesi saklanmadı ({ $reason }); bu makinedeki liste olduğu gibi kalıyor.
+cli-update-rules-list-refused = Agora { $version } ile gelen, Agora'nın ajan ekranlarını okuma kurallarının imzalı güncellemesi saklanmadı ({ $reason }); bu makine elindeki kuralları kullanmaya devam ediyor.
 cli-update-failed = Güncelleme yapılamadı: { $reason }
 cli-update-check-failed = Güncellemeler denetlenemedi. En yeni sürüm bulunamadı.
 cli-update-release-not-found = Güncelleme yapılamadı: En yeni sürüm bulunamadı.

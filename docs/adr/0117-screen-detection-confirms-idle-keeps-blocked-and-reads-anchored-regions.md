@@ -184,8 +184,11 @@ manifest load, only under its own `manifests.updates = on` (`agora_node::manifes
 from the shipped manifests (`rules_update::assemble_rules_list`, `scripts/build-rules-list.sh`: every manifest with rule sections, its
 `version` and `min_engine`, kinds sorted; `expires_ms` is `published_ms` + 180 days, as the agent list) and the fixture replay before
 signing (`shipped_manifests.rs`'s `the_detection_rule_list_replays_every_shipped_fixture`: each entry laid by `apply` over its own
-release's manifest, `apply_for_replay`, reads every captured screen as it expects). Left: S3b, signing in the release workflow; S3c,
-`agora update` and `agora hub releases add` keeping it; the threat model's T6 row; S4, the hub's offer (its schema step).
+release's manifest, `apply_for_replay`, reads every captured screen as it expects). S3c (t-3678): `agora update` keeps the
+release's list through `rule_updates::keep`, only under the node's own policy (off: nothing is fetched or written), after an update
+and, once a day, on the newest release; `agora hub releases add` keeps it beside the agent list (a clean 404 is no list, one that
+does not open refuses the release, `update.signature` with `rules_list`). Left: S3b, signing in the release workflow; the threat
+model's T6 row; S4, the hub's offer (its schema step).
 
 Decision 6 was written before [ADR-0142](0142-installing-an-agent-from-the-window-protocol.md) Amendment B. Decision 6 opens the rule
 list with `registry::open_signed` (raw Ed25519) under a key the owner places in `<AGORA_HOME>/rules-root-key`, and the node fetches it

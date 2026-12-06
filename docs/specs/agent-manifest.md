@@ -36,8 +36,10 @@ same kind still replaces the whole kind. A list that expired, does not open or w
 in force and never stops a kind from loading: the node says so once at start and `agora doctor` names why (`rules-list-*`). An
 entry for a built-in kind that is not used, other than one that is only not newer, is named too (`rules-list-entry`); an entry for
 a kind that is not built in (a registry or folder kind, or none) is ignored. `agora doctor` and
-`agora agent explain` show a kind with updated rules as "built in, with updated screen rules". How a release and the hub bring the
-list is step 6 S3 and S4.
+`agora agent explain` show a kind with updated rules as "built in, with updated screen rules". A release publishes the list beside
+its manifest (`agora-detection-rules.json` and `.sig`). `agora update` keeps it, only under the policy, after an update and, at
+most once a day, on the newest release; a refused list is reported and the kept one stays. `agora hub releases add` keeps it beside
+the release. How the hub offers it to its nodes is step 6 S4.
 
 **The ACP registry's kinds (ADR-0092).** Under the built-in kinds the binary also carries the converted agents of the ACP registry,
 `manifests/agents/registry/*.toml` (`agora-node::manifests::REGISTRY`), each of kind `registry-<registry id>`. They load first, so a
