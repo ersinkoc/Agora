@@ -773,7 +773,8 @@ node offers `team.v1` none of this is offered: no team tool is listed, `reviews`
   last team notice is not given another (t-3669): a burst of changes never pushes older messages out of its inbox, and `team_role`
   says the role as it stands.
 - When the owner, or the leader under the owner's grant with `task_transfer` (S7), hands a task on to another agent at its holder's
-  checkpoint (ADR-0156 slice 3, t-3205; a node's own board so far), the
+  checkpoint (ADR-0156 slice 3, t-3205: a node's own board, and the hub's shared board, whose hub sends the words to the old holder's
+  machine as a `MeshPost` from `hub/board` that the node files as this notice, S8b), the
   old holder gets one fixed notice of kind `task`, with the task id as its only ref: "Task t-N was handed on to another agent at your
   checkpoint: you no longer hold it. Stop working on it." Its later `task_checkpoint`, `task_complete`, `task_release` and `handoff` on
   the task are refused, because it no longer holds the task. The target gets the task as a dispatch's prompt does, with the checkpoint

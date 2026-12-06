@@ -727,10 +727,10 @@ mod server_tests {
             1,
             "only the notice drops prompts"
         );
-        // The notice itself reaches the agent as the board's words.
+        // The notice itself reaches the agent as a node board's fixed notice: kind `task`, the task id as its only ref (agent-192's e2e).
         let page = node.mesh.lock().unwrap().inbox(&a, None, 10).unwrap();
-        assert_eq!(page[0].body, notice);
-        assert_eq!(page[0].provenance.from.as_str(), "hub/board");
+        let filed = page.iter().find(|m| m.body == notice && m.kind == "task");
+        assert_eq!(filed.map(|m| m.refs.clone()), Some(task.to_vec()));
         // A notice that cannot be filed still drops the prompts (agora-ac F1): an unknown recipient here, and `mesh.remote` off.
         let gone = AgentId::new("gone");
         assert!(node

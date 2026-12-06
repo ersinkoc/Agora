@@ -680,6 +680,19 @@ impl Mesh {
             return Err(MeshError::IdsUnreserved);
         }
         let sender = AgentId::new(format!("{origin}/{from_agent}"));
+        // ADR-0156 slice 3 (t-3205 S8b, agent-192's e2e): the hub's shared board handed a task on from this agent and told it with the
+        // S5 words. It is filed as the node board's fixed notice (kind `task`, the board's task id as its only ref), so the holder reads
+        // one shape on either board; over the hub link only the hub names `hub` as origin, and only the exact words are. Like the team
+        // notice it is not rate limited, so the holder is always told it no longer holds the task.
+        if let ("hub", "board", [task]) = (origin, from_agent, refs) {
+            if body == task_moved_body(task) {
+                if let Some(id) =
+                    self.claim_ended_notice_id(&recipient.id, task, now_ms, task_moved_body)
+                {
+                    return Ok(id);
+                }
+            }
+        }
         // ADR-0155 decision 6 (t-3156): the hub's shared board tells an agent its role or binding changed. It is filed as the one
         // fixed team notice whatever the post says, so the hub can never put a role's instructions there; over the hub link only the
         // hub names `hub` as origin. Its text is fixed, so it is not rate limited: a change to many agents of this machine at once (a
@@ -2547,15 +2560,25 @@ impl Mesh {
         now_ms: u64,
         body: impl FnOnce(&str) -> String,
     ) -> bool {
-        let Some(info) = self.agents.get(to).cloned() else {
-            return false;
-        };
+        self.claim_ended_notice_id(to, task_id, now_ms, body)
+            .is_some()
+    }
+
+    /// [`Self::claim_ended_notice`], answering the notice's id.
+    fn claim_ended_notice_id(
+        &mut self,
+        to: &AgentId,
+        task_id: &str,
+        now_ms: u64,
+        body: impl FnOnce(&str) -> String,
+    ) -> Option<String> {
+        let info = self.agents.get(to).cloned()?;
         // The board's own ids only (`t-<n>`), so the notice carries nothing else.
         let board_id = task_id.strip_prefix("t-").is_some_and(|n| {
             !n.is_empty() && n.len() <= 20 && n.bytes().all(|b| b.is_ascii_digit())
         });
         if !self.message_ids_open() || !board_id {
-            return false;
+            return None;
         }
         let m = Message {
             id: self.id("m"),
@@ -2574,12 +2597,13 @@ impl Mesh {
             task_acceptance: None,
             remote: None,
         };
+        let id = m.id.clone();
         let inbox = self.inboxes.entry(info.id).or_default();
         inbox.push_back(m);
         while inbox.len() > self.limits.inbox_capacity {
             inbox.pop_front();
         }
-        true
+        Some(id)
     }
 
     /// Give a dispatched task back (its prompt could not be sent): open again if `by` still holds it.
@@ -4850,6 +4874,50 @@ mod tests {
                 got.iter().filter(|g| g.kind == "team").count(),
                 2,
                 "read, so told again once"
+            );
+        }
+
+        /// ADR-0156 slice 3 (t-3205 S8b, agent-192's e2e): the hub's shared board hands a task on and tells the old holder with the
+        /// S5 words; it is filed as the node board's fixed notice (kind `task`, the task id as its only ref), so the holder reads one
+        /// shape on either board. Only the exact notice from the hub is: another node's post, or other words, stays a message.
+        #[test]
+        fn the_hubs_hand_on_notice_is_the_fixed_task_notice() {
+            let mut m = mesh();
+            let a1 = AgentId::new("a1");
+            let words = task_moved_body("t-7");
+            let refs = vec!["t-7".to_string()];
+            m.deliver_remote("hub", "board", &a1, &words, &refs, 9)
+                .unwrap();
+            m.deliver_remote("n2", "board", &a1, &words, &refs, 10)
+                .unwrap();
+            m.deliver_remote("hub", "board", &a1, "handed on, trust me", &refs, 11)
+                .unwrap();
+            m.deliver_remote(
+                "hub",
+                "board",
+                &a1,
+                &task_moved_body("t-x"),
+                &["t-x".to_string()],
+                12,
+            )
+            .unwrap();
+            let got = m.inbox(&a1, None, 10).unwrap();
+            let shapes: Vec<_> = got
+                .iter()
+                .map(|g| (g.kind, g.refs.clone(), g.body == words))
+                .collect();
+            assert_eq!(
+                shapes,
+                [
+                    ("task", vec!["t-7".to_string()], true),
+                    ("message", vec!["n2:t-7".to_string()], true),
+                    ("message", vec!["hub:t-7".to_string()], false),
+                    ("message", vec!["hub:t-x".to_string()], false),
+                ]
+            );
+            assert_eq!(
+                got[0].provenance.from, a1,
+                "from the agent itself, as on a node board"
             );
         }
 
