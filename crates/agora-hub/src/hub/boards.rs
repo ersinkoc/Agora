@@ -251,6 +251,8 @@ impl Hub {
                     self.boards.restore(project, checkpoint);
                     return Err(error);
                 }
+                // ADR-0155 (t-2931 slice 3d-2): a joined team's binding to a run that ended during the freeze is unbound now.
+                self.sweep_joined_team(&mut g, project, now_ms);
                 return Ok(outcome);
             }
             self.boards.restore(project, checkpoint);

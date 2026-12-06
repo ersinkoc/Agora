@@ -169,11 +169,26 @@ pub(super) fn apply(view: &mut View, producer: &str, change: &TeamChanged) {
         return;
     }
     let project = agora_core::fold_project_id(&change.project_id).into_owned();
+    // t-2931 slice 3d-2: a machine that handed its board of the project to the hub (its local board `Promoted`, which is final)
+    // writes no team of it any more: a statement it still sends cannot move the copy, at any version. Another machine's own team of
+    // the project is not touched.
+    if !shared && handed_over(view, writer, &project) {
+        return;
+    }
     let key = (writer.to_string(), project);
     let held = view.teams.get(&key).map(Arc::as_ref);
     if let Some(team) = next(writer, held, change) {
         Arc::make_mut(&mut view.teams).insert(key, Arc::new(team));
     }
+}
+
+/// t-2931 slice 3d-2: whether machine `writer` handed its board of `project` to the hub (`LocalTaskBoardState::Promoted`, final), so
+/// its own statements of that project's team are not taken nor shown.
+pub(crate) fn handed_over(view: &View, writer: &str, project: &str) -> bool {
+    let project = agora_core::fold_project_id(project);
+    view.local_boards
+        .get(&(writer.to_owned(), project.into_owned()))
+        .is_some_and(|board| board.state == agora_protocol::v1::LocalTaskBoardState::Promoted)
 }
 
 #[cfg(test)]
@@ -362,5 +377,74 @@ mod tests {
         let t = v.teams.get(&(String::new(), "p".to_string())).unwrap();
         assert_eq!((t.version, t.members.len()), (1, 2));
         assert_eq!(t.wire("", "p").local_board_node_id, "");
+    }
+
+    /// t-2931 slice 3d-2 (agora-ac's F1): the hub's shared team does not hide any machine's own team; a machine that handed its
+    /// board of the project to the hub (`Promoted`) loses its team from the copy, and a later statement of it is not taken, at any
+    /// version, while another machine of the project still writing its own local team keeps it.
+    #[test]
+    fn only_the_machine_that_handed_over_loses_its_team_and_its_later_statements() {
+        use agora_protocol::v1::{event::Body, Event, LocalTaskBoardChanged, LocalTaskBoardState};
+        let mut v = View::default();
+        for writer in ["n1", "n2"] {
+            v.checkouts
+                .insert(writer.into(), (writer.into(), "p".into(), "/proj".into()));
+        }
+        let lead = |node: &str| row(node, "a", 1, TeamRole::Leader, &[]);
+        let own = |node: &str, version: u64| TeamChanged {
+            local_board_node_id: node.into(),
+            ..change(version, true, vec![lead(node)], vec![])
+        };
+        apply(&mut v, "n1", &own("n1", 1));
+        apply(&mut v, "n2", &own("n2", 1));
+        let installed = TeamChanged {
+            local_board_node_id: String::new(),
+            ..change(1, true, vec![lead("n1")], vec![])
+        };
+        apply(&mut v, crate::ca::RESERVED_HUB_ID, &installed);
+        let key = |w: &str| (w.to_string(), "p".to_string());
+        assert!(v.teams.contains_key(&key("n1")) && v.teams.contains_key(&key("n2")));
+        assert!(!handed_over(&v, "n1", "p"));
+        v.apply(&Event {
+            producer_id: "n1".into(),
+            seq: 1,
+            body: Some(Body::LocalTaskBoardChanged(LocalTaskBoardChanged {
+                project_id: "p".into(),
+                revision: 1,
+                state: LocalTaskBoardState::Promoted as i32,
+                task: None,
+            })),
+            ..Default::default()
+        });
+        assert!(handed_over(&v, "n1", "p"));
+        assert!(
+            !v.teams.contains_key(&key("n1")),
+            "its team went with its board"
+        );
+        // A full statement, which a machine with no team held here would otherwise have taken.
+        apply(&mut v, "n1", &own("n1", 2));
+        assert!(
+            !v.teams.contains_key(&key("n1")),
+            "a handed-over machine's statement"
+        );
+        apply(
+            &mut v,
+            "n2",
+            &TeamChanged {
+                local_board_node_id: "n2".into(),
+                ..change(
+                    2,
+                    false,
+                    vec![row("n2", "b", 2, TeamRole::Developer, &[])],
+                    vec![],
+                )
+            },
+        );
+        assert_eq!(
+            v.teams[&key("n2")].version,
+            2,
+            "another machine still writes its own"
+        );
+        assert_eq!(v.teams[&(String::new(), "p".to_string())].version, 1);
     }
 }

@@ -196,6 +196,52 @@ impl super::Boards {
     }
 }
 
+/// ADR-0155 (t-2931 slice 3d-2): a team a machine hands over with its board (`BoardJoinV2Result.team`): every member an identity of
+/// that machine, well formed, at most one leader and the member cap, at a positive version (`TeamState::restore`). `None` refuses the
+/// join.
+pub(crate) fn joined_team(
+    source: &str,
+    team: &agora_protocol::v1::ProjectTeam,
+) -> Option<TeamState> {
+    if team.team_version == 0
+        || team.members.len() > MAX_MEMBERS
+        || !(team.local_board_node_id.is_empty() || team.local_board_node_id == source)
+    {
+        return None;
+    }
+    let members = team
+        .members
+        .iter()
+        .map(|m| {
+            let wire = m.agent.as_ref()?;
+            if wire.node_id != source || !crate::projection::plain_agent_id(&wire.agent_id) {
+                return None;
+            }
+            let role = match agora_protocol::v1::TeamRole::try_from(m.role).ok()? {
+                agora_protocol::v1::TeamRole::Leader => Role::Leader,
+                agora_protocol::v1::TeamRole::Developer => Role::Developer,
+                agora_protocol::v1::TeamRole::Reviewer => Role::Reviewer,
+                agora_protocol::v1::TeamRole::Communications => Role::Communications,
+                agora_protocol::v1::TeamRole::BoardKeeper => Role::BoardKeeper,
+                agora_protocol::v1::TeamRole::Unspecified => return None,
+            };
+            let binding = match m.bound_run_id.len() {
+                0 => None,
+                _ => Some(RunId::new(m.bound_run_id.as_slice().try_into().ok()?)),
+            };
+            Some((
+                AgentIdentity {
+                    node: NodeId::new(wire.node_id.as_str()),
+                    agent: AgentId::new(wire.agent_id.as_str()),
+                    first_run: RunId::new(wire.first_run_id.as_slice().try_into().ok()?),
+                },
+                TeamMember { role, binding },
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    TeamState::restore(team.team_version, members).ok()
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

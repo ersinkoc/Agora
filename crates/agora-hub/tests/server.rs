@@ -1942,6 +1942,128 @@ async fn a_window_that_asks_gets_the_hubs_restatement_once_the_copy_changed() {
     );
 }
 
+/// ADR-0155 (t-2931 slice 3d-2, agora-ac's P3): once a machine handed its board of a project to the hub (`Promoted`), its own team
+/// statements of that project reach no window, while another machine of the project still writing its own local team is shown.
+#[tokio::test]
+async fn a_handed_over_machines_team_statement_reaches_no_window_and_another_machines_does() {
+    let teams = agora_protocol::handshake::TEAM_V1;
+    let st = Arc::new(ServerState {
+        support: Support {
+            generations: vec![1],
+            capabilities: vec![teams.to_string()],
+            required: vec![],
+        },
+        ..Arc::into_inner(state(None)).unwrap()
+    });
+    let addr = start(Arc::clone(&st)).await;
+    let mut client = dial(addr, Some("good-token")).await;
+    subscribe(
+        &mut client,
+        v1::Subscribe {
+            team_restatements: true,
+            ..Default::default()
+        }
+        .encode_to_vec(),
+    )
+    .await;
+    assert_eq!(recv(&mut client).await.kind, kinds::SNAPSHOT);
+    let project = "folder:3f9a2c";
+    let lead = |node: &str| v1::TeamMember {
+        agent: Some(v1::TeamAgentIdentity {
+            node_id: node.into(),
+            agent_id: "a".into(),
+            first_run_id: vec![1; 16],
+        }),
+        role: v1::TeamRole::Leader as i32,
+        bound_run_id: Vec::new(),
+    };
+    let change = |node: &str, version: u64| {
+        Body::TeamChanged(v1::TeamChanged {
+            project_id: project.into(),
+            local_board_node_id: node.into(),
+            team_version: version,
+            upserted: vec![lead(node)],
+            ..Default::default()
+        })
+    };
+    let checkout = |node: &str| {
+        Body::CheckoutDiscovered(v1::CheckoutDiscovered {
+            checkout_id: format!("c-{node}"),
+            node_id: node.into(),
+            project_id: project.into(),
+            path: "/srv/p".into(),
+        })
+    };
+    let (mut one, _t1) = node_conn(&st, "n1").await;
+    handshake_offering(&mut one, &[teams]).await;
+    for (seq, body) in [
+        (1, online("n1")),
+        (2, checkout("n1")),
+        (3, change("n1", 1)),
+        (
+            4,
+            Body::LocalTaskBoardChanged(v1::LocalTaskBoardChanged {
+                project_id: project.into(),
+                revision: 1,
+                state: v1::LocalTaskBoardState::Promoted as i32,
+                task: None,
+            }),
+        ),
+        // Sent after the hand-over (an old machine that kept writing): not shown.
+        (5, change("n1", 2)),
+    ] {
+        one.send(&f(STREAM_EVENTS, kinds::EVENT, event("n1", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut one).await;
+    }
+    let (mut two, _t2) = node_conn(&st, "n2").await;
+    handshake_offering(&mut two, &[teams]).await;
+    for (seq, body) in [(1, online("n2")), (2, checkout("n2")), (3, change("n2", 1))] {
+        two.send(&f(STREAM_EVENTS, kinds::EVENT, event("n2", seq, body)))
+            .await
+            .unwrap();
+        next_ack(&mut two).await;
+    }
+    let mut got = Vec::new();
+    for _ in 0..24 {
+        let fr = recv(&mut client).await;
+        if fr.kind != kinds::POSITIONED_EVENT {
+            continue;
+        }
+        let ev = v1::PositionedEvent::decode(fr.payload.as_slice())
+            .unwrap()
+            .event
+            .unwrap();
+        if let Some(Body::TeamChanged(c)) = ev.body {
+            got.push((ev.producer_id.clone(), c.team_version));
+            if ev.producer_id == "n2" {
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        got,
+        [("n1".to_string(), 1), ("n2".to_string(), 1)],
+        "the handed-over machine's later statement reached a window"
+    );
+    let mut later = dial(addr, Some("good-token")).await;
+    subscribe(&mut later, v1::Subscribe::default().encode_to_vec()).await;
+    let snap = recv(&mut later).await;
+    assert_eq!(snap.kind, kinds::SNAPSHOT);
+    let snap = v1::Snapshot::decode(snap.payload.as_slice()).unwrap();
+    let writers: Vec<_> = snap
+        .team
+        .iter()
+        .map(|t| t.local_board_node_id.as_str())
+        .collect();
+    assert_eq!(
+        writers,
+        ["n2"],
+        "the handed-over machine's team left the hub's copy"
+    );
+}
+
 /// ADR-0156 slice 1 (t-2809): a quota group reaches a machine that agreed on `usage.quota_routes.v1` and stops at the hub for one that
 /// did not; a project's quota settings are answered by the hub itself (`share` off when none were set), and unsigned ones are refused.
 #[tokio::test]

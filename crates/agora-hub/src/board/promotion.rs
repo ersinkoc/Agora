@@ -168,9 +168,18 @@ fn entry(
             Some(fields) => Some(agora_mesh::broker::transferred_task_fields(fields, source)?),
             None => None,
         },
-        reviews: None,
-        holders: Default::default(),
-        authors: Default::default(),
+        // ADR-0155 (t-2931 slice 3d-2): a review link maps as `parent_task_id` does (an unmapped one refuses the join), and S3 (a):
+        // who held a joined task is not proven complete, so no agent may review it or, for a review task, the task it reviews.
+        reviews: match &row.reviews {
+            Some(reviewed) => Some(TaskId::new(mapping.get(reviewed)?.as_str())),
+            None => None,
+        },
+        holders: agora_mesh::broker::Holders::new([], true),
+        authors: if row.reviews.is_some() {
+            agora_mesh::broker::Holders::new([], true)
+        } else {
+            Default::default()
+        },
     })
 }
 
@@ -194,9 +203,6 @@ impl Boards {
         if snapshot.source_node_id != source
             || snapshot.project_id != project
             || snapshot.board_revision == 0
-            // ADR-0155: refuse a transfer carrying Team state until the writer can install it.
-            || snapshot.team.is_some()
-            || snapshot.tasks.iter().any(|row| row.reviews.is_some())
             || snapshot.tasks.len() > MAX_JOIN_TASKS
             || snapshot
                 .leases
@@ -209,6 +215,11 @@ impl Boards {
         {
             return None;
         }
+        // ADR-0155 (t-2931 slice 3d-2): the source machine's team, frozen for the transfer, installed at its version.
+        let mut team = match &snapshot.team {
+            Some(team) => Some(super::teams::joined_team(source, team)?),
+            None => None,
+        };
         let mut rows = BTreeMap::new();
         for row in &snapshot.tasks {
             if rows.insert(task_number(&row.task_id)?, row).is_some() {
@@ -244,6 +255,17 @@ impl Boards {
             .entry(project.to_owned())
             .or_insert_with(|| Mesh::new(Limits::default()));
         self.sync(board, view, project, now_ms);
+        // A team the board already writes (set on the hub since slice 3b, or another machine's joined one) is never replaced nor
+        // moved back: the join with a team waits (fail closed, the machine keeps its board and team) until a merge rule exists. A
+        // joined team with every role cleared (a positive version, no members) brings nothing to keep: there it joins as no team.
+        if board.team(project).version() > 0 {
+            if team.as_ref().is_some_and(|t| t.members().next().is_none()) {
+                team = None;
+            }
+            if team.is_some() {
+                return None;
+            }
+        }
         let limits = board.limits();
         let (before, existing) = board.export_tasks();
         // Only active cards use the destination's space. Archive rows still reserve their IDs.
@@ -286,6 +308,9 @@ impl Boards {
         let mut batches = BTreeSet::new();
         let mut lease_ids = Vec::new();
         board.import_tasks(next, &entries);
+        if let Some(team) = &team {
+            board.install_team(project, team.clone());
+        }
         for batch in &snapshot.leases {
             if !valid_id(&batch.lease_id)
                 || !valid_id(&batch.agent_id)
@@ -330,6 +355,18 @@ impl Boards {
         }
         board.pin_shared_board();
         let mut events = board.take_events();
+        // The hub states the installed team (no writer): its copy, and the windows that understand a restatement, take it whole.
+        if let Some(team) = &team {
+            let whole = super::teams::project_team(project, team);
+            events.push(Body::TeamChanged(agora_protocol::v1::TeamChanged {
+                project_id: project.to_owned(),
+                local_board_node_id: String::new(),
+                team_version: whole.team_version,
+                upserted: whole.members,
+                full: true,
+                ..Default::default()
+            }));
+        }
         for (row, entry) in rows.values().zip(entries) {
             let id = entry.id.as_str();
             events.push(Body::TaskChanged(TaskChanged {
@@ -396,11 +433,23 @@ mod tests {
     use agora_mesh::broker::MAX_SHARED_ACTIVE_TASKS;
     use agora_protocol::v1::{board_edit::Edit, BoardTaskArchive};
 
+    /// ADR-0155 (t-2931 slice 3d-2): a joined team is installed at its version and stated by the hub; a review link maps as a parent
+    /// does; every joined task has unknown holders, so no agent may review it (S3 (a)); a team naming another machine, a link to a
+    /// task the join does not bring, or a team at version 0 refuses the join.
     #[test]
-    fn schema_only_promotion_refuses_team_and_review_links() {
-        let boards = Boards::new();
-        let view = View::default();
-        let mut snapshot = BoardJoinV2Result {
+    fn a_join_installs_its_team_and_maps_review_links() {
+        let member = |node: &str, agent: &str, first: u8, role: agora_protocol::v1::TeamRole| {
+            agora_protocol::v1::TeamMember {
+                agent: Some(agora_protocol::v1::TeamAgentIdentity {
+                    node_id: node.into(),
+                    agent_id: agent.into(),
+                    first_run_id: vec![first; 16],
+                }),
+                role: role as i32,
+                bound_run_id: Vec::new(),
+            }
+        };
+        let snapshot = BoardJoinV2Result {
             source_node_id: "one".into(),
             project_id: "p".into(),
             board_revision: 1,
@@ -409,30 +458,131 @@ mod tests {
                     task_id: format!("t-{id}"),
                     title: "fixture".into(),
                     state: BoardJoinTaskState::Open as i32,
+                    reviews: (id == 2).then(|| "t-1".to_string()),
                     ..Default::default()
                 })
                 .collect(),
             team: Some(agora_protocol::v1::ProjectTeam {
-                team_version: 1,
+                team_version: 3,
                 project_id: "p".into(),
                 local_board_node_id: "one".into(),
-                ..Default::default()
+                members: vec![member("one", "a", 1, agora_protocol::v1::TeamRole::Leader)],
             }),
             ..Default::default()
         };
-        assert!(boards
-            .stage_promotion(&view, "one", "p", &snapshot, 1)
-            .is_none());
-        snapshot.team = None;
-        snapshot.tasks[1].reviews = Some("t-1".into());
-        assert!(boards
-            .stage_promotion(&view, "one", "p", &snapshot, 1)
-            .is_none());
-        snapshot.tasks[1].reviews = None;
+        let view = View::default();
+        for bad in [
+            {
+                let mut s = snapshot.clone();
+                s.team.as_mut().unwrap().members[0] =
+                    member("two", "a", 1, agora_protocol::v1::TeamRole::Leader);
+                s
+            },
+            {
+                let mut s = snapshot.clone();
+                s.tasks[1].reviews = Some("t-9".into());
+                s
+            },
+            {
+                let mut s = snapshot.clone();
+                s.team.as_mut().unwrap().team_version = 0;
+                s
+            },
+        ] {
+            assert!(
+                Boards::new()
+                    .stage_promotion(&view, "one", "p", &bad, 1)
+                    .is_none(),
+                "{bad:?}"
+            );
+        }
+        let boards = Boards::new();
         let accepted = boards
             .stage_promotion(&view, "one", "p", &snapshot, 1)
             .unwrap();
         assert_eq!(accepted.task_ids.len(), 2);
+        let team = boards.team("p");
+        assert_eq!((team.version(), team.members().count()), (3, 1));
+        assert!(accepted.events.iter().any(|b| matches!(
+            b,
+            Body::TeamChanged(c) if c.full && c.team_version == 3 && c.local_board_node_id.is_empty()
+        )));
+        let shared = |source: &str| {
+            accepted
+                .task_ids
+                .iter()
+                .find(|m| m.source_task_id == source)
+                .unwrap()
+                .shared_task_id
+                .clone()
+        };
+        let stored: serde_json::Value =
+            serde_json::from_slice(&boards.snapshot("p", 1).unwrap()).unwrap();
+        let row = |id: &str| {
+            stored["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(
+            row(&shared("t-2"))["reviews"],
+            serde_json::json!(shared("t-1"))
+        );
+        for id in [shared("t-1"), shared("t-2")] {
+            assert_eq!(
+                row(&id)["holders"]["overflow"],
+                true,
+                "S3 (a): who held it is unknown"
+            );
+        }
+        assert_eq!(row(&shared("t-2"))["authors"]["overflow"], true);
+        // agora-ac's F1: a board that already writes a team (here the first machine's, at 3) takes no other team, and never moves
+        // its own back: another machine's join with a team waits; the same join without one is taken.
+        let mut other = snapshot.clone();
+        other.source_node_id = "two".into();
+        let theirs = other.team.as_mut().unwrap();
+        theirs.local_board_node_id = "two".into();
+        theirs.team_version = 1;
+        theirs.members = vec![member("two", "b", 2, agora_protocol::v1::TeamRole::Leader)];
+        assert!(boards
+            .stage_promotion(&view, "two", "p", &other, 2)
+            .is_none());
+        // Its roles all cleared (a positive version, no members), it joins as no team: nothing to keep.
+        let mut cleared = other.clone();
+        cleared.team.as_mut().unwrap().members.clear();
+        let taken = Boards::new();
+        taken
+            .stage_promotion(&view, "one", "p", &snapshot, 1)
+            .unwrap();
+        let joined = taken
+            .stage_promotion(&view, "two", "p", &cleared, 2)
+            .unwrap();
+        assert!(!joined
+            .events
+            .iter()
+            .any(|b| matches!(b, Body::TeamChanged(_))));
+        assert_eq!(taken.team("p").version(), 3);
+        // On a board with no team a cleared one keeps its positive version (ADR-0155).
+        let mut alone = cleared.clone();
+        alone.source_node_id = "one".into();
+        alone.team.as_mut().unwrap().local_board_node_id = "one".into();
+        let fresh = Boards::new();
+        fresh.stage_promotion(&view, "one", "p", &alone, 1).unwrap();
+        assert_eq!(
+            (fresh.team("p").version(), fresh.team("p").members().count()),
+            (1, 0)
+        );
+        let team = boards.team("p");
+        assert_eq!(team.version(), 3);
+        assert!(team.members().all(|(who, _)| who.node.as_str() == "one"));
+        other.team = None;
+        assert!(boards
+            .stage_promotion(&view, "two", "p", &other, 2)
+            .is_some());
+        assert_eq!(boards.team("p").version(), 3);
     }
 
     #[test]

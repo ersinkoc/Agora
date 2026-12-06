@@ -194,6 +194,10 @@ shape is agent-187's proposal (2026-12-05).
     - Implementation note (t-2931 slice 3d-1): the hub's stored board keeps each card's holders, its review link and its authors; a
       board it stored before (no `provenance` marker) counts every card's holders as unknown, so no agent may review it (fail closed),
       as a node counts a version 1 store's cards.
+    - Implementation note (t-2931 slice 3d-2): a board that already writes a team of the project (set on the hub, or another
+      machine's joined one) takes no joined team with members: that join is refused and the machine keeps its board and team; a joined
+      team with every role cleared joins it as no team. A merge rule waits for a decision (`docs/backlog/decisions.md`). A machine's
+      own team leaves the hub's copy when its board says `Promoted`; its later `TeamChanged` for that project is ignored.
   - **Slice 2a-2 supplement** (t-2125, approved by the maintainer on 2026-12-05, "evet onaylıyorum", to agent-191; text
     `.temp_files/t2125/schema-supplement-2a2.md`, written by agent-188 on agora-ac's choice): `TeamChanged` `full` = 8. With it,
     `upserted` is the whole team of a local board's project at `team_version` and `removed` is empty; only the board's writer

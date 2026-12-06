@@ -368,6 +368,16 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   shared board (slice 3b) the hub writes the team but sends no notice. Reuse the board's existing notice path to `node/agent`
   (`crate::board::Notice`, as `task_moved` does) with the fixed team text, to the changed identities whose first run the hub's view
   still shows.
+- **ADR-0155 slice 3: an older window keeps a handed-over project's team twice** (t-2931 slice 3d-2, agora-ac's P3, 2026-12-06). When
+  a node-local board is handed to the hub, the hub states the shared team with `full`, which only a window with
+  `Subscribe.team_restatements` takes; such a window must also drop that machine's team of the project when the machine's board
+  turns `Promoted` (apps/web `team.ts`, gmktec/agent-22). A window without the flag keeps the node's stale team until it reconnects.
+- **ADR-0155 slice 3: a second machine's team cannot join a board that writes a team** (t-2931 slice 3d-2, agora-ac's F1,
+  2026-12-06). The hub refuses a `BoardJoinV2` that brings a team when the shared board's team is past version 0 (set on the hub, or
+  another machine's joined team), so roles are never lost and the version never moves back; that machine keeps its board and team.
+  A merge rule (the union of members at a version past both, refused on two leaders) needs a decision (`docs/backlog/decisions.md`).
+  Until then the owner clears that machine's roles (a joined team with no members joins such a board as no team), lets the board
+  join, and sets them again on the shared board.
 - **ADR-0155 slice 3: a stored shared board's team is swept only once the board is loaded** (t-2931 slice 3c, 2026-12-06). The hub
   unbinds a run that ended on live facts for the boards it holds in memory; a board kept only in the store keeps a binding to an ended
   run until it is loaded and the agent's next fact comes. Sweep a board's team against the view when `restore_board` loads it.

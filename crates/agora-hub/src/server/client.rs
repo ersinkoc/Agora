@@ -1093,6 +1093,15 @@ where
     ) {
         return Ok(());
     }
+    // ADR-0155 (t-2931 slice 3d-2): a machine's own statement of a team it handed to the hub with its board is not shown: the
+    // window holds the hub's.
+    if let Some(v1::event::Body::TeamChanged(c)) = &delivered.event.body {
+        if delivered.event.producer_id != crate::ca::RESERVED_HUB_ID
+            && hub.team_handed_over(&delivered.event.producer_id, &c.project_id)
+        {
+            return Ok(());
+        }
+    }
     // ADR-0155 (the slice 2a-2 supplement's second line): the hub's restatement of a team goes only to a window that said it
     // understands it (`Subscribe.team_restatements`); a node's own full statement reaches no window (`send_shown`).
     if !team_restatements

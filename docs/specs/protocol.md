@@ -2987,6 +2987,17 @@ its machine starting again), it unbinds that role at the next version with its o
 view or a standby replaying the log states nothing new. The hub's copy fills `Snapshot.team` (no writer) and `team_role` for the
 windows that see that shared board (a scoped window: with `Subscribe.scoped_shared_boards`, a project it holds).
 
+A board handed to the hub (`BoardJoinV2`, t-2931 slice 3d-2) brings its team (`BoardJoinV2Result.team`, 7): every member an identity
+of the source machine, well formed, at most one leader and 256 members, at a positive version; anything else refuses the join. The
+hub installs it on the board at that version in the join's own commit and states it (`TeamChanged` with `full`, producer `hub`, no
+writer); right after, a binding to a run the hub does not see live is unbound as its own next version. A task's `reviews` (15) maps
+through the join's task ids as `parent_task_id` does (an unmapped one refuses the join), and every joined task counts its holders as
+unknown, so no agent may review it or, for a review task, the task it reviews (S3 (a)). A board that already writes a team of that
+project (one set on the hub, or another machine's joined one) takes no other: a join that brings a team with members is refused (the
+machine keeps its board and team); one without a team, or with every role cleared, is taken and installs no team. Once the source machine says its board is handed over (`LocalTaskBoardChanged`
+`Promoted`, final), its own team of that project leaves the hub's copy, and its later `TeamChanged` for that project is not taken
+(at any version) nor shown to windows; another machine's own team of the project is not touched.
+
 `CommandOk.team` (86) returns the updated `ProjectTeam`. `Event.team_changed` (125) carries the same project and board scope,
 the new version, and all member updates and removals from the transaction. Clients apply that delta together. It records the
 acting person's and device's identifiers. Project members who can see that board receive its team changes and actor identity.

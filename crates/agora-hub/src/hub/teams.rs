@@ -224,24 +224,55 @@ impl Hub {
         agent: Option<&str>,
         now_ms: u64,
     ) {
+        let projects = self.boards.loaded_projects();
+        self.sweep_teams(
+            g,
+            projects,
+            |identity| {
+                identity.node.as_str() == node && agent.is_none_or(|a| a == identity.agent.as_str())
+            },
+            true,
+            now_ms,
+        );
+    }
+
+    /// t-2931 slice 3d-2 (agora-ac's P2): right after a joined team is installed, each binding of it to a run this hub does not see
+    /// live is unbound, as its own version after the installed one (an agent that ended during the freeze).
+    pub(super) fn sweep_joined_team(&self, g: &mut Inner, project: &str, now_ms: u64) {
+        self.sweep_teams(g, vec![project.to_string()], |_| true, false, now_ms);
+    }
+
+    /// t-2931 slice 3d-2: whether machine `writer` handed its board of `project` to this hub; its own team statements of that
+    /// project are then not shown.
+    pub(crate) fn team_handed_over(&self, writer: &str, project: &str) -> bool {
+        crate::projection::teams::handed_over(&self.lock().view, writer, project)
+    }
+
+    fn sweep_teams(
+        &self,
+        g: &mut Inner,
+        projects: Vec<String>,
+        wanted: impl Fn(&AgentIdentity) -> bool,
+        skip_joining: bool,
+        now_ms: u64,
+    ) {
         // A hub that stepped down writes no board (as the other board writers); a skipped binding is unbound at a later fact.
         if self.superseded().is_some() {
             return;
         }
         let mut ended = Vec::new();
-        for project in self.boards.loaded_projects() {
+        for project in projects {
             // A board being joined takes its team at the join's version: nothing is written under it now.
-            if self.boards.joining(&project, now_ms) {
+            if skip_joining && self.boards.joining(&project, now_ms) {
                 continue;
             }
             for (identity, member) in self.boards.team(&project).members() {
                 let Some(run) = member.binding else { continue };
-                if identity.node.as_str() != node
-                    || agent.is_some_and(|a| a != identity.agent.as_str())
-                {
+                if !wanted(identity) {
                     continue;
                 }
-                let key = crate::projection::qualified(node, identity.agent.as_str());
+                let key =
+                    crate::projection::qualified(identity.node.as_str(), identity.agent.as_str());
                 // A run the machine kept through its own restart (named in its `NodeOnline`, its `AgentStarted` still to come)
                 // counts as live: that start, or the agent's exit, decides it.
                 let live = g.view.agents.get(&key).is_some_and(|a| {

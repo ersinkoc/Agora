@@ -976,10 +976,35 @@ mod hub_tests {
             .unwrap()
             .execute_batch("DROP TRIGGER fail_promotion;")
             .unwrap();
+        // ADR-0155 (t-2931 slice 3d-2): the board brings its team, its leader bound to a run that ended during the freeze.
+        snapshot.team = Some(v1::ProjectTeam {
+            project_id: "p".into(),
+            local_board_node_id: "source".into(),
+            team_version: 3,
+            members: vec![v1::TeamMember {
+                agent: Some(v1::TeamAgentIdentity {
+                    node_id: "source".into(),
+                    agent_id: "a".into(),
+                    first_run_id: vec![1; 16],
+                }),
+                role: v1::TeamRole::Leader as i32,
+                bound_run_id: vec![9; 16],
+            }],
+        });
         let accepted = hub
             .record_local_promotion("source", "p", &snapshot, 120_011)
             .unwrap();
         assert_eq!(accepted.outcome(), BoardJoinOutcome::Accepted);
+        // Installed at 3, then its binding to a run the hub does not see live unbound at 4 (agora-ac's P2); the role stays.
+        let team = hub.boards.team("p");
+        assert_eq!(team.version(), 4);
+        assert!(team
+            .members()
+            .all(|(_, m)| m.binding.is_none() && m.role == agora_core::team::Role::Leader));
+        assert_eq!(
+            hub.view().0.teams[&(String::new(), "p".to_string())].version,
+            4
+        );
         assert_eq!(accepted.task_ids.len(), 2);
         assert_eq!(accepted.lease_ids.len(), 1);
         assert_ne!(accepted.lease_ids[0].shared_lease_id, "l-20");

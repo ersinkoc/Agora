@@ -7,6 +7,12 @@ or roadmap line) and its line here is removed in the same commit.
 
 ## Proposed ADRs and amendments
 
+- **ADR-0155: a second machine's team joining a board that already has one** (t-2931 slice 3d-2, agent-188 and agora-ac). Today the
+  hub refuses that join (fail closed: the machine keeps its board and team; [follow-up](follow-ups.md)). Options: (a) keep refusing;
+  the owner clears that machine's roles, joins, and sets them again; (b) merge: the union of members at a version past both, refused
+  on two leaders or one agent in both. Recommendation: (a) now, (b) when two-machine teams are common. Unblocks: shared teams for
+  projects whose machines each had a one-machine team.
+
 
 Decided 2026-12-04: ADR-0154 (pick an earlier session at start) accepted by the maintainer, option (a).
 Decided 2026-12-04: ADR-0039 Amendment C (t-962, `LegacyTaskRetired` as `Event` 121) accepted by the maintainer.

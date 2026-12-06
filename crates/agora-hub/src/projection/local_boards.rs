@@ -222,6 +222,11 @@ pub(super) fn apply(view: &mut View, writer: &str, change: &LocalTaskBoardChange
             board.tasks.clear();
             board.touched.clear();
             board.state = Promoted;
+            // ADR-0155 (t-2931 slice 3d-2): the machine's team of the project went with its board; the hub's board writes it now.
+            let team = (writer.to_owned(), project.to_string());
+            if view.teams.contains_key(&team) {
+                Arc::make_mut(&mut view.teams).remove(&team);
+            }
         }
     }
     board.revision = change.revision;
