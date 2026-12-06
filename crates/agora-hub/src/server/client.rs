@@ -46,6 +46,11 @@ pub(crate) fn client_welcome(access: &crate::users::Access, now_ms: u64) -> v1::
     welcome
         .capabilities
         .push(agora_protocol::handshake::TEAM_V1.to_owned());
+    // ADR-0156 slice 2 (t-2155): every window may ask for the quota view and the route advice of a project it holds (`dispatch::route`
+    // decides who may ask what; the group words are the unscoped owner's).
+    welcome
+        .capabilities
+        .push(agora_protocol::handshake::QUOTA_VIEW_V1.to_owned());
     if access.role == Role::Owner && access.projects.is_none() {
         welcome
             .capabilities

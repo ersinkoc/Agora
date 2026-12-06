@@ -26,14 +26,11 @@ pub(crate) const DEFAULT_LISTEN: &str = "127.0.0.1:7443";
 #[cfg(test)]
 const NOT_YET_ON_THE_HUB: &[&str] = &[];
 
-/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0156 slice 2's `usage.quota_view.v1` leaves with
-/// t-2155's build step (the hub's view, advice and groups read; the node's tools and notice). ADR-0155 slice 2's `team.leader_give.v1`
+/// Named by the protocol ahead of its writer, and offered by neither side yet. ADR-0156 slice 2's `usage.quota_view.v1` left with
+/// t-2155's build step (the hub answers the view, the advice and the group words). ADR-0155 slice 2's `team.leader_give.v1`
 /// leaves with t-2128's build steps (the leader's grant and its gives).
 #[cfg(test)]
-const RESERVED_ON_BOTH_SIDES: &[&str] = &[
-    agora_protocol::handshake::QUOTA_VIEW_V1,
-    agora_protocol::handshake::TEAM_LEADER_GIVE_V1,
-];
+const RESERVED_ON_BOTH_SIDES: &[&str] = &[agora_protocol::handshake::TEAM_LEADER_GIVE_V1];
 
 /// Offered by a node only under its own policy (so not in `agora_node::uplink_client::CAPABILITIES`), and not agreed on by this hub
 /// yet. None now: ADR-0156 slice 1's `usage.quota_routes.v1` is agreed on since t-2809 (it is in `HUB_CAPABILITIES`).
@@ -88,6 +85,8 @@ const HUB_CAPABILITIES: &[&str] = &[
     // `agora_node::uplink_client::CAPABILITIES`); the hub routes team commands to it and keeps its statements, and every window is
     // offered it (`agora_hub::server::client::client_welcome`). `the_hub_agrees_on_teams` checks it.
     agora_protocol::handshake::TEAM_V1,
+    // ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words.
+    agora_protocol::handshake::QUOTA_VIEW_V1,
     agora_protocol::handshake::TASK_HANDOFF_V1,
     agora_protocol::handshake::GITHUB_TRACKING_V1,
     agora_protocol::handshake::GITHUB_ACTION_PREPARE_V1,

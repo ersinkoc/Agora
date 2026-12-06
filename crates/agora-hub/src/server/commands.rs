@@ -84,6 +84,40 @@ fn quota_settings(request_id: String, settings: v1::ProjectQuotaSettings) -> v1:
     }
 }
 
+fn ok_result(request_id: String, result: command_ok::Result) -> v1::CommandResponse {
+    v1::CommandResponse {
+        request_id,
+        result: Some(command_response::Result::Ok(v1::CommandOk {
+            result: Some(result),
+        })),
+    }
+}
+
+/// ADR-0156 slice 2 (t-2155): whether the person asking may give `agent` a task today (`ok`, or `no_grant`): the unscoped owner always
+/// (ADR-0148's Give), a member an agent of a project they hold on its machine (as their `TaskDispatch`), a viewer never.
+fn quota_give(
+    who: &crate::users::Access,
+    scope: Option<&crate::scope::Scope>,
+    agent: &crate::projection::AgentView,
+) -> String {
+    use crate::users::Role;
+    let may = match who.role {
+        Role::Owner => who.projects.is_none() && scope.is_none(),
+        Role::Member => {
+            scope.is_some_and(|s| s.holds_project_on(&agent.node_id, &agent.project_id))
+        }
+        Role::Viewer => false,
+    };
+    if may { "ok" } else { "no_grant" }.to_string()
+}
+
+/// ADR-0156 slice 2 (t-2155): whether the person asking may see `agent` (`<node>/<agent>`) of `project` at all, as their snapshot would:
+/// a window limited to projects sees only the agents of a project it holds on their machine (decision 11 widens it for plan routes only,
+/// agora-ac's F1).
+fn quota_visible(scope: Option<&crate::scope::Scope>, agent: &str, project: &str) -> bool {
+    scope.is_none_or(|s| s.shared_agent_visible(agent, project))
+}
+
 /// An answer the hub gave itself that waits for a standby (`super::replica::after_standby`), kept with the commands on their way so
 /// the client's loop goes on serving meanwhile; `answer_ready` sends it.
 fn held_answer(
@@ -460,6 +494,42 @@ where
                 Err(e) => refuse(e),
             })
         }
+        // ADR-0156 slice 2 (t-2155): what the project may see of its plan limits, where a task could go, and the owner's group words.
+        // Whether the asking person may give an agent a task: the unscoped owner always (ADR-0148's Give), a member an agent of a
+        // project they hold there (as `TaskDispatch`), a viewer never.
+        crate::dispatch::Route::ProjectQuotaView(req) => {
+            let give = |a: &crate::projection::AgentView| quota_give(who, scope, a);
+            let visible = |agent: &str, project: &str| quota_visible(scope, agent, project);
+            Some(
+                match hub.project_quota_view(&req.project_id, &give, &visible, now_ms()) {
+                    Ok(view) => ok_result(
+                        client_request_id.clone(),
+                        command_ok::Result::ProjectQuotaView(Box::new(view)),
+                    ),
+                    Err(e) => refuse(e),
+                },
+            )
+        }
+        crate::dispatch::Route::TaskRouteAdvice(req) => {
+            let give = |a: &crate::projection::AgentView| quota_give(who, scope, a);
+            let visible = |agent: &str, project: &str| quota_visible(scope, agent, project);
+            Some(
+                match hub.task_route_advice(&req, &give, &visible, now_ms()) {
+                    Ok(advice) => ok_result(
+                        client_request_id.clone(),
+                        command_ok::Result::TaskRouteAdvice(Box::new(advice)),
+                    ),
+                    Err(e) => refuse(e),
+                },
+            )
+        }
+        crate::dispatch::Route::QuotaGroups => Some(match hub.quota_groups() {
+            Ok(groups) => ok_result(
+                client_request_id.clone(),
+                command_ok::Result::QuotaGroups(groups),
+            ),
+            Err(e) => refuse(e),
+        }),
         crate::dispatch::Route::ProjectNoticesSettingsSet(req) => {
             Some(match hub.project_notices_set(&req) {
                 Ok(()) => ok_empty(client_request_id.clone()),

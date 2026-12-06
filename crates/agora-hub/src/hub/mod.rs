@@ -30,6 +30,7 @@ mod boards;
 mod github_drafts;
 mod ingest;
 mod project_quota;
+mod quota_view;
 mod stream;
 mod task_history;
 mod tasks;

@@ -23,7 +23,8 @@ use serde_json::{json, Value};
 
 use crate::store::{EventStore, SqliteStore, StoreError};
 
-const PREFIX: &str = "quota.groups.";
+/// The settings rows' prefix: `quota.groups.<node>`.
+pub(crate) const PREFIX: &str = "quota.groups.";
 
 /// At most this many (kind, account) words per machine, as a machine keeps (`agora_node::quota_groups::MAX_ENTRIES`). Past it the
 /// oldest clear goes first, then the oldest word: a dropped word only leaves readings out.
@@ -87,7 +88,6 @@ pub(crate) struct Machine {
 
 impl Machine {
     /// Whether a reading of `group` for `kind` observed at `observed_at_ms` counts (the Q3 rule above).
-    #[allow(dead_code)] // read by the project view (t-2155), not built yet
     pub(crate) fn counts(&self, kind: &str, group: &str, observed_at_ms: u64) -> bool {
         self.words
             .iter()
@@ -99,12 +99,16 @@ impl Machine {
     }
 
     /// The group in force for `kind` and `account` on this machine, if any.
-    #[allow(dead_code)] // read by the project view (t-2155), not built yet
     pub(crate) fn group_of(&self, kind: &str, account: &str) -> Option<&str> {
         self.words
             .iter()
             .find(|w| w.kind == kind && w.account == account)
             .and_then(|w| w.group.as_deref())
+    }
+
+    /// Every word kept, clears included.
+    pub(crate) fn words(&self) -> &[Word] {
+        &self.words
     }
 
     /// The (kind, group) of every word in force that names a group.

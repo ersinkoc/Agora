@@ -62,6 +62,9 @@ pub(crate) struct Advice {
     pub excluded: Vec<Candidate>,
     /// The paths the task's holder still leases, with their expiry.
     pub holder_leases: Vec<(String, u64)>,
+    /// Who holds the task (`<node>/<agent>`), and its route's plan when its machine shares (agora-ac's S1).
+    pub holder: Option<String>,
+    pub holder_plan: Option<RouteState>,
 }
 
 /// The task's holder (`<node>/<agent>`), or `None` when the task is open; `Err` when the board has no such task.
@@ -305,6 +308,13 @@ pub(crate) fn advise(
         };
         key(a).cmp(&key(b))
     });
+    advice.holder_plan = holder_route.as_ref().map(|(route, kind)| {
+        routes
+            .get(&(route.clone(), kind.clone()))
+            .cloned()
+            .unwrap_or_else(|| never_observed(route, kind))
+    });
+    advice.holder.clone_from(&holder_key);
     if let Some(h) = &holder_key {
         advice.holder_leases = view
             .leases
@@ -544,6 +554,12 @@ mod tests {
         assert_eq!(got.ranked[2].give, "owner_start");
         assert!(got.listed.is_empty() && got.excluded.is_empty());
         assert_eq!(got.holder_leases, [("src/a.rs".to_string(), 99)]);
+        assert_eq!(got.holder.as_deref(), Some("a/agent-1"));
+        let plan = got.holder_plan.as_ref().unwrap();
+        assert_eq!(
+            (plan.route.as_str(), plan.from.level.as_str()),
+            ("team-max", "critical")
+        );
         // The kind asked for is matched, never a filter.
         let codex = advice(&v, &["solo", "team-max"], &ask("t-1", "codex"), &ok).unwrap();
         assert_eq!(codex.ranked.len(), 6);

@@ -46,19 +46,6 @@ pub(crate) enum State {
     NeverObserved,
 }
 
-impl State {
-    pub(crate) fn word(self) -> &'static str {
-        match self {
-            State::Fresh => "fresh",
-            State::Exhausted => "exhausted",
-            State::Reset => "reset",
-            State::Aged => "aged",
-            State::Invalid => "invalid",
-            State::NeverObserved => "never_observed",
-        }
-    }
-}
-
 /// One route reading as a project sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {

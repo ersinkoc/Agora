@@ -57,6 +57,10 @@ pub enum Route {
     /// ADR-0156 slice 1 (t-2809): the owner's signed quota settings of a project, kept and answered by the hub.
     ProjectQuotaSettingsSet(v1::ProjectQuotaSettingsSet),
     ProjectQuotaSettingsGet(v1::ProjectQuotaSettingsGet),
+    /// ADR-0156 slice 2 (t-2155): the hub answers a project's quota view, a task's route advice and the owner's group words itself.
+    ProjectQuotaView(v1::ProjectQuotaViewGet),
+    TaskRouteAdvice(v1::TaskRouteAdviceGet),
+    QuotaGroups,
     ProjectNoticesSettingsGet(v1::ProjectNoticesSettingsGet),
     ProjectNoticesPage(v1::ProjectNoticesPage),
     TaskPickupSettingsSet(v1::TaskPickupSettingsSet),
@@ -186,10 +190,15 @@ pub fn route(who: &Access, scope: Option<&Scope>, req: &CommandRequest) -> Route
         }
         Some(C::ProjectQuotaSettingsSet(c)) => Route::ProjectQuotaSettingsSet(c.clone()),
         Some(C::ProjectQuotaSettingsGet(c)) => Route::ProjectQuotaSettingsGet(c.clone()),
-        // ADR-0156 slice 2 (t-2155 schema step): the schema ships before the hub answers them.
-        Some(C::ProjectQuotaViewGet(_) | C::TaskRouteAdviceGet(_) | C::QuotaGroupsGet(_)) => {
-            Route::CapabilityMissing(agora_protocol::handshake::QUOTA_VIEW_V1)
+        // ADR-0156 slice 2 (t-2155): the hub's own answers; none names a machine.
+        Some(C::ProjectQuotaViewGet(_) | C::TaskRouteAdviceGet(_) | C::QuotaGroupsGet(_))
+            if names_a_node =>
+        {
+            Route::TargetNotAllowed
         }
+        Some(C::ProjectQuotaViewGet(c)) => Route::ProjectQuotaView(c.clone()),
+        Some(C::TaskRouteAdviceGet(c)) => Route::TaskRouteAdvice(c.clone()),
+        Some(C::QuotaGroupsGet(_)) => Route::QuotaGroups,
         Some(
             C::LocalTaskReviewRead(_)
             | C::LocalTaskReviewDecide(_)
@@ -638,10 +647,10 @@ mod tests {
         }
     }
 
-    /// ADR-0156 slice 2 (t-2155 schema step): the project's quota view and route advice are the owner's or a person's who holds the
-    /// project, the group words the unscoped owner's; none is answered yet.
+    /// ADR-0156 slice 2 (t-2155): the project's quota view and route advice are the owner's or a person's who holds the project, the
+    /// group words the unscoped owner's; the hub answers each itself, and none names a machine.
     #[test]
-    fn quota_view_commands_are_for_the_project_and_unavailable_until_the_hub_answers_them() {
+    fn quota_view_commands_are_for_the_project_and_answered_by_the_hub() {
         let project = "github.com/acme/app#a1b2";
         let view = C::ProjectQuotaViewGet(v1::ProjectQuotaViewGet {
             project_id: project.into(),
@@ -656,9 +665,21 @@ mod tests {
             command: Some(c.clone()),
             ..Default::default()
         };
-        let missing = Route::CapabilityMissing(agora_protocol::handshake::QUOTA_VIEW_V1);
+        let answered = |c: &C| match c {
+            C::ProjectQuotaViewGet(g) => Route::ProjectQuotaView(g.clone()),
+            C::TaskRouteAdviceGet(g) => Route::TaskRouteAdvice(g.clone()),
+            _ => Route::QuotaGroups,
+        };
         for c in [&view, &advice, &groups] {
-            assert_eq!(route(&who(Role::Owner), None, &req(c)), missing);
+            assert_eq!(route(&who(Role::Owner), None, &req(c)), answered(c));
+            let named = CommandRequest {
+                target_node: "laptop".into(),
+                ..req(c)
+            };
+            assert_eq!(
+                route(&who(Role::Owner), None, &named),
+                Route::TargetNotAllowed
+            );
         }
         let grant = "n/github.com/acme/app#a1b2";
         let holds = Scope::from_view([grant.to_string()].into(), &Default::default());
@@ -669,7 +690,11 @@ mod tests {
                 ..who(role)
             };
             for c in [&view, &advice] {
-                assert_eq!(route(&access, Some(&holds), &req(c)), missing, "{role:?}");
+                assert_eq!(
+                    route(&access, Some(&holds), &req(c)),
+                    answered(c),
+                    "{role:?}"
+                );
                 assert!(matches!(
                     route(&access, Some(&other), &req(c)),
                     Route::Forbidden { .. }

@@ -2181,6 +2181,48 @@ async fn quota_groups_go_only_to_an_agreeing_machine_and_project_settings_stay_o
     let r = answer_to(&mut client, "clear").await;
     assert_eq!(err_code(&r), "approval.signature_invalid", "{r:?}");
     assert_eq!(String::from_utf8(word().unwrap()).unwrap(), kept);
+    // t-2155: the owner reads the words back, and a project that does not share plan limits says so and nothing more.
+    client
+        .send(&ask(
+            "groups",
+            "",
+            command_request::Command::QuotaGroupsGet(v1::QuotaGroupsGet {}),
+        ))
+        .await
+        .unwrap();
+    let r = answer_to(&mut client, "groups").await;
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::QuotaGroups(groups)),
+    })) = r.result
+    else {
+        panic!("{r:?}")
+    };
+    assert_eq!(
+        groups
+            .words
+            .iter()
+            .map(|w| (w.node_id.as_str(), w.kind.as_str(), w.group.as_str()))
+            .collect::<Vec<_>>(),
+        [("n1", "claude-code", "team-max")]
+    );
+    client
+        .send(&ask(
+            "view",
+            "",
+            command_request::Command::ProjectQuotaViewGet(v1::ProjectQuotaViewGet {
+                project_id: "folder:3f9a2c".into(),
+            }),
+        ))
+        .await
+        .unwrap();
+    let r = answer_to(&mut client, "view").await;
+    let Some(command_response::Result::Ok(v1::CommandOk {
+        result: Some(command_ok::Result::ProjectQuotaView(view)),
+    })) = r.result
+    else {
+        panic!("{r:?}")
+    };
+    assert!(!view.share && view.routes.is_empty() && view.agents.is_empty() && view.now_ms > 0);
     // A project's settings: none set yet, and an unsigned set is refused; neither reaches a machine.
     client
         .send(&ask(
@@ -2347,6 +2389,8 @@ async fn welcomed(c: &mut Conn<TcpStream>) -> v1::PersonRole {
         agora_protocol::handshake::BOARD_HISTORY_V1,
         // ADR-0155 (t-2125 slice 2b-3b): every window reads its boards' teams.
         agora_protocol::handshake::TEAM_V1,
+        // ADR-0156 slice 2 (t-2155): every window may ask for a project's quota view and route advice.
+        agora_protocol::handshake::QUOTA_VIEW_V1,
     ];
     if w.person_role() == v1::PersonRole::Owner {
         capabilities.push(agora_protocol::handshake::BOUND_PREVIEW_FEEDBACK_V1);

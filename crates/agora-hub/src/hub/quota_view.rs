@@ -1,0 +1,568 @@
+//! ADR-0156 slice 2 (t-2155): what the hub answers for a project's plan limits, a task's route advice and the owner's group words, from
+//! its view, the project's settings and the words it recorded ([`crate::quota_view`], [`crate::route_advice`], [`crate::quota_words`]).
+//! Nothing is kept per project: each answer is recomputed when it is asked for.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use agora_protocol::v1::{
+    HeldLease, ProjectQuotaView, QuotaGroupWord, QuotaGroups, QuotaLiveAgent, QuotaRouteAllowed,
+    QuotaRouteState, RouteCandidate, TaskRouteAdvice, TaskRouteAdviceGet,
+};
+use agora_protocol::{Error, ErrorCode};
+
+use super::*;
+use crate::projection::AgentView;
+use crate::quota_view::{ProjectRows, RouteState, Share, State};
+use crate::quota_words::Machine;
+
+fn invalid(field: &str) -> Error {
+    Error::new(ErrorCode::ProtocolInvalidMessage).with("field", field)
+}
+
+fn internal(incident: &'static str) -> impl Fn(StoreError) -> Error {
+    move |_| Error::new(ErrorCode::Internal).with("incident_id", incident)
+}
+
+/// The project id as the settings and the view key it (folded); `None` for one no project has.
+fn project_of(id: &str) -> Option<String> {
+    (!id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control))
+        .then(|| agora_core::fold_project_id(id).into_owned())
+}
+
+/// A route state as the protocol carries it.
+fn wire_state(r: &RouteState) -> QuotaRouteState {
+    let from = &r.from;
+    let (state, reason) = match from.state {
+        State::Fresh => ("fresh", ""),
+        State::Exhausted => ("exhausted", ""),
+        State::Reset => ("reset", ""),
+        State::Aged => ("unknown", "aged"),
+        State::Invalid => ("unknown", "invalid"),
+        State::NeverObserved => ("unknown", "never_observed"),
+    };
+    QuotaRouteState {
+        route: r.route.clone(),
+        kind: r.kind.clone(),
+        grouped: r.grouped,
+        state: state.to_string(),
+        level: if from.state == State::Fresh {
+            from.level.clone()
+        } else {
+            String::new()
+        },
+        reason: reason.to_string(),
+        node_id: from.node.clone(),
+        window: from.window.clone(),
+        observed_at_ms: from.observed_at_ms,
+        resets_at_ms: from.resets_at_ms,
+        attribution: from.attribution.clone(),
+        source: from.source.clone(),
+        ready: r.ready(),
+    }
+}
+
+impl Hub {
+    /// Whether `node` lets its readings into project views now: its current link agreed `usage.quota_routes.v1` (the machine offers
+    /// it only while its own `quota.share_to_projects` is on); `Unknown` while it is not connected.
+    pub(crate) fn quota_share_of(&self, node: &str) -> Share {
+        let router = self.router();
+        if !router.is_connected(node) {
+            Share::Unknown
+        } else if router.has_capability(node, agora_protocol::handshake::QUOTA_ROUTES_V1) {
+            Share::On
+        } else {
+            Share::Off
+        }
+    }
+
+    /// The words the hub recorded for `node`; none when its row does not read.
+    fn quota_words_of(&self, node: &str) -> Machine {
+        crate::quota_words::machine(self.store(), node).unwrap_or_default()
+    }
+
+    /// The project's settings, its rows and the hub's view, for one read.
+    fn quota_read(
+        &self,
+        project: &str,
+        now_ms: u64,
+    ) -> Result<(View, agora_protocol::v1::ProjectQuotaSettings, ProjectRows), Error> {
+        let settings = crate::project_quota::settings(self.store(), project)
+            .map_err(internal("quota_view.settings"))?;
+        let (view, _) = self.view();
+        let words = |node: &str| self.quota_words_of(node);
+        let share = |node: &str| self.quota_share_of(node);
+        let rows =
+            crate::quota_view::project_rows(&view, project, &settings, &words, &share, now_ms);
+        Ok((view, settings, rows))
+    }
+
+    /// Decision 7's three lists for one project (`ProjectQuotaView`). `give` says whether the asking side may give a running agent a
+    /// task (`ok`, or why not); `visible` whether it may see an agent at all (`<node>/<agent>`, project), as its snapshot would show it:
+    /// decision 11 widens a scoped window only for the plan routes of decision 2, never for agents or leases on its other machines
+    /// (agora-ac's F1).
+    pub(crate) fn project_quota_view(
+        &self,
+        project_id: &str,
+        give: &dyn Fn(&AgentView) -> String,
+        visible: &dyn Fn(&str, &str) -> bool,
+        now_ms: u64,
+    ) -> Result<ProjectQuotaView, Error> {
+        let project = project_of(project_id).ok_or_else(|| invalid("project_id"))?;
+        let (view, settings, rows) = self.quota_read(&project, now_ms)?;
+        let mut out = ProjectQuotaView {
+            project_id: project.clone(),
+            share: settings.share,
+            now_ms,
+            ..Default::default()
+        };
+        if !settings.share {
+            return Ok(out);
+        }
+        // The sharing machines' words: what says which kind a group is of, where it could start, and an agent's route.
+        let words: BTreeMap<String, Machine> = crate::quota_view::project_machines(&view, &project)
+            .into_iter()
+            .filter(|node| self.quota_share_of(node) != Share::Off)
+            .map(|node| {
+                let kept = self.quota_words_of(&node);
+                (node, kept)
+            })
+            .collect();
+        let mut kinds_of: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut starts: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+        for (node, machine) in &words {
+            for (kind, group) in machine.groups() {
+                kinds_of
+                    .entry(group.to_string())
+                    .or_default()
+                    .insert(kind.to_string());
+                starts
+                    .entry((group.to_string(), kind.to_string()))
+                    .or_default()
+                    .insert(node.clone());
+            }
+        }
+        out.routes = crate::quota_view::combine(&rows.rows)
+            .iter()
+            .map(wire_state)
+            .collect();
+        for route in &rows.never_observed {
+            let kinds = kinds_of.get(route).cloned().unwrap_or_else(|| {
+                // A machine's own entry names its kind; a group no sharing machine maps names none.
+                route
+                    .split_once('/')
+                    .map(|(_, kind)| BTreeSet::from([kind.to_string()]))
+                    .unwrap_or_else(|| BTreeSet::from([String::new()]))
+            });
+            for kind in kinds {
+                out.routes.push(QuotaRouteState {
+                    route: route.clone(),
+                    kind,
+                    grouped: agora_protocol::quota_share::is_group_name(route),
+                    state: "unknown".into(),
+                    reason: "never_observed".into(),
+                    ..Default::default()
+                });
+            }
+        }
+        out.not_shared = rows.not_shared.clone();
+        for route in &rows.allowed {
+            match route.split_once('/') {
+                Some((node, kind)) => out.allowed.push(QuotaRouteAllowed {
+                    route: route.clone(),
+                    kind: kind.to_string(),
+                    would_start_on: if words.contains_key(node) {
+                        vec![node.to_string()]
+                    } else {
+                        Vec::new()
+                    },
+                }),
+                None => {
+                    let kinds = kinds_of.get(route).cloned().unwrap_or_default();
+                    if kinds.is_empty() {
+                        out.allowed.push(QuotaRouteAllowed {
+                            route: route.clone(),
+                            ..Default::default()
+                        });
+                    }
+                    for kind in kinds {
+                        out.allowed.push(QuotaRouteAllowed {
+                            route: route.clone(),
+                            would_start_on: starts
+                                .get(&(route.clone(), kind.clone()))
+                                .map(|n| n.iter().cloned().collect())
+                                .unwrap_or_default(),
+                            kind,
+                        });
+                    }
+                }
+            }
+        }
+        let shown = view.shown();
+        for (key, a) in shown.agents.iter().filter(|(key, a)| {
+            a.running
+                && !a.forgotten
+                && agora_core::fold_project_id(&a.project_id) == project
+                && visible(key, &project)
+        }) {
+            let route = words.get(&a.node_id).map(|m| {
+                m.group_of(&a.kind, &a.account_id)
+                    .map_or_else(|| format!("{}/{}", a.node_id, a.kind), str::to_string)
+            });
+            let local = key.split_once('/').map_or(key.as_str(), |(_, l)| l);
+            let role = shown
+                .teams
+                .iter()
+                .filter(|((_, p), _)| *p == project)
+                .find_map(|(_, team)| team.member_of(&a.node_id, local, a.first_run, a.run_id))
+                .unwrap_or(0);
+            out.agents.push(QuotaLiveAgent {
+                agent_id: key.clone(),
+                node_id: a.node_id.clone(),
+                kind: a.kind.clone(),
+                role,
+                worktree_id: a.worktree_id.clone(),
+                state: a.state as i32,
+                route: route.unwrap_or_default(),
+                give: give(a),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Decision 7's advice for one task (`TaskRouteAdvice`); `task.not_found` when the board has no such task. `give` and `visible` as
+    /// for [`Self::project_quota_view`]: an agent the asking side may not see is left out, and so are the holder, its plan and its
+    /// leases when the holder is one.
+    pub(crate) fn task_route_advice(
+        &self,
+        get: &TaskRouteAdviceGet,
+        give: &dyn Fn(&AgentView) -> String,
+        visible: &dyn Fn(&str, &str) -> bool,
+        now_ms: u64,
+    ) -> Result<TaskRouteAdvice, Error> {
+        let project = project_of(&get.project_id).ok_or_else(|| invalid("project_id"))?;
+        if get.task_id.is_empty()
+            || get.task_id.len() > 256
+            || get.task_id.chars().any(char::is_control)
+        {
+            return Err(invalid("task_id"));
+        }
+        let (view, settings, rows) = self.quota_read(&project, now_ms)?;
+        let mut out = TaskRouteAdvice {
+            project_id: project.clone(),
+            board_node_id: get.board_node_id.clone(),
+            task_id: get.task_id.clone(),
+            share: settings.share,
+            now_ms,
+            ..Default::default()
+        };
+        if !settings.share {
+            return Ok(out);
+        }
+        let ask = crate::route_advice::Ask {
+            project: &project,
+            board_node: &get.board_node_id,
+            task_id: &get.task_id,
+            kind: &get.kind,
+            role: get.role,
+        };
+        let words = |node: &str| self.quota_words_of(node);
+        let share = |node: &str| self.quota_share_of(node);
+        let advice = crate::route_advice::advise(&view, &ask, &rows, &words, &share, give)
+            .ok_or_else(|| {
+                Error::new(ErrorCode::TaskNotFound).with("task_id", get.task_id.as_str())
+            })?;
+        let wire = |c: crate::route_advice::Candidate| RouteCandidate {
+            agent_id: c.agent_id,
+            node_id: c.node_id,
+            kind: c.kind,
+            role: c.role,
+            route: c.route,
+            place: c.place.to_string(),
+            kind_matches: c.kind_matches,
+            role_matches: c.role_matches,
+            give: c.give,
+            plan: c.plan.as_ref().map(wire_state),
+            reason: c.reason.to_string(),
+        };
+        let seen = |c: &crate::route_advice::Candidate| {
+            c.agent_id.is_empty() || visible(&c.agent_id, &project)
+        };
+        out.ranked = advice.ranked.into_iter().filter(seen).map(wire).collect();
+        out.listed = advice.listed.into_iter().filter(seen).map(wire).collect();
+        out.excluded = advice.excluded.into_iter().filter(seen).map(wire).collect();
+        if advice
+            .holder
+            .as_deref()
+            .is_some_and(|h| visible(h, &project))
+        {
+            out.holder_agent_id = advice.holder.unwrap_or_default();
+            out.holder_plan = advice.holder_plan.as_ref().map(wire_state);
+            out.holder_leases = advice
+                .holder_leases
+                .into_iter()
+                .map(|(path, expires_at_ms)| HeldLease {
+                    path,
+                    expires_at_ms,
+                })
+                .collect();
+        }
+        Ok(out)
+    }
+
+    /// The owner's group words as the machines took them (`QuotaGroups`), every machine's, by machine, kind and account.
+    pub(crate) fn quota_groups(&self) -> Result<QuotaGroups, Error> {
+        let rows = self
+            .store()
+            .settings_with_prefix_keyed(crate::quota_words::PREFIX)
+            .map_err(internal("quota_groups"))?;
+        let mut words = Vec::new();
+        for (key, _) in rows {
+            let Some(node) = key.strip_prefix(crate::quota_words::PREFIX) else {
+                continue;
+            };
+            for w in self.quota_words_of(node).words() {
+                words.push(QuotaGroupWord {
+                    node_id: node.to_string(),
+                    kind: w.kind.clone(),
+                    account: w.account.clone(),
+                    group: w.group.clone().unwrap_or_default(),
+                    signed_at_ms: w.signed_at_ms,
+                });
+            }
+        }
+        words.sort_by(|a, b| {
+            (&a.node_id, &a.kind, &a.account).cmp(&(&b.node_id, &b.kind, &b.account))
+        });
+        Ok(QuotaGroups { words })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::server::now_ms;
+    use agora_protocol::handshake::Support;
+    use agora_protocol::v1::{
+        AgentStarted, CheckoutDiscovered, Hello, ProjectQuotaSettings, QuotaRouteObserved, Resume,
+        Role,
+    };
+
+    const P: &str = "github.com/acme/app#a1b2";
+    const ACCT: &str = "acct-0123456789abcdef";
+
+    /// A hub where machine n1 (link agreed on `usage.quota_routes.v1`, not connected now) holds P, runs an agent of P on `ACCT`, which
+    /// the owner put in team-max, and read team-max as critical just now.
+    fn hub(share: bool) -> Hub {
+        let hub = Hub::open(SqliteStore::open_in_memory().unwrap()).unwrap();
+        let now = now_ms();
+        crate::project_quota::save(
+            hub.store(),
+            &ProjectQuotaSettings {
+                project_id: P.into(),
+                share,
+                routes: vec!["solo".into(), "team-max".into()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        crate::quota_words::record(
+            hub.store(),
+            "n1",
+            crate::quota_words::Word {
+                kind: "claude-code".into(),
+                account: ACCT.into(),
+                group: Some("team-max".into()),
+                signed_at_ms: now - 3_600_000,
+            },
+            now - 3_600_000,
+        )
+        .unwrap();
+        let routes = agora_protocol::handshake::QUOTA_ROUTES_V1;
+        let sup = Support {
+            generations: vec![1],
+            capabilities: vec![routes.into()],
+            required: vec![],
+        };
+        let mut session = NodeSession::new(hub.store(), "n1", &sup);
+        session
+            .hello(
+                &Hello {
+                    role: Role::Node as i32,
+                    protocol_generations: vec![1],
+                    capabilities: vec![routes.into()],
+                    build: "t".into(),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        session.resume(&Resume::default()).unwrap();
+        let bodies = [
+            Body::CheckoutDiscovered(CheckoutDiscovered {
+                node_id: "n1".into(),
+                checkout_id: "co".into(),
+                project_id: P.into(),
+                path: "/w".into(),
+            }),
+            Body::AgentStarted(AgentStarted {
+                node_id: "n1".into(),
+                agent_id: "agent-1".into(),
+                kind: "claude-code".into(),
+                project_id: P.into(),
+                account_id: ACCT.into(),
+                ..Default::default()
+            }),
+            Body::QuotaRouteObserved(QuotaRouteObserved {
+                route: "team-max".into(),
+                kind: "claude-code".into(),
+                window: "five_hour".into(),
+                level: "critical".into(),
+                resets_at_ms: now + 3_600_000,
+                observed_at_ms: now - 1_000,
+                attribution: "run".into(),
+                source: "statusline".into(),
+                ..Default::default()
+            }),
+        ];
+        for (seq, body) in bodies.into_iter().enumerate() {
+            let ev = Event {
+                producer_id: "n1".into(),
+                seq: seq as u64 + 1,
+                at_ms: now,
+                body: Some(body),
+            };
+            hub.ingest(&mut session, &ev.encode_to_vec()).unwrap();
+        }
+        hub
+    }
+
+    fn ok(_: &AgentView) -> String {
+        "ok".into()
+    }
+
+    fn all(_: &str, _: &str) -> bool {
+        true
+    }
+
+    #[test]
+    fn a_sharing_project_sees_its_routes_allowed_routes_and_agents_and_nothing_of_the_account() {
+        let hub = hub(true);
+        let view = hub
+            .project_quota_view("github.com/Acme/App#a1b2", &ok, &all, now_ms())
+            .unwrap();
+        assert!(view.share);
+        assert_eq!(view.project_id, P);
+        assert_eq!(
+            view.routes
+                .iter()
+                .map(|r| (
+                    r.route.as_str(),
+                    r.state.as_str(),
+                    r.level.as_str(),
+                    r.reason.as_str(),
+                    r.ready
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("team-max", "fresh", "critical", "", true),
+                ("solo", "unknown", "", "never_observed", false)
+            ]
+        );
+        assert_eq!(view.routes[0].node_id, "n1");
+        // Not connected now: its share is not known, so its rows stay (they age by themselves).
+        assert!(view.not_shared.is_empty());
+        let team = view.allowed.iter().find(|a| a.route == "team-max").unwrap();
+        assert_eq!(
+            (team.kind.as_str(), team.would_start_on.as_slice()),
+            ("claude-code", &["n1".to_string()][..])
+        );
+        assert_eq!(
+            view.agents
+                .iter()
+                .map(|a| (a.agent_id.as_str(), a.route.as_str(), a.give.as_str()))
+                .collect::<Vec<_>>(),
+            [("n1/agent-1", "team-max", "ok")]
+        );
+        assert!(
+            !format!("{view:?}").contains("acct-"),
+            "no account leaves the hub in a view"
+        );
+        // The owner's group words do name it.
+        let groups = hub.quota_groups().unwrap();
+        assert_eq!(groups.words.len(), 1);
+        assert_eq!(
+            (
+                groups.words[0].node_id.as_str(),
+                groups.words[0].account.as_str()
+            ),
+            ("n1", ACCT)
+        );
+    }
+
+    /// agora-ac's F1: a person who holds the project on another machine only sees n1's plan route (decision 2), never n1's agent.
+    #[test]
+    fn a_window_limited_to_projects_sees_routes_but_only_the_agents_its_snapshot_shows() {
+        let hub = hub(true);
+        let elsewhere = crate::scope::Scope::from_view(
+            ["n2/github.com/acme/app#a1b2".to_string()].into(),
+            &Default::default(),
+        );
+        let holds = crate::scope::Scope::from_view(
+            ["n1/github.com/acme/app#a1b2".to_string()].into(),
+            &Default::default(),
+        );
+        for (scope, sees_agent) in [(&elsewhere, false), (&holds, true)] {
+            let visible = |agent: &str, project: &str| scope.shared_agent_visible(agent, project);
+            let view = hub.project_quota_view(P, &ok, &visible, now_ms()).unwrap();
+            assert_eq!(
+                view.routes[0].route, "team-max",
+                "the route state is the project's"
+            );
+            assert_eq!(view.routes[0].node_id, "n1");
+            assert_eq!(!view.agents.is_empty(), sees_agent);
+        }
+    }
+
+    #[test]
+    fn a_project_that_does_not_share_says_so_and_a_task_the_board_lacks_is_not_found() {
+        let off = hub(false)
+            .project_quota_view(P, &ok, &all, now_ms())
+            .unwrap();
+        assert_eq!(
+            off,
+            ProjectQuotaView {
+                project_id: P.into(),
+                share: false,
+                now_ms: off.now_ms,
+                ..Default::default()
+            }
+        );
+        let hub = hub(true);
+        let get = |task: &str| TaskRouteAdviceGet {
+            project_id: P.into(),
+            task_id: task.into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            hub.task_route_advice(&get("t-9"), &ok, &all, now_ms())
+                .unwrap_err()
+                .code,
+            ErrorCode::TaskNotFound
+        );
+        for bad in ["", "a\nb"] {
+            assert_eq!(
+                hub.task_route_advice(&get(bad), &ok, &all, now_ms())
+                    .unwrap_err()
+                    .code,
+                ErrorCode::ProtocolInvalidMessage
+            );
+        }
+        assert_eq!(
+            hub.project_quota_view("", &ok, &all, now_ms())
+                .unwrap_err()
+                .code,
+            ErrorCode::ProtocolInvalidMessage
+        );
+    }
+}

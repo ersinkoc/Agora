@@ -720,6 +720,11 @@ impl Scope {
             .any(|grant| split_key(grant).is_some_and(|(_, p)| p == project))
     }
 
+    /// ADR-0156 slice 2 (t-2155): whether the person holds `project` on `node` (what a member's `TaskDispatch` to an agent there needs).
+    pub(crate) fn holds_project_on(&self, node: &str, project: &str) -> bool {
+        self.projects.contains(&pq(node, project))
+    }
+
     pub(crate) fn shared_agent_visible(&self, agent: &str, project: &str) -> bool {
         split_key(agent).is_some_and(|(node, _)| self.projects.contains(&pq(node, project)))
     }

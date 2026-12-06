@@ -2045,8 +2045,15 @@ ADR-0091's `AgentQuotaObserved` and its rules above are unchanged.
   kind `quota_changed`. Over the hub link only the hub names `hub` as origin (it writes `origin` on every post a node sends, and no
   machine is named `hub`); the node's local control socket takes a `MeshPost` with any origin from the node's own user, as it does
   for every post (`docs/backlog/follow-ups.md`). Like any message it is information and grants nothing.
-- **Schema step:** the hub answers all three `protocol.capability_missing` (`usage.quota_view.v1`) to whoever may ask; no side offers
-  the capability. Golden fixtures: `schema/fixtures/v1/agora.v1.{ProjectQuotaViewGet,ProjectQuotaView,QuotaRouteState,
+- **The hub answers them** (t-2155, `hub/quota_view.rs`), with `protocol.invalid_message` for a project or task id no project or task
+  has and `task.not_found` for a task its board lacks; none names a machine (`TargetNotAllowed`). Every window is offered
+  `usage.quota_view.v1`. A machine shares while its current link agreed `usage.quota_routes.v1`; one not connected keeps its rows until
+  they age. `would_start_on` lists the project's sharing machines (a checkout of the project or a running agent of it) whose recorded
+  words map the route's kind to the group, or the machine itself for its own entry; residual: the hub does not know whether the kind is
+  installed there (the machine checks at the start). `give` for a window: `ok` for the unscoped owner (ADR-0148's Give) and for a member
+  on an agent of a project they hold on its machine (as their `TaskDispatch`), `no_grant` otherwise. A window limited to projects
+  sees the project's plan routes on every machine (decision 2, the only widening decision 11 makes) but only the agents its snapshot
+  shows (`Scope::shared_agent_visible`): another machine's agents, candidates, holder and leased paths are left out. Golden fixtures: `schema/fixtures/v1/agora.v1.{ProjectQuotaViewGet,ProjectQuotaView,QuotaRouteState,
   QuotaRouteAllowed,QuotaLiveAgent,TaskRouteAdviceGet,TaskRouteAdvice,RouteCandidate,HeldLease,QuotaGroupsGet,QuotaGroups,
   QuotaGroupWord}.*` and `schema/fixtures/quota-view/`.
 
