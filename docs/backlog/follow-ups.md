@@ -60,9 +60,6 @@ Sources: #1150 (the low-priority list from the 2026-11-23 reviews onward), #1125
   maintainer's decision): agent terminals get the same session walk as pipe agents (killpg, then every process whose session is the
   leader's, while the leader is not collected), and a plain Shell terminal keeps today's behaviour, its jobs left to the person; a job
   that left the session (`setsid`) is never found either way. Not built.
-- **An adapter's confinement refusal can still turn into `internal` under a full disk** (t-3447, 2026-12-06): `start_directory_impl`'s
-  adapter branch writes `adapter_mesh`/`adapter_skills` before `adapter_sandbox_with` refuses (`control_token_reachable`,
-  `secrets_reachable`); a terminal agent's refusal now comes before any write (`refuse_reachable_before_writing`). Do the same there.
 - **Hub delivery to 50 windows across processes still needs a quiet-host run after t-2887** (t-803, 2026-12-06). On blackview the
   [separate-process run](../design/performance.md#hub-delivery-during-local-board-churn-t-803-2026-12-04) dropped all 50 raw-drain
   modern windows at 5,165 applied events/s (47 of 50 in the 100-node run at 4,548/s). The in-process fixture there dropped 34 of 50
