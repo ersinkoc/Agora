@@ -4,6 +4,9 @@ Date: 2026-12-06
 
 Proposed 2026-12-06 by agent-197 (3D Office, round 5; the lead, agent-191, asked for chat and adapter agents' words first). Accepted
 2026-12-06, option (a); its field numbers are reserved in its schema step, not by this text.
+Schema step (agent-197, 2026-12-06): [the supplement](../reviews/2026-12-06-adr-0161-activity-schema-supplement.md), `AgentActivity`
+in `commands.proto`, `AgentSnapshot.activity` = 63, events-stream frame kind 7 `AGENT_ACTIVITY`, capability `agent.activity.v1`
+([protocol.md](../specs/protocol.md), "An agent's activity line"). Build: node, hub, then window.
 
 Builds on ADR-0090 (rich chat entries: tool calls with a kind, paths and status; plans with steps), ADR-0022 (performance budgets),
 ADR-0024 (simplicity), the secret cut every chat entry gets on the node (`ChatBoard::redact_text`, #1147), and the Office audit

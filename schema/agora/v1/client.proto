@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package agora.v1;
 
+import "agora/v1/commands.proto";
 import "agora/v1/common.proto";
 import "agora/v1/devices.proto";
 import "agora/v1/events.proto";
@@ -180,6 +181,9 @@ message AgentSnapshot {
   // clock) of the event that put the agent in its current `state`. An `AgentStateChanged` that repeats the state or only flips
   // `reported` keeps it. 0 when unknown (an agent restored from before this field, or a hub that does not fill it). Same scope as `state`.
   uint64 state_since_ms = 62;
+  // ADR-0161: the last activity line the hub holds for the agent (memory only, never in the store), unset when there is none: a window
+  // that connects mid-call sees it without waiting for the next change. Same scope as `state`.
+  AgentActivity activity = 63;
 }
 
 message TerminalSnapshot {

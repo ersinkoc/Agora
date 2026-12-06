@@ -985,6 +985,29 @@ message ToolLocation {
   uint32 line = 2;
 }
 
+// ADR-0161: what an agent is doing now, in one line, from its structured stream
+// (docs/reviews/2026-12-06-adr-0161-activity-schema-supplement.md); never from a screen. Memory-only: a frame of its own on the events
+// stream (`AGENT_ACTIVITY`, kind 7), never an `Event` and never in the event store; on a link that agreed `agent.activity.v1`. Kept by
+// the hub in `AgentSnapshot.activity`. Only while the agent works; no `tool_kind`, `path`, `tool` or `step`: no line (a clear). `path`,
+// `tool` and `step` are the agent's untrusted words, cut for the node's secrets as its chat entries are.
+message AgentActivity {
+  // The agent, as in `AgentStateChanged`: a node sends its own id; toward a window the hub sends the agent's id and sets `node_id`.
+  string agent_id = 1;
+  string node_id = 2;
+  // The tool call in progress (ACP `tool_call`, status pending or in_progress): its kind and its first path as its chat entry has it
+  // (at most 256 bytes, its end kept). UNSPECIFIED when the line is a plan step or an adapter's tool name.
+  ToolKind tool_kind = 3;
+  string path = 4;
+  // An adapter (L3) agent's tool call, which has no kind: its tool name (at most 64 bytes).
+  string tool = 5;
+  // Else the plan step in progress (ACP `plan`, the first entry in_progress): the agent's words (at most 120 characters).
+  string step = 6;
+  // `path`, `tool` or `step` was shortened by the node (cut on a character boundary; a window adds "…").
+  bool cut = 7;
+  // The node's clock: when this line began (the tool call's start, or the step's first report).
+  uint64 since_ms = 8;
+}
+
 enum PlanPriority {
   PLAN_PRIORITY_UNSPECIFIED = 0;
   PLAN_PRIORITY_HIGH = 1;

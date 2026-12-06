@@ -1,0 +1,26 @@
+{
+  "pos": "63",
+  "agents": [
+    {
+      "agentId": "node-fixture/agent-3",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_WORKING",
+      "running": true,
+      "activity": {
+        "agentId": "node-fixture/agent-3",
+        "nodeId": "node-fixture",
+        "toolKind": "TOOL_KIND_EDIT",
+        "path": "src/auth.rs",
+        "sinceMs": "1796587000000"
+      }
+    },
+    {
+      "agentId": "node-fixture/agent-4",
+      "nodeId": "node-fixture",
+      "projectId": "project-fixture",
+      "state": "AGENT_STATE_IDLE",
+      "running": true
+    }
+  ]
+}

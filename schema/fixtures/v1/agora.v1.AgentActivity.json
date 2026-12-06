@@ -1,0 +1,10 @@
+{
+  "agentId": "x",
+  "nodeId": "x",
+  "toolKind": "TOOL_KIND_READ",
+  "path": "x",
+  "tool": "x",
+  "step": "x",
+  "cut": true,
+  "sinceMs": "1"
+}

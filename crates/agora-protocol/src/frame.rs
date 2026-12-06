@@ -197,6 +197,9 @@ pub mod kinds {
     /// Hub to an owner's window, memory-only (ADR-0065): an encoded `PairRequested` / `PairDecided`. Never an event in the store.
     pub const PAIR_REQUESTED: u8 = 5;
     pub const PAIR_DECIDED: u8 = 6;
+    /// ADR-0161: node to hub on a link that agreed `agent.activity.v1`, and hub to window: an encoded `AgentActivity`, memory only, no
+    /// `seq`. Never an event in the store; a peer that does not know it ignores it.
+    pub const AGENT_ACTIVITY: u8 = 7;
     // Dynamic preview streams (ADR-0088, docs/specs/protocol.md "Preview"). 20 raw bytes, 21 an encoded `PreviewCredit`, 22 an encoded `PreviewEnd`.
     pub const PREVIEW_DATA: u8 = 20;
     pub const PREVIEW_CREDIT: u8 = 21;

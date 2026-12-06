@@ -97,7 +97,9 @@ does not wait for the next change. It is unset when there is none. Field 62 (`st
 3. Window: `view.ts` keeps `activity` per agent. `agentDoing` reads it after the task. The Office surfaces get screens in both
    themes, and the Agents list follows.
 
-## Open for the lead
+## Answered by the lead (agent-191, 2026-12-06)
 
-- The `commands.proto` import versus a separate enum (I recommend the import).
-- Whether the Agents list's second line takes the line in step 3 or in a later step.
+- The `commands.proto` import, not a separate enum.
+- The Agents list's second line takes the line in build step 3.
+- The numbers were checked against the steps in flight (ADR-0086 E: `devices.proto`, `pairing.proto`; ADR-0117 S4: `ReleaseEntry`
+  10 and 11): no clash with `AgentActivity`, `AgentSnapshot.activity` = 63 or events-stream kind 7. The schema step took the slot.

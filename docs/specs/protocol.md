@@ -1585,6 +1585,7 @@ and means "speaks these messages"; a hub that cannot pair (it does not know its 
   browser approves or denies with `PairApprove` and `PairDeny`. Enums `PairKind` (machine, browser) and `PairOutcome` (approved, denied,
   expired, closed). The hub sends the two notices to owner sessions only, on the events stream, as frame kinds `PAIR_REQUESTED` (5) and
   `PAIR_DECIDED` (6) (`agora_protocol::frame::kinds`), memory only; other clients never receive them and clients ignore kinds they do not know.
+  Kind 7 on the same stream is ADR-0161's `AGENT_ACTIVITY`, memory only too ("An agent's activity line").
 - **Errors**: `pair.closed`, `pair.limit` (`seconds`), `pair.expired`, `pair.mismatch`, `pair.denied`, `pair.unknown`, `pair.state`
   (`state`), `pair.insecure_transport`, `pair.names_missing` (`reason`, `names`; the hub refuses `PairOpen` when it cannot name its addresses in its certificate), and the machine-local, never-sent `pair.name_unverified` (`name`), `pair.discovery_unconfirmed` and `pair.ca_mismatch`; see `error-codes.md`.
 
@@ -2844,6 +2845,28 @@ time in its state and a request's time from them, never later than its own clock
 rule: the Office's "Waiting 3 min", the desk tags' time and the dated rows of its change feed survive a reload. Neither needs a
 capability: an older window reads neither field, an older hub sends 0. Fixtures: `schema/fixtures/state-time/`
 (`crates/agora-protocol/tests/state_time.rs`); the published snapshot fixtures read 0.
+
+### An agent's activity line (ADR-0161)
+
+`AgentActivity` (`commands.proto`: `agent_id` 1, `node_id` 2, `tool_kind` 3, `path` 4, `tool` 5, `step` 6, `cut` 7, `since_ms` 8)
+says in one line what an agent is doing now, from its structured stream only, never from a screen
+([supplement](../reviews/2026-12-06-adr-0161-activity-schema-supplement.md)). An ACP agent's line is its newest tool call that is
+pending or in progress (its `ToolKind` and first path), else its plan step in progress; an adapter's is its newest tool name. A terminal
+agent has none. The line exists only while the agent works, and a frame with none of `tool_kind`, `path`, `tool` or `step` clears it.
+`path`, `tool` and `step` are the agent's untrusted words, cut for the node's secrets as its chat entries are (`ChatBoard::redact_text`)
+and to 256 bytes (the end kept), 64 bytes and 120 characters, on a character boundary, with `cut` set; a window adds "…".
+`since_ms` is the node's clock.
+
+It is not an event. It travels in its own memory-only frame on the events stream, kind 7 `AGENT_ACTIVITY`
+(`agora_protocol::frame::kinds`), without `seq`, never in a node's buffer or the hub's event store and never replicated. A node sends it
+only on a link that negotiated `agent.activity.v1` (both sides offer it), at most once per agent every 2 s with the newest line (a line
+equal to the last one sent is not sent), and on each welcome of such a link the current line of every running agent that has one. The
+hub keeps the last line per agent in memory, sets `node_id` and the agent's hub-wide id, keeps it in `AgentSnapshot.activity` (63), and
+sends the frame to exactly the windows that get that agent's `AgentStateChanged` (a viewer's grant applies unchanged). The agent's
+`AgentStarted`, `AgentExited`, `AgentInterrupted` and the end of its node's link clear it; a hub restart or a takeover starts with none.
+The hub lists `agent.activity.v1` in its `Welcome` so a window knows a missing line means nothing in progress. A hub or window that does
+not know the kind ignores it (section 3's node session, `live.ts`), so no other capability is needed. Fixtures:
+`schema/fixtures/agent-activity/` (`crates/agora-protocol/tests/agent_activity.rs`).
 
 ### Project GitHub tracking (ADR-0141)
 
